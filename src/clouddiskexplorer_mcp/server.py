@@ -893,9 +893,17 @@ async def cdexp_open_inner(
     the same file again gives the same name. The volume must be indexed. Needs cdexp 2ecf682 or later."""
     await _require("open-inner")
     opened = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})
-    return {"_untrusted": UNTRUSTED, **opened,
-            "note": f"use disk={opened.get('name')!r} with the other tools; it is not saved, and is forgotten "
-                    "when cdexp gui stops or with cdexp_close_inner"}
+    result = {"_untrusted": UNTRUSTED, **opened,
+              "note": f"use disk={opened.get('name')!r} with the other tools; it is not saved, and is forgotten "
+                      "when cdexp gui stops or with cdexp_close_inner"}
+    volumes = opened.get("volumes") or []
+    if volumes and not any(v.get("fs_type") for v in volumes):
+        # cdexp reads a file in a format it does not know (a sparse VMDK, for one) as a raw disk.
+        result["warning"] = ("no volume has a recognised filesystem: cdexp may have read this file as a raw disk "
+                             "because it does not read its image format (it reads no VMDK yet), or the image "
+                             "holds no filesystem cdexp knows. Its bytes can still be searched with "
+                             "cdexp_search_file on the original disk")
+    return result
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,

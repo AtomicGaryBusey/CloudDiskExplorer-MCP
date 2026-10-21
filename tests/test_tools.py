@@ -689,6 +689,24 @@ async def test_open_inner_browses_an_image_inside_a_saved_disk_and_closes_it(cal
     assert name not in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
 
 
+async def test_open_inner_warns_when_nothing_inside_is_recognised(call, monkeypatch):
+    real_post = srv.client.post
+
+    async def raw(*segments, body=None):
+        if segments[-1] == "open-inner":
+            return {"name": "inner-0123456789ab", "transient": True,
+                    "volumes": [{"label": "0", "fs_type": None, "description": "whole disk"}]}
+        return await real_post(*segments, body=body)
+
+    async def features():
+        return ["open-inner"]
+
+    monkeypatch.setattr(srv.client, "post", raw)
+    monkeypatch.setattr(srv, "_features", features)
+    opened = await call("cdexp_open_inner", disk="case", volume="0", path="/VM.vmdk")
+    assert "no volume has a recognised filesystem" in opened["warning"]
+
+
 async def test_close_inner_never_removes_a_saved_disk(call):
     with pytest.raises(ToolFailed, match="not a transient disk"):
         await call("cdexp_close_inner", disk="ntfs")
