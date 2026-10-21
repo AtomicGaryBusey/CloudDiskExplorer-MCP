@@ -16,7 +16,7 @@ EXPECTED_TOOLS = {
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
-    "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network",
+    "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
 

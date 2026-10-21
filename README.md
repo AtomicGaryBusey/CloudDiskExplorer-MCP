@@ -14,7 +14,10 @@ It is **read-only**, except for one tool that a person turns on. An agent can:
 - export files, with a provenance log, but only into a folder a person configured
   (`CDEXP_MCP_EXPORT_ROOT`). Without that folder, export is refused.
 
-An agent cannot add, remove or unlock disks, call Azure, AWS or Google Cloud, or choose where files are
+- open a disk from a SAS URL, or unlock an encrypted volume, with a secret held in 1Password. A person
+  approves each use in a dialog on the Mac, and the agent never sees the secret (see "Secrets" below).
+
+An agent cannot add or remove saved disks, call Azure, AWS or Google Cloud, or choose where files are
 written outside the export folder. An image opened inside a saved disk is a temporary disk in memory, never saved to cdexp's
 configuration. cdexp still writes its own files: indexes in its cache, and analysis rows under
 `CDEXP_CONFIG/gui/results`, which it removes on a clean exit.
@@ -54,7 +57,11 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` may write into. Unset (the default): export is off |
 
-To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above.
+| `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://Agents/cdexp-`. Unset (the default): secrets are off |
+| `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
+
+To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above, and for
+secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 
 ## Tools
 
@@ -77,6 +84,8 @@ To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude 
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_accounts` | Windows local accounts and groups from each SAM hive: SIDs, last logon, logon counts, flags, groups, password hint. Password hashes are never read (cdexp 2f45384+) |
 | `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+) |
+| `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password, held by cdexp in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `transient-disks`) |
+| `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault or archive volume, or an Apple disk image, with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
@@ -128,6 +137,33 @@ escapes, so reading it in a terminal cannot run control sequences hidden in them
 
 Exported files are evidence. Treat them as possibly malicious, and never run them.
 
+## Secrets
+
+SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration ever holds them.
+
+1. A person stores the secret in the Agents vault, in a terminal:
+   ```sh
+   uv run --directory ~/CloudDiskExplorer-MCP clouddiskexplorer-mcp store-secret cdexp-web01
+   uv run --directory ~/CloudDiskExplorer-MCP clouddiskexplorer-mcp store-secret cdexp-web01-bek --file web01.BEK
+   ```
+   The first command asks for the value twice, without showing it. The second stores the file's bytes as base64.
+   The value goes to `op-agents` on its standard input, in an item template, never on a command line. Both print
+   the reference to give the agent, for example `op://Agents/cdexp-web01/password`.
+2. The agent calls `cdexp_open_secret_disk` or `cdexp_unlock` with that reference and a purpose.
+3. The server shows a dialog on the Mac with the operation, the reference and the agent's stated purpose.
+   - **Deny** is the default button.
+   - If nobody answers within two minutes, that counts as a Deny.
+   - After a Deny, no new dialog appears for 30 seconds, so prompts cannot be repeated to wear a person down.
+   - The model cannot see or answer the dialog, and no MCP client setting or hook can answer it either.
+4. Only after **Approve** does the server read the secret with `op-agents read`. It passes the secret to cdexp in a
+   request body over the local, token-protected API. The secret is never on a command line, and the server
+   removes it again from anything cdexp answers.
+5. cdexp holds the secret in memory only. The disk is transient (`cdexp_close_inner` closes it), an unlock is not
+   saved, and after cdexp restarts both need a new approval.
+
+References outside `CDEXP_MCP_SECRET_PREFIX` are refused before any dialog, so an agent cannot reach other
+secrets in the vault. This needs macOS with someone logged in.
+
 ## Security model
 
 - **The session token.** cdexp prints the GUI server's token on the child's stdout. The token stays
@@ -139,6 +175,7 @@ Exported files are evidence. Treat them as possibly malicious, and never run the
   and contents can hold terminal escapes or text written to look like instructions.
 - **Export** writes only inside `CDEXP_MCP_EXPORT_ROOT`, which only a person can set, and is off without it.
   Every file it writes is in the provenance log.
+- **Secrets** are named by reference, approved per use by a person at the Mac, and held by cdexp in memory only.
 - **Analysis options** are allowlisted per kind. This server refuses:
   - options that write files (`extract*`, `output`);
   - `collect` without `dry_run`;
@@ -168,6 +205,7 @@ It was last checked against cdexp `d4c979c`.
 | `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
+| `cdexp_open_secret_disk`, `cdexp_unlock` | the memory-only secrets build (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
 
 ## Changes that break older callers
 

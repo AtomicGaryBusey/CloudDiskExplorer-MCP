@@ -78,8 +78,17 @@ before relying on it. When it was created, it matched an independent `ast` count
 
 - **Calls the cloud:** `azure`/`aws`/`gcp` open, close, preserve and renew, GCP reader VMs, and
   `locate`/`place`. Leave these out of v1.
-- **Local config:** add, remove, unlock and unlock-image. Never pass a URL that an agent supplied to
-  `add` without a person's approval: `@FILE` makes cdexp read a local file.
+- **Local config:** add and remove saved disks are not offered. Never pass a URL that an agent supplied to
+  `add`: `@FILE` makes cdexp read a local file.
+- **Secrets (owner decision, 2026-10-21):** `cdexp_open_secret_disk` and `cdexp_unlock` take a 1Password
+  reference only, under `CDEXP_MCP_SECRET_PREFIX` (off when unset). Each use is approved in a native macOS
+  dialog (`vault.approve`, osascript, with the agent's text passed as an argument, never inside the script).
+  The owner chose that over MCP elicitation, because a client hook could answer an elicitation. Deny is the
+  default, two minutes without an answer is a Deny, and a Deny starts a 30 s cooldown. Then `op-agents read`
+  runs, and the value goes to cdexp in a POST body with `transient: true` or `save: false`. Errors and results
+  are redacted of it (`vault.redact`). The tools check cdexp's features before any dialog. The value never reaches
+  the agent; `store-secret` (a CLI subcommand) stores secrets with the value on stdin. Mutation-checked in
+  `tests/test_vault.py`.
 - **Nested images (allowed since cdexp 2ecf682, owner-approved):** `open-inner` opens an image *file on a
   saved disk* as a transient disk. It is in memory only, never in sources.json, so it fits the saved-names
   rule. Closing uses `DELETE /api/disks/{name}`, which also removes **saved** disks. `cdexp_close_inner`
