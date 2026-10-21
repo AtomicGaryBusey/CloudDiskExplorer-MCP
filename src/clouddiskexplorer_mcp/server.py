@@ -701,7 +701,8 @@ async def cdexp_search_file(
     if stopped == "max_matches":
         result["note"] = "stopped at max_matches: there may be more after the last match; raise max_matches"
     elif stopped == "scan_max_bytes":
-        result["note"] = f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it"
+        result["note"] = (f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it. "
+                          "No match in the part read says nothing about the rest")
     matches = searcher.matches[:max_matches]
     result["matches"] = _fit(matches, PAGE_BUDGET - _size(result) - 500)
     if len(result["matches"]) < len(matches):
@@ -890,8 +891,9 @@ async def cdexp_registry(
 async def cdexp_open_inner(
     disk: Disk,
     volume: Volume,
-    path: Annotated[str, Field(description="The image file on the volume: a VMDK, VHD/VHDX, raw image, E01, "
-                                           "ISO, DMG or any other image or archive cdexp reads")],
+    path: Annotated[str, Field(description="The image file on the volume: a VHD/VHDX, raw image, E01, ISO, DMG "
+                                           "or any other image or archive cdexp reads (not VMDK, QCOW, VDI or AFF "
+                                           "yet: cdexp refuses those, naming the format)")],
 ) -> dict[str, Any]:
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
     folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
@@ -933,7 +935,9 @@ TRIAGE_FILTERS: list[tuple[str, str]] = [
     ("unusual-ea", "extended attributes Windows does not write itself: a hiding place Explorer never shows"),
     ("odd-short-name", "8.3 short names not derived from the long name: a second, possibly deceptive name"),
     ("truncated-times", "created, modified and accessed at whole seconds or milliseconds but changed not: "
-                        "SetFileTime-style timestomping (also package extractors)"),
+                        "SetFileTime-style timestomping, but also installers, package extractors and files "
+                        "copied from FAT or an older install (whole-second times): weigh each against its path "
+                        "and changed time"),
     ("dir-data", "directories with a $DATA stream, which Explorer cannot show"),
     ("txf", "transactional NTFS markers (TxF), rare outside installers"),
     ("recalled", "deduplicated files written to since optimization: the earlier data is in the chunk store"),

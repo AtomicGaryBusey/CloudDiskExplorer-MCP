@@ -110,6 +110,30 @@ malware triage, on cdexp's test images. Each ends with its findings and a fricti
 findings against `tests/fixtures/ntfs-slack.json` and `ntfs-meta.json` in the cdexp repository; the
 friction logs show what to fix next. A run costs roughly $1 to $2.
 
+### On real cases
+
+`evals/realworld/run.sh` gives the same kind of agents three public forensic cases, read over HTTPS:
+- NIST's Hacking Case laptop, with the case's own questions;
+- the 2012 NGDC scenario's USB drive, imaged on 2012-07-03 and 2012-07-16, to say what changed;
+- two removable media from NIST's Data Leakage Case, one of them reformatted. It tests whether an agent
+  reports "not determined" rather than "no evidence".
+
+Over three rounds on 2026-10-21, the agents answered the Hacking Case's published questions from the
+evidence, without outside knowledge. That covers the owner, computer name, network addresses, hacking
+tools, email and IRC identities, and, once the registry and time zone tools existed, the time zone and
+install date read directly. They also kept to "not determined" wherever the evidence was out of reach.
+
+### Forensic test images: credits
+
+No image is copied into this repository; the evaluations read them from where their authors publish them.
+- **NIST's [Computer Forensic Reference Data Sets (CFReDS)](https://cfreds.nist.gov)** project, which
+  catalogues and hosts the Hacking Case and the Data Leakage Case (authors: NIST).
+- **[Digital Corpora](https://digitalcorpora.org)**, founded by Simson Garfinkel, and the Naval Postgraduate
+  School, for the 2012 National Gallery DC scenario. As Digital Corpora asks of those who use its data, we
+  cite: Simson Garfinkel, Paul Farrell, Vassil Roussev and George Dinolt, "Bringing science to digital
+  forensics with standardized forensic corpora", *Digital Investigation* 6 (2009), S2-S11, proceedings of
+  DFRWS 2009, Montreal, [doi:10.1016/j.diin.2009.06.016](https://doi.org/10.1016/j.diin.2009.06.016).
+
 ## License
 
 MIT; see [LICENSE](LICENSE).

@@ -194,11 +194,18 @@ def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: boo
     return out
 
 
+_ESCAPES = {0x09: "\\t", 0x0A: "\\n", 0x0D: "\\r", 0x5C: "\\\\"}
+
+
 def preview(window: bytes, encoding: str) -> str:
-    """Context around a match, readable: UTF-16LE decoded, anything else with non-printables as '.'."""
+    """Context around a match, readable and unambiguous: UTF-16LE decoded with controls escaped,
+    anything else as printable ASCII with every other byte escaped (\\r, \\n, \\t, \\xNN), so a
+    trailing CR never looks like a '.' that is part of the text."""
     if encoding == "utf-16le":
-        return window[: len(window) // 2 * 2].decode("utf-16-le", errors="replace")
-    return "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in window)
+        text = window[: len(window) // 2 * 2].decode("utf-16-le", errors="replace")
+        return "".join(c if c.isprintable() and c != "\\" else _ESCAPES.get(ord(c), f"\\x{ord(c):02x}")
+                       if ord(c) < 0x100 else f"\\u{ord(c):04x}" if not c.isprintable() else c for c in text)
+    return "".join(chr(b) if 0x20 <= b < 0x7F and b != 0x5C else _ESCAPES.get(b, f"\\x{b:02x}") for b in window)
 
 
 class Searcher:

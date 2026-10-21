@@ -4,7 +4,7 @@ import base64
 
 import pytest
 
-from clouddiskexplorer_mcp.textutil import Searcher, decode, needles, strings
+from clouddiskexplorer_mcp.textutil import Searcher, decode, needles, preview, strings
 
 
 @pytest.mark.parametrize("data, encoding, text", [
@@ -206,3 +206,12 @@ def test_a_bom_followed_by_binary_is_not_text():
 def test_cp1252_never_replaces_undefined_bytes():
     out = decode(b"plain words with one undefined byte \x81 in them, which cp1252 has no character for")
     assert out["encoding"] != "cp1252"
+
+
+def test_previews_escape_controls_so_a_cr_is_not_a_dot():
+    searcher = Searcher(needles("nick=", ["utf-8", "utf-16le"], True, False), 6, 10)
+    searcher.feed(b"[mirc]\r\nnick=Mr\r\nalt=x\\y\x00" + "nick=Mr\r".encode("utf-16-le"), final=True)
+    ascii_match, wide_match = searcher.matches
+    assert ascii_match["after"] == "Mr\\r\\nal" and ascii_match["before"] == "irc]\\r\\n"
+    assert wide_match["after"] == "Mr\\r"
+    assert preview(b"a\\b\x01.", "utf-8") == "a\\\\b\\x01."
