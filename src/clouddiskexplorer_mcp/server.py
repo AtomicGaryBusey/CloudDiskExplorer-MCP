@@ -57,7 +57,8 @@ is N: an MFT segment on NTFS, an inode on ext, XFS, HFS+ and APFS, the byte offs
 entry on FAT and exFAT, and cdexp's own entry number on UDF. Where ref is null, use the path.
 cdexp messages that say "use export" or "cp" mean cdexp_export, which copies files into the folder a person
 configured (CDEXP_MCP_EXPORT_ROOT) and logs each file's provenance; without that folder it is refused.
-"--extract" options are not offered.
+"--extract" options are not offered; where cdexp says "export them with --extract" (check-disk's regions,
+carved data), use cdexp_export_range on the range it names.
 A deleted FAT entry (cdexp 0bed38b+) carries fat_recovery: a "?" in short_name is its lost first character;
 long_name says whether the long name is tied to it; contents says whether its bytes were read ("contiguous and
 free" is an assumption; "clusters in use again" and "first cluster ambiguous" are not read). Windows 11 clears
@@ -1499,7 +1500,7 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     Unix zoneinfo (/etc/localtime, /etc/timezone), iOS (/db/timezone/localtime and the date and time
     settings), Android (persist.sys.timezone, and its settings with their write-ahead log replayed), and on
     exFAT the UTC offsets stored with timestamps (macOS writes those with the sign inverted; the finding's
-    notes say so). Use it to read local times in logs and documents. Needs the volume's index. An empty
+    notes say so; cdexp_find with utc_offset lists the entries written at each, which tells the writers apart). Use it to read local times in logs and documents. Needs the volume's index. An empty
     `found` means no setting was found, not UTC. `use` names the finding to prefer: Windows' own (location
     "system"), else a Unix, iOS or Android zone when those agree. `offset_then` is the offset in effect when
     the setting was written (null when the device's clock was not set then)."""
@@ -1646,6 +1647,27 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
 REG_LIMIT = 500
 
 
+# Values Windows writes as times, by name and type: a REG_SZ InstallDate (an Uninstall entry's "20040819") is not.
+REGISTRY_TIMES = {("InstallDate", "REG_DWORD"): "unix", ("InstallTime", "REG_QWORD"): "filetime",
+                  ("ShutdownTime", "REG_BINARY"): "filetime"}
+
+
+def _registry_time(value: dict[str, Any]) -> dict[str, Any]:
+    """`time_utc` and `time_format` for a value known to hold a time (CurrentVersion's InstallDate, Windows'
+    ShutdownTime), decoded as cdexp_decode_time would; nothing for any other value."""
+    form = REGISTRY_TIMES.get((str(value.get("name")), str(value.get("type"))))
+    data = value.get("data")
+    try:
+        if form and isinstance(data, str):  # REG_BINARY as hex: 8 bytes, little-endian
+            raw = bytes.fromhex(data)
+            data = int.from_bytes(raw, "little") if len(raw) == 8 else None
+        if form and isinstance(data, int) and data:
+            return {"time_utc": timeconv.convert(data, form)["utc"], "time_format": form}
+    except (ValueError, KeyError):
+        pass
+    return {}
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_registry(
@@ -1664,7 +1686,9 @@ async def cdexp_registry(
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
     REG_DWORD and REG_QWORD values above 2^31 (2^63) also show `signed`, their two's-complement reading:
     right for biases and offsets (TimeZoneInformation), wrong for flags and counts, so `data` keeps the
-    unsigned value. Binary data comes as hex. Pages subkeys and values separately within about 40 KB."""
+    unsigned value. Binary data comes as hex. Values Windows writes as times (InstallDate as a REG_DWORD,
+    InstallTime, ShutdownTime) also show time_utc and time_format. Pages subkeys and values separately within
+    about 40 KB."""
     await _require("registry")
     params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
@@ -1677,6 +1701,7 @@ async def cdexp_registry(
         number = item.get("data")
         if bits and isinstance(number, int) and number >= 1 << (bits - 1):
             item["signed"] = number - (1 << bits)
+        item.update(_registry_time(item))
         values.append(item)
     page_subkeys = _fit(subkeys[subkey_offset:subkey_offset + limit], PAGE_BUDGET // 3)
     page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 2)
@@ -1695,7 +1720,7 @@ async def cdexp_open_inner(
     volume: Volume,
     path: Annotated[str, Field(description=(
         "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later), "
-        "VHD/VHDX, raw image, E01, ISO, DMG or any other image or archive cdexp reads. cdexp refuses, naming "
+        "VHD/VHDX, raw image, E01, ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. cdexp refuses, naming "
         "the format, what it cannot read yet: split or flat VMDKs, VMDK snapshots, QCOW, VDI, AFF"))],
 ) -> dict[str, Any]:
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
@@ -1872,6 +1897,15 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     but each check scans all of it: on a volume of a million entries, expect tens of seconds."""
     info, _ = await client.get("disks", disk)
     fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    # What the volume records about itself: its notes are where a reformat shows ("formatted again ... try
+    # fat-orphans"), and its fs_type is the only one for an at:OFFSET volume, which the layout does not list.
+    metadata: dict[str, Any] | None = None
+    if "volume-metadata" in (await _features() or []):
+        try:
+            metadata, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+        except CdexpApiError:
+            metadata = None
+    fs_type = fs_type or (metadata or {}).get("fs_type")
     segments = ("disks", disk, "volumes", volume, "find")
 
     async def sample(params: dict[str, Any]) -> dict[str, Any]:
@@ -1915,12 +1949,17 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         "refs": ["check-volume with integrity: true", "mlog", "index-slack with old_pages: true", "journal"],
         "apfs": ["check-times (against the volume's snapshots)"],
         "archive": ["check-archive"],
+        "fat": ["fat-orphans (directories of an earlier format or of deleted folders, in free clusters: reads all "
+                "free space)"],
+        "udf": ["udf-history (deleted folders and earlier directory versions on the disc: reads the whole volume)"],
     }.get(fs_type or "", [])
     suggestions += ["check-disk, disk-level (data outside every partition: a reformatted or repartitioned disk "
                     "leaves earlier file systems there)"]
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type,
                               "deleted": deleted, "anomalies": anomalies, "anomalies_checked": checked,
                               "suggested_analyses": suggestions}
+    if metadata and metadata.get("notes"):
+        result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format
     if fs_type != "ntfs":
         result["note"] = ("most anomaly checks read NTFS metadata (extended attributes, 8.3 names, TxF, object IDs) "
                           "and were skipped on this filesystem; only those listed in anomalies_checked ran. Deleted "
@@ -2037,8 +2076,9 @@ async def cdexp_run_analysis(
       volume), found by scanning the free clusters: one row per orphaned directory, then one per entry it
       lists, with first_cluster, data_offset (the volume byte offset of its first cluster), size, contents
       and name_from. Reads all free space: slow on a large remote card. Recover a file with
-      cdexp_read_bytes / cdexp_hash_range / cdexp_export_range at data_offset for size bytes, on the same
-      volume, only when contents is "contiguous and free" (and even then the run is an assumption). No
+      cdexp_read_bytes / cdexp_hash_range / cdexp_export_range with volume set to this volume, offset
+      data_offset and length size (data_offset counts from the volume's start: pass the volume, never add the
+      partition's offset yourself), only when contents is "contiguous and free" (and even then the run is an assumption). No
       options.
     - udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or
       in an earlier directory version on write-once media), found by reading the whole volume for file entries:

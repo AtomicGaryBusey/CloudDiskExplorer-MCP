@@ -1692,3 +1692,30 @@ async def test_deleted_exfat_entries_say_whether_their_bytes_were_read(call):
     # A deleted file whose clusters were reused is not read as its own (cdexp 1cd8cf0 and later).
     assert contents["/staging/stale.bin"] == "clusters in use again"
     assert contents["/trash/deleted.bin"] == "contiguous and free"
+
+
+async def test_registry_shows_times_windows_writes_as_numbers(call, monkeypatch):
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "registry":
+            return {"key": "x", "written": None, "subkeys": [], "values": [
+                {"name": "InstallDate", "type": "REG_DWORD", "data": 1092955707},
+                {"name": "ShutdownTime", "type": "REG_BINARY", "data": "a0b1c5f4e98cc401"},
+                {"name": "InstallDate", "type": "REG_SZ", "data": "20040819"},
+                {"name": "Other", "type": "REG_DWORD", "data": 1092955707}]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    values = (await call("cdexp_registry", disk="ntfs", volume="0", hive="/x"))["values"]
+    assert values[0]["time_utc"] == "2004-08-19T22:48:27Z" and values[0]["time_format"] == "unix"
+    assert values[1]["time_format"] == "filetime" and values[1]["time_utc"].startswith("2004-")
+    assert "time_utc" not in values[2] and "time_utc" not in values[3]  # a date string, and an unknown name
+
+
+async def test_triage_suggests_the_recovery_analyses_and_shows_volume_notes(call):
+    await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
+    out = await call("cdexp_triage", disk="hidden", volume="at:1048576")
+    assert out["fs_type"] == "fat"  # from the volume itself: the layout does not list at: volumes
+    assert any(s.startswith("fat-orphans") for s in out["suggested_analyses"])
+    assert any("formatted elsewhere" in n for n in out["volume_notes"])
