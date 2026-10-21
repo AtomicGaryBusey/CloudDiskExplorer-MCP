@@ -2137,6 +2137,10 @@ async def test_a_search_cut_at_scan_max_bytes_sees_no_false_end(call, indexed_nt
     cut = await call("cdexp_search_file", disk="ntfs", volume="0", path="/big/renamed-201.txt", pattern="e$",
                      regex=True, scan_max_bytes=4)
     assert cut["matches"] == [] and cut["stopped"] == "scan_max_bytes"
+    # A match the cut cannot change is still reported, though its after-context runs past the cut.
+    early = await call("cdexp_search_file", disk="ntfs", volume="0", path="/big/renamed-201.txt", pattern="f",
+                       context=512, scan_max_bytes=4)
+    assert [m["offset"] for m in early["matches"]] == [0] and early["stopped"] == "scan_max_bytes"
     whole = await call("cdexp_search_file", disk="ntfs", volume="0", path="/big/renamed-201.txt", pattern="1$",
                        regex=True)
     assert [m["offset"] for m in whole["matches"]] == [7]  # at the real end, $ still matches

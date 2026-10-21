@@ -886,13 +886,22 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
                                             searcher.feed, scan_max_bytes,
                                             lambda: "max_matches" if searcher.full else None)
     stopped = "scan_max_bytes" if why == "cap" else why
-    if reached_end:  # only a real end is one: at the cap, $, lookahead and greedy matches would see a false end
-        await asyncio.to_thread(searcher.feed, b"", True)
+    await asyncio.to_thread(searcher.feed, b"", True)  # releases matches still waiting for their after-context
+    matches = searcher.matches[:max_matches]
+    if why == "cap":
+        # The scan ended at a cut, not at the file's end: a match that bytes past the cut could still change ($,
+        # lookahead, a greedy run, a longer literal starting before it) is left out, with all after it, so what is
+        # reported is exactly the start of the whole file's matches.
+        hold = max(textutil.REGEX_SPAN if p.length is None else p.length for p in patterns)
+        matches = sorted(matches, key=lambda m: m["offset"])
+        sure = next((i for i, m in enumerate(matches) if m["offset"] + m["length"] + hold > scanned), len(matches))
+        if sure < len(matches):
+            return scanned, reached_end, "scan_max_bytes", matches[:sure]
     if searcher.overflow or (searcher.full and not reached_end):
         stopped = "max_matches"
     elif stopped == "max_matches":
         stopped = None  # exactly max_matches, and the file ended: nothing was left out
-    return scanned, reached_end, stopped, searcher.matches[:max_matches]
+    return scanned, reached_end, stopped, matches
 
 
 @mcp.tool(annotations=READ)
