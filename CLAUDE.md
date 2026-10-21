@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `34b9ca2`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `e76ee55`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -88,7 +88,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   runs, and the value goes to cdexp in a POST body with `transient: true` or `save: false`. Errors and results
   are redacted of it (`vault.redact`). The tools check cdexp's features before any dialog. The value never reaches
   the agent; `store-secret` (a CLI subcommand) stores secrets with the value on stdin. Mutation-checked in
-  `tests/test_vault.py`.
+  `tests/test_vault.py`. Live-tested with the owner at the Mac on 2026-10-21 (real dialog, real op-agents read: Approve,
+  Deny, the cooldown, and a LUKS disk opened and unlocked with nothing leaked).
 - **Nested images (allowed since cdexp 2ecf682, owner-approved):** `open-inner` opens an image *file on a
   saved disk* as a transient disk. It is in memory only, never in sources.json, so it fits the saved-names
   rule. Closing uses `DELETE /api/disks/{name}`, which also removes **saved** disks. `cdexp_close_inner`
