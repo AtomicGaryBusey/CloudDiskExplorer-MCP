@@ -293,6 +293,8 @@ async def test_read_file_variants_reach_slack(call, indexed_meta, expected_meta)
     record = _bytes(await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/owned.txt",
                                variant="record-slack"))
     assert len(record) == summary["size"] and sum(1 for b in record if b) == summary["nonzero"]
+    counted = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/owned.txt", variant="record-slack")
+    assert counted["nonzero"] == summary["nonzero"]
 
 
 async def test_no_stream_points_at_stat_for_extended_attributes(call, indexed_meta):

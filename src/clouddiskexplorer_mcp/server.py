@@ -448,8 +448,10 @@ async def cdexp_read_file(
         body["variant"] = variant
     ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
     data, more = await client.download(("disks", disk, "volumes", volume, "download"), ticket, offset, max_bytes)
+    # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
     return {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
-            "offset": offset, "bytes": len(data), "truncated": more, **_encode(data)}
+            "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more,
+            **_encode(data)}
 
 
 def _encode(data: bytes) -> dict[str, str]:
