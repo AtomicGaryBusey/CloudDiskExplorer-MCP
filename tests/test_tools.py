@@ -1809,3 +1809,73 @@ async def test_fat_times_are_marked_local_in_every_view(call, indexed_ntfs):
     found = (await call("cdexp_find", disk="fat", volume="0", pattern="README.TXT"))["entries"]
     assert found[0]["local_times"] is True
     assert not any("local_times" in e for e in (await call("cdexp_ls", disk="ntfs", volume="0"))["entries"])
+
+
+async def test_disk_info_counts_what_lies_outside_every_volume(call, monkeypatch):
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments == ("disks", "stick"):
+            return {"name": "stick", "size": 4_004_511_744, "volumes": [
+                {"label": "0", "offset": 65536, "size": 1 << 30}, {"label": "0@vss1", "offset": 65536, "size": 1 << 30}]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_disk_info", disk="stick")
+    assert out["outside_volumes_bytes"] == 4_004_511_744 - (1 << 30)  # a shadow copy over its partition counts once
+    assert "check-disk" in out["outside_volumes_note"]
+    whole = await call("cdexp_disk_info", disk="hidden")
+    assert whole["outside_volumes_bytes"] == 0 and "outside_volumes_note" not in whole
+
+
+async def test_volume_offsets_say_where_the_volume_starts_on_the_disk(call, indexed_ntfs):
+    read = await call("cdexp_read_bytes", disk="hidden", volume="at:1048576", offset="0", length=16, encoding="hex")
+    assert read["volume_disk_offset"] == 1048576
+    assert "volume_disk_offset" not in await call("cdexp_read_bytes", disk="hidden", offset="0", length=16)
+    found = await call("cdexp_search_bytes", disk="hidden", volume="at:1048576", pattern="README")
+    assert found["volume_disk_offset"] == 1048576
+    assert (await call("cdexp_search_bytes", disk="ntfs", volume="0", pattern="NTFS", length=512))["volume_disk_offset"] == 0
+    await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
+    out = await call("cdexp_run_analysis", disk="hidden", volume="at:1048576", kind="fat-orphans", wait_seconds=30)
+    assert out["volume_disk_offset"] == 1048576
+
+
+async def test_check_disk_names_the_tool_its_advice_means(call):
+    out = await call("cdexp_run_analysis", disk="hidden", kind="check-disk", wait_seconds=30)
+    assert "cdexp_export_range" in out["next"]
+
+
+async def test_an_empty_index_carries_the_volumes_notes(call, monkeypatch):
+    real_post, real_get = srv.client.post, srv.client.get
+
+    async def post(*segments, body=None):
+        if segments[-1] == "index":
+            return {"job": {"id": 7, "kind": "index", "status": "done", "message": "Indexed in 0.0s (0 names)"}}
+        return await real_post(*segments, body=body)
+
+    async def get(*segments, params=None):
+        if segments[-1] == "metadata":
+            return {"fs_type": "fat", "fields": {}, "notes": ["FSInfo says 261119 of 261120 clusters are free"]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_index_volume", disk="fat", volume="0")
+    assert out["volume_notes"] == ["FSInfo says 261119 of 261120 clusters are free"]
+
+
+async def test_timezone_reports_the_offsets_a_disc_recorded(call, monkeypatch):
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"volume": "0", "fs_type": "udf", "found": []}, {}
+        if segments[-1] == "metadata":
+            return {"fs_type": "udf", "fields": {"recorded": "2015-03-24T20:53:17Z", "recorded_utc_offset": "-04:00",
+                                                 "integrity_recorded_utc_offset": None,
+                                                 "created_utc_offset": "\x1b[31m"}, "notes": []}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert out["volume_recorded_offsets"] == {"recorded_utc_offset": "-04:00"}  # malformed and null ones left out

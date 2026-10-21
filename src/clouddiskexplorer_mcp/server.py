@@ -312,7 +312,43 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     """Open a disk and describe it: image type, size, and its volumes (label, filesystem, size,
     encryption, whether it is locked, whether it is indexed). Use a volume's label in the other tools."""
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
+    outside = _outside_volumes(data)
+    if outside is not None:
+        data["outside_volumes_bytes"] = outside
+        if outside >= 1 << 20 and outside * 20 >= (data.get("size") or 0):
+            data["outside_volumes_note"] = ("a twentieth or more of the disk lies outside every volume: an earlier "
+                                            "file system or other data can sit there (cdexp_run_analysis check-disk "
+                                            "lists it; cdexp_volume_info on at:OFFSET reads one)")
     return {"_untrusted": UNTRUSTED, **data}
+
+
+def _outside_volumes(info: dict[str, Any]) -> int | None:
+    """Bytes of the disk no listed volume covers (shadow copies and containers overlap their partition)."""
+    size, spans = info.get("size"), []
+    for vol in info.get("volumes", []):
+        start, length = vol.get("offset"), vol.get("size")
+        if isinstance(start, int) and isinstance(length, int) and length > 0:
+            spans.append((start, start + length))
+    if not isinstance(size, int) or not spans:
+        return None
+    covered, end = 0, 0
+    for start, stop in sorted(spans):
+        start = max(start, end)
+        if stop > start:
+            covered, end = covered + stop - start, stop
+    return max(0, size - covered)
+
+
+async def _volume_start(disk: str, volume: str) -> int | None:
+    """Where a volume starts on its disk: an at:OFFSET label says, a listed volume has its offset."""
+    if not volume:
+        return None
+    if volume.startswith("at:"):
+        first = volume[3:].split(":")[0]
+        return int(first) if first.isdigit() else None
+    info, _ = await client.get("disks", disk)
+    start = next((v.get("offset") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    return start if isinstance(start, int) else None
 
 
 # -- index and browsing -----------------------------------------------------------------------
@@ -329,6 +365,16 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
                                                 body={"rebuild": True} if rebuild else {}))
     if isinstance(started, dict) and started.get("job"):
         started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
+        job = started["job"]
+        if isinstance(job, dict) and job.get("status") == "done" and "(0 names)" in str(job.get("message")):
+            # An empty index says nothing of why: the volume's own notes do (formatted again, a zeroed root).
+            if "volume-metadata" in (await _features() or []):
+                try:
+                    meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+                    if meta.get("notes"):
+                        started["volume_notes"] = meta["notes"]
+                except CdexpApiError:
+                    pass
     return started
 
 
@@ -667,6 +713,9 @@ async def cdexp_read_bytes(
     start = int(offset, 0) if offset[:2].lower() == "0x" else int(offset)
     out = {"_untrusted": UNTRUSTED, "volume": data.get("volume"), "offset": start, "length": length,
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
+    base = await _volume_start(disk, volume)
+    if base is not None:
+        out["volume_disk_offset"] = base
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
     return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length)}
@@ -1081,6 +1130,9 @@ async def cdexp_search_bytes(
                               "resume": token}
     if align > 1:
         result["align"] = align
+    base = await _volume_start(disk, volume)
+    if base is not None:  # offsets here are the volume's; add this for the disk's (check-disk, disk-wide searches)
+        result["volume_disk_offset"] = base
     if stopped:
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
     if count_only:
@@ -1546,6 +1598,18 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         if isinstance(finding.get("offsets"), dict):
             finding["offsets_utc"] = {_utc_offset(int(k)) or k: n for k, n in finding["offsets"].items()}
     data["offsets_are"] = "minutes east of UTC (the *_utc fields say the same as UTC+HH:MM)"
+    # UDF and ISO 9660 record the writer's UTC offset with each volume time: the zone of the machine that made it.
+    if "volume-metadata" in (await _features() or []):
+        try:
+            meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+        except CdexpApiError:
+            meta = {}
+        recorded = {k: v for k, v in (meta.get("fields") or {}).items()
+                    if k.endswith("_utc_offset") and isinstance(v, str) and re.fullmatch(r"[+-]\d\d:\d\d", v)}
+        if recorded:
+            data["volume_recorded_offsets"] = recorded
+            data["volume_recorded_offsets_are"] = ("the UTC offset the writing machine recorded with each volume time "
+                                                   "(cdexp_volume_info): evidence of its time zone then")
     found = data.get("found", [])
     cautions = []
     # `use` and `caution` are this server's words: they point at findings by index and hold no text from the
@@ -2156,6 +2220,13 @@ async def cdexp_run_analysis(
                         "and deleted in b, or made and deleted between them. So to read it as history, make the "
                         "older image a (the disk argument) and the newer one b (other_disk). Contents are compared "
                         "only with hash; deleted entries only with deleted")}}
+    if kind == "check-disk" and isinstance(started, dict):
+        started = {**started, "next": ("cdexp says \"export them with --extract\": here that is cdexp_export_range "
+                                       "with a region's offset and length (volume empty: disk offsets)")}
+    if kind in ("fat-orphans", "udf-history") and isinstance(started, dict) and volume:
+        base = await _volume_start(disk, volume)
+        if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
+            started = {**started, "volume_disk_offset": base}
     formats = RESULT_FORMATS.get(kind, [])
     if kind == "journal" and options.get("summary"):
         formats = ["txt", "json"]
