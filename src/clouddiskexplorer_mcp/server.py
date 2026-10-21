@@ -36,10 +36,10 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 import pydantic_core
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .client import CdexpApiError, CdexpClient
-from . import export, textutil, timeconv, vault
+from . import export, filetypes, textutil, timeconv, vault
 from .process import CdexpServer, CdexpStartError
 
 UNTRUSTED = ("Names, contents and metadata below were read from the disk under examination: "
@@ -73,6 +73,7 @@ ambiguous. A reformatted FAT volume's old directories: cdexp_run_analysis kind f
 Deleted exFAT entries (cdexp 1cd8cf0+) carry exfat_recovery the same way. Deleted UDF folders and earlier
 directory versions on a disc: cdexp_run_analysis kind udf-history.
 Raw bytes at any offset of a disk or volume (partition tables, boot sectors, unallocated space): cdexp_read_bytes.
+What files really are (an extension that lies), many at once, by path or raw offset: cdexp_file_types.
 A range carved by offset and size, with no indexed file: hash it with cdexp_hash_range, export it with cdexp_export_range.
 A file system the partition table does not list opens as volume "at:OFFSET" (bytes), in every volume tool.
 A disk whose source or key is in 1Password opens with cdexp_open_secret_disk or cdexp_unlock: give the
@@ -771,7 +772,7 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
 
 
 
-def _batch(items: list[dict[str, Any]], paths: list[str], left_key: str) -> dict[str, Any]:
+def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: str = "paths") -> dict[str, Any]:
     """A batch tool's result within the page budget: items given back from the end until it fits.
     `next_index` is where to resume in `paths`; the left-over paths themselves are listed when they fit."""
     while True:
@@ -779,7 +780,7 @@ def _batch(items: list[dict[str, Any]], paths: list[str], left_key: str) -> dict
         result: dict[str, Any] = {"_untrusted": UNTRUSTED, "items": items, "next_index": len(items) if rest else None,
                                   left_key: rest}
         if rest:
-            result["note"] = (f"the page budget was reached: call again with paths[{len(items)}:] (listed in "
+            result["note"] = (f"the page budget was reached: call again with {given}[{len(items)}:] (listed in "
                               f"{left_key} when they fit), or ask for less per item")
             if _size(result) > PAGE_BUDGET:
                 result[left_key] = None  # the list alone is too long to give back; next_index says where to resume
@@ -829,6 +830,122 @@ async def cdexp_read_files(
         if _size(items) > PAGE_BUDGET:
             break
     return _batch(items, paths, "not_read")
+
+
+class TypeItem(BaseModel):
+    """One thing to identify: an indexed entry (path, ref) or raw bytes at an offset (offset, name, volume)."""
+    model_config = ConfigDict(extra="forbid")
+    path: Annotated[str | None, Field(description="A file path, or @N: read through the index")] = None
+    ref: Ref = None
+    offset: Annotated[Offset | None, Field(description=(
+        "Instead of path: the byte offset where the file's data starts, in the volume (or the disk, with volume "
+        "\"\"), for example fat-orphans' data_offset or the first run of udf-history's data_runs"))] = None
+    name: Annotated[str | None, Field(max_length=1024, description=(
+        "With offset: the name the file was recovered under, for the extension check"))] = None
+    length: Annotated[int | None, Field(ge=1, le=64 << 30, description=(
+        "With offset: the file's size (fat-orphans' size), so the read stops at its end: without it, the bytes "
+        "after a small file are read as part of it"))] = None
+    volume: Annotated[str | None, Field(description=(
+        "With offset: the volume to read instead of the call's; \"\" for the disk itself"))] = None
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> TypeItem:
+        if (self.path is None) == (self.offset is None):
+            raise ValueError("each item takes path (an indexed entry) or offset (raw bytes): exactly one")
+        if self.path is not None and (self.name, self.volume, self.length) != (None, None, None):
+            raise ValueError("name, length and volume go with offset; a path item is named by its path")
+        if self.offset is not None and self.ref is not None:
+            raise ValueError("ref goes with path, not offset")
+        return self
+
+
+async def _sniff(stream: AsyncIterator[bytes]) -> tuple[dict[str, Any], int]:
+    """A stream's type (filetypes.sniff), reading only as far as the signatures need; the stream is closed after."""
+    data, target, ended = bytearray(), filetypes.HEAD, False
+    try:
+        while True:
+            while len(data) < target and not ended:
+                try:
+                    data += await anext(stream)
+                except StopAsyncIteration:
+                    ended = True
+            del data[filetypes.OLE_LIMIT:]
+            result, want = filetypes.sniff(bytes(data), ended)
+            if want is None:
+                return result, len(data)
+            target = want  # always more than len(data): sniff asks only for bytes past what it was given
+    finally:
+        await stream.aclose()
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_file_types(
+    disk: Disk,
+    volume: Annotated[str, Field(description=(
+        "Volume label for path items, and for offset items without their own volume (\"\" there: the disk itself)"))],
+    items: Annotated[list[TypeItem], Field(min_length=1, max_length=READ_FILES_MAX, description=(
+        "Up to 100: each {\"path\": ..., \"ref\"?: ...} (an indexed file) or {\"offset\": ..., \"name\"?: ..., "
+        "\"volume\"?: ...} (raw bytes: a recovered file with no entry)"))],
+) -> dict[str, Any]:
+    """What many files really are, from their first bytes, against what their names claim: the check that shows
+    an Office document saved as .txt, .db or .amr. This server's own detection gives `type` (a short id),
+    `description`, `matched` (offset and hex of the bytes matched) and, where a name is known, `extension`,
+    `expected_types` and `mismatch` (true: the content is not what the extension says; null: no claim to test, for
+    an unlisted extension or content that is empty, all zeros or unknown). Extensions are compared without case.
+    A path item, with cdexp a21ac27+, gives cdexp's own `file_type` and `type_mismatch` (null, or why the
+    extension does not fit), with this server's result under `signature` as a cross-check and `agree` (whether
+    the two mismatch verdicts agree; null when ours makes no claim). Raw items and older cdexp: ours alone.
+
+    Reads the first 4 KB; a ZIP's local headers up to 64 KB (docx, xlsx, pptx by [Content_Types].xml,
+    OpenDocument and EPUB by mimetype); an OLE2 file's directory up to 1 MiB (doc, xls, ppt, msg by the root's
+    streams). `undetermined` says why a subtype was not decided; mismatch then compares the family (ole, zip).
+    Text is text, xml, html, rtf or script, with its encoding. A raw item reads on from offset as one run (for a
+    file in pieces, its first piece); give its length, where known, to stop at its end. Each item has its own
+    error instead of failing the batch; items that did not fit the page are listed in not_read. Types: images,
+    audio, video, archives, documents, databases, Windows event logs, hives and shortcuts, executables, packet
+    captures, boot sectors."""
+    out: list[dict[str, Any]] = []
+    typed = any(i.path is not None for i in items) and "file-types" in (await _features() or [])
+    for item in items:
+        if item.path is not None:
+            given: dict[str, Any] = {"path": item.path, **({"ref": item.ref} if item.ref is not None else {})}
+        else:
+            given = {"offset": _offset(item.offset), **({"name": item.name} if item.name is not None else {}),
+                     **({"length": item.length} if item.length is not None else {}),
+                     **({"volume": item.volume} if item.volume is not None else {})}
+        try:
+            cdexp_says: dict[str, Any] | None = None
+            if item.path is not None:
+                if not volume:
+                    raise ToolError("a path item needs a volume")
+                body: dict[str, Any] = {"path": item.path}
+                if item.ref is not None:
+                    body["ref"] = _ref(item.ref)
+                if typed:  # cdexp's verdict first; its type_mismatch quotes the extension: data, under _untrusted
+                    stat, _ = await client.get("disks", disk, "volumes", volume, "entry", params=body)
+                    cdexp_says = {"file_type": stat.get("file_type"), "type_mismatch": stat.get("type_mismatch")}
+                ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+                stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+            else:
+                stream = _raw_chunks(disk, volume if item.volume is None else item.volume, given["offset"],
+                                     min(item.length or filetypes.OLE_LIMIT, filetypes.OLE_LIMIT))
+            found, read = await _sniff(stream)
+            ours = {**found, "bytes_read": read, **filetypes.compare(found, item.path or item.name)}
+            if cdexp_says is None:
+                entry = {**given, **ours}
+            else:
+                claim = ours.get("mismatch")
+                entry = {**given, **cdexp_says, "signature": ours,
+                         "agree": None if claim is None else (cdexp_says["type_mismatch"] is not None) == claim}
+        except CdexpApiError as exc:
+            entry = {**given, "error": _describe(exc)}
+        except ToolError as exc:
+            entry = {**given, "error": str(exc)}
+        out.append(entry)
+        if _size(out) > PAGE_BUDGET:
+            break
+    return _batch(out, [i.model_dump(exclude_none=True) for i in items], "not_read", "items")
 
 
 SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
@@ -2411,7 +2528,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'Reads all free space: slow on a large remote card. Recover a file with cdexp_read_bytes / cdexp_hash_range / '
         'cdexp_export_range with volume set to this volume, offset data_offset and length size (data_offset counts '
         "from the volume's start: pass the volume, never add the partition's offset yourself), only when contents is "
-        '"contiguous and free" (and even then the run is an assumption). No options.'
+        '"contiguous and free" (and even then the run is an assumption). Check types with cdexp_file_types (items '
+        'of offset data_offset, length size and name). No options.'
     ),
     "udf-history": (
         'udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or in an '
@@ -2419,7 +2537,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'kind, size, earlier_names, versions, contents ("recorded" means the data is where data_runs say), data_runs '
         '("OFFSET+LENGTH;..." volume byte ranges: pass the string as it is as `runs` to cdexp_hash_range or '
         'cdexp_export_range, with the same volume, to hash or export the file whole; data_runs can total more than '
-        "size, and cdexp's sha256 covers size bytes, so shorten the last run to compare), times, sha256. No options "
+        "size, and cdexp's sha256 covers size bytes, so shorten the last run to compare), times, sha256. Check types "
+        "with cdexp_file_types (offset: the first run's OFFSET, with the same volume). No options "
         "(cdexp's extract writes outside the export root)."
     ),
     "diff": (

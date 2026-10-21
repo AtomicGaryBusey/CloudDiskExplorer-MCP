@@ -217,6 +217,29 @@ before relying on it. When it was created, it matched an independent `ast` count
 
   An odd byte after UTF-16 text is reported as `trailing_byte`, never dropped. Nothing is decoded with
   replacement characters except an explicitly chosen codec.
+- `cdexp_file_types` (`filetypes.py`) exists because every real-world round's decisive finding on the CFReDS
+  data-leakage media was "extension is not content" (17 Office documents named .amr, .db, .svg, .txt), seen only
+  after 17 read_bytes calls. cdexp has no type column, so the signatures are ours. Rules:
+  - Every server string (type id, description, detail, undetermined) is fixed text from the tables; names,
+    OLE stream names and ZIP member names are only compared, never echoed. The extension comes back only as
+    the `extension` data field, compared with `casefold`.
+  - Reads stop as soon as the type is decided: 4 KB; a ZIP's local headers up to 64 KB (the central directory
+    is at the end, and cdexp's download is sequential, so it would cost the whole file); an OLE2 FAT and
+    directory up to 1 MiB (Office often writes the directory after the streams). Past a limit the subtype is
+    `undetermined` and mismatch compares the family (`ole`, `zip`), never a guess.
+  - OLE2 kind comes from the root storage's own children (its sibling tree), not every directory entry: a
+    presentation embedding a Word document holds WordDocument one storage down. OOXML kind comes from the
+    `...main+xml` content type, not any spreadsheetml mention: a docx with a chart declares the xlsx type as a
+    Default. Then part names (word/, xl/, ppt/), for zips without [Content_Types].xml first or with data
+    descriptors (the next header is found by its signature).
+  - mismatch is null for empty, zeros and unknown content, and for extensions not in the table. A raw item
+    reads on past a small file's end unless `length` is given, so text there can read as unknown.
+  - cdexp a21ac27 (feature `file-types`) types indexed entries itself (its OLE detection follows the FAT and
+    DIFAT chains). Path items then take `file_type` and `type_mismatch` from the entry route, as data under
+    `_untrusted` (cdexp's type_mismatch text quotes the extension), with ours under `signature` and `agree` as
+    a cross-check, because the two can disagree. Raw items, which cdexp does not cover, and older cdexp use
+    ours alone (flat, `matched` holding the signature bytes).
+  Mutation-checked in `tests/test_filetypes.py` and the `file_types` tests of `tests/test_tools.py`.
 - What to build next is decided by consumer agents' friction logs, not by guesses: `evals/run.sh` on
   cdexp's fixtures (three rounds), then `evals/realworld/run.sh` on CFReDS cases (three rounds, 2026-10-21).
   - The fixture rounds drove `with_`, `variant`, `deleted="only"`, the budget, `wait_seconds` and the

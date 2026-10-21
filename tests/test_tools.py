@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
+    "cdexp_file_types",
 }
 
 
@@ -2220,3 +2221,136 @@ async def test_a_byte_search_cut_by_time_says_how_long_the_rest_would_take(call,
     out = await call("cdexp_search_bytes", disk="hidden", pattern="README", max_seconds=1)
     assert out["stopped"] == "max_seconds" and out["bytes_per_second"] > 0
     assert out["estimated_seconds_left"] >= 0
+
+
+# -- cdexp_file_types ------------------------------------------------------------------------------
+
+def _serve(monkeypatch, data: bytes, chunk: int = 1000) -> dict:
+    """srv._raw_chunks replaced by a stream of `data` in small chunks; counts what was pulled and whether the
+    stream was closed."""
+    seen: dict = {"pulled": 0, "closed": 0, "calls": []}
+
+    async def fake(disk, volume, offset, length):
+        seen["calls"].append((disk, volume, offset, length))
+        seen.setdefault("closed_before", []).append(seen["closed"])
+        try:
+            for at in range(0, len(data), chunk):
+                seen["pulled"] += len(data[at:at + chunk])
+                yield data[at:at + chunk]
+        finally:
+            seen["closed"] += 1
+
+    monkeypatch.setattr(srv, "_raw_chunks", fake)
+    return seen
+
+
+async def test_file_types_of_indexed_and_raw_items(call):
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    out = await call("cdexp_file_types", disk="hidden", volume=label, items=[
+        {"path": "/README.TXT"}, {"path": "/no-such-file.doc"}, {"offset": "0x100000", "volume": "", "name": "x.img"},
+        {"offset": "0"}, {"offset": str(HELLO), "volume": "", "name": "hello.pdf", "length": 21},
+        {"offset": str(HELLO), "volume": "", "length": 5}])
+    readme, missing, boot, volstart, hello, hel = out["items"]
+    assert hel["bytes_read"] == 5 and hel["type"] == "text" and hel["length"] == 5
+    assert "untrusted" in out["_untrusted"] and out["next_index"] is None
+    # cdexp a21ac27+ types indexed files itself: its verdict, with ours beside it as a cross-check.
+    assert readme["file_type"] == "text" and readme["type_mismatch"] is None and readme["agree"] is True
+    ours = readme["signature"]
+    assert (ours["type"], ours["encoding"], ours["extension"], ours["mismatch"]) == ("text", "utf-8", "TXT", False)
+    assert ours["bytes_read"] == len(b"hello from a floppy\r\n") and ours["matched"] is None
+    assert "error" in missing and missing["path"] == "/no-such-file.doc"
+    assert boot["type"] == "fat-boot-sector" and boot["offset"] == 1 << 20 and boot["mismatch"] is None
+    assert volstart["type"] == "fat-boot-sector" and "extension" not in volstart  # the volume's own first byte
+    # With length (fat-orphans' size), the read stops at the file's end: text, and not the PDF its name claims.
+    assert hello["type"] == "text" and hello["mismatch"] is True and hello["expected_types"] == ["pdf"]
+    no_volume, = (await call("cdexp_file_types", disk="hidden", volume="", items=[{"path": "/README.TXT"}]))["items"]
+    assert no_volume["error"] == "a path item needs a volume"
+    with pytest.raises(ToolFailed, match="exactly one"):
+        await call("cdexp_file_types", disk="hidden", volume=label, items=[{"path": "/a", "offset": "0"}])
+    with pytest.raises(ToolFailed, match="ref goes with path"):
+        await call("cdexp_file_types", disk="hidden", volume=label, items=[{"offset": "0", "ref": 3}])
+
+
+async def test_file_types_finds_an_office_document_under_another_name(call, monkeypatch):
+    from test_filetypes import SAMPLES, ole
+    seen = _serve(monkeypatch, SAMPLES["docx"] + bytes(1 << 20))
+    out = await call("cdexp_file_types", disk="hidden", volume="", items=[
+        {"offset": "4096", "name": "Recordings/voice.AMR"}, {"offset": "0x10", "volume": "at:1048576"}])
+    amr, other = out["items"]
+    assert (amr["type"], amr["extension"], amr["expected_types"], amr["mismatch"]) == ("docx", "AMR", ["amr"], True)
+    assert amr["matched"] == {"offset": 0, "hex": "504b0304"} and amr["detail"].startswith("[Content_Types]")
+    limit = srv.filetypes.OLE_LIMIT
+    assert seen["calls"] == [("hidden", "", 4096, limit), ("hidden", "at:1048576", 16, limit)]
+    assert seen["pulled"] <= 2 * (srv.filetypes.HEAD + 1000) and seen["closed"] == 2  # the head only
+    assert seen["closed_before"] == [0, 1]  # each stream closed as soon as its type is known
+    # An OLE2 directory 51 KB in: read on to it, and no further.
+    far = ole(["WordDocument", "1Table"], pad_sectors=100)
+    seen = _serve(monkeypatch, far + bytes(1 << 20))
+    doc, = (await call("cdexp_file_types", disk="hidden", volume="", items=[{"offset": "0", "name": "a.db"}]))["items"]
+    assert doc["type"] == "doc" and doc["mismatch"] is True and doc["expected_types"] == ["ole", "sqlite"]
+    assert len(far) <= doc["bytes_read"] < len(far) + 1000 and seen["pulled"] == doc["bytes_read"]
+
+
+async def test_file_types_reads_an_indexed_file_through_its_download(call, monkeypatch):
+    from test_filetypes import SAMPLES
+    await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
+    routes = []
+
+    async def chunks(segments, ticket):
+        routes.append(segments[-1])
+        yield SAMPLES["xls"]
+
+    monkeypatch.setattr(srv.client, "chunks", chunks)
+    item, = (await call("cdexp_file_types", disk="hidden", volume="at:1048576",
+                        items=[{"path": "/README.TXT"}]))["items"]
+    # cdexp read the real bytes (text); ours were served an xls: the cross-check says they disagree.
+    assert routes == ["download"] and item["file_type"] == "text" and item["type_mismatch"] is None
+    assert item["signature"]["type"] == "xls" and item["signature"]["mismatch"] is True and item["agree"] is False
+
+    real_features = srv._features
+
+    async def older():  # a cdexp before file-types: ours alone, flat, and the entry route is not asked
+        return [f for f in (await real_features()) or [] if f != "file-types"]
+
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        assert segments[-1] != "entry"
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv, "_features", older)
+    monkeypatch.setattr(srv.client, "get", get)
+    item, = (await call("cdexp_file_types", disk="hidden", volume="at:1048576",
+                        items=[{"path": "/README.TXT"}]))["items"]
+    assert "file_type" not in item and "signature" not in item
+    assert item["type"] == "xls" and item["mismatch"] is True and item["matched"]["hex"] == "d0cf11e0a1b11ae1"
+
+
+async def test_file_types_passes_cdexps_mismatch_text_as_data(call, monkeypatch, texts):
+    await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        got, extra = await real_get(*segments, params=params)
+        if segments[-1] == "entry":
+            got = {**got, "file_type": "Word document (Office Open XML)",
+                   "type_mismatch": "named .‮TXT\u001b[31m but its contents are a Word document"}
+        return got, extra
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_file_types", disk="hidden", volume="at:1048576", items=[{"path": "/README.TXT"}])
+    item, = out["items"]
+    assert item["type_mismatch"].startswith("named .‮TXT") and item["agree"] is False  # as cdexp gave it
+    assert "untrusted" in out["_untrusted"] and "note" not in out
+
+
+async def test_file_types_stays_within_the_page_budget(call, monkeypatch, texts):
+    seen = _serve(monkeypatch, b"plain text\n")
+    items = [{"offset": str(i), "name": f"{'n' * 900}{i}.txt"} for i in range(100)]
+    out = await call("cdexp_file_types", disk="hidden", volume="", items=items)
+    assert 0 < out["next_index"] < 100 and len(out["items"]) == out["next_index"]
+    assert out["next_index"] < len(seen["calls"]) < out["next_index"] + 5  # reading stops once the page is full
+    assert out["not_read"] is None or out["not_read"][0] == items[out["next_index"]]
+    assert f"items[{out['next_index']}:]" in out["note"]
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
