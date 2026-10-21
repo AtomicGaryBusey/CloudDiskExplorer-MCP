@@ -519,10 +519,54 @@ async def test_read_files_whole_result_stays_within_the_budget(call, texts, inde
     long_paths = ["/" + "d" * 240 + f"/missing-{i}.txt" for i in range(100)]
     out = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=long_paths)
     assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000
-    assert len(out["items"]) + len(out["not_read"]) == 100
+    assert out["next_index"] == len(out["items"]) < 100
+    assert out["not_read"] is None or len(out["items"]) + len(out["not_read"]) == 100
     big = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/$MFT", "/slack.bin"],
                      max_bytes_each=65536, encoding="base64")
     assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000 and "too large" in big["items"][0]["note"]
+
+
+async def test_hash_files_lists_only_what_it_did_not_read(call, texts, indexed_ntfs, expected):
+    paths = [f"/big/{name}" for name in expected["deleted"]] * 2 + ["/" + "q" * 390 + str(i) for i in range(20)]
+    out = await call("cdexp_hash_files", disk=indexed_ntfs, volume="0", paths=paths)
+    assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000
+    assert all("sha256" in item or "error" in item for item in out["items"])
+    if out["next_index"] is not None:
+        assert out["next_index"] == len(out["items"])
+
+
+async def test_old_cdexp_fallback_matches_cdexps_own_rules(call, monkeypatch):
+    rows = [{"path": "/BÜCHER/x.txt", "deleted": False, "kind": "file"},
+            {"path": "/Users/a.txt", "deleted": False, "kind": "file"},
+            {"path": "/users/b.txt", "deleted": False, "kind": "file"}]
+    real_get = srv.client.get
+
+    async def old_find(*segments, params=None):
+        if segments[-1] == "find":
+            return rows, {"X-Cdexp-Truncated": "0"}
+        return await real_get(*segments, params=params)
+
+    _server_mode(monkeypatch, False)
+    monkeypatch.setattr(srv.client, "get", old_find)
+    kept = await call("cdexp_find", disk="meta", volume="0", exclude="/Bücher*")
+    assert "/BÜCHER/x.txt" not in {e["path"] for e in kept["entries"]}  # Unicode case, as cdexp's exclude
+    ntfs = await call("cdexp_find", disk="meta", volume="0", under="/users")
+    assert {e["path"] for e in ntfs["entries"]} == {"/Users/a.txt", "/users/b.txt"}  # NTFS: any case
+
+
+@pytest.mark.parametrize("features, expected", [(["find-filters", "timezone"], True), (["timezone"], False)])
+async def test_declared_features_decide_without_a_probe(monkeypatch, features, expected):
+    calls = []
+
+    async def info(*segments, params=None):
+        calls.append(segments)
+        if segments == ("info",):
+            return {"version": "x", "features": features}, {}
+        raise AssertionError("no probe when features are declared")
+
+    monkeypatch.setattr(srv.client, "get", info)
+    monkeypatch.setattr(srv, "_server_filters", {})
+    assert await srv._find_filters_server_side("ntfs", "0") is expected and calls == [("info",)]
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

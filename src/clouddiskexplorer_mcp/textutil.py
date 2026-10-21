@@ -14,37 +14,57 @@ Encoding = Literal["auto", "utf-8", "utf-16le", "utf-16be", "cp1252", "latin-1",
 
 # Bytes cp1252 leaves undefined; text in that code page does not contain them.
 _CP1252_UNDEFINED = frozenset(b"\x81\x8d\x8f\x90\x9d")
-_TEXT_CONTROLS = frozenset(b"\t\n\r\x0c")
+_TEXT_CONTROLS = frozenset(b"\t\n\r\x0c\x1b")  # \x1b: ANSI colour in logs
 STRINGS_MAX = 2000
+UTF16_MIN_BYTES = 16
 
 
 def _utf8(data: bytes) -> str | None:
-    """UTF-8, allowing a character cut off at the end of the read."""
-    for cut in range(4):
+    """UTF-8, allowing only a character cut off by the end of the read (never other bad bytes)."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if exc.reason != "unexpected end of data" or exc.start < len(data) - 3:
+            return None
         try:
-            return data[: len(data) - cut].decode("utf-8") if cut else data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            if exc.start < len(data) - 3:  # an error before the last few bytes: not UTF-8
-                return None
-    return None
-
-
-def _looks_utf16le(data: bytes) -> bool:
-    """UTF-16LE text in mostly Latin script: a zero high byte in most pairs, and few zero low bytes."""
-    pairs = len(data) // 2
-    if pairs < 2:
-        return False
-    high_zero = sum(1 for i in range(1, pairs * 2, 2) if data[i] == 0)
-    low_zero = sum(1 for i in range(0, pairs * 2, 2) if data[i] == 0)
-    if high_zero < 0.6 * pairs or low_zero > 0.1 * pairs:
-        return False
-    # Little-endian integers of small values have the same shape: require the text to read as text.
-    return _readable(data[: pairs * 2].decode("utf-16-le", errors="replace"))
+            return data[: exc.start].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
 
 
 def _readable(text: str) -> bool:
-    """Text a person would call text: at least 90% printable characters or whitespace."""
-    return sum(1 for c in text if c.isprintable() or c in "\t\r\n\x0c") >= 0.9 * len(text)
+    """Text a person would call text: at least 90% printable characters or whitespace (NBSP included)."""
+    return sum(1 for c in text if c.isprintable() or c.isspace() or c == "\x1b") >= 0.9 * len(text)
+
+
+def _latin_shape(data: bytes, zero_at: int) -> bool:
+    """UTF-16 in mostly Latin script: a zero high byte (at zero_at parity) in most pairs, few zero low bytes."""
+    pairs = len(data) // 2
+    if pairs < 2:
+        return False
+    high_zero = sum(1 for i in range(zero_at, pairs * 2, 2) if data[i] == 0)
+    low_zero = sum(1 for i in range(1 - zero_at, pairs * 2, 2) if data[i] == 0)
+    return high_zero >= 0.6 * pairs and low_zero <= 0.1 * pairs
+
+
+def _utf16(data: bytes, codec: str, strict_shape: bool) -> str | None:
+    """UTF-16 text, if the bytes decode cleanly and read as text. Without the Latin zero-byte shape
+    (Cyrillic, CJK) the bar is higher: no NUL characters and 95% readable, since binary seldom decodes
+    without a lone surrogate and seldom reads as text."""
+    body = data[: len(data) // 2 * 2]
+    try:
+        text = body.decode(codec)
+    except UnicodeDecodeError:
+        return None
+    if strict_shape:
+        return text if _readable(text) else None
+    if len(body) < UTF16_MIN_BYTES or "\x00" in text:
+        return None
+    # Single-byte text (ASCII, cp1252) decodes as printable CJK too; real UTF-16 outside Latin script
+    # has few bytes in the printable ASCII range, single-byte text mostly such bytes.
+    if sum(1 for b in body if 0x20 <= b < 0x7F or b in (9, 10, 13)) >= 0.8 * len(body):
+        return None
+    return text if sum(1 for c in text if c.isprintable() or c.isspace()) >= 0.95 * len(text) else None
 
 
 def _mostly_text(data: bytes) -> bool:
@@ -70,22 +90,45 @@ def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0) -> di
     if encoding != "auto":
         codec = {"utf-16le": "utf-16-le", "utf-16be": "utf-16-be"}.get(encoding, encoding)
         return {"encoding": encoding, "data": data.decode(codec, errors="replace")}
+    # Zero fill after text (file slack, preallocated logs) is set aside, not counted against the text.
+    body = data.rstrip(b"\x00")
+    padding = len(data) - len(body)
+    if padding and len(body) % 2 and data[len(body):len(body) + 1] == b"\x00":
+        body = data[: len(body) + 1]  # UTF-16LE text keeps the zero high byte of its last character
+        padding -= 1
+    out = _auto(body) if body else {"encoding": "base64", "data": ""}
+    if padding and out["encoding"] != "base64":
+        out["trailing_zero_bytes"] = padding
+    elif padding:
+        out = {"encoding": "base64", "data": base64.b64encode(data).decode("ascii")}
+    return out
+
+
+def _auto(data: bytes) -> dict:
     if data.startswith(b"\xef\xbb\xbf"):
         text = _utf8(data[3:])
         if text is not None:
             return {"encoding": "utf-8", "bom": True, "data": text}
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        codec = "utf-16-le" if data[:2] == b"\xff\xfe" else "utf-16-be"
+        le = data[:2] == b"\xff\xfe"
         body = data[2: 2 + (len(data) - 2) // 2 * 2]
-        return {"encoding": codec.replace("-le", "le").replace("-be", "be"), "bom": True,
-                "data": body.decode(codec, errors="replace")}
-    # Before UTF-8: ASCII text in UTF-16LE is valid UTF-8 too (a NUL after every character), while real
+        return {"encoding": "utf-16le" if le else "utf-16be", "bom": True,
+                "data": body.decode("utf-16-le" if le else "utf-16-be", errors="replace")}
+    # Before UTF-8: ASCII text in UTF-16 is valid UTF-8 too (a NUL beside every character), while real
     # UTF-8 text almost never has a NUL in every other byte.
-    if _looks_utf16le(data):
-        return {"encoding": "utf-16le", "data": data[: len(data) // 2 * 2].decode("utf-16-le", errors="replace")}
+    for codec, label, zero_at in (("utf-16-le", "utf-16le", 1), ("utf-16-be", "utf-16be", 0)):
+        if _latin_shape(data, zero_at):
+            text = _utf16(data, codec, strict_shape=True)
+            if text is not None:
+                return {"encoding": label, "data": text}
     text = _utf8(data)
     if text is not None and _readable(text):
         return {"encoding": "utf-8", "data": text}
+    # UTF-16LE in other scripts (Cyrillic, CJK) has no zero bytes to recognise it by; try it before
+    # cp1252, which would otherwise read it as mojibake.
+    text = _utf16(data, "utf-16-le", strict_shape=False)
+    if text is not None:
+        return {"encoding": "utf-16le", "data": text}
     if _mostly_text(data):
         return {"encoding": "cp1252", "data": data.decode("cp1252", errors="replace")}
     return {"encoding": "base64", "data": base64.b64encode(data).decode("ascii")}
@@ -105,7 +148,16 @@ def strings(data: bytes, min_length: int = 4, base_offset: int = 0) -> Iterator[
         yield {"offset": base_offset + offset, "encoding": kind, "text": text}
 
 
-def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: bool) -> list[tuple[str, re.Pattern]]:
+REGEX_SPAN = 4096        # a regex match is found exactly if it is at most this long
+REGEX_RUNAWAY = 1 << 20  # a regex still growing after this much is taken as it stands
+
+
+class Needle:
+    def __init__(self, encoding: str, pattern: re.Pattern, length: int | None):
+        self.encoding, self.pattern, self.length = encoding, pattern, length  # length None: a regex
+
+
+def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: bool) -> list[Needle]:
     """One compiled bytes pattern per encoding. Case folding covers ASCII letters (re.IGNORECASE on bytes)."""
     flags = 0 if case_sensitive else re.IGNORECASE
     out = []
@@ -114,9 +166,10 @@ def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: boo
         if regex:
             if encoding != "utf-8":
                 raise ValueError("regex searches only the utf-8 (and ASCII) form; use a literal for utf-16le")
-            out.append((encoding, re.compile(pattern.encode("utf-8"), flags)))
+            out.append(Needle(encoding, re.compile(pattern.encode("utf-8"), flags), None))
         else:
-            out.append((encoding, re.compile(re.escape(pattern.encode(codec)), flags)))
+            literal = pattern.encode(codec)
+            out.append(Needle(encoding, re.compile(re.escape(literal), flags), len(literal)))
     return out
 
 
@@ -128,39 +181,64 @@ def preview(window: bytes, encoding: str) -> str:
 
 
 class Searcher:
-    """Matches across a stream fed in chunks, including matches that straddle two chunks."""
+    """Non-overlapping matches over a stream fed in chunks, the same as re.finditer over the whole
+    stream would give (for regex matches up to REGEX_SPAN long), in offset order across encodings.
 
-    def __init__(self, patterns: list[tuple[str, re.Pattern]], context: int, max_matches: int, overlap: int = 4096):
-        self.patterns, self.context, self.max_matches = patterns, context, max_matches
-        self.overlap = max(overlap, context * 2)
+    A match is accepted only once no earlier match can still be incomplete: it must start at least the
+    longest needle's length (REGEX_SPAN for a regex) before the end of what has arrived, and have its
+    context after it. Everything not yet decided stays in the buffer, with `context` bytes before it.
+    """
+
+    def __init__(self, needles_: list[Needle], context: int, max_matches: int):
+        self.needles, self.context, self.max_matches = needles_, context, max_matches
+        self.hold = max((n.length or REGEX_SPAN) for n in needles_)
         self.buffer = b""
-        self.start = 0  # stream offset of buffer[0]
+        self.start = 0                                   # stream offset of buffer[0]
+        self.next = {n.encoding: 0 for n in needles_}    # stream offset each needle searches from next
         self.matches: list[dict] = []
-        self._seen: set[tuple[int, str]] = set()
 
     @property
     def full(self) -> bool:
         return len(self.matches) >= self.max_matches
 
     def feed(self, chunk: bytes, final: bool = False) -> None:
+        if self.full:
+            return
         self.buffer += chunk
-        # Matches starting in the last `overlap` bytes wait for the next chunk, unless this is the end.
-        limit = len(self.buffer) if final else max(0, len(self.buffer) - self.overlap)
-        for encoding, pattern in self.patterns:
-            for m in pattern.finditer(self.buffer):
-                if m.start() >= limit or self.full:
+        end = self.start + len(self.buffer)
+        limit = end if final else end - self.hold - self.context  # starts at or before this are decidable
+        found = []
+        for needle in self.needles:
+            pos = self.next[needle.encoding]
+            while True:
+                m = needle.pattern.search(self.buffer, pos - self.start)
+                if m is None:
+                    if final:
+                        pos = end
+                    else:  # nothing in what has arrived; a match can only start this near the end
+                        pos = max(pos, end - (needle.length - 1 if needle.length else REGEX_SPAN))
                     break
-                key = (self.start + m.start(), encoding)
-                if key in self._seen:
-                    continue
-                self._seen.add(key)
-                before = self.buffer[max(0, m.start() - self.context): m.start()]
-                after = self.buffer[m.end(): m.end() + self.context]
-                self.matches.append({"offset": self.start + m.start(), "encoding": encoding,
-                                     "match": preview(m.group(), encoding),
-                                     "before": preview(before, encoding), "after": preview(after, encoding)})
-        if not final and len(self.buffer) > self.overlap:
-            drop = len(self.buffer) - self.overlap
-            self.buffer = self.buffer[drop:]
-            self.start += drop
-        self.matches.sort(key=lambda found: found["offset"])
+                s, e = self.start + m.start(), self.start + m.end()
+                regex_waits = needle.length is None and e + self.context > end and not final
+                if (s > limit or regex_waits) and not (needle.length is None and end - s > REGEX_RUNAWAY):
+                    pos = s  # undecided: search again from here when more has arrived
+                    break
+                found.append((s, needle.encoding, m.start(), m.end()))
+                pos = e if e > s else e + 1
+            self.next[needle.encoding] = pos
+        for s, encoding, a, b in sorted(found):
+            if self.full:
+                break
+            before_from = max(0, a - self.context)
+            if encoding == "utf-16le" and (a - before_from) % 2:
+                before_from += 1  # keep UTF-16 code units aligned with the match
+            after = self.buffer[b: b + self.context]
+            if encoding == "utf-16le":
+                after = after[: len(after) // 2 * 2]
+            self.matches.append({"offset": s, "encoding": encoding, "match": preview(self.buffer[a:b], encoding),
+                                 "before": preview(self.buffer[before_from:a], encoding),
+                                 "after": preview(after, encoding)})
+        # Keep everything still undecided, and the context before it.
+        keep_from = max(self.start, min(self.next.values()) - self.context)
+        self.buffer = self.buffer[keep_from - self.start:]
+        self.start = keep_from

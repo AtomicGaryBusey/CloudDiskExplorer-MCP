@@ -390,13 +390,21 @@ async def cdexp_stat(disk: Disk, volume: Volume,
 
 # cdexp c5b40e0 and later filter find results server-side (deleted=only, under, kind, exclude) before its
 # 5000-row limit. An older cdexp ignores those parameters without an error, so ask once per cdexp process:
-# the new server refuses deleted=2, the old one takes it as "include deleted".
+# from GET /api/info "features" ("find-filters") where cdexp declares them, else by a probe: the new
+# server refuses deleted=2, the old one takes it as "include deleted".
 _server_filters: dict[int, bool] = {}
 
 
 async def _find_filters_server_side(disk: str, volume: str) -> bool:
     generation = await client.generation()
-    if generation not in _server_filters:
+    if generation in _server_filters:
+        return _server_filters[generation]
+    # A cdexp that declares its features says so directly; the probe is for builds before that list.
+    info, _ = await client.get("info")
+    features = info.get("features") if isinstance(info, dict) else None
+    if isinstance(features, list):
+        _server_filters[generation] = "find-filters" in features
+    else:
         try:
             await client.get("disks", disk, "volumes", volume, "find",
                              params={"pattern": "cdexp-mcp-capability-probe", "deleted": "2"})
@@ -408,10 +416,11 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
     return _server_filters[generation]
 
 
-def _name_pattern(pattern: str) -> re.Pattern:
-    """cdexp's wildcard pattern: * and ?, everything else literal, ASCII case ignored."""
+def _name_pattern(pattern: str, ascii_case: bool = True) -> re.Pattern:
+    """cdexp's wildcard pattern: * and ?, everything else literal, case ignored (ASCII only for names,
+    as cdexp's find; any letter for exclude, as cdexp's find_filter)."""
     parts = (".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
-    return re.compile("".join(parts), re.IGNORECASE | re.ASCII | re.DOTALL)
+    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL | (re.ASCII if ascii_case else 0))
 
 
 FindKind = Literal["file", "dir", "symlink", "junction", "other"]
@@ -474,12 +483,16 @@ async def cdexp_find(
         if deleted == "only":
             rows = [r for r in rows if r.get("deleted")]
         if inside:
-            prefix = inside.lower() + "/"
-            rows = [r for r in rows if str(r.get("path", "")).lower().startswith(prefix)]
+            # As cdexp's find_filter: case-insensitive only where the filesystem is.
+            info, _ = await client.get("disks", disk)
+            fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+            fold = (lambda s: s.casefold()) if fs_type in ("ntfs", "fat", "exfat", "refs") else (lambda s: s)
+            prefix = fold(inside) + "/"
+            rows = [r for r in rows if fold(str(r.get("path", ""))).startswith(prefix)]
         if kind:
             rows = [r for r in rows if r.get("kind") in kind]
         if exclude.strip():
-            excluded = _name_pattern(exclude.strip())
+            excluded = _name_pattern(exclude.strip(), ascii_case=False)
             rows = [r for r in rows if not excluded.fullmatch(str(r.get("path", "")))]
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
@@ -543,6 +556,23 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
 
 
 
+def _batch(items: list[dict[str, Any]], paths: list[str], left_key: str) -> dict[str, Any]:
+    """A batch tool's result within the page budget: items given back from the end until it fits.
+    `next_index` is where to resume in `paths`; the left-over paths themselves are listed when they fit."""
+    while True:
+        rest = paths[len(items):]
+        result: dict[str, Any] = {"_untrusted": UNTRUSTED, "items": items, "next_index": len(items) if rest else None,
+                                  left_key: rest}
+        if rest:
+            result["note"] = (f"the page budget was reached: call again with paths[{len(items)}:] (listed in "
+                              f"{left_key} when they fit), or ask for less per item")
+            if _size(result) > PAGE_BUDGET:
+                result[left_key] = None  # the list alone is too long to give back; next_index says where to resume
+        if _size(result) <= PAGE_BUDGET or not items:
+            return result
+        items = items[:-1]
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_read_files(
@@ -575,15 +605,7 @@ async def cdexp_read_files(
         items.append(item)
         if _size(items) > PAGE_BUDGET:
             break
-    # The whole result counts, not_read included: give back items until it fits.
-    while True:
-        not_read = paths[len(items):]
-        result = {"_untrusted": UNTRUSTED, "items": items, "not_read": not_read}
-        if not_read:
-            result["note"] = "the page budget was reached: read not_read in another call, or lower max_bytes_each"
-        if _size(result) <= PAGE_BUDGET or len(items) <= 1:
-            return result
-        items = items[:-1]
+    return _batch(items, paths, "not_read")
 
 
 SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
@@ -598,7 +620,7 @@ async def cdexp_search_file(
     path: Annotated[str, Field(description="File path, or @N")],
     pattern: Annotated[str, Field(min_length=1, description="Text to find (or a regular expression with regex)")],
     regex: Annotated[bool, Field(description="pattern is a Python regular expression over the UTF-8 bytes; "
-                                             "matches are limited to 4 KB")] = False,
+                                             "found exactly when a match is at most 4 KB long")] = False,
     case_sensitive: bool = False,
     encodings: Annotated[list[Literal["utf-8", "utf-16le"]], Field(min_length=1, description=(
         "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le (Windows strings, registry "
@@ -648,7 +670,7 @@ async def cdexp_search_file(
     if not complete:
         result["note"] = ("stopped at max_matches" if searcher.full else
                           f"stopped after scan_max_bytes ({scan_max_bytes}); raise it to read further")
-    result["matches"] = _fit(result["matches"])
+    result["matches"] = _fit(result["matches"], PAGE_BUDGET - _size({k: v for k, v in result.items() if k != "matches"}) - 500)
     if len(result["matches"]) < len(searcher.matches[:max_matches]):
         result["note"] = "more matches than fit a page: lower context or max_matches"
     return result
@@ -668,7 +690,12 @@ async def cdexp_hash_files(
     between two images, or to look it up). Each file has its own error instead of failing the batch."""
     items: list[dict[str, Any]] = []
     for path in paths:
+        if _size(items) > PAGE_BUDGET:
+            break  # the rest is not read at all, so not_hashed means what it says
         try:
+            entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path})
+            if isinstance(entry.get("size"), int) and entry["size"] > max_bytes:
+                raise ToolError(f"{entry['size']} bytes, larger than max_bytes ({max_bytes}); not hashed")
             ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body={"path": path}))
             digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
             size = 0
@@ -676,7 +703,7 @@ async def cdexp_hash_files(
             try:
                 async for chunk in stream_iter:
                     size += len(chunk)
-                    if size > max_bytes:
+                    if size > max_bytes:  # the recorded size was wrong, or absent
                         raise ToolError(f"larger than max_bytes ({max_bytes}); not hashed")
                     for digest in digests:
                         digest.update(chunk)
@@ -689,7 +716,7 @@ async def cdexp_hash_files(
         except ToolError as exc:
             item = {"path": path, "error": str(exc)}
         items.append(item)
-    return {"_untrusted": UNTRUSTED, "items": _fit(items), "not_hashed": paths[len(_fit(items)):]}
+    return _batch(items, paths, "not_hashed")
 
 
 TRIAGE_FILTERS: list[tuple[str, str]] = [
