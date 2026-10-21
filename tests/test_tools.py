@@ -745,7 +745,8 @@ async def test_timezone_says_which_finding_to_use(call, monkeypatch):
 
     monkeypatch.setattr(srv.client, "get", stub)
     out = await call("cdexp_timezone", disk="ntfs", volume="0")
-    assert "Pacific Standard Time" in out["use"] and "UTC-07:00" in out["use"]
+    assert out["use"].startswith("found[0],") and "UTC-07:00" in out["use"]
+    assert "Pacific" not in out["use"] and "/Windows" not in out["use"]  # no text from the evidence
     assert "claim to corroborate" in out["caution"]
 
 
@@ -866,7 +867,8 @@ async def test_timezone_of_an_android_phone(call):
     phone, = [f for f in out["found"] if f["source"] == "Android property"]
     assert phone["name"] == "America/New_York" and phone["offset_then_utc"] == "UTC-04:00"
     assert phone["written_utc"] == "2018-04-03T13:09:54Z" and phone["auto_time_zone"] is True
-    assert "America/New_York" in out["use"] and "UTC-04:00 when written" in out["use"]
+    assert out["use"].startswith(f"found[{out['found'].index(phone)}], the Android property setting")
+    assert "UTC-04:00 when written" in out["use"] and "New_York" not in out["use"]
     assert "auto_time_zone" in out["caution"]
 
 
@@ -876,7 +878,8 @@ async def test_timezone_of_an_iphone(call):
     phone, = [f for f in out["found"] if f["source"] == "iOS"]
     assert phone["name"] == "Europe/Paris" and phone["settings_city"] == "Paris"
     assert phone["offset_then_utc"] == "UTC+02:00" and phone["standard_offset_utc"] == "UTC+01:00"
-    assert "Europe/Paris" in out["use"] and "caution" not in out
+    assert out["use"] == f"found[{out['found'].index(phone)}], the iOS setting (UTC+02:00 when written)"
+    assert "caution" not in out
 
 
 async def test_zones_that_disagree_are_not_chosen_between(call, monkeypatch):
@@ -893,7 +896,11 @@ async def test_zones_that_disagree_are_not_chosen_between(call, monkeypatch):
 
     monkeypatch.setattr(srv.client, "get", stub)
     out = await call("cdexp_timezone", disk="ntfs", volume="0")
-    assert "use" not in out and "disagree" in out["caution"] and "Asia/Kolkata" in out["caution"]
+    assert "use" not in out and "found[0], found[1] disagree" in out["caution"] and "Asia" not in out["caution"]
     found[1]["name"] = "Asia/Kolkata"
     out = await call("cdexp_timezone", disk="ntfs", volume="0")
-    assert "Asia/Kolkata" in out["use"] and "UTC+05:30 when written" in out["use"] and "caution" not in out
+    assert out["use"] == "found[0], the Android property setting (UTC+05:30 when written)" and "caution" not in out
+    found[1]["location"] = "elsewhere"  # a copy anywhere is no vote, for or against
+    found[1]["name"] = "UTC"
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert out["use"].startswith("found[0],") and "disagree" not in out["caution"]

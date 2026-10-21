@@ -857,25 +857,27 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     data["offsets_are"] = "minutes east of UTC (the *_utc fields say the same as UTC+HH:MM)"
     found = data.get("found", [])
     cautions = []
-    system = next((f for f in found if f.get("location") == "system" and not f.get("error")), None)
-    zones = [f for f in found if f.get("source") in ZONE_SOURCES and f.get("name")]
+    # `use` and `caution` are this server's words: they point at findings by index and hold no text from the
+    # evidence (zone names and paths), only the source, from a fixed list, and offsets formatted here.
+    system = next((i for i, f in enumerate(found) if f.get("location") == "system" and not f.get("error")), None)
+    zones = [i for i, f in enumerate(found) if f.get("source") in ZONE_SOURCES and f.get("name")
+             and f.get("location") not in ("older installation", "elsewhere")]
     if system is not None:
-        data["use"] = (f"the system's own setting: {system.get('artifact')} ({system.get('name')}, "
-                       f"{system.get('active_offset_utc') or system.get('standard_offset_utc')} in effect)")
-    elif len({f["name"] for f in zones}) == 1:
-        zone = zones[0]
-        then = zone.get("offset_then_utc")
-        data["use"] = (f"the {zone['source']} setting: {zone.get('artifact')} ({zone['name']}, "
-                       + (f"{then} when written)" if then else
-                          f"standard {zone.get('standard_offset_utc') or 'offset unknown'})"))
+        offset = _utc_offset(found[system].get("active_offset")) or _utc_offset(found[system].get("standard_offset"))
+        data["use"] = f"found[{system}], the system's own Windows setting ({offset or 'offset unknown'} in effect)"
+    elif len({found[i]["name"] for i in zones}) == 1:
+        zone = found[zones[0]]
+        then, standard = _utc_offset(zone.get("offset_then")), _utc_offset(zone.get("standard_offset"))
+        data["use"] = (f"found[{zones[0]}], the {zone['source']} setting ("
+                       + (f"{then} when written)" if then else f"standard {standard or 'offset unknown'})"))
     elif zones:
-        cautions.append("the zones found disagree (" + ", ".join(f"{f['source']} {f.get('artifact')}: {f['name']}"
-                                                              for f in zones) + "): corroborate before choosing one")
+        cautions.append(f"the zones of {', '.join(f'found[{i}]' for i in zones)} disagree: corroborate before "
+                        "choosing one")
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         cautions.append("findings with location \"older installation\" are an earlier Windows' setting, and "
                         "\"elsewhere\" (a collection, an archive, or a copy anyone could put in any folder) is "
                         "a claim to corroborate, not the system's setting")
-    if any(f.get("auto_time_zone") is True for f in zones):
+    if any(found[i].get("auto_time_zone") is True for i in zones):
         cautions.append("the device took its zone from the network (auto_time_zone): the zone found is the one set "
                         "when written (written_utc); a device that travelled used other zones before that")
     if cautions:

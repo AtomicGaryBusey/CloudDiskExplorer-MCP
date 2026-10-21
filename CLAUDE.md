@@ -173,6 +173,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   (decoy hives included) are claims to corroborate. Without one, `use` names a Unix, iOS or Android zone only
   when all of those agree; when they disagree, `caution` lists them and nothing is chosen. A phone with
   `auto_time_zone` took its zone from the network, so the zone found held from `written` on, not before.
+  `use` and `caution` point at findings by index (`found[2]`) and never quote a zone name or path: they are
+  this server's words, and evidence text in them would read as trusted (security review, 2026-10-21).
 - Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
   Digital Corpora (with its citation) wherever docs mention their images.
 
