@@ -633,6 +633,16 @@ async def test_registry_errors_pass_through(call):
         await call("cdexp_registry", disk=disk, volume="0", hive="/Windows/System32/config/SYSTEM", key="No/Such")
 
 
+async def test_timezone_finds_a_system_hive_in_an_archive(call):
+    # cdexp dad5f6e and later search every volume for .../System32/config/SYSTEM, whatever its filesystem.
+    disk = await _winreg(call)
+    out = await call("cdexp_timezone", disk=disk, volume="0")
+    windows = [f for f in out["found"] if f.get("source") == "Windows registry"]
+    assert windows and windows[0]["name"] == "Central Standard Time"
+    assert windows[0]["standard_offset_utc"] == "UTC-06:00" and windows[0]["active_offset_utc"] == "UTC-05:00"
+    assert windows[0]["artifact"].endswith("System32/config/SYSTEM")
+
+
 async def test_timezone_formats_offsets_and_times(call, monkeypatch):
     finding = {"source": "Windows registry", "name": "Central Standard Time", "standard_offset": -360,
                "daylight_offset": -300, "active_offset": -300, "written": "1093453543000000000"}

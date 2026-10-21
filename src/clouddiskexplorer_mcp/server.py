@@ -841,8 +841,9 @@ async def cdexp_registry(
 ) -> dict[str, Any]:
     """One registry key of a hive file on the volume: its last-write time, its subkeys (with theirs) and its
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
-    REG_DWORD and REG_QWORD values above 2^31 (2^63) also show their signed reading, as Windows reads
-    biases. Binary data comes as hex. Pages subkeys and values separately within about 40 KB."""
+    REG_DWORD and REG_QWORD values above 2^31 (2^63) also show `signed`, their two's-complement reading:
+    right for biases and offsets (TimeZoneInformation), wrong for flags and counts, so `data` keeps the
+    unsigned value. Binary data comes as hex. Pages subkeys and values separately within about 40 KB."""
     await _require("registry")
     params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
