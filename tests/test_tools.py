@@ -8,7 +8,7 @@ from mcp import Client
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp.client import api_path
-from clouddiskexplorer_mcp.server import _ref
+from clouddiskexplorer_mcp.server import PAGE_BUDGET, _fit, _ref
 
 EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
@@ -49,7 +49,7 @@ async def test_only_the_read_only_tools_are_offered():
 
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
-    assert {d["name"] for d in disks["disks"]} == {"chain", "floppy", "http", "ntfs"}
+    assert {d["name"] for d in disks["disks"]} == {"chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -76,7 +76,7 @@ async def test_ls_pages_without_overlap(call, indexed_ntfs):
         names += [(e["name"], e["ref"], e["deleted"]) for e in page["entries"]]
         offset = page["next_offset"]
     assert len(names) == len(set(names)) == 295
-    live = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", include_deleted=False, limit=1000)
+    live = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", deleted="exclude", limit=1000)
     assert all(not e["deleted"] for e in live["entries"]) and live["count"] < 295
 
 
@@ -84,7 +84,7 @@ async def test_find_sees_deleted_files(call, indexed_ntfs, expected):
     found = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="file-1??.txt", limit=5000)
     deleted = {e["name"] for e in found["entries"] if e["deleted"]}
     assert set(expected["deleted"]) <= deleted
-    live = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="file-1??.txt", include_deleted=False)
+    live = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="file-1??.txt", deleted="exclude")
     assert not set(expected["deleted"]) & {e["name"] for e in live["entries"]}
 
 
@@ -202,6 +202,86 @@ async def test_saved_names_are_accepted_for_diff(call, indexed_ntfs):
                          options={"other_disk": "ntfs", "other_volume": "0"})
     job = await call("cdexp_job_status", job_id=started["job"]["id"], wait_seconds=60)
     assert job["status"] == "done", job
+
+
+def test_pages_fit_the_budget():
+    entries = [{"name": "x" * 1000}] * 100
+    fitted = _fit(entries)
+    assert 0 < len(fitted) < 100 and len(str(fitted)) <= PAGE_BUDGET + 2000
+    assert _fit([{"name": "y" * (PAGE_BUDGET * 2)}]) == [{"name": "y" * (PAGE_BUDGET * 2)}]  # never empty
+
+
+async def test_ls_deleted_only_lists_exactly_the_deleted_files(call, indexed_ntfs, expected):
+    page = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", deleted="only", limit=1000)
+    assert {e["name"] for e in page["entries"]} == set(expected["deleted"])
+    assert page["total"] == len(expected["deleted"]) and page["next_offset"] is None
+
+
+async def test_ls_total_on_the_last_page(call, indexed_ntfs):
+    page = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", limit=1000)
+    assert page["total"] is None and page["next_offset"]  # the size budget ended this page early
+    while page["next_offset"] is not None:
+        page = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", limit=1000,
+                          offset=page["next_offset"])
+    assert page["total"] == 295
+
+
+async def test_full_pages_stop_at_the_budget_and_continue(call, indexed_ntfs):
+    seen, offset, pages = [], 0, 0
+    while offset is not None:
+        page = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", limit=10000, offset=offset,
+                          full=True)
+        seen += [(e["name"], e["ref"]) for e in page["entries"]]
+        offset, pages = page["next_offset"], pages + 1
+    assert pages > 1 and len(seen) == len(set(seen)) == 295
+
+
+async def test_find_deleted_only(call, indexed_ntfs, expected):
+    found = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*.txt", deleted="only", limit=5000)
+    assert {e["name"] for e in found["entries"]} == set(expected["deleted"])
+
+
+@pytest.mark.parametrize("filters, paths", [
+    (["truncated-times"], {"/stomped.txt"}),
+    (["odd-short-name"], {"/invoice.pdf"}),
+    (["ea"], {"/ea.txt", "/eadir"}),
+    (["object-id"], {"/objid.txt"}),
+])
+async def test_find_with_filters_find_the_planted_artefacts(call, indexed_meta, filters, paths):
+    everything = await call("cdexp_find", disk=indexed_meta, volume="0")
+    found = await call("cdexp_find", disk=indexed_meta, volume="0", with_=filters)
+    found_paths = {e["path"] for e in found["entries"]}
+    assert paths <= found_paths and found["matched"] < everything["matched"], found
+    assert "/Long File Name.txt" not in found_paths
+
+
+async def test_find_rejects_an_unknown_filter(call, indexed_meta):
+    with pytest.raises(ToolFailed):
+        await call("cdexp_find", disk=indexed_meta, volume="0", with_=["no-such-filter"])
+
+
+def _bytes(result) -> bytes:
+    return base64.b64decode(result["data"]) if result["encoding"] == "base64" else result["data"].encode()
+
+
+async def test_read_file_variants_reach_slack(call, indexed_meta, expected_meta):
+    size = expected_meta["slack"]["/slack.bin"]["size"]
+    plain = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/slack.bin", max_bytes=1 << 20)
+    slack = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/slack.bin", variant="slack",
+                       max_bytes=1 << 20)
+    assert plain["bytes"] == size and slack["variant"] == "slack"
+    assert 0 < slack["bytes"] < 65536 and (size + slack["bytes"]) % 512 == 0  # to the end of the cluster
+    # Record slack, checked against the entry's own record_slack summary from cdexp_stat.
+    stat = (await call("cdexp_stat", disk=indexed_meta, volume="0", path="/owned.txt"))["entry"]["ntfs"]
+    summary = stat["record_slack"]
+    record = _bytes(await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/owned.txt",
+                               variant="record-slack"))
+    assert len(record) == summary["size"] and sum(1 for b in record if b) == summary["nonzero"]
+
+
+async def test_no_stream_points_at_stat_for_extended_attributes(call, indexed_meta):
+    with pytest.raises(ToolFailed, match="Extended attributes are not streams"):
+        await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/ea.txt", stream="PAYLOAD.BIN")
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

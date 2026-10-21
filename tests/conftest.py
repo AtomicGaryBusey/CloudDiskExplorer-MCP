@@ -41,7 +41,8 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     ntfs = _gunzip("ntfs-slack.img.gz", work)
     # "chain" and "http" are saved names that are also source prefixes cdexp understands: the check on
     # check-times `also` once let "chain:/unsaved/file:0" through on the strength of them.
-    images = {"ntfs": ntfs, "floppy": _gunzip("floppy-1440.img.gz", work), "chain": ntfs, "http": ntfs}
+    images = {"ntfs": ntfs, "floppy": _gunzip("floppy-1440.img.gz", work), "chain": ntfs, "http": ntfs,
+              "meta": _gunzip("ntfs-meta.img.gz", work)}
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env
@@ -50,6 +51,11 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
 @pytest.fixture(scope="session")
 def expected() -> dict:
     return json.loads((FIXTURES / "ntfs-slack.json").read_text())
+
+
+@pytest.fixture(scope="session")
+def expected_meta() -> dict:
+    return json.loads((FIXTURES / "ntfs-meta.json").read_text())
 
 
 class _OwnedBySession:
@@ -102,10 +108,19 @@ def call(cdexp_server, outputs, seen_tokens):
     return call
 
 
-@pytest.fixture
-async def indexed_ntfs(call):
-    started = await call("cdexp_index_volume", disk="ntfs", volume="0")
+async def _indexed(call, disk: str) -> str:
+    started = await call("cdexp_index_volume", disk=disk, volume="0")
     if started.get("job"):
         job = await call("cdexp_job_status", job_id=started["job"]["id"], wait_seconds=60)
         assert job["status"] == "done", job
-    return "ntfs"
+    return disk
+
+
+@pytest.fixture
+async def indexed_ntfs(call):
+    return await _indexed(call, "ntfs")
+
+
+@pytest.fixture
+async def indexed_meta(call):
+    return await _indexed(call, "meta")

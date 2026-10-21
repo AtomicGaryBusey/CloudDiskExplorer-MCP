@@ -13,7 +13,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -77,9 +76,10 @@ class CdexpServer:
             [executable, "gui", "--no-browser", "--port", "0"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            # Diagnostics for the MCP client's log. cdexp scrubs its own error lines, but a job's unexpected
-            # exception is printed as a raw traceback (reported upstream).
-            stderr=sys.stderr,
+            # Inherit file descriptor 2, the MCP client's log: cdexp scrubs its own error lines, but a job's
+            # unexpected exception is printed as a raw traceback (reported upstream). Not `sys.stderr`:
+            # a host may have replaced it with an object that has no file descriptor (io.UnsupportedOperation).
+            stderr=None,
             text=True,
             encoding="utf-8",
             errors="replace",
