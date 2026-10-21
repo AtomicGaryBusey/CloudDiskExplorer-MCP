@@ -4,6 +4,17 @@ An MCP server that lets AI agents drive `cdexp`, the command-line tool of Cloud 
 (CDE). CDE browses and extracts files from Azure, AWS and GCP disk snapshots and from local
 images without downloading the whole disk.
 
+## Remotes
+
+- `origin` fetches from **Hobby Forgejo** (primary):
+  `https://hobbygit.aurora.zebeth.ai/HobbyClaude/CloudDiskExplorer-MCP`. It pushes to Hobby Forgejo and
+  to **GitHub** (secondary), `https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP`. Both repos
+  are private.
+- **Every commit and every push goes to both, always.** `.git/hooks/post-commit` runs
+  `git push origin <branch>` after each commit. Hooks are not versioned, so a fresh clone needs the hook
+  added again, and needs `git remote set-url --add --push origin` for both URLs.
+- `github` is a fetch-only convenience remote for GitHub alone. Never push to it on its own.
+
 ## Upstream
 
 - Source: `/Users/aharmon/AzureVhdExplorer` (Python ≥3.10, package `cdexp`, AGPL-3.0-or-later).
