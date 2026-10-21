@@ -29,7 +29,7 @@ def test_folder_stays_inside_the_root(tmp_path):
     outside = tmp_path.parent / "outside-the-root"
     (base / "link").symlink_to(outside, target_is_directory=True)
     for name in ("../x", "/etc", "a/../../b", "a/./b", "", "a//b", "link/x", "link", "bad\x1bname", ".cdexp-mcp",
-                 "x/.hidden"):
+                 "x/.hidden", "C:", "a/C:x", "a:b"):
         with pytest.raises(export.ExportError):
             export.folder(base, name)
     assert not outside.exists() and not (base / ".cdexp-mcp").exists()

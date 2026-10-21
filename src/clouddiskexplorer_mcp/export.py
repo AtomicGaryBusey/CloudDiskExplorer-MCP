@@ -21,7 +21,7 @@ import io
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 ROOT_ENV = "CDEXP_MCP_EXPORT_ROOT"
@@ -65,6 +65,9 @@ def _parts(name: str) -> list[str]:
         raise ExportError(f"folder parts may not start with a dot: {name!r}")
     if any(not p.isprintable() or len(p.encode()) > 255 for p in parts):
         raise ExportError(f"folder has an unprintable or over-long part: {name!r}")
+    # A drive ("C:") or a colon would leave the root on Windows; macOS shows ":" as "/" in Finder.
+    if any(":" in p or PureWindowsPath(p).anchor for p in parts):
+        raise ExportError(f"folder parts may not hold a colon or a drive: {name!r}")
     return parts
 
 
@@ -74,6 +77,8 @@ def folder(base: Path, name: str) -> Path:
     manifest). Creating the last part fails if it exists, also as another case or Unicode form on a
     filesystem that folds them, so two exports never share a folder, not even when they run at once."""
     parts = _parts(name)
+    if not base.joinpath(*parts).resolve().is_relative_to(base):  # before anything is created
+        raise ExportError(f"folder resolves outside the export root: {name!r}")
     target = base
     for part in parts[:-1]:  # one level at a time, so that a symbolic link is refused before anything is created
         target = target / part
