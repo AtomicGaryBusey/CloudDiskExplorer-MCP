@@ -19,8 +19,9 @@ images without downloading the whole disk.
 
 This project has a CodeGraph index (`.codegraph/`, created 2026-10-21). Query it before grep or Read, with
 `codegraph_explore` (projectPath this folder) or `codegraph explore`. Only `.codegraph/.gitignore` is
-committed; the database stays local. A file watcher keeps it in sync; `codegraph sync .` catches it up by
-hand if needed. When it was created, it matched an independent `ast` count exactly: 12 Python files and
+committed; the database stays local. No CodeGraph daemon was running for this project when it was created
+(a daemon, when one runs here, keeps the index current). So after changing files, run `codegraph sync .`
+before relying on it. When it was created, it matched an independent `ast` count exactly: 12 Python files and
 2 shell scripts, 233 functions (one of them the shell `setup()`), 23 methods and 8 classes. Its callers of
 `_fit` were exactly the six functions `ast` found.
 
