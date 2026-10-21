@@ -467,6 +467,84 @@ async def test_a_write_failing_part_way_counts_what_landed(call, export_root, mo
         assert end["record"] == "end" and end["status"] == "failed" and end["bytes_written"] == 1324
 
 
+# -- runs: one file in several pieces (udf-history's data_runs) ----------------------------------
+
+FLOPPY = "at:1048576"
+
+
+async def test_range_export_of_runs_writes_them_joined_and_logs_each_run(call, export_root, monkeypatch):
+    import clouddiskexplorer_mcp.server as srv
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 1000)
+    data = await _raw(9216, 3000, FLOPPY) + await _raw(0, 512, FLOPPY)
+    out = await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="9216+3000;0x0+512",
+                     purpose="a_gift_from_you.gif, two runs", folder="gift")
+    file = export_root / "gift" / "hidden-at-1048576-runs-9216-3512.bin"
+    assert out["file"] == str(file) and file.read_bytes() == data and out["status"] == "done"
+    runs = [{"offset": 9216, "length": 3000}, {"offset": 0, "length": 512}]
+    assert out["runs"] == runs and out["length"] == 3512 and "offset" not in out and "short" not in out
+    assert out["sha256"] == hashlib.sha256(data).hexdigest() and out["check"] == {"verified": True}
+    for log in (export_root / "gift" / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
+        start, record, end = _records(log)
+        assert start["requested"] == {"disk": "hidden", "volume": FLOPPY, "runs": runs, "length": 3512}
+        assert record["source"] == {"disk": "hidden", "disk_source": start["disk_source"], "volume": FLOPPY,
+                                    "runs": runs, "length": 3512, "size": 1474560}
+        assert record["bytes"] == 3512 and record["hashes"]["sha256"] == out["sha256"]
+        assert "overlapping_runs" not in start and "overlapping_runs" not in record
+        assert end["status"] == "done" and end["bytes_written"] == 3512
+    shared = await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="0+512;256+512",
+                        purpose="overlapping", folder="overlap")
+    assert "runs[0] and runs[1] share bytes" in shared["overlapping_runs"]
+    start, record, _ = _records(export_root / "overlap" / export.LOG_NAME)
+    assert start["overlapping_runs"] == record["overlapping_runs"] == shared["overlapping_runs"]
+
+
+def test_range_file_names_for_runs():
+    assert export.range_file_name("hidden", FLOPPY, 9216, 3512, runs=True) == "hidden-at-1048576-runs-9216-3512.bin"
+    longest = export.range_file_name("d" * 200, "v" * 200, (1 << 64) - 1, 1 << 36, runs=True)
+    assert len(longest) <= 200 and export.file_name(longest) == longest
+
+
+async def test_range_export_refuses_bad_runs_before_making_anything(call, export_root):
+    from test_tools import BAD_RUNS
+    for runs, why in BAD_RUNS.items():
+        with pytest.raises(ToolFailed, match=why):
+            await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs=runs, purpose="bad", folder="bad")
+    with pytest.raises(ToolFailed, match="not both"):
+        await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="0+1", offset="0", purpose="both")
+    with pytest.raises(ToolFailed, match="give offset and length"):
+        await call("cdexp_export_range", disk="hidden", volume=FLOPPY, purpose="neither")
+    with pytest.raises(ToolFailed, match=r"runs\[1\] .* past the end of volume at:1048576"):
+        await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="0+512;1474000+561", purpose="past")
+    assert list(export_root.iterdir()) == []
+
+
+async def test_free_space_for_runs_counts_them_all(call, export_root, monkeypatch):
+    import os
+    # Each run fits alone; the two together do not.
+    monkeypatch.setattr(os, "statvfs", _statvfs(export.FREE_RESERVE + 1023, 1 << 40))
+    with pytest.raises(ToolFailed, match="1024 bytes do not fit"):
+        await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="0+512;1024+512", purpose="full")
+    assert list(export_root.iterdir()) == []
+
+
+async def test_a_run_ending_short_fails_the_export_in_its_end_record(call, export_root, monkeypatch):
+    import clouddiskexplorer_mcp.server as srv
+
+    def uneven(disk, volume, offset, length):
+        async def chunks():
+            yield b"r" * (length - 1 if offset == 0 else length + 1)
+        return chunks()
+    monkeypatch.setattr(srv, "_raw_chunks", uneven)
+    with pytest.raises(ToolFailed, match=r"runs\[0\] \(0\+100\) gave 99 of its 100 bytes.*left in place, incomplete"):
+        await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="0+100;512+100", purpose="short",
+                   folder="short")
+    for log in (export_root / "short" / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
+        records = _records(log)
+        assert [r["record"] for r in records] == ["export", "end"]
+        assert records[-1]["status"] == "failed" and "runs[0] (0+100) gave 99" in records[-1]["error"]
+        assert records[-1]["bytes_written"] == (export_root / "short" / records[0]["file_name"]).stat().st_size
+
+
 def _no_end_record(monkeypatch):
     import errno
     real = export.append

@@ -1331,6 +1331,100 @@ async def test_hash_range_limits(call):
         await call("cdexp_hash_range", disk="nonexistent", offset="0", length=1)
 
 
+# -- raw ranges: runs (udf-history's data_runs), hashed as one file ------------------------------
+
+FLOPPY = "at:1048576"
+FLOPPY_SIZE = 1474560
+
+
+async def test_hash_range_of_runs_is_the_hash_of_the_runs_joined_in_order(call, monkeypatch):
+    joined = await _raw(FLOPPY, 9216, 3000) + await _raw(FLOPPY, 0, 512) + await _raw(FLOPPY, 1474000, 560)
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 1000)  # blocks that straddle the runs' boundaries
+    out = await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="9216+3000;0x0+512;1474000+560")
+    assert {k: out[k] for k in ("bytes", "md5", "sha1", "sha256")} == _hashes(joined)
+    assert out["runs"] == [{"offset": 9216, "length": 3000}, {"offset": 0, "length": 512},
+                           {"offset": 1474000, "length": 560}]
+    assert out["length"] == 4072 and out["size"] == FLOPPY_SIZE and "offset" not in out
+    assert "short" not in out and "overlapping_runs" not in out
+    # Order is the file's order: the same runs the other way round are another file.
+    back = await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="1474000+560;0+512;9216+3000")
+    assert back["sha256"] != out["sha256"] and back["bytes"] == 4072
+
+
+async def test_hash_range_runs_must_be_read_whole(call, monkeypatch):
+    # A run past the end is refused before anything is read: never a hash of the part that is there.
+    reads = []
+    real = srv._raw_chunks
+
+    def counting(*args):
+        reads.append(args)
+        return real(*args)
+    monkeypatch.setattr(srv, "_raw_chunks", counting)
+    with pytest.raises(ToolFailed, match=r"runs\[1\] \(1474000\+561\) ends at 1474561, past the end of volume "
+                                         r"at:1048576 \(1474560 bytes\).*nothing was read"):
+        await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="0+512;1474000+561")
+    assert reads == []
+    # A run that ends short while read fails, even when a later run's extra bytes make up the total.
+    def uneven(disk, volume, offset, length):
+        async def chunks():
+            yield bytes(length - 1 if offset == 0 else length + 1)
+        return chunks()
+    monkeypatch.setattr(srv, "_raw_chunks", uneven)
+    with pytest.raises(ToolFailed, match=r"runs\[0\] \(0\+100\) gave 99 of its 100 bytes.*no hash"):
+        await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="0+100;512+100")
+
+
+async def test_hash_range_max_seconds_covers_all_the_runs(call, monkeypatch):
+    # Each run alone is within max_seconds; the two together are not.
+    def slow(disk, volume, offset, length):
+        async def chunks():
+            import asyncio
+            await asyncio.sleep(0.7)
+            yield bytes(length)
+        return chunks()
+    monkeypatch.setattr(srv, "_raw_chunks", slow)
+    with pytest.raises(ToolFailed, match=r"max_seconds \(1 s\) with 100 of 200 bytes read.*none is given"):
+        await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="0+100;512+100", max_seconds=1)
+
+
+async def test_hash_range_runs_note_runs_that_share_bytes(call):
+    out = await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="1024+100;0+512;500+100")
+    assert "runs[1] and runs[2] share bytes" in out["overlapping_runs"] and "forged" in out["overlapping_runs"]
+    assert out["sha256"] == _hashes(await _raw(FLOPPY, 1024, 100) + await _raw(FLOPPY, 0, 512)
+                                    + await _raw(FLOPPY, 500, 100))["sha256"]
+    touching = await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="0+512;512+512")
+    assert "overlapping_runs" not in touching
+
+
+BAD_RUNS = {
+    "0+512;": r"runs\[1\] is ''",
+    "0+512; 512+1": r"runs\[1\] is ' 512\+1'",
+    "0-512": r"runs\[0\] is '0-512'.*OFFSET\+LENGTH",
+    "0x+1": r"runs\[0\]",
+    "0+0x10": r"runs\[0\]",
+    "012+1": r"runs\[0\]",
+    "0+512,512+1": r"runs\[0\]",
+    "0+512;512+0": r"runs\[1\] \(512\+0\) is empty",
+    ";".join(["0+1"] * 4097): "4097 runs: at most 4096",
+    "0+34359738368;0+34359738369": "total 68719476737 bytes: at most 68719476736",
+}
+
+
+async def test_hash_range_refuses_bad_runs(call):
+    for runs, why in BAD_RUNS.items():
+        with pytest.raises(ToolFailed, match=why):
+            await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs=runs)
+    # The limits themselves are taken (checked by the parser: each run costs a raw ticket, ~45 ms here).
+    assert srv._parse_runs(";".join(["0x10+1"] * 4096)) == [(16, 1)] * 4096
+    assert srv._parse_runs("0+34359738368;0+34359738368") == [(0, 1 << 35)] * 2
+    for both in ({"offset": "0"}, {"length": 1}, {"offset": "0", "length": 1}):
+        with pytest.raises(ToolFailed, match="either runs, or offset and length: not both"):
+            await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="0+1", **both)
+    for neither in ({}, {"offset": "0"}, {"length": 1}):
+        with pytest.raises(ToolFailed, match="give offset and length .* or runs"):
+            await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, **neither)
+
+
 async def test_deleted_fat_entries_say_how_far_they_can_be_trusted(call):
     await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
     listed = await call("cdexp_ls", disk="fat", volume="0", deleted="only")

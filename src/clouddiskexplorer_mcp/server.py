@@ -1394,12 +1394,95 @@ RangeVolume = Annotated[str, Field(description=(
     "Empty: the disk as the image describes it (an encrypted volume's bytes as stored). A volume label (or "
     "at:OFFSET): offsets from the volume's first byte, decrypted when it is unlocked"))]
 MaxSeconds = Annotated[float, Field(ge=1, le=RANGE_SECONDS_MAX, description=(
-    "Give up after this long (default 300 s). A range not read to its end has no hash: the tool fails "
-    "instead of reporting a hash of part of it"))]
+    "Give up after this long (default 300 s), for all the runs together. A range not read to its end has no "
+    "hash: the tool fails instead of reporting a hash of part of it"))]
+RUNS_MAX = 4096
+RangeOffset = Annotated[Offset | None, Field(description=(
+    "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63). With length; "
+    "leave both out to give runs instead"))]
+OptionalLength = Annotated[RangeLength | None, Field(description=(
+    "Bytes from offset (at most 64 GiB). Past the end of the disk or volume, the range stops there, and the "
+    "result says so. With offset; leave both out to give runs instead"))]
+Runs = Annotated[str, Field(max_length=RUNS_MAX * 44, description=(
+    "Instead of offset and length: the byte runs that make up one file, read in this order and joined, as "
+    "cdexp's data_runs give them: \"OFFSET+LENGTH;OFFSET+LENGTH;...\" (decimal; an offset may also be 0x hex), "
+    "for example udf-history's data_runs, passed as they are, with the same volume. At most 4096 runs, none "
+    "empty, at most 64 GiB in all. Every run must lie inside the disk or volume: one that does not is refused, "
+    "and one that ends short fails, with no hash"))]
+_RUN = re.compile(r"(0|[1-9][0-9]{0,19}|0[xX][0-9a-fA-F]{1,16})\+([0-9]{1,20})")
 
 
 def _offset(text: str) -> int:
     return int(text, 16) if text[:2].lower() == "0x" else int(text)
+
+
+def _parse_runs(text: str) -> list[tuple[int, int]]:
+    """cdexp's data_runs, "OFFSET+LENGTH;...", as (offset, length) pairs in the order given: refused, never
+    repaired, unless every run is well formed and non-empty, there are at most RUNS_MAX, and they total at most
+    RANGE_MAX bytes."""
+    parts = text.split(";")
+    if len(parts) > RUNS_MAX:
+        raise ToolError(f"runs has {len(parts)} runs: at most {RUNS_MAX} are taken. Hash or export the file in "
+                        "parts, or the range its runs span")
+    runs = []
+    for i, part in enumerate(parts):
+        match = _RUN.fullmatch(part)
+        if not match:
+            raise ToolError(f"runs[{i}] is {part[:60]!r}: each run is OFFSET+LENGTH (decimal, or a 0x offset), "
+                            "separated by ';' with no spaces, as cdexp's data_runs give them")
+        length = int(match[2])
+        if length == 0:
+            raise ToolError(f"runs[{i}] ({part}) is empty: every run needs a length of at least 1")
+        runs.append((_offset(match[1]), length))
+    if (total := sum(n for _, n in runs)) > RANGE_MAX:
+        raise ToolError(f"the runs total {total} bytes: at most {RANGE_MAX} (64 GiB) are taken")
+    return runs
+
+
+def _spans(offset: str | None, length: int | None, runs: str) -> list[tuple[int, int]] | None:
+    """The runs, or None for one range (offset and length): one or the other, never both, never neither."""
+    if runs:
+        if offset is not None or length is not None:
+            raise ToolError("give either runs, or offset and length: not both")
+        return _parse_runs(runs)
+    if offset is None or length is None:
+        raise ToolError("give offset and length (one range), or runs (several, read as one file)")
+    return None
+
+
+def _overlaps(runs: list[tuple[int, int]]) -> dict[str, str]:
+    """A note when runs share bytes. They are allowed: the file is what its runs say, and refusing would leave
+    hashing the runs one by one, the friction runs exist to remove. But a filesystem does not store one file's
+    runs over each other, so the note goes into the result and the provenance records."""
+    ordered = sorted(range(len(runs)), key=lambda i: runs[i])
+    pairs, reach, last = [], -1, -1
+    for i in ordered:
+        if runs[i][0] < reach:
+            pairs.append((min(last, i), max(last, i)))
+        if runs[i][0] + runs[i][1] > reach:
+            reach, last = runs[i][0] + runs[i][1], i
+    if not pairs:
+        return {}
+    named = ", ".join(f"runs[{a}] and runs[{b}]" for a, b in pairs[:5])
+    return {"overlapping_runs": f"{named}{' and more' if len(pairs) > 5 else ''} share bytes: they are read as "
+                                "given, but a filesystem does not store one file's runs over each other, so the "
+                                "metadata they came from may be damaged or forged"}
+
+
+def _run_list(runs: list[tuple[int, int]]) -> list[dict[str, int]]:
+    """The runs as results and provenance records give them: in the order read, each with its offset and length."""
+    return [{"offset": offset, "length": length} for offset, length in runs]
+
+
+def _check_runs(volume: str, size: int | None, runs: list[tuple[int, int]]) -> None:
+    """Refuse, before anything is read or made, a run that does not lie inside the disk or volume."""
+    if size is None:
+        return
+    for i, (offset, length) in enumerate(runs):
+        if offset + length > size:
+            what = f"volume {volume}" if volume else "the disk"
+            raise ToolError(f"runs[{i}] ({offset}+{length}) ends at {offset + length}, past the end of {what} "
+                            f"({size} bytes): every run must be read whole, so nothing was read")
 
 
 def _absorb(digests: list, block: bytes, fd: int | None, progress: dict[str, int]) -> None:
@@ -1447,12 +1530,18 @@ async def _range_size(disk: str, volume: str, offset: int) -> int | None:
     return int(size) if isinstance(size, int) or (isinstance(size, str) and size.isdigit()) else None
 
 
-async def _read_range(disk: str, volume: str, offset: int, length: int, size: int | None, max_seconds: float,
-                      progress: dict[str, int], fd: int | None = None) -> dict[str, Any]:
-    """MD5, SHA-1 and SHA-256 of the whole range (also written to fd), or an error: never a hash of part of it.
-    progress["bytes"] counts whole blocks hashed (and written) so far; with fd, progress["written"] counts every
-    byte written, a failed block's too."""
-    expected = length if size is None else min(length, size - offset)
+async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size: int | None, max_seconds: float,
+                      progress: dict[str, int], fd: int | None = None, whole: bool = False) -> dict[str, Any]:
+    """MD5, SHA-1 and SHA-256 of the spans (offset, length), read in order and joined (also written to fd), or an
+    error: never a hash of part of them. One span may stop at the end of the disk or volume; with `whole` (runs),
+    each must give exactly its length. max_seconds bounds them all together. progress["bytes"] counts whole
+    blocks hashed (and written) so far; with fd, progress["written"] counts every byte written, a failed
+    block's too."""
+    if whole:
+        expected = sum(n for _, n in spans)
+    else:
+        (offset, length), = spans
+        expected = length if size is None else min(length, size - offset)
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
     block = bytearray()
 
@@ -1470,14 +1559,19 @@ async def _read_range(disk: str, volume: str, offset: int, length: int, size: in
 
     try:
         async with asyncio.timeout(max_seconds):
-            stream = _raw_chunks(disk, volume, offset, length)
-            try:
-                async for chunk in stream:
-                    block += chunk
-                    if len(block) >= RANGE_BLOCK:
-                        await flush()
-            finally:
-                await stream.aclose()
+            for i, (offset, length) in enumerate(spans):
+                stream, got = _raw_chunks(disk, volume, offset, length), 0
+                try:
+                    async for chunk in stream:
+                        got += len(chunk)
+                        block += chunk
+                        if len(block) >= RANGE_BLOCK:
+                            await flush()
+                finally:
+                    await stream.aclose()
+                if whole and got != length:
+                    raise ToolError(f"runs[{i}] ({offset}+{length}) gave {got} of its {length} bytes: every run "
+                                    "must be read whole, and no hash is given for an incomplete read")
             if block:
                 await flush()
     except TimeoutError:
@@ -1503,21 +1597,35 @@ def _short(volume: str, size: int | None, offset: int, length: int, got: int) ->
 @cdexp_errors
 async def cdexp_hash_range(
     disk: Disk,
-    offset: Offset,
-    length: RangeLength,
+    offset: RangeOffset = None,
+    length: OptionalLength = None,
+    runs: Runs = "",
     volume: RangeVolume = "",
     max_seconds: MaxSeconds = RANGE_SECONDS,
 ) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume, without an index: a file carved by offset
     and size, a partition, a gap between partitions, unallocated space. `bytes` is what was hashed: less than
     `length` only where the range runs past the end (`short` says so). The whole range is read, over the
-    network for a cloud disk; a range not read to its end within max_seconds fails, and has no hash."""
+    network for a cloud disk; a range not read to its end within max_seconds fails, and has no hash.
+
+    Or, with runs instead of offset and length, a file stored in several pieces (udf-history's data_runs): the
+    runs are read in the order given and hashed as one file. Each must be read whole; a run past the end is
+    refused, one that ends short fails, and neither gives a hash. `overlapping_runs` notes runs that share bytes.
+    data_runs can total more than the file's size (the last run counted in whole blocks): cdexp's sha256 covers
+    `size` bytes, so to compare with it, shorten the last run until the runs total `size`."""
     await _require("raw-read", "415b92b")
-    start = _offset(offset)
-    size = await _range_size(disk, volume, start)
-    got = await _read_range(disk, volume, start, length, size, max_seconds, {"bytes": 0})
-    return {"disk": disk, "volume": volume or None, "offset": start, "length": length, "size": size, **got,
-            **_short(volume, size, start, length, got["bytes"])}
+    runs_given = _spans(offset, length, runs)
+    if runs_given is None:
+        start = _offset(offset)  # type: ignore[arg-type]
+        size = await _range_size(disk, volume, start)
+        got = await _read_range(disk, volume, [(start, length)], size, max_seconds, {"bytes": 0})
+        return {"disk": disk, "volume": volume or None, "offset": start, "length": length, "size": size, **got,
+                **_short(volume, size, start, length, got["bytes"])}
+    size = await _range_size(disk, volume, runs_given[0][0])
+    _check_runs(volume, size, runs_given)
+    got = await _read_range(disk, volume, runs_given, size, max_seconds, {"bytes": 0}, whole=True)
+    return {"disk": disk, "volume": volume or None, "runs": _run_list(runs_given),
+            "length": sum(n for _, n in runs_given), "size": size, **got, **_overlaps(runs_given)}
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True))
@@ -2230,8 +2338,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or in an '
         'earlier directory version on write-once media), found by reading the whole volume for file entries: path, '
         'kind, size, earlier_names, versions, contents ("recorded" means the data is where data_runs say), data_runs '
-        '("OFFSET+LENGTH;..." volume byte ranges: read, hash or export each with the range tools on the same volume), '
-        "times, sha256. No options (cdexp's extract writes outside the export root)."
+        '("OFFSET+LENGTH;..." volume byte ranges: pass the string as it is as `runs` to cdexp_hash_range or '
+        'cdexp_export_range, with the same volume, to hash or export the file whole; data_runs can total more than '
+        "size, and cdexp's sha256 covers size bytes, so shorten the last run to compare), times, sha256. No options "
+        "(cdexp's extract writes outside the export root)."
     ),
     "diff": (
         'diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot. other_disk: '
@@ -2552,18 +2662,20 @@ async def _export_header(disk: str, volume: str) -> dict[str, Any]:
 @cdexp_errors
 async def cdexp_export_range(
     disk: Disk,
-    offset: Offset,
-    length: RangeLength,
     purpose: Annotated[str, Field(min_length=3, max_length=2000, description=(
         "Why this range is exported, in a sentence (for example \"document carved at sector 2048, 48 KiB\"): "
         "recorded in the provenance log"))],
+    offset: RangeOffset = None,
+    length: OptionalLength = None,
+    runs: Runs = "",
     volume: RangeVolume = "",
     folder: Annotated[str, Field(max_length=1024, description=(
         "A NEW folder inside the export root, relative, as cdexp_export takes it. Default: a new folder named "
         "after the disk, volume and time"))] = "",
     name: Annotated[str, Field(max_length=200, description=(
         "The file's name, for example \"carved-0001.docx\": letters, digits, '.', '_', '-' and spaces, not "
-        "starting with a dot; anything else is refused, never altered. Default: DISK-VOLUME-OFFSET-LENGTH.bin"))] = "",
+        "starting with a dot; anything else is refused, never altered. Default: DISK-VOLUME-OFFSET-LENGTH.bin, or "
+        "DISK-VOLUME-runs-FIRSTOFFSET-TOTAL.bin for runs"))] = "",
     max_seconds: MaxSeconds = RANGE_SECONDS,
 ) -> dict[str, Any]:
     """Write a raw byte range of a disk or volume (a file carved by offset and size, a partition, unallocated
@@ -2578,18 +2690,32 @@ async def cdexp_export_range(
     an `end` record. A failure is recorded in the `end` record, and a partly written file is left in place and
     named there. max_seconds bounds the read and the re-hash; a re-hash it cuts short leaves the export
     not_verified (the hashes made while writing are still recorded). The flush to disk once the range is written
-    is not bounded. The written bytes are evidence: untrusted, possibly malicious; never run them."""
+    is not bounded. The written bytes are evidence: untrusted, possibly malicious; never run them.
+
+    Or, with runs instead of offset and length, a file stored in several pieces (udf-history's data_runs): the
+    runs are read in the order given and written as one file, every run whole. A run past the end is refused
+    before anything is made; one that ends short fails the export (recorded in the `end` record). The `export`
+    and `file` records list the runs and their total. As in cdexp_hash_range, shorten the last run to the
+    file's `size` when data_runs total more."""
     await _require("raw-read", "415b92b")
-    start = _offset(offset)
+    runs_given = _spans(offset, length, runs)
+    spans = runs_given or [(_offset(offset), length)]  # type: ignore[arg-type,list-item]
+    start, total = spans[0][0], sum(n for _, n in spans)
+    where: dict[str, Any] = {"runs": _run_list(runs_given), "length": total} if runs_given else {
+        "offset": start, "length": length}
+    noted = _overlaps(runs_given) if runs_given else {}
     try:
         base = export.root()
-        file_name = export.file_name(name) if name else export.range_file_name(disk, volume, start, length)
+        file_name = (export.file_name(name) if name
+                     else export.range_file_name(disk, volume, start, total, runs=runs_given is not None))
     except export.ExportError as exc:
         raise ToolError(str(exc)) from None
     size = await _range_size(disk, volume, start)  # disk, volume and offset are checked before a folder is made
+    if runs_given:
+        _check_runs(volume, size, runs_given)  # and every run lies inside the disk or volume
     about = await _export_header(disk, volume)
     try:
-        export.room_for(base, length if size is None else min(length, size - start))
+        export.room_for(base, total if runs_given or size is None else min(total, size - start))
         everything = await asyncio.to_thread(export.root_log, base)
         target, folder_fd = await _to_end(_new_folder, base, folder, disk, volume or "disk", export.open_folder,
                                           undo=lambda made: os.close(made[1]))
@@ -2623,13 +2749,13 @@ async def cdexp_export_range(
     try:
         await _to_end(export.append, sinks, [{
             "record": "export", "kind": "range", "started_at": _utc_now(), "purpose": purpose,
-            "requested": {"disk": disk, "volume": volume or None, "offset": start, "length": length},
-            "folder": str(target), "file_name": file_name, **about}])
+            "requested": {"disk": disk, "volume": volume or None, **where},
+            "folder": str(target), "file_name": file_name, **noted, **about}])
         fd = await _to_end(export.create_file_at, folder_fd, file_name, undo=opened)
         created = True
         deadline = time.monotonic() + max_seconds
         try:
-            got = await _read_range(disk, volume, start, length, size, max_seconds, progress, fd)
+            got = await _read_range(disk, volume, spans, size, max_seconds, progress, fd, whole=bool(runs_given))
             await _to_end(os.fsync, fd)
         finally:
             os.close(fd)
@@ -2644,16 +2770,16 @@ async def cdexp_export_range(
                                       "hashes are those computed while writing, but it was not read back"}
         except OSError as exc:
             verified, check = False, {"verified": False, "error": f"cannot read the written file ({_os_error(exc)})"}
-        short = _short(volume, size, start, length, got["bytes"])
+        short = {} if runs_given else _short(volume, size, start, total, got["bytes"])
         await _to_end(export.append, sinks, [{
             "record": "file", "exported_at": _utc_now(), "file_name": file_name,
-            "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, "offset": start,
-                       "length": length, "size": size},
+            "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, **where,
+                       "size": size},
             "destination": str(destination), "bytes": got["bytes"],
-            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short}])
+            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short, **noted}])
         status = "done" if verified else "not_verified"
-        result = {"status": status, "folder": str(target), "file": str(destination), "offset": start,
-                  "length": length, **got, "check": check, **short, "provenance_logs": [str(p) for p in logs]}
+        result = {"status": status, "folder": str(target), "file": str(destination), **where, **got,
+                  "check": check, **short, **noted, "provenance_logs": [str(p) for p in logs]}
         if unlogged := await end_record():
             result["provenance_error"] = f"the end record could not be written to every log ({unlogged})"
         return result

@@ -78,11 +78,13 @@ def file_name(name: str) -> str:
     return name
 
 
-def range_file_name(disk: str, volume: str, offset: int, length: int) -> str:
-    """DISK-VOLUME-OFFSET-LENGTH.bin, in characters safe on any filesystem ("disk" for the whole disk)."""
+def range_file_name(disk: str, volume: str, offset: int, length: int, runs: bool = False) -> str:
+    """DISK-VOLUME-OFFSET-LENGTH.bin, or for runs DISK-VOLUME-runs-FIRSTOFFSET-TOTAL.bin, in characters safe on
+    any filesystem ("disk" for the whole disk), at most 199 characters: 78 for each name, 20 digits for an offset
+    and 11 for a length (64 GiB)."""
     def safe(part: str) -> str:
-        return _UNSAFE.sub("-", part).strip("-.")[:80] or "disk"
-    return file_name(f"{safe(disk)}-{safe(volume)}-{offset}-{length}.bin")
+        return _UNSAFE.sub("-", part).strip("-.")[:78] or "disk"
+    return file_name(f"{safe(disk)}-{safe(volume)}-{'runs-' if runs else ''}{offset}-{length}.bin")
 
 
 def _parts(name: str) -> list[str]:

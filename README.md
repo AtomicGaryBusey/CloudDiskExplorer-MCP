@@ -83,7 +83,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_search_bytes` | Find text in the raw bytes of a whole disk or volume, outside files too (free space, unpartitioned space, a reformatted area, deleted directory records): absolute byte offsets and context, in UTF-8 and UTF-16LE, up to 16 GiB a call; `next_start` and `resume` go on after `max_matches`, `max_seconds`, the page or the range's end, each match reported once; `align` keeps only matches at a multiple of it (sector or cluster starts), `count_only` returns counts per encoding in place of matches |
 | `cdexp_search_files` | Find text in many files at once, selected as `cdexp_find` selects them (`name`, `under`, `deleted`, `exclude`; files only): the files with matches, the files skipped and why, and `next_offset` to continue when a cap (`max_files`, `max_total_matches`, `total_max_bytes`, the page) stopped the run |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
-| `cdexp_hash_range` | MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume (a file carved by offset and size, a partition), up to 64 GiB, no index needed. `short` says when the range runs past the end; a range not read to its end within `max_seconds` fails, never giving a partial hash |
+| `cdexp_hash_range` | MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume (a file carved by offset and size, a partition), up to 64 GiB, no index needed. `short` says when the range runs past the end; a range not read to its end within `max_seconds` fails, never giving a partial hash. Or `runs` (`OFFSET+LENGTH;...`, as udf-history's `data_runs` give them, at most 4096): a file in several pieces, read in that order and hashed as one; each run must be read whole |
 | `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, iOS and Android settings, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
@@ -92,7 +92,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password, held by cdexp in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `transient-disks`) |
 | `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault or archive volume, or an Apple disk image, with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
-| `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file) as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
+| `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file), or `runs` as `cdexp_hash_range` takes them (a recovered file in several pieces), as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_analysis_help` | One analysis kind's options, file systems and result formats (kept out of `cdexp_run_analysis`'s description, which a client cuts at about 2 KB) |
@@ -143,17 +143,22 @@ export that was interrupted, for example when the server was killed. The log is 
 escapes, so reading it in a terminal cannot run control sequences hidden in them. Files are mode 0600.
 
 `cdexp_export_range` writes a byte range (for example a document carved by offset and size, which has no
-indexed file) as one file, in a new folder made by the same rules, and logs it the same way:
-- the file is `DISK-VOLUME-OFFSET-LENGTH.bin`, or the agent's `name`. A name is refused, never altered, unless
+indexed file), or a list of runs joined in order (`runs`, for example udf-history's `data_runs`), as one file,
+in a new folder made by the same rules, and logs it the same way:
+- the file is `DISK-VOLUME-OFFSET-LENGTH.bin` (`DISK-VOLUME-runs-FIRSTOFFSET-TOTAL.bin` for runs), or the
+  agent's `name`. A name is refused, never altered, unless
   it holds only letters, digits, `.`, `_`, `-` and spaces, does not start with a dot or end in a dot or space,
   and is not the log's or the manifest's name;
 - it is created new (`O_EXCL`), mode 0600, and flushed to disk; the hashes are computed as it is written;
 - the `export` record has the purpose, the requested range, the image and volume details, the versions and
-  the examiner; the `file` record has the source range and the disk's size, the bytes written, the
+  the examiner; the `file` record has the source range (or every run, in order, and their total) and the disk's size, the bytes written, the
   destination, the hashes, `check` (a re-hash of the written file) and `short` when the range ran past the end;
   the `end` record has the status (`done`, `not_verified` or `failed`), any error, and the bytes written;
-- it runs within the call, up to `max_seconds` (300 s by default, at most an hour). A failure leaves the
-  partly written file in place, and the error and the `end` record name it.
+- runs must each lie inside the disk or volume and be read whole: one past the end is refused before
+  anything is made, and one that ends short fails the export. Runs that share bytes are allowed, and
+  `overlapping_runs` in the result and the records says so;
+- it runs within the call, up to `max_seconds` (300 s by default, at most an hour, for all the runs
+  together). A failure leaves the partly written file in place, and the error and the `end` record name it.
 
 Exported files are evidence. Treat them as possibly malicious, and never run them.
 

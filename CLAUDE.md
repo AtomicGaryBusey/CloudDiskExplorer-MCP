@@ -143,6 +143,20 @@ before relying on it. When it was created, it matched an independent `ast` count
     file, the folder's log and the re-hash use that descriptor (`dir_fd`, `export.At`), so swapping the folder
     for a link afterwards redirects nothing. The root's own `.cdexp-mcp` log is still opened by path, with
     O_NOFOLLOW on its last component only (the root belongs to a person).
+  - **Runs (real-world round 6):** both tools take `runs` instead of `offset`/`length` (one or the other, never
+    both or neither), in udf-history's `data_runs` syntax, `OFFSET+LENGTH;...` (decimal; a 0x offset too; no
+    spaces, no empty run, at most 4096 runs, 64 GiB in all), read in the order given and joined. A two-run GIF had
+    been hashed as two partial ranges. Every run must be read whole: a run past the size from the 1-byte read is
+    refused before anything is read or made (`_check_runs`), and each run's stream must give exactly its length
+    (`_read_range` with `whole`), so a short run cannot be made up by a later one. `max_seconds` bounds all the
+    runs together; the free-space check counts their total. Runs that share bytes are allowed, with
+    `overlapping_runs` in the result and the `export` and `file` records: the file is what its runs say, and
+    refusing would leave hashing them one by one, but no filesystem lays a file out that way. The records list
+    `runs` (offset and length each, in order) and `length` (the total); the default name is
+    `DISK-VOLUME-runs-FIRSTOFFSET-TOTAL.bin` (each name cut to 78 characters, so it stays within 200). data_runs
+    can total more than `size`, and leave out unrecorded extents; cdexp's sha256 covers `size` bytes. Each run
+    costs a raw ticket (about 45 ms locally), so 4096 runs take minutes. Mutation-checked in `tests/test_tools.py`
+    and `tests/test_export.py`.
   - Not handled: Windows reserved names (`CON`, `NUL.txt`, and so on) in `name` or `folder`. They do not
     matter on macOS or Linux, the only platforms this server runs on.
   - Mutation-checked: removing each of these fails a test in `tests/test_export.py`.
@@ -152,7 +166,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   The hexdump is built here from the bytes, not taken from cdexp's `hex`; other encodings are cut to fit a page
   (`returned`, `cut_to_fit`). `cdexp_read_file` is cut the same way (`_fit_bytes`).
 - **udf-history** is offered without its `extract` option, which writes files outside the export root; its
-  data_runs lead to the range tools instead.
+  data_runs go to the range tools instead, as `runs`.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
