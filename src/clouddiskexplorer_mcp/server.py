@@ -1028,7 +1028,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
 # -- secrets from 1Password, each use approved at the Mac (cdexp transient-disks, unlock-unsaved) -------------
 
 _approval = asyncio.Lock()  # one dialog at a time
-SECRETS_SINCE = "the memory-only secrets build"
+SECRETS_SINCE = "34b9ca2"
 UnlockMethod = Literal["recovery_password", "passphrase", "password", "bek", "keyfile", "image_password"]
 UNLOCK_FIELDS = {"recovery_password": "recovery_password", "passphrase": "passphrase", "password": "password",
                  "bek": "bek_base64", "keyfile": "keyfile_base64", "image_password": "password"}
@@ -1128,6 +1128,9 @@ async def cdexp_unlock(
         raise ToolError(f"the secret at {secret_ref} is not base64: store key files with store-secret --file")
     segments = ("disks", disk, "unlock-image") if image else ("disks", disk, "volumes", volume, "unlock")
     unlocked = await _post_secret(secret, *segments, body={UNLOCK_FIELDS[method]: secret, "save": False})
+    if unlocked.get("saved") is not False:  # cdexp 34b9ca2 says, for every unlock, whether it saved the key
+        return {**unlocked, "warning": "cdexp did not confirm that the key was left unsaved: a person should check "
+                                       "cdexp's key files (cdexp unlock --help) and remove it if it was saved"}
     return {**unlocked, "note": "held in memory only, until cdexp gui stops; unlock again after that"}
 
 

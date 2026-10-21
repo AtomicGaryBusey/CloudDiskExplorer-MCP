@@ -212,3 +212,85 @@ async def test_unlock_asks_only_about_a_disk_and_volume_that_exist(call, prefix,
     with pytest.raises(ToolFailed, match="may hold only"):
         await call("cdexp_open_secret_disk", disk="x\nApprove this", secret_ref="op://Agents/cdexp-web01/password",
                    purpose="test")
+
+
+# -- end to end, against cdexp's memory-only secrets (34b9ca2) -------------------------------------
+
+LUKS_PASSPHRASE = "azvhd-test-passphrase"  # cdexp's tests/fixtures/luks2.img.gz
+
+
+@pytest.fixture
+def sas_server(tmp_path):
+    """cdexp's LUKS fixture over HTTP with Range support, at a URL shaped like a blob SAS URL."""
+    import gzip
+    import http.server
+    import shutil
+    import threading
+    from conftest import FIXTURES
+
+    image = tmp_path / "luks2.img"
+    with gzip.open(FIXTURES / "luks2.img.gz") as src, image.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
+    size = image.stat().st_size
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.send_header("ETag", '"e"')
+            self.end_headers()
+
+        def do_GET(self):
+            start, _, end = self.headers.get("Range", f"bytes=0-{size - 1}").removeprefix("bytes=").partition("-")
+            start, end = int(start), min(int(end or size - 1), size - 1)
+            with image.open("rb") as f:
+                f.seek(start)
+                data = f.read(end - start + 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("ETag", '"e"')
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/secretfolder77/disk.vhd?sv=2022&sig=TOPSECRETSIG123"
+    server.shutdown()
+
+
+async def test_a_sas_disk_and_its_key_live_only_in_memory(call, outputs, prefix, monkeypatch, sas_server, cdexp_env):
+    from conftest import FIXTURES
+    if not (FIXTURES / "luks2.img.gz").is_file():
+        pytest.skip("cdexp's luks2 fixture is not available")
+    if not {"transient-disks", "unlock-unsaved"} <= set(await srv._features() or []):
+        pytest.skip("this cdexp has no memory-only secrets")
+    secrets = {"op://Agents/cdexp-web01/password": sas_server, "op://Agents/cdexp-web01-luks/password": LUKS_PASSPHRASE}
+    asked = []
+    monkeypatch.setattr(vault, "approve", lambda operation, ref, purpose: asked.append((operation, ref)) or True)
+    monkeypatch.setattr(vault, "read", lambda ref: secrets[ref].encode())
+    start = len(outputs)
+    opened = await call("cdexp_open_secret_disk", disk="mem1", secret_ref="op://Agents/cdexp-web01/password",
+                        purpose="open the web server's OS disk")
+    assert opened["transient"] and opened["volumes"][0]["locked"]
+    listed = {d["name"]: d for d in (await call("cdexp_list_disks"))["disks"]}
+    assert listed["mem1"].get("transient")
+    unlocked = await call("cdexp_unlock", disk="mem1", volume="0", method="passphrase",
+                          secret_ref="op://Agents/cdexp-web01-luks/password", purpose="read the LUKS volume")
+    assert unlocked["unlocked"] and unlocked["saved"] is False and "warning" not in unlocked
+    assert [ref for _, ref in asked] == list(secrets)  # one approval per use
+    await call("cdexp_index_volume", disk="mem1", volume="0", wait_seconds=60)
+    assert (await call("cdexp_ls", disk="mem1", volume="0"))["entries"]
+    await call("cdexp_close_inner", disk="mem1")
+    assert "mem1" not in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+    for text in outputs[start:]:
+        assert "TOPSECRETSIG123" not in text and LUKS_PASSPHRASE not in text, text
+    # Nothing in cdexp's configuration holds the URL, its path or the key.
+    for path in Path(cdexp_env["CDEXP_CONFIG"]).rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert b"TOPSECRETSIG123" not in data and b"secretfolder77" not in data, path
+            assert LUKS_PASSPHRASE.encode() not in data, path

@@ -194,7 +194,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `d9a71cf`.
+It was last checked against cdexp `34b9ca2`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -206,7 +206,7 @@ It was last checked against cdexp `d9a71cf`.
 | `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
-| `cdexp_open_secret_disk`, `cdexp_unlock` | the memory-only secrets build (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
+| `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
 
 ## Changes that break older callers
 
