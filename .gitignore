@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+
+# Incident reports stay local: never committed or pushed
+docs/incidents/
