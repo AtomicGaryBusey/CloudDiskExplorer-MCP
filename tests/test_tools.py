@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_search_files", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
+    "cdexp_search_file", "cdexp_search_files", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
@@ -1118,3 +1118,30 @@ async def test_search_files_says_when_the_selection_was_cut_off(call, monkeypatc
     monkeypatch.setattr(srv, "_select", truncated)
     found = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt")
     assert found["incomplete"] and any("5000" in n for n in found["notes"])
+
+
+
+async def test_volume_info_reads_what_each_volume_records(call):
+    ntfs = await call("cdexp_volume_info", disk="ntfs", volume="0")
+    assert ntfs["fs_type"] == "ntfs" and ntfs["fields"]["serial"] == "36B3-54B8" and "untrusted" in ntfs["_untrusted"]
+    assert ntfs["fields"]["serial_64"] == "0x19D97D7936B354B8"
+    exfat = await call("cdexp_volume_info", disk="exfat", volume="0")
+    assert exfat["fields"]["label"] == "AZVHDEXF" and exfat["fields"]["serial"] == "6EFD-DE01"
+
+
+async def test_volume_info_says_a_file_system_was_formatted_elsewhere(call):
+    # The FAT image 1 MiB into the disk still records 0 hidden sectors: formatted elsewhere, copied or moved.
+    moved = await call("cdexp_volume_info", disk="hidden", volume="at:1048576")
+    assert moved["fields"]["subtype"] == "FAT12" and any("formatted elsewhere" in n for n in moved["notes"])
+    assert not (await call("cdexp_volume_info", disk="fat", volume="0"))["notes"]
+    empty = await call("cdexp_volume_info", disk="hidden", volume="at:0")
+    assert empty["fields"] == {} and "no recognized file system" in empty["notes"][0]
+
+
+async def test_volume_info_needs_the_feature(call, monkeypatch):
+    async def old():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no volume-metadata support.*558571e"):
+        await call("cdexp_volume_info", disk="ntfs", volume="0")
