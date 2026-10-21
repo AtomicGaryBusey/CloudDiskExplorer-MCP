@@ -16,11 +16,15 @@ for either. The folder's log is created before cdexp starts, so evidence of that
 from __future__ import annotations
 
 import csv
+import errno
 import hashlib
 import io
 import json
 import os
 import re
+import threading
+import time
+from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -34,6 +38,8 @@ BACKOFF_LINES = 64  # an unfinished quoted row is looked for this many lines bac
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
+FREE_RESERVE = 1 << 30  # as cdexp's own export: a range export never leaves less than this free where it writes
 
 
 class ExportError(Exception):
@@ -94,31 +100,65 @@ def _parts(name: str) -> list[str]:
 
 
 def folder(base: Path, name: str) -> Path:
+    """`name` as a new folder, as `open_folder` makes it, by its path (cdexp_export hands cdexp a path)."""
+    target, fd = open_folder(base, name)
+    os.close(fd)
+    return target
+
+
+def open_folder(base: Path, name: str) -> tuple[Path, int]:
     """`name` (relative, for example "case42/usb") as a NEW, empty folder inside `base`, with its provenance log
-    already created in it. Its parents may exist, but none may be an export's folder (one holding our log or a
-    manifest). Creating the last part fails if it exists, also as another case or Unicode form on a
-    filesystem that folds them, so two exports never share a folder, not even when they run at once."""
+    already created in it, and an open descriptor of it. Its parents may exist, but none may be an export's folder
+    (one holding our log or a manifest). Creating the last part fails if it exists, also as another case or
+    Unicode form on a filesystem that folds them, so two exports never share a folder, not even when they run at
+    once. Each part is made and opened inside the one before it, never through a symbolic link, so a folder
+    swapped for a link while this runs, or later, cannot send what is written through the descriptor elsewhere."""
     parts = _parts(name)
     if not base.joinpath(*parts).resolve().is_relative_to(base):  # before anything is created
         raise ExportError(f"folder resolves outside the export root: {name!r}")
-    target = base
-    for part in parts[:-1]:  # one level at a time, so that a symbolic link is refused before anything is created
-        target = target / part
-        if target.is_symlink():
-            raise ExportError(f"folder passes through a symbolic link: {name!r}")
-        target.mkdir(mode=0o700, exist_ok=True)
-        if (target / LOG_NAME).exists() or (target / MANIFEST_NAME).exists():
-            raise ExportError(f"folder is inside an earlier export's folder ({target.name}): choose a new folder")
-    target = target / parts[-1]
+    fd = os.open(base, _DIRECTORY)
     try:
-        target.mkdir(mode=0o700)
-    except FileExistsError:
-        raise ExportError(f"folder already exists: each export needs a new folder ({name!r})") from None
-    resolved = target.resolve()
-    if not resolved.is_relative_to(base) or resolved == base:
-        raise ExportError(f"folder resolves outside the export root: {name!r}")
-    create_log(resolved / LOG_NAME)
-    return resolved
+        for n, part in enumerate(parts, 1):
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+            except FileExistsError:
+                if n == len(parts):
+                    raise ExportError(f"folder already exists: each export needs a new folder ({name!r})") from None
+            try:
+                inner = os.open(part, _DIRECTORY, dir_fd=fd)
+            except OSError:  # ELOOP: a symbolic link; ENOTDIR: a file
+                raise ExportError(f"folder passes through a symbolic link or a file: {name!r}") from None
+            os.close(fd)
+            fd = inner
+            if n < len(parts) and (_exists(fd, LOG_NAME) or _exists(fd, MANIFEST_NAME)):
+                raise ExportError(f"folder is inside an earlier export's folder ({part}): choose a new folder")
+        target = base.joinpath(*parts)
+        if target.resolve() != target:
+            raise ExportError(f"folder resolves outside the export root: {name!r}")
+        os.close(create_file_at(fd, LOG_NAME))
+        return target, fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _exists(dir_fd: int, name: str) -> bool:
+    try:
+        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+@dataclass(frozen=True)
+class At:
+    """A file named inside an open folder: reached through the folder's descriptor, never through its path."""
+    dir_fd: int
+    name: str
+    path: Path
+
+    def __str__(self) -> str:
+        return str(self.path)
 
 
 def root_log(base: Path) -> Path:
@@ -133,19 +173,49 @@ def root_log(base: Path) -> Path:
     return log
 
 
-def create_log(path: Path) -> None:
-    os.close(create_file(path))
-
-
 def create_file(path: Path) -> int:
     """A new private file, open for writing: never an existing file, never through a symbolic link."""
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
 
 
-def write_all(fd: int, data: bytes) -> None:
+def create_file_at(dir_fd: int, name: str) -> int:
+    """`create_file`, for a name inside an open folder."""
+    return os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=dir_fd)
+
+
+def write_all(fd: int, data: bytes, progress: dict[str, int] | None = None) -> None:
+    """All of data, counting in progress["written"] each part as it lands (a later part can fail)."""
     view = memoryview(data)
     while view:
-        view = view[os.write(fd, view):]
+        n = os.write(fd, view)
+        if progress is not None:
+            progress["written"] += n
+        view = view[n:]
+
+
+def free_space(where: Path | int) -> int | None:
+    """Free bytes (for an unprivileged writer) on the filesystem of a path or an open file, None if unknown."""
+    try:
+        stats = os.statvfs(where)
+    except OSError:
+        return None
+    return stats.f_bavail * stats.f_frsize
+
+
+def room_for(where: Path, length: int) -> None:
+    """Refuse, before anything is made, a range export that would leave less than FREE_RESERVE free."""
+    free = free_space(where)
+    if free is not None and free - FREE_RESERVE < length:
+        raise ExportError(f"{length} bytes do not fit: {free} bytes are free where the export root is, and "
+                          f"{FREE_RESERVE} are kept free. Export less, or free space")
+
+
+def check_room(fd: int, length: int) -> None:
+    """Before each block is written: stop with ENOSPC rather than leave less than FREE_RESERVE free."""
+    free = free_space(fd)
+    if free is not None and free - FREE_RESERVE < length:
+        raise OSError(errno.ENOSPC, f"only {free} bytes are free where the file is written, and {FREE_RESERVE} "
+                                    "are kept free")
 
 
 class Manifest:
@@ -189,13 +259,27 @@ class Manifest:
 
 def rehash(path: str) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of the file as it now is on the examiner's disk."""
+    with open(path, "rb") as f:
+        return _hash(f)
+
+
+def rehash_at(dir_fd: int, name: str, deadline: float | None = None,
+              stop: threading.Event | None = None) -> dict[str, Any]:
+    """`rehash` of a file inside an open folder (never through a symbolic link). TimeoutError once
+    time.monotonic() passes deadline, or once stop is set."""
+    with open(os.open(name, os.O_RDONLY | _NOFOLLOW, dir_fd=dir_fd), "rb") as f:
+        return _hash(f, deadline, stop)
+
+
+def _hash(f: Any, deadline: float | None = None, stop: threading.Event | None = None) -> dict[str, Any]:
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
     size = 0
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            size += len(chunk)
-            for digest in digests:
-                digest.update(chunk)
+    while chunk := f.read(1 << 20):
+        if (deadline is not None and time.monotonic() > deadline) or (stop is not None and stop.is_set()):
+            raise TimeoutError(f"stopped after {size} bytes")
+        size += len(chunk)
+        for digest in digests:
+            digest.update(chunk)
     return {"bytes": size, "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
             "sha256": digests[2].hexdigest()}
 
@@ -215,18 +299,51 @@ def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
     return {"verified": match, **({} if match else {"found": ours})}
 
 
-def append(logs: list[Path], records: list[dict[str, Any]]) -> None:
+class AppendError(OSError):
+    """A record not written to one or more logs (each log was still tried). `failed`: (log, error) pairs."""
+
+    def __init__(self, failed: list[tuple[Any, OSError]]):
+        super().__init__(failed[0][1].errno, "; ".join(
+            f"not written to {log}: {errno.errorcode.get(exc.errno or 0, 'error')} {exc.strerror or exc}"
+            for log, exc in failed))
+        self.failed = failed
+
+
+def append(logs: list[Path | At], records: list[dict[str, Any]]) -> None:
     """Records as JSON lines, appended and flushed to disk, never through a symbolic link. ASCII only: names
-    from the evidence keep their escapes, so reading the log in a terminal cannot run their control sequences."""
+    from the evidence keep their escapes, so reading the log in a terminal cannot run their control sequences.
+
+    Each log is tried, whatever happened to the one before (AppendError names those that failed). Each log gets
+    the records in one write() with O_APPEND: two exports appending to the root's log at once cannot mix their
+    lines (POSIX makes the seek to the end and the write one step; a single write to a local APFS or Linux file
+    is not interleaved with another). A write cut short (a full disk) is never continued, which could put another
+    export's line inside ours: it is ended with a newline instead, so the cut line fails to parse as JSON, and the
+    lines after it are whole."""
     if not records:
         return
     data = "".join(json.dumps(r, ensure_ascii=True, default=str) + "\n" for r in records).encode("ascii")
+    failed: list[tuple[Any, OSError]] = []
     for log in logs:
-        fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW, 0o600)
         try:
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            _append_one(log, data)
+        except OSError as exc:
+            failed.append((log, exc))
+    if failed:
+        raise AppendError(failed)
+
+
+def _append_one(log: Path | At, data: bytes) -> None:
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW
+    fd = os.open(log.name, flags, 0o600, dir_fd=log.dir_fd) if isinstance(log, At) else os.open(log, flags, 0o600)
+    try:
+        written = os.write(fd, data)
+        if written != len(data):
+            try:
+                os.write(fd, b"\n")
+            except OSError:
+                pass
+            raise OSError(errno.EIO, f"the record was cut after {written} of {len(data)} bytes (the cut line does "
+                                     "not parse as JSON)")
+        os.fsync(fd)
+    finally:
+        os.close(fd)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import errno
 import functools
 import getpass
 import hashlib
@@ -21,11 +22,12 @@ import os
 import platform
 import re
 import signal
+import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -1239,12 +1241,38 @@ def _offset(text: str) -> int:
     return int(text, 16) if text[:2].lower() == "0x" else int(text)
 
 
-def _absorb(digests: list, block: bytes, fd: int | None) -> None:
-    """Hash a block (and write it), in a worker thread: hashlib releases the GIL, and a write can wait on disk."""
+def _absorb(digests: list, block: bytes, fd: int | None, progress: dict[str, int]) -> None:
+    """Hash a block (and write it, counting in progress["written"] what lands, after checking that it leaves
+    export.FREE_RESERVE free), in a worker thread: hashlib releases the GIL, and a write can wait on disk."""
     for digest in digests:
         digest.update(block)
     if fd is not None:
-        export.write_all(fd, block)
+        export.check_room(fd, len(block))
+        export.write_all(fd, block, progress)
+
+
+async def _to_end(func: Callable[..., Any], *args: Any, undo: Callable[[Any], None] | None = None,
+                  stop: threading.Event | None = None) -> Any:
+    """func(*args) in a worker thread, run to its end even when the caller is cancelled, so that nothing it uses
+    (a file descriptor) is closed under it: a cancellation sets `stop` (so a long one can end early), waits for
+    it, hands what it returned to `undo` (closing a file it opened), and then goes on."""
+    task = asyncio.ensure_future(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        if stop is not None:
+            stop.set()
+        if not task.done():
+            await asyncio.wait({task})
+        if undo is not None and not task.cancelled() and task.exception() is None:
+            undo(task.result())
+        raise
+
+
+def _os_error(exc: OSError) -> str:
+    """An OSError's errno name and its message, without the file names it may carry."""
+    code = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
+    return f"{code}: {exc.strerror}" if exc.strerror else code
 
 
 async def _range_size(disk: str, volume: str, offset: int) -> int | None:
@@ -1261,7 +1289,8 @@ async def _range_size(disk: str, volume: str, offset: int) -> int | None:
 async def _read_range(disk: str, volume: str, offset: int, length: int, size: int | None, max_seconds: float,
                       progress: dict[str, int], fd: int | None = None) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of the whole range (also written to fd), or an error: never a hash of part of it.
-    progress["bytes"] counts what was hashed (and written) so far."""
+    progress["bytes"] counts whole blocks hashed (and written) so far; with fd, progress["written"] counts every
+    byte written, a failed block's too."""
     expected = length if size is None else min(length, size - offset)
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
     block = bytearray()
@@ -1269,7 +1298,7 @@ async def _read_range(disk: str, volume: str, offset: int, length: int, size: in
     async def flush() -> None:
         data = bytes(block)
         block.clear()
-        task = asyncio.ensure_future(asyncio.to_thread(_absorb, digests, data, fd))
+        task = asyncio.ensure_future(asyncio.to_thread(_absorb, digests, data, fd, progress))
         try:
             await asyncio.shield(task)
         finally:
@@ -2082,13 +2111,14 @@ async def _export_result(job_id: str, wait_seconds: float) -> dict[str, Any] | N
     return task.result()
 
 
-def _new_folder(base: Path, folder: str, disk: str, volume: str) -> Path:
+def _new_folder(base: Path, folder: str, disk: str, volume: str,
+                make: Callable[[Path, str], Any] = export.folder) -> Any:
     if folder:
-        return export.folder(base, folder)
+        return make(base, folder)
     name = export.default_name(disk, volume, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
     for n in range(1, 100):  # two exports of one volume in the same second
         try:
-            return export.folder(base, name if n == 1 else f"{name}-{n}")
+            return make(base, name if n == 1 else f"{name}-{n}")
         except export.ExportError:
             if n == 99:
                 raise
@@ -2200,13 +2230,17 @@ async def cdexp_export_range(
 ) -> dict[str, Any]:
     """Write a raw byte range of a disk or volume (a file carved by offset and size, a partition, unallocated
     space) as one file into a new folder of the export root a person configured (CDEXP_MCP_EXPORT_ROOT), so
-    that other tools can open it. Refused while no root is configured. Nothing is ever overwritten.
+    that other tools can open it. Refused while no root is configured, and refused before anything is made when
+    the range would leave less than 1 GiB free there; a write that would leave less stops. Nothing is ever
+    overwritten.
 
     The provenance log (cdexp-mcp-provenance.jsonl, in the new folder and in the root's .cdexp-mcp folder) gets
     an `export` record (purpose, the range, the image, versions, examiner), a `file` record (source range, bytes
     written, destination, MD5, SHA-1 and SHA-256 computed while writing, and a re-hash of the written file), and
     an `end` record. A failure is recorded in the `end` record, and a partly written file is left in place and
-    named there. The written bytes are evidence: untrusted, possibly malicious; never run them."""
+    named there. max_seconds bounds the read and the re-hash; a re-hash it cuts short leaves the export
+    not_verified (the hashes made while writing are still recorded). The flush to disk once the range is written
+    is not bounded. The written bytes are evidence: untrusted, possibly malicious; never run them."""
     await _require("raw-read", "415b92b")
     start = _offset(offset)
     try:
@@ -2217,60 +2251,93 @@ async def cdexp_export_range(
     size = await _range_size(disk, volume, start)  # disk, volume and offset are checked before a folder is made
     about = await _export_header(disk, volume)
     try:
+        export.room_for(base, length if size is None else min(length, size - start))
         everything = await asyncio.to_thread(export.root_log, base)
-        target = await asyncio.to_thread(_new_folder, base, folder, disk, volume or "disk")
+        target, folder_fd = await _to_end(_new_folder, base, folder, disk, volume or "disk", export.open_folder,
+                                          undo=lambda made: os.close(made[1]))
     except export.ExportError as exc:
         raise ToolError(str(exc)) from None
     except OSError as exc:
-        raise ToolError(f"cannot create the export folder or its log ({type(exc).__name__})") from None
+        raise ToolError(f"cannot create the export folder or its log ({_os_error(exc)})") from None
     logs = [target / export.LOG_NAME, everything]
+    sinks: list[Path | export.At] = [export.At(folder_fd, export.LOG_NAME, logs[0]), everything]
     destination = target / file_name
-    progress = {"bytes": 0}
-    status, error, created = "failed", "", False
+    progress = {"bytes": 0, "written": 0}
+    status, error, created, ended = "failed", "", False, False
+
+    def opened(fd: int) -> None:  # the file was made, but the caller was cancelled before it got the descriptor
+        nonlocal created
+        created = True
+        os.close(fd)
+
+    async def end_record() -> str:
+        """Append the end record to both logs: '' once it is in both, else what went wrong."""
+        nonlocal ended
+        ended = True
+        try:
+            await _to_end(export.append, sinks, [{
+                "record": "end", "status": status, "error": error or None, "bytes_written": progress["written"],
+                "destination": str(destination) if created else None, "ended_at": _utc_now()}])
+            return ""
+        except OSError as exc:
+            return _os_error(exc)
+
     try:
-        await asyncio.to_thread(export.append, logs, [{
+        await _to_end(export.append, sinks, [{
             "record": "export", "kind": "range", "started_at": _utc_now(), "purpose": purpose,
             "requested": {"disk": disk, "volume": volume or None, "offset": start, "length": length},
             "folder": str(target), "file_name": file_name, **about}])
-        fd = await asyncio.to_thread(export.create_file, destination)
+        fd = await _to_end(export.create_file_at, folder_fd, file_name, undo=opened)
         created = True
+        deadline = time.monotonic() + max_seconds
         try:
             got = await _read_range(disk, volume, start, length, size, max_seconds, progress, fd)
-            await asyncio.to_thread(os.fsync, fd)
+            await _to_end(os.fsync, fd)
         finally:
             os.close(fd)
+        stop = threading.Event()
         try:
-            found = await asyncio.to_thread(export.rehash, str(destination))
+            found = await _to_end(export.rehash_at, folder_fd, file_name, deadline, stop, stop=stop)
             verified = all(found[k] == got[k] for k in ("bytes", "md5", "sha1", "sha256"))
             check: dict[str, Any] = {"verified": verified, **({} if verified else {"found": found})}
+        except TimeoutError:
+            verified, check = False, {"verified": False, "error": f"the re-hash of the written file did not finish "
+                                      f"within max_seconds ({max_seconds:g} s): the file is complete, and its "
+                                      "hashes are those computed while writing, but it was not read back"}
         except OSError as exc:
-            verified, check = False, {"verified": False, "error": f"cannot read the written file ({type(exc).__name__})"}
+            verified, check = False, {"verified": False, "error": f"cannot read the written file ({_os_error(exc)})"}
         short = _short(volume, size, start, length, got["bytes"])
-        await asyncio.to_thread(export.append, logs, [{
+        await _to_end(export.append, sinks, [{
             "record": "file", "exported_at": _utc_now(), "file_name": file_name,
             "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, "offset": start,
                        "length": length, "size": size},
             "destination": str(destination), "bytes": got["bytes"],
             "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short}])
         status = "done" if verified else "not_verified"
-        return {"status": status, "folder": str(target), "file": str(destination), "offset": start,
-                "length": length, **got, "check": check, **short, "provenance_logs": [str(p) for p in logs]}
+        result = {"status": status, "folder": str(target), "file": str(destination), "offset": start,
+                  "length": length, **got, "check": check, **short, "provenance_logs": [str(p) for p in logs]}
+        if unlogged := await end_record():
+            result["provenance_error"] = f"the end record could not be written to every log ({unlogged})"
+        return result
     except asyncio.CancelledError:
         status, error = "interrupted", "the MCP server stopped while the range was written"
         raise
     except Exception as exc:
         error = (_describe(exc) if isinstance(exc, CdexpApiError) else str(exc) if isinstance(exc, ToolError)
+                 else f"{_os_error(exc)}, while exporting the range" if isinstance(exc, OSError)
                  else f"{type(exc).__name__} while exporting the range")
-        kept = (f"; {progress['bytes']} bytes were written to {destination}, which is left in place, incomplete"
+        kept = (f"; {progress['written']} bytes were written to {destination}, which is left in place, incomplete"
                 if created else "")
-        raise ToolError(f"{error}{kept}. The provenance log's end record says so") from None
+        unlogged = await end_record()
+        said = (f"The end record could not be written to every log ({unlogged}): the logs may show no end"
+                if unlogged else "The provenance log's end record says so")
+        raise ToolError(f"{error}{kept}. {said}") from None
     finally:
         try:
-            await asyncio.shield(asyncio.to_thread(export.append, logs, [{
-                "record": "end", "status": status, "error": error or None, "bytes_written": progress["bytes"],
-                "destination": str(destination) if created else None, "ended_at": _utc_now()}]))
-        except OSError:
-            pass
+            if not ended:
+                await end_record()
+        finally:
+            os.close(folder_fd)
 
 
 # -- jobs -------------------------------------------------------------------------------------

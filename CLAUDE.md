@@ -122,6 +122,30 @@ before relying on it. When it was created, it matched an independent `ast` count
   fails. A failed export keeps its partial file and names it in the `end` record. Mutation-checked in
   `tests/test_export.py` and `tests/test_tools.py`, except fsync, and O_NOFOLLOW, which O_CREAT|O_EXCL already
   implies.
+  - After the review of 2026-10-21, as cdexp's export does (`cdexp/files.py`, `FREE_RESERVE`), a range that would
+    leave less than 1 GiB free in the root is refused before anything is made (`export.room_for`). Each block
+    is checked again before it is written (`check_room`, fstatvfs), and a block that fails stops with ENOSPC.
+    OSError messages keep the errno name and strerror (`_os_error`), but no file names.
+  - `end.bytes_written` counts every byte that landed, a failed block's partial writes too
+    (`progress["written"]`, from `write_all`). If the end record cannot be written, the error and the result
+    say so (`provenance_error`), and never claim it is there.
+  - `export.append` tries every log, even when one fails (`AppendError`). It writes each log's records in one
+    O_APPEND write(), never continued after a short write. A short write (a full disk) is ended with a newline,
+    so the cut line fails to parse and later lines stay whole. Concurrent appenders cannot interleave inside
+    one write() on local APFS or Linux filesystems. That is not a POSIX promise, and it does not hold on NFS.
+  - Thread work that holds a descriptor runs to its end on cancellation (`_to_end`): creating the file (one
+    that is made as the caller is cancelled is closed and named in the `end` record), fsync, log appends and
+    the re-hash (stopped early by an Event). A cancellation records `interrupted`.
+  - `max_seconds` also bounds the re-hash. A re-hash that it cuts short gives `not_verified`, with the hashes
+    computed while writing. The final fsync is not bounded.
+  - The folder is made and opened one part at a time, each inside the one before it, with
+    O_DIRECTORY|O_NOFOLLOW (`export.open_folder`, which `export.folder` wraps for cdexp_export's path). The
+    file, the folder's log and the re-hash use that descriptor (`dir_fd`, `export.At`), so swapping the folder
+    for a link afterwards redirects nothing. The root's own `.cdexp-mcp` log is still opened by path, with
+    O_NOFOLLOW on its last component only (the root belongs to a person).
+  - Not handled: Windows reserved names (`CON`, `NUL.txt`, and so on) in `name` or `folder`. They do not
+    matter on macOS or Linux, the only platforms this server runs on.
+  - Mutation-checked: removing each of these fails a test in `tests/test_export.py`.
 - **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). Longer
   ranges are hashed or exported (above), or searched by `cdexp_search_bytes`, which returns matches, never the
   bytes.

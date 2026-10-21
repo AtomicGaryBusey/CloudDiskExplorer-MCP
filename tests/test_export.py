@@ -219,7 +219,7 @@ async def test_fat_rows_find_their_exact_entry(call, export_root):
 # -- range export ------------------------------------------------------------------------------
 
 BAD_NAMES = ("../x", "a/b", "a\\b", ".hidden", "cdexp-mcp-provenance.jsonl", "CDEXP-MANIFEST.CSV", "x\x1by",
-             "trailing.", "trailing ", "C:x", "é.bin", "x" * 201)
+             "trailing.", "trailing ", "C:x", "é.bin")
 
 
 def test_range_file_names_are_plain_and_never_ours():
@@ -227,6 +227,10 @@ def test_range_file_names_are_plain_and_never_ours():
         with pytest.raises(export.ExportError):
             export.file_name(name)
     assert export.file_name("carved 0001.docx") == "carved 0001.docx"
+    # The tool's own argument stops at 200 characters before file_name runs: the limit is file_name's too.
+    assert export.file_name("x" * 200) == "x" * 200
+    with pytest.raises(export.ExportError, match="at most 200"):
+        export.file_name("x" * 201)
     assert export.range_file_name("hidden", "", 1048576, 512) == "hidden-disk-1048576-512.bin"
     assert export.range_file_name("..", "at:1048576", 0, 1) == "disk-at-1048576-0-1.bin"
 
@@ -301,9 +305,19 @@ async def test_range_export_refuses_bad_names_before_making_anything(call, expor
     assert list(export_root.iterdir()) == [] and not (export_root.parent / "x").exists()
 
 
+def _folds_case(where: Path) -> bool:
+    probe = where / "case-probe"
+    probe.mkdir()
+    try:
+        return (where / "CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+
+
 async def test_range_export_never_reuses_a_folder(call, export_root):
     await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="first", folder="twice")
-    for folder in ("twice", "TWICE"):
+    # "TWICE" is the same folder only where the filesystem folds case (APFS and NTFS by default; not ext4).
+    for folder in ("twice", "TWICE") if _folds_case(export_root.parent) else ("twice",):
         with pytest.raises(ToolFailed, match="new folder"):
             await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="again", folder=folder)
     with pytest.raises(ToolFailed, match="earlier export"):
@@ -335,8 +349,8 @@ async def test_a_failed_range_export_is_logged_and_its_partial_file_kept(call, e
 
 
 async def test_a_range_export_whose_file_changed_is_not_verified(call, export_root, monkeypatch):
-    real = export.rehash
-    monkeypatch.setattr(export, "rehash", lambda path: {**real(path), "sha256": "0" * 64})
+    real = export.rehash_at
+    monkeypatch.setattr(export, "rehash_at", lambda *args: {**real(*args), "sha256": "0" * 64})
     out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="check", folder="changed")
     assert out["status"] == "not_verified" and out["check"]["verified"] is False
     start, record, end = _records(export_root / "changed" / export.LOG_NAME)
@@ -350,7 +364,7 @@ async def test_a_write_under_way_finishes_before_the_file_is_closed(call, export
     import clouddiskexplorer_mcp.server as srv
     from test_tools import slow_chunks
     real = srv._absorb
-    monkeypatch.setattr(srv, "_absorb", lambda digests, block, fd: (time.sleep(2), real(digests, block, fd)))
+    monkeypatch.setattr(srv, "_absorb", lambda *args: (time.sleep(2), real(*args)))
     monkeypatch.setattr(srv, "RANGE_BLOCK", 512)
     monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([b"a" * 1024], 0))
     with pytest.raises(ToolFailed, match="1024 bytes were written"):
@@ -358,3 +372,245 @@ async def test_a_write_under_way_finishes_before_the_file_is_closed(call, export
                    max_seconds=1)
     assert (export_root / "w" / "hidden-disk-0-2048.bin").read_bytes() == b"a" * 1024
     assert _records(export_root / "w" / export.LOG_NAME)[-1]["bytes_written"] == 1024
+
+
+# -- range export: full disks, failed writes, cancellation (the review of 2026-10-21) ---------------
+
+def test_every_log_gets_the_record_even_when_one_fails(tmp_path):
+    broken, good = tmp_path / "a-folder", tmp_path / "good.jsonl"
+    broken.mkdir()  # opening a folder for writing fails
+    with pytest.raises(export.AppendError, match="a-folder") as raised:
+        export.append([broken, good], [{"record": "end"}])
+    assert [log for log, _ in raised.value.failed] == [broken]
+    assert _records(good) == [{"record": "end"}]
+
+
+def test_a_cut_record_is_ended_never_continued(tmp_path, monkeypatch):
+    # A short write (a full disk) is not continued, which could put another export's line inside it: the cut line
+    # is ended, so it fails to parse and the next record is whole.
+    import os
+    log, real, cut = tmp_path / "log.jsonl", os.write, []
+
+    def short(fd, data):
+        if not cut:
+            cut.append(1)
+            return real(fd, bytes(data[:10]))
+        return real(fd, data)
+    monkeypatch.setattr(os, "write", short)
+    with pytest.raises(OSError, match="cut after 10 of"):
+        export.append([log], [{"record": "file", "name": "x" * 40}])
+    monkeypatch.setattr(os, "write", real)
+    export.append([log], [{"record": "end"}])
+    first, second = log.read_text().splitlines()
+    assert len(first) == 10 and json.loads(second) == {"record": "end"}
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(first)
+
+
+def _statvfs(free_for_paths: int, free_for_files: int):
+    """A stand-in for os.statvfs: this much free for a path (the root, before anything is made), and for an open
+    file (each block written)."""
+    import os
+    import types
+
+    def statvfs(where):
+        return types.SimpleNamespace(f_bavail=free_for_files if isinstance(where, int) else free_for_paths,
+                                     f_frsize=1)
+    return statvfs
+
+
+async def test_a_range_that_would_fill_the_disk_is_refused_before_anything_is_made(call, export_root, monkeypatch):
+    import os
+    monkeypatch.setattr(os, "statvfs", _statvfs(export.FREE_RESERVE + 15, 1 << 40))
+    with pytest.raises(ToolFailed, match="16 bytes do not fit.*kept free"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="full", folder="full")
+    assert list(export_root.iterdir()) == []
+    monkeypatch.setattr(os, "statvfs", _statvfs(export.FREE_RESERVE + 16, 1 << 40))
+    out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="just fits", folder="fits")
+    assert out["status"] == "done"
+
+
+async def test_a_disk_filling_while_the_range_is_written_stops_it(call, export_root, monkeypatch):
+    import os
+    monkeypatch.setattr(os, "statvfs", _statvfs(1 << 40, export.FREE_RESERVE + 100))
+    with pytest.raises(ToolFailed, match=r"ENOSPC: only \d+ bytes are free .* kept free, while exporting the range; "
+                                         r"0 bytes were written"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=4096, purpose="filling", folder="filling")
+    end = _records(export_root / "filling" / export.LOG_NAME)[-1]
+    assert end["status"] == "failed" and "ENOSPC" in end["error"] and end["bytes_written"] == 0
+    assert (export_root / "filling" / "hidden-disk-0-4096.bin").stat().st_size == 0
+
+
+async def test_a_write_failing_part_way_counts_what_landed(call, export_root, monkeypatch):
+    import errno
+    import os
+    import clouddiskexplorer_mcp.server as srv
+    from test_tools import slow_chunks
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 1024)
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([b"a" * 1024, b"b" * 1024], 0))
+    real, calls = os.write, []
+
+    def write(fd, data):
+        if bytes(data[:1]) == b"b":
+            calls.append(len(data))
+            if len(calls) == 1:
+                return real(fd, bytes(data[:300]))
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(fd, data)
+    monkeypatch.setattr(os, "write", write)
+    with pytest.raises(ToolFailed, match="ENOSPC: No space left on device, while exporting the range; 1324 bytes "
+                                         "were written"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=2048, purpose="part", folder="part")
+    assert (export_root / "part" / "hidden-disk-0-2048.bin").read_bytes() == b"a" * 1024 + b"b" * 300
+    for log in (export_root / "part" / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
+        end = _records(log)[-1]
+        assert end["record"] == "end" and end["status"] == "failed" and end["bytes_written"] == 1324
+
+
+def _no_end_record(monkeypatch):
+    import errno
+    real = export.append
+
+    def append(logs, records):
+        if records and records[0]["record"] == "end":
+            raise export.AppendError([(logs[0], OSError(errno.ENOSPC, "No space left on device"))])
+        return real(logs, records)
+    monkeypatch.setattr(export, "append", append)
+
+
+async def test_a_missing_end_record_is_never_claimed(call, export_root, monkeypatch):
+    import clouddiskexplorer_mcp.server as srv
+    from mcp.server.mcpserver.exceptions import ToolError
+    from test_tools import slow_chunks
+
+    async def failing(disk, volume, offset, length):
+        raise ToolError("the read failed")
+        yield b""
+    _no_end_record(monkeypatch)
+    monkeypatch.setattr(srv, "_raw_chunks", failing)
+    with pytest.raises(ToolFailed, match="end record could not be written to every log .*ENOSPC") as raised:
+        await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="no end", folder="noend")
+    assert "end record says so" not in str(raised.value)
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([bytes(16)], 0))
+    out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="no end", folder="noend2")
+    assert out["status"] == "done" and "ENOSPC" in out["provenance_error"]
+
+
+async def _cancel_when(task, ready) -> None:
+    import asyncio
+    for _ in range(300):
+        if ready():
+            break
+        await asyncio.sleep(0.02)
+    else:
+        raise AssertionError("the export never got there")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def _range_task(folder: str, length: int = 2048):
+    import asyncio
+    import clouddiskexplorer_mcp.server as srv
+    return asyncio.ensure_future(srv.cdexp_export_range(disk="hidden", offset="0", length=length, purpose="cancel",
+                                                        folder=folder))
+
+
+async def test_a_cancelled_range_export_records_interrupted(call, export_root, monkeypatch):
+    import clouddiskexplorer_mcp.server as srv
+    from test_tools import slow_chunks
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 512)
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([b"a" * 1024, b"b" * 1024], 30))
+    file = export_root / "cancel" / "hidden-disk-0-2048.bin"
+    await _cancel_when(_range_task("cancel"), lambda: file.exists() and file.stat().st_size == 1024)
+    for log in (export_root / "cancel" / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
+        records = _records(log)
+        assert [r["record"] for r in records] == ["export", "end"]
+        assert records[1]["status"] == "interrupted" and records[1]["bytes_written"] == 1024
+        assert records[1]["destination"] == str(file)
+
+
+async def test_a_file_made_as_the_export_is_cancelled_is_named_and_closed(call, export_root, monkeypatch):
+    import os
+    import threading
+    import time
+    real, entered, made = export.create_file_at, threading.Event(), []
+
+    def slow_create(dir_fd, name):
+        if name == export.LOG_NAME:  # the folder's log, made with the folder
+            return real(dir_fd, name)
+        entered.set()
+        time.sleep(1)
+        made.append(real(dir_fd, name))
+        return made[0]
+    monkeypatch.setattr(export, "create_file_at", slow_create)
+    await _cancel_when(_range_task("made"), entered.is_set)
+    file = export_root / "made" / "hidden-disk-0-2048.bin"
+    end = _records(export_root / "made" / export.LOG_NAME)[-1]
+    assert file.exists() and end["status"] == "interrupted" and end["destination"] == str(file)
+    try:  # closed: the descriptor is gone, or now another file's
+        assert os.fstat(made[0]).st_ino != file.stat().st_ino
+    except OSError:
+        pass
+
+
+async def test_the_file_is_not_closed_under_its_flush(call, export_root, monkeypatch):
+    import fcntl
+    import os
+    import threading
+    import time
+    real, entered, seen = os.fsync, threading.Event(), []
+
+    def slow_fsync(fd):
+        if not fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_APPEND:  # the range's file, not a log
+            inode = os.fstat(fd).st_ino
+            entered.set()
+            time.sleep(1)
+            try:
+                seen.append(os.fstat(fd).st_ino == inode)
+            except OSError:
+                seen.append(False)
+        return real(fd)
+    monkeypatch.setattr(os, "fsync", slow_fsync)
+    await _cancel_when(_range_task("flush", 16), entered.is_set)
+    assert seen == [True]
+    assert _records(export_root / "flush" / export.LOG_NAME)[-1]["status"] == "interrupted"
+
+
+async def test_max_seconds_bounds_the_rehash(call, export_root, monkeypatch):
+    import time
+    real = export.rehash_at
+    monkeypatch.setattr(export, "rehash_at", lambda *args: (time.sleep(1.2), real(*args))[1])
+    out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="slow rehash",
+                     folder="rehash", max_seconds=1)
+    assert out["status"] == "not_verified" and "did not finish within max_seconds" in out["check"]["error"]
+    assert out["bytes"] == 16 and out["sha256"]
+
+
+async def test_a_folder_swapped_for_a_link_does_not_redirect_the_export(call, export_root, monkeypatch):
+    # The folder is replaced by a link to elsewhere after it is made: the file and the folder's log are written
+    # through its descriptor, so they land in the folder made, never through the link.
+    real = export.open_folder
+    outside = export_root.parent / "elsewhere"
+    outside.mkdir()
+
+    def swapped(base, name):
+        target, fd = real(base, name)
+        target.rename(target.with_name("moved"))
+        target.symlink_to(outside, target_is_directory=True)
+        return target, fd
+    monkeypatch.setattr(export, "open_folder", swapped)
+    out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="swap", folder="swap")
+    assert out["status"] == "done" and list(outside.iterdir()) == []
+    moved = export_root / "moved"
+    assert (moved / "hidden-disk-0-16.bin").stat().st_size == 16
+    assert [r["record"] for r in _records(moved / export.LOG_NAME)] == ["export", "file", "end"]
+
+
+def test_folder_never_passes_through_a_link_even_one_inside_the_root(tmp_path):
+    base = tmp_path.resolve()
+    (base / "real").mkdir()
+    (base / "link").symlink_to(base / "real", target_is_directory=True)  # resolves inside: only the walk refuses it
+    with pytest.raises(export.ExportError, match="symbolic link"):
+        export.folder(base, "link/x")
+    assert list((base / "real").iterdir()) == []
