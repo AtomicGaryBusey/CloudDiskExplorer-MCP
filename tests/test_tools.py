@@ -525,7 +525,7 @@ async def test_read_files_whole_result_stays_within_the_budget(call, texts, inde
     assert out["not_read"] is None or len(out["items"]) + len(out["not_read"]) == 100
     big = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/$MFT", "/slack.bin"],
                      max_bytes_each=65536, encoding="base64")
-    assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000 and "too large" in big["items"][0]["note"]
+    assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000 and "cut_to_fit" in big["items"][0]
 
 
 async def test_hash_files_lists_only_what_it_did_not_read(call, texts, indexed_ntfs, expected):
@@ -1237,3 +1237,16 @@ async def test_raw_chunks_stream_a_range_of_any_length(call):
     assert data[(1 << 19):(1 << 19) + 64] == b64.b64decode(boot["base64"])
     inside = b"".join([c async for c in srv._raw_chunks("hidden", "at:1048576", 510, 2)])
     assert inside == b"\x55\xaa"
+
+
+async def test_read_files_cuts_a_large_item_instead_of_leaving_it_out(call, indexed_ntfs, texts):
+    out = await call("cdexp_read_files", disk="ntfs", volume="0", paths=["/$UpCase", "/big/renamed-201.txt"],
+                     max_bytes_each=65536, encoding="hex")
+    upcase, small = out["items"]
+    assert 0 < upcase["returned"] < upcase["bytes"] == 65536 and "cut_to_fit" in upcase and upcase["data"]
+    assert small["data"] == "66696c6520323031" and len(texts[-1].encode()) <= PAGE_BUDGET
+
+
+async def test_decode_time_takes_a_packed_dos_value(call):
+    out = await call("cdexp_decode_time", values=["0x46788852"], format="dos")
+    assert out["items"][0]["local"] == "2015-03-24T17:02:36"

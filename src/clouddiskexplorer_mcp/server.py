@@ -594,11 +594,11 @@ async def cdexp_read_file(
 
 
 def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, offset: int,
-               strings_min_length: int) -> dict[str, Any]:
-    """`data` encoded, cut to what fits one page beside `out`; `returned` and `cut_to_fit` say so."""
+               strings_min_length: int, budget: int = PAGE_BUDGET) -> dict[str, Any]:
+    """`data` encoded, cut to what fits `budget` (a page) beside `out`; `returned` and `cut_to_fit` say so."""
     encoded = _encode(data, encoding, offset, strings_min_length)
     shown = len(data)
-    while _size({**out, **encoded}) > PAGE_BUDGET and shown > 16:  # base64 and hex outgrow a page below 64 KiB
+    while _size({**out, **encoded}) > budget and shown > 16:  # base64 and hex outgrow a page below 64 KiB
         shown = shown * 3 // 4
         encoded = _encode(data[:shown], encoding, offset, strings_min_length)
     if shown < len(data):
@@ -723,7 +723,9 @@ async def cdexp_read_files(
             data, more = await client.download(("disks", disk, "volumes", volume, "download"), ticket, 0,
                                                max_bytes_each)
             item: dict[str, Any] = {"path": path, "bytes": len(data), "nonzero": len(data) - data.count(0),
-                                    "truncated": more, **_encode(data, encoding, 0, strings_min_length)}
+                                    "truncated": more}
+            # Half a page at most each, cut to fit rather than left out: the start is what a batch is for.
+            item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, PAGE_BUDGET // 2))
         except CdexpApiError as exc:
             item = {"path": path, "error": _describe(exc)}
         except ToolError as exc:
@@ -1088,7 +1090,8 @@ async def cdexp_decode_time(
     format: Annotated[timeconv.TimeFormat, Field(description=(
         "filetime (100 ns since 1601: NTFS, registry, $I records, LNK, prefetch), unix, unix_ms, unix_us, "
         "unix_ns, hfs (seconds since 1904: HFS+), cocoa (seconds since 2001: macOS plists), webkit "
-        "(microseconds since 1601: Chrome), dos (FAT's packed date and time, local)"))],
+        "(microseconds since 1601: Chrome), dos (FAT's packed date and time, local: one 32-bit value date << 16 | time, as a directory entry stores it, "
+        "for example 0x46788852)"))],
     byte_order: Annotated[timeconv.ByteOrder, Field(description=(
         "number: values are numbers; le or be: values are hex bytes in that byte order"))] = "number",
 ) -> dict[str, Any]:
@@ -1346,7 +1349,8 @@ async def cdexp_open_inner(
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
     folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
     (inner-...), usable with every other tool, until cdexp_close_inner or until cdexp gui stops. Opening
-    the same file again gives the same name. The volume must be indexed. Needs cdexp 2ecf682 or later."""
+    the same file again gives the same name. The volume must be indexed. Needs cdexp 2ecf682 or later. The disk
+    must be a saved one: an image inside a disk this tool opened (a ZIP in an opened VMDK) cannot be opened."""
     await _require("open-inner")
     opened = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})
     result = {"_untrusted": UNTRUSTED, **opened,
