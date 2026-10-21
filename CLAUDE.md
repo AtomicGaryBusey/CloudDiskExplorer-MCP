@@ -110,12 +110,32 @@ images without downloading the whole disk.
   first two rounds (2026-10-20) drove `with_`, `variant`, `deleted="only"`, the budget, `wait_seconds`
   and the per-kind option docs. The items on cdexp's side went to CDE.
 
+- `textutil.Searcher` gives exactly `re.finditer` over the whole stream (regex matches up to 4 KB) at any
+  chunk size. A match is accepted only once no earlier one can still be incomplete. Empty matches stop
+  past the end; regexes keep 4 KB of history for lookbehind and `\b`. Scanning runs in a worker thread.
+  `stopped: "max_matches"` means matches were left out. The property tests in
+  `tests/test_textutil.py` run with a deadline, so a hang fails instead of freezing the suite.
+- Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
+  `open-inner`). The `deleted=2` probe is only for older builds.
+- Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`
+  (decoy hives included) are claims to corroborate.
+- Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
+  Digital Corpora (with its citation) wherever docs mention their images.
+
 **Deliberately not fixed (yet):**
 - The SDK prefixes every tool error with `Error executing tool X:`, and it sends results both as
   structured content and as JSON text.
 - The lifespan runs once per session. That is correct for stdio, the only transport `main()` offers.
   SSE would let one session's exit stop the cdexp shared by the others.
 - Archive reads write temporary copies to `$TMPDIR`, which cdexp deletes afterwards.
+- Waiting on cdexp, asked for and queued there:
+  - a VMDK reader, which Tracy's VM needs;
+  - raw reads at a disk offset;
+  - a decoded SAM view, and $I, INFO2 and pcap parsers;
+  - per-entry exFAT offsets;
+  - diff move detection;
+  - UDF and FAT deleted entries.
+- Search across several files (a glob of paths) was asked for once; not built.
 
 ## Test data
 
