@@ -15,6 +15,15 @@ images without downloading the whole disk.
   added again, and needs `git remote set-url --add --push origin` for both URLs.
 - `github` is a fetch-only convenience remote for GitHub alone. Never push to it on its own.
 
+## CodeGraph
+
+This project has a CodeGraph index (`.codegraph/`, created 2026-10-21). Query it before grep or Read, with
+`codegraph_explore` (projectPath this folder) or `codegraph explore`. Only `.codegraph/.gitignore` is
+committed; the database stays local. A file watcher keeps it in sync; `codegraph sync .` catches it up by
+hand if needed. When it was created, it matched an independent `ast` count exactly: 12 Python files and
+2 shell scripts, 233 functions (one of them the shell `setup()`), 23 methods and 8 classes. Its callers of
+`_fit` were exactly the six functions `ast` found.
+
 ## Upstream
 
 - Source: `/Users/aharmon/AzureVhdExplorer` (Python ≥3.10, package `cdexp`, AGPL-3.0-or-later).
@@ -22,7 +31,9 @@ images without downloading the whole disk.
 - Send questions, feature requests (for example, missing `--json`) and cdexp bugs to that session
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
-  That venv runs Python 3.13.
+  That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
+- Last verified against cdexp `a231173`. The README's "cdexp versions" table says which feature
+  needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
 
@@ -53,7 +64,8 @@ images without downloading the whole disk.
 - Volume labels can contain `:`, `@` and `+` (for example `1:apfs0+apfs4`, `1@vss3`). Percent-encode
   each label as one path segment.
 - Refer to disks by saved name only, so the MCP server never holds a SAS URL. For file bytes, use
-  a download ticket (single use, 60 s, bound to one entry and stream) or an export job.
+  a download ticket (single use, 60 s, bound to one entry and stream). Export jobs write files, and
+  are not offered.
   - File bytes: `POST /api/disks/{disk}/volumes/{label}/download-ticket` (with the token) returns
     `{ticket}`. Then `GET .../download?ticket=...` needs no token.
   - Analysis results: `POST /api/jobs/{id}/result-ticket` with `{format}`, then
@@ -72,8 +84,8 @@ images without downloading the whole disk.
   rule. Closing uses `DELETE /api/disks/{name}`, which also removes **saved** disks. `cdexp_close_inner`
   therefore deletes only a name that cdexp lists as transient and that no saved disk shares; there is a
   test that removing this guard fails.
-- **Writes files:** cp, collect, export, `--extract*`, and analysis results. Allow output only
-  under a root that the user configures.
+- **Writes files:** cp, collect, export, `--extract*`, and analysis results. None of these is offered.
+  If one is ever added (the owner's decision), allow output only under a root the user configures.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
   slow. Analyses write their rows to `CDEXP_CONFIG/gui/results/*.jsonl`, which cdexp removes when it
   exits cleanly.
@@ -81,7 +93,7 @@ images without downloading the whole disk.
   terminal escapes and odd bytes as they are. Mark this data as untrusted in tool output.
 - The unlock rate limit (5 failures per volume per minute) is per server process.
 
-## Design notes (after the 2026-10-20 adversarial review)
+## Design notes (from the adversarial reviews and evaluations of 2026-10-20 and 21)
 
 - Job IDs are tagged `GENERATION-ID` (for example `1-3`). cdexp numbers jobs from 1 in each process, and
   the cdexp gui restarts if it dies, so a bare ID could silently name a different job.
@@ -102,13 +114,29 @@ images without downloading the whole disk.
   too large alone is replaced by its summary, or by a note pointing to `cdexp_stat`.
 - cdexp `c5b40e0` and later filter find results server-side (`deleted=only`, `under`, `kind`, `exclude`)
   before the 5000-row limit. An older cdexp silently ignores those parameters, so `_find_filters_server_side`
-  probes once per cdexp process (the new server refuses `deleted=2`) and falls back to filtering here,
-  with an `incomplete` warning that says the limit was hit before the filters ran.
-- Text detection (`textutil.py`): UTF-16LE by shape before UTF-8, because ASCII in UTF-16LE is valid UTF-8;
-  a decoded text must be at least 90% printable, or it is binary.
-- What to build next is decided by `evals/run.sh`, consumer agents' friction logs, not by guesses. Their
-  first two rounds (2026-10-20) drove `with_`, `variant`, `deleted="only"`, the budget, `wait_seconds`
-  and the per-kind option docs. The items on cdexp's side went to CDE.
+  reads `/api/info` `features` (`find-filters`). Only a build too old to declare features gets the
+  `deleted=2` probe, which the new server refuses. Either way it is decided once per cdexp process. For
+  an old cdexp it filters here, with an `incomplete` warning that says the limit was hit before the filters
+  ran.
+- Text detection (`textutil.decode`, in order):
+  1. zero fill after the text is set aside (`trailing_zero_bytes`);
+  2. a BOM;
+  3. UTF-16LE or BE by its Latin shape (zero high bytes), before UTF-8, because ASCII in UTF-16 is
+     valid UTF-8;
+  4. UTF-8, at least 90% printable;
+  5. UTF-16LE outside Latin script (32+ bytes, one script, 95% printable, not mostly ASCII);
+  6. cp1252, with no undefined bytes;
+  7. else base64.
+
+  An odd byte after UTF-16 text is reported as `trailing_byte`, never dropped. Nothing is decoded with
+  replacement characters except an explicitly chosen codec.
+- What to build next is decided by consumer agents' friction logs, not by guesses: `evals/run.sh` on
+  cdexp's fixtures (three rounds), then `evals/realworld/run.sh` on CFReDS cases (three rounds, 2026-10-21).
+  - The fixture rounds drove `with_`, `variant`, `deleted="only"`, the budget, `wait_seconds` and the
+    per-kind option docs.
+  - The real-world rounds drove text decoding, search in files, hashing, `cdexp_decode_time` and the
+    honest-limits notes, and on cdexp's side the find filters, registry, time zone and open-inner.
+  The items on cdexp's side went to CDE.
 
 - `textutil.Searcher` gives exactly `re.finditer` over the whole stream (regex matches up to 4 KB) at any
   chunk size. A match is accepted only once no earlier one can still be incomplete. Empty matches stop
@@ -142,3 +170,10 @@ images without downloading the whole disk.
 `AzureVhdExplorer/tests/fixtures/`: `floppy-1440.img.gz` (FAT12), `ntfs-slack.img.gz`,
 `ntfs-meta.img.gz`, `apfs-times.tar.xz` and `mac-xattrs.tar.xz`. Each has a `.json` file of
 expected values beside it. `tests/gui/sweep.py` drives the GUI end to end.
+
+`tests/conftest.py` also builds two archives at test time:
+- `winreg`: a SYSTEM hive with the Hacking Case laptop's time zone values, written by cdexp's
+  `tests/hivewriter.py` and run with cdexp's own Python, so this project never imports cdexp;
+- `case`: a tar holding the floppy image, for `cdexp_open_inner`.
+
+The registry tests skip if `hivewriter.py` is missing.

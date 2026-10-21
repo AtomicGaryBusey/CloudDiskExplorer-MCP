@@ -1,7 +1,8 @@
 """MCP tools over the `cdexp gui` HTTP API. Version 1 is read-only.
 
-Left out on purpose (see CLAUDE.md, "Gating"): adding and removing disks, unlocking, every Azure,
-AWS and Google Cloud call, and anything that writes files (export, collect, `extract*` options).
+Left out on purpose (see CLAUDE.md, "Gating"): adding and removing saved disks, unlocking, every Azure,
+AWS and Google Cloud call, and anything that writes files (export, collect, `extract*` options). Images
+inside a saved disk open as transient disks (cdexp_open_inner), held in memory by cdexp and never saved.
 cdexp itself still writes its own files: indexes in its cache, and each analysis's rows under
 CDEXP_CONFIG/gui/results (removed when the cdexp gui exits cleanly, else when the next one starts).
 """

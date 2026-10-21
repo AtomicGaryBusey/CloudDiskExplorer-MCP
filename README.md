@@ -5,11 +5,17 @@ An MCP server that lets AI agents browse disks and run forensic analyses with
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 
-Version 1 is **read-only**. An agent can list saved disks, inspect volumes, build file indexes, list,
-search and read files, and run cdexp's analyses. An agent cannot add, remove or unlock disks. It cannot
-call Azure, AWS or Google Cloud, and it cannot choose where files are written. cdexp still writes
-its own files: indexes in its cache, and analysis rows under `CDEXP_CONFIG/gui/results`, which it
-removes on a clean exit.
+Version 1 is **read-only**. An agent can:
+- list saved disks, inspect volumes and build file indexes;
+- list, search, read and hash files, including slack and record slack;
+- read the registry and the system's time zone;
+- browse disk images stored as files on a saved disk;
+- run cdexp's analyses.
+
+An agent cannot add, remove or unlock disks, call Azure, AWS or Google Cloud, or choose where files are
+written. An image opened inside a saved disk is a temporary disk in memory, never saved to cdexp's
+configuration. cdexp still writes its own files: indexes in its cache, and analysis rows under
+`CDEXP_CONFIG/gui/results`, which it removes on a clean exit.
 
 ## Requirements
 
@@ -34,8 +40,9 @@ claude mcp add --scope user clouddiskexplorer \
 Any other MCP client can run the same command over stdio.
 
 A person adds disks with the cdexp CLI or GUI, for example `cdexp add web01 /cases/web01.vhd`, or
-`cdexp azure open ...`. Agents then use the saved names. This server never accepts a URL or path for
-a disk, so it never holds a SAS URL.
+`cdexp azure open ...`. Agents then use the saved names. This server never accepts a URL or a local
+path for a disk, so it never holds a SAS URL. The one path it takes is the path of an image file *on* a
+saved disk, for `cdexp_open_inner`.
 
 ## Configuration
 
@@ -49,18 +56,18 @@ a disk, so it never holds a SAS URL.
 | Tool | What it does |
 |---|---|
 | `cdexp_server_info` | cdexp version and limits |
-| `cdexp_list_disks` | Saved disks, by name |
+| `cdexp_list_disks` | Saved disks, by name, and the temporary disks opened with `cdexp_open_inner` (`transient`) |
 | `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed) |
 | `cdexp_index_volume` | Build a volume's index (a background job) |
 | `cdexp_ls` | List a directory, paged; `deleted`: include, exclude or only |
 | `cdexp_stat` | All metadata for one entry |
 | `cdexp_find` | Search a volume by name pattern and `with_` properties (extended attributes, odd 8.3 names, truncated times, ...), by `deleted`, `under` a folder, `kind` and `exclude`; paged or counted |
 | `cdexp_read_file` | Read part of a file or NTFS stream; text is decoded (UTF-8, UTF-16, cp1252), binary comes as base64, or ask for hex or a strings view; `variant` reads slack, record slack, raw data past the valid length, ... |
-| `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each NTFS anomaly the index shows, the deleted entries, and the analyses to run next |
+| `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each anomaly the index shows (NTFS metadata; truncated timestamps on any filesystem), the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
-| `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, an image in a case folder) as a transient disk, never saved (cdexp 2ecf682+) |
+| `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. cdexp does not read VMDK, QCOW, VDI or AFF yet, and refuses them by name (cdexp 2ecf682+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
@@ -69,7 +76,8 @@ a disk, so it never holds a SAS URL.
 | `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |
 
 Typical flow: `cdexp_list_disks`, then `cdexp_disk_info`, then `cdexp_index_volume` with
-`wait_seconds`, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, or an analysis.
+`wait_seconds`, then `cdexp_triage` for a first look and `cdexp_timezone` so that local times read
+right, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, `cdexp_registry`, or an analysis.
 
 Every page of entries or rows is capped at about 40 KB of text as it is sent, as well as by count.
 `next_offset` continues where the page stopped.
@@ -88,9 +96,37 @@ Every page of entries or rows is capped at about 40 KB of text as it is sent, as
   - `collect` without `dry_run`;
   - `journal` rules from a file;
   - `diff` and `check-times --also` sources that are not saved disk names.
-- **Lifecycle.** The server stops its cdexp gui when stdin closes, and on SIGTERM, SIGHUP or SIGINT.
-  Job IDs (`1-3`) name the cdexp process that ran them, so an ID from before a restart is refused
-  instead of naming a different job.
+- **Error text** has control and format characters escaped (ESC, NUL, bidi overrides), since it carries
+  no untrusted label. Search previews escape them too.
+- **Temporary disks only.** `cdexp_close_inner` removes a disk only if cdexp lists it as transient and no
+  saved disk shares its name. cdexp's delete route also removes saved disks, and saved disks are a
+  person's to remove.
+- **Lifecycle.** The server stops its cdexp gui when stdin closes, and on SIGTERM, SIGHUP or SIGINT. With
+  cdexp ff519d1 or later it also stops when the server is killed outright, because cdexp watches a pipe
+  only the server holds. Job IDs (`1-3`) name the cdexp process that ran them, so an ID from before a
+  restart is refused instead of naming a different job.
+
+## cdexp versions
+
+The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
+It was last checked against cdexp `a231173`.
+
+| Feature | Needs cdexp |
+|---|---|
+| Browsing, reading, analyses, jobs | any build with the GUI API |
+| Stopping cdexp even when the server is killed (`--exit-on-stdin-eof`) | `ff519d1` |
+| `deleted`, `under`, `kind` and `exclude` applied before find's 5000-match limit | `c5b40e0` (older builds: filtered here, flagged `incomplete`) |
+| `cdexp_timezone`, `cdexp_registry` | `ff8be84` (`dad5f6e` for hives outside `/Windows`, `2ecf682` for `location`) |
+| `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` |
+
+## Changes that break older callers
+
+- `include_deleted` (true/false) became `deleted`: `include`, `exclude` or `only`.
+- Job IDs are `GENERATION-ID` strings such as `1-3`, not cdexp's bare numbers.
+- `cdexp_search_file` reports `stopped` (`max_matches` or `scan_max_bytes`) and `reached_end` instead of
+  `complete`.
+- `cdexp_read_files` and `cdexp_hash_files` give `next_index` to resume, and `not_read`/`not_hashed` is
+  `null` when the left-over list alone would not fit a page.
 
 ## Tests
 
