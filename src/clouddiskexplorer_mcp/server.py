@@ -898,11 +898,11 @@ async def cdexp_open_inner(
                       "when cdexp gui stops or with cdexp_close_inner"}
     volumes = opened.get("volumes") or []
     if volumes and not any(v.get("fs_type") for v in volumes):
-        # cdexp reads a file in a format it does not know (a sparse VMDK, for one) as a raw disk.
+        # cdexp 6e4f1ed and later refuse the image formats they know they cannot read (VMDK, AFF, QCOW, VDI)
+        # with a named reason; anything else unknown is still read as a raw disk.
         result["warning"] = ("no volume has a recognised filesystem: cdexp may have read this file as a raw disk "
-                             "because it does not read its image format (it reads no VMDK yet), or the image "
-                             "holds no filesystem cdexp knows. Its bytes can still be searched with "
-                             "cdexp_search_file on the original disk")
+                             "because it does not know its format, or the image holds no filesystem cdexp reads. "
+                             "Its bytes can still be searched with cdexp_search_file on the original disk")
     return result
 
 
