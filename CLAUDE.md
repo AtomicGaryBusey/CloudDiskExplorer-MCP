@@ -205,6 +205,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     per-kind option docs.
   - The real-world rounds drove text decoding, search in files, hashing, `cdexp_decode_time` and the
     honest-limits notes, and on cdexp's side the find filters, registry, time zone and open-inner.
+  - Real-world rounds 4 and 5 (2026-10-21, the same three cases): round 4's agent recovered rm#2's hidden
+    documents only by reading raw bytes by hand. That drove cdexp_search_bytes, cdexp_hash_range and
+    cdexp_export_range here, and on cdexp's side fat-orphans, udf-history, exFAT recovery, the diff filters and
+    moves, and volume metadata. In round 5, fat-orphans plus search_bytes found all 17 documents with no hand
+    work. Its friction drove the triage suggestions and the registry times here. CDE's list after round 5: FAT
+    local times shown as Z, a file-type column, exFAT moves by first cluster, an owner-of-offset lookup, and a
+    system summary.
+  - The eval harness sets CDEXP_MCP_EXPORT_ROOT to OUTDIR/CASE/exports, so the export tools can be tried.
   The items on cdexp's side went to CDE.
 
 - `textutil.Searcher` gives exactly `re.finditer` over the whole stream (regex matches up to 4 KB) at any
