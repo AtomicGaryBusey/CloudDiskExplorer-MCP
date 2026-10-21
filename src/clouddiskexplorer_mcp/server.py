@@ -834,9 +834,20 @@ SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
 HASH_DEFAULT_MAX, HASH_MAX = 1 << 30, 64 << 30
 
 
-def _needles(pattern: str, encodings: list[str] | None, case_sensitive: bool, regex: bool, multiline: bool,
-             dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
-    """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns."""
+SearchPattern = Annotated[
+    Annotated[str, Field(min_length=1)]
+    | Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1, max_length=textutil.LITERALS_MAX)],
+    Field(description=(
+        "Text to find, or a regular expression with regex. Or a list of up to 64 texts (literals, not with regex), "
+        "to find any of them in every encoding in one pass: each match's pattern_index says which. Where two "
+        "could match at one offset, the first in the list wins, as re's alternation chooses (not the longest)"))]
+
+
+def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensitive: bool, regex: bool,
+             multiline: bool, dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
+    """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns: for a
+    list of literals, one alternation per encoding (textutil.needles), so the Searcher, resume, align and count_only
+    work on it unchanged."""
     if encodings is None:
         encodings = ["utf-8"] if regex else ["utf-8", "utf-16le"]
     try:
@@ -890,7 +901,7 @@ async def cdexp_search_file(
     disk: Disk,
     volume: Volume,
     path: Annotated[str, Field(description="File path, or @N")],
-    pattern: Annotated[str, Field(min_length=1, description="Text to find (or a regular expression with regex)")],
+    pattern: SearchPattern,
     regex: Annotated[bool, Field(description=(
         "pattern is a Python regular expression over the file's bytes as UTF-8 (so it finds ASCII and UTF-8 "
         "text, not UTF-16); found exactly when a match is at most 4 KB long. . matches any byte but a "
@@ -914,7 +925,9 @@ async def cdexp_search_file(
     """Search inside one file (a log, a registry hive, a pagefile, a mailbox, a virtual disk) for text,
     reading it as a stream: each match's byte offset, the form it was found in, and context. Read around an
     offset with cdexp_read_file. Case folding covers ASCII letters only. `stopped` says why the search
-    ended early, if it did; `reached_end` whether the whole file was read."""
+    ended early, if it did; `reached_end` whether the whole file was read. pattern can be a list of literals
+    (WordDocument, Workbook, ...), each searched in every encoding: a match's pattern_index says which. A regex
+    searches UTF-8 only."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     body: dict[str, Any] = {"path": path}
     if ref is not None:
@@ -1024,7 +1037,7 @@ def _resume_after(searcher: textutil.Searcher, order: list[int], reported: int,
 @cdexp_errors
 async def cdexp_search_bytes(
     disk: Disk,
-    pattern: Annotated[str, Field(min_length=1, description="Text to find (or a regular expression with regex)")],
+    pattern: SearchPattern,
     start: Annotated[int, Field(ge=0)] | Offset = "0",
     length: Annotated[int | None, Field(ge=1, le=SEARCH_BYTES_MAX, description=(
         "Bytes to search from start (matches that start in them are reported); default to the end of the disk or "
@@ -1072,8 +1085,9 @@ async def cdexp_search_bytes(
     overlapping a match already reported, in place of the next one). `bytes_scanned` counts the bytes of the range
     read, `nonzero_bytes` those of them not zero. With align, only matches at multiples of it are reported, and the
     same holds of them. With count_only, `count` and `counts` (per encoding) in place of matches: summed across a
-    chain of count_only calls, they are re.finditer's count over the whole range. For text inside one file,
-    cdexp_search_file."""
+    chain of count_only calls, they are re.finditer's count over the whole range. pattern can be a list of literals,
+    each in every encoding, with pattern_index on each match: all of the above holds of it, as re.finditer over
+    their alternation (at one offset, the first in the list wins). For text inside one file, cdexp_search_file."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
@@ -1183,7 +1197,7 @@ LONGEST_STOP = max(STOP_NOTES, key=lambda k: len(STOP_NOTES[k]))
 async def cdexp_search_files(
     disk: Disk,
     volume: Volume,
-    pattern: Annotated[str, Field(min_length=1, description="Text to find (or a regular expression with regex)")],
+    pattern: SearchPattern,
     name: Annotated[str, Field(description=(
         "Which files to search, by name, as cdexp_find's pattern: * any run of characters, ? one character, ASCII "
         "case ignored, whole names (for example *.txt)"))] = "*",
@@ -1222,7 +1236,8 @@ async def cdexp_search_files(
     a file with no match is only counted in files_scanned. `files_skipped` gives each file not searched and why
     (too_big, error); an error on one file does not stop the others. `stopped` says why the run ended before
     the selection did, and next_offset where to continue. `incomplete` means cdexp's 5000-match limit cut the
-    selection off: narrow name, under or exclude. No match in a file says nothing about a part not read."""
+    selection off: narrow name, under or exclude. No match in a file says nothing about a part not read.
+    pattern can be a list of literals, each in every encoding: a match's pattern_index says which."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude)
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.

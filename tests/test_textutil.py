@@ -323,3 +323,98 @@ def test_an_irc_log_with_colour_codes_is_text():
     assert out["encoding"] == "utf-8" and "mrevil" in out["data"]
     cp = line.replace(b"hello", b"h\xe9llo")  # a cp1252 byte: still text, not base64
     assert decode(cp)["encoding"] == "cp1252"
+
+
+# -- several literals at once (real-world eval round 7: WordDocument, Workbook and PowerPoint Document in UTF-16) --
+
+def _alternation(literals: list[str], encoding: str, case_sensitive: bool) -> _re.Pattern:
+    """The oracle, built here and not by needles: each literal's bytes escaped, in a group of its own, so that
+    lastindex names the literal re's alternation chose."""
+    codec = {"utf-16le": "utf-16-le"}.get(encoding, encoding)
+    return _re.compile(b"|".join(b"(" + _re.escape(t.encode(codec)) + b")" for t in literals),
+                       0 if case_sensitive else _re.IGNORECASE)
+
+
+def _expected(literals, encodings, case_sensitive, body, search_from=0):
+    return sorted((m.start(), e, m.end() - m.start(), m.lastindex - 1) for e in encodings
+                  for m in _alternation(literals, e, case_sensitive).finditer(body, search_from))
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_several_literals_are_finditer_over_their_alternation(seed):
+    """Seeded lists of literals (overlapping, prefixes of each other, repeated, of mixed lengths and case), in either
+    or both encodings, at any chunk size and split, resumed from a state: exactly re.finditer over the escaped
+    alternation, with pattern_index the alternative re chose (at one offset the first in the list, not the
+    longest)."""
+    rng = random.Random(seed)
+    for _ in range(150):
+        # Half of the bodies and lists only a and b, so that long literals match often, and across feeds.
+        narrow = rng.random() < 0.5
+        body = bytes(rng.choice(b"ab" if narrow else b"aAbB\x00\n ") for _ in range(rng.randint(0, 80)))
+        literals = ["".join(rng.choice("ab" if narrow else "aAbB ") for _ in range(rng.randint(1, 4)))
+                    for _ in range(rng.randint(1, 5))]
+        encodings = rng.choice([["utf-8"], ["utf-16le"], ["utf-8", "utf-16le"]])
+        case_sensitive = rng.random() < 0.5
+        found = needles(literals, encodings, case_sensitive, False)
+        search_from, chunk, context = rng.randint(0, len(body)), rng.randint(1, 9), rng.choice([0, 3])
+        stream = Searcher(found, context, 10_000, search_from=search_from)
+        first = rng.randint(0, len(body))
+        for i in range(0, first, chunk):
+            stream.feed(body[i:min(i + chunk, first)])
+        states = {n.encoding: stream.state(n.encoding) for n in found}
+        lowest = min(pos for pos, _ in states.values())
+        start = max(0, lowest - rng.randint(0, 20))
+        resumed = Searcher(found, context, 10_000, origin=start, resume=states)
+        _feed_all(resumed, body, chunk, start)
+        got = sorted((m["offset"], m["encoding"], m["length"], m["pattern_index"])
+                     for m in stream.matches + resumed.matches)
+        assert got == _expected(literals, encodings, case_sensitive, body, search_from), \
+            (body, literals, encodings, case_sensitive, search_from, first, start, chunk)
+
+
+def _found_in(literals, body: bytes, chunk: int, encodings=("utf-8", "utf-16le"), case_sensitive=False):
+    searcher = Searcher(needles(literals, list(encodings), case_sensitive, False), 0, 100)
+    _feed_all(searcher, body, chunk)
+    return searcher.matches
+
+
+def test_the_round_7_case_three_utf16_names_in_one_search():
+    body = (b"\x00" * 7 + "WORKBOOK".encode("utf-16-le") + b"junk" + "PowerPoint Document".encode("utf-16-le")
+            + b"WordDocument")
+    found = _found_in(["WordDocument", "Workbook", "PowerPoint Document"], body, 5)
+    assert [(m["offset"], m["encoding"], m["pattern_index"]) for m in found] == [
+        (7, "utf-16le", 1), (27, "utf-16le", 2), (65, "utf-8", 0)]
+    # A single pattern, as before: no pattern_index.
+    one = _found_in("Workbook", body, 5, ["utf-16le"])
+    assert [m["offset"] for m in one] == [7] and "pattern_index" not in one[0]
+
+
+def test_a_short_literal_found_waits_for_a_longer_one_that_can_still_start_before_it():
+    # The seeded case that failed: with "bab" at 7 not yet all arrived, "a" at 8 was found and the search went on
+    # from 8, so "bab" was never seen, and "a" at 8 (inside it) was reported.
+    body = b"bbbb\x00abbaba\x00"
+    want = _expected(["A", "bab"], ["utf-8"], False, body)
+    assert [(m[0], m[3]) for m in want] == [(5, 0), (7, 1), (10, 0)]
+    for chunk in (1, 2, 3, 4):
+        found = _found_in(["A", "bab"], body, chunk, ["utf-8"])
+        assert [(m["offset"], m["pattern_index"]) for m in found] == [(5, 0), (7, 1), (10, 0)], chunk
+
+
+def test_the_first_literal_in_the_list_wins_at_one_offset_not_the_longest():
+    body = b"xabcd"
+    assert [(m["length"], m["pattern_index"]) for m in _found_in(["ab", "abcd"], body, 1, ["utf-8"], True)] \
+        == [(2, 0)]
+    assert [(m["length"], m["pattern_index"]) for m in _found_in(["abcd", "ab"], body, 1, ["utf-8"], True)] \
+        == [(4, 0)]
+    # A repeat (or a case variant, case ignored) never matches: the first one does.
+    assert [m["pattern_index"] for m in _found_in(["AB", "ab"], body, 2, ["utf-8"])] == [0]
+
+
+def test_a_list_is_for_literals_and_holds_1_to_64_non_empty_texts():
+    for bad, why in [((["a|b"], ["utf-8"], False, True), "for literals"), (([], ["utf-8"], False, False), "1 to 64"),
+                     ((["a", ""], ["utf-8"], False, False), "1 to 64"),
+                     ((["a"] * 65, ["utf-8"], False, False), "1 to 64"),
+                     (("a", ["utf-16le"], False, True), "list of literals")]:
+        with pytest.raises(ValueError, match=why):
+            needles(*bad)
+    assert len(needles(["a"] * 64, ["utf-8", "utf-16le"], False, False)) == 2

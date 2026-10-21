@@ -242,6 +242,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   for lookbehind and `\b`. Scanning runs in a worker thread.
   `stopped: "max_matches"` means matches were left out. The property tests in
   `tests/test_textutil.py` run with a deadline, so a hang fails instead of freezing the suite.
+- Several literals at once (2026-10-21, real-world round 7: `WordDocument|Workbook|PowerPoint Document` in literal
+  mode found nothing, and regex is UTF-8 only): the three search tools take `pattern` as a list of 1 to 64 non-empty
+  literals. `textutil.needles` makes one alternation per encoding of each literal's encoded bytes, `re.escape`d, in
+  list order, so the Searcher, resume tokens, align and count_only are unchanged and the result is exactly
+  `re.finditer` over that alternation: leftmost, and at one offset the first literal in the list that matches (not
+  the longest). Each match then has `pattern_index`, the first literal whose bytes (ASCII-folded unless
+  case_sensitive) equal the match's. A single string gives no `pattern_index`. Regex with a list is refused. The
+  hold is the longest literal; and a feed that finds a short literal undecided waits from no later than the end less
+  the longest literal plus one, since a longer one can still start before it (a seeded case reported `a` inside
+  `bab`). Seeded checks against an independent grouped alternation: `test_several_literals_*`,
+  `test_file_searches_of_several_literals_*`, and the last 40 cases of both search_bytes chain tests. Ten mutants,
+  all killed.
 - `cdexp_search_files` selects through `_select` (cdexp_find's filters, kind file, stream rows dropped) and reads
   each file by find's `ref` through `_search_stream`, the helper it shares with `cdexp_search_file`. A file larger
   than `scan_max_bytes` is skipped as `too_big`; one error is a `files_skipped` item, never the end of the run.

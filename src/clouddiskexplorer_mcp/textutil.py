@@ -172,15 +172,40 @@ REGEX_RUNAWAY = 1 << 20  # a regex still growing after this much is taken as it 
 MATCH_PREVIEW = 1024     # characters of one match shown; a longer one is cut, with its length
 
 
+LITERALS_MAX = 64  # literals in one search
+
+
 class Needle:
-    def __init__(self, encoding: str, pattern: re.Pattern, length: int | None):
+    def __init__(self, encoding: str, pattern: re.Pattern, length: int | None, literals: list[bytes] | None = None,
+                 case_sensitive: bool = True):
         self.encoding, self.pattern, self.length = encoding, pattern, length  # length None: a regex
+        # A list of literals (each in this encoding's bytes): `which` tells the one re's alternation chose for a match.
+        # At one offset that is the first in the list that matches there, so the first whose bytes equal the match's
+        # (ASCII case folded unless case_sensitive, as re.IGNORECASE folds bytes).
+        self.literals, self.case_sensitive = literals, case_sensitive
+        self.first: dict[bytes, int] = {}
+        for i, literal in enumerate(literals or []):
+            self.first.setdefault(literal if case_sensitive else literal.lower(), i)
+
+    def which(self, matched: bytes) -> int:
+        return self.first[matched if self.case_sensitive else matched.lower()]
 
 
-def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: bool, multiline: bool = False,
-            dotall: bool = False) -> list[Needle]:
+def needles(pattern: str | list[str], encodings: list[str], case_sensitive: bool, regex: bool,
+            multiline: bool = False, dotall: bool = False) -> list[Needle]:
     """One compiled bytes pattern per encoding. Case folding covers ASCII letters (re.IGNORECASE on bytes).
-    For a regex: multiline makes ^ and $ match at each line, dotall makes . match a newline too."""
+    For a regex: multiline makes ^ and $ match at each line, dotall makes . match a newline too.
+
+    A list of literals is one alternation per encoding of each literal's bytes in that form, escaped, in the list's
+    order: its matches are exactly re.finditer's over that alternation (the leftmost; at one offset the first literal
+    in the list that matches there, not the longest), and each Needle's `which` tells the literal of a match."""
+    many = not isinstance(pattern, str)
+    literals = [pattern] if isinstance(pattern, str) else list(pattern)
+    if many:
+        if regex:
+            raise ValueError("a list of patterns is for literals: with regex, write one alternation with |")
+        if not 1 <= len(literals) <= LITERALS_MAX or not all(literals):
+            raise ValueError(f"a list of patterns holds 1 to {LITERALS_MAX} texts, none of them empty")
     flags = (0 if case_sensitive else re.IGNORECASE) | (re.MULTILINE if regex and multiline else 0) \
         | (re.DOTALL if regex and dotall else 0)
     out = []
@@ -188,11 +213,14 @@ def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: boo
         codec = {"utf-16le": "utf-16-le"}.get(encoding, encoding)
         if regex:
             if encoding != "utf-8":
-                raise ValueError("regex searches only the utf-8 (and ASCII) form; use a literal for utf-16le")
-            out.append(Needle(encoding, re.compile(pattern.encode("utf-8"), flags), None))
+                raise ValueError("regex searches only the utf-8 (and ASCII) form; for utf-16le use a literal, or a "
+                                 "list of literals")
+            out.append(Needle(encoding, re.compile(literals[0].encode("utf-8"), flags), None))
         else:
-            literal = pattern.encode(codec)
-            out.append(Needle(encoding, re.compile(re.escape(literal), flags), len(literal)))
+            encoded = [literal.encode(codec) for literal in literals]
+            compiled = re.compile(b"|".join(re.escape(e) for e in encoded), flags)
+            # The longest literal is what a match can need to arrive before it is decided (the Searcher's hold).
+            out.append(Needle(encoding, compiled, max(map(len, encoded)), encoded if many else None, case_sensitive))
     return out
 
 
@@ -287,7 +315,11 @@ class Searcher:
                     continue  # finditer goes on with what re.finditer finds after that empty match
                 regex_waits = needle.length is None and e + self.context > end and not final
                 if (s > limit or regex_waits) and not (needle.length is None and end - s > REGEX_RUNAWAY):
-                    # undecided: search again from here when more has arrived
+                    # undecided: search again from here when more has arrived. For a list of literals, also from
+                    # any earlier position a longer literal could still match at once more has arrived (a short
+                    # one found at s says nothing of them): those from the end less the longest literal, plus one.
+                    if needle.length is not None:
+                        s = min(s, max(pos, end - needle.length + 1))
                     pos, barred, waiting = s, barred and s == pos, True
                     break
                 if self.bound is not None and needle.encoding not in self.at_bound and (s >= self.bound
@@ -306,6 +338,7 @@ class Searcher:
                 if low > pos:
                     pos, barred = low, False
             self.next[needle.encoding], self.barred[needle.encoding] = pos, barred
+        by_encoding = {n.encoding: n for n in self.needles}
         for s, encoding, a, b, barred in sorted(found):
             if self.full:
                 self.overflow = True
@@ -320,6 +353,8 @@ class Searcher:
             shown = preview(self.buffer[a:b], encoding)
             match = {"offset": s, "encoding": encoding, "length": b - a, "match": shown[:MATCH_PREVIEW],
                      "before": preview(self.buffer[before_from:a], encoding), "after": preview(after, encoding)}
+            if by_encoding[encoding].literals is not None:
+                match["pattern_index"] = by_encoding[encoding].which(self.buffer[a:b])
             if len(shown) > MATCH_PREVIEW:
                 match["match_cut"] = True  # read the rest with cdexp_read_file at offset, for length bytes
             self.matches.append(match)

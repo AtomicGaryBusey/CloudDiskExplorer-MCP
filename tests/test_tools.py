@@ -1675,17 +1675,35 @@ async def _chain(disk_size: int, **kw):
         assert out["reached_end"] == (out["next_start"] is None) == (out["stopped"] is None)
         assert not out["reached_end"] or length is None or start + length >= disk_size
         assert out["next_start"] is None or (out["next_start"], out["resume"]) != (start, resume)  # progress
-        got += [(m["offset"], m["encoding"]) for m in out["matches"]]
+        assert all(("pattern_index" in m) == isinstance(kw.get("pattern"), list) for m in out["matches"])
+        got += [(m["offset"], m["encoding"], *([m["pattern_index"]] if "pattern_index" in m else []))
+                for m in out["matches"]]
         start, resume, calls = out["next_start"], out["resume"], calls + 1
         assert calls <= 3 * disk_size + 3
     return got
 
 
-def _finditer(disk: bytes, **kw) -> list[tuple[int, str]]:
-    """re.finditer over the whole disk, then only the matches at a multiple of align."""
-    _, found = srv._needles(kw["pattern"], kw.get("encodings"), False, kw.get("regex", False), True, False)
+def _alternation(literals: list[str], encoding: str) -> re.Pattern:
+    """The oracle for a list of literals, built here and not by the server: each one's bytes in that form, escaped, in
+    a group of its own (lastindex names the one re chose), case ignored as the tools' default."""
+    codec = "utf-16-le" if encoding == "utf-16le" else encoding
+    return re.compile(b"|".join(b"(" + re.escape(t.encode(codec)) + b")" for t in literals), re.IGNORECASE)
+
+
+def _finditer(disk: bytes, **kw) -> list[tuple]:
+    """re.finditer over the whole disk, then only the matches at a multiple of align; for a list of literals, over
+    their alternation, with the index of the literal it chose."""
     align = kw.get("align", 1)
+    if isinstance(kw["pattern"], list):
+        return sorted((m.start(), e, m.lastindex - 1) for e in kw.get("encodings") or ["utf-8", "utf-16le"]
+                      for m in _alternation(kw["pattern"], e).finditer(disk) if m.start() % align == 0)
+    _, found = srv._needles(kw["pattern"], kw.get("encodings"), False, kw.get("regex", False), True, False)
     return sorted((m.start(), n.encoding) for n in found for m in n.pattern.finditer(disk) if m.start() % align == 0)
+
+
+def _literals(rng: random.Random) -> list[str]:
+    """1 to 4 literals that overlap, are prefixes of each other or repeat, of mixed lengths and case."""
+    return [rng.choice(["aa", "aaa", "a", "ba", "ab", "A", "bab", "a a"]) for _ in range(rng.randint(1, 4))]
 
 
 async def _count_chain(disk_size: int, **kw) -> dict[str, int]:
@@ -1752,14 +1770,17 @@ async def test_search_bytes_refuses_a_resume_it_did_not_give(monkeypatch):
 @pytest.mark.parametrize("seed", range(4))
 async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkeypatch, seed):
     """Seeded random disks, patterns (literals in either or both encodings, regexes that can match empty), chunk
-    sizes, max_matches, context and lengths: every match once, in order, exactly as re.finditer finds them."""
+    sizes, max_matches, context and lengths: every match once, in order, exactly as re.finditer finds them. The last
+    40 cases search a list of literals: re.finditer over their escaped alternation, with the literal it chose."""
     rng = random.Random(seed)
-    for case in range(100):
+    for case in range(140):
         # Every other disk is only a, NUL and b: UTF-8 and UTF-16LE matches of a self-overlapping literal then
         # interleave, as in the review's failing case.
         disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(1, 100)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
-        if case % 2:
+        if case >= 100:
+            kw = dict(pattern=_literals(rng), encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+        elif case % 2:
             kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
         elif rng.random() < 0.4:
             kw: dict = dict(pattern=rng.choice([r"a+", r"\ba", r"(?<=b)a", r"a$", r"^a", r"a*", r"b|", r"|b", r"b??",
@@ -1775,14 +1796,17 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
 @pytest.mark.parametrize("seed", range(4))
 async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, seed):
     """count_only over the same kind of seeded cases, stopped by length or (on a clock that jumps) by max_seconds:
-    the counts summed across the chain are re.finditer's, per encoding, at multiples of align."""
+    the counts summed across the chain are re.finditer's, per encoding, at multiples of align (the last 40 cases:
+    over a list of literals' alternation)."""
     import itertools
     import types
     rng = random.Random(seed)
-    for case in range(100):
+    for case in range(140):
         disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(1, 100)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
-        if case % 2:
+        if case >= 100:
+            kw = dict(pattern=_literals(rng), encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+        elif case % 2:
             kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
         elif rng.random() < 0.4:
             kw = dict(pattern=rng.choice([r"a+", r"\ba", r"(?<=b)a", r"a$", r"^a", r"a*", r"b|", r"|b", r"b??",
@@ -1797,9 +1821,77 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
             m.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
             got = await _count_chain(len(disk), **kw)
         want: dict[str, int] = {}
-        for _, enc in _finditer(disk, **kw):
+        for _, enc, *_ in _finditer(disk, **kw):
             want[enc] = want.get(enc, 0) + 1
         assert {e: n for e, n in got.items() if n} == want, (disk, kw)
+
+
+def _files_in_memory(monkeypatch, files: dict[str, bytes], chunk: int):
+    """cdexp's ticketed downloads, served from `files` (by path) in chunks of `chunk` bytes: no cdexp needed."""
+    async def post(*segments, body=None):
+        assert segments[-1] == "download-ticket"
+        return {"ticket": body["path"]}
+
+    async def chunks(segments, ticket):
+        data = files[ticket]
+        for i in range(0, len(data), chunk):
+            yield data[i:i + chunk]
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
+
+
+SEARCH_ARGS = dict(regex=False, multiline=True, dotall=False, case_sensitive=False, encodings=None, context=48)
+
+
+@pytest.mark.parametrize("seed", range(4))
+async def test_file_searches_of_several_literals_are_finditer_over_their_alternation(monkeypatch, seed):
+    """cdexp_search_file and cdexp_search_files, over seeded files, lists of literals, encodings, chunk sizes and
+    contexts: every match, in order, as re.finditer finds it over the escaped alternation, with the literal it chose
+    (and with max_matches reached, the first max_matches of them)."""
+    rng = random.Random(seed)
+    for case in range(60):
+        files = {f"/f{i}": bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(0, 120)))
+                 for i in range(3)}
+        _files_in_memory(monkeypatch, files, rng.randint(1, 20))
+        _selection(monkeypatch, [{"path": p, "ref": i, "size": len(d)} for i, (p, d) in enumerate(files.items())])
+        kw = dict(pattern=_literals(rng), encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+        cap = rng.choice([3, 500])
+        args = {**SEARCH_ARGS, **kw, "context": rng.choice([0, 1, 3, 48])}
+        want = {p: [(s, e, i) for s, e, i in _finditer(d, **kw)] for p, d in files.items()}
+        for path, data in files.items():
+            out = await srv.cdexp_search_file(disk="d", volume="0", path=path, ref=None, stream="", variant="",
+                                              max_matches=cap, scan_max_bytes=1 << 20, **args)
+            got = [(m["offset"], m["encoding"], m["pattern_index"]) for m in out["matches"]]
+            assert got == want[path][:cap], (data, kw)
+            # Exactly cap matches: max_matches if they filled up before the file's end was read.
+            assert out["stopped"] in (("max_matches",) if len(want[path]) > cap else (None,) if len(want[path]) < cap
+                                      else ("max_matches", None))
+        many = await srv.cdexp_search_files(disk="d", volume="0", name="*", under="/", deleted="include", exclude="",
+                                            max_files=50, offset=0, max_matches=cap, max_total_matches=2000,
+                                            scan_max_bytes=1 << 20, total_max_bytes=1 << 30, max_seconds=300, **args)
+        # The page can stop the run, or leave matches out of a file: what is reported is then the start of it.
+        searched = list(files)[:many["next_offset"]]
+        assert [f["path"] for f in many["files"]] == [p for p in searched if want[p]], (files, kw)
+        for f in many["files"]:
+            got = [(m["offset"], m["encoding"], m["pattern_index"]) for m in f["matches"]]
+            assert got == want[f["path"]][:cap][:len(got)] and (got or "matches_left_out" in f), (files, kw)
+            assert "matches_left_out" in f or len(got) == len(want[f["path"]][:cap]), (files, kw)
+
+
+async def test_search_tools_take_a_list_of_literals_and_refuse_bad_ones(call, indexed_meta):
+    both = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT",
+                      pattern=["whose?", "stomped.txt"])
+    alone = [await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern=p)
+             for p in ("whose?", "stomped.txt")]
+    assert both["matches"] and {(m["offset"], m["encoding"], m["pattern_index"]) for m in both["matches"]} == {
+        (m["offset"], m["encoding"], i) for i, one in enumerate(alone) for m in one["matches"]}
+    for bad, why in [(dict(pattern=["a", "b"], regex=True), "for literals"), (dict(pattern=[]), "pattern"),
+                     (dict(pattern=["a", ""]), "pattern"), (dict(pattern=["a"] * 65), "pattern")]:
+        for tool in ("cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes"):
+            where = {"path": "/$MFT"} if tool == "cdexp_search_file" else {}
+            with pytest.raises(ToolFailed, match=why):
+                await call(tool, disk=indexed_meta, volume="0", **where, **bad)
 
 
 async def test_search_bytes_align_resumes_after_a_match_left_out_across_the_range_end(monkeypatch):
