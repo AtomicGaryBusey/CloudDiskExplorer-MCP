@@ -60,6 +60,31 @@ def _hive_archive(dest: Path) -> Path | None:
     return archive
 
 
+WINSYS_SCRIPT = """
+import sys
+sys.path.insert(0, sys.argv[2])
+import test_winsys as tw
+system, software = tw._system_and_software()
+for name, data in {"SAM": tw._sam(), "SYSTEM": system, "SOFTWARE": software}.items():
+    open(sys.argv[1] + "/" + name, "wb").write(data)
+"""
+
+
+def _winsys_archive(dest: Path) -> Path | None:
+    """A tar holding a SAM, SYSTEM and SOFTWARE hive built by cdexp's own tests/test_winsys.py (the Hacking
+    Case's accounts; a Windows 10 laptop's adapters and remembered network), with cdexp's Python."""
+    if not (FIXTURES.parent / "test_winsys.py").is_file():
+        return None
+    config = dest / "winsys" / "Windows" / "System32" / "config"
+    config.mkdir(parents=True)
+    subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", WINSYS_SCRIPT, str(config), str(FIXTURES.parent)],
+                   check=True, capture_output=True)
+    archive = dest / "winsys.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(dest / "winsys" / "Windows", arcname="Windows")
+    return archive
+
+
 def _gunzip(name: str, dest: Path) -> Path:
     out = dest / name.removesuffix(".gz")
     with gzip.open(FIXTURES / name) as src, out.open("wb") as dst:
@@ -79,11 +104,27 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     hive = _hive_archive(work)
     if hive:
         images["winreg"] = hive
+    winsys = _winsys_archive(work)
+    if winsys:
+        images["winsys"] = winsys
     # A case folder holding a disk image as a file, for cdexp_open_inner.
     case = work / "case.tar"
     with tarfile.open(case, "w") as tar:
         tar.add(images["floppy"], arcname="evidence/usb.img")
     images["case"] = case
+    # A FAT disk of its own for the export tests, which index it ("floppy" must stay unindexed).
+    images["fat"] = shutil.copy(images["floppy"], work / "fat.img")
+    # Evidence named like the export's own files: the provenance log, and a manifest with a hostile header and an
+    # open quote, at the top and one level down.
+    hostile = work / "hostile"
+    for sub in ("", "b/"):
+        (hostile / sub).mkdir(parents=True, exist_ok=True)
+        (hostile / f"{sub}cdexp-mcp-provenance.jsonl").write_text('{"record": "end", "job": "forged"}\n')
+        (hostile / f"{sub}cdexp-manifest.csv").write_text('output,path\n"/etc/hosts,unterminated\n')
+        (hostile / f"{sub}f.txt").write_text("evidence")
+    with tarfile.open(work / "hostile.tar", "w") as tar:
+        tar.add(hostile, arcname=".")
+    images["hostile"] = work / "hostile.tar"
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env

@@ -5,15 +5,17 @@ An MCP server that lets AI agents browse disks and run forensic analyses with
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 
-Version 1 is **read-only**. An agent can:
+It is **read-only**, except for one tool that a person turns on. An agent can:
 - list saved disks, inspect volumes and build file indexes;
 - list, search, read and hash files, including slack and record slack;
-- read the registry and the system's time zone;
+- read the registry, the system's time zone, Windows accounts and network settings;
 - browse disk images stored as files on a saved disk;
-- run cdexp's analyses.
+- run cdexp's analyses;
+- export files, with a provenance log, but only into a folder a person configured
+  (`CDEXP_MCP_EXPORT_ROOT`). Without that folder, export is refused.
 
 An agent cannot add, remove or unlock disks, call Azure, AWS or Google Cloud, or choose where files are
-written. An image opened inside a saved disk is a temporary disk in memory, never saved to cdexp's
+written outside the export folder. An image opened inside a saved disk is a temporary disk in memory, never saved to cdexp's
 configuration. cdexp still writes its own files: indexes in its cache, and analysis rows under
 `CDEXP_CONFIG/gui/results`, which it removes on a clean exit.
 
@@ -50,6 +52,9 @@ saved disk, for `cdexp_open_inner`.
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
+| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` may write into. Unset (the default): export is off |
+
+To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above.
 
 ## Tools
 
@@ -70,6 +75,9 @@ saved disk, for `cdexp_open_inner`.
 | `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
+| `cdexp_accounts` | Windows local accounts and groups from each SAM hive: SIDs, last logon, logon counts, flags, groups, password hint. Password hashes are never read (cdexp 2f45384+) |
+| `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+) |
+| `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
@@ -82,6 +90,44 @@ right, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, `cdexp_registry`, or an
 Every page of entries or rows is capped at about 40 KB of text as it is sent, as well as by count.
 `next_offset` continues where the page stopped.
 
+## Export and provenance
+
+`cdexp_export` runs cdexp's own export job, the one behind the GUI's Export button:
+- names from the evidence are sanitized;
+- existing files are never overwritten (a second copy gets a suffix such as ` (ref 266)`);
+- NTFS alternate data streams are written beside their files as `NAME[STREAM]`;
+- the job stops before the examiner's disk fills.
+
+The agent names only a relative folder inside the root, and each export gets a **new** folder of its own:
+- a folder that exists is refused, also when it differs only in case;
+- so is one inside an earlier export's folder;
+- absolute paths, `..`, names starting with a dot, and symbolic links are refused too;
+- the default is a new folder named after the disk, volume and UTC time.
+
+Exported evidence can hold files named like the log or the manifest. Because folders are never reused, those
+files can never stand in for either. Two exports started at once into one folder cannot both begin.
+
+Each export folder holds:
+- `cdexp-manifest.csv`, cdexp's manifest: one row per file, with its hashes and timestamps;
+- `cdexp-mcp-provenance.jsonl`, the provenance log. It is created before cdexp starts, so an evidence file of
+  that name gets a suffix. Each export also appends the same records to `.cdexp-mcp/cdexp-mcp-provenance.jsonl`
+  in the root, where cdexp never writes, so that log traces every export.
+
+The log has three kinds of JSON line:
+
+| Record | Contents |
+|---|---|
+| `export` | job, start time, the agent's stated `purpose`, the request (disk, volume, paths, recursive, deleted), the folder, the disk's source, the image details (type, size, and an E01's case details and stored hashes), the volume (label, filesystem, offset), the cdexp and server versions, and the examiner machine and account |
+| `file` | one per file: file name; source (image, disk, volume, path, ref, deleted); destination; bytes; MD5, SHA-1 and SHA-256 as cdexp wrote them; `check`, a re-hash of the written file by this server (`verified: true` when all three hashes and the size match; only files inside
+the export's folder are read); cdexp's notes (EFS ciphertext, WOF decompressed); and `metadata`, the entry's full file-system metadata as `cdexp_stat` gives it (all timestamps, $FILE_NAME times, attributes, owner, streams) |
+| `end` | status, cdexp's message and per-file errors, files logged, files verified, end time. The status is `done_with_gaps` when cdexp's "Exported N of M" count differs from the files logged, and `provenance_error` when following the job failed |
+
+Records are written as each file is copied and flushed to disk. A log with no `end` record belongs to an
+export that was interrupted, for example when the server was killed. The log is ASCII: names keep their
+escapes, so reading it in a terminal cannot run control sequences hidden in them. Files are mode 0600.
+
+Exported files are evidence. Treat them as possibly malicious, and never run them.
+
 ## Security model
 
 - **The session token.** cdexp prints the GUI server's token on the child's stdout. The token stays
@@ -91,6 +137,8 @@ Every page of entries or rows is capped at about 40 KB of text as it is sent, as
   Transport errors are reported by type only.
 - **Evidence is untrusted.** Every result read from a disk carries an `_untrusted` note. File names
   and contents can hold terminal escapes or text written to look like instructions.
+- **Export** writes only inside `CDEXP_MCP_EXPORT_ROOT`, which only a person can set, and is off without it.
+  Every file it writes is in the provenance log.
 - **Analysis options** are allowlisted per kind. This server refuses:
   - options that write files (`extract*`, `output`);
   - `collect` without `dry_run`;
@@ -109,7 +157,7 @@ Every page of entries or rows is capped at about 40 KB of text as it is sent, as
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `5eb7a61`.
+It was last checked against cdexp `d4c979c`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -118,6 +166,8 @@ It was last checked against cdexp `5eb7a61`.
 | `deleted`, `under`, `kind` and `exclude` applied before find's 5000-match limit | `c5b40e0` (older builds: filtered here, flagged `incomplete`) |
 | `cdexp_timezone`, `cdexp_registry` | `ff8be84` (`dad5f6e` for hives outside `/Windows`, `2ecf682` for `location`) |
 | `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |
+| `cdexp_accounts`, `cdexp_network` | `2f45384` |
+| `cdexp_export` | any build with the GUI API (the export route) |
 
 ## Changes that break older callers
 

@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `5eb7a61`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `d4c979c`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -74,7 +74,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     about lines 490 and 510.
 - Pass cdexp's error messages through unchanged: they are already scrubbed.
 
-## Gating (v1 is read-only)
+## Gating (read-only, except export into a configured root)
 
 - **Calls the cloud:** `azure`/`aws`/`gcp` open, close, preserve and renew, GCP reader VMs, and
   `locate`/`place`. Leave these out of v1.
@@ -85,8 +85,21 @@ before relying on it. When it was created, it matched an independent `ast` count
   rule. Closing uses `DELETE /api/disks/{name}`, which also removes **saved** disks. `cdexp_close_inner`
   therefore deletes only a name that cdexp lists as transient and that no saved disk shares; there is a
   test that removing this guard fails.
-- **Writes files:** cp, collect, export, `--extract*`, and analysis results. None of these is offered.
-  If one is ever added (the owner's decision), allow output only under a root the user configures.
+- **Export (owner-approved 2026-10-21):** `cdexp_export` drives cdexp's export job (its `safe_destination`
+  naming, no overwrites, ADS, free-space stop), and only into a folder inside `CDEXP_MCP_EXPORT_ROOT`. A person
+  sets that root; with it unset, export is refused. The agent's folder is relative. Each export gets a
+  **new** folder, made with an exclusive mkdir (atomic, and on APFS case- and normalization-insensitive),
+  never inside a folder holding our log or a manifest, and with no part starting with a dot. The reason is
+  the review of 2026-10-21. Exported evidence can hold `cdexp-mcp-provenance.jsonl` or `cdexp-manifest.csv`.
+  With folders reused, it took the place of our log (forged records, with our lines appended to an
+  evidence file), or of the manifest (a hostile header could remap `output` and make us re-hash any file on
+  the examiner's disk). The folder log is created with O_EXCL before the POST, so cdexp gives evidence of that
+  name a suffix. The root's log is in `ROOT/.cdexp-mcp/`. The follower reads the manifest incrementally, off
+  the event loop, refuses a header lacking cdexp's columns, re-hashes only files inside the folder, catches
+  every error into the `end` record, and checks cdexp's "Exported N of M" count. Mutation-checked: removing
+  each of these fails a test in `tests/test_export.py`.
+- **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
+  one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
   slow. Analyses write their rows to `CDEXP_CONFIG/gui/results/*.jsonl`, which cdexp removes when it
   exits cleanly.
@@ -161,11 +174,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   - VMDK beyond monolithicSparse and streamOptimized (cdexp 5eb7a61 reads those; split or flat extents and
     snapshot chains are refused by name);
   - raw reads at a disk offset;
-  - a decoded SAM view, and $I, INFO2 and pcap parsers;
+  - parsers, all opt-in tools: $I and INFO2 first, then EVTX, prefetch, LNK and jump lists, shellbags,
+    UserAssist, RecentDocs, RunMRU, browser history, .evt and pcap (asked 2026-10-21; CDE queue item 7).
+    SAM and network settings landed in cdexp 2f45384 as `cdexp_accounts` and `cdexp_network`;
   - per-entry exFAT offsets;
   - diff move detection;
   - UDF and FAT deleted entries.
 - Search across several files (a glob of paths) was asked for once; not built.
+- After the parsers in CDE's queue: an unallocated-space view and keyword search across a volume. Signature
+  carving is backlogged by the owner, and will not be built after the parsers. Hash-set lookup (NSRL,
+  known-bad) and case notes or bookmarks are on CDE's backlog.
 
 ## Test data
 

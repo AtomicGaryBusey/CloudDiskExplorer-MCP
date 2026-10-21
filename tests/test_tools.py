@@ -16,7 +16,7 @@ EXPECTED_TOOLS = {
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
-    "cdexp_open_inner", "cdexp_close_inner",
+    "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network",
 }
 
 
@@ -44,7 +44,7 @@ def test_refs_beyond_2_53_pass_through_as_received():
 
 # -- against a real cdexp gui --------------------------------------------------------------------
 
-async def test_only_the_read_only_tools_are_offered():
+async def test_only_the_expected_tools_are_offered():
     async with Client(srv.mcp) as client:
         tools = await client.list_tools()
     assert {t.name for t in tools.tools} == EXPECTED_TOOLS
@@ -53,7 +53,7 @@ async def test_only_the_read_only_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -782,3 +782,43 @@ async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, se
     assert len(outputs) > 20 and len(seen_tokens) >= 2
     assert not [o for o in outputs for token in seen_tokens if token in o]
     assert not [token for token in seen_tokens if token in repr(cdexp_server)]
+
+
+# -- Windows accounts and network settings (cdexp 2f45384) -----------------------------------------
+
+async def _winsys(call) -> str:
+    disks = {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+    if "winsys" not in disks:
+        pytest.skip("cdexp's tests/test_winsys.py is not available")
+    await call("cdexp_index_volume", disk="winsys", volume="0", wait_seconds=30)
+    return "winsys"
+
+
+async def test_accounts_decode_the_sam_and_date_it(call):
+    out = await call("cdexp_accounts", disk=await _winsys(call), volume="0")
+    finding, = out["found"]
+    assert finding["location"] == "system" and finding["machine_sid"] == "S-1-5-21-2000478354-688789844-1708537768"
+    evil = next(u for u in finding["users"] if u["name"] == "Mr. Evil")
+    assert evil["logon_count"] == 15 and evil["last_logon_utc"].startswith("2004-08-27T15:08:23.")
+    assert "Administrators" in evil["groups"] and "untrusted" in out["_untrusted"]
+    # The SAM's V values hold a stand-in NT hash, bytes A0..AF (cdexp's test_winsys.NT_HASH): never read out.
+    text = str(out).lower()
+    assert bytes(range(0xA0, 0xB0)).hex() not in text and "oKGio6Sl" not in str(out)
+
+
+async def test_network_gives_adapters_and_local_profile_times(call):
+    out = await call("cdexp_network", disk=await _winsys(call), volume="0")
+    finding, = out["found"]
+    assert finding["computer_name"] == "DESKTOP-1"
+    wifi = finding["adapters"][0]
+    assert wifi["addresses"] == ["192.168.1.19"] and wifi["lease_obtained_utc"] == "2023-01-06T16:38:26Z"
+    profile, = finding["profiles"]
+    assert profile["last_connected_local"] == "2023-01-06 09:37:28" and "last_connected_local_utc" not in profile
+
+
+def test_long_lists_are_trimmed_to_a_page():
+    data = {"found": [{"profiles": [{"name": "x" * 200, "n": i} for i in range(1000)], "adapters": [{}]}]}
+    srv._trim_lists(data, ("profiles", "adapters"))
+    finding = data["found"][0]
+    assert srv._size(data) <= PAGE_BUDGET and finding["profiles_total"] == 1000 and data["trimmed"]
+    assert finding["profiles"] == [{"name": "x" * 200, "n": i} for i in range(len(finding["profiles"]))]
