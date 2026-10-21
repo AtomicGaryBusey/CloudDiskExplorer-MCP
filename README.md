@@ -60,6 +60,8 @@ a disk, so it never holds a SAS URL.
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
+| `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, exFAT timestamp offsets (cdexp ff8be84+) |
+| `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |

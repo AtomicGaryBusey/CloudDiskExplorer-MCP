@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time",
+    "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
 }
 
 
@@ -51,7 +51,7 @@ async def test_only_the_read_only_tools_are_offered():
 
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
-    assert {d["name"] for d in disks["disks"]} == {"chain", "floppy", "http", "meta", "ntfs"}
+    assert {d["name"] for d in disks["disks"]} - {"winreg"} == {"chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -598,6 +598,67 @@ async def test_a_read_timeout_says_cdexp_is_still_working(monkeypatch, cdexp_ser
 async def test_decode_time_tool_converts_and_reports_bad_values(call):
     out = await call("cdexp_decode_time", values=["0081c262b85ecd01", "zz"], format="filetime", byte_order="le")
     assert out["items"][0]["utc"] == "2012-07-10T16:23:48.752Z" and "cannot read it" in out["items"][1]["error"]
+
+
+async def _winreg(call) -> str:
+    disks = {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+    if "winreg" not in disks:
+        pytest.skip("cdexp's tests/hivewriter.py is not available")
+    await call("cdexp_index_volume", disk="winreg", volume="0", wait_seconds=30)
+    return "winreg"
+
+
+async def test_registry_reads_a_key_with_signed_dwords_and_times(call):
+    disk = await _winreg(call)
+    key = await call("cdexp_registry", disk=disk, volume="0", hive="/Windows/System32/config/SYSTEM",  # an archive: case matters,
+                     key="ControlSet001/Control/TimeZoneInformation")
+    values = {v["name"]: v for v in key["values"]}
+    assert values["StandardName"]["data"] == "Central Standard Time" and values["Bias"]["data"] == 360
+    assert values["DaylightBias"]["signed"] == -60 and "signed" not in values["Bias"]
+    assert values["StandardStart"]["type"] == "REG_BINARY" and values["StandardStart"]["data"].startswith("00000a00")
+    assert key["written_utc"].startswith("2004-08-19T17:20:02.749") and "untrusted" in key["_untrusted"]
+
+
+async def test_registry_root_lists_subkeys_and_pages(call):
+    disk = await _winreg(call)
+    root = await call("cdexp_registry", disk=disk, volume="0", hive="/Windows/System32/config/SYSTEM")
+    assert {s["name"] for s in root["subkeys"]} == {"Select", "ControlSet001"} and root["subkeys_total"] == 2
+    one = await call("cdexp_registry", disk=disk, volume="0", hive="/Windows/System32/config/SYSTEM", limit=1)
+    assert len(one["subkeys"]) == 1 and one["next_subkey_offset"] == 1
+
+
+async def test_registry_errors_pass_through(call):
+    disk = await _winreg(call)
+    with pytest.raises(ToolFailed, match="no_key"):
+        await call("cdexp_registry", disk=disk, volume="0", hive="/Windows/System32/config/SYSTEM", key="No/Such")
+
+
+async def test_timezone_formats_offsets_and_times(call, monkeypatch):
+    finding = {"source": "Windows registry", "name": "Central Standard Time", "standard_offset": -360,
+               "daylight_offset": -300, "active_offset": -300, "written": "1093453543000000000"}
+    exfat = {"source": "exFAT timestamps", "offsets": {"240": 383, "-240": 47}, "without_offset": 0}
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"volume": "0", "fs_type": "ntfs", "found": [finding, exfat]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    windows, offsets = out["found"]
+    assert windows["standard_offset_utc"] == "UTC-06:00" and windows["active_offset_utc"] == "UTC-05:00"
+    assert windows["written_utc"] == "2004-08-25T17:05:43Z"
+    assert offsets["offsets_utc"] == {"UTC+04:00": 383, "UTC-04:00": 47}
+
+
+async def test_new_routes_need_the_feature(call, monkeypatch):
+    async def old_info(*segments, params=None):
+        return {"version": "old"}, {}
+
+    monkeypatch.setattr(srv.client, "get", old_info)
+    with pytest.raises(ToolFailed, match="no registry support"):
+        await call("cdexp_registry", disk="ntfs", volume="0", hive="/x")
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,38 @@ FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP.parents[2] / "tests" / "f
 if not CDEXP.is_file() or not FIXTURES.is_dir():
     pytest.skip(f"needs cdexp ({CDEXP}) and its test fixtures ({FIXTURES}); set CDEXP_MCP_CDEXP and "
                 "CDEXP_FIXTURES", allow_module_level=True)
+
+
+HIVE_SCRIPT = """
+import sys
+sys.path.insert(0, sys.argv[2])
+import hivewriter as hw
+root = hw.Key("CMI-CreateHive{2A7FB991-7BBE-4F9D-B91E-7CB51D4737F5}")
+root.key("Select").value("Current", hw.REG_DWORD, 1).value("Default", hw.REG_DWORD, 1)
+tz = root.key("ControlSet001").key("Control").key("TimeZoneInformation", 127374096027494704)
+for name, (kind, data) in {"Bias": (hw.REG_DWORD, 360), "StandardName": (hw.REG_SZ, "Central Standard Time"),
+        "StandardBias": (hw.REG_DWORD, 0), "DaylightName": (hw.REG_SZ, "Central Daylight Time"),
+        "DaylightBias": (hw.REG_DWORD, -60), "ActiveTimeBias": (hw.REG_DWORD, 300),
+        "StandardStart": (hw.REG_BINARY, bytes.fromhex("00000a00050002000000000000000000"))}.items():
+    tz.value(name, kind, data)
+open(sys.argv[1], "wb").write(hw.hive(root))
+"""
+
+
+def _hive_archive(dest: Path) -> Path | None:
+    """A tar holding /Windows/System32/config/SYSTEM, a hive with the Hacking Case laptop's time zone values,
+    written by cdexp's own test helper with cdexp's Python (this project never imports cdexp)."""
+    helper = FIXTURES.parent / "hivewriter.py"
+    if not helper.is_file():
+        return None
+    config = dest / "tree" / "Windows" / "System32" / "config"
+    config.mkdir(parents=True)
+    subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", HIVE_SCRIPT, str(config / "SYSTEM"), str(helper.parent)],
+                   check=True, capture_output=True)
+    archive = dest / "winreg.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(dest / "tree" / "Windows", arcname="Windows")
+    return archive
 
 
 def _gunzip(name: str, dest: Path) -> Path:
@@ -43,6 +76,9 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     # check-times `also` once let "chain:/unsaved/file:0" through on the strength of them.
     images = {"ntfs": ntfs, "floppy": _gunzip("floppy-1440.img.gz", work), "chain": ntfs, "http": ntfs,
               "meta": _gunzip("ntfs-meta.img.gz", work)}
+    hive = _hive_archive(work)
+    if hive:
+        images["winreg"] = hive
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env
