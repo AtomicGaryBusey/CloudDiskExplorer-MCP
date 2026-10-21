@@ -95,5 +95,7 @@ with `CDEXP_FIXTURES`.
 
 ## License
 
-Cloud Disk Explorer is AGPL-3.0-or-later. This server runs it as a separate program over HTTP and does
+MIT; see [LICENSE](LICENSE).
+
+Cloud Disk Explorer itself is AGPL-3.0-or-later. This server runs it as a separate program over HTTP and does
 not import or include its code.
