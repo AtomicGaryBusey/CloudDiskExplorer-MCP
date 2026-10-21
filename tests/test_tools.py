@@ -1564,7 +1564,8 @@ def _disk_in_memory(monkeypatch, disk: bytes, chunk: int):
 
 async def _search_bytes(**kw):
     args = dict(disk="d", pattern="a", start=0, length=None, volume="", regex=False, multiline=True, dotall=False,
-                case_sensitive=False, encodings=None, resume=None, max_matches=50, context=48, max_seconds=300)
+                case_sensitive=False, encodings=None, resume=None, max_matches=50, context=48, max_seconds=300,
+                align=1, count_only=False)
     return await srv.cdexp_search_bytes(**{**args, **kw})
 
 
@@ -1575,6 +1576,7 @@ async def _chain(disk_size: int, **kw):
     while start is not None:
         out = await _search_bytes(start=start, resume=resume, **kw)
         assert all(start <= m["offset"] and (length is None or m["offset"] < start + length) for m in out["matches"])
+        assert all(m["offset"] % kw.get("align", 1) == 0 for m in out["matches"])
         assert out["bytes_scanned"] <= (length or srv.SEARCH_BYTES_MAX)
         assert out["reached_end"] == (out["next_start"] is None) == (out["stopped"] is None)
         assert not out["reached_end"] or length is None or start + length >= disk_size
@@ -1586,8 +1588,26 @@ async def _chain(disk_size: int, **kw):
 
 
 def _finditer(disk: bytes, **kw) -> list[tuple[int, str]]:
+    """re.finditer over the whole disk, then only the matches at a multiple of align."""
     _, found = srv._needles(kw["pattern"], kw.get("encodings"), False, kw.get("regex", False), True, False)
-    return sorted((m.start(), n.encoding) for n in found for m in n.pattern.finditer(disk))
+    align = kw.get("align", 1)
+    return sorted((m.start(), n.encoding) for n in found for m in n.pattern.finditer(disk) if m.start() % align == 0)
+
+
+async def _count_chain(disk_size: int, **kw) -> dict[str, int]:
+    """count_only chained from offset 0 with next_start and resume: the counts summed per encoding."""
+    total: dict[str, int] = {}
+    start, resume, calls = 0, None, 0
+    while start is not None:
+        out = await _search_bytes(start=start, resume=resume, count_only=True, **kw)
+        assert "matches" not in out and out["count"] == sum(out["counts"].values())
+        assert out["stopped"] in (None, "length", "max_seconds")  # never max_matches nor the page
+        assert out["next_start"] is None or (out["next_start"], out["resume"]) != (start, resume)  # progress
+        for enc, n in out["counts"].items():
+            total[enc] = total.get(enc, 0) + n
+        start, resume, calls = out["next_start"], out["resume"], calls + 1
+        assert calls <= 3 * disk_size + 3
+    return total
 
 
 async def test_search_bytes_resume_never_restarts_inside_a_reported_match(monkeypatch):
@@ -1654,8 +1674,67 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
             kw = dict(pattern="".join(rng.choice("ab ") for _ in range(rng.randint(1, 3))),
                       encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
         kw.update(max_matches=rng.randint(1, 4), context=rng.choice([0, 1, 3, 48]),
-                  length=rng.choice([None, rng.randint(1, 40)]))
+                  length=rng.choice([None, rng.randint(1, 40)]), align=rng.choice([1, 1, 2, 3, 4, 8]))
         assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
+
+
+@pytest.mark.parametrize("seed", range(4))
+async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, seed):
+    """count_only over the same kind of seeded cases, stopped by length or (on a clock that jumps) by max_seconds:
+    the counts summed across the chain are re.finditer's, per encoding, at multiples of align."""
+    import itertools
+    import types
+    rng = random.Random(seed)
+    for case in range(100):
+        disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(1, 100)))
+        _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
+        if case % 2:
+            kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
+        elif rng.random() < 0.4:
+            kw = dict(pattern=rng.choice([r"a+", r"\ba", r"(?<=b)a", r"a$", r"^a", r"a*", r"b|", r"|b", r"b??",
+                                          r"(?=b)|b", r"(?<!a)a\b", r"\x00a", r"a\x00a"]), regex=True)
+        else:
+            kw = dict(pattern="".join(rng.choice("ab ") for _ in range(rng.randint(1, 3))),
+                      encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+        kw.update(max_matches=1, context=rng.choice([0, 1, 3, 48]), length=rng.choice([None, rng.randint(1, 40)]),
+                  align=rng.choice([1, 1, 2, 3, 4, 8]), max_seconds=1)
+        clock = itertools.count(0, rng.choice([0, 10]))  # 10: every chunk after the first is past max_seconds
+        with monkeypatch.context() as m:
+            m.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+            got = await _count_chain(len(disk), **kw)
+        want: dict[str, int] = {}
+        for _, enc in _finditer(disk, **kw):
+            want[enc] = want.get(enc, 0) + 1
+        assert {e: n for e, n in got.items() if n} == want, (disk, kw)
+
+
+async def test_search_bytes_align_resumes_after_a_match_left_out_across_the_range_end(monkeypatch):
+    # "aa" at 1 (not a multiple of 2) runs past the range's end, 2: re.finditer goes on at 3, so the "aa" at 2 is
+    # no match, and neither a chain of calls nor a count may find it.
+    disk = b"baaab"
+    _disk_in_memory(monkeypatch, disk, 2)
+    kw = dict(pattern="aa", encodings=["utf-8"], align=2, length=2, context=0)
+    assert _finditer(disk, **kw) == [] and await _chain(len(disk), **kw) == []
+    assert await _count_chain(len(disk), **kw) == {"utf-8": 0}
+    first = await _search_bytes(start=0, **kw)
+    assert first["resume"] == "utf-8=3" and first["next_start"] == 3
+
+
+async def test_search_bytes_align_and_count_only_cut_the_flood(monkeypatch):
+    # The real-world eval's case: a ZIP signature at every 512-byte sector start, and many more inside the data.
+    sector = b"PK\x03\x04" + b"xPK\x03\x04" * 20 + b"\x00" * (512 - 4 - 5 * 20)
+    disk = sector * 8
+    _disk_in_memory(monkeypatch, disk, 100)
+    every = await _search_bytes(pattern="PK\x03\x04", encodings=["utf-8"], max_matches=2000, context=0)
+    assert len(every["matches"]) == 8 * 21
+    out = await _search_bytes(pattern="PK\x03\x04", encodings=["utf-8"], align=512, max_matches=3)
+    assert [m["offset"] for m in out["matches"]] == [0, 512, 1024] and out["next_start"] == 1536
+    assert out["align"] == 512 and out["stopped"] == "max_matches"
+    counted = await _search_bytes(pattern="PK\x03\x04", encodings=["utf-8"], count_only=True, max_matches=1)
+    assert counted["count"] == 8 * 21 and counted["counts"] == {"utf-8": 8 * 21} and counted["reached_end"]
+    assert "matches" not in counted and counted["next_start"] is None
+    sectors = await _search_bytes(pattern="PK\x03\x04", encodings=["utf-8"], count_only=True, align=512)
+    assert sectors["count"] == 8
 
 
 async def test_udf_history_is_an_analysis_without_extract(call, monkeypatch):

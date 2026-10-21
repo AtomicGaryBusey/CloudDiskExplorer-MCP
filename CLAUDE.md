@@ -255,6 +255,22 @@ before relying on it. When it was created, it matched an independent `ast` count
   anyway. Exact against `re.finditer`: `test_search_bytes_chained_with_resume_is_finditer_over_the_disk` (400
   seeded cases from the review's probes, chained calls over in-memory disks). Mutation-checked: each rule fails a
   `test_search_bytes_*` or `tests/test_textutil.py` test.
+  `align` and `count_only` (2026-10-21, from a real-world eval: a ZIP-signature regex gave 200 matches, about 140 KB,
+  mostly parts embedded in one PPT). `align` (any positive integer up to 1 MiB, not only powers of two: the filter
+  is `offset % align`, and record strides need not be powers of two) is applied in `Searcher.feed` where a match
+  is decided: a match off the alignment is still consumed as re.finditer consumes it, but never kept, so
+  `max_matches` counts kept ones only. Because no kept match marks where finditer got to at the range's end, the
+  Searcher records `at_bound` (its state at the first match, kept or not, that starts at the range's end or runs
+  past it: the start state, or the end of a match that crosses it) and `_resume_after` uses it before falling
+  back to `state()`. `count_only` keeps no match (no preview is built; memory is the buffer only): `counts` per
+  encoding of kept matches starting before the range's end; no `max_matches` or page stop, only `length` and
+  `max_seconds`, with the same `next_start` and `resume`; a match found past the range (such as an empty one at a
+  disk end the range ends at) also stops with `length`, so the next call counts it. Exact against
+  `[m for m in re.finditer(...) if m.start() % align == 0]`: the chained-resume test draws `align`, and
+  `test_search_bytes_count_only_chained_is_finditers_count` sums chained counts (400 seeded cases, with a clock
+  that forces `max_seconds`). Mutation-checked (removing `at_bound`, its crossing case, its first-only rule, the
+  filter, counting unaligned matches towards `max_matches`, counting past the range, the past-the-range stop: each
+  fails a test). One equivalent mutant: not advancing the state past an unaligned match only re-searches it.
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`

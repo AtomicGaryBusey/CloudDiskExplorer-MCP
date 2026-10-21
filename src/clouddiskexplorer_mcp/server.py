@@ -872,6 +872,8 @@ async def cdexp_search_file(
 SEARCH_FILES_SECONDS_DEFAULT, SEARCH_FILES_SECONDS_MAX = 300, 3600  # also cdexp_search_bytes's
 SEARCH_BYTES_MAX = 16 << 30
 SEARCH_BYTES_MATCHES_DEFAULT, SEARCH_BYTES_MATCHES_MAX = 50, 2000
+SEARCH_BYTES_ALIGN_MAX = 1 << 20
+SEARCH_BYTES_COUNT_NOTE = "; call it with count_only too, and add its counts to these"
 _AGAIN = "call again with start=next_start and resume=resume"
 SEARCH_BYTES_NOTES = {
     "max_matches": f"stopped at max_matches: {_AGAIN} for the matches after these",
@@ -922,7 +924,9 @@ def _resume_after(searcher: textutil.Searcher, order: list[int], reported: int,
                   range_end: int) -> dict[str, tuple[int, bool]]:
     """Each encoding's state for the next call, given that the first `reported` matches (in `order`) are reported:
     its first match not reported (one past the range, or cut, or found beyond the searcher's max_matches), or else
-    where its search got to, no further than the range's end, nor before the end of its last match reported."""
+    where its search got to, no further than the range's end, nor before the end of its last match reported. With
+    align, a match not kept can start before the range's end and end past it, or start past it: then the state at
+    the range's end is the Searcher's `at_bound`, as re.finditer gets there."""
     out: dict[str, tuple[int, bool]] = {}
     last: dict[str, tuple[int, bool]] = {}
     for i in order[:reported]:
@@ -935,6 +939,9 @@ def _resume_after(searcher: textutil.Searcher, order: list[int], reported: int,
             continue
         if enc in searcher.lost:  # after every match of it the searcher kept
             out[enc] = searcher.lost[enc]
+            continue
+        if enc in searcher.at_bound:  # where finditer got to the range's end, through matches not kept (align)
+            out[enc] = searcher.at_bound[enc]
             continue
         # No match of this encoding starts between the end of its last one and where its search got to.
         floor = last.get(enc, searcher.initial[enc])
@@ -974,6 +981,16 @@ async def cdexp_search_bytes(
     context: Annotated[int, Field(ge=0, le=512, description="Bytes shown before and after each match")] = 48,
     max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
         "Stop reading after this many seconds (default 300)"))] = SEARCH_FILES_SECONDS_DEFAULT,
+    align: Annotated[int, Field(ge=1, le=SEARCH_BYTES_ALIGN_MAX, description=(
+        "Report (and count towards max_matches) only matches whose offset (on the disk, or from the volume's first "
+        "byte) is a multiple of this: 512 or 4096 for sectors, the cluster size for clusters of a volume whose data "
+        "area is cluster-aligned (NTFS, from the volume's first byte), any positive integer up to 1 MiB for a "
+        "record stride. The others are still matched, as re.finditer matches them, and left out"))] = 1,
+    count_only: Annotated[bool, Field(description=(
+        "Return `count` and `counts` (per encoding) of the matches in the range in place of the matches, without "
+        "max_matches or the page budget: the search goes on to the range's end or max_seconds. When it stops "
+        "early, the next count_only call with start=next_start and resume=resume counts the rest; add them up"))]
+        = False,
 ) -> dict[str, Any]:
     """Search the raw bytes of a whole disk or volume for text, outside files as well as in them: free and
     unallocated space, slack, unpartitioned space, a reformatted area, deleted directory records, file system
@@ -983,8 +1000,11 @@ async def cdexp_search_bytes(
     the search ended before the end of the disk or volume. Then every match before `next_start` has been reported,
     and calling again with start=next_start and resume=resume reports each later match exactly once, as
     re.finditer would over the whole disk (without resume, a self-overlapping literal such as "aa" can be found
-    overlapping a match already reported, in place of the next one). `bytes_scanned` counts the bytes of the range read, `nonzero_bytes` those of them not zero. For text
-    inside one file, cdexp_search_file."""
+    overlapping a match already reported, in place of the next one). `bytes_scanned` counts the bytes of the range
+    read, `nonzero_bytes` those of them not zero. With align, only matches at multiples of it are reported, and the
+    same holds of them. With count_only, `count` and `counts` (per encoding) in place of matches: summed across a
+    chain of count_only calls, they are re.finditer's count over the whole range. For text inside one file,
+    cdexp_search_file."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
@@ -994,7 +1014,8 @@ async def cdexp_search_bytes(
     history = min(begin, max(context, textutil.REGEX_SPAN if regex else 0))
     # One more match per encoding than reported, so that the first one left out is known, ties included.
     searcher = textutil.Searcher(patterns, context, max_matches + len(patterns), origin=begin - history,
-                                 search_from=begin, resume=states)
+                                 search_from=begin, resume=states, align=align, bound=range_end,
+                                 count_only=count_only)
     # Read past the range by what a match starting inside it needs to be decided: its length and the context after.
     requested = history + want + searcher.hold + context
     head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings}
@@ -1035,7 +1056,9 @@ async def cdexp_search_bytes(
     stopped: str | None = None if reached_end else "max_seconds" if why == "max_seconds" else "length"
     order = sorted(range(len(searcher.matches)), key=lambda i: searcher.matches[i]["offset"])
     in_range = [searcher.matches[i] for i in order if searcher.matches[i]["offset"] < range_end]
-    if len(in_range) < len(order) or searcher.lost:
+    # A match past the range (such as an empty one at the very end of a disk the range ends at) is for the next call.
+    # count_only keeps none, but at_bound shows that one was found.
+    if len(in_range) < len(order) or searcher.lost or (count_only and searcher.at_bound):
         stopped = stopped or "length"
     matches, cut_at = _cut_matches(in_range, max_matches)
     if cut_at is not None:
@@ -1052,8 +1075,12 @@ async def cdexp_search_bytes(
     result: dict[str, Any] = {**head, "bytes_scanned": scanned, "nonzero_bytes": scanned - zeros,
                               "reached_end": stopped is None, "stopped": stopped, "next_start": next_start,
                               "resume": token}
+    if align > 1:
+        result["align"] = align
     if stopped:
-        result["note"] = SEARCH_BYTES_NOTES[stopped]
+        result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
+    if count_only:
+        return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts}
     return {**result, "matches": matches}
 
 

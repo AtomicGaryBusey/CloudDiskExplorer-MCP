@@ -223,11 +223,25 @@ class Searcher:
     """
 
     def __init__(self, needles_: list[Needle], context: int, max_matches: int, origin: int = 0,
-                 search_from: int | None = None, resume: dict[str, tuple[int, bool]] | None = None):
+                 search_from: int | None = None, resume: dict[str, tuple[int, bool]] | None = None,
+                 align: int = 1, bound: int | None = None, count_only: bool = False):
         """origin: the offset of the stream's first byte. search_from (default origin): where matches may start;
         the bytes before it are history only, for the context and a regex's lookbehind or \\b. resume: a state
-        per encoding (as `state()` gives it, each at or after origin) in place of search_from."""
+        per encoding (as `state()` gives it, each at or after origin) in place of search_from.
+
+        align: only matches whose stream offset is a multiple of it are kept (and counted towards max_matches);
+        the others are still found, and consumed as re.finditer consumes them, so the kept ones are exactly
+        `[m for m in re.finditer(...) if m.start() % align == 0]`. bound (an offset, such as a range's end):
+        `at_bound` records per encoding the search state where re.finditer first gets to it, kept match or not
+        (the start state of the first match at or after it, or the end of one that starts before it and ends
+        after it), so that a later search can go on from there although no kept match marks it. count_only:
+        keep no match, only `counts` per encoding of the kept ones that start before bound (so the Searcher is
+        never full). A search going on after them resumes from at_bound, or else from state(): no count ends past
+        bound without at_bound recording it."""
         self.needles, self.context, self.max_matches = needles_, context, max_matches
+        self.align, self.bound, self.count_only = align, bound, count_only
+        self.at_bound: dict[str, tuple[int, bool]] = {}
+        self.counts = {n.encoding: 0 for n in needles_}
         self.hold = max((n.length or REGEX_SPAN) for n in needles_)
         self.buffer = b""
         self.start = origin                              # stream offset of buffer[0]
@@ -245,7 +259,7 @@ class Searcher:
 
     @property
     def full(self) -> bool:
-        return len(self.matches) >= self.max_matches
+        return len(self.matches) >= self.max_matches  # count_only keeps none, so is never full
 
     def state(self, encoding: str) -> tuple[int, bool]:
         """Where the needle of this encoding searches next, and whether an empty match is barred there."""
@@ -274,7 +288,16 @@ class Searcher:
                     # undecided: search again from here when more has arrived
                     pos, barred, waiting = s, barred and s == pos, True
                     break
-                found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos))
+                if self.bound is not None and needle.encoding not in self.at_bound and (s >= self.bound
+                                                                                        or e > self.bound):
+                    self.at_bound[needle.encoding] = (s, barred and s == pos) if s >= self.bound else (e, False)
+                if s % self.align:
+                    pass  # not kept, but consumed: finditer goes on after it
+                elif self.count_only:
+                    if self.bound is None or s < self.bound:
+                        self.counts[needle.encoding] += 1
+                else:
+                    found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos))
                 pos, barred = e, e == s
             if not waiting:  # nothing more in what has arrived; a match can only start this near the end
                 low = end if final else end - (needle.length - 1 if needle.length else REGEX_SPAN)
