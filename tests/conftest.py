@@ -7,8 +7,10 @@ elsewhere, as cdexp's own GUI sweep (tests/gui/sweep.py) does.
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import tarfile
@@ -92,6 +94,21 @@ def _gunzip(name: str, dest: Path) -> Path:
     return out
 
 
+
+def _archive(path: Path, members: dict) -> Path:
+    """A tar of {name: (bytes, mtime)} files and {name: (str, mtime)} symbolic links to str."""
+    with tarfile.open(path, "w") as tar:
+        for name, (data, mtime) in members.items():
+            info = tarfile.TarInfo(name)
+            info.mtime = mtime
+            if isinstance(data, str):
+                info.type, info.linkname = tarfile.SYMTYPE, data
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return path
+
 @pytest.fixture(scope="session")
 def cdexp_env(tmp_path_factory) -> dict[str, str]:
     work = tmp_path_factory.mktemp("cdexp")
@@ -125,6 +142,17 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     with tarfile.open(work / "hostile.tar", "w") as tar:
         tar.add(hostile, arcname=".")
     images["hostile"] = work / "hostile.tar"
+    # A phone's data partition and an iPhone's, with the time zone settings cdexp reads (values from its own tests,
+    # taken from real devices).
+    images["android"] = _archive(work / "android.tar", {
+        "property/persist.sys.timezone": (b"America/New_York", 1522760994),
+        "system/users/0/settings_global.xml": (b'<?xml version="1.0"?><settings version="-1">'
+                                               b'<setting id="6" name="auto_time_zone" value="1" package="android" />'
+                                               b'</settings>', 1522760994)})
+    images["ios"] = _archive(work / "ios.tar", {
+        "db/timezone/localtime": ("/usr/share/zoneinfo/Europe/Paris", 1339009491),
+        "mobile/Library/Preferences/com.apple.preferences.datetime.plist":
+            (plistlib.dumps({"timezoneset": True, "timezone": "Paris"}, fmt=plistlib.FMT_BINARY), 1339009491)})
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env

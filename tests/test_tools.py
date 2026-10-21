@@ -53,7 +53,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -858,3 +858,42 @@ async def test_utc_offset_filter_matches_the_offsets_cdexp_shows(call):
     for offset, paths in seen.items():
         found = await _all_found(call, disk="exfat", volume="0", utc_offset=offset, fields=["kind"])
         assert {e["path"] for e in found} == paths, offset
+
+
+async def test_timezone_of_an_android_phone(call):
+    await call("cdexp_index_volume", disk="android", volume="0", wait_seconds=30)
+    out = await call("cdexp_timezone", disk="android", volume="0")
+    phone, = [f for f in out["found"] if f["source"] == "Android property"]
+    assert phone["name"] == "America/New_York" and phone["offset_then_utc"] == "UTC-04:00"
+    assert phone["written_utc"] == "2018-04-03T13:09:54Z" and phone["auto_time_zone"] is True
+    assert "America/New_York" in out["use"] and "UTC-04:00 when written" in out["use"]
+    assert "auto_time_zone" in out["caution"]
+
+
+async def test_timezone_of_an_iphone(call):
+    await call("cdexp_index_volume", disk="ios", volume="0", wait_seconds=30)
+    out = await call("cdexp_timezone", disk="ios", volume="0")
+    phone, = [f for f in out["found"] if f["source"] == "iOS"]
+    assert phone["name"] == "Europe/Paris" and phone["settings_city"] == "Paris"
+    assert phone["offset_then_utc"] == "UTC+02:00" and phone["standard_offset_utc"] == "UTC+01:00"
+    assert "Europe/Paris" in out["use"] and "caution" not in out
+
+
+async def test_zones_that_disagree_are_not_chosen_between(call, monkeypatch):
+    found = [{"source": "Android property", "artifact": "/property/persist.sys.timezone", "name": "Asia/Kolkata",
+              "standard_offset": 330, "offset_then": 330},
+             {"source": "Unix zoneinfo", "artifact": "/etc/localtime", "name": "UTC", "standard_offset": 0},
+             {"source": "iOS", "artifact": None, "error": "unreadable", "notes": []}]
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"volume": "0", "fs_type": "ext", "found": [dict(f) for f in found]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert "use" not in out and "disagree" in out["caution"] and "Asia/Kolkata" in out["caution"]
+    found[1]["name"] = "Asia/Kolkata"
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert "Asia/Kolkata" in out["use"] and "UTC+05:30 when written" in out["use"] and "caution" not in out

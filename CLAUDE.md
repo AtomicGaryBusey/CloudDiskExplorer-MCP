@@ -170,7 +170,9 @@ before relying on it. When it was created, it matched an independent `ast` count
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`
-  (decoy hives included) are claims to corroborate.
+  (decoy hives included) are claims to corroborate. Without one, `use` names a Unix, iOS or Android zone only
+  when all of those agree; when they disagree, `caution` lists them and nothing is chosen. A phone with
+  `auto_time_zone` took its zone from the network, so the zone found held from `written` on, not before.
 - Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
   Digital Corpora (with its citation) wherever docs mention their images.
 
@@ -201,9 +203,11 @@ before relying on it. When it was created, it matched an independent `ast` count
 `ntfs-meta.img.gz`, `apfs-times.tar.xz` and `mac-xattrs.tar.xz`. Each has a `.json` file of
 expected values beside it. `tests/gui/sweep.py` drives the GUI end to end.
 
-`tests/conftest.py` also builds two archives at test time:
+`tests/conftest.py` also builds these archives at test time:
 - `winreg`: a SYSTEM hive with the Hacking Case laptop's time zone values, written by cdexp's
   `tests/hivewriter.py` and run with cdexp's own Python, so this project never imports cdexp;
-- `case`: a tar holding the floppy image, for `cdexp_open_inner`.
+- `case`: a tar holding the floppy image, for `cdexp_open_inner`;
+- `android` and `ios`: a phone's data partition and an iPhone's, with the time zone settings cdexp reads (values
+  from cdexp's `tests/test_mobile_timezone.py`, which come from real devices).
 
 The registry tests skip if `hivewriter.py` is missing.

@@ -829,19 +829,25 @@ def _ns_time(value: Any) -> str | None:
         return None
 
 
+ZONE_SOURCES = ("Unix zoneinfo", "iOS", "Android property")  # findings naming a tz database zone
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     """The time zone the system on this volume was set to, with its UTC offsets, from every source cdexp
     finds: the Windows registry (TimeZoneInformation of the control set in use, transaction logs replayed),
-    Unix zoneinfo (/etc/localtime, /etc/timezone), and on exFAT the UTC offsets stored with timestamps
-    (macOS writes those with the sign inverted; the finding's notes say so). Use it to read local times in
-    logs and documents. Needs the volume's index. An empty `found` means no setting was found, not UTC.
-    Prefer a Windows finding with location "system"; `use` names it when there is one."""
+    Unix zoneinfo (/etc/localtime, /etc/timezone), iOS (/db/timezone/localtime and the date and time
+    settings), Android (persist.sys.timezone, and its settings with their write-ahead log replayed), and on
+    exFAT the UTC offsets stored with timestamps (macOS writes those with the sign inverted; the finding's
+    notes say so). Use it to read local times in logs and documents. Needs the volume's index. An empty
+    `found` means no setting was found, not UTC. `use` names the finding to prefer: Windows' own (location
+    "system"), else a Unix, iOS or Android zone when those agree. `offset_then` is the offset in effect when
+    the setting was written (null when the device's clock was not set then)."""
     await _require("timezone")
     data, _ = await client.get("disks", disk, "volumes", volume, "timezone")
     for finding in data.get("found", []):
-        for key in ("standard_offset", "daylight_offset", "active_offset"):
+        for key in ("standard_offset", "daylight_offset", "active_offset", "offset_then"):
             if key in finding:
                 finding[f"{key}_utc"] = _utc_offset(finding[key])
         if "written" in finding:
@@ -850,14 +856,30 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
             finding["offsets_utc"] = {_utc_offset(int(k)) or k: n for k, n in finding["offsets"].items()}
     data["offsets_are"] = "minutes east of UTC (the *_utc fields say the same as UTC+HH:MM)"
     found = data.get("found", [])
+    cautions = []
     system = next((f for f in found if f.get("location") == "system" and not f.get("error")), None)
+    zones = [f for f in found if f.get("source") in ZONE_SOURCES and f.get("name")]
     if system is not None:
         data["use"] = (f"the system's own setting: {system.get('artifact')} ({system.get('name')}, "
                        f"{system.get('active_offset_utc') or system.get('standard_offset_utc')} in effect)")
+    elif len({f["name"] for f in zones}) == 1:
+        zone = zones[0]
+        then = zone.get("offset_then_utc")
+        data["use"] = (f"the {zone['source']} setting: {zone.get('artifact')} ({zone['name']}, "
+                       + (f"{then} when written)" if then else
+                          f"standard {zone.get('standard_offset_utc') or 'offset unknown'})"))
+    elif zones:
+        cautions.append("the zones found disagree (" + ", ".join(f"{f['source']} {f.get('artifact')}: {f['name']}"
+                                                              for f in zones) + "): corroborate before choosing one")
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
-        data["caution"] = ("findings with location \"older installation\" are an earlier Windows' setting, and "
-                           "\"elsewhere\" (a collection, an archive, or a copy anyone could put in any folder) is "
-                           "a claim to corroborate, not the system's setting")
+        cautions.append("findings with location \"older installation\" are an earlier Windows' setting, and "
+                        "\"elsewhere\" (a collection, an archive, or a copy anyone could put in any folder) is "
+                        "a claim to corroborate, not the system's setting")
+    if any(f.get("auto_time_zone") is True for f in zones):
+        cautions.append("the device took its zone from the network (auto_time_zone): the zone found is the one set "
+                        "when written (written_utc); a device that travelled used other zones before that")
+    if cautions:
+        data["caution"] = "; ".join(cautions)
     return {"_untrusted": UNTRUSTED, **data}
 
 
