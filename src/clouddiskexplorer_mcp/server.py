@@ -12,7 +12,6 @@ import asyncio
 import base64
 import functools
 import importlib.metadata
-import json
 import os
 import signal
 import time
@@ -22,6 +21,7 @@ from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+import pydantic_core
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -59,7 +59,8 @@ WAIT_MAX = 60.0
 BRIEF_FIELDS = ("path", "name", "kind", "size", "ref", "deleted", "mtime", "btime")
 # Entries per page are also capped by size, so one page stays readable for a client that limits a tool
 # result's length; next_offset continues where the page stopped.
-PAGE_BUDGET = 40_000
+PAGE_BUDGET = 40_000  # bytes of the text the SDK sends (UTF-8 JSON, indented by 2)
+BRIEF_STREAMS = 20
 LS_SCAN_PAGES = 50  # deleted="only": directories of up to 500,000 entries are scanned for deleted ones
 
 Deleted = Annotated[Literal["include", "exclude", "only"], Field(
@@ -83,6 +84,14 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "diff": frozenset({"other_disk", "other_volume", "only"}),
     "check-archive": frozenset(),
 }
+# The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
+RESULT_FORMATS: dict[str, list[str]] = {
+    "check-volume": ["txt", "json"], "check-times": ["txt", "json"], "journal": ["csv", "json", "bodyfile"],
+    "logfile": ["csv", "json", "bodyfile"], "dedup": ["csv", "json"], "mlog": ["csv", "json", "bodyfile"],
+    "index-slack": ["csv", "json", "bodyfile"], "timeline": ["bodyfile"], "collect": ["txt"],
+    "diff": ["txt", "json"], "check-archive": ["txt", "json", "csv"], "pageranges": ["txt"],
+    "check-disk": ["txt", "json"], "check-image": ["txt", "json"],
+}
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
     "check-disk": frozenset(),
@@ -98,6 +107,8 @@ Volume = Annotated[str, Field(description='Volume label from cdexp_disk_info, fo
 Ref = Annotated[int | str | None, Field(description="The entry's ref, exactly as received; selects one of several "
                                                     "entries sharing a path (a deleted file and its replacement)")]
 
+WaitSeconds = Annotated[float, Field(ge=0, le=WAIT_MAX, description="Wait up to this long for the job to "
+                                                                  "finish before answering")]
 JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "1-3"')]
 
 server_process = CdexpServer()
@@ -150,7 +161,7 @@ def _describe(exc: CdexpApiError) -> str:
                  if running else "; build it with cdexp_index_volume")
     elif exc.code == "locked":
         text += "; a person must unlock it with `cdexp unlock` (this server does not handle keys)"
-    elif exc.code == "no_stream":
+    elif exc.code == "no_stream" and "has no stream" in exc.message:
         text += ("; cdexp_stat lists the entry's streams. Extended attributes are not streams: cdexp_stat "
                  "shows each EA's name, size and a preview")
     elif exc.code == "rate_limited" and "retry_after" in exc.extra:
@@ -171,8 +182,12 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     for key in ("link", "stream", "reparse"):
         if entry.get(key):
             out[key] = entry[key]
-    if entry.get("streams"):
-        out["streams"] = entry["streams"]
+    streams = entry.get("streams") or {}
+    if streams:
+        # A file can have thousands of streams; the summary names the first few (cdexp_stat has them all).
+        out["streams"] = dict(list(streams.items())[:BRIEF_STREAMS])
+        if len(streams) > BRIEF_STREAMS:
+            out["streams_total"] = len(streams)
     return out
 
 
@@ -243,21 +258,38 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                       open_world_hint=True))
 @cdexp_errors
 async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool, Field(
-        description="Rebuild an existing complete index")] = False) -> dict[str, Any]:
+        description="Rebuild an existing complete index")] = False, wait_seconds: WaitSeconds = 0) -> dict[str, Any]:
     """Build a volume's file index, which ls, stat, find and read_file need. Runs in the background and
     returns a job (or indexed: true if a complete index exists); follow it with cdexp_job_status. Writes
     only cdexp's cache, but a large volume can take minutes and hundreds of MB."""
-    return await _with_job(await client.post("disks", disk, "volumes", volume, "index",
-                                             body={"rebuild": True} if rebuild else {}))
+    started = await _with_job(await client.post("disks", disk, "volumes", volume, "index",
+                                                body={"rebuild": True} if rebuild else {}))
+    if isinstance(started, dict) and started.get("job"):
+        started = {**started, "job": await _wait(started["job"], wait_seconds)}
+    return started
+
+
+def _size(entry: Any) -> int:
+    """Bytes an entry adds to the tool result as the SDK renders it: pydantic JSON indented by 2, UTF-8,
+    nested two levels deep in the result (4 more spaces a line), plus the separator."""
+    text = pydantic_core.to_json(entry, indent=2, fallback=str)
+    return len(text) + 4 * (text.count(b"\n") + 1) + 2
 
 
 def _fit(entries: list[dict[str, Any]], budget: int = PAGE_BUDGET) -> list[dict[str, Any]]:
-    """The leading entries whose JSON fits the page budget (always at least one)."""
+    """The leading entries that fit the page budget. One entry too large alone is replaced by its summary,
+    and if even that is too large, by a note to read it with cdexp_stat."""
     used = 0
     for i, entry in enumerate(entries):
-        used += len(json.dumps(entry, ensure_ascii=False, default=str)) + 2
-        if used > budget and i:
-            return entries[:i]
+        used += _size(entry)
+        if used > budget:
+            if i:
+                return entries[:i]
+            brief = _brief(entry)
+            if _size(brief) <= budget:
+                return [{**brief, "oversized": "only the summary fits a page; cdexp_stat shows all of it"}]
+            return [{"path": entry.get("path"), "ref": entry.get("ref"),
+                     "oversized": "too large for a page; read it with cdexp_stat"}]
     return entries
 
 
@@ -266,6 +298,10 @@ def _page(rows: list[dict[str, Any]], offset: int, limit: int, full: bool) -> tu
     page = _fit([r if full else _brief(r) for r in rows[offset:offset + limit]])
     end = offset + len(page)
     return page, end if end < len(rows) else None
+
+
+def _same_path(a: str, b: str) -> bool:
+    return a.strip("/") == b.strip("/")
 
 
 @mcp.tool(annotations=READ)
@@ -283,28 +319,35 @@ async def cdexp_ls(
     """List a directory: directories first, then by name without regard to case (so a renamed file sorts
     under its new name). Pages with offset/limit, and a page also stops at about 40 KB; next_offset is set
     when more entries follow. total is the directory's entry count when known (on the last page, or with
-    deleted="only")."""
+    deleted="only", which reads the whole directory on every call). A file's path lists just that file."""
     segments = ("disks", disk, "volumes", volume, "ls")
     if deleted == "only":
         rows: list[dict[str, Any]] = []
-        for scan in range(LS_SCAN_PAGES):
+        scanned = 0
+        for _ in range(LS_SCAN_PAGES):
             chunk, headers = await client.get(*segments, params={"path": path, "deleted": True, "limit": LS_MAX,
-                                                                 "offset": scan * LS_MAX})
+                                                                 "offset": scanned})
+            scanned += len(chunk)
             rows += [r for r in chunk if r.get("deleted")]
-            if headers.get("X-Cdexp-Truncated") != "1":
+            if headers.get("X-Cdexp-Truncated") != "1" or not chunk:
                 break
         else:
-            raise ToolError(f"{path} has more than {LS_SCAN_PAGES * LS_MAX} entries; use cdexp_find with a "
-                            "pattern instead")
+            raise ToolError(f"{path} has more than {scanned} entries, too many to scan for deleted ones; use "
+                            "cdexp_find with a pattern narrow enough to match fewer than 5000")
         page, next_offset = _page(rows, offset, limit, full)
         total = len(rows)
     else:
         rows, headers = await client.get(*segments, params={"path": path, "deleted": deleted == "include",
                                                             "limit": limit, "offset": offset})
-        page = _fit(rows if full else [_brief(r) for r in rows])
-        more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
-        next_offset = offset + len(page) if more else None
-        total = None if more else offset + len(page)
+        if len(rows) == 1 and rows[0].get("kind") != "dir" and _same_path(rows[0].get("path", ""), path):
+            # A file's path: cdexp answers with the entry itself, whatever the offset.
+            page, next_offset, total = _fit([rows[0] if full else _brief(rows[0])]), None, 1
+        else:
+            page = _fit(rows if full else [_brief(r) for r in rows])
+            more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
+            next_offset = offset + len(page) if more else None
+            # Past the end (an offset beyond the last entry) the count is not known from this page.
+            total = None if more or (not rows and offset) else offset + len(page)
     return {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
             "total": total, "next_offset": next_offset, "entries": page}
 
@@ -325,34 +368,51 @@ async def cdexp_stat(disk: Disk, volume: Volume,
 async def cdexp_find(
     disk: Disk,
     volume: Volume,
-    pattern: Annotated[str, Field(description="Name pattern: * any run of characters, ? one character, the rest "
-                                              "literal; ASCII case ignored. Matches whole names: use *TEXT* to "
-                                              "search for a part. It is matched against NTFS alternate data "
-                                              "stream names too: a match on a stream's name sets the entry's "
-                                              "`stream`")] = "*",
+    pattern: Annotated[str, Field(description="Name pattern: * any run of characters, ? one character; everything "
+                                              "else is literal, [ and ] too. ASCII case ignored. Matches whole "
+                                              "names: use *TEXT* to search for a part. It is matched against "
+                                              "NTFS alternate data stream names too: such a match is the owning "
+                                              "entry with `stream` set (see streams)")] = "*",
     with_: Annotated[list[FindFilter] | None, Field(description=(
-        "Only entries that have all of these (NTFS; as `cdexp find --with`): ea (extended attributes), "
-        "unusual-ea (EAs Windows does not write itself), txf (a transactional NTFS marker), object-id, "
-        "dir-data (a directory with a $DATA stream), recalled (deduplicated, written since), short-name "
-        "(an 8.3 name), odd-short-name (an 8.3 name not derived from the long name), truncated-times "
-        "(created, modified and accessed at whole seconds or milliseconds but changed not: what "
-        "SetFileTime-based timestomping leaves). With filters, streams are not matched"))] = None,
+        "Only entries that have all of these (NTFS; as `cdexp find --with`; other filesystems match none): "
+        "ea (extended attributes), unusual-ea (EAs Windows does not write itself), txf (a transactional "
+        "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
+        "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
+        "name), truncated-times (created, modified and accessed at whole seconds or milliseconds but "
+        "changed not: what SetFileTime-based timestomping leaves). With filters, streams are not matched"))] = None,
     deleted: Deleted = "include",
+    under: Annotated[str, Field(description="Only entries at or below this directory, for example /Users")] = "/",
+    streams: Annotated[bool, Field(description="Also list matches on stream names (each as its own row); false "
+                                               "lists entries only")] = True,
+    count_only: Annotated[bool, Field(description="Only the counts, no entries")] = False,
+    full: Annotated[bool, Field(description="Every field of each entry instead of a summary")] = False,
     limit: Annotated[int, Field(ge=1, le=5000)] = FIND_DEFAULT,
     offset: Annotated[int, Field(ge=0)] = 0,
 ) -> dict[str, Any]:
-    """Search a whole volume by name and properties, sorted by path. cdexp returns up to its find_limit
-    (5000) matches; this tool pages through them, and a page also stops at about 40 KB."""
+    """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
+    (its find_limit) before this tool filters them by `deleted`, `under` and `streams`. When it stopped
+    there, `incomplete` is true and the filtered results may miss entries: narrow the pattern. A page also
+    stops at about 40 KB."""
     params: dict[str, Any] = {"pattern": pattern, "deleted": deleted != "exclude"}
     if with_:
         params["with"] = ",".join(with_)
     rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
     if deleted == "only":
         rows = [r for r in rows if r.get("deleted")]
-    page, next_offset = _page(rows, offset, limit, False)
-    return {"_untrusted": UNTRUSTED, "matched": len(rows),
-            "more_than_matched": headers.get("X-Cdexp-Truncated") == "1",
-            "offset": offset, "next_offset": next_offset, "entries": page}
+    if not _same_path(under, "/"):
+        prefix = "/" + under.strip("/")
+        rows = [r for r in rows if r.get("path") == prefix or str(r.get("path", "")).startswith(prefix + "/")]
+    if not streams:
+        rows = [r for r in rows if not r.get("stream")]
+    incomplete = headers.get("X-Cdexp-Truncated") == "1"
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}
+    if incomplete:
+        result["warning"] = ("cdexp stopped at its 5000-match limit before this tool's filters ran: there may be "
+                             "more matches, including ones these filters would keep; narrow the pattern")
+    if count_only:
+        return result
+    page, next_offset = _page(rows, offset, limit, full)
+    return {**result, "offset": offset, "next_offset": next_offset, "entries": page}
 
 
 @mcp.tool(annotations=READ)
@@ -369,12 +429,16 @@ async def cdexp_read_file(
         "its last cluster, which includes RAM slack), record-slack (the bytes after the end of the MFT "
         "record, also for a directory), raw (past the valid data length, as stored), dir-data (a "
         "directory's hidden $DATA stream), before-recall (a deduplicated file as the chunk store holds it). "
-        "NTFS only"))] = "",
+        "NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the ordinary contents and the "
+        "others are refused"))] = "",
     offset: Annotated[int, Field(ge=0, le=OFFSET_MAX, description="Bytes to skip (read through, so keep it small)")] = 0,
     max_bytes: Annotated[int, Field(ge=1, le=READ_MAX)] = READ_DEFAULT,
 ) -> dict[str, Any]:
     """Read part of a file's contents (or an NTFS alternate data stream). Text that is valid UTF-8 comes back
     as text, anything else as base64. truncated says whether the file goes on past what was returned."""
+    if stream and variant in ("record-slack", "dir-data"):
+        raise ToolError(f"variant {variant} reads the entry's MFT record or its directory $DATA, not a stream: "
+                        "leave stream empty")
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
@@ -445,6 +509,7 @@ async def cdexp_run_analysis(
                                                     "check-disk and check-image")] = None,
     options: Annotated[dict[str, Any] | None, Field(description=(
         "Options for the kind, all optional unless marked; see the tool description for each kind's"))] = None,
+    wait_seconds: WaitSeconds = 0,
 ) -> dict[str, Any]:
     """Start one of cdexp's forensic analyses as a background job (the same code and results as the CLI
     command of that name). Follow it with cdexp_job_status, then read rows with cdexp_job_results (or the
@@ -456,12 +521,13 @@ async def cdexp_run_analysis(
       clusters marked used that no file owns, $Reparse and $ObjId against the files.
       ram_slack: bool (default false; also check every file's RAM slack, which Windows zeroes: reads one
       sector per file); integrity: bool (ReFS: check every integrity stream's checksums).
-    - check-times (NTFS): timestamps cross-checked against $I30, $UsnJrnl and $LogFile copies (finds direct
-      MFT writes such as SetMace). It compares copies, so where those logs are missing it has nothing to
-      compare: see the coverage. For timestamps faked with SetFileTime, also try cdexp_find with
-      with_=["truncated-times"]. path: str (default "/"); only: list of "mftmirr", "i30", "usn",
-      "logfile", "history"; history: bool (also use shadow copies and `also`); also: list of saved disk
-      names, each optionally ":VOLUME" (older snapshots of the same disk).
+    - check-times (NTFS, APFS): timestamps cross-checked against other copies: on NTFS $I30, $UsnJrnl and
+      $LogFile (finds direct MFT writes such as SetMace). It compares copies, so where those logs are
+      missing it has nothing to compare: 0 rows then is not "clean", see the coverage. For timestamps
+      faked with SetFileTime, also try cdexp_find with with_=["truncated-times"]. path: str (default
+      "/"); only: list of "mftmirr", "i30", "usn", "logfile", "history"; history: bool (also use the
+      volume's shadow copies); also: list of saved disk names, each optionally ":VOLUME" (older snapshots
+      of the same disk; used with or without history).
     - journal (NTFS $UsnJrnl:$J; ReFS): every change with its reasons. reason: list of names
       (FILE_CREATE, FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...);
       since, until: ISO 8601 times (UTC by default); name: glob; ref: int (an MFT segment and its
@@ -475,7 +541,9 @@ async def cdexp_run_analysis(
       anywhere on the volume; reads the whole volume).
     - timeline: a bodyfile of every entry's times (for mactime; whole seconds, as the bodyfile format has).
       deleted: bool (default true).
-    - dedup (NTFS Data Deduplication): chunk store streams and the files naming them. max_size: int bytes.
+    - dedup (NTFS Data Deduplication): chunk store streams and the files naming them. max_size: int bytes,
+      the largest unnamed stream rebuilt (default 16 GiB; 0 for no limit, though a stream map can name
+      one chunk many times and describe terabytes).
     - mlog (ReFS): the metadata log as creates, renames, moves, hard links and deletes. No options.
     - check-archive (archive volumes): every member against its stored checksum. No options.
     - diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot.
@@ -495,10 +563,28 @@ async def cdexp_run_analysis(
         raise ToolError(f"{kind} needs a volume label")
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
     segments = ("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
-    return await _with_job(await client.post(*segments, body=options))
+    started = await _with_job(await client.post(*segments, body=options))
+    if isinstance(started, dict) and started.get("job"):
+        started = {**started, "job": await _wait(started["job"], wait_seconds)}
+    formats = RESULT_FORMATS.get(kind, [])
+    if kind == "journal" and options.get("summary"):
+        formats = ["txt", "json"]
+    return {**started, "formats": formats} if isinstance(started, dict) else started
 
 
 # -- jobs -------------------------------------------------------------------------------------
+
+async def _wait(job: Any, wait_seconds: float) -> Any:
+    """The job once finished, or as it stands after wait_seconds."""
+    if not isinstance(job, dict) or not wait_seconds or job.get("status") != "running":
+        return job
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        await asyncio.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+        job = await _job(job["id"])
+        if job.get("status") != "running" or time.monotonic() >= deadline:
+            return job
+
 
 async def _job(job_id: str) -> dict[str, Any]:
     number = await _job_in(job_id)
@@ -507,6 +593,23 @@ async def _job(job_id: str) -> dict[str, Any]:
         if str(job.get("id")) == number:
             return _job_out(job, await client.generation())
     raise ToolError(f"no job {job_id!r}")
+
+
+async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
+    """For a job with no results to give: its own state and message, which say why."""
+    text = _describe(exc)
+    if exc.code in ("not_ready", "bad_format"):
+        try:
+            job = await _job(job_id)
+        except ToolError:
+            return text
+        if exc.code == "bad_format" and (job.get("result") or {}).get("formats"):
+            text += f"; this job's formats: {', '.join(job['result']['formats'])}"
+        elif job.get("status") == "running":
+            text += "; the job is still running: wait with cdexp_job_status"
+        elif job.get("status") in ("error", "cancelled"):
+            text += f"; the job ended with status {job['status']}: {_visible(str(job.get('message', '')))}"
+    return text
 
 
 @mcp.tool(annotations=LOCAL_READ)
@@ -520,16 +623,10 @@ async def cdexp_list_jobs() -> dict[str, Any]:
 
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
-async def cdexp_job_status(job_id: JobId, wait_seconds: Annotated[float, Field(
-        ge=0, le=WAIT_MAX, description="Wait up to this long for the job to finish before answering")] = 0) -> dict[str, Any]:
+async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0) -> dict[str, Any]:
     """One job: status (running, done, error, cancelled), progress, latest message, and for a finished
     analysis its row count and result formats."""
-    deadline = time.monotonic() + wait_seconds
-    while True:
-        job = await _job(job_id)
-        if job.get("status") != "running" or time.monotonic() >= deadline:
-            return {"_untrusted": UNTRUSTED, **job}
-        await asyncio.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+    return {"_untrusted": UNTRUSTED, **await _wait(await _job(job_id), wait_seconds)}
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
@@ -549,7 +646,11 @@ async def cdexp_job_results(job_id: JobId, offset: Annotated[int, Field(ge=0)] =
                             limit: Annotated[int, Field(ge=1, le=RESULT_MAX)] = RESULT_DEFAULT) -> dict[str, Any]:
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows)."""
-    page, _ = await client.get("jobs", await _job_in(job_id), "result", params={"offset": offset, "limit": limit})
+    number = await _job_in(job_id)
+    try:
+        page, _ = await client.get("jobs", number, "result", params={"offset": offset, "limit": limit})
+    except CdexpApiError as exc:
+        raise ToolError(await _why_no_result(job_id, exc)) from None
     rows = _fit(page.get("rows", []))
     total = page.get("total", 0)
     end = offset + len(rows)
@@ -567,7 +668,10 @@ async def cdexp_job_result_text(
     """A finished analysis's results exactly as the CLI prints them in that format (for example a
     check-volume txt report, or a timeline bodyfile), up to max_bytes."""
     number = await _job_in(job_id)
-    ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": format}))
+    try:
+        ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": format}))
+    except CdexpApiError as exc:
+        raise ToolError(await _why_no_result(job_id, exc)) from None
     data, more = await client.download(("jobs", number, "result", "download"), ticket, 0, max_bytes)
     return {"_untrusted": UNTRUSTED, "format": format, "bytes": len(data), "truncated": more, **_encode(data)}
 

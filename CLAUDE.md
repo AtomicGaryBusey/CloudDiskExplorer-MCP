@@ -88,6 +88,15 @@ images without downloading the whole disk.
   otherwise delay a normal exit. The lifespan cleanup runs only on stdin EOF.
 - Error text has its control and format characters escaped, because it carries no `_untrusted` label.
 
+- Pages are budgeted in bytes of the text the SDK actually sends (`pydantic_core.to_json`, indented by 2,
+  UTF-8), not in compact characters: that undercounted by about 2.5 times on non-ASCII names. One entry
+  too large alone is replaced by its summary, or by a note pointing to `cdexp_stat`.
+- cdexp's find stops at 5000 matches **before** our `deleted`/`under`/`streams` filters, so a filtered
+  result carries `incomplete` and a warning whenever cdexp hit that limit.
+- What to build next is decided by `evals/run.sh`, consumer agents' friction logs, not by guesses. Their
+  first two rounds (2026-10-20) drove `with_`, `variant`, `deleted="only"`, the budget, `wait_seconds`
+  and the per-kind option docs. The items on cdexp's side went to CDE.
+
 **Deliberately not fixed (yet):**
 - If the MCP server is SIGKILLed, the cdexp gui is orphaned. This needs a parent watch in cdexp,
   which has been requested from CDE.

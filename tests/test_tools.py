@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 
+import pydantic_core
 import pytest
 from conftest import ToolFailed
 from mcp import Client
@@ -204,11 +205,26 @@ async def test_saved_names_are_accepted_for_diff(call, indexed_ntfs):
     assert job["status"] == "done", job
 
 
-def test_pages_fit_the_budget():
-    entries = [{"name": "x" * 1000}] * 100
+def _rendered(result) -> int:
+    """Bytes of a result as the SDK sends it as text."""
+    return len(pydantic_core.to_json(result, indent=2, fallback=str))
+
+
+@pytest.mark.parametrize("name", ["x" * 1000, "\u6587" * 400])  # ASCII, and CJK at 3 bytes a character
+def test_pages_fit_the_budget_as_rendered(name):
+    entries = [{"path": "/" + name, "name": name, "streams": {}}] * 100
     fitted = _fit(entries)
-    assert 0 < len(fitted) < 100 and len(str(fitted)) <= PAGE_BUDGET + 2000
-    assert _fit([{"name": "y" * (PAGE_BUDGET * 2)}]) == [{"name": "y" * (PAGE_BUDGET * 2)}]  # never empty
+    assert 0 < len(fitted) < 100
+    assert _rendered({"_untrusted": "x" * 200, "entries": fitted}) <= PAGE_BUDGET + 1000
+
+
+def test_an_oversized_entry_becomes_its_summary_or_a_note():
+    huge_streams = {f"stream-{i}-" + "s" * 200: i for i in range(2000)}
+    fitted = _fit([{"path": "/a", "name": "a", "ref": 5, "streams": huge_streams}])
+    assert len(fitted) == 1 and "oversized" in fitted[0] and _rendered(fitted) <= PAGE_BUDGET
+    assert fitted[0]["streams_total"] == 2000
+    note = _fit([{"path": "/b" + "p" * PAGE_BUDGET, "name": "b", "ref": 6}])
+    assert note[0]["oversized"].startswith("too large") and set(note[0]) == {"path", "ref", "oversized"}
 
 
 async def test_ls_deleted_only_lists_exactly_the_deleted_files(call, indexed_ntfs, expected):
@@ -282,6 +298,61 @@ async def test_read_file_variants_reach_slack(call, indexed_meta, expected_meta)
 async def test_no_stream_points_at_stat_for_extended_attributes(call, indexed_meta):
     with pytest.raises(ToolFailed, match="Extended attributes are not streams"):
         await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/ea.txt", stream="PAYLOAD.BIN")
+
+
+async def test_ls_total_for_a_file_and_past_the_end(call, indexed_ntfs):
+    one = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big/renamed-201.txt", offset=5)
+    assert (one["count"], one["total"], one["next_offset"]) == (1, 1, None)
+    past = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/", offset=1000)
+    assert past["count"] == 0 and past["total"] is None
+
+
+async def test_a_full_page_stays_within_the_budget_as_sent(call, texts, indexed_ntfs):
+    page = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", limit=10000, full=True)
+    assert page["next_offset"] and len(texts[-1].encode()) <= PAGE_BUDGET + 2000
+
+
+async def test_find_under_streams_and_count_only(call, indexed_ntfs):
+    other = await call("cdexp_find", disk=indexed_ntfs, volume="0", under="/other", limit=5000)
+    assert other["matched"] and all(e["path"].startswith("/other") for e in other["entries"])
+    everything = await call("cdexp_find", disk=indexed_ntfs, volume="0", limit=5000)
+    entries_only = await call("cdexp_find", disk=indexed_ntfs, volume="0", streams=False, limit=5000)
+    assert any(e.get("stream") for e in everything["entries"])
+    assert not any(e.get("stream") for e in entries_only["entries"])
+    assert entries_only["matched"] < everything["matched"]
+    counted = await call("cdexp_find", disk=indexed_ntfs, volume="0", count_only=True)
+    assert counted["matched"] == everything["matched"] and "entries" not in counted
+
+
+async def test_find_says_when_cdexp_cut_the_search_off(call, monkeypatch):
+    rows = [{"path": f"/f{i}", "name": f"f{i}", "deleted": False} for i in range(5000)]
+
+    async def truncated(*segments, params=None):
+        return rows, {"X-Cdexp-Truncated": "1"}
+
+    monkeypatch.setattr(srv.client, "get", truncated)
+    found = await call("cdexp_find", disk="ntfs", volume="0", deleted="only")
+    assert found["matched"] == 0 and found["incomplete"] and "narrow the pattern" in found["warning"]
+
+
+async def test_a_failed_job_says_why_it_has_no_results(call, indexed_ntfs):
+    started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="journal", wait_seconds=30)
+    assert started["job"]["status"] == "error" and started["formats"] == ["csv", "json", "bodyfile"]
+    with pytest.raises(ToolFailed, match="ended with status error: .*change journal"):
+        await call("cdexp_job_results", job_id=started["job"]["id"])
+
+
+async def test_wrong_result_format_lists_the_right_ones(call, indexed_ntfs):
+    done = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="index-slack", wait_seconds=30)
+    assert done["job"]["status"] == "done"
+    with pytest.raises(ToolFailed, match="this job's formats: csv, json, bodyfile"):
+        await call("cdexp_job_result_text", job_id=done["job"]["id"], format="txt")
+
+
+async def test_variants_that_ignore_a_stream_refuse_one(call, indexed_ntfs):
+    with pytest.raises(ToolFailed, match="leave stream empty"):
+        await call("cdexp_read_file", disk=indexed_ntfs, volume="0", path="/$Secure", stream="$SDS",
+                   variant="record-slack")
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

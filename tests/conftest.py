@@ -92,14 +92,21 @@ def outputs() -> list[str]:
     return []
 
 
+@pytest.fixture(scope="session")
+def texts() -> list[str]:
+    """Each tool result's text content alone, as the model reads it."""
+    return []
+
+
 @pytest.fixture
-def call(cdexp_server, outputs, seen_tokens):
+def call(cdexp_server, outputs, seen_tokens, texts):
     async def call(name: str, **arguments):
         async with Client(srv.mcp) as client:
             result = await client.call_tool(name, arguments)
         if cdexp_server.running:
             seen_tokens.add(cdexp_server.connection()[1])
         text = "\n".join(getattr(c, "text", "") for c in result.content)
+        texts.append(text)
         outputs.append(text + json.dumps(result.structured_content, default=str))
         if result.is_error:
             raise ToolFailed(text)

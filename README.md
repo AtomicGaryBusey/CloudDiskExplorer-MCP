@@ -52,17 +52,19 @@ a disk, so it never holds a SAS URL.
 | `cdexp_list_disks` | Saved disks, by name |
 | `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed) |
 | `cdexp_index_volume` | Build a volume's index (a background job) |
-| `cdexp_ls` | List a directory, paged |
+| `cdexp_ls` | List a directory, paged; `deleted`: include, exclude or only |
 | `cdexp_stat` | All metadata for one entry |
-| `cdexp_find` | Search a volume by name pattern, paged |
-| `cdexp_read_file` | Read part of a file or NTFS stream (UTF-8 text, or base64) |
+| `cdexp_find` | Search a volume by name pattern and `with_` properties (extended attributes, odd 8.3 names, truncated times, ...), under a folder, paged or counted |
+| `cdexp_read_file` | Read part of a file or NTFS stream (UTF-8 text, or base64); `variant` reads slack, record slack, raw data past the valid length, ... |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
 | `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |
 
-Typical flow: `cdexp_list_disks`, then `cdexp_disk_info`, then `cdexp_index_volume` and
-`cdexp_job_status` with `wait_seconds`, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, or an
-analysis.
+Typical flow: `cdexp_list_disks`, then `cdexp_disk_info`, then `cdexp_index_volume` with
+`wait_seconds`, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, or an analysis.
+
+Every page of entries or rows is capped at about 40 KB of text as it is sent, as well as by count.
+`next_offset` continues where the page stopped.
 
 ## Security model
 
@@ -92,6 +94,13 @@ The tests start a real `cdexp gui` over cdexp's own test images, with `CDEXP_CON
 in a temporary folder. Your saved disks are never touched. They look for cdexp at
 `~/AzureVhdExplorer/.venv/bin/cdexp`. Override that with `CDEXP_MCP_CDEXP`, and the fixtures folder
 with `CDEXP_FIXTURES`.
+
+## Consumer evaluation
+
+`evals/run.sh` runs two headless Claude sessions whose only tools are this server: a cover-up case and a
+malware triage, on cdexp's test images. Each ends with its findings and a friction log. Score the
+findings against `tests/fixtures/ntfs-slack.json` and `ntfs-meta.json` in the cdexp repository; the
+friction logs show what to fix next. A run costs roughly $1 to $2.
 
 ## License
 
