@@ -213,7 +213,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `b276892`.
+It was last checked against cdexp `350fb7d`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -226,6 +226,7 @@ It was last checked against cdexp `b276892`.
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
+| `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
 | Deleted FAT entries with `fat_recovery`; `cdexp_run_analysis` kind `fat-orphans` | `0bed38b` (features `fat-deleted`, `fat-orphans`) |
 | `cdexp_read_bytes`, `cdexp_search_bytes`, `cdexp_hash_range`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |

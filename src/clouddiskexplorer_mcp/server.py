@@ -124,10 +124,13 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "index-slack": frozenset({"path", "all", "old_pages"}),
     "timeline": frozenset({"deleted"}),
     "collect": frozenset({"targets", "deleted", "streams", "dry_run"}),
-    "diff": frozenset({"other_disk", "other_volume", "only"}),
+    "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
+                       "label_b"}),
     "check-archive": frozenset(),
     "fat-orphans": frozenset(),
 }
+DIFF_FEATURE = "diff-filters"
+DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
 RESULT_FORMATS: dict[str, list[str]] = {
     "check-volume": ["txt", "json"], "check-times": ["txt", "json"], "journal": ["csv", "json", "bodyfile"],
@@ -1892,6 +1895,15 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             raise ToolError("diff needs other_disk and other_volume, both strings")
         if options["other_disk"] not in saved:
             raise ToolError(f"other_disk must be a saved disk name: {options['other_disk']!r}")
+        for key in ("under", "label_a", "label_b"):
+            if key in options and not isinstance(options[key], str):
+                raise ToolError(f"diff {key}: a string")
+        for key in ("deleted", "hash"):
+            if key in options and not isinstance(options[key], bool):
+                raise ToolError(f"diff {key}: true or false")
+        exclude = options.get("exclude", [])
+        if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
+            raise ToolError("diff exclude: a list of whole-path patterns (* and ?)")
     if kind == "check-times" and "also" in options:
         also = options["also"]
         if not isinstance(also, list) or not all(isinstance(item, str) for item in also):
@@ -1958,7 +1970,11 @@ async def cdexp_run_analysis(
       options.
     - diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot.
       other_disk: saved disk name (required); other_volume: label (required); only: list of "added",
-      "removed", "modified".
+      "removed", "modified", "moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to
+      both roots); exclude: list of whole-path patterns (for a VM: ["/$*", "/System Volume Information*",
+      "*/AppData/*"]); deleted: bool (also entries deleted in B, or made and deleted between A and B);
+      hash: bool (compare contents by SHA-256: slower, reads both; also matches copy-then-delete moves);
+      label_a, label_b: str (names for the sides in the summary). Moves are reported as moved, with from.
     - collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true;
       targets: list of target names; deleted: bool; streams: bool.
     - pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an
@@ -1974,6 +1990,9 @@ async def cdexp_run_analysis(
     if not disk_level and volume is None:
         raise ToolError(f"{kind} needs a volume label")
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
+    if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
+                           or {"moved", "deleted"} & set(options.get("only") or [])):
+        await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
     segments = ("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
@@ -1984,10 +2003,11 @@ async def cdexp_run_analysis(
         started = {**started, "sides": {
             "a": a, "b": b,
             "meaning": (f"added (+): in {b} but not in {a}; removed (-): in {a} but not in {b}; modified (M): in "
-                        "both with a different kind, size, modified time, record or streams. So to read it as "
-                        "history, make the older image a (the disk argument) and the newer one b (other_disk). "
-                        "Metadata only: contents are not compared (use cdexp_hash_files), and deleted entries "
-                        "are not compared (list them with cdexp_find deleted=\"only\")")}}
+                        "both with a different kind, size, modified time, record or streams; moved: the same entry at a new path "
+                        "(from is the old one; detail says how it was matched); deleted (with deleted): live in a "
+                        "and deleted in b, or made and deleted between them. So to read it as history, make the "
+                        "older image a (the disk argument) and the newer one b (other_disk). Contents are compared "
+                        "only with hash; deleted entries only with deleted")}}
     formats = RESULT_FORMATS.get(kind, [])
     if kind == "journal" and options.get("summary"):
         formats = ["txt", "json"]

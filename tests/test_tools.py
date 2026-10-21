@@ -1517,3 +1517,30 @@ async def test_search_bytes_passes_cdexps_errors_through(call):
         await call("cdexp_search_bytes", disk="hidden", pattern="x", start=HIDDEN_SIZE + 10)
     with pytest.raises(ToolFailed, match="no_disk"):
         await call("cdexp_search_bytes", disk="nonexistent", pattern="x")
+
+
+async def test_diff_takes_filters_moves_and_hashes(call):
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
+    out = await call("cdexp_run_analysis", disk="fat", volume="0", kind="diff", wait_seconds=30,
+                     options={"other_disk": "hidden", "other_volume": "at:1048576", "under": "/", "hash": True,
+                              "exclude": ["/._*"], "deleted": True, "label_a": "card", "label_b": "copy",
+                              "only": ["moved", "deleted", "modified"]})
+    assert out["job"]["status"] == "done" and "moved" in out["sides"]["meaning"]
+    # The two volumes hold the same FAT image, so nothing differs; cdexp's summary shows the filter reached it.
+    message = out["job"]["message"]
+    assert "A is card, B is copy" in message and "not matching /._*" in message and "0 deleted" in message
+
+
+async def test_new_diff_options_need_the_feature(call, monkeypatch):
+    async def old():
+        return ["find-filters", "raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    base = {"other_disk": "hidden", "other_volume": "at:1048576"}
+    for extra in ({"under": "/x"}, {"exclude": ["/a*"]}, {"hash": True}, {"only": ["moved"]}):
+        with pytest.raises(ToolFailed, match="no diff-filters support.*350fb7d"):
+            await call("cdexp_run_analysis", disk="fat", volume="0", kind="diff", options={**base, **extra})
+    for bad in ({"exclude": "/a*"}, {"hash": "yes"}, {"under": 3}):
+        with pytest.raises(ToolFailed, match="diff (exclude|hash|under)"):
+            await call("cdexp_run_analysis", disk="fat", volume="0", kind="diff", options={**base, **bad})
