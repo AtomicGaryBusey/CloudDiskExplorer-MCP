@@ -56,6 +56,8 @@ a disk, so it never holds a SAS URL.
 | `cdexp_stat` | All metadata for one entry |
 | `cdexp_find` | Search a volume by name pattern and `with_` properties (extended attributes, odd 8.3 names, truncated times, ...), under a folder, paged or counted |
 | `cdexp_read_file` | Read part of a file or NTFS stream (UTF-8 text, or base64); `variant` reads slack, record slack, raw data past the valid length, ... |
+| `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each NTFS anomaly the index shows, the deleted entries, and the analyses to run next |
+| `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
 | `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |

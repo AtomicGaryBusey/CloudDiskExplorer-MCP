@@ -14,7 +14,7 @@ from clouddiskexplorer_mcp.server import PAGE_BUDGET, _fit, _ref
 EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
-    "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text",
+    "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
 }
 
 
@@ -356,6 +356,54 @@ async def test_variants_that_ignore_a_stream_refuse_one(call, indexed_ntfs):
     with pytest.raises(ToolFailed, match="leave stream empty"):
         await call("cdexp_read_file", disk=indexed_ntfs, volume="0", path="/$Secure", stream="$SDS",
                    variant="record-slack")
+
+
+async def test_triage_finds_every_planted_ntfs_anomaly(call, indexed_meta):
+    triage = await call("cdexp_triage", disk=indexed_meta, volume="0")
+    assert triage["fs_type"] == "ntfs" and "untrusted" in triage["_untrusted"]
+    found = {name: set(a["paths"]) for name, a in triage["anomalies"].items()}
+    assert {"/ea.txt", "/eadir"} <= found["unusual-ea"]
+    assert found["odd-short-name"] == {"/invoice.pdf"}
+    assert found["truncated-times"] == {"/stomped.txt"}
+    assert "/objid.txt" in found["object-id"]
+    assert any("ram_slack" in s for s in triage["suggested_analyses"])
+
+
+async def test_triage_counts_deleted_entries(call, indexed_ntfs, expected):
+    triage = await call("cdexp_triage", disk=indexed_ntfs, volume="0")
+    assert triage["deleted"]["count"] == len(expected["deleted"])
+    assert len(triage["deleted"]["paths"]) == 10 and "anomalies" in triage
+
+
+async def test_triage_on_fat_skips_the_ntfs_checks(call):
+    label = (await call("cdexp_disk_info", disk="floppy"))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="floppy", volume=label, wait_seconds=30)
+    triage = await call("cdexp_triage", disk="floppy", volume=label)
+    assert triage["fs_type"] != "ntfs" and triage["anomalies"] == {} and triage["anomalies_checked"] == []
+
+
+async def test_read_files_reads_a_batch_with_errors_per_item(call, indexed_ntfs, expected):
+    paths = [f"/big/{name}" for name in expected["deleted"]] + ["/big/no-such-file.txt"]
+    batch = await call("cdexp_read_files", disk=indexed_ntfs, volume="0", paths=paths)
+    by_path = {item["path"]: item for item in batch["items"]}
+    assert batch["not_read"] == [] and len(by_path) == len(paths)
+    for name in expected["deleted"]:
+        assert by_path[f"/big/{name}"]["data"] == name.removesuffix(".txt").replace("-", " ")
+    assert "not_found" in by_path["/big/no-such-file.txt"]["error"]
+
+
+async def test_read_files_stops_at_the_budget(call, indexed_meta):
+    batch = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/slack.bin"] * 20,
+                       max_bytes_each=65536)
+    assert batch["items"] and batch["not_read"] and "budget" in batch["note"]
+    assert len(batch["items"]) + len(batch["not_read"]) == 20
+
+
+async def test_fields_select_what_each_entry_carries(call, indexed_ntfs):
+    page = await call("cdexp_ls", disk=indexed_ntfs, volume="0", path="/big", fields=["ref", "deleted"], limit=5)
+    assert all(set(e) == {"path", "ref", "deleted"} for e in page["entries"])
+    found = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="renamed-*", fields=["size"])
+    assert found["entries"] and all(set(e) == {"path", "size"} for e in found["entries"])
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):
