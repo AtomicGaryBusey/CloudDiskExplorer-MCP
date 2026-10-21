@@ -2182,3 +2182,41 @@ async def test_find_can_return_each_exfat_times_offset(call):
     await call("cdexp_index_volume", disk="exfat", volume="0", wait_seconds=30)
     out = await call("cdexp_find", disk="exfat", volume="0", pattern="*", kind=["file"], fields=["utc_offsets"])
     assert any(isinstance(e.get("utc_offsets"), dict) for e in out["entries"])
+
+
+async def test_triage_points_to_the_recycle_bin(call, indexed_ntfs, monkeypatch):
+    import httpx
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "find" and (params or {}).get("pattern") in ("INFO2", "$I*"):
+            rows = {"INFO2": [{"path": "/RECYCLER/S-1-5-21-1003/INFO2", "kind": "file"}],
+                    "$I*": [{"path": "/$Recycle.Bin/S-1-5-21-1001/$IAB12CD.doc", "kind": "file"},
+                            {"path": "/Users/x/$Iother", "kind": "file"}]}[params["pattern"]]
+            return rows, httpx.Headers()
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_triage", disk="ntfs", volume="0")
+    assert out["recycle_bin"]["index_files"] == 2 and "/Users/x/$Iother" not in out["recycle_bin"]["paths"]
+
+
+async def test_cut_reads_give_the_offset_to_go_on_from(call, indexed_ntfs):
+    out = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", max_bytes=65536, encoding="hex")
+    assert out["next_offset"] == out["returned"]
+    raw = await call("cdexp_read_bytes", disk="hidden", offset="0x100", length=65536, encoding="hex")
+    assert raw["next_offset"] == 0x100 + raw["returned"]
+
+
+async def test_a_byte_search_cut_by_time_says_how_long_the_rest_would_take(call, monkeypatch):
+    class Clock:
+        now = 0.0
+
+        def monotonic(self):
+            Clock.now += 0.5
+            return Clock.now
+
+    monkeypatch.setattr(srv, "time", Clock())
+    out = await call("cdexp_search_bytes", disk="hidden", pattern="README", max_seconds=1)
+    assert out["stopped"] == "max_seconds" and out["bytes_per_second"] > 0
+    assert out["estimated_seconds_left"] >= 0

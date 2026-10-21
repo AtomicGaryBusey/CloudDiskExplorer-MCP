@@ -687,6 +687,7 @@ def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, of
     if shown < len(data):
         encoded["cut_to_fit"] = f"only the first {shown} of the {len(data)} bytes read fit a page: read from offset " \
                                 f"{offset + shown} for the rest"
+        encoded["next_offset"] = offset + shown
     return {"returned": shown, **encoded}
 
 
@@ -1116,7 +1117,8 @@ async def cdexp_search_bytes(
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
                                 "note": max(SEARCH_BYTES_NOTES.values(), key=len), "matches": []}) - 200
     seen = zeros = used = sized = 0
-    deadline = time.monotonic() + max_seconds
+    began = time.monotonic()
+    deadline = began + max_seconds
 
     def work(chunk: bytes) -> None:
         nonlocal seen, zeros
@@ -1172,6 +1174,17 @@ async def cdexp_search_bytes(
     base = await _volume_start(disk, volume)
     if base is not None:  # offsets here are the volume's; add this for the disk's (check-disk, disk-wide searches)
         result["volume_disk_offset"] = base
+    if stopped == "max_seconds" and scanned:
+        # How long the rest would take at this pace: whether to go on, or narrow the range.
+        rate = scanned / max(time.monotonic() - began, 1e-3)
+        try:
+            size = await _range_size(disk, volume, begin)
+        except (CdexpApiError, ToolError):  # an estimate never fails the search
+            size = None
+        left = (min(range_end, size) if size is not None else range_end) - (begin + scanned)
+        result["bytes_per_second"] = int(rate)
+        if size is not None or length is not None:
+            result["estimated_seconds_left"] = int(max(0, left) / rate) if rate else None
     if stopped:
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
     if count_only:
@@ -1996,6 +2009,8 @@ async def cdexp_registry(
         text = _utf16_prefix(item)
         if text:
             item["utf16_text"] = text  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
+            item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
+                                  "what follows is binary (a stored password is usually a protected blob, not this)")
         values.append(item)
     page_subkeys = _fit(subkeys[subkey_offset:subkey_offset + limit], PAGE_BUDGET // 3)
     page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 2)
@@ -2234,6 +2249,12 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         }
     else:
         deleted = {"count": len(deleted_rows), "paths": [r.get("path") for r in deleted_rows[:TRIAGE_SAMPLES]]}
+    # Recycled files are live files to the file system: the Recycle Bin's index files are where they show.
+    recycled: list[str] = []
+    for pattern in ("INFO2", "$I*"):
+        found_rows, _ = await client.get(*segments, params={"pattern": pattern})
+        recycled += [r.get("path") for r in found_rows if r.get("kind") == "file" and not r.get("stream")
+                     and "recycle" in str(r.get("path", "")).lower()]
     checked = [name for name, _ in TRIAGE_FILTERS if fs_type == "ntfs" or name in TRIAGE_ANY_FS]
     anomalies: dict[str, Any] = {}
     for name, meaning in TRIAGE_FILTERS:
@@ -2260,6 +2281,11 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type,
                               "deleted": deleted, "anomalies": anomalies, "anomalies_checked": checked,
                               "suggested_analyses": suggestions}
+    if recycled:
+        result["recycle_bin"] = {"index_files": len(recycled), "paths": recycled[:TRIAGE_SAMPLES],
+                                 "note": ("files moved to the Recycle Bin: INFO2 (Windows XP and earlier) lists them "
+                                          "all; each $I file (Vista and later) holds one original path, size and "
+                                          "deletion time beside its $R copy. Read them with cdexp_read_file")}
     if metadata and metadata.get("notes"):
         result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format
     if fs_type != "ntfs":
@@ -2374,7 +2400,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'mlog (ReFS): the metadata log as creates, renames, moves, hard links and deletes. No options.'
     ),
     "check-archive": (
-        'check-archive (archive volumes): every member against its stored checksum. No options.'
+        'check-archive (archive volumes): every member against its stored checksum. Run it on a volume whose '
+        'fs_type is archive (a tar or zip saved as a disk, or one opened with cdexp_open_inner), not on a path. '
+        'No options.'
     ),
     "fat-orphans": (
         'fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged volume), '
