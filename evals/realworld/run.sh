@@ -6,7 +6,7 @@
 #
 #   evals/realworld/run.sh [OUTDIR]     (needs: claude, uv, network; roughly $4 a run, capped at $5 per case)
 #
-# cdexp's config and caches live in OUTDIR, never in the user's real ones.
+# cdexp's config and caches live in OUTDIR, never in the user's real ones; so do exports (OUTDIR/CASE/exports).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 PROJECT=$(dirname "$(dirname "$HERE")")
@@ -15,14 +15,15 @@ OUT=${1:-$(mktemp -d "${TMPDIR:-/tmp}/cdexp-mcp-realworld.XXXXXX")}
 
 setup() {  # setup CASE NAME URL [NAME URL ...]
   case_dir="$OUT/$1"; shift
-  mkdir -p "$case_dir"
+  mkdir -p "$case_dir" "$case_dir/exports"
   while [ $# -gt 0 ]; do
     CDEXP_CONFIG="$case_dir/config" CDEXP_CACHE="$case_dir/cache" "$CDEXP" add "$1" "$2" > /dev/null
     shift 2
   done
   cat > "$case_dir/mcp.json" <<JSON
 {"mcpServers": {"clouddiskexplorer": {"command": "uv", "args": ["run", "--directory", "$PROJECT", "clouddiskexplorer-mcp"],
-  "env": {"CDEXP_MCP_CDEXP": "$CDEXP", "CDEXP_CONFIG": "$case_dir/config", "CDEXP_CACHE": "$case_dir/cache"}}}}
+  "env": {"CDEXP_MCP_CDEXP": "$CDEXP", "CDEXP_CONFIG": "$case_dir/config", "CDEXP_CACHE": "$case_dir/cache",
+          "CDEXP_MCP_EXPORT_ROOT": "$case_dir/exports"}}}}
 JSON
 }
 
