@@ -67,7 +67,7 @@ saved disk, for `cdexp_open_inner`.
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
-| `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. cdexp does not read VMDK, QCOW, VDI or AFF yet, and refuses them by name (cdexp 2ecf682+) |
+| `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
@@ -109,7 +109,7 @@ Every page of entries or rows is capped at about 40 KB of text as it is sent, as
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `a231173`.
+It was last checked against cdexp `5eb7a61`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -117,7 +117,7 @@ It was last checked against cdexp `a231173`.
 | Stopping cdexp even when the server is killed (`--exit-on-stdin-eof`) | `ff519d1` |
 | `deleted`, `under`, `kind` and `exclude` applied before find's 5000-match limit | `c5b40e0` (older builds: filtered here, flagged `incomplete`) |
 | `cdexp_timezone`, `cdexp_registry` | `ff8be84` (`dad5f6e` for hives outside `/Windows`, `2ecf682` for `location`) |
-| `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` |
+| `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |
 
 ## Changes that break older callers
 

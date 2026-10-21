@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `a231173`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `5eb7a61`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -158,7 +158,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   SSE would let one session's exit stop the cdexp shared by the others.
 - Archive reads write temporary copies to `$TMPDIR`, which cdexp deletes afterwards.
 - Waiting on cdexp, asked for and queued there:
-  - a VMDK reader, which Tracy's VM needs;
+  - VMDK beyond monolithicSparse and streamOptimized (cdexp 5eb7a61 reads those; split or flat extents and
+    snapshot chains are refused by name);
   - raw reads at a disk offset;
   - a decoded SAM view, and $I, INFO2 and pcap parsers;
   - per-entry exFAT offsets;

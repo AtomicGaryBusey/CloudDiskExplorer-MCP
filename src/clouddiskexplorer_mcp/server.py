@@ -892,9 +892,10 @@ async def cdexp_registry(
 async def cdexp_open_inner(
     disk: Disk,
     volume: Volume,
-    path: Annotated[str, Field(description="The image file on the volume: a VHD/VHDX, raw image, E01, ISO, DMG "
-                                           "or any other image or archive cdexp reads (not VMDK, QCOW, VDI or AFF "
-                                           "yet: cdexp refuses those, naming the format)")],
+    path: Annotated[str, Field(description=(
+        "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later), "
+        "VHD/VHDX, raw image, E01, ISO, DMG or any other image or archive cdexp reads. cdexp refuses, naming "
+        "the format, what it cannot read yet: split or flat VMDKs, VMDK snapshots, QCOW, VDI, AFF"))],
 ) -> dict[str, Any]:
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
     folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
@@ -907,8 +908,8 @@ async def cdexp_open_inner(
                       "when cdexp gui stops or with cdexp_close_inner"}
     volumes = opened.get("volumes") or []
     if volumes and not any(v.get("fs_type") for v in volumes):
-        # cdexp 6e4f1ed and later refuse the image formats they know they cannot read (VMDK, AFF, QCOW, VDI)
-        # with a named reason; anything else unknown is still read as a raw disk.
+        # cdexp 6e4f1ed and later refuse, with a named reason, the image formats they know they cannot read
+        # (some VMDK kinds, AFF, QCOW, VDI); anything else unknown is still read as a raw disk.
         result["warning"] = ("no volume has a recognised filesystem: cdexp may have read this file as a raw disk "
                              "because it does not know its format, or the image holds no filesystem cdexp reads. "
                              "Its bytes can still be searched with cdexp_search_file on the original disk")
