@@ -26,6 +26,7 @@ import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
@@ -1523,20 +1524,38 @@ async def cdexp_decode_time(
     values: Annotated[list[str], Field(min_length=1, max_length=100, description=(
         "Raw timestamps: decimal or 0x numbers, or hex bytes with byte_order le or be (for example the 8 "
         "bytes of a FILETIME as stored)"))],
-    format: Annotated[timeconv.TimeFormat, Field(description=(
+    format: Annotated[timeconv.TimeFormat | Literal["local"], Field(description=(
         "filetime (100 ns since 1601: NTFS, registry, $I records, LNK, prefetch), unix, unix_ms, unix_us, "
         "unix_ns, hfs (seconds since 1904: HFS+), cocoa (seconds since 2001: macOS plists), webkit "
         "(microseconds since 1601: Chrome), dos (FAT's packed date and time, local: one 32-bit value date << 16 | time, as a directory entry stores it, "
-        "for example 0x46788852)"))],
+        "for example 0x46788852), local (a local wall-clock time as text, 2004-08-20T10:52:00, from a log or "
+        "document: needs utc_offset)"))],
     byte_order: Annotated[timeconv.ByteOrder, Field(description=(
         "number: values are numbers; le or be: values are hex bytes in that byte order"))] = "number",
+    utc_offset: Annotated[str, Field(pattern=r"^([+-]\d\d:\d\d)?$", description=(
+        "For dos and local: the writer's UTC offset, for example -05:00 (from cdexp_timezone), to also give "
+        "the time in UTC"))] = "",
 ) -> dict[str, Any]:
     """Convert raw timestamps found in evidence bytes to RFC 3339 UTC (FAT's local time, for dos), so a
     value read with cdexp_read_file or cdexp_search_file can be dated without arithmetic by hand."""
+    if format == "local" and not utc_offset:
+        raise ToolError("format local needs utc_offset: a local time says nothing of UTC without it")
+    shift = None
+    if utc_offset:
+        sign = -1 if utc_offset[0] == "-" else 1
+        shift = sign * timedelta(hours=int(utc_offset[1:3]), minutes=int(utc_offset[4:6]))
     items = []
     for value in values:
         try:
-            items.append({"value": value, **timeconv.convert(timeconv.parse(value, byte_order), format)})
+            if format == "local":
+                item = {"value": value, "local": datetime.fromisoformat(value).replace(tzinfo=None).isoformat()}
+            else:
+                item = {"value": value, **timeconv.convert(timeconv.parse(value, byte_order), format)}
+            if shift is not None and "local" in item:
+                local = datetime.fromisoformat(item["local"])
+                item["utc"] = (local - shift).isoformat() + "Z"
+                item["utc_from"] = f"local time at UTC{utc_offset}, as given"
+            items.append(item)
         except (ValueError, OverflowError) as exc:
             items.append({"value": value, "error": f"cannot read it as {format} ({byte_order}): {exc}"})
     return {"format": format, "items": items}
@@ -1763,6 +1782,24 @@ def _registry_time(value: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _utf16_prefix(value: dict[str, Any]) -> str | None:
+    """The printable UTF-16LE text a REG_BINARY value starts with (4 characters or more, up to a NUL), if any."""
+    if value.get("type") != "REG_BINARY" or not isinstance(value.get("data"), str):
+        return None
+    try:
+        raw = bytes.fromhex(value["data"])
+    except ValueError:
+        return None
+    chars = []
+    for at in range(0, len(raw) - 1, 2):
+        unit = int.from_bytes(raw[at:at + 2], "little")
+        if unit == 0 or not (0x20 <= unit < 0x7F or 0xA0 <= unit < 0xD800):
+            break
+        chars.append(chr(unit))
+    text = "".join(chars)
+    return text if len(text) >= 4 and text.isprintable() else None
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_registry(
@@ -1797,6 +1834,9 @@ async def cdexp_registry(
         if bits and isinstance(number, int) and number >= 1 << (bits - 1):
             item["signed"] = number - (1 << bits)
         item.update(_registry_time(item))
+        text = _utf16_prefix(item)
+        if text:
+            item["utf16_text"] = text  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
         values.append(item)
     page_subkeys = _fit(subkeys[subkey_offset:subkey_offset + limit], PAGE_BUDGET // 3)
     page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 2)
@@ -2006,6 +2046,13 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     async def sample(params: dict[str, Any]) -> dict[str, Any]:
         rows, headers = await client.get(*segments, params=params)
         found: dict[str, Any] = {"count": len(rows), "paths": [r.get("path") for r in rows[:TRIAGE_SAMPLES]]}
+        # Where they cluster: on an old Windows, installer and DOS folders hold most truncated times.
+        folders: dict[str, int] = {}
+        for row in rows:
+            top = "/" + str(row.get("path", "")).strip("/").split("/")[0]
+            folders[top] = folders.get(top, 0) + 1
+        if len(folders) > 1:
+            found["by_top_folder"] = dict(sorted(folders.items(), key=lambda kv: -kv[1])[:TRIAGE_SAMPLES])
         if headers.get("X-Cdexp-Truncated") == "1":
             found["count"] = f"more than {len(rows)}"
         return found

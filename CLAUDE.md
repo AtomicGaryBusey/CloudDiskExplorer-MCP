@@ -285,7 +285,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   Digital Corpora (with its citation) wherever docs mention their images.
 
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
-  at about 2 KB, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
+  and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
+  overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
   kind's options are in `ANALYSIS_HELP`, served by `cdexp_analysis_help`.
 
 **Deliberately not fixed (yet):**

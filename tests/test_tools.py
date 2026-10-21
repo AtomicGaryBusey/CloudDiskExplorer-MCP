@@ -1882,12 +1882,14 @@ async def test_timezone_reports_the_offsets_a_disc_recorded(call, monkeypatch):
 
 
 
-DESCRIPTION_MAX = 2048  # Claude Code cuts a tool's description there: an agent never sees the rest
+DESCRIPTION_MAX = 2048  # Claude Code cut a tool's description there before v2.1.296 (4096 since): the rest is unseen
+INSTRUCTIONS_MAX = 4096  # the server's instructions are cut there too
 
 
 async def test_every_tool_description_is_read_whole():
     for tool in await srv.mcp.list_tools():
         assert len(tool.description or "") <= DESCRIPTION_MAX - 200, (tool.name, len(tool.description or ""))
+    assert len(srv.INSTRUCTIONS) <= INSTRUCTIONS_MAX - 200
 
 
 async def test_analysis_help_gives_each_kinds_options(call):
@@ -1898,3 +1900,47 @@ async def test_analysis_help_gives_each_kinds_options(call):
     assert "other_disk" in diff["help"] and "under" in diff["options"] and not diff["disk_level"]
     assert (await call("cdexp_analysis_help", kind="check-disk"))["disk_level"]
     assert set(srv.ANALYSIS_HELP) == set(srv.AnalysisKind.__args__)
+
+
+async def test_decode_time_gives_utc_for_a_local_time_and_its_offset(call):
+    out = await call("cdexp_decode_time", values=["0x46788852"], format="dos", utc_offset="-04:00")
+    assert out["items"][0]["local"] == "2015-03-24T17:02:36" and out["items"][0]["utc"] == "2015-03-24T21:02:36Z"
+    log = await call("cdexp_decode_time", values=["2004-08-20T10:52:00"], format="local", utc_offset="-05:00")
+    assert log["items"][0]["utc"] == "2004-08-20T15:52:00Z"
+    with pytest.raises(ToolFailed, match="needs utc_offset"):
+        await call("cdexp_decode_time", values=["2004-08-20T10:52:00"], format="local")
+    plain = await call("cdexp_decode_time", values=["0x46788852"], format="dos")
+    assert "utc" not in plain["items"][0]
+
+
+async def test_registry_previews_utf16_text_in_binary_values(call, monkeypatch):
+    real_get = srv.client.get
+    text = "secret".encode("utf-16-le") + b"\x00\x00\x9a\x01"
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "registry":
+            return {"key": "x", "written": None, "subkeys": [], "values": [
+                {"name": "POP3 Password2", "type": "REG_BINARY", "data": text.hex()},
+                {"name": "Blob", "type": "REG_BINARY", "data": "00ff1b5b33316d00"},
+                {"name": "Esc", "type": "REG_BINARY", "data": ("abcd\x1b[31m".encode("utf-16-le")).hex()}]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    values = (await call("cdexp_registry", disk="ntfs", volume="0", hive="/x"))["values"]
+    assert values[0]["utf16_text"] == "secret" and "utf16_text" not in values[1]
+    assert values[2]["utf16_text"] == "abcd"  # the text stops at a control character, never carries it
+
+
+async def test_triage_groups_its_findings_by_top_folder(call, indexed_ntfs, monkeypatch):
+    import httpx
+    real_get = srv.client.get
+    rows = [{"path": f"/WIN98/f{i}"} for i in range(30)] + [{"path": "/Users/x/a"}, {"path": "/Users/x/b"}]
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "find" and (params or {}).get("with") == "truncated-times":
+            return rows, httpx.Headers()
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_triage", disk="ntfs", volume="0")
+    assert out["anomalies"]["truncated-times"]["by_top_folder"] == {"/WIN98": 30, "/Users": 2}
