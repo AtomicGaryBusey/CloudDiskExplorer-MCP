@@ -861,7 +861,8 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
                                             searcher.feed, scan_max_bytes,
                                             lambda: "max_matches" if searcher.full else None)
     stopped = "scan_max_bytes" if why == "cap" else why
-    await asyncio.to_thread(searcher.feed, b"", True)
+    if reached_end:  # only a real end is one: at the cap, $, lookahead and greedy matches would see a false end
+        await asyncio.to_thread(searcher.feed, b"", True)
     if searcher.overflow or (searcher.full and not reached_end):
         stopped = "max_matches"
     elif stopped == "max_matches":

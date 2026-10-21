@@ -1944,3 +1944,13 @@ async def test_triage_groups_its_findings_by_top_folder(call, indexed_ntfs, monk
     monkeypatch.setattr(srv.client, "get", stub)
     out = await call("cdexp_triage", disk="ntfs", volume="0")
     assert out["anomalies"]["truncated-times"]["by_top_folder"] == {"/WIN98": 30, "/Users": 2}
+
+
+async def test_a_search_cut_at_scan_max_bytes_sees_no_false_end(call, indexed_ntfs):
+    # "file 201" read to 4 bytes is "file": e$ must not match at 3, as if the file ended there.
+    cut = await call("cdexp_search_file", disk="ntfs", volume="0", path="/big/renamed-201.txt", pattern="e$",
+                     regex=True, scan_max_bytes=4)
+    assert cut["matches"] == [] and cut["stopped"] == "scan_max_bytes"
+    whole = await call("cdexp_search_file", disk="ntfs", volume="0", path="/big/renamed-201.txt", pattern="1$",
+                       regex=True)
+    assert [m["offset"] for m in whole["matches"]] == [7]  # at the real end, $ still matches
