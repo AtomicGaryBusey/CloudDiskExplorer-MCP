@@ -929,3 +929,71 @@ async def test_read_bytes_limits(call):
     for offset in ("-1", "1e3", "0x", "007", "12 "):
         with pytest.raises(ToolFailed):
             await call("cdexp_read_bytes", disk="hidden", offset=offset)
+
+
+async def test_hexdump_is_made_here_and_matches_cdexps(call):
+    # Lines built from the bytes, not taken from cdexp; they agree with cdexp's own, a short last line included.
+    for volume, offset in (("", "1048570"), ("at:1048576", "0x1f0")):
+        ours = await call("cdexp_read_bytes", disk="hidden", volume=volume, offset=offset, length=40)
+        params = {"offset": offset, "length": 40, **({"volume": volume} if volume else {})}
+        theirs, _ = await srv.client.get("disks", "hidden", "bytes", params=params)
+        assert ours["hexdump"] == theirs["hex"] and len(ours["hexdump"]) == 3
+    assert ours["hexdump"][0].startswith("0000000001f0")  # counted from the volume's first byte
+    assert ours["hexdump"][2].startswith("000000000210") and ours["hexdump"][2].count("|") == 2
+
+
+async def test_raw_reads_are_cut_to_fit_a_page(call):
+    out = await call("cdexp_read_bytes", disk="hidden", offset="0", length=65536, encoding="base64")
+    assert out["read"] == 65536 and out["returned"] < 65536 and "offset" in out["cut_to_fit"]
+    import base64 as b64
+    assert len(b64.b64decode(out["data"])) == out["returned"]
+    small = await call("cdexp_read_bytes", disk="hidden", offset="0", length=1024, encoding="hex")
+    assert small["returned"] == 1024 and "cut_to_fit" not in small
+
+
+async def _timezone_with(call, monkeypatch, found):
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"volume": "0", "fs_type": "ext", "found": [dict(f) for f in found]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    return await call("cdexp_timezone", disk="ntfs", volume="0")
+
+
+async def test_a_system_hive_that_other_evidence_contradicts_is_flagged(call, monkeypatch):
+    planted = {"source": "Windows registry", "location": "system", "artifact": "/Windows/System32/config/SYSTEM",
+               "name": "UTC", "standard_offset": 0, "active_offset": 0}
+    phone = {"source": "Android property", "artifact": "/property/persist.sys.timezone", "name": "Asia/Kolkata",
+             "standard_offset": 330, "offset_then": 330}
+    out = await _timezone_with(call, monkeypatch, [planted, phone])
+    assert out["use"].startswith("found[0],") and "found[1] disagree with found[0]" in out["caution"]
+    winnt = {**planted, "artifact": "/WINNT/system32/config/SYSTEM", "standard_offset": -300, "active_offset": -300}
+    out = await _timezone_with(call, monkeypatch, [planted, winnt])
+    assert "found[1] disagree with found[0]" in out["caution"]
+    out = await _timezone_with(call, monkeypatch, [planted, {**phone, "standard_offset": 0, "name": "UTC"}])
+    assert "caution" not in out  # agreement is no cause for alarm
+
+
+async def test_without_an_active_offset_use_says_standard(call, monkeypatch):
+    out = await _timezone_with(call, monkeypatch, [{"source": "Windows registry", "location": "system",
+                                                    "name": "Pacific Standard Time", "standard_offset": -480,
+                                                    "active_offset": None}])
+    assert out["use"] == "found[0], the system's own Windows setting (standard UTC-08:00)"
+
+
+async def test_hexdump_never_takes_cdexps_lines(call, monkeypatch):
+    async def stub(*segments, params=None):
+        return {"volume": None, "offset": 0, "length": 3, "size": 3, "read": 3, "base64": "G1sx",
+                "hex": ["\x1b[31m forged"]}, {}
+
+    async def features():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    monkeypatch.setattr(srv, "_features", features)
+    out = await call("cdexp_read_bytes", disk="x", offset="0", length=3)
+    line, = out["hexdump"]
+    assert line.startswith("000000000000  1b 5b 31 ") and line.endswith("|.[1|") and "\x1b" not in line

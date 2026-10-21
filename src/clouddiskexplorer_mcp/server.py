@@ -617,8 +617,27 @@ async def cdexp_read_bytes(
     out = {"_untrusted": UNTRUSTED, "volume": data.get("volume"), "offset": start, "length": length,
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
     if encoding == "hexdump":
-        return {**out, "encoding": "hexdump", "hexdump": data.get("hex", [])}
-    return {**out, **_encode(raw, encoding, start, strings_min_length)}
+        return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
+    encoded = _encode(raw, encoding, start, strings_min_length)
+    shown = len(raw)
+    while _size({**out, **encoded}) > PAGE_BUDGET and shown > 16:  # base64 and hex outgrow a page below 64 KiB
+        shown = shown * 3 // 4
+        encoded = _encode(raw[:shown], encoding, start, strings_min_length)
+    if shown < len(raw):
+        encoded["cut_to_fit"] = f"only the first {shown} of the {len(raw)} bytes read fit a page: read from offset " \
+                                f"{start + shown} for the rest"
+    return {**out, "returned": shown, **encoded}
+
+
+def _hexdump(data: bytes, base: int) -> list[str]:
+    """`hexdump -C` lines, made here from the bytes: printable ASCII only, everything else as '.'."""
+    lines = []
+    for at in range(0, len(data), 16):
+        row = data[at:at + 16]
+        cells = [f"{b:02x}" for b in row] + ["  "] * (16 - len(row))
+        text = "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in row)
+        lines.append(f"{base + at:012x}  {' '.join(cells[:8])}  {' '.join(cells[8:])}  |{text}|")
+    return lines
 
 
 def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int = 0,
@@ -906,8 +925,18 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     zones = [i for i, f in enumerate(found) if f.get("source") in ZONE_SOURCES and f.get("name")
              and f.get("location") not in ("older installation", "elsewhere")]
     if system is not None:
-        offset = _utc_offset(found[system].get("active_offset")) or _utc_offset(found[system].get("standard_offset"))
-        data["use"] = f"found[{system}], the system's own Windows setting ({offset or 'offset unknown'} in effect)"
+        chosen = found[system]
+        active, standard = _utc_offset(chosen.get("active_offset")), _utc_offset(chosen.get("standard_offset"))
+        data["use"] = (f"found[{system}], the system's own Windows setting ("
+                       + (f"{active} in effect)" if active else f"standard {standard or 'offset unknown'})"))
+        # Another Windows system hive (\Windows beside \WINNT, or one planted on a phone's volume) or a zone
+        # elsewhere on the volume with other offsets is evidence against this choice: say so.
+        against = [i for i, f in enumerate(found) if i != system and not f.get("error")
+                   and (f.get("location") == "system" or i in zones)
+                   and f.get("standard_offset") != chosen.get("standard_offset")]
+        if against:
+            cautions.append(f"{', '.join(f'found[{i}]' for i in against)} disagree with found[{system}] on the "
+                            "standard offset: corroborate before relying on either")
     elif len({found[i]["name"] for i in zones}) == 1:
         zone = found[zones[0]]
         then, standard = _utc_offset(zone.get("offset_then")), _utc_offset(zone.get("standard_offset"))

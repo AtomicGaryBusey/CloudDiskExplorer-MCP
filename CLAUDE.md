@@ -110,6 +110,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   each of these fails a test in `tests/test_export.py`.
 - **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). The
   `raw-ticket` route (any length) is not offered: more than a page of raw bytes belongs in an export, which has none yet.
+  The hexdump is built here from the bytes, not taken from cdexp's `hex`; other encodings are cut to fit a page
+  (`returned`, `cut_to_fit`). `cdexp_read_file` still returns up to 1 MiB in one result: the same gap, not fixed.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
@@ -177,6 +179,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   `auto_time_zone` took its zone from the network, so the zone found held from `written` on, not before.
   `use` and `caution` point at findings by index (`found[2]`) and never quote a zone name or path: they are
   this server's words, and evidence text in them would read as trusted (security review, 2026-10-21).
+  A Windows system finding is still preferred, but any other system hive or zone with a different standard
+  offset is named in `caution` (a SYSTEM hive planted on a phone's volume, or \\Windows beside \\WINNT).
 - Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
   Digital Corpora (with its citation) wherever docs mention their images.
 
