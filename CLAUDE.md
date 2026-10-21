@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `558571e`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `0bed38b`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -222,7 +222,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     SAM and network settings landed in cdexp 2f45384 as `cdexp_accounts` and `cdexp_network`;
   - per-entry exFAT offsets;
   - diff move detection;
-  - UDF and FAT deleted entries.
+  - UDF old directory versions on write-once (VAT) media (FAT deleted entries and orphans landed in 0bed38b).
 - After the parsers in CDE's queue: an unallocated-space view and keyword search across a volume. Signature
   carving is backlogged by the owner, and will not be built after the parsers. Hash-set lookup (NSRL,
   known-bad) and case notes or bookmarks are on CDE's backlog.

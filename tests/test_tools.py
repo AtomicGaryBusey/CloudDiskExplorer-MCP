@@ -1327,3 +1327,27 @@ async def test_hash_range_limits(call):
         await call("cdexp_hash_range", disk="hidden", offset=str(HIDDEN_SIZE), length=1)
     with pytest.raises(ToolFailed, match="no_disk"):
         await call("cdexp_hash_range", disk="nonexistent", offset="0", length=1)
+
+
+async def test_deleted_fat_entries_say_how_far_they_can_be_trusted(call):
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    listed = await call("cdexp_ls", disk="fat", volume="0", deleted="only")
+    entry = listed["entries"][0]  # the summary keeps fat_recovery: without it a guessed name reads as fact
+    recovery = entry["fat_recovery"]
+    assert entry["deleted"] and recovery["short_name"].startswith("?") and recovery["contents"]
+    assert "long_name" in recovery and "first_char" in recovery
+    only = await call("cdexp_ls", disk="fat", volume="0", deleted="only", fields=["fat_recovery"])
+    assert only["entries"][0]["fat_recovery"] == recovery
+
+
+async def test_fat_orphans_runs_as_an_analysis(call, monkeypatch):
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    out = await call("cdexp_run_analysis", disk="fat", volume="0", kind="fat-orphans", wait_seconds=30)
+    assert out["job"]["status"] == "done" and "orphaned directories" in out["job"]["message"]
+
+    async def old():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no fat-orphans support.*0bed38b"):
+        await call("cdexp_run_analysis", disk="fat", volume="0", kind="fat-orphans")
