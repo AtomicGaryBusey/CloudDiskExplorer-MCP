@@ -18,7 +18,7 @@ EXPECTED_TOOLS = {
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
-    "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
+    "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
 
@@ -1879,3 +1879,22 @@ async def test_timezone_reports_the_offsets_a_disc_recorded(call, monkeypatch):
     monkeypatch.setattr(srv.client, "get", get)
     out = await call("cdexp_timezone", disk="ntfs", volume="0")
     assert out["volume_recorded_offsets"] == {"recorded_utc_offset": "-04:00"}  # malformed and null ones left out
+
+
+
+DESCRIPTION_MAX = 2048  # Claude Code cuts a tool's description there: an agent never sees the rest
+
+
+async def test_every_tool_description_is_read_whole():
+    for tool in await srv.mcp.list_tools():
+        assert len(tool.description or "") <= DESCRIPTION_MAX - 200, (tool.name, len(tool.description or ""))
+
+
+async def test_analysis_help_gives_each_kinds_options(call):
+    for kind in srv.ANALYSIS_HELP:
+        out = await call("cdexp_analysis_help", kind=kind)
+        assert kind in out["help"] and out["formats"] == srv.RESULT_FORMATS.get(kind, [])
+    diff = await call("cdexp_analysis_help", kind="diff")
+    assert "other_disk" in diff["help"] and "under" in diff["options"] and not diff["disk_level"]
+    assert (await call("cdexp_analysis_help", kind="check-disk"))["disk_level"]
+    assert set(srv.ANALYSIS_HELP) == set(srv.AnalysisKind.__args__)

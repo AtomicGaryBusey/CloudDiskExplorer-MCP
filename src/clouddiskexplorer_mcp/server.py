@@ -2091,14 +2091,15 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     unknown = sorted(set(options) - allowed)
     if unknown:
         raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
-                        "; options that write files are not offered by this server")
+                        f"; options that write files are not offered by this server. cdexp_analysis_help kind={kind} "
+                        "describes each")
     if kind == "collect" and options.get("dry_run") is not True:
         raise ToolError("collect copies files; only dry_run: true (list what it would collect) is offered here")
     if kind == "journal" and options.get("rules") not in (None, "default"):
         raise ToolError('journal rules: only "default" (the built-in set) is offered here, not a file path')
     if kind == "diff":
         if not isinstance(options.get("other_disk"), str) or not isinstance(options.get("other_volume"), str):
-            raise ToolError("diff needs other_disk and other_volume, both strings")
+            raise ToolError("diff needs other_disk and other_volume, both strings (cdexp_analysis_help kind=diff)")
         if options["other_disk"] not in saved:
             raise ToolError(f"other_disk must be a saved disk name: {options['other_disk']!r}")
         for key in ("under", "label_a", "label_b"):
@@ -2121,6 +2122,108 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                 f":VOLUME: {item!r}")
 
 
+ANALYSIS_HELP: dict[str, str] = {
+    "check-volume": (
+        'check-volume (NTFS, ReFS): $MFTMirr against $MFT, boot sector against its backup, bad clusters, clusters '
+        'marked used that no file owns, $Reparse and $ObjId against the files. ram_slack: bool (default false; also '
+        "check every file's RAM slack, which Windows zeroes: reads one sector per file); integrity: bool (ReFS: check "
+        "every integrity stream's checksums)."
+    ),
+    "check-times": (
+        'check-times (NTFS, APFS): timestamps cross-checked against other copies: on NTFS $I30, $UsnJrnl and $LogFile '
+        '(finds direct MFT writes such as SetMace). It compares copies, so where those logs are missing it has '
+        'nothing to compare: 0 rows then is not "clean", see the coverage. For timestamps faked with SetFileTime, '
+        'also try cdexp_find with with_=["truncated-times"]. path: str (default "/"); only: list of "mftmirr", "i30", '
+        '"usn", "logfile", "history"; history: bool (also use the volume\'s shadow copies); also: list of saved disk '
+        'names, each optionally ":VOLUME" (older snapshots of the same disk; used with or without history).'
+    ),
+    "journal": (
+        'journal (NTFS $UsnJrnl:$J; ReFS): every change with its reasons. reason: list of names (FILE_CREATE, '
+        'FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...); since, until: ISO '
+        '8601 times (UTC by default); name: glob; ref: int (an MFT segment and its children); rules: "default" '
+        '(built-in rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and '
+        'directory instead of records).'
+    ),
+    "logfile": (
+        'logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes. record: '
+        'int (only operations on this MFT record).'
+    ),
+    "index-slack": (
+        'index-slack (NTFS, ReFS): deleted, renamed and moved entries recovered from the slack of directory indexes '
+        '($I30). path: str (default "/", and all below it); all: bool (also stale copies of entries the directory '
+        'still has: much longer); old_pages: bool (ReFS: old copies of directory tables anywhere on the volume; reads '
+        'the whole volume).'
+    ),
+    "timeline": (
+        "timeline: a bodyfile of every entry's times (for mactime; whole seconds, as the bodyfile format has). "
+        'deleted: bool (default true).'
+    ),
+    "dedup": (
+        'dedup (NTFS Data Deduplication): chunk store streams and the files naming them. max_size: int bytes, the '
+        'largest unnamed stream rebuilt (default 16 GiB; 0 for no limit, though a stream map can name one chunk many '
+        'times and describe terabytes).'
+    ),
+    "mlog": (
+        'mlog (ReFS): the metadata log as creates, renames, moves, hard links and deletes. No options.'
+    ),
+    "check-archive": (
+        'check-archive (archive volumes): every member against its stored checksum. No options.'
+    ),
+    "fat-orphans": (
+        'fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged volume), '
+        'found by scanning the free clusters: one row per orphaned directory, then one per entry it lists, with '
+        'first_cluster, data_offset (the volume byte offset of its first cluster), size, contents and name_from. '
+        'Reads all free space: slow on a large remote card. Recover a file with cdexp_read_bytes / cdexp_hash_range / '
+        'cdexp_export_range with volume set to this volume, offset data_offset and length size (data_offset counts '
+        "from the volume's start: pass the volume, never add the partition's offset yourself), only when contents is "
+        '"contiguous and free" (and even then the run is an assumption). No options.'
+    ),
+    "udf-history": (
+        'udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or in an '
+        'earlier directory version on write-once media), found by reading the whole volume for file entries: path, '
+        'kind, size, earlier_names, versions, contents ("recorded" means the data is where data_runs say), data_runs '
+        '("OFFSET+LENGTH;..." volume byte ranges: read, hash or export each with the range tools on the same volume), '
+        "times, sha256. No options (cdexp's extract writes outside the export root)."
+    ),
+    "diff": (
+        'diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot. other_disk: '
+        'saved disk name (required); other_volume: label (required); only: list of "added", "removed", "modified", '
+        '"moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
+        'whole-path patterns (for a VM: ["/$*", "/System Volume Information*", "*/AppData/*"]); deleted: bool (also '
+        'entries deleted in B, or made and deleted between A and B); hash: bool (compare contents by SHA-256: slower, '
+        'reads both; also matches copy-then-delete moves); label_a, label_b: str (names for the sides in the '
+        'summary). Moves are reported as moved, with from.'
+    ),
+    "collect": (
+        'collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true; targets: '
+        'list of target names; deleted: bool; streams: bool.'
+    ),
+    "pageranges": (
+        'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
+        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01) image's chunk "
+        'checksums and stored hashes. No options.'
+    ),
+    "check-disk": (
+        'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
+        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01) image's chunk "
+        'checksums and stored hashes. No options.'
+    ),
+    "check-image": (
+        'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
+        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01) image's chunk "
+        'checksums and stored hashes. No options.'
+    ),
+}
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True))
+async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
+    """What one cdexp_run_analysis kind does, which file systems it reads, its options (with types and
+    defaults), and the formats cdexp_job_result_text can save its results in."""
+    return {"kind": kind, "help": ANALYSIS_HELP[kind], "options": sorted(DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(
+        kind, frozenset()))), "disk_level": kind in DISK_ANALYSES, "formats": RESULT_FORMATS.get(kind, [])}
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
 @cdexp_errors
 async def cdexp_run_analysis(
@@ -2129,70 +2232,18 @@ async def cdexp_run_analysis(
     volume: Annotated[str | None, Field(description="Volume label; omit only for the disk-level kinds pageranges, "
                                                     "check-disk and check-image")] = None,
     options: Annotated[dict[str, Any] | None, Field(description=(
-        "Options for the kind, all optional unless marked; see the tool description for each kind's"))] = None,
+        "Options for the kind, all optional unless marked: cdexp_analysis_help gives each kind's"))] = None,
     wait_seconds: WaitSeconds = 0,
 ) -> dict[str, Any]:
     """Start one of cdexp's forensic analyses as a background job (the same code and results as the CLI
     command of that name). Follow it with cdexp_job_status, then read rows with cdexp_job_results (or the
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
-    summary's coverage to see what was actually checked.
-
-    Kinds and their options:
-    - check-volume (NTFS, ReFS): $MFTMirr against $MFT, boot sector against its backup, bad clusters,
-      clusters marked used that no file owns, $Reparse and $ObjId against the files.
-      ram_slack: bool (default false; also check every file's RAM slack, which Windows zeroes: reads one
-      sector per file); integrity: bool (ReFS: check every integrity stream's checksums).
-    - check-times (NTFS, APFS): timestamps cross-checked against other copies: on NTFS $I30, $UsnJrnl and
-      $LogFile (finds direct MFT writes such as SetMace). It compares copies, so where those logs are
-      missing it has nothing to compare: 0 rows then is not "clean", see the coverage. For timestamps
-      faked with SetFileTime, also try cdexp_find with with_=["truncated-times"]. path: str (default
-      "/"); only: list of "mftmirr", "i30", "usn", "logfile", "history"; history: bool (also use the
-      volume's shadow copies); also: list of saved disk names, each optionally ":VOLUME" (older snapshots
-      of the same disk; used with or without history).
-    - journal (NTFS $UsnJrnl:$J; ReFS): every change with its reasons. reason: list of names
-      (FILE_CREATE, FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...);
-      since, until: ISO 8601 times (UTC by default); name: glob; ref: int (an MFT segment and its
-      children); rules: "default" (built-in rules: credential theft, log deletion, web shells, staging);
-      summary: bool (totals by reason and directory instead of records).
-    - logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes.
-      record: int (only operations on this MFT record).
-    - index-slack (NTFS, ReFS): deleted, renamed and moved entries recovered from the slack of directory
-      indexes ($I30). path: str (default "/", and all below it); all: bool (also stale copies of entries
-      the directory still has: much longer); old_pages: bool (ReFS: old copies of directory tables
-      anywhere on the volume; reads the whole volume).
-    - timeline: a bodyfile of every entry's times (for mactime; whole seconds, as the bodyfile format has).
-      deleted: bool (default true).
-    - dedup (NTFS Data Deduplication): chunk store streams and the files naming them. max_size: int bytes,
-      the largest unnamed stream rebuilt (default 16 GiB; 0 for no limit, though a stream map can name
-      one chunk many times and describe terabytes).
-    - mlog (ReFS): the metadata log as creates, renames, moves, hard links and deletes. No options.
-    - check-archive (archive volumes): every member against its stored checksum. No options.
-    - fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged
-      volume), found by scanning the free clusters: one row per orphaned directory, then one per entry it
-      lists, with first_cluster, data_offset (the volume byte offset of its first cluster), size, contents
-      and name_from. Reads all free space: slow on a large remote card. Recover a file with
-      cdexp_read_bytes / cdexp_hash_range / cdexp_export_range with volume set to this volume, offset
-      data_offset and length size (data_offset counts from the volume's start: pass the volume, never add the
-      partition's offset yourself), only when contents is "contiguous and free" (and even then the run is an assumption). No
-      options.
-    - udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or
-      in an earlier directory version on write-once media), found by reading the whole volume for file entries:
-      path, kind, size, earlier_names, versions, contents ("recorded" means the data is where data_runs say),
-      data_runs ("OFFSET+LENGTH;..." volume byte ranges: read, hash or export each with the range tools on the
-      same volume), times, sha256. No options (cdexp's extract writes outside the export root).
-    - diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot.
-      other_disk: saved disk name (required); other_volume: label (required); only: list of "added",
-      "removed", "modified", "moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to
-      both roots); exclude: list of whole-path patterns (for a VM: ["/$*", "/System Volume Information*",
-      "*/AppData/*"]); deleted: bool (also entries deleted in B, or made and deleted between A and B);
-      hash: bool (compare contents by SHA-256: slower, reads both; also matches copy-then-delete moves);
-      label_a, label_b: str (names for the sides in the summary). Moves are reported as moved, with from.
-    - collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true;
-      targets: list of target names; deleted: bool; streams: bool.
-    - pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an
-      Azure page blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase
-      (E01) image's chunk checksums and stored hashes. No options.
-    """
+    summary's coverage to see what was actually checked. Each kind's options and file systems:
+    cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
+    timeline; dedup; mlog (ReFS); check-archive (archives); fat-orphans (FAT: an earlier format's
+    directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
+    other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
+    volume)."""
     if kind in ("fat-orphans", "udf-history"):
         await _require(kind, "0bed38b" if kind == "fat-orphans" else "1cd8cf0")  # an older cdexp has no such kind
     options = dict(options or {})

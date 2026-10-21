@@ -95,6 +95,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file) as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
+| `cdexp_analysis_help` | One analysis kind's options, file systems and result formats (kept out of `cdexp_run_analysis`'s description, which a client cuts at about 2 KB) |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
 | `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |
 

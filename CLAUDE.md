@@ -284,6 +284,10 @@ before relying on it. When it was created, it matched an independent `ast` count
 - Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
   Digital Corpora (with its citation) wherever docs mention their images.
 
+- Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
+  at about 2 KB, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
+  kind's options are in `ANALYSIS_HELP`, served by `cdexp_analysis_help`.
+
 **Deliberately not fixed (yet):**
 - The SDK prefixes every tool error with `Error executing tool X:`, and it sends results both as
   structured content and as JSON text.
