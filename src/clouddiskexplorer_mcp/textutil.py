@@ -14,7 +14,8 @@ Encoding = Literal["auto", "utf-8", "utf-16le", "utf-16be", "cp1252", "latin-1",
 
 # Bytes cp1252 leaves undefined; text in that code page does not contain them.
 _CP1252_UNDEFINED = frozenset(b"\x81\x8d\x8f\x90\x9d")
-_TEXT_CONTROLS = frozenset(b"\t\n\r\x0c\x1b")  # \x1b: ANSI colour in logs
+# \x1b: ANSI colour in logs; \x02 \x03 \x0f \x16 \x1d \x1f: IRC bold, colour, reset, reverse, italic, underline
+_TEXT_CONTROLS = frozenset(b"\t\n\r\x0c\x1b\x02\x03\x0f\x16\x1d\x1f")
 STRINGS_MAX = 2000
 UTF16_MIN_BYTES = 32
 
@@ -34,7 +35,8 @@ def _utf8(data: bytes) -> str | None:
 
 def _readable(text: str) -> bool:
     """Text a person would call text: at least 90% printable characters or whitespace (NBSP included)."""
-    return sum(1 for c in text if c.isprintable() or c.isspace() or c == "\x1b") >= 0.9 * len(text)
+    return sum(1 for c in text if c.isprintable() or c.isspace() or (ord(c) < 0x20 and ord(c) in _TEXT_CONTROLS)
+               ) >= 0.9 * len(text)
 
 
 def _latin_shape(data: bytes, zero_at: int) -> bool:

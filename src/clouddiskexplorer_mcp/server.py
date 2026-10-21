@@ -110,7 +110,7 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
-                     "parent_path", "local_times", "times", "zone", "fat_recovery", "exfat_recovery"]
+                     "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -620,6 +620,9 @@ async def cdexp_find(
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}
+    if any(c in pattern + exclude for c in "|()"):  # an agent's regex habit: these match only themselves here
+        result["pattern_note"] = ("pattern and exclude take * and ? only: |, ( and ) are literal characters, so "
+                                  "A|B matches a name containing \"A|B\". Make one call per alternative")
     if incomplete:
         result["warning"] = ("more than 5000 entries match: narrow the pattern or add under, kind or exclude"
                              if server_side else
@@ -795,6 +798,9 @@ async def cdexp_read_files(
     max_bytes_each: Annotated[int, Field(ge=1, le=READ_DEFAULT)] = 4096,
     encoding: TextEncoding = "auto",
     strings_min_length: StringsMin = 4,
+    stream: Annotated[str, Field(max_length=255, description=(
+        "An NTFS alternate data stream to read from every path instead of its data, for example Zone.Identifier "
+        "(where a download came from)"))] = "",
 ) -> dict[str, Any]:
     """Read the start of many files at once (for example every recovered deleted file), within one page of
     about 40 KB in all. Each item has its own error instead of failing the batch; paths that did not fit
@@ -802,10 +808,12 @@ async def cdexp_read_files(
     items: list[dict[str, Any]] = []
     for path in paths:
         try:
-            ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body={"path": path}))
+            body = {"path": path, **({"stream": stream} if stream else {})}
+            ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
             data, more = await client.download(("disks", disk, "volumes", volume, "download"), ticket, 0,
                                                max_bytes_each)
-            item: dict[str, Any] = {"path": path, "bytes": len(data), "nonzero": len(data) - data.count(0),
+            item: dict[str, Any] = {"path": path, **({"stream": stream} if stream else {}), "bytes": len(data),
+                                    "nonzero": len(data) - data.count(0),
                                     "truncated": more}
             # Half a page at most each, cut to fit rather than left out: the start is what a batch is for.
             item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, PAGE_BUDGET // 2))
@@ -1988,7 +1996,8 @@ async def cdexp_open_inner(
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
     folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
     (inner-...), usable with every other tool, until cdexp_close_inner or until cdexp gui stops. Opening
-    the same file again gives the same name. The volume must be indexed. Needs cdexp 2ecf682 or later. The disk
+    the same file again gives the same name. The saved disk's volume holding the image file must be indexed (the
+    image opened inside needs indexing only for its own browsing). Needs cdexp 2ecf682 or later. The disk
     must be a saved one: an image inside a disk this tool opened (a ZIP in an opened VMDK) cannot be opened."""
     await _require("open-inner")
     opened = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})

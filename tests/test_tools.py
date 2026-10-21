@@ -2065,3 +2065,24 @@ async def test_times_show_both_clocks_where_the_raw_one_misleads(call, indexed_n
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no times-local support.*0af98af"):
         await call("cdexp_zone", disk="fat", volume="0")
+
+
+async def test_read_files_reads_one_stream_of_every_path(call, indexed_ntfs):
+    batch = await call("cdexp_read_files", disk=indexed_ntfs, volume="0", paths=["/$Secure"], stream="$SDS",
+                       max_bytes_each=64, encoding="hex")
+    one = await call("cdexp_read_file", disk=indexed_ntfs, volume="0", path="/$Secure", stream="$SDS",
+                     max_bytes=64, encoding="hex")
+    item, = batch["items"]
+    assert item["stream"] == "$SDS" and item["data"] == one["data"] and item["bytes"] == 64
+
+
+async def test_find_says_its_patterns_are_not_regexes(call, indexed_ntfs):
+    out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", exclude="/(big|x)*")
+    assert "literal characters" in out["pattern_note"]
+    assert "pattern_note" not in await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*.txt")
+
+
+async def test_find_can_return_each_exfat_times_offset(call):
+    await call("cdexp_index_volume", disk="exfat", volume="0", wait_seconds=30)
+    out = await call("cdexp_find", disk="exfat", volume="0", pattern="*", kind=["file"], fields=["utc_offsets"])
+    assert any(isinstance(e.get("utc_offsets"), dict) for e in out["entries"])

@@ -314,3 +314,12 @@ def test_empty_matches_across_feeds_and_resumes_longer_than_the_hold(pattern):
         again = Searcher(found, 2, 100_000, origin=0, resume=states)
         got = [(m["offset"], m["length"]) for m in first.matches] + _feed_all(again, body, chunk)
         assert got == expected, (chunk, cut, states)
+
+
+
+def test_an_irc_log_with_colour_codes_is_text():
+    line = b"[10:52] <\x02mrevil\x02> \x0304,01hello\x0f there \x1funder\x1f \x16rev\x16\r\n" * 20
+    out = decode(line)
+    assert out["encoding"] == "utf-8" and "mrevil" in out["data"]
+    cp = line.replace(b"hello", b"h\xe9llo")  # a cp1252 byte: still text, not base64
+    assert decode(cp)["encoding"] == "cp1252"
