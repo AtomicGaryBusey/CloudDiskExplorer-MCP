@@ -1145,3 +1145,73 @@ async def test_volume_info_needs_the_feature(call, monkeypatch):
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no volume-metadata support.*558571e"):
         await call("cdexp_volume_info", disk="ntfs", volume="0")
+
+
+def _selection(monkeypatch, rows):
+    async def select(*args, **kwargs):
+        return [dict(r) for r in rows], False, True
+
+    monkeypatch.setattr(srv, "_select", select)
+
+
+async def test_search_files_moves_past_an_entry_whose_path_fills_a_page(call, monkeypatch, texts):
+    # Evidence can name a file with ~96 KB of UTF-8 path: it is listed without it, and the run goes on.
+    _selection(monkeypatch, [{"path": "/" + "漢" * 15000, "ref": 7, "size": 1 << 40},
+                             {"path": "/b", "ref": 8, "size": 1 << 40}])
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", scan_max_bytes=1024)
+    assert [s["ref"] for s in out["files_skipped"]] == [7, 8] and out["stopped"] is None
+    assert out["files_skipped"][0]["path"] is None and "@REF" in out["files_skipped"][0]["path_left_out"]
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+
+
+async def test_search_files_stops_when_cdexp_itself_fails(call, monkeypatch):
+    from clouddiskexplorer_mcp.client import CdexpApiError
+    _selection(monkeypatch, [{"path": f"/f{i}", "ref": i, "size": 10} for i in range(5)])
+    tried = []
+
+    async def stuck(disk, volume, body, *args):
+        tried.append(body["path"])
+        raise CdexpApiError(0, "timeout", "cdexp gui did not answer within 600 s")
+
+    monkeypatch.setattr(srv, "_search_stream", stuck)
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x")
+    assert tried == ["/f0"] and out["stopped"] == "error" and out["next_offset"] == 0
+    assert "did not answer" in out["error"] and not out["files_skipped"]
+
+
+async def test_search_files_starts_no_file_after_max_seconds(call, monkeypatch):
+    _selection(monkeypatch, [{"path": f"/f{i}", "ref": i, "size": 10} for i in range(5)])
+    clock = iter(range(0, 1000, 2))
+    monkeypatch.setattr(srv.time, "monotonic", lambda: next(clock))
+
+    async def slow(*args):
+        return 10, True, None, []
+
+    monkeypatch.setattr(srv, "_search_stream", slow)
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", max_seconds=5)
+    assert out["stopped"] == "max_seconds" and out["next_offset"] == out["files_scanned"] < 5
+
+
+async def test_search_files_counts_only_the_matches_it_reports(call, monkeypatch):
+    _selection(monkeypatch, [{"path": "/a", "ref": 1, "size": 10}, {"path": "/b", "ref": 2, "size": 10}])
+    big = {"offset": 0, "encoding": "utf-8", "match": "x", "before": "y" * 6000, "after": "z" * 6000}
+
+    async def many(disk, volume, body, patterns, context, room, cap):
+        return 10, True, None, [dict(big, offset=i) for i in range(room)]
+
+    monkeypatch.setattr(srv, "_search_stream", many)
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", max_matches=20)
+    first = out["files"][0]
+    assert first["matches_left_out"] > 0 and out["matches"] == sum(len(f["matches"]) for f in out["files"])
+
+
+async def test_a_file_the_total_cut_short_says_its_rest_was_not_searched(call, monkeypatch):
+    _selection(monkeypatch, [{"path": "/a", "ref": 1, "size": None}, {"path": "/b", "ref": 2, "size": 10}])
+
+    async def partial(disk, volume, body, patterns, context, room, cap):
+        return cap, False, "scan_max_bytes", []
+
+    monkeypatch.setattr(srv, "_search_stream", partial)
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", total_max_bytes=100)
+    assert out["files"][0]["stopped"] == "total_max_bytes" and out["next_offset"] == 1
+    assert any("total_max_bytes was searched only as far" in n for n in out["notes"])

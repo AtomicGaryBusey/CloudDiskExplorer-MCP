@@ -178,6 +178,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   does not fit the page (which is then not counted and is read again from `next_offset`); a file the total cut
   short says so in its own `stopped`, and the run resumes after it. The page check sizes the whole result,
   notes and the longest stop note included. Mutation-checked: each rule fails a `test_search_files_*` test.
+  From its review (2026-10-21): a path over 4 KB is left out of its item (`path_left_out`), so no single entry can
+  stall a resume; cdexp's own failures (`timeout`, `server_exited`, `unreachable`) stop the run (`stopped: error`)
+  instead of being retried per file; `max_seconds` (default 300) bounds a call; `matches` counts reported matches.
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`

@@ -819,6 +819,9 @@ async def cdexp_search_file(
 SEARCH_FILES_DEFAULT, SEARCH_FILES_MAX = 50, 500
 SEARCH_FILES_SCAN_DEFAULT = 64 << 20
 SEARCH_FILES_TOTAL_DEFAULT, SEARCH_FILES_TOTAL_MAX = 1 << 30, 16 << 30
+SEARCH_FILES_SECONDS_DEFAULT, SEARCH_FILES_SECONDS_MAX = 300, 3600
+PATH_SHOWN_MAX = 4096  # bytes of a path in one item: an evidence path can be ~96 KB of UTF-8 alone
+FATAL = frozenset({"timeout", "server_exited", "unreachable"})  # cdexp itself is gone or stuck, not one file
 
 STOP_NOTES = {
     "max_files": "stopped at max_files: more selected files follow; call again with offset=next_offset",
@@ -827,6 +830,9 @@ STOP_NOTES = {
                           "(cdexp_search_file searches it alone)"),
     "total_max_bytes": ("stopped at total_max_bytes: files from next_offset on were not searched; call again with "
                         "offset=next_offset, or raise total_max_bytes"),
+    "max_seconds": "stopped at max_seconds: files from next_offset on were not searched; call again with offset=next_offset",
+    "error": ("stopped: cdexp itself failed (error says how), not one file; files from next_offset on were not "
+              "searched; call again with offset=next_offset once cdexp answers"),
     "page_budget": ("stopped at the page budget (about 40 KB): files from next_offset on were not searched; call again "
                     "with offset=next_offset, or lower context or max_matches"),
 }
@@ -868,6 +874,8 @@ async def cdexp_search_files(
     total_max_bytes: Annotated[int, Field(ge=1, le=SEARCH_FILES_TOTAL_MAX, description=(
         "Stop before reading more than this in all (default 1 GiB; read over the network for a cloud disk)"))]
         = SEARCH_FILES_TOTAL_DEFAULT,
+    max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
+        "Start no new file after this many seconds (default 300)"))] = SEARCH_FILES_SECONDS_DEFAULT,
 ) -> dict[str, Any]:
     """Search the contents of many files at once: the files cdexp_find selects by name, under, deleted and
     exclude (files only, not streams), each read as a stream as cdexp_search_file reads one. `files` lists
@@ -885,6 +893,8 @@ async def cdexp_search_files(
     scanned_files = scanned_bytes = total_matches = 0
     stopped: str | None = None
     next_offset: int | None = None
+    fatal: str | None = None
+    deadline = time.monotonic() + max_seconds
 
     def result(stop: str | None) -> dict[str, Any]:
         """The result so far, with its notes as they would read if the run stopped for `stop`."""
@@ -900,9 +910,9 @@ async def cdexp_search_files(
         if any(s["reason"] == "too_big" for s in skipped):
             notes.append("files larger than scan_max_bytes were not searched: raise scan_max_bytes, or search one "
                          "with cdexp_search_file")
-        if any(f["stopped"] == "scan_max_bytes" for f in files):
-            notes.append("a file with stopped scan_max_bytes was searched only that far: no match there says nothing "
-                         "about the rest")
+        if any(f["stopped"] in ("scan_max_bytes", "total_max_bytes") for f in files):
+            notes.append("a file with stopped scan_max_bytes or total_max_bytes was searched only as far as its "
+                         "scanned_bytes: no match there says nothing about the rest (cdexp_search_file reads on)")
         if any(f["stopped"] == "max_matches" for f in files):
             notes.append("a file with stopped max_matches may have more matches: raise max_matches, or search it "
                          "with cdexp_search_file")
@@ -914,6 +924,8 @@ async def cdexp_search_files(
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
                "matches": total_matches, "stopped": stop, "next_offset": next_offset, "files": files,
                "files_skipped": skipped}
+        if fatal:
+            out["error"] = fatal
         return {**out, "notes": notes} if notes else out
 
     def too_big() -> bool:
@@ -927,9 +939,15 @@ async def cdexp_search_files(
         if total_matches >= max_total_matches:
             stopped, next_offset = "max_total_matches", index
             break
+        if time.monotonic() > deadline:
+            stopped, next_offset = "max_seconds", index
+            break
         row = rows[index]
         size = row.get("size")
         head = {"path": row.get("path"), "ref": row.get("ref"), "size": size, "deleted": bool(row.get("deleted"))}
+        if len(str(head["path"]).encode()) > PATH_SHOWN_MAX:  # never one item alone too big for a page
+            head["path"] = None
+            head["path_left_out"] = "too long for a page: cdexp_stat with path @REF shows it"
         left = total_max_bytes - scanned_bytes
         item: dict[str, Any] | None = None
         cut_run = None
@@ -947,6 +965,9 @@ async def cdexp_search_files(
                 read, reached_end, why, matches = await _search_stream(disk, volume, body, patterns, context, room,
                                                                        cap)
             except CdexpApiError as exc:
+                if exc.code in FATAL:
+                    fatal, stopped, next_offset = _describe(exc), "error", index
+                    break
                 item, into = {**head, "reason": "error", "error": _describe(exc)}, skipped
             except ToolError as exc:
                 item, into = {**head, "reason": "error", "error": str(exc)}, skipped
@@ -975,6 +996,7 @@ async def cdexp_search_files(
                             item["matches"].pop()
                             item["matches_left_out"] += 1
                             break
+                    total_matches -= item["matches_left_out"]  # counted as reported, not as found
                 else:
                     into.pop()
                     if into is files:  # not reported, so not counted: it is searched again from next_offset
