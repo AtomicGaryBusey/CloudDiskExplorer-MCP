@@ -1485,7 +1485,7 @@ def _ns_time(value: Any) -> str | None:
     """cdexp's ns-since-1970 times (a string above 2^53) as RFC 3339."""
     try:
         return timeconv.convert(int(value), "unix_ns")["utc"] if value not in (None, 0, "0") else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1663,7 +1663,7 @@ def _registry_time(value: dict[str, Any]) -> dict[str, Any]:
             data = int.from_bytes(raw, "little") if len(raw) == 8 else None
         if form and isinstance(data, int) and data:
             return {"time_utc": timeconv.convert(data, form)["utc"], "time_format": form}
-    except (ValueError, KeyError):
+    except (ValueError, KeyError, OverflowError):  # a planted value past year 9999 must not hide the key
         pass
     return {}
 

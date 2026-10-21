@@ -1703,7 +1703,8 @@ async def test_registry_shows_times_windows_writes_as_numbers(call, monkeypatch)
                 {"name": "InstallDate", "type": "REG_DWORD", "data": 1092955707},
                 {"name": "ShutdownTime", "type": "REG_BINARY", "data": "a0b1c5f4e98cc401"},
                 {"name": "InstallDate", "type": "REG_SZ", "data": "20040819"},
-                {"name": "Other", "type": "REG_DWORD", "data": 1092955707}]}, {}
+                {"name": "Other", "type": "REG_DWORD", "data": 1092955707},
+                {"name": "ShutdownTime", "type": "REG_BINARY", "data": "ff" * 8}]}, {}
         return await real_get(*segments, params=params)
 
     monkeypatch.setattr(srv.client, "get", stub)
@@ -1711,6 +1712,7 @@ async def test_registry_shows_times_windows_writes_as_numbers(call, monkeypatch)
     assert values[0]["time_utc"] == "2004-08-19T22:48:27Z" and values[0]["time_format"] == "unix"
     assert values[1]["time_format"] == "filetime" and values[1]["time_utc"].startswith("2004-")
     assert "time_utc" not in values[2] and "time_utc" not in values[3]  # a date string, and an unknown name
+    assert "time_utc" not in values[4] and values[4]["data"] == "ff" * 8  # past year 9999: shown, not decoded
 
 
 async def test_triage_suggests_the_recovery_analyses_and_shows_volume_notes(call):
