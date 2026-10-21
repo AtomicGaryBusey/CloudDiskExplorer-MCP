@@ -85,12 +85,28 @@ def test_cdexp_gui_is_not_left_running(server_env, how):
                 os.kill(pid, signal.SIGKILL)
 
 
+@pytest.mark.skipif(not process.exits_on_stdin_eof(str(CDEXP)), reason="cdexp before ff519d1 has no "
+                                                                      "--exit-on-stdin-eof")
+def test_cdexp_gui_stops_even_when_the_server_is_killed(server_env):
+    proc, gui = _start_with_cdexp(server_env)
+    try:
+        os.kill(proc.pid, signal.SIGKILL)  # no handler runs: only the closed pipe can tell cdexp
+        proc.wait(timeout=15)
+        deadline = time.monotonic() + 10
+        while _alive(gui) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not _alive(gui), f"cdexp gui {gui} still running after SIGKILL"
+    finally:
+        if _alive(gui):
+            os.kill(gui, signal.SIGKILL)
+
+
 def test_startup_timeout_is_a_total_not_per_line(tmp_path, monkeypatch):
     chatty = tmp_path / "cdexp"
     chatty.write_text("#!/bin/sh\nwhile true; do echo starting; sleep 0.2; done\n")
     chatty.chmod(0o755)
     monkeypatch.setattr(process, "STARTUP_SECONDS", 1.0)
-    server = process.CdexpServer(executable=str(chatty))
+    server = process.CdexpServer(executable=str(chatty), watch_parent=False)
     started = time.monotonic()
     with pytest.raises(process.CdexpStartError, match="no session URL"):
         server.connection()

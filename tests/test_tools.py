@@ -338,6 +338,7 @@ async def test_find_says_when_cdexp_cut_the_search_off(call, monkeypatch):
 async def test_a_failed_job_says_why_it_has_no_results(call, indexed_ntfs):
     started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="journal", wait_seconds=30)
     assert started["job"]["status"] == "error" and started["formats"] == ["csv", "json", "bodyfile"]
+    assert "untrusted" in started["_untrusted"]
     with pytest.raises(ToolFailed, match="ended with status error: .*change journal"):
         await call("cdexp_job_results", job_id=started["job"]["id"])
 

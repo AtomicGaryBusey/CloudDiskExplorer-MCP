@@ -265,7 +265,7 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
     started = await _with_job(await client.post("disks", disk, "volumes", volume, "index",
                                                 body={"rebuild": True} if rebuild else {}))
     if isinstance(started, dict) and started.get("job"):
-        started = {**started, "job": await _wait(started["job"], wait_seconds)}
+        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
     return started
 
 
@@ -565,7 +565,8 @@ async def cdexp_run_analysis(
     segments = ("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
-        started = {**started, "job": await _wait(started["job"], wait_seconds)}
+        # A job's title and message can quote the evidence (names from the disk).
+        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
     formats = RESULT_FORMATS.get(kind, [])
     if kind == "journal" and options.get("summary"):
         formats = ["txt", "json"]

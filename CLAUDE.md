@@ -84,6 +84,10 @@ images without downloading the whole disk.
   `http(s):` taken whole. The source part must be a saved name. A prefix match was bypassable through
   saved names such as `chain` or `http`.
 - `.` and `..` path segments are encoded as `%2E`, because httpx would otherwise resolve them away.
+- With cdexp `ff519d1` or later, the child runs with `--exit-on-stdin-eof` and a pipe for stdin that
+  only we hold, so it stops even when we are SIGKILLed. Support is checked once with `gui --help`; an
+  older cdexp falls back to the signals below. CDE also fixed (in `ff519d1`) the unscrubbed job tracebacks
+  and the `also` and disk-name rules on its side.
 - SIGTERM, SIGHUP and SIGINT stop the cdexp child, then `os._exit`. The SDK's stdin thread would
   otherwise delay a normal exit. The lifespan cleanup runs only on stdin EOF.
 - Error text has its control and format characters escaped, because it carries no `_untrusted` label.
@@ -98,10 +102,6 @@ images without downloading the whole disk.
   and the per-kind option docs. The items on cdexp's side went to CDE.
 
 **Deliberately not fixed (yet):**
-- If the MCP server is SIGKILLed, the cdexp gui is orphaned. This needs a parent watch in cdexp,
-  which has been requested from CDE.
-- cdexp's job tracebacks reach stderr unscrubbed (`jobs.py` `traceback.print_exc`). This has been
-  reported to CDE.
 - The SDK prefixes every tool error with `Error executing tool X:`, and it sends results both as
   structured content and as JSON text.
 - The lifespan runs once per session. That is correct for stdio, the only transport `main()` offers.

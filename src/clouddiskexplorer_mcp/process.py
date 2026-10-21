@@ -39,6 +39,15 @@ def find_cdexp() -> str:
     return found
 
 
+def exits_on_stdin_eof(executable: str) -> bool:
+    """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later)."""
+    try:
+        usage = subprocess.run([executable, "gui", "--help"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "--exit-on-stdin-eof" in usage
+
+
 class CdexpServer:
     """One `cdexp gui` process, started on first use and restarted if it has exited.
 
@@ -46,18 +55,26 @@ class CdexpServer:
     to tell a job of this process from a same-numbered one of an earlier process.
     """
 
-    def __init__(self, executable: str | None = None, env: dict[str, str] | None = None):
+    def __init__(self, executable: str | None = None, env: dict[str, str] | None = None,
+                 watch_parent: bool | None = None):
+        """watch_parent: use --exit-on-stdin-eof; None asks the cdexp in use whether it has it."""
         self._executable = executable
         self._env = env
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._base_url = ""
         self._token = ""
+        self._watches_parent = watch_parent
         self.generation = 0
 
     def __repr__(self) -> str:
         state = "running" if self.running else "stopped"
         return f"<CdexpServer {state} {self._base_url or '-'}>"
+
+    @property
+    def watches_parent(self) -> bool:
+        """Whether the cdexp gui stops by itself when this process dies (known once it has started)."""
+        return bool(self._watches_parent)
 
     @property
     def running(self) -> bool:
@@ -72,9 +89,17 @@ class CdexpServer:
 
     def _start(self) -> None:
         executable = self._executable or find_cdexp()
+        if self._watches_parent is None:
+            self._watches_parent = exits_on_stdin_eof(executable)
+        # With --exit-on-stdin-eof, cdexp's stdin is a pipe whose write end only this process holds and never
+        # writes to: when this process ends, however it ends (SIGKILL included), the pipe closes and cdexp
+        # stops and cleans up. Older cdexp has no such option; signals and the lifespan then stop it.
+        command = [executable, "gui", "--no-browser", "--port", "0"]
+        if self._watches_parent:
+            command.append("--exit-on-stdin-eof")
         proc = subprocess.Popen(
-            [executable, "gui", "--no-browser", "--port", "0"],
-            stdin=subprocess.DEVNULL,
+            command,
+            stdin=subprocess.PIPE if self._watches_parent else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             # Inherit file descriptor 2, the MCP client's log: cdexp scrubs its own error lines, but a job's
             # unexpected exception is printed as a raw traceback (reported upstream). Not `sys.stderr`:
