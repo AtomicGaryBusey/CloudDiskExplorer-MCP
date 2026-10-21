@@ -75,6 +75,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_stat` | All metadata for one entry |
 | `cdexp_find` | Search a volume by name pattern and `with_` properties (extended attributes, odd 8.3 names, truncated times, ...), by `deleted`, `under` a folder, `kind` and `exclude`; paged or counted |
 | `cdexp_read_file` | Read part of a file or NTFS stream; text is decoded (UTF-8, UTF-16, cp1252), binary comes as base64, or ask for hex or a strings view; `variant` reads slack, record slack, raw data past the valid length, ... |
+| `cdexp_read_bytes` | Raw bytes at a byte offset of a disk or a volume (up to 64 KiB; a hexdump up to 4 KiB): partition tables, boot sectors, unallocated space. Every volume tool also takes `at:OFFSET` for a file system the partition table does not list |
 | `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each anomaly the index shows (NTFS metadata; truncated timestamps on any filesystem), the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
@@ -194,7 +195,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `e76ee55`.
+It was last checked against cdexp `415b92b`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -206,6 +207,7 @@ It was last checked against cdexp `e76ee55`.
 | `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
+| `cdexp_read_bytes`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
 
 ## Changes that break older callers

@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
+    "cdexp_search_file", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
@@ -53,7 +53,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -904,3 +904,28 @@ async def test_zones_that_disagree_are_not_chosen_between(call, monkeypatch):
     found[1]["name"] = "UTC"
     out = await call("cdexp_timezone", disk="ntfs", volume="0")
     assert out["use"].startswith("found[0],") and "disagree" not in out["caution"]
+
+
+async def test_read_bytes_of_a_disk_and_a_file_system_at_an_offset(call):
+    boot = await call("cdexp_read_bytes", disk="hidden", offset="0x100000", length=64)
+    assert boot["read"] == 64 and boot["offset"] == 1 << 20 and boot["volume"] is None
+    assert boot["hexdump"][0].startswith("000000100000") and len(boot["hexdump"]) == 4
+    zeros = await call("cdexp_read_bytes", disk="hidden", offset="0", length=4096, encoding="base64")
+    assert zeros["nonzero"] == 0 and zeros["read"] == 4096
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    assert "README.TXT" in {e["name"] for e in (await call("cdexp_ls", disk="hidden", volume=label))["entries"]}
+    inside = await call("cdexp_read_bytes", disk="hidden", volume=label, offset="510", length=2, encoding="hex")
+    assert inside["data"] == "55aa" and inside["offset"] == 510  # the boot sector's signature, from the volume's start
+    size = (1 << 20) + 1474560
+    assert boot["size"] == size
+    end = await call("cdexp_read_bytes", disk="hidden", offset=str(size - 3), length=16, encoding="hex")
+    assert end["read"] == 3 and len(end["data"]) == 6  # the read stops at the end of the disk
+
+
+async def test_read_bytes_limits(call):
+    with pytest.raises(ToolFailed, match="at most 4096"):
+        await call("cdexp_read_bytes", disk="hidden", offset="0", length=8192)
+    for offset in ("-1", "1e3", "0x", "007", "12 "):
+        with pytest.raises(ToolFailed):
+            await call("cdexp_read_bytes", disk="hidden", offset=offset)

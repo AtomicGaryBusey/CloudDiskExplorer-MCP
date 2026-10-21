@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `e76ee55`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `415b92b`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -108,6 +108,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   the event loop, refuses a header lacking cdexp's columns, re-hashes only files inside the folder, catches
   every error into the `end` record, and checks cdexp's "Exported N of M" count. Mutation-checked: removing
   each of these fails a test in `tests/test_export.py`.
+- **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). The
+  `raw-ticket` route (any length) is not offered: more than a page of raw bytes belongs in an export, which has none yet.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
@@ -187,7 +189,6 @@ before relying on it. When it was created, it matched an independent `ast` count
 - Waiting on cdexp, asked for and queued there:
   - VMDK beyond monolithicSparse and streamOptimized (cdexp 5eb7a61 reads those; split or flat extents and
     snapshot chains are refused by name);
-  - raw reads at a disk offset;
   - parsers, all opt-in tools: $I and INFO2 first, then EVTX, prefetch, LNK and jump lists, shellbags,
     UserAssist, RecentDocs, RunMRU, browser history, .evt and pcap (asked 2026-10-21; CDE queue item 7).
     SAM and network settings landed in cdexp 2f45384 as `cdexp_accounts` and `cdexp_network`;

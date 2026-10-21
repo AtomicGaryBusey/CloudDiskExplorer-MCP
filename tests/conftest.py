@@ -131,6 +131,10 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     images["case"] = case
     # A FAT disk of its own for the export tests, which index it ("floppy" must stay unindexed).
     images["fat"] = shutil.copy(images["floppy"], work / "fat.img")
+    # The FAT image 1 MiB into a disk with no partition table: found only as volume at:1048576.
+    hidden = work / "hidden.img"
+    hidden.write_bytes(bytes(1 << 20) + Path(images["floppy"]).read_bytes())
+    images["hidden"] = hidden
     # Evidence named like the export's own files: the provenance log, and a manifest with a hostile header and an
     # open quote, at the top and one level down.
     hostile = work / "hostile"
