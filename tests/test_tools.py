@@ -1345,6 +1345,10 @@ async def test_fat_orphans_runs_as_an_analysis(call, monkeypatch):
     await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
     out = await call("cdexp_run_analysis", disk="fat", volume="0", kind="fat-orphans", wait_seconds=30)
     assert out["job"]["status"] == "done" and "orphaned directories" in out["job"]["message"]
+    # On a FAT volume the partition table does not list (cdexp b276892 and later).
+    await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
+    hidden = await call("cdexp_run_analysis", disk="hidden", volume="at:1048576", kind="fat-orphans", wait_seconds=30)
+    assert hidden["job"]["status"] == "done"
 
     async def old():
         return ["raw-read"]

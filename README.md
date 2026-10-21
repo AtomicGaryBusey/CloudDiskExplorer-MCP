@@ -213,7 +213,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `0bed38b`.
+It was last checked against cdexp `b276892`.
 
 | Feature | Needs cdexp |
 |---|---|
