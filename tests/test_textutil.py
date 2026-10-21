@@ -215,3 +215,102 @@ def test_previews_escape_controls_so_a_cr_is_not_a_dot():
     assert ascii_match["after"] == "Mr\\r\\nal" and ascii_match["before"] == "irc]\\r\\n"
     assert wide_match["after"] == "Mr\\r"
     assert preview(b"a\\b\x01.", "utf-8") == "a\\\\b\\x01."
+
+
+# -- from the review of 239c697 --------------------------------------------------------------------
+
+EMPTY_MATCHING = [r"|b", r"b??", r"(?=b)|b", r"b*", r"a|", r"(?<=a)|b", r"\b|a", r"$|a+", r"x?", r"^|b"]
+
+
+def _feed_all(searcher, body: bytes, chunk: int, at: int = 0):
+    for i in range(at, len(body), chunk):
+        searcher.feed(body[i:i + chunk])
+    searcher.feed(b"", final=True)
+    return [(m["offset"], m["length"]) for m in searcher.matches]
+
+
+@pytest.mark.parametrize("pattern", EMPTY_MATCHING)
+def test_after_an_empty_match_a_non_empty_one_at_the_same_byte_is_found(pattern):
+    """re.finditer allows a non-empty match where an empty one just ended: `|b` over `xbbx` finds `b` at 1 and 2."""
+    rng = random.Random(pattern)
+    for case in range(60):
+        body = b"xbbx" if case == 0 else bytes(rng.choice(b"abx\n") for _ in range(rng.randint(0, 40)))
+        expected = [(m.start(), m.end() - m.start()) for m in _re.finditer(pattern.encode(), body, _re.MULTILINE)]
+        for chunk in (1, 2, 5, 64):
+            searcher = Searcher(needles(pattern, ["utf-8"], True, True, multiline=True), rng.choice([0, 2]), 10_000)
+            assert _within(10, lambda: _feed_all(searcher, body, chunk)) == expected, (body, chunk)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_origin_search_from_and_resume_give_finditer_exactly(seed):
+    """A stream that starts at origin, matches only from search_from on, and a search resumed from another's state
+    (each at any split point and chunk size): the same matches as re.finditer over the whole, from that point."""
+    rng = random.Random(seed)
+    for _ in range(150):
+        body = bytes(rng.choice(b"aAb\x00\n ") for _ in range(rng.randint(0, 60)))
+        if rng.random() < 0.5:
+            pattern, regex, encodings = rng.choice(EMPTY_MATCHING + [r"a+", r"\ba", r"(?<=b)a", r"a$"]), True, ["utf-8"]
+        else:
+            pattern, regex = "".join(rng.choice("ab") for _ in range(rng.randint(1, 3))), False
+            encodings = rng.choice([["utf-8"], ["utf-16le"], ["utf-8", "utf-16le"]])
+        found = needles(pattern, encodings, True, regex, multiline=True)
+        origin, chunk = rng.randint(0, 20), rng.randint(1, 9)
+        search_from = rng.randint(0, len(body))  # (re clamps a pos past the end; cdexp refuses such a start)
+        expected = sorted((m.start(), n.encoding, m.end() - m.start()) for n in found
+                          for m in n.pattern.finditer(body, search_from))
+        # origin: the stream holds body from origin on, so a regex can look back only that far; give it all.
+        stream = Searcher(found, rng.choice([0, 3]), 10_000, origin=0, search_from=search_from)
+        first = rng.randint(0, len(body))
+        for i in range(0, first, chunk):
+            stream.feed(body[i:min(i + chunk, first)])
+        states = {n.encoding: stream.state(n.encoding) for n in found}
+        kept = list(stream.matches)
+        # Resume in a new searcher whose stream starts at `origin` bytes before the earliest state.
+        lowest = min(pos for pos, _ in states.values())
+        start = max(0, lowest - origin) if not regex else 0
+        resumed = Searcher(found, rng.choice([0, 3]), 10_000, origin=start, resume=states)
+        _feed_all(resumed, body, chunk, start)
+        got = sorted((m["offset"], m["encoding"], m["length"]) for m in kept + resumed.matches)
+        assert got == expected, (body, pattern, encodings, search_from, first, start, chunk)
+
+
+@pytest.mark.parametrize("pattern", EMPTY_MATCHING)
+def test_a_resumed_state_goes_on_as_finditer_does_after_each_match(pattern):
+    """resume at the state after re.finditer's k-th match (its end; an empty match barred there if it was empty)
+    finds exactly the matches after it: `|b` resumed after the empty match at 1 of `xbbx` finds `b` at 1 next."""
+    rng = random.Random(pattern)
+    found = needles(pattern, ["utf-8"], True, True, multiline=True)
+    for case in range(25):
+        body = b"xbbx" if case == 0 else bytes(rng.choice(b"abx\n") for _ in range(rng.randint(0, 30)))
+        spans = [m.span() for m in found[0].pattern.finditer(body)]
+        for k, (s, e) in enumerate(spans):
+            searcher = Searcher(found, 0, 10_000, resume={"utf-8": (e, e == s)})
+            got = _feed_all(searcher, body, rng.randint(1, 7))
+            assert got == [(a, b - a) for a, b in spans[k + 1:]], (body, k)
+        # And each match's own state (`states`, what cdexp_search_bytes resumes from for a match it leaves out)
+        # finds that match first, then the rest.
+        whole = Searcher(found, 0, 10_000)
+        _feed_all(whole, body, rng.randint(1, 7))
+        for k, state in enumerate(whole.states):
+            again = Searcher(found, 0, 10_000, resume={"utf-8": state})
+            assert _feed_all(again, body, rng.randint(1, 7)) == [(a, b - a) for a, b in spans[k:]], (body, k)
+
+
+@pytest.mark.parametrize("pattern", EMPTY_MATCHING)
+def test_empty_matches_across_feeds_and_resumes_longer_than_the_hold(pattern):
+    """Bodies longer than REGEX_SPAN, so that matches are decided feed by feed and a state (an empty match just
+    accepted, barring another there) carries from one feed, or one searcher, to the next."""
+    rng = random.Random(pattern)
+    body = bytes(rng.choice(b"abx\n") for _ in range(9000))
+    found = needles(pattern, ["utf-8"], True, True, multiline=True)
+    expected = [(m.start(), m.end() - m.start()) for m in found[0].pattern.finditer(body, 0)]
+    for chunk in (3, 977, 4096):
+        assert _within(20, lambda: _feed_all(Searcher(found, 2, 100_000), body, chunk)) == expected, chunk
+        first = Searcher(found, 2, 100_000)
+        cut = rng.randint(4200, 8000)
+        for i in range(0, cut, chunk):
+            first.feed(body[i:min(i + chunk, cut)])
+        states = {"utf-8": first.state("utf-8")}
+        again = Searcher(found, 2, 100_000, origin=0, resume=states)
+        got = [(m["offset"], m["length"]) for m in first.matches] + _feed_all(again, body, chunk)
+        assert got == expected, (chunk, cut, states)

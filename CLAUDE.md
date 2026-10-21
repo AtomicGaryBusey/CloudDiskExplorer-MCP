@@ -206,8 +206,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   The items on cdexp's side went to CDE.
 
 - `textutil.Searcher` gives exactly `re.finditer` over the whole stream (regex matches up to 4 KB) at any
-  chunk size. A match is accepted only once no earlier one can still be incomplete. Empty matches stop
-  past the end; regexes keep 4 KB of history for lookbehind and `\b`. Scanning runs in a worker thread.
+  chunk size. A match is accepted only once no earlier one can still be incomplete. Each feed runs
+  `finditer` itself from the needle's state: a position, and whether an empty match is barred there (re's rule
+  after an empty match, which still allows a non-empty one at the same byte: `|b` over `xbbx` finds both b's;
+  a `pos + 1` after an empty match lost them until the review of 239c697). `state()` and `resume` carry that state
+  to another Searcher, and `states` holds the state that finds each match first. Regexes keep 4 KB of history
+  for lookbehind and `\b`. Scanning runs in a worker thread.
   `stopped: "max_matches"` means matches were left out. The property tests in
   `tests/test_textutil.py` run with a deadline, so a hang fails instead of freezing the suite.
 - `cdexp_search_files` selects through `_select` (cdexp_find's filters, kind file, stream rows dropped) and reads
@@ -224,14 +228,23 @@ before relying on it. When it was created, it matched an independent `ast` count
   reformatted stick and a UDF disc were found only by guessing 64 KB windows) searches a disk's or volume's raw
   bytes through `_raw_chunks` and the same `_scan` loop as `_search_stream`. Resume is exact: the read starts up
   to `history` (context, or 4 KB for a regex) before `start`, which the Searcher only looks at (`search_from`),
-  and runs `hold + context` past the range, so a match starting inside it is decided; `next_start` is the
-  needles' lowest next position, or the first match left out (by `max_matches` or the page), never splitting the
-  matches at one offset (UTF-8 `a` and UTF-16LE `a\0`). The Searcher holds one more match per encoding than
-  reported, so that first left-out match is known. `max_seconds` stops only once the search has moved past
-  `start`. A start just past the end (within the history) is refused here; further past, cdexp's 400 passes
-  through. Mutation-checked (15 rules, each fails a `test_search_bytes_*` test). Not exact: with both encodings, a
-  self-overlapping literal (`aa`, `abab`) whose reported match spans `next_start` while the other encoding's next
-  position falls inside it can find an overlapping match again on resume.
+  and runs `hold + context` past the range, so a match starting inside it is decided. Only matches that start
+  in `[start, start + length)` are reported; `reached_end` only when the range reached the end of the disk or
+  volume; `bytes_scanned` and `nonzero_bytes` count the range's bytes only. Resume is per encoding (review of
+  239c697: one `next_start` for both made UTF-8 `aa` restart inside a reported match): `resume` is a token
+  (`utf-8=19,utf-16le=18`, `!` where an empty match is barred) that the next call takes with
+  `start=next_start`; it holds each encoding's first match left out (past the range, cut by `max_matches` or the
+  page, or found beyond the Searcher's limit: `Searcher.lost`), or else where its search got to, capped at the
+  range's end but never before the end of its last reported match. `next_start` is their minimum: every match
+  before it was reported. A token for other encodings or another start is refused. Without `resume`, every
+  encoding restarts at `next_start`, which can fall inside a reported match of a self-overlapping literal: it then
+  finds overlapping matches in place of finditer's. Cuts never split the matches at one offset. The Searcher holds one more match per encoding than reported. `max_seconds` stops
+  only once the search has moved past `start`. A start just past the end (within the history) is refused here;
+  further past, cdexp's 400 passes through. Offsets stay JSON integers: every one is below the disk's size (a start
+  past the end is refused), and no disk cdexp opens comes near 2^53 bytes (8 PiB); the token's positions are text
+  anyway. Exact against `re.finditer`: `test_search_bytes_chained_with_resume_is_finditer_over_the_disk` (400
+  seeded cases from the review's probes, chained calls over in-memory disks). Mutation-checked: each rule fails a
+  `test_search_bytes_*` or `tests/test_textutil.py` test.
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`

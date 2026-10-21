@@ -861,20 +861,41 @@ async def cdexp_search_file(
 SEARCH_FILES_SECONDS_DEFAULT, SEARCH_FILES_SECONDS_MAX = 300, 3600  # also cdexp_search_bytes's
 SEARCH_BYTES_MAX = 16 << 30
 SEARCH_BYTES_MATCHES_DEFAULT, SEARCH_BYTES_MATCHES_MAX = 50, 2000
+_AGAIN = "call again with start=next_start and resume=resume"
 SEARCH_BYTES_NOTES = {
-    "max_matches": "stopped at max_matches: call again with start=next_start for the matches after these",
-    "max_seconds": "stopped at max_seconds: nothing from next_start on was searched; call again with start=next_start",
-    "page_budget": ("stopped at the page budget (about 40 KB): call again with start=next_start for the matches after "
-                    "these, or lower context"),
-    "length": ("stopped at the end of the range (length, at most 16 GiB a call): call again with start=next_start "
-               "to search on; no match before next_start says nothing about the rest"),
+    "max_matches": f"stopped at max_matches: {_AGAIN} for the matches after these",
+    "max_seconds": f"stopped at max_seconds: nothing from next_start on was searched; {_AGAIN}",
+    "page_budget": f"stopped at the page budget (about 40 KB): {_AGAIN} for the matches after these, or lower context",
+    "length": (f"stopped at the end of the range (length, at most 16 GiB a call): {_AGAIN} to search on; no match "
+               "before next_start says nothing about the rest"),
 }
+_RESUME_PART = re.compile(r"(utf-8|utf-16le)=(\d{1,20})(!?)")
+
+
+def _resume_token(states: dict[str, tuple[int, bool]]) -> str:
+    """Each encoding's search state as text: `utf-8=19,utf-16le=18`, `!` after a position where an empty match is
+    barred (the last one ended there empty)."""
+    return ",".join(f"{enc}={pos}{'!' if barred else ''}" for enc, (pos, barred) in states.items())
+
+
+def _resume_states(token: str, encodings: list[str], start: int) -> dict[str, tuple[int, bool]]:
+    states: dict[str, tuple[int, bool]] = {}
+    for part in token.split(","):
+        m = _RESUME_PART.fullmatch(part)
+        if m is None or m[1] in states:
+            raise ToolError("resume is not one this tool gave: pass back the resume of the call before, unchanged")
+        states[m[1]] = (int(m[2]), m[3] == "!")
+    if sorted(states) != sorted(set(encodings)):
+        raise ToolError("resume names other encodings than this search: pass the same pattern and encodings")
+    if min(pos for pos, _ in states.values()) != start:
+        raise ToolError("resume belongs to another start: pass start=next_start with the resume of the same call")
+    return states
 
 
 def _cut_matches(matches: list[dict[str, Any]], keep: int) -> tuple[list[dict[str, Any]], int | None]:
     """The first `keep` matches (sorted by offset) and the offset of the first one left out, never splitting the
     matches at one offset (UTF-8 "a" and UTF-16LE "a\\0" can start at the same byte): a call resuming at that
-    offset finds them all again. If the first offset alone has more than `keep`, all of them."""
+    offset without resume finds them all again. If the first offset alone has more than `keep`, all of them."""
     if keep >= len(matches):
         return matches, None
     at = matches[keep]["offset"]
@@ -886,6 +907,32 @@ def _cut_matches(matches: list[dict[str, Any]], keep: int) -> tuple[list[dict[st
     return matches[:keep], matches[keep]["offset"] if keep < len(matches) else None
 
 
+def _resume_after(searcher: textutil.Searcher, order: list[int], reported: int,
+                  range_end: int) -> dict[str, tuple[int, bool]]:
+    """Each encoding's state for the next call, given that the first `reported` matches (in `order`) are reported:
+    its first match not reported (one past the range, or cut, or found beyond the searcher's max_matches), or else
+    where its search got to, no further than the range's end, nor before the end of its last match reported."""
+    out: dict[str, tuple[int, bool]] = {}
+    last: dict[str, tuple[int, bool]] = {}
+    for i in order[:reported]:
+        m = searcher.matches[i]
+        last[m["encoding"]] = (m["offset"] + m["length"], m["length"] == 0)
+    for i in order[reported:]:
+        out.setdefault(searcher.matches[i]["encoding"], searcher.states[i])
+    for enc in searcher.next:
+        if enc in out:
+            continue
+        if enc in searcher.lost:  # after every match of it the searcher kept
+            out[enc] = searcher.lost[enc]
+            continue
+        # No match of this encoding starts between the end of its last one and where its search got to.
+        floor = last.get(enc, searcher.initial[enc])
+        state = searcher.state(enc)
+        pos = max(min(state[0], range_end), floor[0])
+        out[enc] = state if pos == state[0] else floor if pos == floor[0] else (pos, False)
+    return out
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_search_bytes(
@@ -893,8 +940,8 @@ async def cdexp_search_bytes(
     pattern: Annotated[str, Field(min_length=1, description="Text to find (or a regular expression with regex)")],
     start: Annotated[int, Field(ge=0)] | Offset = "0",
     length: Annotated[int | None, Field(ge=1, le=SEARCH_BYTES_MAX, description=(
-        "Bytes to search from start; default to the end of the disk or volume, at most 16 GiB a call (read over the "
-        "network for a cloud disk)"))] = None,
+        "Bytes to search from start (matches that start in them are reported); default to the end of the disk or "
+        "volume, at most 16 GiB a call (read over the network for a cloud disk)"))] = None,
     volume: Annotated[str, Field(description=(
         "As for cdexp_read_bytes. Empty: the whole disk as stored (partition gaps, unpartitioned space, an "
         "encrypted volume's ciphertext). A volume label (or at:OFFSET): that volume's bytes, offsets from its first "
@@ -909,6 +956,9 @@ async def cdexp_search_bytes(
     encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
         "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le (NTFS and FAT long names, UDF, "
         "registry and other Windows strings). Default: both for a literal, utf-8 for a regex"))] = None,
+    resume: Annotated[str | None, Field(description=(
+        "The resume of the call before, unchanged, with start=its next_start and the same pattern and options: "
+        "where each encoding's search goes on, so that no match is missed or reported twice"))] = None,
     max_matches: Annotated[int, Field(ge=1, le=SEARCH_BYTES_MATCHES_MAX)] = SEARCH_BYTES_MATCHES_DEFAULT,
     context: Annotated[int, Field(ge=0, le=512, description="Bytes shown before and after each match")] = 48,
     max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
@@ -918,30 +968,36 @@ async def cdexp_search_bytes(
     unallocated space, slack, unpartitioned space, a reformatted area, deleted directory records, file system
     metadata. Read-only, no index needed. Each match's absolute byte offset (on the disk, or from the volume's
     first byte), the form it was found in, and context; read around it with cdexp_read_bytes. Case folding covers
-    ASCII letters only. `stopped` says why the search ended before the end of the disk or volume, and
-    `next_start` where to call again: resuming there reports each match once. `bytes_scanned` counts the bytes
-    read from start (the last few KB are read again from next_start), `nonzero_bytes` those of them not zero.
-    For text inside one file, cdexp_search_file."""
+    ASCII letters only. Matches that start in the range (start, for length bytes) are reported; `stopped` says why
+    the search ended before the end of the disk or volume. Then every match before `next_start` has been reported,
+    and calling again with start=next_start and resume=resume reports each later match exactly once, as
+    re.finditer would over the whole disk (without resume, a self-overlapping literal such as "aa" can be found
+    overlapping a match already reported, in place of the next one). `bytes_scanned` counts the bytes of the range read, `nonzero_bytes` those of them not zero. For text
+    inside one file, cdexp_search_file."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
+    states = None if resume is None else _resume_states(resume, encodings, begin)
     want = SEARCH_BYTES_MAX if length is None else length
+    range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
     history = min(begin, max(context, textutil.REGEX_SPAN if regex else 0))
     # One more match per encoding than reported, so that the first one left out is known, ties included.
     searcher = textutil.Searcher(patterns, context, max_matches + len(patterns), origin=begin - history,
-                                 search_from=begin)
+                                 search_from=begin, resume=states)
     # Read past the range by what a match starting inside it needs to be decided: its length and the context after.
     requested = history + want + searcher.hold + context
     head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings}
     room = PAGE_BUDGET - _size({**head, "bytes_scanned": 1 << 50, "nonzero_bytes": 1 << 50, "reached_end": False,
                                 "stopped": "page_budget", "next_start": 1 << 50,
+                                "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
                                 "note": max(SEARCH_BYTES_NOTES.values(), key=len), "matches": []}) - 200
     seen = zeros = used = sized = 0
     deadline = time.monotonic() + max_seconds
 
     def work(chunk: bytes) -> None:
         nonlocal seen, zeros
-        zeros += chunk.count(0, max(0, history - seen))  # the history is not counted as scanned
+        # Only the range's own bytes are counted: not the history before it, nor what is read past it.
+        zeros += chunk.count(0, max(0, history - seen), max(0, history + want - seen))
         seen += len(chunk)
         searcher.feed(chunk)
 
@@ -959,26 +1015,32 @@ async def cdexp_search_bytes(
         return None
 
     fed, ended, why = await _scan(_raw_chunks(disk, volume, begin - history, requested), work, requested, stop)
-    reached_end = ended and fed < requested  # the disk or volume ended before the range did
-    if reached_end and fed < history:  # cdexp did not see start past the end: the read began before it
+    if ended and fed < history:  # cdexp did not see start past the end: the read began before it
         raise ToolError(f"start {begin} is past the end of the {'volume' if volume else 'disk'} "
                         f"({begin - history + fed} bytes)")
-    resume: int | None = None
-    stopped: str | None = None
-    if reached_end:
+    if ended:  # the disk or volume ended: every match in what was read is decided
         await asyncio.to_thread(searcher.feed, b"", True)
-    else:  # everything starting before the needles' next search position is decided
-        resume, stopped = min(searcher.next.values()), why if why in SEARCH_BYTES_NOTES else "length"
-    # Every match the searcher accepted starts before each needle's next position, so before any resume above.
-    matches, cut_at = _cut_matches(searcher.matches, max_matches)
+    reached_end = ended and fed <= history + want  # the range reached the end of the disk or volume
+    stopped: str | None = None if reached_end else "max_seconds" if why == "max_seconds" else "length"
+    order = sorted(range(len(searcher.matches)), key=lambda i: searcher.matches[i]["offset"])
+    in_range = [searcher.matches[i] for i in order if searcher.matches[i]["offset"] < range_end]
+    if len(in_range) < len(order) or searcher.lost:
+        stopped = stopped or "length"
+    matches, cut_at = _cut_matches(in_range, max_matches)
     if cut_at is not None:
-        resume, stopped = cut_at, "max_matches"
+        stopped = "max_matches"
     matches, cut_at = _cut_matches(matches, len(_fit(matches, room)))
     if cut_at is not None:
-        resume, stopped = cut_at, "page_budget"
-    scanned = max(0, fed - history)
+        stopped = "page_budget"
+    next_start: int | None = None
+    token: str | None = None
+    if stopped:
+        after = _resume_after(searcher, order, len(matches), range_end)
+        next_start, token = min(pos for pos, _ in after.values()), _resume_token(after)
+    scanned = min(max(0, fed - history), want)
     result: dict[str, Any] = {**head, "bytes_scanned": scanned, "nonzero_bytes": scanned - zeros,
-                              "reached_end": resume is None, "stopped": stopped, "next_start": resume}
+                              "reached_end": stopped is None, "stopped": stopped, "next_start": next_start,
+                              "resume": token}
     if stopped:
         result["note"] = SEARCH_BYTES_NOTES[stopped]
     return {**result, "matches": matches}

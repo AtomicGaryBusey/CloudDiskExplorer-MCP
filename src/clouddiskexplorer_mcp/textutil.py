@@ -215,19 +215,29 @@ class Searcher:
     A match is accepted only once no earlier match can still be incomplete: it must start at least the
     longest needle's length (REGEX_SPAN for a regex) before the end of what has arrived, and have its
     context after it. Everything not yet decided stays in the buffer, with `context` bytes before it.
+
+    Each needle's search state is a position and whether an empty match is barred there (the last match
+    ended there empty): re.finditer then allows a non-empty match at that position but no empty one, so
+    `|b` over `xbbx` finds the empty match at 1, then `b` at 1. `state()` gives it and `resume` takes it
+    back, so that a later search goes on exactly where this one stopped.
     """
 
     def __init__(self, needles_: list[Needle], context: int, max_matches: int, origin: int = 0,
-                 search_from: int | None = None):
+                 search_from: int | None = None, resume: dict[str, tuple[int, bool]] | None = None):
         """origin: the offset of the stream's first byte. search_from (default origin): where matches may start;
-        the bytes before it are history only, for the context and a regex's lookbehind or \\b."""
+        the bytes before it are history only, for the context and a regex's lookbehind or \\b. resume: a state
+        per encoding (as `state()` gives it, each at or after origin) in place of search_from."""
         self.needles, self.context, self.max_matches = needles_, context, max_matches
         self.hold = max((n.length or REGEX_SPAN) for n in needles_)
         self.buffer = b""
         self.start = origin                              # stream offset of buffer[0]
         first = origin if search_from is None else search_from
-        self.next = {n.encoding: first for n in needles_}  # stream offset each needle searches from next
+        self.initial = {n.encoding: (resume or {}).get(n.encoding, (first, False)) for n in needles_}
+        self.next = {e: pos for e, (pos, _) in self.initial.items()}  # stream offset each needle searches from next
+        self.barred = {e: barred for e, (_, barred) in self.initial.items()}  # no empty match at next
         self.matches: list[dict] = []
+        self.states: list[tuple[int, bool]] = []  # per match: the state from which a search finds it first
+        self.lost: dict[str, tuple[int, bool]] = {}  # per encoding: the state of its first match beyond max_matches
         self.overflow = False  # a match was found beyond max_matches
         # History kept before the next search position: the context, and for a regex enough for a
         # lookbehind or \b to see what precedes it.
@@ -236,6 +246,10 @@ class Searcher:
     @property
     def full(self) -> bool:
         return len(self.matches) >= self.max_matches
+
+    def state(self, encoding: str) -> tuple[int, bool]:
+        """Where the needle of this encoding searches next, and whether an empty match is barred there."""
+        return self.next[encoding], self.barred[encoding]
 
     def feed(self, chunk: bytes, final: bool = False) -> None:
         if self.full:
@@ -246,29 +260,32 @@ class Searcher:
         limit = end if final else end - self.hold - self.context  # starts at or before this are decidable
         found = []
         for needle in self.needles:
-            pos = self.next[needle.encoding]
-            while True:
-                if pos > end:  # past an empty match at the very end: nothing more to find
-                    break
-                m = needle.pattern.search(self.buffer, pos - self.start)
-                if m is None:
-                    if final:
-                        pos = end
-                    else:  # nothing in what has arrived; a match can only start this near the end
-                        pos = max(pos, end - (needle.length - 1 if needle.length else REGEX_SPAN))
-                    break
+            pos, barred = self.state(needle.encoding)
+            if pos > end:  # still in the history before where this needle searches from (re would clamp pos)
+                continue
+            waiting = False
+            # finditer applies re.finditer's own rules from one match to the next, empty matches included.
+            for m in needle.pattern.finditer(self.buffer, pos - self.start):
                 s, e = self.start + m.start(), self.start + m.end()
+                if barred and s == e == pos:
+                    continue  # finditer goes on with what re.finditer finds after that empty match
                 regex_waits = needle.length is None and e + self.context > end and not final
                 if (s > limit or regex_waits) and not (needle.length is None and end - s > REGEX_RUNAWAY):
-                    pos = s  # undecided: search again from here when more has arrived
+                    # undecided: search again from here when more has arrived
+                    pos, barred, waiting = s, barred and s == pos, True
                     break
-                found.append((s, needle.encoding, m.start(), m.end()))
-                pos = e if e > s else e + 1
-            self.next[needle.encoding] = pos
-        for s, encoding, a, b in sorted(found):
+                found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos))
+                pos, barred = e, e == s
+            if not waiting:  # nothing more in what has arrived; a match can only start this near the end
+                low = end if final else end - (needle.length - 1 if needle.length else REGEX_SPAN)
+                if low > pos:
+                    pos, barred = low, False
+            self.next[needle.encoding], self.barred[needle.encoding] = pos, barred
+        for s, encoding, a, b, barred in sorted(found):
             if self.full:
                 self.overflow = True
-                break
+                self.lost.setdefault(encoding, (s, barred))
+                continue
             before_from = max(0, a - self.context)
             if encoding == "utf-16le" and (a - before_from) % 2:
                 before_from += 1  # keep UTF-16 code units aligned with the match
@@ -281,7 +298,9 @@ class Searcher:
             if len(shown) > MATCH_PREVIEW:
                 match["match_cut"] = True  # read the rest with cdexp_read_file at offset, for length bytes
             self.matches.append(match)
+            self.states.append((s, barred))
         # Keep everything still undecided, and the context before it.
-        keep_from = max(self.start, min(self.next.values()) - self.history)
+        # (Never past what has arrived: buffer[0] must stay at self.start while the stream is short of next.)
+        keep_from = max(self.start, min(min(self.next.values()) - self.history, end))
         self.buffer = self.buffer[keep_from - self.start:]
         self.start = keep_from

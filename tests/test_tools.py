@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import random
 import re
 
 import pydantic_core
@@ -1409,8 +1410,8 @@ async def test_search_bytes_counts_only_the_bytes_from_start(call):
     data = await _hidden_bytes()
     start = HELLO + 2  # the history read before start ("he", and zeros) is not counted as scanned
     out = await call("cdexp_search_bytes", disk="hidden", pattern="zzzz", start=start, length=100)
-    scanned = out["bytes_scanned"]
-    assert scanned >= 100 and out["nonzero_bytes"] == scanned - data[start:start + scanned].count(0)
+    # Nor what is read past the range to decide a match that starts in it (hold and context): the range alone.
+    assert out["bytes_scanned"] == 100 and out["nonzero_bytes"] == 100 - data[start:start + 100].count(0)
 
 
 async def test_search_bytes_range_end_says_length_and_where_to_go_on(call):
@@ -1442,16 +1443,17 @@ async def test_search_bytes_resumes_without_missing_or_repeating(call, max_match
     data = await _hidden_bytes()
     lo, hi = FAT + 9700, FAT + 10500
     expected = sorted((lo + m.start(), enc) for enc, needle in (("utf-8", b"a"), ("utf-16le", b"a\x00"))
-                      for m in re.finditer(needle, data[lo:hi + 2], re.IGNORECASE) if lo + m.start() <= hi)
+                      for m in re.finditer(needle, data[lo:hi + 2], re.IGNORECASE) if lo + m.start() < hi)
     offsets = [o for o, _ in expected]
     assert any(offsets.count(o) > 1 for o in offsets)  # UTF-8 "A" and UTF-16LE "A\0" at one byte: never split
-    got, start, calls = [], lo, 0
+    got, start, resume, calls = [], lo, None, 0
     while start is not None and start < hi:
         out = await call("cdexp_search_bytes", disk="hidden", pattern="a", start=start, length=hi - start,
-                         max_matches=max_matches)
+                         resume=resume, max_matches=max_matches)
         got += _found(out)
+        assert all(start <= m["offset"] < hi for m in out["matches"])  # only matches that start in the range
         assert out["stopped"] in ("max_matches", "length") and out["next_start"] > start
-        start, calls = out["next_start"], calls + 1
+        start, resume, calls = out["next_start"], out["resume"], calls + 1
         assert calls <= len(expected) + 1
     assert got == expected
 
@@ -1544,3 +1546,113 @@ async def test_new_diff_options_need_the_feature(call, monkeypatch):
     for bad in ({"exclude": "/a*"}, {"hash": "yes"}, {"under": 3}):
         with pytest.raises(ToolFailed, match="diff (exclude|hash|under)"):
             await call("cdexp_run_analysis", disk="fat", volume="0", kind="diff", options={**base, **bad})
+
+
+# -- from the review of 239c697: cdexp_search_bytes over bytes held here, chained with resume ------------
+
+def _disk_in_memory(monkeypatch, disk: bytes, chunk: int):
+    """cdexp's raw stream, served from `disk` in chunks of `chunk` bytes: no cdexp needed."""
+    async def raw(_disk, _volume, offset, length):
+        if offset > len(disk):
+            raise srv.ToolError("past its end")
+        data = disk[offset:offset + length]
+        for i in range(0, len(data), chunk):
+            yield data[i:i + chunk]
+
+    monkeypatch.setattr(srv, "_raw_chunks", raw)
+
+
+async def _search_bytes(**kw):
+    args = dict(disk="d", pattern="a", start=0, length=None, volume="", regex=False, multiline=True, dotall=False,
+                case_sensitive=False, encodings=None, resume=None, max_matches=50, context=48, max_seconds=300)
+    return await srv.cdexp_search_bytes(**{**args, **kw})
+
+
+async def _chain(disk_size: int, **kw):
+    """Every match of a search chained from offset 0 with next_start and resume, checking each call's promises."""
+    got, start, resume, calls = [], 0, None, 0
+    length = kw.get("length")
+    while start is not None:
+        out = await _search_bytes(start=start, resume=resume, **kw)
+        assert all(start <= m["offset"] and (length is None or m["offset"] < start + length) for m in out["matches"])
+        assert out["bytes_scanned"] <= (length or srv.SEARCH_BYTES_MAX)
+        assert out["reached_end"] == (out["next_start"] is None) == (out["stopped"] is None)
+        assert not out["reached_end"] or length is None or start + length >= disk_size
+        assert out["next_start"] is None or (out["next_start"], out["resume"]) != (start, resume)  # progress
+        got += [(m["offset"], m["encoding"]) for m in out["matches"]]
+        start, resume, calls = out["next_start"], out["resume"], calls + 1
+        assert calls <= 3 * disk_size + 3
+    return got
+
+
+def _finditer(disk: bytes, **kw) -> list[tuple[int, str]]:
+    _, found = srv._needles(kw["pattern"], kw.get("encodings"), False, kw.get("regex", False), True, False)
+    return sorted((m.start(), n.encoding) for n in found for m in n.pattern.finditer(disk))
+
+
+async def test_search_bytes_resume_never_restarts_inside_a_reported_match(monkeypatch):
+    # Both encodings and a self-overlapping literal: one next_start for both made UTF-8 "aa" restart inside a match
+    # (finditer: 17 and 19; reported: 17 and 18).
+    disk = b"b\x00\x00b\x00aabbb\x00b\x00bba\x00aaaabbb"
+    _disk_in_memory(monkeypatch, disk, 7)
+    kw = dict(pattern="aa", max_matches=2, context=0, length=1)
+    assert await _chain(len(disk), **kw) == _finditer(disk, **kw)
+    assert (17, "utf-8") in _finditer(disk, **kw) and (19, "utf-8") in _finditer(disk, **kw)
+    # A match that starts in the range and ends past it: the next call starts after it, not at the range's end.
+    disk = b"aaa b"
+    _disk_in_memory(monkeypatch, disk, 2)
+    kw = dict(pattern="aa", encodings=["utf-8"], length=1)
+    assert await _chain(len(disk), **kw) == _finditer(disk, **kw) == [(0, "utf-8")]
+
+
+async def test_search_bytes_reports_only_matches_that_start_in_the_range(monkeypatch):
+    disk = b"".join(b"a" if i in (29, 34, 53) else b"\n" for i in range(60))
+    _disk_in_memory(monkeypatch, disk, 7)
+    out = await _search_bytes(pattern="^a", regex=True, start=0, length=2)
+    assert out["matches"] == [] and not out["reached_end"] and out["stopped"] == "length"
+    # The disk ended within what was read past the range: next_start is the first match left out.
+    assert out["next_start"] == 29 and out["bytes_scanned"] == 2
+    found = await _search_bytes(pattern="^a", regex=True, start=20, length=15)
+    assert _found(found) == [(29, "utf-8"), (34, "utf-8")] and found["next_start"] == 53
+    # With no match left out, next_start is the range's end (not where the search got past it).
+    tail = await _search_bytes(pattern="^a", regex=True, start=54, length=3)
+    assert tail["matches"] == [] and tail["next_start"] == 57 and tail["resume"] == "utf-8=57"
+    # The range reaching the end of the disk is what reached_end says.
+    end = await _search_bytes(pattern="^a", regex=True, start=50, length=10)
+    assert _found(end) == [(53, "utf-8")] and end["reached_end"] and end["next_start"] is None
+
+
+async def test_search_bytes_refuses_a_resume_it_did_not_give(monkeypatch):
+    _disk_in_memory(monkeypatch, b"a" * 40, 7)
+    first = await _search_bytes(pattern="aa", max_matches=2)
+    # Decimal text, each encoding's own position: UTF-16LE "a\0a\0" was searched to the end, without a match.
+    assert first["resume"] == "utf-8=4,utf-16le=40" and first["next_start"] == 4
+    again = await _search_bytes(pattern="aa", max_matches=2, start=first["next_start"], resume=first["resume"])
+    assert _found(again)[0] == (4, "utf-8")
+    for start, resume, why in [(4, "utf-8=4", "other encodings"), (5, first["resume"], "another start"),
+                               (4, "utf-8=4,utf-8=4", "not one this tool gave"), (4, "x", "not one this tool gave")]:
+        with pytest.raises(srv.ToolError, match=why):
+            await _search_bytes(pattern="aa", max_matches=2, start=start, resume=resume)
+
+
+@pytest.mark.parametrize("seed", range(4))
+async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkeypatch, seed):
+    """Seeded random disks, patterns (literals in either or both encodings, regexes that can match empty), chunk
+    sizes, max_matches, context and lengths: every match once, in order, exactly as re.finditer finds them."""
+    rng = random.Random(seed)
+    for case in range(100):
+        # Every other disk is only a, NUL and b: UTF-8 and UTF-16LE matches of a self-overlapping literal then
+        # interleave, as in the review's failing case.
+        disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(1, 100)))
+        _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
+        if case % 2:
+            kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
+        elif rng.random() < 0.4:
+            kw: dict = dict(pattern=rng.choice([r"a+", r"\ba", r"(?<=b)a", r"a$", r"^a", r"a*", r"b|", r"|b", r"b??",
+                                                r"(?=b)|b", r"(?<!a)a\b", r"\x00a", r"a\x00a"]), regex=True)
+        else:
+            kw = dict(pattern="".join(rng.choice("ab ") for _ in range(rng.randint(1, 3))),
+                      encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+        kw.update(max_matches=rng.randint(1, 4), context=rng.choice([0, 1, 3, 48]),
+                  length=rng.choice([None, rng.randint(1, 40)]))
+        assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
