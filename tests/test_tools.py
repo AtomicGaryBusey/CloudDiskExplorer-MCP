@@ -1800,3 +1800,12 @@ async def test_triage_suggests_the_recovery_analyses_and_shows_volume_notes(call
     assert out["fs_type"] == "fat"  # from the volume itself: the layout does not list at: volumes
     assert any(s.startswith("fat-orphans") for s in out["suggested_analyses"])
     assert any("formatted elsewhere" in n for n in out["volume_notes"])
+
+
+async def test_fat_times_are_marked_local_in_every_view(call, indexed_ntfs):
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    brief = (await call("cdexp_ls", disk="fat", volume="0"))["entries"]
+    assert brief and all(e.get("local_times") is True for e in brief)  # a summary without it reads as UTC
+    found = (await call("cdexp_find", disk="fat", volume="0", pattern="README.TXT"))["entries"]
+    assert found[0]["local_times"] is True
+    assert not any("local_times" in e for e in (await call("cdexp_ls", disk="ntfs", volume="0"))["entries"])

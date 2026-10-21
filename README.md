@@ -213,7 +213,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `1cd8cf0`.
+It was last checked against cdexp `2257396`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -227,6 +227,7 @@ It was last checked against cdexp `1cd8cf0`.
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
+| FAT times as the writer's local clock, marked `local_times` (older builds shifted them by the examining machine's zone) | `2257396` |
 | Deleted exFAT entries with `exfat_recovery`, `cdexp_ls` notes on an empty deleted directory, `cdexp_run_analysis` kind `udf-history` | `1cd8cf0` (feature `udf-history`) |
 | Deleted FAT entries with `fat_recovery`; `cdexp_run_analysis` kind `fat-orphans` | `0bed38b` (features `fat-deleted`, `fat-orphans`) |
 | `cdexp_read_bytes`, `cdexp_search_bytes`, `cdexp_hash_range`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |

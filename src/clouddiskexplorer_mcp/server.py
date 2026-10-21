@@ -59,6 +59,9 @@ cdexp messages that say "use export" or "cp" mean cdexp_export, which copies fil
 configured (CDEXP_MCP_EXPORT_ROOT) and logs each file's provenance; without that folder it is refused.
 "--extract" options are not offered; where cdexp says "export them with --extract" (check-disk's regions,
 carved data), use cdexp_export_range on the range it names.
+An entry with local_times true (FAT, cdexp 2257396+) has times in its writer's local clock, with no zone, though
+they end in Z: never read them as UTC (cdexp_timezone or other evidence gives the zone). A FAT index built by an
+older cdexp shifted them by the examining machine's zone; it is rebuilt once.
 A deleted FAT entry (cdexp 0bed38b+) carries fat_recovery: a "?" in short_name is its lost first character;
 long_name says whether the long name is tied to it; contents says whether its bytes were read ("contiguous and
 free" is an assumption; "clusters in use again" and "first cluster ambiguous" are not read). Windows 11 clears
@@ -104,7 +107,7 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
-                     "parent_path", "fat_recovery", "exfat_recovery"]
+                     "parent_path", "local_times", "fat_recovery", "exfat_recovery"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -236,7 +239,8 @@ def _ref(ref: int | str | None) -> int | str | None:
 
 def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     out = {k: entry.get(k) for k in BRIEF_FIELDS}
-    for key in ("link", "stream", "reparse", "fat_recovery", "exfat_recovery"):  # how far a deleted entry holds
+    # local_times: a FAT entry's times are its writer's wall clock, not UTC, despite the Z (cdexp 2257396+).
+    for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery"):
         if entry.get(key):
             out[key] = entry[key]
     streams = entry.get("streams") or {}
