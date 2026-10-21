@@ -25,6 +25,7 @@ import time
 import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
+from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -642,6 +643,22 @@ async def cdexp_read_bytes(
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
     return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length)}
+
+
+async def _raw_chunks(disk: str, volume: str, offset: int, length: int) -> AsyncIterator[bytes]:
+    """A raw range of a disk (volume empty) or volume, any length, streamed through a single-use raw ticket. It
+    ends at the end of the disk or volume; closing it early ends the read server-side."""
+    await _require("raw-read", "415b92b")
+    body: dict[str, Any] = {"offset": str(offset), "length": str(length)}
+    if volume:
+        body["volume"] = volume
+    ticket = _ticket(await client.post("disks", disk, "raw-ticket", body=body))
+    stream = client.chunks(("disks", disk, "raw"), ticket)
+    try:
+        async for chunk in stream:
+            yield chunk
+    finally:
+        await stream.aclose()
 
 
 def _hexdump(data: bytes, base: int) -> list[str]:

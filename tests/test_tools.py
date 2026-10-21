@@ -1225,3 +1225,15 @@ async def test_read_file_is_cut_to_fit_a_page(call, indexed_ntfs, texts):
     assert len(bytes.fromhex(out["data"])) == out["returned"]
     small = await call("cdexp_read_file", disk="ntfs", volume="0", path="/big/renamed-201.txt")
     assert small["returned"] == small["bytes"] == 8 and "cut_to_fit" not in small
+
+
+async def test_raw_chunks_stream_a_range_of_any_length(call):
+    # The shared raw-range reader: a 3 MiB range (past the bytes route's 64 KiB) ends at the end of the disk.
+    size = (1 << 20) + 1474560
+    data = b"".join([c async for c in srv._raw_chunks("hidden", "", 1 << 19, 3 << 20)])
+    assert len(data) == size - (1 << 19)
+    boot, _ = await srv.client.get("disks", "hidden", "bytes", params={"offset": 1 << 20, "length": 64})
+    import base64 as b64
+    assert data[(1 << 19):(1 << 19) + 64] == b64.b64decode(boot["base64"])
+    inside = b"".join([c async for c in srv._raw_chunks("hidden", "at:1048576", 510, 2)])
+    assert inside == b"\x55\xaa"
