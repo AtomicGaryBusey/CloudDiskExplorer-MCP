@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `350fb7d`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `1cd8cf0`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -151,6 +151,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   bytes.
   The hexdump is built here from the bytes, not taken from cdexp's `hex`; other encodings are cut to fit a page
   (`returned`, `cut_to_fit`). `cdexp_read_file` is cut the same way (`_fit_bytes`).
+- **udf-history** is offered without its `extract` option, which writes files outside the export root; its
+  data_runs lead to the range tools instead.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
@@ -271,7 +273,6 @@ before relying on it. When it was created, it matched an independent `ast` count
     UserAssist, RecentDocs, RunMRU, browser history, .evt and pcap (asked 2026-10-21; CDE queue item 7).
     SAM and network settings landed in cdexp 2f45384 as `cdexp_accounts` and `cdexp_network`;
   - per-entry exFAT offsets;
-  - UDF old directory versions on write-once (VAT) media (FAT deleted entries and orphans landed in 0bed38b).
 - After the parsers in CDE's queue: an unallocated-space view and keyword search across a volume. Signature
   carving is backlogged by the owner, and will not be built after the parsers. Hash-set lookup (NSRL,
   known-bad) and case notes or bookmarks are on CDE's backlog.

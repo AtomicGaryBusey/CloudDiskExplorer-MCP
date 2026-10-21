@@ -29,6 +29,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
+from urllib.parse import unquote
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -62,6 +63,8 @@ long_name says whether the long name is tied to it; contents says whether its by
 free" is an assumption; "clusters in use again" and "first cluster ambiguous" are not read). Windows 11 clears
 the high 16 bits of a deleted FAT32 file's first cluster, so on large volumes a directly deleted file is often
 ambiguous. A reformatted FAT volume's old directories: cdexp_run_analysis kind fat-orphans.
+Deleted exFAT entries (cdexp 1cd8cf0+) carry exfat_recovery the same way. Deleted UDF folders and earlier
+directory versions on a disc: cdexp_run_analysis kind udf-history.
 Raw bytes at any offset of a disk or volume (partition tables, boot sectors, unallocated space): cdexp_read_bytes.
 A range carved by offset and size, with no indexed file: hash it with cdexp_hash_range, export it with cdexp_export_range.
 A file system the partition table does not list opens as volume "at:OFFSET" (bytes), in every volume tool.
@@ -100,7 +103,7 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
-                     "parent_path", "fat_recovery"]
+                     "parent_path", "fat_recovery", "exfat_recovery"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -128,6 +131,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
                        "label_b"}),
     "check-archive": frozenset(),
     "fat-orphans": frozenset(),
+    "udf-history": frozenset(),  # its `extract` writes files outside the export root: not offered
 }
 DIFF_FEATURE = "diff-filters"
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
@@ -138,6 +142,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "index-slack": ["csv", "json", "bodyfile"], "timeline": ["bodyfile"], "collect": ["txt"],
     "diff": ["txt", "json"], "check-archive": ["txt", "json", "csv"], "pageranges": ["txt"],
     "check-disk": ["txt", "json"], "check-image": ["txt", "json"], "fat-orphans": ["csv", "json"],
+    "udf-history": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -147,6 +152,7 @@ DISK_ANALYSES: dict[str, frozenset[str]] = {
 AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
+    "udf-history",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -229,7 +235,7 @@ def _ref(ref: int | str | None) -> int | str | None:
 
 def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     out = {k: entry.get(k) for k in BRIEF_FIELDS}
-    for key in ("link", "stream", "reparse", "fat_recovery"):  # fat_recovery: how far a deleted FAT entry holds
+    for key in ("link", "stream", "reparse", "fat_recovery", "exfat_recovery"):  # how far a deleted entry holds
         if entry.get(key):
             out[key] = entry[key]
     streams = entry.get("streams") or {}
@@ -410,8 +416,12 @@ async def cdexp_ls(
             next_offset = offset + len(page) if more else None
             # Past the end (an offset beyond the last entry) the count is not known from this page.
             total = None if more or (not rows and offset) else offset + len(page)
-    return {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
-            "total": total, "next_offset": next_offset, "entries": page}
+    out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
+           "total": total, "next_offset": next_offset, "entries": page}
+    note = headers.get("X-Cdexp-Note")
+    if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
+        out["note"] = _visible(unquote(note))
+    return out
 
 
 @mcp.tool(annotations=READ)
@@ -2030,6 +2040,11 @@ async def cdexp_run_analysis(
       cdexp_read_bytes / cdexp_hash_range / cdexp_export_range at data_offset for size bytes, on the same
       volume, only when contents is "contiguous and free" (and even then the run is an assumption). No
       options.
+    - udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or
+      in an earlier directory version on write-once media), found by reading the whole volume for file entries:
+      path, kind, size, earlier_names, versions, contents ("recorded" means the data is where data_runs say),
+      data_runs ("OFFSET+LENGTH;..." volume byte ranges: read, hash or export each with the range tools on the
+      same volume), times, sha256. No options (cdexp's extract writes outside the export root).
     - diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot.
       other_disk: saved disk name (required); other_volume: label (required); only: list of "added",
       "removed", "modified", "moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to
@@ -2043,8 +2058,8 @@ async def cdexp_run_analysis(
       Azure page blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase
       (E01) image's chunk checksums and stored hashes. No options.
     """
-    if kind == "fat-orphans":
-        await _require("fat-orphans", "0bed38b")  # an older cdexp has no such kind
+    if kind in ("fat-orphans", "udf-history"):
+        await _require(kind, "0bed38b" if kind == "fat-orphans" else "1cd8cf0")  # an older cdexp has no such kind
     options = dict(options or {})
     disk_level = kind in DISK_ANALYSES
     if disk_level and volume is not None:

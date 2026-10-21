@@ -1656,3 +1656,39 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
         kw.update(max_matches=rng.randint(1, 4), context=rng.choice([0, 1, 3, 48]),
                   length=rng.choice([None, rng.randint(1, 40)]))
         assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
+
+
+async def test_udf_history_is_an_analysis_without_extract(call, monkeypatch):
+    with pytest.raises(ToolFailed, match="extract"):
+        await call("cdexp_run_analysis", disk="fat", volume="0", kind="udf-history", options={"extract": "/tmp/x"})
+
+    async def old():
+        return ["fat-orphans"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no udf-history support.*1cd8cf0"):
+        await call("cdexp_run_analysis", disk="fat", volume="0", kind="udf-history")
+
+
+async def test_ls_passes_cdexps_note_on(call, monkeypatch):
+    import httpx
+    real_get = srv.client.get
+
+    async def noted(*segments, params=None):
+        if segments[-1] == "ls":
+            return [], httpx.Headers({"X-Cdexp-Note": "a%20deleted%20directory%20whose%20first%20cluster%20is%20in"
+                                                       "%20use%20again%1b"})
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", noted)
+    out = await call("cdexp_ls", disk="fat", volume="0", path="@3245600")
+    assert out["note"].startswith("a deleted directory whose first cluster") and "\x1b" not in out["note"]
+
+
+async def test_deleted_exfat_entries_say_whether_their_bytes_were_read(call):
+    await call("cdexp_index_volume", disk="exfat", volume="0", wait_seconds=30)
+    found = await call("cdexp_find", disk="exfat", volume="0", deleted="only")
+    contents = {e["path"]: e["exfat_recovery"]["contents"] for e in found["entries"]}
+    # A deleted file whose clusters were reused is not read as its own (cdexp 1cd8cf0 and later).
+    assert contents["/staging/stale.bin"] == "clusters in use again"
+    assert contents["/trash/deleted.bin"] == "contiguous and free"
