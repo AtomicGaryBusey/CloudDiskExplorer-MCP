@@ -157,6 +157,18 @@ before relying on it. When it was created, it matched an independent `ast` count
     can total more than `size`, and leave out unrecorded extents; cdexp's sha256 covers `size` bytes. Each run
     costs a raw ticket (about 45 ms locally), so 4096 runs take minutes. Mutation-checked in `tests/test_tools.py`
     and `tests/test_export.py`.
+  - **Batch (real-world round 8):** `cdexp_hash_ranges(disk, items, volume, max_seconds)` hashes 1 to 100 items,
+    each `{offset, length}` or `{runs}` plus an optional `label` (at most 64 characters, echoed back), through
+    the same `_hash_one` as `cdexp_hash_range` (16 recovered files had taken 16 calls). Every item is parsed, and
+    the items' total checked against 64 GiB, before anything is read; a malformed one refuses the call, naming
+    `items[i]`. A 1-byte read at offset 0 first makes an unknown disk or a locked volume fail the call, not
+    each item. A past-end or short item gets its own `error`, never a partial hash. `max_seconds` bounds the
+    whole call (`asyncio.timeout` per item on what is left, from `time.monotonic`): an item it cuts short is
+    not an error but the first of `not_hashed` (their indexes, from `next_index`). A FATAL cdexp error stops
+    with `stopped: "error"`. A runs item gives `runs` as a count, and `size` is given once, so 100 items with
+    64-character ASCII labels fit in one page (about 36 KB). An item is started only if a hash-sized placeholder
+    fits in `PAGE_BUDGET - 600` (measured as the SDK sends it), and an item whose real result is longer (a
+    long error) is given back and listed again. Mutation-checked in `tests/test_tools.py`.
   - Not handled: Windows reserved names (`CON`, `NUL.txt`, and so on) in `name` or `folder`. They do not
     matter on macOS or Linux, the only platforms this server runs on.
   - Mutation-checked: removing each of these fails a test in `tests/test_export.py`.

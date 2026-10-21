@@ -18,7 +18,7 @@ EXPECTED_TOOLS = {
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
-    "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
+    "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
     "cdexp_file_types",
 }
 
@@ -1424,6 +1424,185 @@ async def test_hash_range_refuses_bad_runs(call):
     for neither in ({}, {"offset": "0"}, {"length": 1}):
         with pytest.raises(ToolFailed, match="give offset and length .* or runs"):
             await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, **neither)
+
+
+# -- several raw ranges in one call (fat-orphans, udf-history) -----------------------------------
+
+def _digests(item: dict) -> dict:
+    return {k: item[k] for k in ("bytes", "md5", "sha1", "sha256")}
+
+
+async def test_hash_ranges_match_hashlib_item_by_item(call, monkeypatch):
+    import threading
+    loop_thread, seen = threading.get_ident(), []
+    real = srv._absorb
+
+    def absorb(*args):
+        seen.append(threading.get_ident())
+        return real(*args)
+    monkeypatch.setattr(srv, "_absorb", absorb)
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=[
+        {"offset": "0", "length": 512, "label": "boot"},
+        {"runs": "9216+3000;0x0+512;1474000+560", "label": "udf file"},
+        {"offset": "0x2600", "length": 4096},
+        {"offset": str(FLOPPY_SIZE - 100), "length": 1000, "label": "tail"},
+    ])
+    assert seen and loop_thread not in seen
+    assert out["_untrusted"] and out["next_index"] is None and out["not_hashed"] == [] and "stopped" not in out
+    assert out["size"] == FLOPPY_SIZE and all("size" not in i for i in out["items"])
+    boot, runs, plain, tail = out["items"]
+    assert [i["index"] for i in out["items"]] == [0, 1, 2, 3]
+    assert boot["label"] == "boot" and runs["label"] == "udf file" and "label" not in plain
+    assert _digests(boot) == _hashes(await _raw(FLOPPY, 0, 512)) and boot["offset"] == 0
+    joined = await _raw(FLOPPY, 9216, 3000) + await _raw(FLOPPY, 0, 512) + await _raw(FLOPPY, 1474000, 560)
+    assert _digests(runs) == _hashes(joined) and runs["runs"] == 3 and runs["length"] == 4072
+    assert _digests(plain) == _hashes(await _raw(FLOPPY, 0x2600, 4096))
+    assert tail["bytes"] == 100 and "stops at its end" in tail["short"]
+    assert _digests(tail) == _hashes(await _raw(FLOPPY, FLOPPY_SIZE - 100, 100))
+    # The same as cdexp_hash_range gives, one call each.
+    single = await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, runs="9216+3000;0x0+512;1474000+560")
+    assert _digests(single) == _digests(runs)
+
+
+async def test_hash_ranges_an_item_past_the_end_fails_alone(call):
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=[
+        {"offset": str(FLOPPY_SIZE), "length": 1, "label": "past"},
+        {"runs": "0+512;1474000+561"},
+        {"offset": "510", "length": 2},
+    ])
+    past, runs, sig = out["items"]
+    assert "past its end" in past["error"] and past["label"] == "past" and "sha256" not in past
+    assert "past the end of volume at:1048576" in runs["error"] and "sha256" not in runs and runs["runs"] == 2
+    assert sig["sha256"] == _hashes(b"\x55\xaa")["sha256"] and out["not_hashed"] == []
+    # A read that ends early is that item's error, never a hash of what arrived.
+    real = srv._raw_chunks
+
+    def short_at_zero(disk, volume, offset, length):
+        if offset == 0:
+            return slow_chunks([bytes(100)], 0)(disk, volume, offset, length)
+        return real(disk, volume, offset, length)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(srv, "_raw_chunks", short_at_zero)
+        out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY,
+                         items=[{"offset": "0", "length": 512}, {"offset": "510", "length": 2}])
+    assert "ended after 100 of the 512" in out["items"][0]["error"] and "md5" not in out["items"][0]
+    assert out["items"][1]["sha256"] == sig["sha256"]
+
+
+async def test_hash_ranges_max_seconds_stops_between_items(call, monkeypatch):
+    import itertools
+    import types
+    clock = itertools.count(0, 10)
+    # The server's clock alone: httpx's timeouts keep the real one.
+    monkeypatch.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    sized, real_size = [], srv._range_size
+
+    async def range_size(*args):
+        sized.append(args)
+        return await real_size(*args)
+    monkeypatch.setattr(srv, "_range_size", range_size)
+    items = [{"offset": str(n * 512), "length": 512} for n in range(3)]
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items, max_seconds=15)
+    assert [i["index"] for i in out["items"]] == [0] and out["stopped"] == "max_seconds"
+    assert len(sized) == 2  # the disk's check and item 0: nothing is asked of cdexp once the time is up
+    assert out["next_index"] == 1 and out["not_hashed"] == [1, 2] and "not read" in out["note"]
+    monkeypatch.undo()
+    # An item cut short by max_seconds is not hashed (not an error, never part of a hash): it is listed to resume.
+    real = srv._raw_chunks
+
+    def slow_after_zero(disk, volume, offset, length):
+        if offset:
+            return slow_chunks([bytes(256), bytes(256)], 3)(disk, volume, offset, length)
+        return real(disk, volume, offset, length)
+    monkeypatch.setattr(srv, "_raw_chunks", slow_after_zero)
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items, max_seconds=1)
+    assert len(out["items"]) == 1 and "sha256" in out["items"][0]
+    assert out["stopped"] == "max_seconds" and out["next_index"] == 1 and out["not_hashed"] == [1, 2]
+
+
+async def test_hash_ranges_stop_when_cdexp_itself_fails(call, monkeypatch):
+    from clouddiskexplorer_mcp.client import CdexpApiError
+    real = srv._read_range
+
+    async def read_range(disk, volume, spans, *args, **kwargs):
+        if spans[0][0] == 512:
+            raise CdexpApiError(0, "timeout", "cdexp gui did not answer within 600 s")
+        return await real(disk, volume, spans, *args, **kwargs)
+    monkeypatch.setattr(srv, "_read_range", read_range)
+    items = [{"offset": str(n * 512), "length": 512} for n in range(3)]
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items)
+    assert len(out["items"]) == 1 and out["stopped"] == "error" and "did not answer" in out["error"]
+    assert out["next_index"] == 1 and out["not_hashed"] == [1, 2]
+
+
+BAD_ITEMS = [
+    ([{"offset": "0"}], r"items\[0\]: give offset and length"),
+    ([{"offset": "0", "length": 1}, {"runs": "0+1", "length": 1}], r"items\[1\]: give either runs"),
+    ([{"runs": "0+512;"}], r"items\[0\]: runs\[1\] is ''"),
+    ([{"runs": "0+34359738368"}, {"offset": "0", "length": 34359738369}], "total 68719476737 bytes"),
+    ([{"offset": "0", "length": 1, "name": "x"}], "name"),
+    ([{"offset": "0", "length": 1, "label": "x" * 65}], "label"),
+    ([{"offset": "-1", "length": 1}], "offset"),
+    ([], "items"),
+    ([{"offset": "0", "length": 1}] * 101, "items"),
+]
+
+
+async def test_hash_ranges_refuse_bad_items_before_reading(call, monkeypatch):
+    reads = []
+    real = srv._raw_chunks
+
+    def counting(*args):
+        reads.append(args)
+        return real(*args)
+    monkeypatch.setattr(srv, "_raw_chunks", counting)
+    for items, why in BAD_ITEMS:
+        with pytest.raises(ToolFailed, match=why):
+            await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items)
+    assert reads == []
+    with pytest.raises(ToolFailed, match="no_disk"):
+        await call("cdexp_hash_ranges", disk="nonexistent", items=[{"offset": "0", "length": 1}])
+    assert srv.RangeItem(runs="0+1").runs == "0+1"  # the limits themselves are taken
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY,
+                     items=[{"offset": "0", "length": 1, "label": "x" * 64}])
+    assert out["items"][0]["label"] == "x" * 64
+
+
+async def test_hash_ranges_stay_within_the_page_budget(call, texts):
+    # 100 items with the longest labels fit in one page.
+    items = [{"offset": str(FLOPPY_SIZE - 100 + n), "length": 1, "label": "x" * 64} for n in range(100)]
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items)
+    assert len(out["items"]) == 100 and out["next_index"] is None and len(texts[-1].encode()) <= PAGE_BUDGET
+    # Results with notes do not: the call stops at the page budget, with nothing hashed and dropped.
+    notes = [{"runs": "0+512;256+512", "label": "é" * 64} for _ in range(100)]
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=notes)
+    assert out["stopped"] == "page_budget" and len(texts[-1].encode()) <= PAGE_BUDGET
+    n = len(out["items"])
+    assert 0 < n < 100 and out["next_index"] == n and out["not_hashed"] == list(range(n, 100))
+    assert all("overlapping_runs" in i for i in out["items"])
+
+
+async def test_hash_ranges_read_no_item_they_cannot_report(call, monkeypatch, texts):
+    reads = []
+    real = srv._raw_chunks
+
+    def counting(*args):
+        reads.append(args)
+        return real(*args)
+    monkeypatch.setattr(srv, "_raw_chunks", counting)
+    items = [{"offset": str(n), "length": 1, "label": "é" * 64} for n in range(100)]
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items)
+    n = len(out["items"])
+    assert out["stopped"] == "page_budget" and n < 100 and len(reads) == n
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+    # A result much longer than a hash (a long error) is given back, and the item listed again, not overflowed.
+    async def failing(*args, **kwargs):
+        raise srv.ToolError("e" * 30000)
+    monkeypatch.setattr(srv, "_read_range", failing)
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items)
+    n = len(out["items"])
+    assert out["stopped"] == "page_budget" and n == 1 and out["not_hashed"][0] == 1
+    assert all(i["error"] == "e" * 30000 for i in out["items"]) and len(texts[-1].encode()) <= PAGE_BUDGET
 
 
 async def test_deleted_fat_entries_say_how_far_they_can_be_trusted(call):

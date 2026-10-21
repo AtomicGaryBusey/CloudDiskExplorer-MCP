@@ -1783,17 +1783,143 @@ async def cdexp_hash_range(
     `size` bytes, so to compare with it, shorten the last run until the runs total `size`."""
     await _require("raw-read", "415b92b")
     runs_given = _spans(offset, length, runs)
+    start = None if runs_given else _offset(offset)  # type: ignore[arg-type]
+    return {"disk": disk, "volume": volume or None,
+            **await _hash_one(disk, volume, start, length, runs_given, max_seconds)}
+
+
+async def _hash_one(disk: str, volume: str, start: int | None, length: int | None,
+                    runs_given: list[tuple[int, int]] | None, max_seconds: float) -> dict[str, Any]:
+    """cdexp_hash_range's result (without disk and volume) for one range (start, length) or runs: its hashes, or
+    an error, never a hash of part of it."""
     if runs_given is None:
-        start = _offset(offset)  # type: ignore[arg-type]
+        assert start is not None and length is not None
         size = await _range_size(disk, volume, start)
         got = await _read_range(disk, volume, [(start, length)], size, max_seconds, {"bytes": 0})
-        return {"disk": disk, "volume": volume or None, "offset": start, "length": length, "size": size, **got,
+        return {"offset": start, "length": length, "size": size, **got,
                 **_short(volume, size, start, length, got["bytes"])}
     size = await _range_size(disk, volume, runs_given[0][0])
     _check_runs(volume, size, runs_given)
     got = await _read_range(disk, volume, runs_given, size, max_seconds, {"bytes": 0}, whole=True)
-    return {"disk": disk, "volume": volume or None, "runs": _run_list(runs_given),
-            "length": sum(n for _, n in runs_given), "size": size, **got, **_overlaps(runs_given)}
+    return {"runs": _run_list(runs_given), "length": sum(n for _, n in runs_given), "size": size, **got,
+            **_overlaps(runs_given)}
+
+
+HASH_RANGES_MAX, RANGE_LABEL_MAX = 100, 64
+RANGES_ROOM = PAGE_BUDGET - 600  # an item is added only while the page keeps room for the stop note
+
+
+def _sent_bytes(result: dict[str, Any]) -> int:
+    """Bytes of a whole tool result as the SDK sends it: pydantic JSON indented by 2, UTF-8."""
+    return len(pydantic_core.to_json(result, indent=2, fallback=str))
+
+
+class RangeItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offset: RangeOffset = None
+    length: OptionalLength = None
+    runs: Runs = ""
+    label: Annotated[str, Field(max_length=RANGE_LABEL_MAX, description=(
+        "Your own name for this item (at most 64 characters), given back with its result"))] = ""
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_hash_ranges(
+    disk: Disk,
+    items: Annotated[list[RangeItem], Field(min_length=1, max_length=HASH_RANGES_MAX, description=(
+        "1 to 100 ranges, each {offset, length} or {runs}, as cdexp_hash_range takes them, with an optional "
+        "label. At most 64 GiB in all"))],
+    volume: RangeVolume = "",
+    max_seconds: Annotated[float, Field(ge=1, le=RANGE_SECONDS_MAX, description=(
+        "Give up after this long (default 300 s), for all the items together. An item not read to its end by "
+        "then is not hashed (listed in not_hashed, from next_index), never given a hash of part of it"))
+    ] = RANGE_SECONDS,
+) -> dict[str, Any]:
+    """cdexp_hash_range for several raw ranges in one call: the files fat-orphans or udf-history recover, each
+    by offset and length or by its data_runs, on one disk or volume. Each item's result has its `index` in
+    items, its `label`, `bytes`, md5, sha1 and sha256 (with `short` and `overlapping_runs` as cdexp_hash_range
+    gives them), or its own `error`: a range past the end, or one that ends short, fails alone, and none has a
+    hash of part of it. A runs item gives `runs` as a count, not the list. Items are read in order; when
+    max_seconds or the page budget stops the call, the items from `next_index` on are listed in `not_hashed`
+    (their indexes): none of them was hashed in part. A malformed item, or more than 64 GiB in all, refuses the
+    call before anything is read."""
+    await _require("raw-read", "415b92b")
+    planned = []
+    for i, item in enumerate(items):
+        try:
+            runs_given = _spans(item.offset, item.length, item.runs)
+        except ToolError as exc:
+            raise ToolError(f"items[{i}]: {exc}") from None
+        start = None if runs_given else _offset(item.offset)  # type: ignore[arg-type]
+        planned.append((start, item.length, runs_given))
+    if (total := sum(sum(r for _, r in runs) if runs else n or 0 for _, n, runs in planned)) > RANGE_MAX:
+        raise ToolError(f"the items total {total} bytes: at most {RANGE_MAX} (64 GiB) are hashed in one call")
+    await _range_size(disk, volume, 0)  # an unknown disk, or a locked volume, fails the call, not each item
+    deadline = time.monotonic() + max_seconds
+    results: list[dict[str, Any]] = []
+    stopped = error = size = None
+
+    def result() -> dict[str, Any]:
+        rest = list(range(len(results), len(items)))
+        out: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume or None, "size": size,
+                               "items": results, "next_index": len(results) if rest else None, "not_hashed": rest}
+        if stopped:
+            out["stopped"], out["note"] = stopped, RANGES_STOP[stopped]
+        if error:
+            out["error"] = error
+        return out
+
+    for i, (start, length, runs_given) in enumerate(planned):
+        head: dict[str, Any] = {"index": i, **({"label": items[i].label} if items[i].label else {})}
+        # Stop before reading an item whose hashes would not fit, so (short notes and errors aside) nothing is
+        # hashed and then dropped.
+        placeholder = {**head, "offset": start or 0, "length": length or 0, "bytes": length or 0, "md5": "0" * 32,
+                       "sha1": "0" * 40, "sha256": "0" * 64}
+        results.append(placeholder)
+        too_big = _sent_bytes(result()) > RANGES_ROOM
+        results.pop()
+        if too_big:
+            stopped = "page_budget"
+            break
+        if (left := deadline - time.monotonic()) <= 0:
+            stopped = "max_seconds"
+            break
+        try:
+            async with asyncio.timeout(left):
+                got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX)
+        except TimeoutError:
+            stopped = "max_seconds"
+            break
+        except CdexpApiError as exc:
+            if exc.code in FATAL:
+                stopped, error = "error", _describe(exc)
+                break
+            got = {"error": _describe(exc)}
+        except ToolError as exc:
+            got = {"error": str(exc)}
+        if got.get("size") is not None:
+            size = got["size"]
+        got.pop("size", None)
+        if runs_given is not None and "runs" in got:
+            got["runs"] = len(runs_given)
+        elif runs_given is not None:
+            got = {"runs": len(runs_given), **got}
+        elif "offset" not in got:
+            got = {"offset": start, "length": length, **got}
+        results.append({**head, **got})
+        if _sent_bytes(result()) > RANGES_ROOM:  # longer than the placeholder (a note, an error): given again next call
+            results.pop()
+            stopped = "page_budget"
+            break
+    return result()
+
+
+RANGES_STOP = {
+    "max_seconds": "stopped at max_seconds: the items in not_hashed were not read; call again with them",
+    "page_budget": "stopped at the page budget (about 40 KB): call again with the items in not_hashed",
+    "error": "stopped: cdexp itself failed (error says how); call again with the items in not_hashed once it answers",
+}
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True))

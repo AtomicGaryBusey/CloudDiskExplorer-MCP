@@ -86,6 +86,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_search_files` | Find text in many files at once, selected as `cdexp_find` selects them (`name`, `under`, `deleted`, `exclude`; files only): the files with matches, the files skipped and why, and `next_offset` to continue when a cap (`max_files`, `max_total_matches`, `total_max_bytes`, the page) stopped the run; `pattern` can be a list of up to 64 literals (`pattern_index`) |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
 | `cdexp_hash_range` | MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume (a file carved by offset and size, a partition), up to 64 GiB, no index needed. `short` says when the range runs past the end; a range not read to its end within `max_seconds` fails, never giving a partial hash. Or `runs` (`OFFSET+LENGTH;...`, as udf-history's `data_runs` give them, at most 4096): a file in several pieces, read in that order and hashed as one; each run must be read whole |
+| `cdexp_hash_ranges` | `cdexp_hash_range` for 1 to 100 ranges in one call (the files `fat-orphans` or `udf-history` recover): each item `{offset, length}` or `{runs}`, with an optional `label` given back. Each item has its hashes or its own error, never a partial hash; at most 64 GiB in all. When `max_seconds` (for the whole call) or the page budget stops it, the items not hashed are listed from `next_index` |
 | `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, iOS and Android settings, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
@@ -239,7 +240,7 @@ It was last checked against cdexp `dff625b`.
 | FAT times as the writer's local clock, marked `local_times` (older builds shifted them by the examining machine's zone) | `2257396` |
 | Deleted exFAT entries with `exfat_recovery`, `cdexp_ls` notes on an empty deleted directory, `cdexp_run_analysis` kind `udf-history` | `1cd8cf0` (feature `udf-history`) |
 | Deleted FAT entries with `fat_recovery`; `cdexp_run_analysis` kind `fat-orphans` | `0bed38b` (features `fat-deleted`, `fat-orphans`) |
-| `cdexp_read_bytes`, `cdexp_search_bytes`, `cdexp_hash_range`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
+| `cdexp_read_bytes`, `cdexp_search_bytes`, `cdexp_hash_range`, `cdexp_hash_ranges`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
 | `cdexp_file_types` path items with cdexp's own `file_type` and `type_mismatch` (ours beside them as `signature`, with `agree`); older builds get ours alone | `a21ac27` (feature `file-types`) |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
 
