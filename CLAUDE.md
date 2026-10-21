@@ -67,6 +67,11 @@ images without downloading the whole disk.
   `locate`/`place`. Leave these out of v1.
 - **Local config:** add, remove, unlock and unlock-image. Never pass a URL that an agent supplied to
   `add` without a person's approval: `@FILE` makes cdexp read a local file.
+- **Nested images (allowed since cdexp 2ecf682, owner-approved):** `open-inner` opens an image *file on a
+  saved disk* as a transient disk. It is in memory only, never in sources.json, so it fits the saved-names
+  rule. Closing uses `DELETE /api/disks/{name}`, which also removes **saved** disks. `cdexp_close_inner`
+  therefore deletes only a name that cdexp lists as transient and that no saved disk shares; there is a
+  test that removing this guard fails.
 - **Writes files:** cp, collect, export, `--extract*`, and analysis results. Allow output only
   under a root that the user configures.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and

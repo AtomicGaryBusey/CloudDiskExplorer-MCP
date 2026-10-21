@@ -79,6 +79,11 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     hive = _hive_archive(work)
     if hive:
         images["winreg"] = hive
+    # A case folder holding a disk image as a file, for cdexp_open_inner.
+    case = work / "case.tar"
+    with tarfile.open(case, "w") as tar:
+        tar.add(images["floppy"], arcname="evidence/usb.img")
+    images["case"] = case
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env

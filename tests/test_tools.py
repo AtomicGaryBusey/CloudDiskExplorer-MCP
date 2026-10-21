@@ -16,6 +16,7 @@ EXPECTED_TOOLS = {
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
+    "cdexp_open_inner", "cdexp_close_inner",
 }
 
 
@@ -51,7 +52,8 @@ async def test_only_the_read_only_tools_are_offered():
 
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
-    assert {d["name"] for d in disks["disks"]} - {"winreg"} == {"chain", "floppy", "http", "meta", "ntfs"}
+    saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
+    assert saved - {"winreg"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -669,6 +671,46 @@ async def test_new_routes_need_the_feature(call, monkeypatch):
     monkeypatch.setattr(srv.client, "get", old_info)
     with pytest.raises(ToolFailed, match="no registry support"):
         await call("cdexp_registry", disk="ntfs", volume="0", hive="/x")
+
+
+async def test_open_inner_browses_an_image_inside_a_saved_disk_and_closes_it(call):
+    await call("cdexp_index_volume", disk="case", volume="0", wait_seconds=30)
+    opened = await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/usb.img")
+    name = opened["name"]
+    assert name.startswith("inner-") and opened["transient"] and opened["volumes"]
+    assert (await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/usb.img"))["name"] == name
+    listed = {d["name"]: d for d in (await call("cdexp_list_disks"))["disks"]}
+    assert listed[name].get("transient") is True
+    label = opened["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk=name, volume=label, wait_seconds=30)
+    root = await call("cdexp_ls", disk=name, volume=label)
+    assert "README.TXT" in {e["name"] for e in root["entries"]}
+    await call("cdexp_close_inner", disk=name)
+    assert name not in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+
+
+async def test_close_inner_never_removes_a_saved_disk(call):
+    with pytest.raises(ToolFailed, match="not a transient disk"):
+        await call("cdexp_close_inner", disk="ntfs")
+    assert "ntfs" in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+
+
+async def test_timezone_says_which_finding_to_use(call, monkeypatch):
+    found = [{"source": "Windows registry", "location": "system", "artifact": "/Windows/System32/config/SYSTEM",
+              "name": "Pacific Standard Time", "standard_offset": -480, "active_offset": -420},
+             {"source": "Windows registry", "location": "elsewhere", "artifact": "/Users/x/SYSTEM",
+              "name": "UTC", "standard_offset": 0, "active_offset": 0}]
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"volume": "0", "fs_type": "ntfs", "found": [dict(f) for f in found]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert "Pacific Standard Time" in out["use"] and "UTC-07:00" in out["use"]
+    assert "claim to corroborate" in out["caution"]
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

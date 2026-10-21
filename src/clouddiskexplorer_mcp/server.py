@@ -257,9 +257,11 @@ async def cdexp_server_info() -> dict[str, Any]:
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_list_disks() -> dict[str, Any]:
-    """The disks saved in cdexp, by name, with a description of each source (SAS tokens removed)."""
+    """The disks saved in cdexp, by name, with a description of each source (SAS tokens removed), and the
+    images opened inside them with cdexp_open_inner (transient: true; gone when cdexp gui stops)."""
     data, _ = await client.get("disks")
-    return {"disks": [{"name": d.get("name"), "description": d.get("description")} for d in data]}
+    return {"disks": [{"name": d.get("name"), "description": d.get("description"),
+                       **({"transient": True} if d.get("transient") else {})} for d in data]}
 
 
 @mcp.tool(annotations=READ)
@@ -807,7 +809,8 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     finds: the Windows registry (TimeZoneInformation of the control set in use, transaction logs replayed),
     Unix zoneinfo (/etc/localtime, /etc/timezone), and on exFAT the UTC offsets stored with timestamps
     (macOS writes those with the sign inverted; the finding's notes say so). Use it to read local times in
-    logs and documents. Needs the volume's index. An empty `found` means no setting was found, not UTC."""
+    logs and documents. Needs the volume's index. An empty `found` means no setting was found, not UTC.
+    Prefer a Windows finding with location "system"; `use` names it when there is one."""
     await _require("timezone")
     data, _ = await client.get("disks", disk, "volumes", volume, "timezone")
     for finding in data.get("found", []):
@@ -819,6 +822,15 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         if isinstance(finding.get("offsets"), dict):
             finding["offsets_utc"] = {_utc_offset(int(k)) or k: n for k, n in finding["offsets"].items()}
     data["offsets_are"] = "minutes east of UTC (the *_utc fields say the same as UTC+HH:MM)"
+    found = data.get("found", [])
+    system = next((f for f in found if f.get("location") == "system" and not f.get("error")), None)
+    if system is not None:
+        data["use"] = (f"the system's own setting: {system.get('artifact')} ({system.get('name')}, "
+                       f"{system.get('active_offset_utc') or system.get('standard_offset_utc')} in effect)")
+    if any(f.get("location") in ("older installation", "elsewhere") for f in found):
+        data["caution"] = ("findings with location \"older installation\" are an earlier Windows' setting, and "
+                           "\"elsewhere\" (a collection, an archive, or a copy anyone could put in any folder) is "
+                           "a claim to corroborate, not the system's setting")
     return {"_untrusted": UNTRUSTED, **data}
 
 
@@ -865,6 +877,42 @@ async def cdexp_registry(
             "next_subkey_offset": end_s if end_s < len(subkeys) else None,
             "values_total": len(values), "values": page_values,
             "next_value_offset": end_v if end_v < len(values) else None}
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True, idempotent_hint=True))
+@cdexp_errors
+async def cdexp_open_inner(
+    disk: Disk,
+    volume: Volume,
+    path: Annotated[str, Field(description="The image file on the volume: a VMDK, VHD/VHDX, raw image, E01, "
+                                           "ISO, DMG or any other image or archive cdexp reads")],
+) -> dict[str, Any]:
+    """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
+    folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
+    (inner-...), usable with every other tool, until cdexp_close_inner or until cdexp gui stops. Opening
+    the same file again gives the same name. The volume must be indexed. Needs cdexp 2ecf682 or later."""
+    await _require("open-inner")
+    opened = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})
+    return {"_untrusted": UNTRUSTED, **opened,
+            "note": f"use disk={opened.get('name')!r} with the other tools; it is not saved, and is forgotten "
+                    "when cdexp gui stops or with cdexp_close_inner"}
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                                      open_world_hint=False))
+@cdexp_errors
+async def cdexp_close_inner(disk: Annotated[str, Field(description="A transient disk's name, from cdexp_open_inner")]) -> dict[str, Any]:
+    """Forget an image opened with cdexp_open_inner. Only transient disks can be closed: saved disks are a
+    person's to remove, with cdexp remove."""
+    # DELETE /api/disks/{name} also removes saved disks from cdexp's configuration, so close only a name
+    # cdexp lists as transient, and never one a saved disk shares.
+    disks, _ = await client.get("disks")
+    matching = [d for d in disks if d.get("name") == disk]
+    if not matching or not all(d.get("transient") for d in matching):
+        raise ToolError(f"{disk!r} is not a transient disk opened with cdexp_open_inner; saved disks are removed "
+                        "by a person with cdexp remove")
+    removed, _ = await client.request("DELETE", "disks", disk)
+    return removed
 
 
 TRIAGE_FILTERS: list[tuple[str, str]] = [
