@@ -57,6 +57,28 @@ def default_name(disk: str, volume: str, when: str) -> str:
     return "_".join(_UNSAFE.sub("-", part).strip("-.") or "-" for part in (disk, volume, when))
 
 
+# A range export's one file: a plain name, never a path, never hidden, never one of the export's own files.
+_FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._ -]{0,199}")
+RESERVED = frozenset({LOG_NAME.casefold(), MANIFEST_NAME.casefold()})  # casefold: APFS folds case
+
+
+def file_name(name: str) -> str:
+    """An agent's name for a range export's file, refused unless it is plainly safe (never altered silently)."""
+    if not _FILE_NAME.fullmatch(name) or name.endswith((".", " ")):
+        raise ExportError("name must be a plain file name: letters, digits, '.', '_', '-' and spaces, not starting "
+                          f"with a dot or ending in a dot or space, at most 200 characters: {name!r}")
+    if name.casefold() in RESERVED:
+        raise ExportError(f"name {name!r} is the export's own provenance log or manifest: choose another")
+    return name
+
+
+def range_file_name(disk: str, volume: str, offset: int, length: int) -> str:
+    """DISK-VOLUME-OFFSET-LENGTH.bin, in characters safe on any filesystem ("disk" for the whole disk)."""
+    def safe(part: str) -> str:
+        return _UNSAFE.sub("-", part).strip("-.")[:80] or "disk"
+    return file_name(f"{safe(disk)}-{safe(volume)}-{offset}-{length}.bin")
+
+
 def _parts(name: str) -> list[str]:
     parts = name.replace("\\", "/").split("/")
     if name.startswith("/") or any(p in ("", ".", "..") for p in parts):
@@ -112,8 +134,18 @@ def root_log(base: Path) -> Path:
 
 
 def create_log(path: Path) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
-    os.close(fd)
+    os.close(create_file(path))
+
+
+def create_file(path: Path) -> int:
+    """A new private file, open for writing: never an existing file, never through a symbolic link."""
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+
+
+def write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
 
 
 class Manifest:

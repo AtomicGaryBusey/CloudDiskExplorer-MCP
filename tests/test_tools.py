@@ -16,7 +16,7 @@ EXPECTED_TOOLS = {
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
-    "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
+    "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
 
@@ -1250,3 +1250,80 @@ async def test_read_files_cuts_a_large_item_instead_of_leaving_it_out(call, inde
 async def test_decode_time_takes_a_packed_dos_value(call):
     out = await call("cdexp_decode_time", values=["0x46788852"], format="dos")
     assert out["items"][0]["local"] == "2015-03-24T17:02:36"
+
+
+# -- raw ranges: hashes ------------------------------------------------------------------------
+
+HIDDEN_SIZE = (1 << 20) + 1474560
+
+
+async def _raw(volume: str, offset: int, length: int) -> bytes:
+    return b"".join([c async for c in srv._raw_chunks("hidden", volume, offset, length)])
+
+
+def _hashes(data: bytes) -> dict:
+    import hashlib
+    return {"bytes": len(data), "md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
+            "sha256": hashlib.sha256(data).hexdigest()}
+
+
+async def test_hash_range_matches_hashlib_and_says_where_it_stops(call, monkeypatch):
+    # The FAT image inside the disk: exactly the bytes of the floppy, ending at the end of the disk.
+    floppy = await call("cdexp_hash_range", disk="hidden", offset="0x100000", length=1474560)
+    assert {k: floppy[k] for k in ("bytes", "md5", "sha1", "sha256")} == _hashes(await _raw("", 1 << 20, 1474560))
+    assert floppy["size"] == HIDDEN_SIZE and "short" not in floppy and floppy["volume"] is None
+    # Past the end: what was there is hashed, and the result says so.
+    tail = await call("cdexp_hash_range", disk="hidden", offset=str(1 << 19), length=3 << 20)
+    assert tail["bytes"] == HIDDEN_SIZE - (1 << 19) and "stops at its end" in tail["short"]
+    assert tail["sha256"] == _hashes(await _raw("", 1 << 19, 3 << 20))["sha256"]
+    # Offsets in a volume count from its first byte.
+    sig = await call("cdexp_hash_range", disk="hidden", volume="at:1048576", offset="510", length=2)
+    assert sig["sha256"] == _hashes(b"\x55\xaa")["sha256"] and sig["volume"] == "at:1048576"
+    # Many blocks, handed to the worker in order.
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 4096)
+    again = await call("cdexp_hash_range", disk="hidden", offset=str(1 << 19), length=3 << 20)
+    assert again["sha256"] == tail["sha256"]
+
+
+async def test_hash_range_hashes_off_the_event_loop(call, monkeypatch):
+    import threading
+    loop_thread, seen = threading.get_ident(), []
+    real = srv._absorb
+
+    def absorb(*args):
+        seen.append(threading.get_ident())
+        return real(*args)
+    monkeypatch.setattr(srv, "_absorb", absorb)
+    await call("cdexp_hash_range", disk="hidden", offset="0", length=1 << 20)
+    assert seen and loop_thread not in seen
+
+
+def slow_chunks(pieces: list[bytes], pause: float):
+    """A stand-in for srv._raw_chunks: these pieces, with a pause between them."""
+    async def chunks(disk, volume, offset, length):
+        import asyncio
+        for i, piece in enumerate(pieces):
+            if i:
+                await asyncio.sleep(pause)
+            yield piece
+    return chunks
+
+
+async def test_hash_range_never_reports_part_of_a_range(call, monkeypatch):
+    # Too slow: no hash, never the hash of what had arrived.
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([bytes(512), bytes(512)], 3))
+    with pytest.raises(ToolFailed, match=r"max_seconds.*512 of 1024 bytes.*none is given"):
+        await call("cdexp_hash_range", disk="hidden", offset="0", length=1024, max_seconds=1)
+    # A read that ends early (before the end of the disk) is an error too.
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([bytes(512)], 0))
+    with pytest.raises(ToolFailed, match="ended after 512 of the 1024 bytes"):
+        await call("cdexp_hash_range", disk="hidden", offset="0", length=1024)
+
+
+async def test_hash_range_limits(call):
+    with pytest.raises(ToolFailed):
+        await call("cdexp_hash_range", disk="hidden", offset="0", length=srv.RANGE_MAX + 1)
+    with pytest.raises(ToolFailed, match="past its end"):
+        await call("cdexp_hash_range", disk="hidden", offset=str(HIDDEN_SIZE), length=1)
+    with pytest.raises(ToolFailed, match="no_disk"):
+        await call("cdexp_hash_range", disk="nonexistent", offset="0", length=1)

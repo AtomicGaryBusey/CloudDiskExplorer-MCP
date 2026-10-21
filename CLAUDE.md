@@ -108,8 +108,22 @@ before relying on it. When it was created, it matched an independent `ast` count
   the event loop, refuses a header lacking cdexp's columns, re-hashes only files inside the folder, catches
   every error into the `end` record, and checks cdexp's "Exported N of M" count. Mutation-checked: removing
   each of these fails a test in `tests/test_export.py`.
-- **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). The
-  `raw-ticket` route (any length) is not offered: more than a page of raw bytes belongs in an export, which has none yet.
+- **Range export and hashing (2026-10-21):** a carved file has no indexed entry, so `cdexp_export` and
+  `cdexp_hash_files` cannot reach it. `cdexp_hash_range` and `cdexp_export_range` read any raw range (at most
+  64 GiB) through `_raw_chunks` (the `raw-ticket` route). Range export goes through the **same root**, the same
+  new-folder rule (`_new_folder`, `export.folder`) and both logs, with `export`, `file` and `end` records. Its one
+  file is `DISK-VOLUME-OFFSET-LENGTH.bin`, or the agent's `name`, refused (never altered) unless it is plain ASCII,
+  not starting with a dot, not ending in a dot or space, and not the log's or the manifest's name in any case.
+  It is created with O_EXCL, mode 0600, and fsynced. The hashes are computed while writing, and the file is
+  re-hashed. The disk, the volume and the offset are checked with a 1-byte `bytes` read before any folder is
+  made. It runs inline (bounded by `max_seconds`, at most an hour) rather than as a job, because no cdexp job
+  exists to follow. Hashing and writing run in a worker thread, in 4 MiB blocks. A timeout waits for the write
+  under way before the file is closed. Neither tool gives a hash of part of a range: a timeout or an early end
+  fails. A failed export keeps its partial file and names it in the `end` record. Mutation-checked in
+  `tests/test_export.py` and `tests/test_tools.py`, except fsync, and O_NOFOLLOW, which O_CREAT|O_EXCL already
+  implies.
+- **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). Longer
+  ranges are hashed or exported (above), never returned to the agent.
   The hexdump is built here from the bytes, not taken from cdexp's `hex`; other encodings are cut to fit a page
   (`returned`, `cut_to_fit`). `cdexp_read_file` is cut the same way (`_fit_bytes`).
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If

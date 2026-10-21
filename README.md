@@ -55,7 +55,7 @@ saved disk, for `cdexp_open_inner`.
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
-| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` may write into. Unset (the default): export is off |
+| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` and `cdexp_export_range` may write into. Unset (the default): export is off |
 
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://Agents/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
@@ -82,6 +82,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
 | `cdexp_search_files` | Find text in many files at once, selected as `cdexp_find` selects them (`name`, `under`, `deleted`, `exclude`; files only): the files with matches, the files skipped and why, and `next_offset` to continue when a cap (`max_files`, `max_total_matches`, `total_max_bytes`, the page) stopped the run |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
+| `cdexp_hash_range` | MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume (a file carved by offset and size, a partition), up to 64 GiB, no index needed. `short` says when the range runs past the end; a range not read to its end within `max_seconds` fails, never giving a partial hash |
 | `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, iOS and Android settings, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
@@ -90,6 +91,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password, held by cdexp in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `transient-disks`) |
 | `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault or archive volume, or an Apple disk image, with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
+| `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file) as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
@@ -137,6 +139,19 @@ the export's folder are read); cdexp's notes (EFS ciphertext, WOF decompressed);
 Records are written as each file is copied and flushed to disk. A log with no `end` record belongs to an
 export that was interrupted, for example when the server was killed. The log is ASCII: names keep their
 escapes, so reading it in a terminal cannot run control sequences hidden in them. Files are mode 0600.
+
+`cdexp_export_range` writes a byte range (for example a document carved by offset and size, which has no
+indexed file) as one file, in a new folder made by the same rules, and logs it the same way:
+- the file is `DISK-VOLUME-OFFSET-LENGTH.bin`, or the agent's `name`. A name is refused, never altered, unless
+  it holds only letters, digits, `.`, `_`, `-` and spaces, does not start with a dot or end in a dot or space,
+  and is not the log's or the manifest's name;
+- it is created new (`O_EXCL`), mode 0600, and flushed to disk; the hashes are computed as it is written;
+- the `export` record has the purpose, the requested range, the image and volume details, the versions and
+  the examiner; the `file` record has the source range and the disk's size, the bytes written, the
+  destination, the hashes, `check` (a re-hash of the written file) and `short` when the range ran past the end;
+  the `end` record has the status (`done`, `not_verified` or `failed`), any error, and the bytes written;
+- it runs within the call, up to `max_seconds` (300 s by default, at most an hour). A failure leaves the
+  partly written file in place, and the error and the `end` record name it.
 
 Exported files are evidence. Treat them as possibly malicious, and never run them.
 
@@ -210,7 +225,7 @@ It was last checked against cdexp `558571e`.
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
-| `cdexp_read_bytes`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
+| `cdexp_read_bytes`, `cdexp_hash_range`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
 
 ## Changes that break older callers

@@ -214,3 +214,147 @@ async def test_fat_rows_find_their_exact_entry(call, export_root):
     file, = [r for r in _records(export_root / "fat" / export.LOG_NAME) if r["record"] == "file"]
     assert file["source"]["ref"] == str(file["metadata"]["ref"]) and file["metadata"]["path"] == "/README.TXT"
     assert "metadata_caution" not in file and file["check"]["verified"]
+
+
+# -- range export ------------------------------------------------------------------------------
+
+BAD_NAMES = ("../x", "a/b", "a\\b", ".hidden", "cdexp-mcp-provenance.jsonl", "CDEXP-MANIFEST.CSV", "x\x1by",
+             "trailing.", "trailing ", "C:x", "é.bin", "x" * 201)
+
+
+def test_range_file_names_are_plain_and_never_ours():
+    for name in BAD_NAMES:
+        with pytest.raises(export.ExportError):
+            export.file_name(name)
+    assert export.file_name("carved 0001.docx") == "carved 0001.docx"
+    assert export.range_file_name("hidden", "", 1048576, 512) == "hidden-disk-1048576-512.bin"
+    assert export.range_file_name("..", "at:1048576", 0, 1) == "disk-at-1048576-0-1.bin"
+
+
+def test_range_file_is_new_and_private(tmp_path):
+    existing, link, outside = tmp_path / "e", tmp_path / "l", tmp_path / "outside"
+    existing.write_bytes(b"keep")
+    link.symlink_to(outside)
+    for path in (existing, link):
+        with pytest.raises(OSError):
+            export.create_file(path)
+    assert existing.read_bytes() == b"keep" and not outside.exists()
+    import os
+    fd = export.create_file(tmp_path / "new")
+    os.close(fd)
+    assert ((tmp_path / "new").stat().st_mode & 0o777) == 0o600
+
+
+async def _raw(offset: int, length: int, volume: str = "") -> bytes:
+    import clouddiskexplorer_mcp.server as srv
+    return b"".join([c async for c in srv._raw_chunks("hidden", volume, offset, length)])
+
+
+async def test_range_export_is_off_until_a_person_sets_the_root(call, monkeypatch):
+    monkeypatch.delenv(export.ROOT_ENV, raising=False)
+    with pytest.raises(ToolFailed, match="export is off.*CDEXP_MCP_EXPORT_ROOT"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=512, purpose="test")
+
+
+async def test_range_export_writes_the_range_and_its_provenance(call, export_root):
+    out = await call("cdexp_export_range", disk="hidden", offset="0x100000", length=1474560, folder="carve/one",
+                     name="floppy.img", purpose="the FAT image found at 1 MiB, carved whole")
+    folder, file = export_root / "carve" / "one", export_root / "carve" / "one" / "floppy.img"
+    data = await _raw(1 << 20, 1474560)
+    assert file.read_bytes() == data and (file.stat().st_mode & 0o777) == 0o600
+    assert out["status"] == "done" and out["file"] == str(file) and out["check"] == {"verified": True}
+    assert out["sha256"] == hashlib.sha256(data).hexdigest() and "short" not in out
+    for log in (folder / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
+        assert [r["record"] for r in _records(log)] == ["export", "file", "end"]
+    start, record, end = _records(folder / export.LOG_NAME)
+    assert start["purpose"] == "the FAT image found at 1 MiB, carved whole" and start["cdexp_version"]
+    assert start["requested"] == {"disk": "hidden", "volume": None, "offset": 1 << 20, "length": 1474560}
+    assert start["examiner"]["account"] and start["mcp_server"].startswith("clouddiskexplorer-mcp ")
+    assert start["disk_source"] and start["image"]
+    assert record["source"] == {"disk": "hidden", "disk_source": start["disk_source"], "volume": None,
+                                "offset": 1 << 20, "length": 1474560, "size": (1 << 20) + 1474560}
+    assert record["destination"] == str(file) and record["bytes"] == len(data)
+    assert record["hashes"] == {"md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
+                                "sha256": hashlib.sha256(data).hexdigest()} and record["check"]["verified"]
+    assert end["status"] == "done" and end["error"] is None and end["bytes_written"] == len(data)
+
+
+async def test_range_export_in_a_volume_past_its_end_with_defaults(call, export_root):
+    size = 1474560
+    out = await call("cdexp_export_range", disk="hidden", volume="at:1048576", offset=str(size - 100), length=1000,
+                     purpose="the last 100 bytes of the volume")
+    file = Path(out["file"])
+    assert file.name == f"hidden-at-1048576-{size - 100}-1000.bin" and file.parent.parent == export_root
+    assert file.parent.name.startswith("hidden_at-1048576_")
+    assert file.read_bytes() == await _raw(size - 100, 1000, "at:1048576") and out["bytes"] == 100
+    assert "100 of the 1000 bytes" in out["short"]
+    assert "100 of the 1000 bytes" in _records(file.parent / export.LOG_NAME)[1]["short"]
+
+
+async def test_range_export_refuses_bad_names_before_making_anything(call, export_root):
+    for name in BAD_NAMES:
+        with pytest.raises(ToolFailed, match="name"):
+            await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="test", name=name,
+                       folder="named")
+    with pytest.raises(ToolFailed, match="past its end"):
+        await call("cdexp_export_range", disk="hidden", offset=str(10 << 20), length=16, purpose="test")
+    assert list(export_root.iterdir()) == [] and not (export_root.parent / "x").exists()
+
+
+async def test_range_export_never_reuses_a_folder(call, export_root):
+    await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="first", folder="twice")
+    for folder in ("twice", "TWICE"):
+        with pytest.raises(ToolFailed, match="new folder"):
+            await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="again", folder=folder)
+    with pytest.raises(ToolFailed, match="earlier export"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="again", folder="twice/in")
+    with pytest.raises(ToolFailed, match="folder"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="out", folder="../escape")
+    assert not (export_root.parent / "escape").exists()
+    # Two default folders in one second stay apart.
+    a, b = [await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="default")
+            for _ in range(2)]
+    assert a["folder"] != b["folder"]
+
+
+async def test_a_failed_range_export_is_logged_and_its_partial_file_kept(call, export_root, monkeypatch):
+    import clouddiskexplorer_mcp.server as srv
+    from test_tools import slow_chunks
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 512)
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([b"a" * 1024, b"b" * 1024], 3))
+    with pytest.raises(ToolFailed, match=r"max_seconds.*1024 bytes were written to .*left in place, incomplete"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=2048, purpose="slow", folder="slow",
+                   max_seconds=1)
+    folder = export_root / "slow"
+    assert (folder / "hidden-disk-0-2048.bin").read_bytes() == b"a" * 1024
+    for log in (folder / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
+        records = _records(log)
+        assert [r["record"] for r in records] == ["export", "end"]
+        assert records[1]["status"] == "failed" and "max_seconds" in records[1]["error"]
+        assert records[1]["bytes_written"] == 1024 and records[1]["destination"].endswith("hidden-disk-0-2048.bin")
+
+
+async def test_a_range_export_whose_file_changed_is_not_verified(call, export_root, monkeypatch):
+    real = export.rehash
+    monkeypatch.setattr(export, "rehash", lambda path: {**real(path), "sha256": "0" * 64})
+    out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="check", folder="changed")
+    assert out["status"] == "not_verified" and out["check"]["verified"] is False
+    start, record, end = _records(export_root / "changed" / export.LOG_NAME)
+    assert record["check"]["found"]["sha256"] == "0" * 64 and end["status"] == "not_verified"
+
+
+async def test_a_write_under_way_finishes_before_the_file_is_closed(call, export_root, monkeypatch):
+    # The time runs out while a worker thread is writing: the file is closed only once that write is done, so it
+    # never lands in a closed (or reused) descriptor, and the log counts it.
+    import time
+    import clouddiskexplorer_mcp.server as srv
+    from test_tools import slow_chunks
+    real = srv._absorb
+    monkeypatch.setattr(srv, "_absorb", lambda digests, block, fd: (time.sleep(2), real(digests, block, fd)))
+    monkeypatch.setattr(srv, "RANGE_BLOCK", 512)
+    monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([b"a" * 1024], 0))
+    with pytest.raises(ToolFailed, match="1024 bytes were written"):
+        await call("cdexp_export_range", disk="hidden", offset="0", length=2048, purpose="slow write", folder="w",
+                   max_seconds=1)
+    assert (export_root / "w" / "hidden-disk-0-2048.bin").read_bytes() == b"a" * 1024
+    assert _records(export_root / "w" / export.LOG_NAME)[-1]["bytes_written"] == 1024

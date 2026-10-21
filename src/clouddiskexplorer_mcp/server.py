@@ -1,6 +1,6 @@
-"""MCP tools over the `cdexp gui` HTTP API. Read-only, except cdexp_export.
+"""MCP tools over the `cdexp gui` HTTP API. Read-only, except cdexp_export and cdexp_export_range.
 
-cdexp_export writes files only into the folder a person configured (CDEXP_MCP_EXPORT_ROOT), with a
+cdexp_export and cdexp_export_range write files only into the folder a person configured (CDEXP_MCP_EXPORT_ROOT), with a
 provenance log; without it, export is refused. Left out on purpose (see CLAUDE.md, "Gating"): adding and
 removing saved disks, unlocking, every Azure, AWS and Google Cloud call, and every other way of writing
 files (collect with an output, `extract*` options). Images
@@ -56,6 +56,7 @@ cdexp messages that say "use export" or "cp" mean cdexp_export, which copies fil
 configured (CDEXP_MCP_EXPORT_ROOT) and logs each file's provenance; without that folder it is refused.
 "--extract" options are not offered.
 Raw bytes at any offset of a disk or volume (partition tables, boot sectors, unallocated space): cdexp_read_bytes.
+A range carved by offset and size, with no indexed file: hash it with cdexp_hash_range, export it with cdexp_export_range.
 A file system the partition table does not list opens as volume "at:OFFSET" (bytes), in every volume tool.
 A disk whose source or key is in 1Password opens with cdexp_open_secret_disk or cdexp_unlock: give the
 op:// reference, never a secret; a person approves each use in a dialog, so do not retry a denial.
@@ -1082,6 +1083,117 @@ async def cdexp_hash_files(
     return _batch(items, paths, "not_hashed")
 
 
+# -- raw ranges: hashed, or exported as one file -----------------------------------------------
+
+RANGE_MAX = HASH_MAX
+RANGE_SECONDS, RANGE_SECONDS_MAX = 300, 3600
+RANGE_BLOCK = 4 << 20  # bytes handed to a worker thread at a time
+RangeLength = Annotated[int, Field(ge=1, le=RANGE_MAX, description=(
+    "Bytes from offset (at most 64 GiB). Past the end of the disk or volume, the range stops there, and the "
+    "result says so"))]
+RangeVolume = Annotated[str, Field(description=(
+    "Empty: the disk as the image describes it (an encrypted volume's bytes as stored). A volume label (or "
+    "at:OFFSET): offsets from the volume's first byte, decrypted when it is unlocked"))]
+MaxSeconds = Annotated[float, Field(ge=1, le=RANGE_SECONDS_MAX, description=(
+    "Give up after this long (default 300 s). A range not read to its end has no hash: the tool fails "
+    "instead of reporting a hash of part of it"))]
+
+
+def _offset(text: str) -> int:
+    return int(text, 16) if text[:2].lower() == "0x" else int(text)
+
+
+def _absorb(digests: list, block: bytes, fd: int | None) -> None:
+    """Hash a block (and write it), in a worker thread: hashlib releases the GIL, and a write can wait on disk."""
+    for digest in digests:
+        digest.update(block)
+    if fd is not None:
+        export.write_all(fd, block)
+
+
+async def _range_size(disk: str, volume: str, offset: int) -> int | None:
+    """The size of the disk or volume, from a 1-byte read at offset: an unknown disk or volume, a locked one,
+    or an offset past the end fails here, with cdexp's message, before anything is read or created."""
+    params: dict[str, Any] = {"offset": str(offset), "length": 1}
+    if volume:
+        params["volume"] = volume
+    data, _ = await client.get("disks", disk, "bytes", params=params)
+    size = data.get("size")
+    return int(size) if isinstance(size, int) or (isinstance(size, str) and size.isdigit()) else None
+
+
+async def _read_range(disk: str, volume: str, offset: int, length: int, size: int | None, max_seconds: float,
+                      progress: dict[str, int], fd: int | None = None) -> dict[str, Any]:
+    """MD5, SHA-1 and SHA-256 of the whole range (also written to fd), or an error: never a hash of part of it.
+    progress["bytes"] counts what was hashed (and written) so far."""
+    expected = length if size is None else min(length, size - offset)
+    digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
+    block = bytearray()
+
+    async def flush() -> None:
+        data = bytes(block)
+        block.clear()
+        task = asyncio.ensure_future(asyncio.to_thread(_absorb, digests, data, fd))
+        try:
+            await asyncio.shield(task)
+        finally:
+            if not task.done():  # cancelled or timed out: the write finishes before the caller closes the file
+                await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is None:
+                progress["bytes"] += len(data)
+
+    try:
+        async with asyncio.timeout(max_seconds):
+            stream = _raw_chunks(disk, volume, offset, length)
+            try:
+                async for chunk in stream:
+                    block += chunk
+                    if len(block) >= RANGE_BLOCK:
+                        await flush()
+            finally:
+                await stream.aclose()
+            if block:
+                await flush()
+    except TimeoutError:
+        raise ToolError(f"stopped after max_seconds ({max_seconds:g} s) with {progress['bytes'] + len(block)} of "
+                        f"{expected} bytes read: a hash of part of a range is not the range's hash, so none is "
+                        "given. Raise max_seconds, or split the range") from None
+    if progress["bytes"] != expected:
+        raise ToolError(f"the read ended after {progress['bytes']} of the {expected} bytes in the range: no hash "
+                        "is given for an incomplete read")
+    return {"bytes": progress["bytes"], "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
+            "sha256": digests[2].hexdigest()}
+
+
+def _short(volume: str, size: int | None, offset: int, length: int, got: int) -> dict[str, str]:
+    if got >= length:
+        return {}
+    what = f"volume {volume}" if volume else "the disk"
+    return {"short": f"{what} has {size} bytes: the range stops at its end, so {got} of the {length} bytes "
+                     f"requested from offset {offset} were read"}
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_hash_range(
+    disk: Disk,
+    offset: Offset,
+    length: RangeLength,
+    volume: RangeVolume = "",
+    max_seconds: MaxSeconds = RANGE_SECONDS,
+) -> dict[str, Any]:
+    """MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume, without an index: a file carved by offset
+    and size, a partition, a gap between partitions, unallocated space. `bytes` is what was hashed: less than
+    `length` only where the range runs past the end (`short` says so). The whole range is read, over the
+    network for a cloud disk; a range not read to its end within max_seconds fails, and has no hash."""
+    await _require("raw-read", "415b92b")
+    start = _offset(offset)
+    size = await _range_size(disk, volume, start)
+    got = await _read_range(disk, volume, start, length, size, max_seconds, {"bytes": 0})
+    return {"disk": disk, "volume": volume or None, "offset": start, "length": length, "size": size, **got,
+            **_short(volume, size, start, length, got["bytes"])}
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True))
 async def cdexp_decode_time(
     values: Annotated[list[str], Field(min_length=1, max_length=100, description=(
@@ -1905,6 +2017,115 @@ async def cdexp_export(
     if summary is not None:
         result["export"] = summary
     return result
+
+
+async def _export_header(disk: str, volume: str) -> dict[str, Any]:
+    """What an export's first record says of the image and of this server, as cdexp_export records it."""
+    info, _ = await client.get("info")
+    disk_info, _ = await client.get("disks", disk)
+    sources = {d.get("name"): d.get("description") for d in (await client.get("disks"))[0]}
+    return {
+        "disk_source": sources.get(disk), "image": {k: v for k, v in disk_info.items() if k != "volumes"},
+        # An at:OFFSET volume is not in the partition table's list: it has no entry there.
+        "volume": next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None) if volume else None,
+        "cdexp_version": info.get("version"),
+        "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
+        "examiner": {"host": platform.node(), "account": getpass.getuser()},
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                                      open_world_hint=True))
+@cdexp_errors
+async def cdexp_export_range(
+    disk: Disk,
+    offset: Offset,
+    length: RangeLength,
+    purpose: Annotated[str, Field(min_length=3, max_length=2000, description=(
+        "Why this range is exported, in a sentence (for example \"document carved at sector 2048, 48 KiB\"): "
+        "recorded in the provenance log"))],
+    volume: RangeVolume = "",
+    folder: Annotated[str, Field(max_length=1024, description=(
+        "A NEW folder inside the export root, relative, as cdexp_export takes it. Default: a new folder named "
+        "after the disk, volume and time"))] = "",
+    name: Annotated[str, Field(max_length=200, description=(
+        "The file's name, for example \"carved-0001.docx\": letters, digits, '.', '_', '-' and spaces, not "
+        "starting with a dot; anything else is refused, never altered. Default: DISK-VOLUME-OFFSET-LENGTH.bin"))] = "",
+    max_seconds: MaxSeconds = RANGE_SECONDS,
+) -> dict[str, Any]:
+    """Write a raw byte range of a disk or volume (a file carved by offset and size, a partition, unallocated
+    space) as one file into a new folder of the export root a person configured (CDEXP_MCP_EXPORT_ROOT), so
+    that other tools can open it. Refused while no root is configured. Nothing is ever overwritten.
+
+    The provenance log (cdexp-mcp-provenance.jsonl, in the new folder and in the root's .cdexp-mcp folder) gets
+    an `export` record (purpose, the range, the image, versions, examiner), a `file` record (source range, bytes
+    written, destination, MD5, SHA-1 and SHA-256 computed while writing, and a re-hash of the written file), and
+    an `end` record. A failure is recorded in the `end` record, and a partly written file is left in place and
+    named there. The written bytes are evidence: untrusted, possibly malicious; never run them."""
+    await _require("raw-read", "415b92b")
+    start = _offset(offset)
+    try:
+        base = export.root()
+        file_name = export.file_name(name) if name else export.range_file_name(disk, volume, start, length)
+    except export.ExportError as exc:
+        raise ToolError(str(exc)) from None
+    size = await _range_size(disk, volume, start)  # disk, volume and offset are checked before a folder is made
+    about = await _export_header(disk, volume)
+    try:
+        everything = await asyncio.to_thread(export.root_log, base)
+        target = await asyncio.to_thread(_new_folder, base, folder, disk, volume or "disk")
+    except export.ExportError as exc:
+        raise ToolError(str(exc)) from None
+    except OSError as exc:
+        raise ToolError(f"cannot create the export folder or its log ({type(exc).__name__})") from None
+    logs = [target / export.LOG_NAME, everything]
+    destination = target / file_name
+    progress = {"bytes": 0}
+    status, error, created = "failed", "", False
+    try:
+        await asyncio.to_thread(export.append, logs, [{
+            "record": "export", "kind": "range", "started_at": _utc_now(), "purpose": purpose,
+            "requested": {"disk": disk, "volume": volume or None, "offset": start, "length": length},
+            "folder": str(target), "file_name": file_name, **about}])
+        fd = await asyncio.to_thread(export.create_file, destination)
+        created = True
+        try:
+            got = await _read_range(disk, volume, start, length, size, max_seconds, progress, fd)
+            await asyncio.to_thread(os.fsync, fd)
+        finally:
+            os.close(fd)
+        try:
+            found = await asyncio.to_thread(export.rehash, str(destination))
+            verified = all(found[k] == got[k] for k in ("bytes", "md5", "sha1", "sha256"))
+            check: dict[str, Any] = {"verified": verified, **({} if verified else {"found": found})}
+        except OSError as exc:
+            verified, check = False, {"verified": False, "error": f"cannot read the written file ({type(exc).__name__})"}
+        short = _short(volume, size, start, length, got["bytes"])
+        await asyncio.to_thread(export.append, logs, [{
+            "record": "file", "exported_at": _utc_now(), "file_name": file_name,
+            "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, "offset": start,
+                       "length": length, "size": size},
+            "destination": str(destination), "bytes": got["bytes"],
+            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short}])
+        status = "done" if verified else "not_verified"
+        return {"status": status, "folder": str(target), "file": str(destination), "offset": start,
+                "length": length, **got, "check": check, **short, "provenance_logs": [str(p) for p in logs]}
+    except asyncio.CancelledError:
+        status, error = "interrupted", "the MCP server stopped while the range was written"
+        raise
+    except Exception as exc:
+        error = (_describe(exc) if isinstance(exc, CdexpApiError) else str(exc) if isinstance(exc, ToolError)
+                 else f"{type(exc).__name__} while exporting the range")
+        kept = (f"; {progress['bytes']} bytes were written to {destination}, which is left in place, incomplete"
+                if created else "")
+        raise ToolError(f"{error}{kept}. The provenance log's end record says so") from None
+    finally:
+        try:
+            await asyncio.shield(asyncio.to_thread(export.append, logs, [{
+                "record": "end", "status": status, "error": error or None, "bytes_written": progress["bytes"],
+                "destination": str(destination) if created else None, "ended_at": _utc_now()}]))
+        except OSError:
+            pass
 
 
 # -- jobs -------------------------------------------------------------------------------------
