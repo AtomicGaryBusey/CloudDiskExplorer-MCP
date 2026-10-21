@@ -133,3 +133,76 @@ def test_zero_fill_after_text_is_set_aside():
     assert out["encoding"] == "utf-8" and out["data"].endswith("two\n") and out["trailing_zero_bytes"] == 400
     wide = decode("wide log".encode("utf-16-le") + b"\x00" * 64)
     assert wide["encoding"] == "utf-16le" and wide["data"] == "wide log"
+
+
+# -- from the review of a005ffd and 16e5419 --------------------------------------------------------
+
+import random
+import re as _re
+import threading
+
+
+def _within(seconds: float, work):
+    """Run work in a thread; a hang fails the test instead of hanging it."""
+    out: list = []
+    thread = threading.Thread(target=lambda: out.append(work()), daemon=True)
+    thread.start()
+    thread.join(seconds)
+    assert not thread.is_alive(), "the search did not finish (an endless loop?)"
+    return out[0]
+
+
+@pytest.mark.parametrize("pattern", [r"^\s*$", r".*", r"$", r"a*", r"x?", r"error.*|", r"\b", r"^", r"(?<=x)a",
+                                     r"(?<=xx b)a", r"\Ba"])
+@pytest.mark.parametrize("chunk", [1, 3, 64, 4096, 10**6])
+def test_regex_matches_finditer_even_when_it_can_match_empty(pattern, chunk):
+    rng = random.Random(f"{pattern}{chunk}")
+    body = bytes(rng.choice(b"ab xe\nr") for _ in range(3000))
+    flags = _re.MULTILINE
+    expected = [m.start() for m in _re.finditer(pattern.encode(), body, flags)]
+
+    def run():
+        searcher = Searcher(needles(pattern, ["utf-8"], True, True, multiline=True), 2, 100_000)
+        for i in range(0, len(body), chunk):
+            searcher.feed(body[i:i + chunk])
+        searcher.feed(b"", final=True)
+        return [m["offset"] for m in searcher.matches]
+
+    assert _within(20, run) == expected
+
+
+def test_overflow_says_whether_matches_were_left_out():
+    exact = Searcher(needles("ab", ["utf-8"], True, False), 0, 2)
+    exact.feed(b"ab ab", final=True)
+    assert exact.full and not exact.overflow
+    more = Searcher(needles("ab", ["utf-8"], True, False), 0, 2)
+    more.feed(b"ab ab ab", final=True)
+    assert more.full and more.overflow
+
+
+def test_a_huge_match_is_cut_in_the_preview_with_its_length():
+    searcher = Searcher(needles("a+", ["utf-8"], True, True), 0, 10)
+    searcher.feed(b"b" + b"a" * 5000 + b"b", final=True)
+    match = searcher.matches[0]
+    assert match["length"] == 5000 and match["match_cut"] and len(match["match"]) == 1024
+
+
+def test_an_odd_byte_after_utf16_text_is_reported_not_dropped():
+    out = decode("C:\\Users\\bob".encode("utf-16-le") + b"X")
+    assert out["encoding"] == "utf-16le" and out["data"] == "C:\\Users\\bob" and out["trailing_byte"] == "58"
+
+
+def test_random_binary_is_almost_never_utf16_text():
+    rng = random.Random(7)
+    misread = sum(decode(bytes(rng.randrange(256) for _ in range(64)))["encoding"].startswith("utf-16")
+                  for _ in range(2000))
+    assert misread <= 4  # at most 0.2%
+
+
+def test_a_bom_followed_by_binary_is_not_text():
+    assert decode(b"\xff\xfe" + bytes(range(1, 200)))["encoding"] == "base64"
+
+
+def test_cp1252_never_replaces_undefined_bytes():
+    out = decode(b"plain words with one undefined byte \x81 in them, which cp1252 has no character for")
+    assert out["encoding"] != "cp1252"

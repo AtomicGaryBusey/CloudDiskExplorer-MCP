@@ -16,7 +16,7 @@ Encoding = Literal["auto", "utf-8", "utf-16le", "utf-16be", "cp1252", "latin-1",
 _CP1252_UNDEFINED = frozenset(b"\x81\x8d\x8f\x90\x9d")
 _TEXT_CONTROLS = frozenset(b"\t\n\r\x0c\x1b")  # \x1b: ANSI colour in logs
 STRINGS_MAX = 2000
-UTF16_MIN_BYTES = 16
+UTF16_MIN_BYTES = 32
 
 
 def _utf8(data: bytes) -> str | None:
@@ -47,6 +47,14 @@ def _latin_shape(data: bytes, zero_at: int) -> bool:
     return high_zero >= 0.6 * pairs and low_zero <= 0.1 * pairs
 
 
+def _one_script(body: bytes, codec: str) -> bool:
+    """Most characters from one region of Unicode: the high bytes of 90% of code units within a
+    128-wide window (Cyrillic all 0x04, CJK 0x4E-0x9F), which random bytes seldom are."""
+    highs = sorted(body[1::2] if codec == "utf-16-le" else body[0::2])
+    need = max(1, int(len(highs) * 0.9))
+    return any(highs[i + need - 1] - highs[i] < 128 for i in range(len(highs) - need + 1))
+
+
 def _utf16(data: bytes, codec: str, strict_shape: bool) -> str | None:
     """UTF-16 text, if the bytes decode cleanly and read as text. Without the Latin zero-byte shape
     (Cyrillic, CJK) the bar is higher: no NUL characters and 95% readable, since binary seldom decodes
@@ -58,7 +66,7 @@ def _utf16(data: bytes, codec: str, strict_shape: bool) -> str | None:
         return None
     if strict_shape:
         return text if _readable(text) else None
-    if len(body) < UTF16_MIN_BYTES or "\x00" in text:
+    if len(body) < UTF16_MIN_BYTES or "\x00" in text or not _one_script(body, codec):
         return None
     # Single-byte text (ASCII, cp1252) decodes as printable CJK too; real UTF-16 outside Latin script
     # has few bytes in the printable ASCII range, single-byte text mostly such bytes.
@@ -67,11 +75,18 @@ def _utf16(data: bytes, codec: str, strict_shape: bool) -> str | None:
     return text if sum(1 for c in text if c.isprintable() or c.isspace()) >= 0.95 * len(text) else None
 
 
+def _flag_odd(out: dict, body: bytes) -> dict:
+    """UTF-16 is read in pairs: a last odd byte is not part of the text, so say what it was."""
+    if len(body) % 2:
+        out["trailing_byte"] = body[-1:].hex()
+    return out
+
+
 def _mostly_text(data: bytes) -> bool:
     """Single-byte text in a Windows code page: no NULs, no undefined bytes, hardly any controls."""
-    if not data or 0 in data:
-        return False
-    controls = sum(1 for b in data if (b < 0x20 and b not in _TEXT_CONTROLS) or b == 0x7F or b in _CP1252_UNDEFINED)
+    if not data or 0 in data or any(b in _CP1252_UNDEFINED for b in data):
+        return False  # undefined bytes would be replaced, changing the evidence without saying so
+    controls = sum(1 for b in data if (b < 0x20 and b not in _TEXT_CONTROLS) or b == 0x7F)
     return controls <= len(data) // 100
 
 
@@ -111,16 +126,18 @@ def _auto(data: bytes) -> dict:
             return {"encoding": "utf-8", "bom": True, "data": text}
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         le = data[:2] == b"\xff\xfe"
-        body = data[2: 2 + (len(data) - 2) // 2 * 2]
-        return {"encoding": "utf-16le" if le else "utf-16be", "bom": True,
-                "data": body.decode("utf-16-le" if le else "utf-16-be", errors="replace")}
+        codec = "utf-16-le" if le else "utf-16-be"
+        # A BOM followed by binary is not text: outside the Latin shape, the bar of the shapeless path.
+        text = _utf16(data[2:], codec, strict_shape=_latin_shape(data[2:], 1 if le else 0))
+        if text is not None:
+            return _flag_odd({"encoding": "utf-16le" if le else "utf-16be", "bom": True, "data": text}, data[2:])
     # Before UTF-8: ASCII text in UTF-16 is valid UTF-8 too (a NUL beside every character), while real
     # UTF-8 text almost never has a NUL in every other byte.
     for codec, label, zero_at in (("utf-16-le", "utf-16le", 1), ("utf-16-be", "utf-16be", 0)):
         if _latin_shape(data, zero_at):
             text = _utf16(data, codec, strict_shape=True)
             if text is not None:
-                return {"encoding": label, "data": text}
+                return _flag_odd({"encoding": label, "data": text}, data)
     text = _utf8(data)
     if text is not None and _readable(text):
         return {"encoding": "utf-8", "data": text}
@@ -128,7 +145,7 @@ def _auto(data: bytes) -> dict:
     # cp1252, which would otherwise read it as mojibake.
     text = _utf16(data, "utf-16-le", strict_shape=False)
     if text is not None:
-        return {"encoding": "utf-16le", "data": text}
+        return _flag_odd({"encoding": "utf-16le", "data": text}, data)
     if _mostly_text(data):
         return {"encoding": "cp1252", "data": data.decode("cp1252", errors="replace")}
     return {"encoding": "base64", "data": base64.b64encode(data).decode("ascii")}
@@ -150,6 +167,7 @@ def strings(data: bytes, min_length: int = 4, base_offset: int = 0) -> Iterator[
 
 REGEX_SPAN = 4096        # a regex match is found exactly if it is at most this long
 REGEX_RUNAWAY = 1 << 20  # a regex still growing after this much is taken as it stands
+MATCH_PREVIEW = 1024     # characters of one match shown; a longer one is cut, with its length
 
 
 class Needle:
@@ -199,6 +217,10 @@ class Searcher:
         self.start = 0                                   # stream offset of buffer[0]
         self.next = {n.encoding: 0 for n in needles_}    # stream offset each needle searches from next
         self.matches: list[dict] = []
+        self.overflow = False  # a match was found beyond max_matches
+        # History kept before the next search position: the context, and for a regex enough for a
+        # lookbehind or \b to see what precedes it.
+        self.history = max(context, REGEX_SPAN if any(n.length is None for n in needles_) else 0)
 
     @property
     def full(self) -> bool:
@@ -206,6 +228,7 @@ class Searcher:
 
     def feed(self, chunk: bytes, final: bool = False) -> None:
         if self.full:
+            self.overflow = self.overflow or bool(chunk)
             return
         self.buffer += chunk
         end = self.start + len(self.buffer)
@@ -214,6 +237,8 @@ class Searcher:
         for needle in self.needles:
             pos = self.next[needle.encoding]
             while True:
+                if pos > end:  # past an empty match at the very end: nothing more to find
+                    break
                 m = needle.pattern.search(self.buffer, pos - self.start)
                 if m is None:
                     if final:
@@ -231,6 +256,7 @@ class Searcher:
             self.next[needle.encoding] = pos
         for s, encoding, a, b in sorted(found):
             if self.full:
+                self.overflow = True
                 break
             before_from = max(0, a - self.context)
             if encoding == "utf-16le" and (a - before_from) % 2:
@@ -238,10 +264,13 @@ class Searcher:
             after = self.buffer[b: b + self.context]
             if encoding == "utf-16le":
                 after = after[: len(after) // 2 * 2]
-            self.matches.append({"offset": s, "encoding": encoding, "match": preview(self.buffer[a:b], encoding),
-                                 "before": preview(self.buffer[before_from:a], encoding),
-                                 "after": preview(after, encoding)})
+            shown = preview(self.buffer[a:b], encoding)
+            match = {"offset": s, "encoding": encoding, "length": b - a, "match": shown[:MATCH_PREVIEW],
+                     "before": preview(self.buffer[before_from:a], encoding), "after": preview(after, encoding)}
+            if len(shown) > MATCH_PREVIEW:
+                match["match_cut"] = True  # read the rest with cdexp_read_file at offset, for length bytes
+            self.matches.append(match)
         # Keep everything still undecided, and the context before it.
-        keep_from = max(self.start, min(self.next.values()) - self.context)
+        keep_from = max(self.start, min(self.next.values()) - self.history)
         self.buffer = self.buffer[keep_from - self.start:]
         self.start = keep_from

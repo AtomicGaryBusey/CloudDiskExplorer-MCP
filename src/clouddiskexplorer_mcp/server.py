@@ -681,7 +681,8 @@ async def cdexp_search_file(
             if len(chunk) > room:
                 chunk, stopped = chunk[:room], "scan_max_bytes"
             scanned += len(chunk)
-            searcher.feed(chunk)
+            # In a thread: a slow regex must not stall every other tool call on the event loop.
+            await asyncio.to_thread(searcher.feed, chunk)
             if searcher.full:
                 stopped = "max_matches"
             if stopped:
@@ -690,9 +691,11 @@ async def cdexp_search_file(
             reached_end = True
     finally:
         await stream_iter.aclose()
-    searcher.feed(b"", final=True)
-    if searcher.full and not reached_end:
+    await asyncio.to_thread(searcher.feed, b"", True)
+    if searcher.overflow or (searcher.full and not reached_end):
         stopped = "max_matches"
+    elif stopped == "max_matches":
+        stopped = None  # exactly max_matches, and the file ended: nothing was left out
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped}
     if stopped == "max_matches":
@@ -720,8 +723,11 @@ async def cdexp_hash_files(
     between two images, or to look it up). Each file has its own error instead of failing the batch."""
     items: list[dict[str, Any]] = []
     for path in paths:
-        if _size(items) > PAGE_BUDGET:
-            break  # the rest is not read at all, so not_hashed means what it says
+        # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
+        placeholder = {"path": path, "bytes": 0, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64}
+        if items and _size({"_untrusted": UNTRUSTED, "items": [*items, placeholder], "next_index": 0,
+                            "not_hashed": paths[len(items) + 1:], "note": "x" * 200}) > PAGE_BUDGET:
+            break
         try:
             entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path})
             if isinstance(entry.get("size"), int) and entry["size"] > max_bytes:

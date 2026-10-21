@@ -749,6 +749,32 @@ async def test_timezone_says_which_finding_to_use(call, monkeypatch):
     assert "claim to corroborate" in out["caution"]
 
 
+async def test_a_small_file_with_more_matches_than_asked_says_so(call, indexed_meta):
+    found = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/owned.txt", pattern=".",
+                       regex=True, max_matches=2)
+    assert len(found["matches"]) == 2 and found["stopped"] == "max_matches"
+    exact = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/owned.txt", pattern=".",
+                       regex=True, max_matches=6)
+    assert len(exact["matches"]) == 6 and exact["stopped"] is None and exact["reached_end"]
+
+
+async def test_hash_files_never_hashes_what_it_then_drops(call, monkeypatch, indexed_ntfs, expected):
+    tickets = []
+    real_post = srv.client.post
+
+    async def counting(*segments, body=None):
+        if segments[-1] == "download-ticket":
+            tickets.append(body["path"])
+        return await real_post(*segments, body=body)
+
+    monkeypatch.setattr(srv.client, "post", counting)
+    paths = ["/big/" + "x" * 300 + str(i) for i in range(60)] + [f"/big/{name}" for name in expected["deleted"]]
+    out = await call("cdexp_hash_files", disk=indexed_ntfs, volume="0", paths=paths)
+    hashed = [item["path"] for item in out["items"] if "sha256" in item]
+    assert out["next_index"] is not None  # the budget was reached
+    assert len(tickets) == len(hashed)  # every file read is in the result
+
+
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):
     # Runs last in this file: by now `outputs` holds every result the other tests produced, under each
     # cdexp gui they ran against.

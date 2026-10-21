@@ -7,6 +7,7 @@ as little-endian bytes. Arithmetic is on integers, so FILETIME keeps its 100 ns 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Literal
 
 TimeFormat = Literal["filetime", "unix", "unix_ms", "unix_us", "unix_ns", "hfs", "cocoa", "webkit", "dos"]
@@ -26,32 +27,46 @@ _SCALES: dict[str, tuple[int, datetime]] = {
 _DIGITS = {1: 0, 1_000: 3, 1_000_000: 6, 10_000_000: 7, 1_000_000_000: 9}
 
 
-def parse(value: str, byte_order: ByteOrder) -> int | float:
-    """A decimal or 0x number, or (byte_order le/be) hex bytes as an unsigned integer."""
+def parse(value: str, byte_order: ByteOrder) -> int | Decimal:
+    """A decimal or 0x number (a fraction, or e-notation, as an exact Decimal), or (byte_order le/be) hex
+    bytes as an unsigned integer."""
     text = value.strip().replace(" ", "")
     if byte_order != "number":
-        raw = bytes.fromhex(text.removeprefix("0x"))
-        return int.from_bytes(raw, "little" if byte_order == "le" else "big")
-    if text.lower().startswith(("0x", "-0x")):
+        digits = text[2:] if text[:2].lower() == "0x" else text
+        if not digits:
+            raise ValueError("no hex bytes")
+        return int.from_bytes(bytes.fromhex(digits), "little" if byte_order == "le" else "big")
+    if text[:2].lower() == "0x" or text[:3].lower() == "-0x":
         return int(text, 16)
-    return float(text) if any(c in text for c in ".eE") else int(text)
+    try:
+        return int(text)
+    except ValueError:
+        try:
+            number = Decimal(text)
+        except InvalidOperation:  # an ArithmeticError, not a ValueError
+            raise ValueError(f"not a number: {value!r}") from None
+        if not number.is_finite():
+            raise ValueError(f"not a finite number: {value}")
+        return number
 
 
-def convert(value: int | float, fmt: TimeFormat) -> dict:
+def convert(value: int | Decimal | float, fmt: TimeFormat) -> dict:
     if fmt == "dos":
         return _dos(int(value))
     scale, epoch = _SCALES[fmt]
-    if isinstance(value, float):  # Cocoa and some Unix values carry fractional seconds
-        ticks, scale = round(value * 1_000_000 * scale), scale * 1_000_000
+    # Exact arithmetic: the value counts units of 1/scale second, a fraction of one unit included.
+    seconds_exact = Decimal(value) / scale if not isinstance(value, int) else None
+    if seconds_exact is None:
+        seconds, fraction = divmod(value, scale)
+        digits = _DIGITS[scale]
+        frac_text = str(fraction * 10 ** digits // scale).rjust(digits, "0").rstrip("0") if fraction and digits else ""
     else:
-        ticks = value
-    seconds, fraction = divmod(ticks, scale)
+        seconds = int(seconds_exact.to_integral_value(rounding=ROUND_FLOOR))
+        fraction = seconds_exact - seconds
+        frac_text = format(fraction.quantize(Decimal("1e-9")), "f")[2:].rstrip("0") if fraction else ""
     when = epoch + timedelta(seconds=seconds)
-    digits = _DIGITS.get(scale, len(str(scale)) - 1)
     text = when.strftime("%Y-%m-%dT%H:%M:%S")
-    if fraction and digits:
-        text += "." + str(fraction * 10 ** digits // scale).rjust(digits, "0").rstrip("0")
-    return {"utc": text + "Z"}
+    return {"utc": text + (f".{frac_text}" if frac_text else "") + "Z"}
 
 
 def _dos(value: int) -> dict:

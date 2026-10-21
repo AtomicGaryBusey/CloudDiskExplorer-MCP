@@ -106,7 +106,7 @@ class CdexpClient:
                     async for chunk in response.aiter_bytes():
                         yield chunk
         except httpx.HTTPError as exc:
-            if not self.server.running:
+            if not self.server.running or isinstance(exc, httpx.ReadTimeout):
                 raise self._unreachable(exc) from None
             raise CdexpApiError(0, "read_failed", f"the download was cut off ({type(exc).__name__})") from None
 

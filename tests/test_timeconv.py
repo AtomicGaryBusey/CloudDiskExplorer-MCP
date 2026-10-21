@@ -64,3 +64,35 @@ def test_bad_values_are_errors_not_guesses():
         parse("not a number", "number")
     with pytest.raises(ValueError):
         convert(0, "dos")  # month 0 does not exist
+
+
+# -- from the review of 16e5419 -------------------------------------------------------------------
+
+from decimal import Decimal
+
+
+@pytest.mark.parametrize("value, fmt, unit", [
+    ("1700000000000.5", "unix_ms", Decimal("0.001")),
+    ("1.7e12", "unix_ms", Decimal("0.001")),
+    ("1.33e17", "filetime", Decimal("1e-7")),
+    ("1.335e16", "webkit", Decimal("1e-6")),
+    ("1093453543123456.25", "unix_us", Decimal("1e-6")),
+])
+def test_fractional_values_are_in_the_formats_own_units(value, fmt, unit):
+    epoch = {"filetime": datetime(1601, 1, 1, tzinfo=UTC), "webkit": datetime(1601, 1, 1, tzinfo=UTC)}.get(
+        fmt, datetime(1970, 1, 1, tzinfo=UTC))
+    seconds = Decimal(value) * unit
+    whole = int(seconds)
+    expected = (epoch + timedelta(seconds=whole)).strftime("%Y-%m-%dT%H:%M:%S")
+    fraction = format((seconds - whole).quantize(Decimal("1e-9")), "f")[2:].rstrip("0")
+    assert convert(parse(value, "number"), fmt)["utc"] == expected + (f".{fraction}" if fraction else "") + "Z"
+
+
+@pytest.mark.parametrize("value, order", [("0x", "le"), ("  ", "be"), ("", "le"), ("nan", "number"), ("1e", "number")])
+def test_empty_or_bad_input_is_an_error(value, order):
+    with pytest.raises(ValueError):
+        parse(value, order)
+
+
+def test_hex_prefix_in_any_case():
+    assert parse("0X0100", "le") == 1 and parse("0x0100", "be") == 256
