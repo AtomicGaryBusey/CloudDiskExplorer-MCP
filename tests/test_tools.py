@@ -713,6 +713,24 @@ async def test_close_inner_never_removes_a_saved_disk(call):
     assert "ntfs" in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
 
 
+async def test_close_inner_refuses_a_name_a_saved_disk_shares(call, monkeypatch):
+    # A saved disk can be named like a transient one (inner-<hex>): then the name is never deleted here.
+    deleted = []
+
+    async def both(*segments, params=None):
+        return [{"name": "inner-3f9a1c0e2b7d", "transient": True}, {"name": "inner-3f9a1c0e2b7d"}], {}
+
+    async def delete(*args, **kwargs):
+        deleted.append(args)
+        return {}, {}
+
+    monkeypatch.setattr(srv.client, "get", both)
+    monkeypatch.setattr(srv.client, "request", delete)
+    with pytest.raises(ToolFailed, match="not a transient disk"):
+        await call("cdexp_close_inner", disk="inner-3f9a1c0e2b7d")
+    assert deleted == []
+
+
 async def test_timezone_says_which_finding_to_use(call, monkeypatch):
     found = [{"source": "Windows registry", "location": "system", "artifact": "/Windows/System32/config/SYSTEM",
               "name": "Pacific Standard Time", "standard_offset": -480, "active_offset": -420},
