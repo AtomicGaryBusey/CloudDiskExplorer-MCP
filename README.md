@@ -79,6 +79,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each anomaly the index shows (NTFS metadata; truncated timestamps on any filesystem), the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
+| `cdexp_search_files` | Find text in many files at once, selected as `cdexp_find` selects them (`name`, `under`, `deleted`, `exclude`; files only): the files with matches, the files skipped and why, and `next_offset` to continue when a cap (`max_files`, `max_total_matches`, `total_max_bytes`, the page) stopped the run |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
 | `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, iOS and Android settings, exFAT timestamp offsets (cdexp ff8be84+) |

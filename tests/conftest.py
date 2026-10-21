@@ -214,7 +214,7 @@ def texts() -> list[str]:
 
 @pytest.fixture
 def call(cdexp_server, outputs, seen_tokens, texts):
-    async def call(name: str, **arguments):
+    async def call(name: str, /, **arguments):  # positional-only: cdexp_search_files has an argument `name`
         async with Client(srv.mcp) as client:
             result = await client.call_tool(name, arguments)
         if cdexp_server.running:

@@ -449,6 +449,50 @@ def _name_pattern(pattern: str, ascii_case: bool = True) -> re.Pattern:
 FindKind = Literal["file", "dir", "symlink", "junction", "other"]
 
 
+async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str, kind: list[str] | None,
+                  exclude: str, with_: list[str] | None = None,
+                  utc_offset: str = "") -> tuple[list[dict[str, Any]], bool, bool]:
+    """cdexp's find with the deleted, under, kind and exclude filters: by cdexp before its 5000-row limit where it
+    can, else here after it. The rows (sorted by path), whether cdexp's limit cut them off, and which it was."""
+    params: dict[str, Any] = {"pattern": pattern}
+    if with_:
+        params["with"] = ",".join(with_)
+    if utc_offset or "mixed-utc-offsets" in (with_ or []):
+        await _require("utc-offsets", "d9a71cf")  # an older cdexp would ignore utc_offset and match everything
+        if utc_offset:
+            params["utc_offset"] = utc_offset
+    inside = "/" + under.strip("/") if not _same_path(under, "/") else ""
+    server_side = await _find_filters_server_side(disk, volume)
+    if server_side:
+        params["deleted"] = {"include": "1", "exclude": "0", "only": "only"}[deleted]
+        if inside:
+            params["under"] = inside
+        if kind:
+            params["kind"] = ",".join(kind)
+        if exclude.strip():
+            params["exclude"] = exclude.strip()
+    else:
+        params["deleted"] = deleted != "exclude"
+    rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
+    if not server_side:
+        # An older cdexp: the same filters, here, after its limit.
+        if deleted == "only":
+            rows = [r for r in rows if r.get("deleted")]
+        if inside:
+            # As cdexp's find_filter: case-insensitive only where the filesystem is.
+            info, _ = await client.get("disks", disk)
+            fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+            fold = (lambda s: s.casefold()) if fs_type in ("ntfs", "fat", "exfat", "refs") else (lambda s: s)
+            prefix = fold(inside) + "/"
+            rows = [r for r in rows if fold(str(r.get("path", ""))).startswith(prefix)]
+        if kind:
+            rows = [r for r in rows if r.get("kind") in kind]
+        if exclude.strip():
+            excluded = _name_pattern(exclude.strip(), ascii_case=False)
+            rows = [r for r in rows if not excluded.fullmatch(str(r.get("path", "")))]
+    return rows, headers.get("X-Cdexp-Truncated") == "1", server_side
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_find(
@@ -490,45 +534,10 @@ async def cdexp_find(
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
     cdexp c5b40e0 or later), so `incomplete` means more than 5000 entries truly match: narrow the search.
     `streams` is applied here, after the limit. A page also stops at about 40 KB."""
-    params: dict[str, Any] = {"pattern": pattern}
-    if with_:
-        params["with"] = ",".join(with_)
-    if utc_offset or "mixed-utc-offsets" in (with_ or []):
-        await _require("utc-offsets", "d9a71cf")  # an older cdexp would ignore utc_offset and match everything
-        if utc_offset:
-            params["utc_offset"] = utc_offset
-    inside = "/" + under.strip("/") if not _same_path(under, "/") else ""
-    server_side = await _find_filters_server_side(disk, volume)
-    if server_side:
-        params["deleted"] = {"include": "1", "exclude": "0", "only": "only"}[deleted]
-        if inside:
-            params["under"] = inside
-        if kind:
-            params["kind"] = ",".join(kind)
-        if exclude.strip():
-            params["exclude"] = exclude.strip()
-    else:
-        params["deleted"] = deleted != "exclude"
-    rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
-    if not server_side:
-        # An older cdexp: the same filters, here, after its limit.
-        if deleted == "only":
-            rows = [r for r in rows if r.get("deleted")]
-        if inside:
-            # As cdexp's find_filter: case-insensitive only where the filesystem is.
-            info, _ = await client.get("disks", disk)
-            fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
-            fold = (lambda s: s.casefold()) if fs_type in ("ntfs", "fat", "exfat", "refs") else (lambda s: s)
-            prefix = fold(inside) + "/"
-            rows = [r for r in rows if fold(str(r.get("path", ""))).startswith(prefix)]
-        if kind:
-            rows = [r for r in rows if r.get("kind") in kind]
-        if exclude.strip():
-            excluded = _name_pattern(exclude.strip(), ascii_case=False)
-            rows = [r for r in rows if not excluded.fullmatch(str(r.get("path", "")))]
+    rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
+                                                  utc_offset)
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
-    incomplete = headers.get("X-Cdexp-Truncated") == "1"
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}
     if incomplete:
         result["warning"] = ("more than 5000 entries match: narrow the pattern or add under, kind or exclude"
@@ -709,6 +718,50 @@ SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
 HASH_DEFAULT_MAX, HASH_MAX = 1 << 30, 64 << 30
 
 
+def _needles(pattern: str, encodings: list[str] | None, case_sensitive: bool, regex: bool, multiline: bool,
+             dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
+    """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns."""
+    if encodings is None:
+        encodings = ["utf-8"] if regex else ["utf-8", "utf-16le"]
+    try:
+        return encodings, textutil.needles(pattern, list(dict.fromkeys(encodings)), case_sensitive, regex, multiline,
+                                           dotall)
+    except (ValueError, re.error) as exc:
+        raise ToolError(f"bad pattern: {exc}") from None
+
+
+async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns: list[textutil.Needle], context: int,
+                         max_matches: int, scan_max_bytes: int) -> tuple[int, bool, str | None, list[dict[str, Any]]]:
+    """Search one file's download (body: the download-ticket request) as a stream: bytes scanned, whether the end
+    was reached, why the search stopped early (max_matches, scan_max_bytes, or None), and the matches."""
+    ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+    searcher = textutil.Searcher(patterns, context, max_matches)
+    scanned, stopped, reached_end = 0, None, False
+    stream_iter = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+    try:
+        async for chunk in stream_iter:
+            room = scan_max_bytes - scanned
+            if len(chunk) > room:
+                chunk, stopped = chunk[:room], "scan_max_bytes"
+            scanned += len(chunk)
+            # In a thread: a slow regex must not stall every other tool call on the event loop.
+            await asyncio.to_thread(searcher.feed, chunk)
+            if searcher.full:
+                stopped = "max_matches"
+            if stopped:
+                break
+        else:
+            reached_end = True
+    finally:
+        await stream_iter.aclose()
+    await asyncio.to_thread(searcher.feed, b"", True)
+    if searcher.overflow or (searcher.full and not reached_end):
+        stopped = "max_matches"
+    elif stopped == "max_matches":
+        stopped = None  # exactly max_matches, and the file ended: nothing was left out
+    return scanned, reached_end, stopped, searcher.matches[:max_matches]
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_search_file(
@@ -740,12 +793,7 @@ async def cdexp_search_file(
     reading it as a stream: each match's byte offset, the form it was found in, and context. Read around an
     offset with cdexp_read_file. Case folding covers ASCII letters only. `stopped` says why the search
     ended early, if it did; `reached_end` whether the whole file was read."""
-    if encodings is None:
-        encodings = ["utf-8"] if regex else ["utf-8", "utf-16le"]
-    try:
-        patterns = textutil.needles(pattern, list(dict.fromkeys(encodings)), case_sensitive, regex, multiline, dotall)
-    except (ValueError, re.error) as exc:
-        raise ToolError(f"bad pattern: {exc}") from None
+    encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
@@ -753,31 +801,8 @@ async def cdexp_search_file(
         body["stream"] = stream
     if variant:
         body["variant"] = variant
-    ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
-    searcher = textutil.Searcher(patterns, context, max_matches)
-    scanned, stopped, reached_end = 0, None, False
-    stream_iter = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
-    try:
-        async for chunk in stream_iter:
-            room = scan_max_bytes - scanned
-            if len(chunk) > room:
-                chunk, stopped = chunk[:room], "scan_max_bytes"
-            scanned += len(chunk)
-            # In a thread: a slow regex must not stall every other tool call on the event loop.
-            await asyncio.to_thread(searcher.feed, chunk)
-            if searcher.full:
-                stopped = "max_matches"
-            if stopped:
-                break
-        else:
-            reached_end = True
-    finally:
-        await stream_iter.aclose()
-    await asyncio.to_thread(searcher.feed, b"", True)
-    if searcher.overflow or (searcher.full and not reached_end):
-        stopped = "max_matches"
-    elif stopped == "max_matches":
-        stopped = None  # exactly max_matches, and the file ended: nothing was left out
+    scanned, reached_end, stopped, matches = await _search_stream(disk, volume, body, patterns, context, max_matches,
+                                                                  scan_max_bytes)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped}
     if stopped == "max_matches":
@@ -785,11 +810,183 @@ async def cdexp_search_file(
     elif stopped == "scan_max_bytes":
         result["note"] = (f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it. "
                           "No match in the part read says nothing about the rest")
-    matches = searcher.matches[:max_matches]
     result["matches"] = _fit(matches, PAGE_BUDGET - _size(result) - 500)
     if len(result["matches"]) < len(matches):
         result["note"] = "more matches than fit a page: lower context or max_matches"
     return result
+
+
+SEARCH_FILES_DEFAULT, SEARCH_FILES_MAX = 50, 500
+SEARCH_FILES_SCAN_DEFAULT = 64 << 20
+SEARCH_FILES_TOTAL_DEFAULT, SEARCH_FILES_TOTAL_MAX = 1 << 30, 16 << 30
+
+STOP_NOTES = {
+    "max_files": "stopped at max_files: more selected files follow; call again with offset=next_offset",
+    "max_total_matches": ("stopped at max_total_matches: files after next_offset were not searched (call again with "
+                          "offset=next_offset); a file whose own stopped is max_total_matches may have more matches "
+                          "(cdexp_search_file searches it alone)"),
+    "total_max_bytes": ("stopped at total_max_bytes: files from next_offset on were not searched; call again with "
+                        "offset=next_offset, or raise total_max_bytes"),
+    "page_budget": ("stopped at the page budget (about 40 KB): files from next_offset on were not searched; call again "
+                    "with offset=next_offset, or lower context or max_matches"),
+}
+LONGEST_STOP = max(STOP_NOTES, key=lambda k: len(STOP_NOTES[k]))
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_search_files(
+    disk: Disk,
+    volume: Volume,
+    pattern: Annotated[str, Field(min_length=1, description="Text to find (or a regular expression with regex)")],
+    name: Annotated[str, Field(description=(
+        "Which files to search, by name, as cdexp_find's pattern: * any run of characters, ? one character, ASCII "
+        "case ignored, whole names (for example *.txt)"))] = "*",
+    under: Annotated[str, Field(description="Only files inside this folder (at any depth), for example /Users")] = "/",
+    deleted: Deleted = "include",
+    exclude: Annotated[str, Field(description="Leave out files whose whole path matches this pattern (* and ?), for "
+                                              "example /Windows/*")] = "",
+    regex: Annotated[bool, Field(description="As for cdexp_search_file: a Python regular expression over each "
+                                             "file's bytes as UTF-8, found exactly when a match is at most 4 KB "
+                                             "long")] = False,
+    multiline: Annotated[bool, Field(description="regex: ^ and $ match at each line")] = True,
+    dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
+    case_sensitive: bool = False,
+    encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
+        "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le. Default: both for a literal, "
+        "utf-8 for a regex"))] = None,
+    max_files: Annotated[int, Field(ge=1, le=SEARCH_FILES_MAX, description=(
+        "Files to take from the selection in this call, searched or skipped"))] = SEARCH_FILES_DEFAULT,
+    offset: Annotated[int, Field(ge=0, description="Where to start in the selection (sorted by path): a previous "
+                                                   "call's next_offset")] = 0,
+    max_matches: Annotated[int, Field(ge=1, le=500, description="Matches to report from each file")] = 20,
+    max_total_matches: Annotated[int, Field(ge=1, le=2000, description="Matches to report in all")] = 200,
+    context: Annotated[int, Field(ge=0, le=512, description="Bytes shown before and after each match")] = 48,
+    scan_max_bytes: Annotated[int, Field(ge=1, le=SEARCH_MAX_SCAN, description=(
+        "Skip a file larger than this (default 64 MiB); one of unknown size is searched this far"))]
+        = SEARCH_FILES_SCAN_DEFAULT,
+    total_max_bytes: Annotated[int, Field(ge=1, le=SEARCH_FILES_TOTAL_MAX, description=(
+        "Stop before reading more than this in all (default 1 GiB; read over the network for a cloud disk)"))]
+        = SEARCH_FILES_TOTAL_DEFAULT,
+) -> dict[str, Any]:
+    """Search the contents of many files at once: the files cdexp_find selects by name, under, deleted and
+    exclude (files only, not streams), each read as a stream as cdexp_search_file reads one. `files` lists
+    each file with matches (offset, encoding and context, as cdexp_search_file gives) or cut short (`stopped`);
+    a file with no match is only counted in files_scanned. `files_skipped` gives each file not searched and why
+    (too_big, error); an error on one file does not stop the others. `stopped` says why the run ended before
+    the selection did, and next_offset where to continue. `incomplete` means cdexp's 5000-match limit cut the
+    selection off: narrow name, under or exclude. No match in a file says nothing about a part not read."""
+    encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
+    rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude)
+    # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
+    rows = [r for r in rows if not r.get("stream")]
+    files: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    scanned_files = scanned_bytes = total_matches = 0
+    stopped: str | None = None
+    next_offset: int | None = None
+
+    def result(stop: str | None) -> dict[str, Any]:
+        """The result so far, with its notes as they would read if the run stopped for `stop`."""
+        notes = []
+        if incomplete:
+            notes.append("more than 5000 entries match the selection: narrow name, under or exclude"
+                         if server_side else
+                         "this cdexp (before c5b40e0) stopped at its 5000-match limit before the deleted, under, kind "
+                         "and exclude filters ran here: files may be missing from the selection; narrow name, or "
+                         "update cdexp")
+        if stop:
+            notes.append(STOP_NOTES[stop])
+        if any(s["reason"] == "too_big" for s in skipped):
+            notes.append("files larger than scan_max_bytes were not searched: raise scan_max_bytes, or search one "
+                         "with cdexp_search_file")
+        if any(f["stopped"] == "scan_max_bytes" for f in files):
+            notes.append("a file with stopped scan_max_bytes was searched only that far: no match there says nothing "
+                         "about the rest")
+        if any(f["stopped"] == "max_matches" for f in files):
+            notes.append("a file with stopped max_matches may have more matches: raise max_matches, or search it "
+                         "with cdexp_search_file")
+        if any("matches_left_out" in f for f in files):
+            notes.append("matches_left_out: more matches than fit a page; search that file with cdexp_search_file, "
+                         "or lower context")
+        out = {"_untrusted": UNTRUSTED, "encodings": encodings, "selected": len(rows), "incomplete": incomplete,
+               "offset": offset, "files_scanned": scanned_files,
+               "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
+               "matches": total_matches, "stopped": stop, "next_offset": next_offset, "files": files,
+               "files_skipped": skipped}
+        return {**out, "notes": notes} if notes else out
+
+    def too_big() -> bool:
+        # Sized with the longest stop note and a next_offset, either of which the run may still add.
+        return _size({**result(LONGEST_STOP), "next_offset": len(rows)}) > PAGE_BUDGET
+
+    for index in range(offset, len(rows)):
+        if index >= offset + max_files:
+            stopped, next_offset = "max_files", index
+            break
+        if total_matches >= max_total_matches:
+            stopped, next_offset = "max_total_matches", index
+            break
+        row = rows[index]
+        size = row.get("size")
+        head = {"path": row.get("path"), "ref": row.get("ref"), "size": size, "deleted": bool(row.get("deleted"))}
+        left = total_max_bytes - scanned_bytes
+        item: dict[str, Any] | None = None
+        cut_run = None
+        if isinstance(size, int) and size > scan_max_bytes:
+            item, into = {**head, "reason": "too_big"}, skipped
+        elif left <= 0 or (isinstance(size, int) and size > left):
+            stopped, next_offset = "total_max_bytes", index
+            break
+        else:
+            body: dict[str, Any] = {"path": row.get("path")}
+            if row.get("ref") is not None:
+                body["ref"] = row["ref"]  # the entry find listed, not another that shares its path
+            cap, room = min(scan_max_bytes, left), min(max_matches, max_total_matches - total_matches)
+            try:
+                read, reached_end, why, matches = await _search_stream(disk, volume, body, patterns, context, room,
+                                                                       cap)
+            except CdexpApiError as exc:
+                item, into = {**head, "reason": "error", "error": _describe(exc)}, skipped
+            except ToolError as exc:
+                item, into = {**head, "reason": "error", "error": str(exc)}, skipped
+            else:
+                scanned_files += 1
+                scanned_bytes += read
+                total_matches += len(matches)
+                if why == "max_matches" and room < max_matches:
+                    why = cut_run = "max_total_matches"
+                elif why == "scan_max_bytes" and cap < scan_max_bytes:
+                    why = cut_run = "total_max_bytes"
+                if matches or why:
+                    item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
+                                  "matches": matches}, files
+        if item is not None:
+            into.append(item)
+            if too_big():
+                if into is files and len(files) == 1:
+                    # The first file with matches: as many of its matches as fit, rather than none at all.
+                    all_matches, item["matches"] = item["matches"], []
+                    item["matches_left_out"] = len(all_matches)
+                    for match in all_matches:
+                        item["matches"].append(match)
+                        item["matches_left_out"] -= 1
+                        if too_big():
+                            item["matches"].pop()
+                            item["matches_left_out"] += 1
+                            break
+                else:
+                    into.pop()
+                    if into is files:  # not reported, so not counted: it is searched again from next_offset
+                        scanned_files -= 1
+                        scanned_bytes -= item["scanned_bytes"]
+                        total_matches -= len(item["matches"])
+                    stopped, next_offset = "page_budget", index
+                    break
+        if cut_run:
+            stopped, next_offset = cut_run, index + 1 if index + 1 < len(rows) else None
+            break
+    return result(stopped)
 
 
 @mcp.tool(annotations=READ)

@@ -171,6 +171,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   past the end; regexes keep 4 KB of history for lookbehind and `\b`. Scanning runs in a worker thread.
   `stopped: "max_matches"` means matches were left out. The property tests in
   `tests/test_textutil.py` run with a deadline, so a hang fails instead of freezing the suite.
+- `cdexp_search_files` selects through `_select` (cdexp_find's filters, kind file, stream rows dropped) and reads
+  each file by find's `ref` through `_search_stream`, the helper it shares with `cdexp_search_file`. A file larger
+  than `scan_max_bytes` is skipped as `too_big`; one error is a `files_skipped` item, never the end of the run.
+  The run stops *before* a file at `max_files`, `max_total_matches` or `total_max_bytes`, or at a file that
+  does not fit the page (which is then not counted and is read again from `next_offset`); a file the total cut
+  short says so in its own `stopped`, and the run resumes after it. The page check sizes the whole result,
+  notes and the longest stop note included. Mutation-checked: each rule fails a `test_search_files_*` test.
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`
@@ -199,7 +206,6 @@ before relying on it. When it was created, it matched an independent `ast` count
   - per-entry exFAT offsets;
   - diff move detection;
   - UDF and FAT deleted entries.
-- Search across several files (a glob of paths) was asked for once; not built.
 - After the parsers in CDE's queue: an unallocated-space view and keyword search across a volume. Signature
   carving is backlogged by the owner, and will not be built after the parsers. Hash-set lookup (NSRL,
   known-bad) and case notes or bookmarks are on CDE's backlog.

@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
+    "cdexp_search_file", "cdexp_search_files", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
@@ -997,3 +997,124 @@ async def test_hexdump_never_takes_cdexps_lines(call, monkeypatch):
     out = await call("cdexp_read_bytes", disk="x", offset="0", length=3)
     line, = out["hexdump"]
     assert line.startswith("000000000000  1b 5b 31 ") and line.endswith("|.[1|") and "\x1b" not in line
+
+
+# -- cdexp_search_files ------------------------------------------------------------------------------
+
+BIG = {"disk": "ntfs", "volume": "0", "under": "/big"}
+
+
+async def test_search_files_finds_text_across_files_selected_by_name(call, indexed_ntfs):
+    found = await call("cdexp_search_files", **BIG, pattern="file 10", name="file-10?.txt")
+    paths = [f["path"] for f in found["files"]]
+    assert paths == [f"/big/file-10{i}.txt" for i in range(10)] and found["files_with_matches"] == 10
+    assert found["files_scanned"] == found["selected"] == 10 and found["stopped"] is None
+    assert all(f["matches"][0]["offset"] == 0 and f["matches"][0]["match"] == "file 10" for f in found["files"])
+    assert found["_untrusted"] and found["next_offset"] is None and found["files_skipped"] == []
+    deleted = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt", deleted="only")
+    assert [f["path"] for f in deleted["files"]] == paths[1:] and all(f["deleted"] for f in deleted["files"])
+    kept = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt", exclude="*/file-105.txt")
+    assert [f["path"] for f in kept["files"]] == [p for p in paths if not p.endswith("105.txt")]
+    # A file without a match is counted, not listed.
+    one = await call("cdexp_search_files", **BIG, pattern="file 107", name="file-10?.txt")
+    assert [f["path"] for f in one["files"]] == ["/big/file-107.txt"] and one["files_scanned"] == 10
+
+
+async def test_search_files_selects_files_once_not_directories_or_streams(call, indexed_meta):
+    everything = await call("cdexp_find", disk=indexed_meta, volume="0", limit=5000)
+    files_only = await call("cdexp_find", disk=indexed_meta, volume="0", kind=["file"], streams=False, limit=5000)
+    assert any(e["kind"] == "dir" for e in everything["entries"]) and any(e.get("stream") for e in everything["entries"])
+    found = await call("cdexp_search_files", disk=indexed_meta, volume="0", pattern="zzzz-none", max_files=500)
+    assert found["selected"] == files_only["matched"] and found["stopped"] is None
+    assert found["files_scanned"] + len(found["files_skipped"]) == found["selected"]
+
+
+async def test_search_files_caps_stop_the_run_and_say_where_to_resume(call, indexed_ntfs):
+    first = await call("cdexp_search_files", **BIG, pattern="file", name="file-1*.txt", max_files=3)
+    assert (first["stopped"], first["next_offset"], first["files_scanned"]) == ("max_files", 3, 3)
+    after = await call("cdexp_search_files", **BIG, pattern="file", name="file-1*.txt", max_files=1, offset=3)
+    assert [f["path"] for f in after["files"]] == ["/big/file-103.txt"]
+    total = await call("cdexp_search_files", **BIG, pattern="file", name="file-1*.txt", max_total_matches=3)
+    assert (total["stopped"], total["next_offset"], total["matches"], len(total["files"])) == ("max_total_matches", 3, 3, 3)
+    assert any("max_total_matches" in n for n in total["notes"])
+    # The total cuts a file short: that file says so, and the run resumes after it.
+    cut = await call("cdexp_search_files", **BIG, pattern=".", regex=True, name="file-1*.txt", max_total_matches=5)
+    assert cut["files"][0]["stopped"] == "max_total_matches" and len(cut["files"][0]["matches"]) == 5
+    assert (cut["stopped"], cut["next_offset"]) == ("max_total_matches", 1)
+    each = await call("cdexp_search_files", **BIG, pattern=".", regex=True, name="file-10?.txt", max_matches=2)
+    assert all(f["stopped"] == "max_matches" and len(f["matches"]) == 2 for f in each["files"])
+    assert each["stopped"] is None and any("max_matches" in n for n in each["notes"])
+    budget = await call("cdexp_search_files", **BIG, pattern="file", name="file-1*.txt", total_max_bytes=20)
+    assert (budget["stopped"], budget["next_offset"], budget["bytes_scanned"]) == ("total_max_bytes", 2, 16)
+    big = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt", scan_max_bytes=7)
+    assert big["files_scanned"] == 0 and {s["reason"] for s in big["files_skipped"]} == {"too_big"}
+    assert len(big["files_skipped"]) == 10 and any("scan_max_bytes" in n for n in big["notes"])
+
+
+async def test_search_files_caps_a_file_of_unknown_size_by_the_total(call, monkeypatch, indexed_ntfs):
+    select = srv._select
+
+    async def sizeless(*args, **kwargs):
+        rows, incomplete, server_side = await select(*args, **kwargs)
+        return [{**r, "size": None} for r in rows], incomplete, server_side
+
+    monkeypatch.setattr(srv, "_select", sizeless)
+    found = await call("cdexp_search_files", **BIG, pattern="1", name="file-1*.txt", total_max_bytes=12)
+    assert found["bytes_scanned"] == 12 and found["files"][1]["stopped"] == "total_max_bytes"
+    assert (found["stopped"], found["next_offset"]) == ("total_max_bytes", 2)
+
+
+async def test_search_files_one_unreadable_file_does_not_stop_the_rest(call, monkeypatch, indexed_ntfs):
+    from clouddiskexplorer_mcp.client import CdexpApiError
+
+    post, bodies = srv.client.post, []
+
+    async def failing(*segments, body=None):
+        bodies.append(body)
+        if segments[-1] == "download-ticket" and body["path"].endswith("file-103.txt"):
+            raise CdexpApiError(404, "not_found", "no such entry: \x1b[31m")
+        return await post(*segments, body=body)
+
+    monkeypatch.setattr(srv.client, "post", failing)
+    found = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt")
+    assert len(found["files"]) == 9 and found["files_scanned"] == 9 and found["stopped"] is None
+    [skipped] = found["files_skipped"]
+    assert skipped["path"] == "/big/file-103.txt" and skipped["reason"] == "error"
+    assert "not_found" in skipped["error"] and "\x1b" not in skipped["error"]
+    # Each file is read by the ref find gave, so an entry sharing its path cannot stand in for it.
+    listed = await call("cdexp_find", disk="ntfs", volume="0", under="/big", pattern="file-10?.txt", fields=["ref"])
+    assert [b.get("ref") for b in bodies] == [e["ref"] for e in listed["entries"]]
+
+
+async def test_search_files_stays_within_the_page_budget_as_sent(call, texts, indexed_ntfs, indexed_meta):
+    many = await call("cdexp_search_files", **BIG, pattern=".", regex=True, name="file-1*.txt", max_matches=8,
+                      context=512)
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+    assert many["stopped"] == "page_budget" and many["next_offset"] == len(many["files"]) == many["files_scanned"]
+    # The notes and next_offset count too: at every fill of the page, the whole result is within the budget.
+    for each in range(1, 9):
+        filled = await call("cdexp_search_files", **BIG, pattern=".", regex=True, name="*.txt", max_files=500,
+                            max_matches=each, max_total_matches=2000)
+        assert filled["stopped"] == "page_budget" and srv._size(filled) <= PAGE_BUDGET, each
+    more = await call("cdexp_search_files", **BIG, pattern=".", regex=True, name="file-1*.txt", max_matches=8,
+                      context=512, offset=many["next_offset"], max_files=1)
+    assert more["files"][0]["path"] == f"/big/file-1{many['next_offset']:02d}.txt"
+    # One file with more matches than a page holds: as many as fit, and how many were left out.
+    one = await call("cdexp_search_files", disk=indexed_meta, volume="0", pattern=".", regex=True, name="$MFT",
+                     max_matches=500, max_total_matches=500, context=512)
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+    [mft] = one["files"]
+    assert mft["matches"] and mft["matches_left_out"] == 500 - len(mft["matches"]) > 0
+    assert any("matches_left_out" in n for n in one["notes"])
+
+
+async def test_search_files_says_when_the_selection_was_cut_off(call, monkeypatch, indexed_ntfs):
+    select = srv._select
+
+    async def truncated(*args, **kwargs):
+        rows, _, server_side = await select(*args, **kwargs)
+        return rows, True, server_side
+
+    monkeypatch.setattr(srv, "_select", truncated)
+    found = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt")
+    assert found["incomplete"] and any("5000" in n for n in found["notes"])
