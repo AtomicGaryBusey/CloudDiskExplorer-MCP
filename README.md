@@ -54,10 +54,12 @@ a disk, so it never holds a SAS URL.
 | `cdexp_index_volume` | Build a volume's index (a background job) |
 | `cdexp_ls` | List a directory, paged; `deleted`: include, exclude or only |
 | `cdexp_stat` | All metadata for one entry |
-| `cdexp_find` | Search a volume by name pattern and `with_` properties (extended attributes, odd 8.3 names, truncated times, ...), under a folder, paged or counted |
-| `cdexp_read_file` | Read part of a file or NTFS stream (UTF-8 text, or base64); `variant` reads slack, record slack, raw data past the valid length, ... |
+| `cdexp_find` | Search a volume by name pattern and `with_` properties (extended attributes, odd 8.3 names, truncated times, ...), by `deleted`, `under` a folder, `kind` and `exclude`; paged or counted |
+| `cdexp_read_file` | Read part of a file or NTFS stream; text is decoded (UTF-8, UTF-16, cp1252), binary comes as base64, or ask for hex or a strings view; `variant` reads slack, record slack, raw data past the valid length, ... |
 | `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each NTFS anomaly the index shows, the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
+| `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
+| `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
 | `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |

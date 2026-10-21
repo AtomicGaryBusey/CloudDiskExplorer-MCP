@@ -15,6 +15,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
+    "cdexp_search_file", "cdexp_hash_files",
 }
 
 
@@ -316,7 +317,7 @@ async def test_a_full_page_stays_within_the_budget_as_sent(call, texts, indexed_
 
 async def test_find_under_streams_and_count_only(call, indexed_ntfs):
     other = await call("cdexp_find", disk=indexed_ntfs, volume="0", under="/other", limit=5000)
-    assert other["matched"] and all(e["path"].startswith("/other") for e in other["entries"])
+    assert other["matched"] and all(e["path"].startswith("/other/") for e in other["entries"])
     everything = await call("cdexp_find", disk=indexed_ntfs, volume="0", limit=5000)
     entries_only = await call("cdexp_find", disk=indexed_ntfs, volume="0", streams=False, limit=5000)
     assert any(e.get("stream") for e in everything["entries"])
@@ -326,15 +327,46 @@ async def test_find_under_streams_and_count_only(call, indexed_ntfs):
     assert counted["matched"] == everything["matched"] and "entries" not in counted
 
 
-async def test_find_says_when_cdexp_cut_the_search_off(call, monkeypatch):
+def _server_mode(monkeypatch, server_side: bool):
+    async def answer(disk, volume):
+        return server_side
+
+    monkeypatch.setattr(srv, "_find_filters_server_side", answer)
+
+
+async def test_old_cdexp_find_says_its_limit_hit_before_our_filters(call, monkeypatch):
     rows = [{"path": f"/f{i}", "name": f"f{i}", "deleted": False} for i in range(5000)]
 
     async def truncated(*segments, params=None):
         return rows, {"X-Cdexp-Truncated": "1"}
 
+    _server_mode(monkeypatch, False)
     monkeypatch.setattr(srv.client, "get", truncated)
     found = await call("cdexp_find", disk="ntfs", volume="0", deleted="only")
-    assert found["matched"] == 0 and found["incomplete"] and "narrow the pattern" in found["warning"]
+    assert found["matched"] == 0 and found["incomplete"] and "before c5b40e0" in found["warning"]
+
+
+async def test_new_cdexp_find_gets_the_filters_server_side(call, monkeypatch):
+    sent = {}
+
+    async def capture(*segments, params=None):
+        sent.update(params or {})
+        return [{"path": "/Users/a/x.txt", "deleted": True, "kind": "file"}], {"X-Cdexp-Truncated": "0"}
+
+    _server_mode(monkeypatch, True)
+    monkeypatch.setattr(srv.client, "get", capture)
+    found = await call("cdexp_find", disk="ntfs", volume="0", deleted="only", under="Users/", kind=["file"],
+                       exclude="/.Spotlight*")
+    assert sent["deleted"] == "only" and sent["under"] == "/Users" and sent["kind"] == "file"
+    assert sent["exclude"] == "/.Spotlight*" and found["matched"] == 1 and not found["incomplete"]
+
+
+async def test_the_capability_probe_reads_the_real_cdexp(call, indexed_ntfs):
+    # The cdexp in use is c5b40e0 or later, so the probe must find the server-side filters, and an
+    # `under` search must be complete however many entries the volume has.
+    assert await srv._find_filters_server_side("ntfs", "0") is True
+    found = await call("cdexp_find", disk=indexed_ntfs, volume="0", under="/other", deleted="exclude")
+    assert found["matched"] and all(e["path"].startswith("/other/") for e in found["entries"])
 
 
 async def test_a_failed_job_says_why_it_has_no_results(call, indexed_ntfs):
@@ -379,7 +411,8 @@ async def test_triage_on_fat_skips_the_ntfs_checks(call):
     label = (await call("cdexp_disk_info", disk="floppy"))["volumes"][0]["label"]
     await call("cdexp_index_volume", disk="floppy", volume=label, wait_seconds=30)
     triage = await call("cdexp_triage", disk="floppy", volume=label)
-    assert triage["fs_type"] != "ntfs" and triage["anomalies"] == {} and triage["anomalies_checked"] == []
+    assert triage["fs_type"] != "ntfs" and triage["anomalies_checked"] == ["truncated-times"]
+    assert "skipped on this filesystem" in triage["note"] and any("check-disk" in s for s in triage["suggested_analyses"])
 
 
 async def test_read_files_reads_a_batch_with_errors_per_item(call, indexed_ntfs, expected):
@@ -404,6 +437,92 @@ async def test_fields_select_what_each_entry_carries(call, indexed_ntfs):
     assert all(set(e) == {"path", "ref", "deleted"} for e in page["entries"])
     found = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="renamed-*", fields=["size"])
     assert found["entries"] and all(set(e) == {"path", "size"} for e in found["entries"])
+
+
+async def test_search_file_finds_text_with_offsets(call, indexed_meta):
+    found = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern="whose?")
+    assert found["complete"] and found["matches"]
+    offsets = {m["offset"] for m in found["matches"]}
+    read = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/$MFT", offset=min(offsets),
+                      max_bytes=6)
+    assert read["data"] == "whose?"
+    wide = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern="stomped.txt",
+                      encodings=["utf-16le"])
+    assert wide["matches"] and all(m["encoding"] == "utf-16le" for m in wide["matches"])
+
+
+async def test_search_file_scan_cap_is_reported(call, indexed_meta):
+    found = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern="zzzz-none",
+                       scan_max_bytes=4096)
+    assert not found["complete"] and found["scanned_bytes"] == 4096 and "scan_max_bytes" in found["note"]
+
+
+async def test_hash_files_matches_hashlib_and_refuses_big_files(call, indexed_ntfs):
+    import hashlib
+    out = await call("cdexp_hash_files", disk=indexed_ntfs, volume="0",
+                     paths=["/big/renamed-201.txt", "/$MFT", "/big/none.txt"], max_bytes=4096)
+    by_path = {item["path"]: item for item in out["items"]}
+    assert by_path["/big/renamed-201.txt"]["sha256"] == hashlib.sha256(b"file 201").hexdigest()
+    assert "larger than max_bytes" in by_path["/$MFT"]["error"]
+    assert "not_found" in by_path["/big/none.txt"]["error"]
+
+
+async def test_diff_says_which_side_is_which(call, indexed_ntfs):
+    started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff",
+                         options={"other_disk": "ntfs", "other_volume": "0"}, wait_seconds=30)
+    assert started["sides"]["a"] == "ntfs / 0" and "only in b" in started["sides"]["meaning"]
+
+
+async def test_triage_deleted_count_is_none_when_an_old_cdexp_cut_find_off(call, monkeypatch):
+    rows = [{"path": f"/$Extend/f{i}", "name": f"f{i}", "deleted": False} for i in range(5000)]
+    real_get = srv.client.get
+
+    async def capped(*segments, params=None):
+        if segments[-1] == "find" and not (params or {}).get("with"):
+            return rows, {"X-Cdexp-Truncated": "1"}
+        return await real_get(*segments, params=params)
+
+    _server_mode(monkeypatch, False)
+    monkeypatch.setattr(srv.client, "get", capped)
+    triage = await call("cdexp_triage", disk="meta", volume="0")
+    assert triage["deleted"]["count"] is None and "not countable" in triage["deleted"]["note"]
+
+
+async def test_triage_counts_a_deleted_file_once_not_per_stream(call, monkeypatch):
+    rows = [{"path": "/a.txt", "deleted": True}, {"path": "/a.txt", "deleted": True, "stream": "s1"},
+            {"path": "/a.txt", "deleted": True, "stream": "s2"}]
+    real_get = srv.client.get
+
+    async def streams(*segments, params=None):
+        if segments[-1] == "find" and not (params or {}).get("with"):
+            return rows, {"X-Cdexp-Truncated": "0"}
+        return await real_get(*segments, params=params)
+
+    _server_mode(monkeypatch, True)
+    monkeypatch.setattr(srv.client, "get", streams)
+    triage = await call("cdexp_triage", disk="meta", volume="0")
+    assert triage["deleted"]["count"] == 1
+
+
+async def test_fields_keep_stream_rows_distinct(call, indexed_meta):
+    found = await call("cdexp_find", disk=indexed_meta, volume="0", fields=["size"], limit=5000)
+    stream_rows = [e for e in found["entries"] if "stream" in e]
+    assert stream_rows and all(e["stream"] for e in stream_rows)
+
+
+async def test_fields_reject_unknown_names(call, indexed_meta):
+    with pytest.raises(ToolFailed):
+        await call("cdexp_find", disk=indexed_meta, volume="0", fields=["sizee"])
+
+
+async def test_read_files_whole_result_stays_within_the_budget(call, texts, indexed_meta):
+    long_paths = ["/" + "d" * 240 + f"/missing-{i}.txt" for i in range(100)]
+    out = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=long_paths)
+    assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000
+    assert len(out["items"]) + len(out["not_read"]) == 100
+    big = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/$MFT", "/slack.bin"],
+                     max_bytes_each=65536, encoding="base64")
+    assert len(texts[-1].encode()) <= PAGE_BUDGET + 2000 and "too large" in big["items"][0]["note"]
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

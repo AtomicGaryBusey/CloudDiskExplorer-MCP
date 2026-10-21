@@ -95,8 +95,12 @@ images without downloading the whole disk.
 - Pages are budgeted in bytes of the text the SDK actually sends (`pydantic_core.to_json`, indented by 2,
   UTF-8), not in compact characters: that undercounted by about 2.5 times on non-ASCII names. One entry
   too large alone is replaced by its summary, or by a note pointing to `cdexp_stat`.
-- cdexp's find stops at 5000 matches **before** our `deleted`/`under`/`streams` filters, so a filtered
-  result carries `incomplete` and a warning whenever cdexp hit that limit.
+- cdexp `c5b40e0` and later filter find results server-side (`deleted=only`, `under`, `kind`, `exclude`)
+  before the 5000-row limit. An older cdexp silently ignores those parameters, so `_find_filters_server_side`
+  probes once per cdexp process (the new server refuses `deleted=2`) and falls back to filtering here,
+  with an `incomplete` warning that says the limit was hit before the filters ran.
+- Text detection (`textutil.py`): UTF-16LE by shape before UTF-8, because ASCII in UTF-16LE is valid UTF-8;
+  a decoded text must be at least 90% printable, or it is binary.
 - What to build next is decided by `evals/run.sh`, consumer agents' friction logs, not by guesses. Their
   first two rounds (2026-10-20) drove `with_`, `variant`, `deleted="only"`, the budget, `wait_seconds`
   and the per-kind option docs. The items on cdexp's side went to CDE.

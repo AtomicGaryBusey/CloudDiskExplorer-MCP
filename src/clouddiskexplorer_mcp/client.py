@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, AsyncIterator
 from urllib.parse import quote
 
 import httpx
@@ -87,15 +87,11 @@ class CdexpClient:
         data, _ = await self.request("POST", *segments, body=body if body is not None else {})
         return data
 
-    async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int) -> tuple[bytes, bool]:
-        """Bytes [offset, offset + max_bytes) of a ticketed download, and whether more followed.
-
-        The response has no Content-Length by design, so the end is only known by reading to it. Reading
-        stops once max_bytes are held and the connection is closed, which ends the download server-side.
-        """
+    async def chunks(self, segments: tuple[str, ...], ticket: str) -> AsyncIterator[bytes]:
+        """A ticketed download's bytes as they arrive. Stopping early closes the connection, which ends the
+        download server-side. The response has no Content-Length by design: the end is known only by
+        reading to it, and a reset after the headers is an error, never a short file."""
         base, _, _ = await self._connection()
-        skipped, kept = 0, bytearray()
-        more = False
         try:
             async with httpx.AsyncClient(base_url=base, timeout=TIMEOUT) as http:
                 async with http.stream("GET", api_path(*segments), params={"ticket": ticket}) as response:
@@ -103,24 +99,31 @@ class CdexpClient:
                         await response.aread()
                         raise _error(response)
                     async for chunk in response.aiter_bytes():
-                        if skipped < offset:
-                            take = min(len(chunk), offset - skipped)
-                            skipped += take
-                            chunk = chunk[take:]
-                        if not chunk:
-                            continue
-                        room = max_bytes - len(kept)
-                        kept += chunk[:room]
-                        if len(chunk) > room:
-                            more = True
-                            break
+                        yield chunk
         except httpx.HTTPError as exc:
-            # A reset after the headers means cdexp could not read further: never hand back a short read
-            # as if it were the whole file.
             if not self.server.running:
                 raise self._unreachable(exc) from None
             raise CdexpApiError(0, "read_failed", f"the download was cut off ({type(exc).__name__})") from None
-        return bytes(kept), more
+
+    async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int) -> tuple[bytes, bool]:
+        """Bytes [offset, offset + max_bytes) of a ticketed download, and whether more followed."""
+        skipped, kept = 0, bytearray()
+        stream = self.chunks(segments, ticket)
+        try:
+            async for chunk in stream:
+                if skipped < offset:
+                    take = min(len(chunk), offset - skipped)
+                    skipped += take
+                    chunk = chunk[take:]
+                if not chunk:
+                    continue
+                room = max_bytes - len(kept)
+                kept += chunk[:room]
+                if len(chunk) > room:
+                    return bytes(kept), True
+        finally:
+            await stream.aclose()
+        return bytes(kept), False
 
 
 def _query(params: dict[str, Any] | None) -> dict[str, str] | None:
