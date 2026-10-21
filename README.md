@@ -1,0 +1,99 @@
+# CloudDiskExplorer-MCP
+
+An MCP server that lets AI agents browse disks and run forensic analyses with
+[Cloud Disk Explorer](../AzureVhdExplorer) (`cdexp`). It drives cdexp's local GUI server over its HTTP
+API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
+loaded between calls.
+
+Version 1 is **read-only**. An agent can list saved disks, inspect volumes, build file indexes, list,
+search and read files, and run cdexp's analyses. An agent cannot add, remove or unlock disks. It cannot
+call Azure, AWS or Google Cloud, and it cannot choose where files are written. cdexp still writes
+its own files: indexes in its cache, and analysis rows under `CDEXP_CONFIG/gui/results`, which it
+removes on a clean exit.
+
+## Requirements
+
+- Python 3.13 and [uv](https://docs.astral.sh/uv/).
+- An installed `cdexp`. Set `CDEXP_MCP_CDEXP` to its path, or put it on `PATH`.
+
+## Setup
+
+```sh
+cd ~/CloudDiskExplorer-MCP
+uv sync
+```
+
+Register the server with Claude Code (user scope, so every project can use it):
+
+```sh
+claude mcp add --scope user clouddiskexplorer \
+  -e CDEXP_MCP_CDEXP=/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp \
+  -- uv run --directory /Users/aharmon/CloudDiskExplorer-MCP clouddiskexplorer-mcp
+```
+
+Any other MCP client can run the same command over stdio.
+
+A person adds disks with the cdexp CLI or GUI, for example `cdexp add web01 /cases/web01.vhd`, or
+`cdexp azure open ...`. Agents then use the saved names. This server never accepts a URL or path for
+a disk, so it never holds a SAS URL.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
+| `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `cdexp_server_info` | cdexp version and limits |
+| `cdexp_list_disks` | Saved disks, by name |
+| `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed) |
+| `cdexp_index_volume` | Build a volume's index (a background job) |
+| `cdexp_ls` | List a directory, paged |
+| `cdexp_stat` | All metadata for one entry |
+| `cdexp_find` | Search a volume by name pattern, paged |
+| `cdexp_read_file` | Read part of a file or NTFS stream (UTF-8 text, or base64) |
+| `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
+| `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
+| `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |
+
+Typical flow: `cdexp_list_disks`, then `cdexp_disk_info`, then `cdexp_index_volume` and
+`cdexp_job_status` with `wait_seconds`, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, or an
+analysis.
+
+## Security model
+
+- **The session token.** cdexp prints the GUI server's token on the child's stdout. The token stays
+  in the server's memory only: it never appears in tool results, errors or logs. httpx request logging
+  is silenced, because request URLs carry download tickets.
+- **Error messages** are cdexp's own, already scrubbed of SAS tokens, and are passed through unchanged.
+  Transport errors are reported by type only.
+- **Evidence is untrusted.** Every result read from a disk carries an `_untrusted` note. File names
+  and contents can hold terminal escapes or text written to look like instructions.
+- **Analysis options** are allowlisted per kind. This server refuses:
+  - options that write files (`extract*`, `output`);
+  - `collect` without `dry_run`;
+  - `journal` rules from a file;
+  - `diff` and `check-times --also` sources that are not saved disk names.
+- **Lifecycle.** The server stops its cdexp gui when stdin closes, and on SIGTERM, SIGHUP or SIGINT.
+  Job IDs (`1-3`) name the cdexp process that ran them, so an ID from before a restart is refused
+  instead of naming a different job.
+
+## Tests
+
+```sh
+uv run pytest -q
+```
+
+The tests start a real `cdexp gui` over cdexp's own test images, with `CDEXP_CONFIG` and `CDEXP_CACHE`
+in a temporary folder. Your saved disks are never touched. They look for cdexp at
+`~/AzureVhdExplorer/.venv/bin/cdexp`. Override that with `CDEXP_MCP_CDEXP`, and the fixtures folder
+with `CDEXP_FIXTURES`.
+
+## License
+
+Cloud Disk Explorer is AGPL-3.0-or-later. This server runs it as a separate program over HTTP and does
+not import or include its code.

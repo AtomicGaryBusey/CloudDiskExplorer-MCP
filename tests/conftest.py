@@ -1,0 +1,111 @@
+"""A real `cdexp gui` over cdexp's own test images, with its config and cache in a temporary folder.
+
+The user's saved disks, keys and caches are never touched: CDEXP_CONFIG and CDEXP_CACHE point cdexp
+elsewhere, as cdexp's own GUI sweep (tests/gui/sweep.py) does.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from mcp import Client
+
+import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp.process import CdexpServer
+
+CDEXP = Path(os.environ.get("CDEXP_MCP_CDEXP", "~/AzureVhdExplorer/.venv/bin/cdexp")).expanduser()
+FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP.parents[2] / "tests" / "fixtures")).expanduser()
+
+if not CDEXP.is_file() or not FIXTURES.is_dir():
+    pytest.skip(f"needs cdexp ({CDEXP}) and its test fixtures ({FIXTURES}); set CDEXP_MCP_CDEXP and "
+                "CDEXP_FIXTURES", allow_module_level=True)
+
+
+def _gunzip(name: str, dest: Path) -> Path:
+    out = dest / name.removesuffix(".gz")
+    with gzip.open(FIXTURES / name) as src, out.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return out
+
+
+@pytest.fixture(scope="session")
+def cdexp_env(tmp_path_factory) -> dict[str, str]:
+    work = tmp_path_factory.mktemp("cdexp")
+    env = {**os.environ, "CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache")}
+    ntfs = _gunzip("ntfs-slack.img.gz", work)
+    # "chain" and "http" are saved names that are also source prefixes cdexp understands: the check on
+    # check-times `also` once let "chain:/unsaved/file:0" through on the strength of them.
+    images = {"ntfs": ntfs, "floppy": _gunzip("floppy-1440.img.gz", work), "chain": ntfs, "http": ntfs}
+    for name, image in images.items():
+        subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
+    return env
+
+
+@pytest.fixture(scope="session")
+def expected() -> dict:
+    return json.loads((FIXTURES / "ntfs-slack.json").read_text())
+
+
+class _OwnedBySession:
+    """Stands in for the process the MCP server's lifespan stops on disconnect: every tool call connects
+    its own client (pytest-asyncio tears an async fixture down in another task, which anyio refuses), and
+    all of them share the one cdexp gui the session fixture below owns."""
+
+    def stop(self) -> None:
+        pass
+
+
+@pytest.fixture(scope="session")
+def cdexp_server(cdexp_env):
+    server = CdexpServer(executable=str(CDEXP), env=cdexp_env)
+    srv.server_process = _OwnedBySession()
+    srv.client.server = server
+    yield server
+    server.stop()
+
+
+class ToolFailed(Exception):
+    pass
+
+
+@pytest.fixture(scope="session")
+def seen_tokens() -> set[str]:
+    """Every session token the cdexp gui had while a test called a tool (it changes when cdexp restarts)."""
+    return set()
+
+
+@pytest.fixture(scope="session")
+def outputs() -> list[str]:
+    """Every tool result's text, for the check that the session token never appears in one."""
+    return []
+
+
+@pytest.fixture
+def call(cdexp_server, outputs, seen_tokens):
+    async def call(name: str, **arguments):
+        async with Client(srv.mcp) as client:
+            result = await client.call_tool(name, arguments)
+        if cdexp_server.running:
+            seen_tokens.add(cdexp_server.connection()[1])
+        text = "\n".join(getattr(c, "text", "") for c in result.content)
+        outputs.append(text + json.dumps(result.structured_content, default=str))
+        if result.is_error:
+            raise ToolFailed(text)
+        return result.structured_content
+
+    return call
+
+
+@pytest.fixture
+async def indexed_ntfs(call):
+    started = await call("cdexp_index_volume", disk="ntfs", volume="0")
+    if started.get("job"):
+        job = await call("cdexp_job_status", job_id=started["job"]["id"], wait_seconds=60)
+        assert job["status"] == "done", job
+    return "ntfs"

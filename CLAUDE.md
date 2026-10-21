@@ -1,0 +1,95 @@
+# CloudDiskExplorer-MCP
+
+An MCP server that lets AI agents drive `cdexp`, the command-line tool of Cloud Disk Explorer
+(CDE). CDE browses and extracts files from Azure, AWS and GCP disk snapshots and from local
+images without downloading the whole disk.
+
+## Upstream
+
+- Source: `/Users/aharmon/AzureVhdExplorer` (Python ≥3.10, package `cdexp`, AGPL-3.0-or-later).
+  Do not edit it. It belongs to the **Cloud Disk Explorer** Claude session on this Mac.
+- Send questions, feature requests (for example, missing `--json`) and cdexp bugs to that session
+  with SendMessage, and include the failing command and its output.
+- The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
+  That venv runs Python 3.13.
+
+## Assessment (2026-10-20, upstream main d80131e)
+
+- CLI: `cdexp/cli.py` `build_parser` (~line 3158). Disk commands take a DISK, which can be a saved
+  name, a URL, `ebs://`, `gcp://`, `inner:`, `parts:` or a local path, plus `-v VOLUME`.
+- JSON output exists for `diff`, the `check-*` commands, and `--format json` on `journal`,
+  `logfile`, `mlog`, `dedup` and `index-slack`. **No JSON** for `info`, `ls`, `tree`, `find`,
+  `stat` or `sources`, which are the core browse commands.
+- `cdexp/ops.py`: the `run_*` analyses shared by the CLI and the GUI. Each returns a `Result` with
+  rows and renderers.
+- `cdexp/gui/server.py` `App`: in-process JSON for `disk_info`, `ls`, `entry`, `find`,
+  `start_index`, `start_export` and `analyses.start`, plus a `JobManager`. The HTTP API is
+  `/api/...` and needs the `X-Cdexp-Token` header.
+- Upstream security conventions that the server must keep: errors pass through `scrub()` (they can
+  hold SAS URLs), no raw tracebacks, umask 077, and secrets stored 0600.
+
+## Integration contract (agreed with the CDE session, 2026-10-20)
+
+- **Depend on the GUI HTTP `/api`.** The contract is `AzureVhdExplorer/docs/reference/gui-api.md`,
+  and `frontend/src/api.ts` is its real client. The routes and fields that `api.ts` uses are
+  stable, and CDE will warn before changing one. Do not import `cdexp.gui.server.App`: it is
+  internal and changes often. CDE will add `--json` to `info`/`ls`/`tree`/`find`/`stat` on
+  request, if the CLI is ever needed.
+- Start the server with `cdexp gui --no-browser --port 0`. Stdout prints
+  `http://127.0.0.1:PORT/#token=TOKEN`. Send the token as the `X-Cdexp-Token` header. **Never put
+  the token in tool results or logs** (SECURITY.md, "The local GUI server").
+- JSON integers above 2^53 arrive as decimal strings. Pass refs back exactly as received.
+- Volume labels can contain `:`, `@` and `+` (for example `1:apfs0+apfs4`, `1@vss3`). Percent-encode
+  each label as one path segment.
+- Refer to disks by saved name only, so the MCP server never holds a SAS URL. For file bytes, use
+  a download ticket (single use, 60 s, bound to one entry and stream) or an export job.
+  - File bytes: `POST /api/disks/{disk}/volumes/{label}/download-ticket` (with the token) returns
+    `{ticket}`. Then `GET .../download?ticket=...` needs no token.
+  - Analysis results: `POST /api/jobs/{id}/result-ticket` with `{format}`, then
+    `GET /api/jobs/{id}/result/download?ticket=...`. Both flows are in `frontend/src/api.ts`, at
+    about lines 490 and 510.
+- Pass cdexp's error messages through unchanged: they are already scrubbed.
+
+## Gating (v1 is read-only)
+
+- **Calls the cloud:** `azure`/`aws`/`gcp` open, close, preserve and renew, GCP reader VMs, and
+  `locate`/`place`. Leave these out of v1.
+- **Local config:** add, remove, unlock and unlock-image. Never pass a URL that an agent supplied to
+  `add` without a person's approval: `@FILE` makes cdexp read a local file.
+- **Writes files:** cp, collect, export, `--extract*`, and analysis results. Allow output only
+  under a root that the user configures.
+- Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
+  slow. Analyses write their rows to `CDEXP_CONFIG/gui/results/*.jsonl`, which cdexp removes when it
+  exits cleanly.
+- Everything read from evidence (names, contents, xattrs, E01 notes) is untrusted data. JSON keeps
+  terminal escapes and odd bytes as they are. Mark this data as untrusted in tool output.
+- The unlock rate limit (5 failures per volume per minute) is per server process.
+
+## Design notes (after the 2026-10-20 adversarial review)
+
+- Job IDs are tagged `GENERATION-ID` (for example `1-3`). cdexp numbers jobs from 1 in each process, and
+  the cdexp gui restarts if it dies, so a bare ID could silently name a different job.
+- Check-times `also` items are parsed as `cdexp/ops.py` parses them: split on the last colon, with
+  `http(s):` taken whole. The source part must be a saved name. A prefix match was bypassable through
+  saved names such as `chain` or `http`.
+- `.` and `..` path segments are encoded as `%2E`, because httpx would otherwise resolve them away.
+- SIGTERM, SIGHUP and SIGINT stop the cdexp child, then `os._exit`. The SDK's stdin thread would
+  otherwise delay a normal exit. The lifespan cleanup runs only on stdin EOF.
+- Error text has its control and format characters escaped, because it carries no `_untrusted` label.
+
+**Deliberately not fixed (yet):**
+- If the MCP server is SIGKILLed, the cdexp gui is orphaned. This needs a parent watch in cdexp,
+  which has been requested from CDE.
+- cdexp's job tracebacks reach stderr unscrubbed (`jobs.py` `traceback.print_exc`). This has been
+  reported to CDE.
+- The SDK prefixes every tool error with `Error executing tool X:`, and it sends results both as
+  structured content and as JSON text.
+- The lifespan runs once per session. That is correct for stdio, the only transport `main()` offers.
+  SSE would let one session's exit stop the cdexp shared by the others.
+- Archive reads write temporary copies to `$TMPDIR`, which cdexp deletes afterwards.
+
+## Test data
+
+`AzureVhdExplorer/tests/fixtures/`: `floppy-1440.img.gz` (FAT12), `ntfs-slack.img.gz`,
+`ntfs-meta.img.gz`, `apfs-times.tar.xz` and `mac-xattrs.tar.xz`. Each has a `.json` file of
+expected values beside it. `tests/gui/sweep.py` drives the GUI end to end.
