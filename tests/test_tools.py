@@ -17,7 +17,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
+    "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
@@ -2048,3 +2048,20 @@ async def test_a_search_cut_at_scan_max_bytes_sees_no_false_end(call, indexed_nt
     whole = await call("cdexp_search_file", disk="ntfs", volume="0", path="/big/renamed-201.txt", pattern="1$",
                        regex=True)
     assert [m["offset"] for m in whole["matches"]] == [7]  # at the real end, $ still matches
+
+
+async def test_times_show_both_clocks_where_the_raw_one_misleads(call, indexed_ntfs, monkeypatch):
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    fat = (await call("cdexp_ls", disk="fat", volume="0"))["entries"][0]
+    assert fat["times"]["mtime"]["utc"] is None and "no zone" in fat["times"]["mtime"]["basis"]
+    ntfs = (await call("cdexp_ls", disk="ntfs", volume="0"))["entries"]
+    assert not any("times" in e for e in ntfs)  # UTC recorded: the summary stays small
+    assert "times" in (await call("cdexp_ls", disk="ntfs", volume="0", full=True))["entries"][0]
+    assert (await call("cdexp_zone", disk="fat", volume="0"))["zone"] is None
+
+    async def old():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no times-local support.*0af98af"):
+        await call("cdexp_zone", disk="fat", volume="0")

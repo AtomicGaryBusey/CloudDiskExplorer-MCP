@@ -61,7 +61,9 @@ configured (CDEXP_MCP_EXPORT_ROOT) and logs each file's provenance; without that
 "--extract" options are not offered; where cdexp says "export them with --extract" (check-disk's regions,
 carved data), use cdexp_export_range on the range it names.
 An entry with local_times true (FAT, cdexp 2257396+) has times in its writer's local clock, with no zone, though
-they end in Z: never read them as UTC (cdexp_timezone or other evidence gives the zone). A FAT index built by an
+they end in Z: never read them as UTC. With cdexp 0af98af+, `times` gives each time's utc and local clock and
+their basis (the zone of record, from cdexp_zone; utc null when no zone is known). Setting a zone is the
+examiner's own decision (cdexp zone, in their terminal): this server does not offer it. A FAT index built by an
 older cdexp shifted them by the examining machine's zone; it is rebuilt once.
 A deleted FAT entry (cdexp 0bed38b+) carries fat_recovery: a "?" in short_name is its lost first character;
 long_name says whether the long name is tied to it; contents says whether its bytes were read ("contiguous and
@@ -108,7 +110,7 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
-                     "parent_path", "local_times", "fat_recovery", "exfat_recovery"]
+                     "parent_path", "local_times", "times", "zone", "fat_recovery", "exfat_recovery"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -244,6 +246,10 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery"):
         if entry.get(key):
             out[key] = entry[key]
+    times = entry.get("times")
+    if isinstance(times, dict) and (entry.get("local_times") or any(
+            isinstance(t, dict) and t.get("utc") is None for t in times.values())):
+        out["times"] = times  # where a time's raw form misleads (a wall clock, or UTC unknown): both clocks and why
     streams = entry.get("streams") or {}
     if streams:
         # A file can have thousands of streams; the summary names the first few (cdexp_stat has them all).
@@ -1793,6 +1799,18 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
     text."""
     await _require("volume-metadata", "558571e")
     data, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+    return {"_untrusted": UNTRUSTED, **data}
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_zone(disk: Disk, volume: Volume) -> dict[str, Any]:
+    """The zone of record that entries' `times` use to give a FAT or exFAT wall-clock time in UTC (and an
+    NTFS UTC time in local time): its name and where it comes from (set by the examiner, or the system on
+    this volume), or null when none is known. Setting one is the examiner's decision, made outside this server
+    with `cdexp zone`; the timeline analysis converts with it too."""
+    await _require("times-local", "0af98af")
+    data, _ = await client.get("disks", disk, "volumes", volume, "zone")
     return {"_untrusted": UNTRUSTED, **data}
 
 

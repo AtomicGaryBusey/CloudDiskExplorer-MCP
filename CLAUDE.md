@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `2257396`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `dff625b`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -167,6 +167,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   (`returned`, `cut_to_fit`). `cdexp_read_file` is cut the same way (`_fit_bytes`).
 - **udf-history** is offered without its `extract` option, which writes files outside the export root; its
   data_runs go to the range tools instead, as `runs`.
+- **Zone of record (owner decision, 2026-10-21): read-only.** Agents see `times` and `cdexp_zone`, but setting a
+  zone (POST .../zone, saved to zones.json or `save: false` for the session) is not offered, even memory-only: a
+  zone changes how every later FAT/exFAT time reads as UTC, and timeline's conversion. The examiner runs
+  `cdexp zone`. Summaries carry `times` only where the raw time misleads (local_times, or a utc of null).
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and

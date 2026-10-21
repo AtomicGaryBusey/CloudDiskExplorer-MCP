@@ -77,6 +77,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_read_file` | Read part of a file or NTFS stream; text is decoded (UTF-8, UTF-16, cp1252), binary comes as base64, or ask for hex or a strings view; `variant` reads slack, record slack, raw data past the valid length, ... |
 | `cdexp_read_bytes` | Raw bytes at a byte offset of a disk or a volume (up to 64 KiB; a hexdump up to 4 KiB): partition tables, boot sectors, unallocated space. Every volume tool also takes `at:OFFSET` for a file system the partition table does not list |
 | `cdexp_volume_info` | What a volume records about itself, without an index: serial and labels, UUIDs, what formatted and last wrote it and when, last mount path, dirty flags, hidden sectors; notes on what disagrees (formatted elsewhere, an edited boot sector). FAT, exFAT, NTFS, ext, XFS, UDF, ISO 9660, HFS+, APFS |
+| `cdexp_zone` | The zone of record behind entries' `times` (each time in UTC and local, with its basis), read-only: setting one is the examiner's, with `cdexp zone` |
 | `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each anomaly the index shows (NTFS metadata; truncated timestamps on any filesystem), the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
@@ -219,7 +220,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `2257396`.
+It was last checked against cdexp `dff625b`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -233,6 +234,7 @@ It was last checked against cdexp `2257396`.
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
+| `times` (UTC and local per time, with basis) and `cdexp_zone` | `0af98af` (feature `times-local`) |
 | FAT times as the writer's local clock, marked `local_times` (older builds shifted them by the examining machine's zone) | `2257396` |
 | Deleted exFAT entries with `exfat_recovery`, `cdexp_ls` notes on an empty deleted directory, `cdexp_run_analysis` kind `udf-history` | `1cd8cf0` (feature `udf-history`) |
 | Deleted FAT entries with `fat_recovery`; `cdexp_run_analysis` kind `fat-orphans` | `0bed38b` (features `fat-deleted`, `fat-orphans`) |
