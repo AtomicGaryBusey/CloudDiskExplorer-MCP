@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 
 import pydantic_core
 import pytest
@@ -15,7 +16,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_search_files", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
+    "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_export", "cdexp_hash_range", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
 }
 
@@ -1351,3 +1352,164 @@ async def test_fat_orphans_runs_as_an_analysis(call, monkeypatch):
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no fat-orphans support.*0bed38b"):
         await call("cdexp_run_analysis", disk="fat", volume="0", kind="fat-orphans")
+
+# -- cdexp_search_bytes ------------------------------------------------------------------------------
+
+FAT = 1 << 20                    # where the FAT image starts on disk "hidden"
+HIDDEN_SIZE = FAT + 1474560
+HELLO = FAT + 43008              # README.TXT's data: "hello from a floppy\r\n"
+
+
+async def _hidden_bytes() -> bytes:
+    return b"".join([c async for c in srv._raw_chunks("hidden", "", 0, HIDDEN_SIZE)])
+
+
+def _chunked(monkeypatch, size):
+    """cdexp's raw stream cut into chunks of `size` bytes, so that matches straddle chunk boundaries."""
+    real = srv._raw_chunks
+
+    async def tiny(*args):
+        stream = real(*args)
+        try:
+            async for chunk in stream:
+                for i in range(0, len(chunk), size):
+                    yield chunk[i:i + size]
+        finally:
+            await stream.aclose()
+
+    monkeypatch.setattr(srv, "_raw_chunks", tiny)
+
+
+def _found(out):
+    return [(m["offset"], m["encoding"]) for m in out["matches"]]
+
+
+async def test_search_bytes_finds_text_at_absolute_offsets(call):
+    data = await _hidden_bytes()
+    disk = await call("cdexp_search_bytes", disk="hidden", pattern="hello from a floppy")
+    assert _found(disk) == [(HELLO, "utf-8")] and disk["matches"][0]["after"].startswith("\\r\\n")
+    assert disk["reached_end"] and disk["stopped"] is None and disk["next_start"] is None
+    assert disk["bytes_scanned"] == HIDDEN_SIZE and disk["nonzero_bytes"] == HIDDEN_SIZE - data.count(0)
+    assert "untrusted" in disk["_untrusted"]
+    # On the volume, offsets count from its first byte; start takes hex as cdexp_read_bytes's offset does.
+    vol = await call("cdexp_search_bytes", disk="hidden", volume="at:1048576", pattern="HELLO from")
+    assert _found(vol) == [(43008, "utf-8")] and vol["volume"] == "at:1048576"
+    hexed = await call("cdexp_search_bytes", disk="hidden", start="0x100000", pattern="hello from")
+    assert _found(hexed) == [(HELLO, "utf-8")] and hexed["bytes_scanned"] == HIDDEN_SIZE - FAT
+    # UTF-16LE, as a FAT long name holds it ("A long file name.txt").
+    wide = await call("cdexp_search_bytes", disk="hidden", pattern="g file", start=FAT)
+    assert _found(wide) == [(FAT + 10222, "utf-16le")]
+
+
+async def test_search_bytes_counts_only_the_bytes_from_start(call):
+    data = await _hidden_bytes()
+    start = HELLO + 2  # the history read before start ("he", and zeros) is not counted as scanned
+    out = await call("cdexp_search_bytes", disk="hidden", pattern="zzzz", start=start, length=100)
+    scanned = out["bytes_scanned"]
+    assert scanned >= 100 and out["nonzero_bytes"] == scanned - data[start:start + scanned].count(0)
+
+
+async def test_search_bytes_range_end_says_length_and_where_to_go_on(call):
+    zeros = await call("cdexp_search_bytes", disk="hidden", pattern="hello", length=4096)
+    assert zeros["matches"] == [] and zeros["stopped"] == "length" and not zeros["reached_end"]
+    assert zeros["next_start"] >= 4096 and zeros["nonzero_bytes"] == 0 and "next_start" in zeros["note"]
+    # A match that starts inside the range is reported even when it ends past it.
+    edge = await call("cdexp_search_bytes", disk="hidden", pattern="hello from a floppy", start=HELLO - 8, length=9)
+    assert _found(edge) == [(HELLO, "utf-8")] and edge["next_start"] > HELLO
+
+
+async def test_search_bytes_lookbehind_sees_before_start(call):
+    out = await call("cdexp_search_bytes", disk="hidden", pattern=r"(?<=hello )from", regex=True, start=HELLO + 6)
+    assert _found(out) == [(HELLO + 6, "utf-8")] and out["matches"][0]["before"].endswith("hello ")
+    # The history is only looked at: a match that starts before start is not reported.
+    after = await call("cdexp_search_bytes", disk="hidden", pattern="hello", start=HELLO + 1, length=64)
+    assert after["matches"] == []
+
+
+async def test_search_bytes_finds_matches_in_the_last_bytes(call):
+    end = await call("cdexp_search_bytes", disk="hidden", pattern="\x00", encodings=["utf-8"],
+                     start=HIDDEN_SIZE - 3)
+    assert [m["offset"] for m in end["matches"]] == [HIDDEN_SIZE - 3, HIDDEN_SIZE - 2, HIDDEN_SIZE - 1]
+    assert end["reached_end"] and end["bytes_scanned"] == 3
+
+
+@pytest.mark.parametrize("max_matches", [1, 3])
+async def test_search_bytes_resumes_without_missing_or_repeating(call, max_matches):
+    data = await _hidden_bytes()
+    lo, hi = FAT + 9700, FAT + 10500
+    expected = sorted((lo + m.start(), enc) for enc, needle in (("utf-8", b"a"), ("utf-16le", b"a\x00"))
+                      for m in re.finditer(needle, data[lo:hi + 2], re.IGNORECASE) if lo + m.start() <= hi)
+    offsets = [o for o, _ in expected]
+    assert any(offsets.count(o) > 1 for o in offsets)  # UTF-8 "A" and UTF-16LE "A\0" at one byte: never split
+    got, start, calls = [], lo, 0
+    while start is not None and start < hi:
+        out = await call("cdexp_search_bytes", disk="hidden", pattern="a", start=start, length=hi - start,
+                         max_matches=max_matches)
+        got += _found(out)
+        assert out["stopped"] in ("max_matches", "length") and out["next_start"] > start
+        start, calls = out["next_start"], calls + 1
+        assert calls <= len(expected) + 1
+    assert got == expected
+
+
+async def test_search_bytes_stops_reading_at_max_matches(call, monkeypatch):
+    _chunked(monkeypatch, 4096)
+    out = await call("cdexp_search_bytes", disk="hidden", pattern="a", start=FAT + 9700, max_matches=3)
+    assert out["stopped"] == "max_matches" and len(out["matches"]) == 3 and out["bytes_scanned"] < 64 << 10
+
+
+async def test_search_bytes_is_the_same_at_any_chunk_size(call, monkeypatch):
+    queries = [{"pattern": "a", "start": FAT + 9700, "length": 800},
+               {"pattern": r"hello \w+ a \w+", "regex": True, "start": HELLO - 40, "length": 100},
+               {"pattern": "g file", "start": FAT + 10100, "length": 300}]
+    whole = [await call("cdexp_search_bytes", disk="hidden", **q) for q in queries]
+    assert all(w["matches"] for w in whole)
+    _chunked(monkeypatch, 5)
+    for query, expected in zip(queries, whole):
+        assert (await call("cdexp_search_bytes", disk="hidden", **query))["matches"] == expected["matches"]
+
+
+async def test_search_bytes_stops_at_max_seconds_after_progress(call, monkeypatch):
+    import itertools
+    import types
+    _chunked(monkeypatch, 7)
+    clock = itertools.count(0, 10)
+    # The server's clock alone: httpx's timeouts keep the real one.
+    monkeypatch.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    start = HELLO - 40
+    first = await call("cdexp_search_bytes", disk="hidden", pattern="hello from a floppy", start=start, length=200,
+                       max_seconds=1)
+    assert first["stopped"] == "max_seconds" and start < first["next_start"] <= HELLO and not first["matches"]
+    monkeypatch.undo()
+    rest = await call("cdexp_search_bytes", disk="hidden", pattern="hello from a floppy",
+                      start=first["next_start"], length=200)
+    assert _found(rest) == [(HELLO, "utf-8")]
+
+
+async def test_search_bytes_stays_within_the_page_budget(call, texts):
+    out = await call("cdexp_search_bytes", disk="hidden", pattern=".", regex=True, dotall=True, start=FAT,
+                     context=512, max_matches=2000)
+    assert len(texts[-1].encode()) <= PAGE_BUDGET and out["stopped"] == "page_budget"
+    last = out["matches"][-1]["offset"]
+    assert [m["offset"] for m in out["matches"]] == list(range(FAT, last + 1)) and out["next_start"] == last + 1
+    on = await call("cdexp_search_bytes", disk="hidden", pattern=".", regex=True, dotall=True,
+                    start=out["next_start"], context=512, max_matches=1)
+    assert on["matches"][0]["offset"] == last + 1
+
+
+async def test_search_bytes_stops_reading_once_the_page_is_full(call, monkeypatch, texts):
+    _chunked(monkeypatch, 64)
+    out = await call("cdexp_search_bytes", disk="hidden", pattern="\x00", encodings=["utf-8"], context=512,
+                     max_matches=2000)
+    assert out["stopped"] == "page_budget" and out["bytes_scanned"] < 2000
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+
+
+async def test_search_bytes_passes_cdexps_errors_through(call):
+    with pytest.raises(ToolFailed, match="past its end"):
+        await call("cdexp_search_bytes", disk="hidden", pattern="x", start=HIDDEN_SIZE + 100)
+    # Just past the end, the read (from the history before start) begins inside the disk: refused here.
+    with pytest.raises(ToolFailed, match=f"past the end of the disk \\({HIDDEN_SIZE} bytes"):
+        await call("cdexp_search_bytes", disk="hidden", pattern="x", start=HIDDEN_SIZE + 10)
+    with pytest.raises(ToolFailed, match="no_disk"):
+        await call("cdexp_search_bytes", disk="nonexistent", pattern="x")

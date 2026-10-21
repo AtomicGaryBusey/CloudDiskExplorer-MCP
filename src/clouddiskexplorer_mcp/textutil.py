@@ -217,12 +217,16 @@ class Searcher:
     context after it. Everything not yet decided stays in the buffer, with `context` bytes before it.
     """
 
-    def __init__(self, needles_: list[Needle], context: int, max_matches: int):
+    def __init__(self, needles_: list[Needle], context: int, max_matches: int, origin: int = 0,
+                 search_from: int | None = None):
+        """origin: the offset of the stream's first byte. search_from (default origin): where matches may start;
+        the bytes before it are history only, for the context and a regex's lookbehind or \\b."""
         self.needles, self.context, self.max_matches = needles_, context, max_matches
         self.hold = max((n.length or REGEX_SPAN) for n in needles_)
         self.buffer = b""
-        self.start = 0                                   # stream offset of buffer[0]
-        self.next = {n.encoding: 0 for n in needles_}    # stream offset each needle searches from next
+        self.start = origin                              # stream offset of buffer[0]
+        first = origin if search_from is None else search_from
+        self.next = {n.encoding: first for n in needles_}  # stream offset each needle searches from next
         self.matches: list[dict] = []
         self.overflow = False  # a match was found beyond max_matches
         # History kept before the next search position: the context, and for a regex enough for a

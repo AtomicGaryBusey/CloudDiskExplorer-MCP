@@ -80,6 +80,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each anomaly the index shows (NTFS metadata; truncated timestamps on any filesystem), the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE |
+| `cdexp_search_bytes` | Find text in the raw bytes of a whole disk or volume, outside files too (free space, unpartitioned space, a reformatted area, deleted directory records): absolute byte offsets and context, in UTF-8 and UTF-16LE, up to 16 GiB a call; `next_start` resumes after `max_matches`, `max_seconds`, the page or the range's end, each match reported once |
 | `cdexp_search_files` | Find text in many files at once, selected as `cdexp_find` selects them (`name`, `under`, `deleted`, `exclude`; files only): the files with matches, the files skipped and why, and `next_offset` to continue when a cap (`max_files`, `max_total_matches`, `total_max_bytes`, the page) stopped the run |
 | `cdexp_hash_files` | MD5, SHA-1 and SHA-256 of whole files |
 | `cdexp_hash_range` | MD5, SHA-1 and SHA-256 of a raw byte range of a disk or volume (a file carved by offset and size, a partition), up to 64 GiB, no index needed. `short` says when the range runs past the end; a range not read to its end within `max_seconds` fails, never giving a partial hash |
@@ -226,7 +227,7 @@ It was last checked against cdexp `0bed38b`.
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | Deleted FAT entries with `fat_recovery`; `cdexp_run_analysis` kind `fat-orphans` | `0bed38b` (features `fat-deleted`, `fat-orphans`) |
-| `cdexp_read_bytes`, `cdexp_hash_range`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
+| `cdexp_read_bytes`, `cdexp_search_bytes`, `cdexp_hash_range`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
 
 ## Changes that break older callers

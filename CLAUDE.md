@@ -123,7 +123,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   `tests/test_export.py` and `tests/test_tools.py`, except fsync, and O_NOFOLLOW, which O_CREAT|O_EXCL already
   implies.
 - **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). Longer
-  ranges are hashed or exported (above), never returned to the agent.
+  ranges are hashed or exported (above), or searched by `cdexp_search_bytes`, which returns matches, never the
+  bytes.
   The hexdump is built here from the bytes, not taken from cdexp's `hex`; other encodings are cut to fit a page
   (`returned`, `cut_to_fit`). `cdexp_read_file` is cut the same way (`_fit_bytes`).
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
@@ -195,6 +196,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   From its review (2026-10-21): a path over 4 KB is left out of its item (`path_left_out`), so no single entry can
   stall a resume; cdexp's own failures (`timeout`, `server_exited`, `unreachable`) stop the run (`stopped: error`)
   instead of being retried per file; `max_seconds` (default 300) bounds a call; `matches` counts reported matches.
+- `cdexp_search_bytes` (2026-10-21, from a real-world eval: deleted directory records and document data on a
+  reformatted stick and a UDF disc were found only by guessing 64 KB windows) searches a disk's or volume's raw
+  bytes through `_raw_chunks` and the same `_scan` loop as `_search_stream`. Resume is exact: the read starts up
+  to `history` (context, or 4 KB for a regex) before `start`, which the Searcher only looks at (`search_from`),
+  and runs `hold + context` past the range, so a match starting inside it is decided; `next_start` is the
+  needles' lowest next position, or the first match left out (by `max_matches` or the page), never splitting the
+  matches at one offset (UTF-8 `a` and UTF-16LE `a\0`). The Searcher holds one more match per encoding than
+  reported, so that first left-out match is known. `max_seconds` stops only once the search has moved past
+  `start`. A start just past the end (within the history) is refused here; further past, cdexp's 400 passes
+  through. Mutation-checked (15 rules, each fails a `test_search_bytes_*` test). Not exact: with both encodings, a
+  self-overlapping literal (`aa`, `abab`) whose reported match spans `next_start` while the other encoding's next
+  position falls inside it can find an overlapping match again on resume.
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`
