@@ -111,7 +111,7 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
-                     "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery"]
+                     "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -244,7 +244,8 @@ def _ref(ref: int | str | None) -> int | str | None:
 def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     out = {k: entry.get(k) for k in BRIEF_FIELDS}
     # local_times: a FAT entry's times are its writer's wall clock, not UTC, despite the Z (cdexp 2257396+).
-    for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery"):
+    for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery", "file_type",
+                "type_mismatch"):
         if entry.get(key):
             out[key] = entry[key]
     times = entry.get("times")
@@ -442,18 +443,24 @@ async def cdexp_ls(
     full: Annotated[bool, Field(description="Every field of each entry (all timestamps, attributes) instead of "
                                             "a summary")] = False,
     fields: Fields = None,
+    types: Annotated[bool, Field(description=(
+        "Also each file's type from its first bytes (file_type) and whether its extension fits (type_mismatch): "
+        "reads every listed file's start; cdexp a21ac27+"))] = False,
 ) -> dict[str, Any]:
     """List a directory: directories first, then by name without regard to case (so a renamed file sorts
     under its new name). Pages with offset/limit, and a page also stops at about 40 KB; next_offset is set
     when more entries follow. total is the directory's entry count when known (on the last page, or with
     deleted="only", which reads the whole directory on every call). A file's path lists just that file."""
     segments = ("disks", disk, "volumes", volume, "ls")
+    typed = {"types": 1} if types else {}
+    if types:
+        await _require("file-types", "a21ac27")
     if deleted == "only":
         rows: list[dict[str, Any]] = []
         scanned = 0
         for _ in range(LS_SCAN_PAGES):
             chunk, headers = await client.get(*segments, params={"path": path, "deleted": True, "limit": LS_MAX,
-                                                                 "offset": scanned})
+                                                                 "offset": scanned, **typed})
             scanned += len(chunk)
             rows += [r for r in chunk if r.get("deleted")]
             if headers.get("X-Cdexp-Truncated") != "1" or not chunk:
@@ -465,7 +472,7 @@ async def cdexp_ls(
         total = len(rows)
     else:
         rows, headers = await client.get(*segments, params={"path": path, "deleted": deleted == "include",
-                                                            "limit": limit, "offset": offset})
+                                                            "limit": limit, "offset": offset, **typed})
         if len(rows) == 1 and rows[0].get("kind") != "dir" and _same_path(rows[0].get("path", ""), path):
             # A file's path: cdexp answers with the entry itself, whatever the offset.
             page, next_offset, total = _fit([_shape(rows[0], full, fields)]), None, 1
@@ -532,11 +539,11 @@ FindKind = Literal["file", "dir", "symlink", "junction", "other"]
 
 
 async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str, kind: list[str] | None,
-                  exclude: str, with_: list[str] | None = None,
-                  utc_offset: str = "") -> tuple[list[dict[str, Any]], bool, bool]:
+                  exclude: str, with_: list[str] | None = None, utc_offset: str = "",
+                  extra: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], bool, bool]:
     """cdexp's find with the deleted, under, kind and exclude filters: by cdexp before its 5000-row limit where it
     can, else here after it. The rows (sorted by path), whether cdexp's limit cut them off, and which it was."""
-    params: dict[str, Any] = {"pattern": pattern}
+    params: dict[str, Any] = {"pattern": pattern, **(extra or {})}
     if with_:
         params["with"] = ",".join(with_)
     if utc_offset or "mixed-utc-offsets" in (with_ or []):
@@ -611,13 +618,23 @@ async def cdexp_find(
     fields: Fields = None,
     limit: Annotated[int, Field(ge=1, le=5000)] = FIND_DEFAULT,
     offset: Annotated[int, Field(ge=0)] = 0,
+    types: Annotated[bool, Field(description=(
+        "Also each file's type from its first bytes (file_type) and whether its extension fits (type_mismatch); "
+        "cdexp a21ac27+"))] = False,
+    type_mismatch: Annotated[bool, Field(description=(
+        "Only files whose contents do not fit their extension (a document named .jpg): reads every candidate's "
+        "first bytes, so narrow with under or pattern on a large volume; cdexp a21ac27+"))] = False,
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
     cdexp c5b40e0 or later), so `incomplete` means more than 5000 entries truly match: narrow the search.
     `streams` is applied here, after the limit. A page also stops at about 40 KB."""
+    extra: dict[str, Any] = {}
+    if types or type_mismatch:
+        await _require("file-types", "a21ac27")  # an older cdexp ignores them: no types, or every file, unfiltered
+        extra = {"types": 1, **({"type_mismatch": 1} if type_mismatch else {})}
     rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
-                                                  utc_offset)
+                                                  utc_offset, extra)
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}

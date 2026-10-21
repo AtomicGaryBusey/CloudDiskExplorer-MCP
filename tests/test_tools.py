@@ -56,7 +56,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -2533,3 +2533,23 @@ async def test_file_types_stays_within_the_page_budget(call, monkeypatch, texts)
     assert out["not_read"] is None or out["not_read"][0] == items[out["next_index"]]
     assert f"items[{out['next_index']}:]" in out["note"]
     assert len(texts[-1].encode()) <= PAGE_BUDGET
+
+
+
+async def test_find_keeps_only_files_whose_contents_do_not_fit_their_name(call, monkeypatch):
+    await call("cdexp_index_volume", disk="disguised", volume="0", wait_seconds=30)
+    odd = await call("cdexp_find", disk="disguised", volume="0", pattern="*", type_mismatch=True)
+    assert [e["path"] for e in odd["entries"]] == ["/photos/holiday.jpg"]
+    assert odd["entries"][0]["type_mismatch"] and odd["entries"][0]["file_type"]  # kept in the summary
+    listed = {e["name"]: e for e in (await call("cdexp_ls", disk="disguised", volume="0", path="/photos",
+                                                types=True))["entries"]}
+    assert listed["holiday.jpg"]["type_mismatch"] and not listed["notes.txt"].get("type_mismatch")
+    plain = (await call("cdexp_ls", disk="disguised", volume="0", path="/photos"))["entries"]
+    assert not any("file_type" in e for e in plain)
+
+    async def old():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no file-types support.*a21ac27"):
+        await call("cdexp_find", disk="disguised", volume="0", type_mismatch=True)

@@ -222,7 +222,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `dff625b`.
+It was last checked against cdexp `a91b0b7`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -236,6 +236,7 @@ It was last checked against cdexp `dff625b`.
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
+| `cdexp_ls`/`cdexp_find` `types`, `cdexp_find` `type_mismatch` (file types and extension mismatches from cdexp) | `a21ac27` (feature `file-types`) |
 | `times` (UTC and local per time, with basis) and `cdexp_zone` | `0af98af` (feature `times-local`) |
 | FAT times as the writer's local clock, marked `local_times` (older builds shifted them by the examining machine's zone) | `2257396` |
 | Deleted exFAT entries with `exfat_recovery`, `cdexp_ls` notes on an empty deleted directory, `cdexp_run_analysis` kind `udf-history` | `1cd8cf0` (feature `udf-history`) |

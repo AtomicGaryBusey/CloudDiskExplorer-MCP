@@ -157,6 +157,10 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
         "db/timezone/localtime": ("/usr/share/zoneinfo/Europe/Paris", 1339009491),
         "mobile/Library/Preferences/com.apple.preferences.datetime.plist":
             (plistlib.dumps({"timezoneset": True, "timezone": "Paris"}, fmt=plistlib.FMT_BINARY), 1339009491)})
+    # A document under a picture's name beside an honest file: for file types and type_mismatch.
+    images["disguised"] = _archive(work / "disguised.tar", {
+        "photos/holiday.jpg": (b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj << /Type /Catalog >> endobj\n" + b" " * 600, 1339009491),
+        "photos/notes.txt": (b"plain notes, nothing hidden\n" * 30, 1339009491)})
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env
