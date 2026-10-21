@@ -75,10 +75,10 @@ def _mostly_text(data: bytes) -> bool:
     return controls <= len(data) // 100
 
 
-def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0) -> dict:
+def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0, strings_min_length: int = 4) -> dict:
     """{"encoding": what was used, "data": text} or, for "strings", {"encoding": "strings", "strings": [...]}."""
     if encoding == "strings":
-        found = list(strings(data, base_offset=base_offset))
+        found = list(strings(data, strings_min_length, base_offset))
         out: dict = {"encoding": "strings", "strings": found[:STRINGS_MAX]}
         if len(found) > STRINGS_MAX:
             out["strings_total"] = len(found)
@@ -157,9 +157,12 @@ class Needle:
         self.encoding, self.pattern, self.length = encoding, pattern, length  # length None: a regex
 
 
-def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: bool) -> list[Needle]:
-    """One compiled bytes pattern per encoding. Case folding covers ASCII letters (re.IGNORECASE on bytes)."""
-    flags = 0 if case_sensitive else re.IGNORECASE
+def needles(pattern: str, encodings: list[str], case_sensitive: bool, regex: bool, multiline: bool = False,
+            dotall: bool = False) -> list[Needle]:
+    """One compiled bytes pattern per encoding. Case folding covers ASCII letters (re.IGNORECASE on bytes).
+    For a regex: multiline makes ^ and $ match at each line, dotall makes . match a newline too."""
+    flags = (0 if case_sensitive else re.IGNORECASE) | (re.MULTILINE if regex and multiline else 0) \
+        | (re.DOTALL if regex and dotall else 0)
     out = []
     for encoding in encodings:
         codec = {"utf-16le": "utf-16-le"}.get(encoding, encoding)

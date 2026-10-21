@@ -15,7 +15,7 @@ EXPECTED_TOOLS = {
     "cdexp_server_info", "cdexp_list_disks", "cdexp_disk_info", "cdexp_index_volume", "cdexp_ls", "cdexp_stat",
     "cdexp_find", "cdexp_read_file", "cdexp_run_analysis", "cdexp_list_jobs", "cdexp_job_status",
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
-    "cdexp_search_file", "cdexp_hash_files",
+    "cdexp_search_file", "cdexp_hash_files", "cdexp_decode_time",
 }
 
 
@@ -441,7 +441,7 @@ async def test_fields_select_what_each_entry_carries(call, indexed_ntfs):
 
 async def test_search_file_finds_text_with_offsets(call, indexed_meta):
     found = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern="whose?")
-    assert found["complete"] and found["matches"]
+    assert found["reached_end"] and found["stopped"] is None and found["matches"]
     offsets = {m["offset"] for m in found["matches"]}
     read = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/$MFT", offset=min(offsets),
                       max_bytes=6)
@@ -454,7 +454,7 @@ async def test_search_file_finds_text_with_offsets(call, indexed_meta):
 async def test_search_file_scan_cap_is_reported(call, indexed_meta):
     found = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern="zzzz-none",
                        scan_max_bytes=4096)
-    assert not found["complete"] and found["scanned_bytes"] == 4096 and "scan_max_bytes" in found["note"]
+    assert not found["reached_end"] and found["stopped"] == "scan_max_bytes" and found["scanned_bytes"] == 4096
 
 
 async def test_hash_files_matches_hashlib_and_refuses_big_files(call, indexed_ntfs):
@@ -470,7 +470,7 @@ async def test_hash_files_matches_hashlib_and_refuses_big_files(call, indexed_nt
 async def test_diff_says_which_side_is_which(call, indexed_ntfs):
     started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff",
                          options={"other_disk": "ntfs", "other_volume": "0"}, wait_seconds=30)
-    assert started["sides"]["a"] == "ntfs / 0" and "only in b" in started["sides"]["meaning"]
+    assert started["sides"]["a"] == "ntfs / 0" and "added (+): in ntfs / 0 but not in ntfs / 0" in started["sides"]["meaning"]
 
 
 async def test_triage_deleted_count_is_none_when_an_old_cdexp_cut_find_off(call, monkeypatch):
@@ -567,6 +567,37 @@ async def test_declared_features_decide_without_a_probe(monkeypatch, features, e
     monkeypatch.setattr(srv.client, "get", info)
     monkeypatch.setattr(srv, "_server_filters", {})
     assert await srv._find_filters_server_side("ntfs", "0") is expected and calls == [("info",)]
+
+
+async def test_search_file_regex_defaults_to_utf8_and_is_multiline(call, indexed_meta):
+    found = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern=r"^.{0,3}whose\?",
+                       regex=True)
+    assert found["encodings"] == ["utf-8"]
+    stopped = await call("cdexp_search_file", disk=indexed_meta, volume="0", path="/$MFT", pattern="FILE",
+                         max_matches=1)
+    assert stopped["stopped"] == "max_matches" and not stopped["reached_end"] and len(stopped["matches"]) == 1
+
+
+async def test_strings_min_length_cuts_noise(call, indexed_meta):
+    short = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/$MFT", encoding="strings",
+                       max_bytes=16384)
+    long = await call("cdexp_read_file", disk=indexed_meta, volume="0", path="/$MFT", encoding="strings",
+                      max_bytes=16384, strings_min_length=12)
+    assert len(long["strings"]) < len(short["strings"]) and all(len(s["text"]) >= 12 for s in long["strings"])
+
+
+async def test_a_read_timeout_says_cdexp_is_still_working(monkeypatch, cdexp_server):
+    import httpx
+
+    from clouddiskexplorer_mcp.client import CdexpApiError
+
+    error = srv.client._unreachable(httpx.ReadTimeout("slow"))
+    assert isinstance(error, CdexpApiError) and error.code == "timeout" and "still running" in error.message
+
+
+async def test_decode_time_tool_converts_and_reports_bad_values(call):
+    out = await call("cdexp_decode_time", values=["0081c262b85ecd01", "zz"], format="filetime", byte_order="le")
+    assert out["items"][0]["utc"] == "2012-07-10T16:23:48.752Z" and "cannot read it" in out["items"][1]["error"]
 
 
 async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):

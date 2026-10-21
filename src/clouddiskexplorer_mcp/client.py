@@ -20,7 +20,8 @@ import httpx
 
 from .process import CdexpServer
 
-TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+# Long reads: the first request on a remote image opens it (an E01 over HTTPS can take minutes).
+TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 
 # httpx logs each request's URL at INFO: a download ticket, and disk names and paths from the evidence.
 for _name in ("httpx", "httpcore"):
@@ -57,6 +58,10 @@ class CdexpClient:
         return (await self._connection())[2]
 
     def _unreachable(self, exc: Exception) -> CdexpApiError:
+        if isinstance(exc, httpx.ReadTimeout) and self.server.running:
+            return CdexpApiError(0, "timeout", f"cdexp gui did not answer within {TIMEOUT.read:.0f} s; it is still "
+                                 "running, probably still opening or reading a remote image: try again shortly, "
+                                 "one disk at a time")
         if not self.server.running:
             return CdexpApiError(0, "server_exited", "the cdexp gui server exited; it is started again on the "
                                  "next call, and its jobs are gone")
