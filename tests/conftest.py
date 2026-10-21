@@ -100,7 +100,7 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     # "chain" and "http" are saved names that are also source prefixes cdexp understands: the check on
     # check-times `also` once let "chain:/unsaved/file:0" through on the strength of them.
     images = {"ntfs": ntfs, "floppy": _gunzip("floppy-1440.img.gz", work), "chain": ntfs, "http": ntfs,
-              "meta": _gunzip("ntfs-meta.img.gz", work)}
+              "meta": _gunzip("ntfs-meta.img.gz", work), "exfat": _gunzip("exfat.img.gz", work)}
     hive = _hive_archive(work)
     if hive:
         images["winreg"] = hive

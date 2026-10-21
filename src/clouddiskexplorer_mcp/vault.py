@@ -83,7 +83,7 @@ def approve(operation: str, ref: str, purpose: str) -> bool:
     global _denied_at
     if time.monotonic() - _denied_at < DENY_COOLDOWN:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
-    message = (f"An AI agent asks to {operation}, using the 1Password secret\n\n{ref}\n\n"
+    message = (f"An AI agent asks to {_shown(operation, 300)}, using the 1Password secret\n\n{ref}\n\n"
                f"Its stated purpose (its own words, not verified):\n{_shown(purpose)}\n\n"
                "Approve only if you expected this. The agent never sees the secret.")
     try:
@@ -113,11 +113,26 @@ def read(ref: str) -> bytes:
 
 
 def redact(text: str, secret: str) -> str:
-    """`text` with the secret, and each of its longer pieces (a URL's query, path or signature), removed."""
-    pieces = {secret, unquote(secret), *re.split(r"[?&#=]", secret), *re.split(r"[?&#=]", unquote(secret))}
-    for piece in sorted((p for p in pieces if len(p) >= 8), key=len, reverse=True):
+    """`text` with the secret removed, whatever its length, and each longer piece of it (a URL's query, path or
+    signature), also percent-decoded."""
+    if not secret:
+        raise SecretError("an empty secret")
+    pieces = {p for p in (*re.split(r"[?&#=]", secret), *re.split(r"[?&#=]", unquote(secret))) if len(p) >= 8}
+    for piece in sorted({secret, unquote(secret), *pieces}, key=len, reverse=True):
         text = text.replace(piece, "[secret]")
     return text
+
+
+def redact_all(value, secret: str):
+    """Every string in a decoded JSON value (keys too) redacted: redacting its JSON text would miss a secret
+    that JSON escapes (a quote, a backslash, a non-ASCII character)."""
+    if isinstance(value, str):
+        return redact(value, secret)
+    if isinstance(value, list):
+        return [redact_all(v, secret) for v in value]
+    if isinstance(value, dict):
+        return {redact(str(k), secret): redact_all(v, secret) for k, v in value.items()}
+    return value
 
 
 # -- storing a secret: `clouddiskexplorer-mcp store-secret TITLE`, run by a person in a terminal --------------

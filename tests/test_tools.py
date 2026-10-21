@@ -53,7 +53,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -822,3 +822,39 @@ def test_long_lists_are_trimmed_to_a_page():
     finding = data["found"][0]
     assert srv._size(data) <= PAGE_BUDGET and finding["profiles_total"] == 1000 and data["trimmed"]
     assert finding["profiles"] == [{"name": "x" * 200, "n": i} for i in range(len(finding["profiles"]))]
+
+
+async def test_utc_offset_filter_needs_a_cdexp_that_has_it(call, indexed_ntfs, monkeypatch):
+    async def none():
+        return []
+    monkeypatch.setattr(srv, "_features", none)
+    for kwargs in ({"utc_offset": "+04:00"}, {"with_": ["mixed-utc-offsets"]}):
+        with pytest.raises(ToolFailed, match="no utc-offsets support"):
+            await call("cdexp_find", disk=indexed_ntfs, volume="0", **kwargs)
+
+
+async def _all_found(call, **kwargs) -> list[dict]:
+    rows, offset = [], 0
+    while offset is not None:
+        page = await call("cdexp_find", limit=5000, offset=offset, **kwargs)
+        rows += page["entries"]
+        offset = page["next_offset"]
+    return rows
+
+
+async def test_utc_offset_filter_matches_the_offsets_cdexp_shows(call):
+    if "utc-offsets" not in (await srv._features() or []):
+        pytest.skip("this cdexp has no utc-offsets")
+    await call("cdexp_index_volume", disk="exfat", volume="0", wait_seconds=60)
+    seen: dict[str, set] = {}
+    for row in await _all_found(call, disk="exfat", volume="0", fields=["kind"]):
+        if row["path"] == "/":  # the root has no directory entry, so no recorded times or offsets
+            continue
+        entry = (await call("cdexp_stat", disk="exfat", volume="0", path=row["path"]))["entry"]
+        for minutes in (entry.get("utc_offsets") or {}).values():
+            seen.setdefault("none" if minutes is None else f"{'+' if minutes >= 0 else '-'}"
+                            f"{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}", set()).add(row["path"])
+    assert seen, "the exFAT image's entries carry no utc_offsets"
+    for offset, paths in seen.items():
+        found = await _all_found(call, disk="exfat", volume="0", utc_offset=offset, fields=["kind"])
+        assert {e["path"] for e in found} == paths, offset

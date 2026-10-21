@@ -194,12 +194,13 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `d4c979c`.
+It was last checked against cdexp `d9a71cf`.
 
 | Feature | Needs cdexp |
 |---|---|
 | Browsing, reading, analyses, jobs | any build with the GUI API |
 | Stopping cdexp even when the server is killed (`--exit-on-stdin-eof`) | `ff519d1` |
+| `cdexp_find` `utc_offset` and `with_: ["mixed-utc-offsets"]` (exFAT times by UTC offset) | `d9a71cf` (refused on older builds, which would ignore it) |
 | `deleted`, `under`, `kind` and `exclude` applied before find's 5000-match limit | `c5b40e0` (older builds: filtered here, flagged `incomplete`) |
 | `cdexp_timezone`, `cdexp_registry` | `ff8be84` (`dad5f6e` for hives outside `/Windows`, `2ecf682` for `location`) |
 | `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |

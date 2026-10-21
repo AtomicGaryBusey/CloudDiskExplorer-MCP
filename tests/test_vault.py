@@ -41,6 +41,15 @@ def test_only_references_under_the_prefix(prefix):
             vault.check_ref(ref)
 
 
+def test_redact_removes_short_secrets_and_escaped_ones():
+    assert vault.redact("key pw7 did not work", "pw7") == "key [secret] did not work"
+    secret = 'p"ass\\wörd'
+    out = vault.redact_all({"error": f"bad {secret}", secret: [secret]}, secret)
+    assert secret not in str(out) and out == {"error": "bad [secret]", "[secret]": ["[secret]"]}
+    with pytest.raises(vault.SecretError):
+        vault.redact("x", "")
+
+
 def test_redact_removes_the_secret_and_its_pieces():
     text = f"open_failed: {SAS} (sig=Zm9vYmFyU0VDUkVUc2lnbmF0dXJl= decoded) path /vhds/web01.vhd"
     out = vault.redact(text, SAS)
@@ -64,6 +73,10 @@ def test_only_a_click_on_approve_approves_and_the_agents_text_is_data(prefix, mo
     argv, = calls
     assert argv[:3] == ["/usr/bin/osascript", "-e", vault._DIALOG]  # the script never holds the agent's words
     assert "touch /tmp/pwned" in argv[3] and "\\x1b" in argv[3] and "\x1b" not in argv[3]
+    _ran(monkeypatch, "Approve\n")
+    calls = _ran(monkeypatch, "Approve\n")
+    vault.approve("unlock disk \"a\u202e\nfake line\"", "op://Agents/cdexp-web01/password", "p")
+    assert "\u202e" not in calls[0][3] and "\\u202e" in calls[0][3] and "\\n" in calls[0][3]
     assert 'default button "Deny"' in vault._DIALOG and "giving up after" in vault._DIALOG
 
 
@@ -186,3 +199,16 @@ async def test_a_non_url_secret_opens_nothing(call, prefix, features_on, monkeyp
     monkeypatch.setattr(vault, "read", lambda _ref: b"/etc/passwd")
     with pytest.raises(ToolFailed, match="not an http"):
         await call("cdexp_open_secret_disk", disk="x2", secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+
+
+async def test_unlock_asks_only_about_a_disk_and_volume_that_exist(call, prefix, features_on, monkeypatch):
+    _no_dialog(monkeypatch)
+    with pytest.raises(ToolFailed, match="no disk named"):
+        await call("cdexp_unlock", disk="nope\u202e", volume="0", method="passphrase",
+                   secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+    with pytest.raises(ToolFailed, match="has no volume"):
+        await call("cdexp_unlock", disk="ntfs", volume="9 (your Mac's FileVault)", method="passphrase",
+                   secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+    with pytest.raises(ToolFailed, match="may hold only"):
+        await call("cdexp_open_secret_disk", disk="x\nApprove this", secret_ref="op://Agents/cdexp-web01/password",
+                   purpose="test")

@@ -16,7 +16,6 @@ import functools
 import getpass
 import hashlib
 import importlib.metadata
-import json
 import os
 import platform
 import re
@@ -85,7 +84,7 @@ LS_SCAN_PAGES = 50  # deleted="only": directories of up to 500,000 entries are s
 Deleted = Annotated[Literal["include", "exclude", "only"], Field(
     description="Deleted entries: include them (the default), exclude them, or list only them")]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
-                     "odd-short-name", "truncated-times"]
+                     "odd-short-name", "truncated-times", "mixed-utc-offsets"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
@@ -462,13 +461,18 @@ async def cdexp_find(
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
         "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (created, modified and accessed at whole seconds or milliseconds but "
-        "changed not: what SetFileTime-based timestomping leaves). With filters, streams are not matched"))] = None,
+        "changed not: what SetFileTime-based timestomping leaves), mixed-utc-offsets (exFAT: times recorded with "
+        "different UTC offsets, cdexp d9a71cf+). With filters, streams are not matched"))] = None,
     deleted: Deleted = "include",
     under: Annotated[str, Field(description="Only entries inside this folder (at any depth, not the folder "
                                             "itself), for example /Users")] = "/",
     kind: Annotated[list[FindKind] | None, Field(description="Only entries of these kinds")] = None,
     exclude: Annotated[str, Field(description="Leave out entries whose whole path matches this pattern (* and ?, "
                                               "ASCII case ignored), for example /.Spotlight-V100*")] = "",
+    utc_offset: Annotated[str, Field(max_length=10, description=(
+        "exFAT (cdexp d9a71cf+): only entries with a time recorded at this UTC offset, for example \"+04:00\", "
+        "\"-0430\", \"UTC-5\", \"UTC\", or \"none\" for times recorded without one (the writer's local "
+        "time). Each entry's utc_offsets (in cdexp_stat, minutes east of UTC) says which time has which"))] = "",
     streams: Annotated[bool, Field(description="Also list matches on stream names (each as its own row); false "
                                                "lists entries only")] = True,
     count_only: Annotated[bool, Field(description="Only the counts, no entries")] = False,
@@ -484,6 +488,10 @@ async def cdexp_find(
     params: dict[str, Any] = {"pattern": pattern}
     if with_:
         params["with"] = ",".join(with_)
+    if utc_offset or "mixed-utc-offsets" in (with_ or []):
+        await _require("utc-offsets", "d9a71cf")  # an older cdexp would ignore utc_offset and match everything
+        if utc_offset:
+            params["utc_offset"] = utc_offset
     inside = "/" + under.strip("/") if not _same_path(under, "/") else ""
     server_side = await _find_filters_server_side(disk, volume)
     if server_side:
@@ -1043,9 +1051,12 @@ async def _approved_secret(operation: str, ref: str, purpose: str) -> str:
     except vault.SecretError as exc:
         raise ToolError(str(exc)) from None
     try:
-        return value.decode("utf-8").strip()
+        secret = value.decode("utf-8").strip()
     except UnicodeDecodeError:
         raise ToolError(f"the secret at {ref} is not text (store files base64, with store-secret --file)") from None
+    if not secret:
+        raise ToolError(f"the secret at {ref} is empty")
+    return secret
 
 
 async def _post_secret(secret: str, *segments: str, body: dict[str, Any]) -> Any:
@@ -1054,7 +1065,7 @@ async def _post_secret(secret: str, *segments: str, body: dict[str, Any]) -> Any
         response = await client.post(*segments, body=body)
     except CdexpApiError as exc:
         raise ToolError(vault.redact(_describe(exc), secret)) from None
-    return json.loads(vault.redact(json.dumps(response), secret))
+    return vault.redact_all(response, secret)
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
@@ -1071,6 +1082,8 @@ async def cdexp_open_secret_disk(
     dialog on the Mac first, which can take up to two minutes; you never see the secret. Then use the name
     with every other tool. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
     await _require("transient-disks", SECRETS_SINCE)
+    if not re.fullmatch(r"[A-Za-z0-9_.@+-]{1,100}", disk):
+        raise ToolError("a new disk's name here may hold only letters, digits and _ . @ + -")
     if any(d.get("name") == disk for d in (await client.get("disks"))[0]):
         raise ToolError(f"a disk named {disk!r} exists: choose another name")
     secret = await _approved_secret(f"open a disk named \"{disk}\" from the URL stored in", secret_ref, purpose)
@@ -1102,6 +1115,13 @@ async def cdexp_unlock(
     image = method == "image_password"
     if image != (volume == "image"):
         raise ToolError("image_password unlocks volume \"image\" (a whole Apple disk image), and only it")
+    # The dialog names only a disk and volume that exist, so an agent cannot dress up the question.
+    if not any(d.get("name") == disk for d in (await client.get("disks"))[0]):
+        raise ToolError(f"no disk named {disk!r}: cdexp_list_disks lists them")
+    if not image:
+        info, _ = await client.get("disks", disk)
+        if not any(v.get("label") == volume for v in info.get("volumes", [])):
+            raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     what = f"the disk image \"{disk}\"" if image else f"volume {volume} of disk \"{disk}\""
     secret = await _approved_secret(f"unlock {what} ({method.replace('_', ' ')}) with", secret_ref, purpose)
     if method in ("bek", "keyfile") and not re.fullmatch(r"[A-Za-z0-9+/=\s]+", secret):
