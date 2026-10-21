@@ -1215,3 +1215,13 @@ async def test_a_file_the_total_cut_short_says_its_rest_was_not_searched(call, m
     out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", total_max_bytes=100)
     assert out["files"][0]["stopped"] == "total_max_bytes" and out["next_offset"] == 1
     assert any("total_max_bytes was searched only as far" in n for n in out["notes"])
+
+
+async def test_read_file_is_cut_to_fit_a_page(call, indexed_ntfs, texts):
+    # 64 KiB of a disk-sized read as base64 would be ~87 KB: it is cut, and says where to read on.
+    out = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", max_bytes=65536, encoding="hex")
+    assert len(texts[-1].encode()) <= PAGE_BUDGET and out["bytes"] == 65536
+    assert out["returned"] < out["bytes"] and f"offset {out['returned']}" in out["cut_to_fit"]
+    assert len(bytes.fromhex(out["data"])) == out["returned"]
+    small = await call("cdexp_read_file", disk="ntfs", volume="0", path="/big/renamed-201.txt")
+    assert small["returned"] == small["bytes"] == 8 and "cut_to_fit" not in small

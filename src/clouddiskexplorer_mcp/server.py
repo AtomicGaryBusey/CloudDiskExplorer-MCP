@@ -587,9 +587,23 @@ async def cdexp_read_file(
     ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
     data, more = await client.download(("disks", disk, "volumes", volume, "download"), ticket, offset, max_bytes)
     # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
-    return {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
-            "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more,
-            **_encode(data, encoding, offset, strings_min_length)}
+    out = {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
+           "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more}
+    return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length)}
+
+
+def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, offset: int,
+               strings_min_length: int) -> dict[str, Any]:
+    """`data` encoded, cut to what fits one page beside `out`; `returned` and `cut_to_fit` say so."""
+    encoded = _encode(data, encoding, offset, strings_min_length)
+    shown = len(data)
+    while _size({**out, **encoded}) > PAGE_BUDGET and shown > 16:  # base64 and hex outgrow a page below 64 KiB
+        shown = shown * 3 // 4
+        encoded = _encode(data[:shown], encoding, offset, strings_min_length)
+    if shown < len(data):
+        encoded["cut_to_fit"] = f"only the first {shown} of the {len(data)} bytes read fit a page: read from offset " \
+                                f"{offset + shown} for the rest"
+    return {"returned": shown, **encoded}
 
 
 RAW_MAX, HEXDUMP_MAX = 64 * 1024, 4096
@@ -627,15 +641,7 @@ async def cdexp_read_bytes(
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
-    encoded = _encode(raw, encoding, start, strings_min_length)
-    shown = len(raw)
-    while _size({**out, **encoded}) > PAGE_BUDGET and shown > 16:  # base64 and hex outgrow a page below 64 KiB
-        shown = shown * 3 // 4
-        encoded = _encode(raw[:shown], encoding, start, strings_min_length)
-    if shown < len(raw):
-        encoded["cut_to_fit"] = f"only the first {shown} of the {len(raw)} bytes read fit a page: read from offset " \
-                                f"{start + shown} for the rest"
-    return {**out, "returned": shown, **encoded}
+    return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length)}
 
 
 def _hexdump(data: bytes, base: int) -> list[str]:

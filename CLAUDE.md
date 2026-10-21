@@ -111,7 +111,7 @@ before relying on it. When it was created, it matched an independent `ast` count
 - **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). The
   `raw-ticket` route (any length) is not offered: more than a page of raw bytes belongs in an export, which has none yet.
   The hexdump is built here from the bytes, not taken from cdexp's `hex`; other encodings are cut to fit a page
-  (`returned`, `cut_to_fit`). `cdexp_read_file` still returns up to 1 MiB in one result: the same gap, not fixed.
+  (`returned`, `cut_to_fit`). `cdexp_read_file` is cut the same way (`_fit_bytes`).
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
