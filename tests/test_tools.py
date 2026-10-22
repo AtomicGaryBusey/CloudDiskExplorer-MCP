@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections import Counter
 import random
 import re
 import time
@@ -3383,3 +3384,17 @@ async def test_find_by_time_range_only_where_cdexp_declares_it(call, indexed_ntf
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no find-times support.*aebe4e8"):
         await call("cdexp_find", disk=indexed_ntfs, volume="0", created_before="2020-01-01")
+
+
+def test_subkey_name_twins_are_found_in_every_case_folding():
+    # casefold alone misses what lower() (dissect.regf's lookup) or upper() (Windows') joins, and the reverse.
+    def twins(a, b):
+        folded = Counter(f for n in (a, b) for f in srv._name_folds(n))
+        return any(folded[f] > 1 for f in srv._name_folds(a))
+
+    assert twins("Run", "RUN") and twins("STRASSE", "straße") and twins("ﬁle", "FILE")  # casefold, upper
+    assert twins("K", "K")  # KELVIN SIGN: lower() gives "k", which casefold also gives
+    assert twins("İ", "i̇")  # lower() of DOTTED CAPITAL I is "i" plus a combining dot
+    # Only upper() (Windows' own comparison) joins DOTLESS i with i: casefold and lower keep them apart.
+    assert twins("Rin", "Rın") and "Rın".casefold() != "rin" and "Rın".lower() != "rin"
+    assert not twins("Run", "RunOnce")

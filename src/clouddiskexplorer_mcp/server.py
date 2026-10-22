@@ -2722,17 +2722,23 @@ REG_SUBKEY_NOTES = {
 }
 
 
+def _name_folds(name: str) -> set[tuple[str, str]]:
+    """A subkey name as each case-insensitive comparison sees it: lower() (dissect.regf's lookup, which cdexp uses),
+    upper() (Windows' own) and casefold(). Two names that agree in any of them can be read as each other."""
+    return {("lower", name.lower()), ("upper", name.upper()), ("casefold", name.casefold())}
+
+
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str]) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
-    `folded` counts the key's subkey names, casefolded."""
+    `folded` counts the key's subkey names in each of their case foldings (_name_folds)."""
     name = str(subkey.get("name", ""))
     if "/" in name or "\\" in name:
         return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
     if not name:
         return {**subkey, "values_error": REG_SUBKEY_NOTES["empty"]}
-    if folded[name.casefold()] > 1:
+    if any(folded[f] > 1 for f in _name_folds(name)):
         return {**subkey, "values_error": REG_SUBKEY_NOTES["case"]}
     path = "\\".join(p for p in (key.strip("\\/"), name) if p)
     try:
@@ -2790,7 +2796,7 @@ async def cdexp_registry(
     if subkey_values:
         names = None if value_names is None else {n.casefold() for n in value_names}
         deadline, read = time.monotonic() + REG_SUBKEY_VALUES_SECONDS, []
-        folded = Counter(str(s.get("name", "")).casefold() for s in subkeys)  # every page's names, not just this one's
+        folded = Counter(f for s in subkeys for f in _name_folds(str(s.get("name", ""))))  # every page's names
         for subkey in listed[:REG_SUBKEY_VALUES_MAX]:
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
