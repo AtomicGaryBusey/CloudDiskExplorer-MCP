@@ -90,6 +90,7 @@ READ = ToolAnnotations(read_only_hint=True, open_world_hint=True)
 LOCAL_READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 LS_DEFAULT, LS_MAX = 200, 10_000
+BY_FOLDER_MAX = 200  # folders in one by_folder answer
 FIND_DEFAULT = 200
 READ_DEFAULT, READ_MAX = 64 * 1024, 1024 * 1024
 OFFSET_MAX = 256 * 1024 * 1024
@@ -303,13 +304,23 @@ async def cdexp_server_info() -> dict[str, Any]:
     return {k: data.get(k) for k in ("version", "find_limit", "ls_limit")}
 
 
+HIDE_SOURCES_ENV = "CDEXP_MCP_HIDE_SOURCES"
+HIDDEN_SOURCE = "(source hidden by this server's configuration)"
+
+
+def _hide_sources() -> bool:
+    """A blind examination: where each disk came from (a URL naming a case, a file name) is not shown."""
+    return os.environ.get(HIDE_SOURCES_ENV, "") not in ("", "0")
+
+
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_list_disks() -> dict[str, Any]:
     """The disks saved in cdexp, by name, with a description of each source (SAS tokens removed), and the
     images opened inside them with cdexp_open_inner (transient: true; gone when cdexp gui stops)."""
     data, _ = await client.get("disks")
-    return {"disks": [{"name": d.get("name"), "description": d.get("description"),
+    hide = _hide_sources()
+    return {"disks": [{"name": d.get("name"), "description": HIDDEN_SOURCE if hide else d.get("description"),
                        **({"transient": True} if d.get("transient") else {})} for d in data]}
 
 
@@ -321,6 +332,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     """Open a disk and describe it: image type, size, and its volumes (label, filesystem, size,
     encryption, whether it is locked, whether it is indexed). Use a volume's label in the other tools."""
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
+    if _hide_sources():
+        data["description"] = HIDDEN_SOURCE
     outside = _outside_volumes(data)
     if outside is not None:
         data["outside_volumes_bytes"] = outside
@@ -624,6 +637,9 @@ async def cdexp_find(
     type_mismatch: Annotated[bool, Field(description=(
         "Only files whose contents do not fit their extension (a document named .jpg): reads every candidate's "
         "first bytes, so narrow with under or pattern on a large volume; cdexp a21ac27+"))] = False,
+    by_folder: Annotated[bool, Field(description=(
+        "Instead of entries, how many match in each folder directly inside `under`, and their bytes: a map of "
+        "a large tree before listing it"))] = False,
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
@@ -647,6 +663,28 @@ async def cdexp_find(
                              "this cdexp (before c5b40e0) stopped at its 5000-match limit before the deleted, "
                              "under, kind and exclude filters ran here: there may be more matches, including ones "
                              "these filters would keep; narrow the pattern, or update cdexp")
+    if not rows and not _same_path(under, "/"):
+        try:  # an empty answer for a folder that is not there would read as "nothing matches in it"
+            await client.get("disks", disk, "volumes", volume, "entry", params={"path": under})
+        except CdexpApiError as exc:
+            if exc.code == "not_found":
+                result["under_note"] = "there is no such folder on this volume: nothing was searched"
+    if by_folder:
+        base = "/" + under.strip("/") if not _same_path(under, "/") else ""
+        folders: dict[str, dict[str, int]] = {}
+        for row in rows:
+            rest = str(row.get("path", ""))[len(base):].strip("/")
+            top = base + "/" + rest.split("/")[0] if "/" in rest else base + "/"
+            group = folders.setdefault(top, {"entries": 0, "bytes": 0})
+            group["entries"] += 1
+            group["bytes"] += row.get("size") if isinstance(row.get("size"), int) else 0
+        ordered = sorted(folders.items(), key=lambda kv: -kv[1]["entries"])
+        result["by_folder"] = dict(ordered[:BY_FOLDER_MAX])
+        if len(ordered) > BY_FOLDER_MAX:
+            result["by_folder_total"] = len(ordered)
+        result["by_folder_note"] = (f"{base or '/'} itself counts the entries directly in it; each other key, all "
+                                    "entries below that folder")
+        return result
     if count_only:
         return result
     page, next_offset = _page(rows, offset, limit, full, fields)
@@ -2025,7 +2063,8 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     notes say so; cdexp_find with utc_offset lists the entries written at each, which tells the writers apart). Use it to read local times in logs and documents. Needs the volume's index. An empty
     `found` means no setting was found, not UTC. `use` names the finding to prefer: Windows' own (location
     "system"), else a Unix, iOS or Android zone when those agree. `offset_then` is the offset in effect when
-    the setting was written (null when the device's clock was not set then)."""
+    the setting was written (null when the device's clock was not set then); a Windows finding's active_offset
+    is the offset in effect when the hive was last written (written_utc), not at imaging."""
     await _require("timezone")
     data, _ = await client.get("disks", disk, "volumes", volume, "timezone")
     for finding in data.get("found", []):
@@ -2050,6 +2089,11 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
             data["volume_recorded_offsets_are"] = ("the UTC offset the writing machine recorded with each volume time "
                                                    "(cdexp_volume_info): evidence of its time zone then")
     found = data.get("found", [])
+    if not found and not data.get("volume_recorded_offsets"):
+        data["none_found_note"] = ("no zone setting on this volume: removable media seldom keep one. Other evidence: "
+                                   "exFAT entries' utc_offsets (cdexp_find utc_offset), a disc's recorded offsets "
+                                   "(cdexp_volume_info), the same file on a disk whose zone is known (equal hashes, "
+                                   "compare their times), or local times written inside documents and logs")
     cautions = []
     # `use` and `caution` are this server's words: they point at findings by index and hold no text from the
     # evidence (zone names and paths), only the source, from a fixed list, and offsets formatted here.
@@ -2214,22 +2258,26 @@ def _registry_time(value: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def _utf16_prefix(value: dict[str, Any]) -> str | None:
-    """The printable UTF-16LE text a REG_BINARY value starts with (4 characters or more, up to a NUL), if any."""
+def _utf16_prefix(value: dict[str, Any]) -> tuple[str, int] | None:
+    """The printable UTF-16LE text near the start of a REG_BINARY value (4 characters or more, up to a character
+    that is not text), and the byte offset it starts at: within the first 8 bytes, since a header can come first
+    (Outlook Express's Password2 starts with two bytes of its own)."""
     if value.get("type") != "REG_BINARY" or not isinstance(value.get("data"), str):
         return None
     try:
         raw = bytes.fromhex(value["data"])
     except ValueError:
         return None
-    chars = []
-    for at in range(0, len(raw) - 1, 2):
-        unit = int.from_bytes(raw[at:at + 2], "little")
-        if unit == 0 or not (0x20 <= unit < 0x7F or 0xA0 <= unit < 0xD800):
-            break
-        chars.append(chr(unit))
-    text = "".join(chars)
-    return text if len(text) >= 4 and text.isprintable() else None
+    for start in range(0, min(8, len(raw)), 2):
+        chars = []
+        for at in range(start, len(raw) - 1, 2):
+            unit = int.from_bytes(raw[at:at + 2], "little")
+            if not (0x20 <= unit < 0x7F or 0xA0 <= unit < 0x100):  # Latin-1 only: CJK-looking pairs are binary
+                break
+            chars.append(chr(unit))
+        if len(chars) >= 4:
+            return "".join(chars), start
+    return None
 
 
 @mcp.tool(annotations=READ)
@@ -2266,9 +2314,9 @@ async def cdexp_registry(
         if bits and isinstance(number, int) and number >= 1 << (bits - 1):
             item["signed"] = number - (1 << bits)
         item.update(_registry_time(item))
-        text = _utf16_prefix(item)
-        if text:
-            item["utf16_text"] = text  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
+        found = _utf16_prefix(item)
+        if found:
+            item["utf16_text"], item["utf16_text_at"] = found  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
             item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
                                   "what follows is binary (a stored password is usually a protected blob, not this)")
         values.append(item)
@@ -3234,6 +3282,61 @@ async def cdexp_job_results(job_id: JobId, offset: Annotated[int, Field(ge=0)] =
     total = page.get("total", 0)
     end = offset + len(rows)
     return {"_untrusted": UNTRUSTED, **page, "rows": rows, "next_offset": end if end < total else None}
+
+
+MATCH_ROWS_MAX = 50_000  # rows read from each job by cdexp_match_hashes
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+@mcp.tool(annotations=LOCAL_READ)
+@cdexp_errors
+async def cdexp_match_hashes(
+    job_ids: Annotated[list[JobId], Field(min_length=1, max_length=4, description=(
+        "Finished analyses whose rows carry sha256 (fat-orphans, udf-history), for example one per disk"))],
+    hashes: Annotated[list[str] | None, Field(max_length=100, description=(
+        "Also report where each of these SHA-256 values occurs (64 hex digits, from cdexp_hash_files, "
+        "cdexp_hash_ranges or a known-file list)"))] = None,
+) -> dict[str, Any]:
+    """Files with the same SHA-256 across (and within) analyses' rows: the same document recovered from two
+    media, or copies on one. Each group lists its rows as job, path and size; groups found in more than one job
+    come first. Reads up to 50,000 rows of each job."""
+    wanted = {h.lower() for h in hashes or []}
+    if any(not _SHA256.fullmatch(h) for h in wanted):
+        raise ToolError("hashes: SHA-256 values of 64 hex digits")
+    seen: dict[str, list[dict[str, Any]]] = {}
+    capped: list[str] = []
+    for job_id in dict.fromkeys(job_ids):
+        number, offset = await _job_in(job_id), 0
+        while offset < MATCH_ROWS_MAX:
+            try:
+                page, _ = await client.get("jobs", number, "result", params={"offset": offset, "limit": RESULT_MAX})
+            except CdexpApiError as exc:
+                raise ToolError(await _why_no_result(job_id, exc)) from None
+            rows = page.get("rows", [])
+            for row in rows:
+                digest = str(row.get("sha256") or "").lower()
+                if _SHA256.fullmatch(digest):
+                    path = row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"),
+                                                                                         row.get("name")) if p)
+                    seen.setdefault(digest, []).append({"job": job_id, "path": path, "size": row.get("size")})
+            offset += len(rows)
+            if not rows or offset >= page.get("total", 0):
+                break
+        else:
+            capped.append(job_id)
+    groups = [{"sha256": h, "jobs": len({r["job"] for r in where}), "rows": where} for h, where in seen.items()
+              if len(where) > 1 or h in wanted]
+    groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
+    shown = _fit(groups)
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "hashed_rows": sum(len(v) for v in seen.values()),
+                           "groups_total": len(groups), "groups": shown}
+    if wanted:
+        out["not_found"] = sorted(wanted - set(seen))
+    if len(shown) < len(groups):
+        out["note"] = "more groups than fit a page: pass fewer jobs, or look for given hashes"
+    if capped:
+        out["rows_capped"] = {"jobs": capped, "note": f"only the first {MATCH_ROWS_MAX} rows of these were read"}
+    return out
 
 
 @mcp.tool(annotations=LOCAL_READ)

@@ -23,7 +23,7 @@ setup() {  # setup CASE NAME URL [NAME URL ...]
   cat > "$case_dir/mcp.json" <<JSON
 {"mcpServers": {"clouddiskexplorer": {"command": "uv", "args": ["run", "--directory", "$PROJECT", "clouddiskexplorer-mcp"],
   "env": {"CDEXP_MCP_CDEXP": "$CDEXP", "CDEXP_CONFIG": "$case_dir/config", "CDEXP_CACHE": "$case_dir/cache",
-          "CDEXP_MCP_EXPORT_ROOT": "$case_dir/exports"}}}}
+          "CDEXP_MCP_EXPORT_ROOT": "$case_dir/exports", "CDEXP_MCP_HIDE_SOURCES": "1"}}}}
 JSON
 }
 

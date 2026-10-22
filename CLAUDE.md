@@ -183,6 +183,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   zone (POST .../zone, saved to zones.json or `save: false` for the session) is not offered, even memory-only: a
   zone changes how every later FAT/exFAT time reads as UTC, and timeline's conversion. The examiner runs
   `cdexp zone`. Summaries carry `times` only where the raw time misleads (local_times, or a utc of null).
+- **Blind examinations:** `CDEXP_MCP_HIDE_SOURCES=1` replaces each disk's source description (a URL that names
+  a public case) in `cdexp_list_disks` and `cdexp_disk_info`; the real-world eval harness sets it, after agents in
+  three rounds said the URL invited outside knowledge. Evidence fields (an E01's case notes) are still shown.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and

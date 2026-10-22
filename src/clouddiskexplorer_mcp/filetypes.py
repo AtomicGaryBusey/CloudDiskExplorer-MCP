@@ -85,6 +85,14 @@ TYPES: dict[str, str] = {
     "fat-boot-sector": "FAT boot sector (the start of a FAT file system)",
     "exfat-boot-sector": "exFAT boot sector (the start of an exFAT file system)",
     "ntfs-boot-sector": "NTFS boot sector (the start of an NTFS file system)",
+    "vmdk": "VMware virtual disk (sparse extent)",
+    "vmdk-descriptor": "VMware virtual disk descriptor (text)",
+    "vhd": "Microsoft virtual hard disk (VHD, dynamic or differencing)",
+    "vhdx": "Microsoft virtual hard disk (VHDX)",
+    "qcow": "QEMU disk image (QCOW)",
+    "e01": "EnCase evidence file (EWF/E01)",
+    "aff": "Advanced Forensic Format image (AFF)",
+    "vdi": "VirtualBox disk image (VDI)",
 }
 
 # The subtypes of a container: where the subtype could not be decided, the extension is compared with the family.
@@ -121,6 +129,9 @@ EXTENSIONS: dict[str, frozenset[str]] = {
     **_ext("exe", {"pe", "mz"}), **_ext("dll sys scr ocx cpl drv efi mui", {"pe"}),
     **_ext("so", {"elf"}), **_ext("dylib", {"macho"}), **_ext("class", {"java-class"}),
     **_ext("pcap cap", {"pcap"}), **_ext("pcapng", {"pcapng"}),
+    **_ext("vmdk", {"vmdk", "vmdk-descriptor"}), **_ext("vhd", {"vhd"}), **_ext("vhdx avhdx", {"vhdx"}),
+    **_ext("qcow qcow2", {"qcow"}), **_ext("e01 ex01 s01 l01", {"e01"}), **_ext("aff", {"aff"}),
+    **_ext("vdi", {"vdi"}),
     **_ext("rtf", {"rtf"}), **_ext("xml svg", {"xml"}), **_ext("html htm xhtml", {"html", "xml"}),
     **_ext("txt log csv tsv ini inf md json cfg conf", _TEXTLIKE),
     **_ext("sh bash py pl rb", {"script", "text"}),
@@ -354,6 +365,11 @@ _MAGIC: tuple[tuple[int, bytes, str], ...] = (
     (0, b"\x4d\x3c\xb2\xa1", "pcap"), (0, b"\xa1\xb2\x3c\x4d", "pcap"), (0, b"\x0a\x0d\x0d\x0a", "pcapng"),
     (0, b"ID3", "mp3"), (0, b"OggS", "ogg"), (0, b"fLaC", "flac"), (0, b"#!AMR", "amr"), (0, b"{\\rtf", "rtf"),
     (257, b"ustar", "tar"),
+    # Disk images: a sparse VMDK extent, a dynamic VHD (its footer copy at the start), VHDX, QCOW, EWF, AFF, VDI.
+    (0, b"KDMV", "vmdk"), (0, b"COWD", "vmdk"), (0, b"# Disk DescriptorFile", "vmdk-descriptor"),
+    (0, b"conectix", "vhd"), (0, b"vhdxfile", "vhdx"), (0, b"QFI\xfb", "qcow"),
+    (0, b"EVF\x09\x0d\x0a\xff\x00", "e01"), (0, b"EVF2\r\n\x81\x00", "e01"), (0, b"AFF10\r\n\x00", "aff"),
+    (64, b"\x7f\x10\xda\xbe", "vdi"),
 )
 
 

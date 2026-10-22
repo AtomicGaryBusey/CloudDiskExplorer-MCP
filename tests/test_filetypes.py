@@ -163,6 +163,14 @@ SAMPLES = {
     "flac": b"fLaC\x00\x00\x00\x22",
     "amr": b"#!AMR\n<\x91",
     "tar": bytes(257) + b"ustar\x0000" + bytes(250),
+    "vmdk": b"KDMV\x01\x00\x00\x00\x03\x00\x00\x00" + bytes(500),
+    "vmdk-descriptor": b"# Disk DescriptorFile\nversion=1\nCID=fffffffe\n",
+    "vhd": b"conectix\x00\x00\x00\x02\x00\x01\x00\x00" + bytes(500),
+    "vhdx": b"vhdxfile" + "Microsoft Windows".encode("utf-16-le") + bytes(400),
+    "qcow": b"QFI\xfb\x00\x00\x00\x03" + bytes(100),
+    "e01": b"EVF\x09\x0d\x0a\xff\x00\x01\x01\x00\x00\x00" + bytes(100),
+    "aff": b"AFF10\r\n\x00" + bytes(100),
+    "vdi": b"<<< Oracle VM VirtualBox Disk Image >>>\n".ljust(64, b"\x00") + b"\x7f\x10\xda\xbe" + bytes(100),
     "rtf": b"{\\rtf1\\ansi\\deff0 Hello}",
     "xml": b'<?xml version="1.0"?><a/>',
     "html": b"<!DOCTYPE html><html><body>hi</body></html>",
@@ -315,3 +323,11 @@ def test_server_text_is_fixed_never_evidence():
         for key in ("description", "detail", "undetermined"):
             if key in result:
                 assert "\x1b" not in result[key] and len(result[key]) < 120
+
+
+
+def test_a_vm_disk_named_as_one_is_no_mismatch_and_one_named_otherwise_is():
+    from clouddiskexplorer_mcp import filetypes
+    vmdk = filetypes.identify(SAMPLES["vmdk"])
+    assert vmdk["type"] == "vmdk" and filetypes.compare(vmdk, "VM.vmdk")["mismatch"] is False
+    assert filetypes.compare(vmdk, "holiday.jpg")["mismatch"] is True

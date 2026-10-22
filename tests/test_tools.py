@@ -19,7 +19,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
-    "cdexp_file_types",
+    "cdexp_file_types", "cdexp_match_hashes",
 }
 
 
@@ -2288,13 +2288,17 @@ async def test_registry_previews_utf16_text_in_binary_values(call, monkeypatch):
             return {"key": "x", "written": None, "subkeys": [], "values": [
                 {"name": "POP3 Password2", "type": "REG_BINARY", "data": text.hex()},
                 {"name": "Blob", "type": "REG_BINARY", "data": "00ff1b5b33316d00"},
-                {"name": "Esc", "type": "REG_BINARY", "data": ("abcd\x1b[31m".encode("utf-16-le")).hex()}]}, {}
+                {"name": "Esc", "type": "REG_BINARY", "data": ("abcd\x1b[31m".encode("utf-16-le")).hex()},
+                {"name": "Header", "type": "REG_BINARY",
+                 "data": (b"\x01\x02" + "pop.sbcglobal.net".encode("utf-16-le") + b"\x00\x00\xbf\xed").hex()}]}, {}
         return await real_get(*segments, params=params)
 
     monkeypatch.setattr(srv.client, "get", stub)
     values = (await call("cdexp_registry", disk="ntfs", volume="0", hive="/x"))["values"]
     assert values[0]["utf16_text"] == "secret" and "utf16_text" not in values[1]
     assert values[2]["utf16_text"] == "abcd"  # the text stops at a control character, never carries it
+    assert values[0]["utf16_text_at"] == 0
+    assert values[3]["utf16_text"] == "pop.sbcglobal.net" and values[3]["utf16_text_at"] == 2  # past its header
 
 
 async def test_triage_groups_its_findings_by_top_folder(call, indexed_ntfs, monkeypatch):
@@ -2553,3 +2557,66 @@ async def test_find_keeps_only_files_whose_contents_do_not_fit_their_name(call, 
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no file-types support.*a21ac27"):
         await call("cdexp_find", disk="disguised", volume="0", type_mismatch=True)
+
+
+async def test_find_maps_a_tree_by_folder(call, indexed_ntfs):
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", by_folder=True)
+    assert "entries" not in out and out["by_folder"]["/big"]["entries"] > 1
+    assert sum(g["entries"] for g in out["by_folder"].values()) == out["matched"]
+    inside = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", under="/big", by_folder=True)
+    assert list(inside["by_folder"]) == ["/big/"]  # files directly in /big
+
+
+async def test_find_says_when_its_folder_does_not_exist(call, indexed_ntfs):
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", under="/no/such/place")
+    assert out["matched"] == 0 and "no such folder" in out["under_note"]
+    empty = await call("cdexp_find", disk="ntfs", volume="0", pattern="*.nothing", under="/big")
+    assert "under_note" not in empty
+
+
+async def test_timezone_points_elsewhere_when_nothing_is_found(call, monkeypatch):
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"volume": "0", "fs_type": "fat", "found": []}, {}
+        if segments[-1] == "metadata":
+            return {"fs_type": "fat", "fields": {}, "notes": []}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert "removable media" in out["none_found_note"]
+
+
+async def test_sources_can_be_hidden_for_a_blind_examination(call, monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    assert all(d["description"] == srv.HIDDEN_SOURCE for d in (await call("cdexp_list_disks"))["disks"])
+    assert (await call("cdexp_disk_info", disk="ntfs"))["description"] == srv.HIDDEN_SOURCE
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV)
+    assert (await call("cdexp_disk_info", disk="ntfs"))["description"] != srv.HIDDEN_SOURCE
+
+
+async def test_match_hashes_finds_the_same_file_in_two_jobs(call, monkeypatch):
+    rows = {"1": [{"directory": "/design", "name": "winter_storm.amr", "size": 9, "sha256": "a" * 64},
+                  {"directory": "/x", "name": "only-here", "size": 1, "sha256": "b" * 64}],
+            "2": [{"path": "/de/winter_storm.amr", "size": 9, "sha256": "A" * 64},
+                  {"path": "/dir", "size": 0, "sha256": None}]}
+
+    async def job_in(job_id):
+        return job_id.split("-")[1]
+
+    async def get(*segments, params=None):
+        if segments[0] == "jobs":
+            page = rows[segments[1]][params["offset"]:]
+            return {"rows": page, "total": len(rows[segments[1]])}, {}
+        raise AssertionError(segments)
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_match_hashes", job_ids=["1-1", "1-2"], hashes=["c" * 64])
+    group, = out["groups"]
+    assert group["jobs"] == 2 and [r["path"] for r in group["rows"]] == ["/design/winter_storm.amr", "/de/winter_storm.amr"]
+    assert out["not_found"] == ["c" * 64] and out["hashed_rows"] == 3
+    with pytest.raises(ToolFailed, match="64 hex"):
+        await call("cdexp_match_hashes", job_ids=["1-1"], hashes=["xyz"])
