@@ -139,9 +139,11 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
                        "label_b"}),
     "check-archive": frozenset(),
-    "fat-orphans": frozenset(),
-    "udf-history": frozenset(),  # its `extract` writes files outside the export root: not offered
+    "fat-orphans": frozenset({"hash"}),
+    "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
+    "owner": frozenset({"offsets", "disk_offset"}),
 }
+OWNER_MAX = 1000
 DIFF_FEATURE = "diff-filters"
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
@@ -151,7 +153,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "index-slack": ["csv", "json", "bodyfile"], "timeline": ["bodyfile"], "collect": ["txt"],
     "diff": ["txt", "json"], "check-archive": ["txt", "json", "csv"], "pageranges": ["txt"],
     "check-disk": ["txt", "json"], "check-image": ["txt", "json"], "fat-orphans": ["csv", "json"],
-    "udf-history": ["csv", "json"],
+    "udf-history": ["csv", "json"], "owner": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -161,7 +163,7 @@ DISK_ANALYSES: dict[str, frozenset[str]] = {
 AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
-    "udf-history",
+    "udf-history", "owner",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -748,7 +750,8 @@ def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, of
 
 
 RAW_MAX, HEXDUMP_MAX = 64 * 1024, 4096
-Offset = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]{0,19}|0[xX][0-9a-fA-F]{1,16})$", description=(
+OFFSET_PATTERN = r"^(0|[1-9][0-9]{0,19}|0[xX][0-9a-fA-F]{1,16})$"
+Offset = Annotated[str, Field(pattern=OFFSET_PATTERN, description=(
     "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63)"))]
 
 
@@ -2629,6 +2632,14 @@ def _also_name(spec: str) -> str:
 
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
+    if kind == "owner":
+        offsets = options.get("offsets")
+        if (not isinstance(offsets, list) or not 1 <= len(offsets) <= OWNER_MAX
+                or not all(isinstance(o, int) and not isinstance(o, bool) and o >= 0
+                           or isinstance(o, str) and re.fullmatch(OFFSET_PATTERN, o) for o in offsets)):
+            raise ToolError(f"owner needs offsets: 1 to {OWNER_MAX} byte offsets, numbers or decimal/0x strings")
+        if not isinstance(options.get("disk_offset", False), bool):
+            raise ToolError("owner disk_offset: true or false")
     unknown = sorted(set(options) - allowed)
     if unknown:
         raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
@@ -2664,6 +2675,14 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
 
 
 ANALYSIS_HELP: dict[str, str] = {
+    "owner": (
+        "owner (any file system, cdexp 7c35fa8+): which file's data covers each byte offset: one row per file (path, "
+        'stream, deleted, offset_in_file, extent; a byte of $MFT adds mft_record and mft_record_is; claimed: a '
+        'deleted FAT/exFAT file placed by its first cluster whose clusters are in use again, beside the live file '
+        'that holds them now), or one row with a note where no file does (on FAT/exFAT: the cluster, and whether it '
+        'is free). offsets: 1 to 1000 (numbers, or decimal/0x strings), volume offsets unless disk_offset: true. The '
+        'first call builds a location table, cached beside the index. cdexp_owner runs it and returns the rows.'
+    ),
     "check-volume": (
         'check-volume (NTFS, ReFS): $MFTMirr against $MFT, boot sector against its backup, bad clusters, clusters '
         'marked used that no file owns, $Reparse and $ObjId against the files. ram_slack: bool (default false; also '
@@ -2771,6 +2790,31 @@ async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
         kind, frozenset()))), "disk_level": kind in DISK_ANALYSES, "formats": RESULT_FORMATS.get(kind, [])}
 
 
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_owner(
+    disk: Disk,
+    volume: Volume,
+    offsets: Annotated[list[Annotated[int, Field(ge=0)] | Offset], Field(min_length=1, max_length=OWNER_MAX, description=(
+        "Byte offsets to place: search_bytes matches, check-image's unreadable sectors, a carved range's start"))],
+    disk_offset: Annotated[bool, Field(description="The offsets are the disk's, not the volume's")] = False,
+    wait_seconds: WaitSeconds = 30,
+) -> dict[str, Any]:
+    """Which file's data covers each byte offset of a volume (cdexp's owner analysis, cdexp 7c35fa8+): its path,
+    stream, whether it is deleted, offset_in_file and extent; a deleted FAT/exFAT file whose clusters are in use
+    again comes back as claimed beside the live file that holds them. An offset no file covers gets a note (on
+    FAT/exFAT, its cluster and whether it is free). The first call on a volume builds a location table (cached),
+    which can take a while: then the job is returned to follow with cdexp_job_status and cdexp_job_results."""
+    started = await cdexp_run_analysis(disk=disk, kind="owner", volume=volume, wait_seconds=wait_seconds,
+                                       options={"offsets": offsets, "disk_offset": disk_offset})
+    job = started.get("job") if isinstance(started, dict) else None
+    if not isinstance(job, dict) or job.get("status") != "done":
+        return started
+    rows = await cdexp_job_results(job_id=job["id"], offset=0, limit=RESULT_MAX)
+    return {"_untrusted": UNTRUSTED, "job": job["id"], "rows": rows.get("rows", []), "total": rows.get("total"),
+            "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
 @cdexp_errors
 async def cdexp_run_analysis(
@@ -2791,8 +2835,8 @@ async def cdexp_run_analysis(
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
-    if kind in ("fat-orphans", "udf-history"):
-        await _require(kind, "0bed38b" if kind == "fat-orphans" else "1cd8cf0")  # an older cdexp has no such kind
+    if kind in ("fat-orphans", "udf-history", "owner"):  # an older cdexp has no such kind
+        await _require(kind, {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8"}[kind])
     options = dict(options or {})
     disk_level = kind in DISK_ANALYSES
     if disk_level and volume is not None:

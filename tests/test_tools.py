@@ -19,7 +19,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
-    "cdexp_file_types", "cdexp_match_hashes",
+    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner",
 }
 
 
@@ -2620,3 +2620,29 @@ async def test_match_hashes_finds_the_same_file_in_two_jobs(call, monkeypatch):
     assert out["not_found"] == ["c" * 64] and out["hashed_rows"] == 3
     with pytest.raises(ToolFailed, match="64 hex"):
         await call("cdexp_match_hashes", job_ids=["1-1"], hashes=["xyz"])
+
+
+async def test_owner_names_the_file_a_byte_belongs_to(call, monkeypatch):
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    text = (await call("cdexp_read_file", disk="hidden", volume=label, path="/README.TXT", max_bytes=24,
+                       encoding="latin-1"))["data"]
+    hit = (await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, encodings=["utf-8"],
+                      case_sensitive=True, max_matches=1))["matches"][0]["offset"]
+    out = await call("cdexp_owner", disk="hidden", volume=label, offsets=[hit, "0x0"], wait_seconds=60)
+    by_offset = {}
+    for row in out["rows"]:
+        by_offset.setdefault(int(row["offset"]), []).append(row)
+    assert by_offset[hit][0]["path"] == "/README.TXT" and int(by_offset[hit][0]["offset_in_file"]) == 0
+    assert by_offset[0][0].get("note") and not by_offset[0][0].get("path")  # the boot sector: no file's data
+    on_disk = await call("cdexp_owner", disk="hidden", volume=label, offsets=[hit + (1 << 20)], disk_offset=True)
+    assert on_disk["rows"][0]["path"] == "/README.TXT"
+    with pytest.raises(ToolFailed, match="owner needs offsets"):
+        await call("cdexp_run_analysis", disk="hidden", volume=label, kind="owner", options={"offsets": ["x"]})
+
+    async def old():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no owner support.*7c35fa8"):
+        await call("cdexp_owner", disk="hidden", volume=label, offsets=[0])

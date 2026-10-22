@@ -82,6 +82,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
 | `cdexp_file_types` | What up to 100 files really are, from their first bytes, and whether their extension agrees (`mismatch`): an Office document named `.amr` or `.txt`. Items are indexed paths or raw offsets (fat-orphans' `data_offset` with `length`, udf-history's first run) with a recovered `name`. With cdexp `a21ac27`+, a path item gives cdexp's `file_type` and `type_mismatch`, with this server's result under `signature` and `agree` as a cross-check; raw items always use this server's detection. About 60 types, with the bytes matched (`matched`) as evidence; OOXML and OLE2 Office subtypes from the ZIP's `[Content_Types].xml` and the compound file's root streams. Reads 4 KB, a ZIP's headers up to 64 KB, an OLE2 directory up to 1 MiB; raw reads need cdexp `415b92b` |
 | `cdexp_match_hashes` | Files with the same SHA-256 across up to four analyses' rows (fat-orphans, udf-history): the same document recovered from two media; also where given hashes occur |
+| `cdexp_owner` | Which file's data covers each of up to 1,000 byte offsets (search hits, unreadable sectors, a carved range): path, stream, deleted, offset in the file; a deleted FAT/exFAT file whose clusters were reused comes back `claimed` beside the file that holds them now |
 | `cdexp_search_file` | Find text in one file (a log, a hive, a pagefile): byte offsets and context, in UTF-8 and UTF-16LE; `pattern` can be a list of up to 64 literals, each match saying which (`pattern_index`) |
 | `cdexp_search_bytes` | Find text in the raw bytes of a whole disk or volume, outside files too (free space, unpartitioned space, a reformatted area, deleted directory records): absolute byte offsets and context, in UTF-8 and UTF-16LE, up to 16 GiB a call; `next_start` and `resume` go on after `max_matches`, `max_seconds`, the page or the range's end, each match reported once; `align` keeps only matches at a multiple of it (sector or cluster starts), `count_only` returns counts per encoding in place of matches; `pattern` can be a list of up to 64 literals (`pattern_index`), with all of the above |
 | `cdexp_search_files` | Find text in many files at once, selected as `cdexp_find` selects them (`name`, `under`, `deleted`, `exclude`; files only): the files with matches, the files skipped and why, and `next_offset` to continue when a cap (`max_files`, `max_total_matches`, `total_max_bytes`, the page) stopped the run; `pattern` can be a list of up to 64 literals (`pattern_index`) |
@@ -223,7 +224,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `a91b0b7`.
+It was last checked against cdexp `b734711`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -237,6 +238,7 @@ It was last checked against cdexp `a91b0b7`.
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
+| `cdexp_owner`, `cdexp_run_analysis` kind `owner` | `7c35fa8` (feature `owner`) |
 | `cdexp_ls`/`cdexp_find` `types`, `cdexp_find` `type_mismatch` (file types and extension mismatches from cdexp) | `a21ac27` (feature `file-types`) |
 | `times` (UTC and local per time, with basis) and `cdexp_zone` | `0af98af` (feature `times-local`) |
 | FAT times as the writer's local clock, marked `local_times` (older builds shifted them by the examining machine's zone) | `2257396` |
