@@ -2875,7 +2875,9 @@ ANALYSIS_HELP: dict[str, str] = {
         '(MBR, GPT, boot loaders, platform data), else "unexplained" (finding: true). With cdexp 438705b+, the boot '
         'sector of a FAT, exFAT or NTFS file system the partition table does not list (an earlier format of the '
         'disk) is named with the label that opens it, and its FATs, root directory and backups after it; the '
-        'summary\'s "file systems not listed" gives each one\'s offset, fs, size, overlaps and volume: pass that '
+        'summary\'s "file systems not listed" gives each one\'s offset, fs, size, overlaps, later (cdexp '
+        'fc6840f+: per overlapping partition, earlier true when the partition was written over it, null when '
+        'their places do not show which came last) and volume: pass that '
         'volume (at:OFFSET:SIZE) to cdexp_volume_info, cdexp_index_volume and the browse tools. Offsets are the '
         "disk's. No options."
     ),

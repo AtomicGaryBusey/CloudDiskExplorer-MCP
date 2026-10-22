@@ -2760,6 +2760,7 @@ async def test_check_disk_names_an_earlier_file_system_and_its_label_opens_it(ca
     assert "notes_here" not in await call("cdexp_job_results", job_id=(await call(
         "cdexp_run_analysis", disk="hidden", kind="check-disk", wait_seconds=60))["job"]["id"])
     assert earlier["offset"] == 32768 and earlier["fs"] == "FAT12" and earlier["volume"] == "at:32768:1474560"
+    assert earlier["later"] == []  # cdexp fc6840f: it overlaps no partition, so none was written over it
     assert any(r["offset"] == 32768 and earlier["volume"] in r["what"] for r in rows["rows"])
     info = await call("cdexp_volume_info", disk="repart", volume=earlier["volume"])
     assert info["fields"]["subtype"] == "FAT12"
