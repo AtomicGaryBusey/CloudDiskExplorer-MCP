@@ -2831,7 +2831,10 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "fat-orphans": (
         'fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged volume), '
-        'found by scanning the free clusters: one row per orphaned directory, then one per entry it lists, with '
+        'found by scanning the free clusters (and, cdexp a94d12c+, those whose FAT entries hold values no FAT '
+        'writes: an overwritten FAT; the summary gives impossible_fat_entries, fsinfo_free_clusters and '
+        'fat_copies_differ, and the notes account for a free count that differs from FSInfo\'s): one row per '
+        'orphaned directory, then one per entry it lists, with '
         'first_cluster, data_offset (the volume byte offset of its first cluster), size, contents and name_from. '
         'Reads all free space: slow on a large remote card. Recover a file with cdexp_read_bytes / cdexp_hash_range / '
         'cdexp_export_range with volume set to this volume, offset data_offset and length size (data_offset counts '
