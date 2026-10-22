@@ -363,16 +363,18 @@ before relying on it. When it was created, it matched an independent `ast` count
 - The lifespan runs once per session. That is correct for stdio, the only transport `main()` offers.
   SSE would let one session's exit stop the cdexp shared by the others.
 - Archive reads write temporary copies to `$TMPDIR`, which cdexp deletes afterwards.
-- Waiting on cdexp, asked for and queued there:
-  - VMDK beyond monolithicSparse and streamOptimized (cdexp 5eb7a61 reads those; split or flat extents and
-    snapshot chains are refused by name);
-  - parsers, all opt-in tools: $I and INFO2 first, then EVTX, prefetch, LNK and jump lists, shellbags,
-    UserAssist, RecentDocs, RunMRU, browser history, .evt and pcap (asked 2026-10-21; CDE queue item 7).
-    SAM and network settings landed in cdexp 2f45384 as `cdexp_accounts` and `cdexp_network`;
-  - per-entry exFAT offsets;
-- After the parsers in CDE's queue: an unallocated-space view and keyword search across a volume. Signature
-  carving is backlogged by the owner, and will not be built after the parsers. Hash-set lookup (NSRL,
-  known-bad) and case notes or bookmarks are on CDE's backlog.
+- Waiting on cdexp, asked for and queued there (CDE's TODO, "Requested through the cdexp MCP server"):
+  - its small items first ($LogFile plain reason, full EA values, slack wording, bodyfile fractions, check-times on a
+    record-only timestomp, check-image ETA);
+  - then parsers, all opt-in analyses: EVTX, prefetch, LNK and jump lists, shellbags, UserAssist, RecentDocs, RunMRU,
+    browser history, .evt, pcap (the Recycle Bin landed in 6eef35f as `recycle-bin`);
+  - then an unallocated-space view and keyword search as a job (this server's `cdexp_search_bytes` already searches
+    raw ranges); signature carving stays backlogged by the owner; hash-set lookup (NSRL, known-bad) and case notes
+    are backlog with no urgency;
+  - from the eval rounds: XP wireless profiles in `network`, check-disk naming stale boot sectors, owner telling UDF
+    free space from metadata, diff pairing files created and moved between A and B, FAT lost directories (FOUND.000);
+  - formats: VMDK split/flat extents and snapshot chains, AFF, F2FS, L01/Ex01, unlocking an encrypted volume at an
+    offset.
 
 ## Test data
 
