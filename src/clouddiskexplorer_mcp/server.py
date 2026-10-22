@@ -3212,7 +3212,7 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "check-disk": (
         'check-disk (disk-level, no volume): every written region outside the partitions, named where cdexp can tell '
-        '(MBR, GPT, boot loaders, platform data), else "unexplained" (finding: true). With cdexp 438705b+, the boot '
+        '(MBR, GPT, boot loaders, platform data), else a name starting "unexplained" (finding: true; a fill pattern too, since a short repeated pattern can still carry data). With cdexp 438705b+, the boot '
         'sector of a FAT, exFAT or NTFS file system the partition table does not list (an earlier format of the '
         'disk) is named with the label that opens it, and its FATs, root directory and backups after it; the '
         'summary\'s "file systems not listed" gives each one\'s offset, fs, size, overlaps, later (cdexp '
