@@ -2296,8 +2296,9 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     """The computer name, domain, network adapters and remembered networks of each Windows installation on
     this volume, from its SYSTEM hive and the SOFTWARE hive beside it. Adapters: connection name,
     description, DHCP or static addresses, gateways, DNS servers, DHCP server, lease times (*_utc), and
-    earlier networks; adapters with an address first. Remembered networks: name, wired or wireless, category,
-    gateway MAC, and first and last connected, which are LOCAL time as Windows writes them (read the zone with
+    earlier networks; adapters with an address first. Remembered networks (profiles): name, wired or wireless,
+    category, gateway MAC, and first and last connected (source NetworkList), or on Windows XP (source WZC, cdexp
+    a9fb3b4+) the SSID as name, bssid, mode, active, and the adapter's guid. NetworkList times are LOCAL time as Windows writes them (read the zone with
     cdexp_timezone). An adapter with no lease recorded has no address here: look for it in other artifacts."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, ("profiles", "adapters"))
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
@@ -2306,8 +2307,9 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
                               "elsewhere). Other places that record one: network tools' settings files (Look@LAN, "
                               "mIRC, FTP clients) under Program Files and the profile's Application Data, setup "
                               "and DHCP logs under /Windows, saved packet captures (cdexp_file_types finds pcap), "
-                              "and on Windows XP the wireless settings under SOFTWARE\\Microsoft\\WZCSVC "
-                              "(cdexp_registry). XP keeps no adapter MAC in the registry")
+                              "and on Windows XP the wireless networks (profiles with source WZC, cdexp "
+                              "a9fb3b4+; older builds: SOFTWARE\\Microsoft\\WZCSVC with cdexp_registry). XP keeps no "
+                              "adapter MAC in the registry")
     return data
 
 
@@ -3421,7 +3423,7 @@ async def cdexp_job_results(job_id: JobId, offset: Annotated[int, Field(ge=0)] =
     total = page.get("total", 0)
     end = offset + len(rows)
     out = {"_untrusted": UNTRUSTED, **page, "rows": rows, "next_offset": end if end < total else None}
-    here = _cli_words(page.get("summary"))
+    here = _cli_words({"summary": page.get("summary"), "rows": rows})
     if here:
         out["notes_here"] = here
     return out
@@ -3435,11 +3437,15 @@ CLI_WORDS = {
     "/api/disks/": "the GUI API's bytes route and `cdexp read -v LABEL OFFSET LENGTH`: cdexp_read_bytes (64 KiB), or "
                    "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
                    "runs), with the same volume",
+    "inner:DISK_A#": "diff's \"diff what is inside it with inner:DISK_A#PATH inner:DISK_B#PATH\": cdexp_open_inner on "
+                     "each side's image (the disk and volume of A with A's path, then other_disk and other_volume with "
+                     "B's), then cdexp_run_analysis diff with the two inner disks",
 }
 
 
 def _cli_words(summary: Any) -> list[str]:
-    """This server's tools for the CLI options and API routes that cdexp's notes name, in fixed text."""
+    """This server's tools for the CLI options and API routes that cdexp's notes (or diff's details) name, in
+    fixed text. Rows are evidence, so a name can trigger a pointer: harmless, since every pointer is fixed text."""
     text = pydantic_core.to_json(summary).decode() if summary else ""
     return [here for words, here in CLI_WORDS.items() if words in text]
 

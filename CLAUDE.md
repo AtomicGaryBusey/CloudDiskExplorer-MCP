@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `99d1d99`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `1c76709`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -378,7 +378,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - then an unallocated-space view and keyword search as a job (this server's `cdexp_search_bytes` already searches
     raw ranges); signature carving stays backlogged by the owner; hash-set lookup (NSRL, known-bad) and case notes
     are backlog with no urgency;
-  - from the eval rounds: XP wireless profiles in `network` (WZC `profiles`; the where-else note is ours, done), diff pairing files created and moved between A and B, FAT lost directories (FOUND.000);
+  - from the eval rounds (XP wireless profiles landed in a9fb3b4, diff's made-and-moved in 1c76709): round 11's
+    items 2-6 (exFAT heap offset, which file system is newer, fat-orphans vs FSInfo, check-image vs udf-history,
+    exFAT local zones), FAT lost directories (FOUND.000);
   - formats: VMDK split/flat extents and snapshot chains, AFF, F2FS, L01/Ex01, unlocking an encrypted volume at an
     offset.
 

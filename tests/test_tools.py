@@ -2750,3 +2750,27 @@ def test_cli_words_name_this_servers_tools_for_cdexps_read_pointers():
                          "`cdexp read -v LABEL OFFSET LENGTH`"]}
     assert srv._cli_words(summary) == [srv.CLI_WORDS["/api/disks/"]]
     assert srv._cli_words({"notes": ["nothing to point at"]}) == [] and srv._cli_words(None) == []
+
+
+def test_cli_words_cover_diffs_inner_image_hint_in_rows():
+    # cdexp 1c76709: a modified disk image's diff detail names inner:DISK_A#PATH, in the row, not the summary.
+    page = {"summary": {"notes": []}, "rows": [{"change": "M", "path": "/VM.vmdk", "detail": (
+        "size 1 -> 2; a disk image: diff what is inside it with inner:DISK_A#/VM.vmdk inner:DISK_B#/VM.vmdk")}]}
+    assert srv._cli_words(page) == [srv.CLI_WORDS["inner:DISK_A#"]]
+    assert "cdexp_open_inner" in srv.CLI_WORDS["inner:DISK_A#"]
+
+
+async def test_job_results_translate_cli_words_found_in_rows(call, monkeypatch):
+    row = {"change": "M", "path": "/VM.vmdk", "detail": "a disk image: diff what is inside it with "
+                                                         "inner:DISK_A#/VM.vmdk inner:DISK_B#/VM.vmdk"}
+
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        return {"rows": [row], "total": 1, "summary": {"notes": []}}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["notes_here"] == [srv.CLI_WORDS["inner:DISK_A#"]]

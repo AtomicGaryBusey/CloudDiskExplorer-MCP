@@ -224,7 +224,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `99d1d99`.
+It was last checked against cdexp `1c76709`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -242,6 +242,8 @@ It was last checked against cdexp `99d1d99`.
 | `cdexp_run_analysis` kind `recycle-bin` (INFO2 and `$I` records) | `6eef35f` (feature `recycle-bin`) |
 | check-disk naming an earlier file system's boot sector, with the `at:OFFSET:SIZE` volume that opens it | `438705b` (no feature flag; older builds call it unexplained) |
 | `cdexp_owner` on UDF naming the volume's structures and the space bitmap's free blocks | `be4abec` |
+| `cdexp_network` profiles of Windows XP's wireless networks (source `WZC`: SSID, BSSID) | `a9fb3b4` |
+| diff: files made and moved between A and B reported as moved; a changed disk image's detail pointing inside it (translated in `notes_here`) | `1c76709` |
 | `cdexp_ls`/`cdexp_find` `types`, `cdexp_find` `type_mismatch` (file types and extension mismatches from cdexp) | `a21ac27` (feature `file-types`) |
 | `times` (UTC and local per time, with basis) and `cdexp_zone` | `0af98af` (feature `times-local`) |
 | FAT times as the writer's local clock, marked `local_times` (older builds shifted them by the examining machine's zone) | `2257396` |
