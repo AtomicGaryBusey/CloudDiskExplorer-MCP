@@ -333,6 +333,23 @@ HIDE_SOURCES_ENV = "CDEXP_MCP_HIDE_SOURCES"
 HIDDEN_SOURCE = "(source hidden by this server's configuration)"
 
 
+# Disks cdexp_open_secret_disk opened, by name, with the 1Password reference each came from. cdexp's description of
+# such a disk drops only the URL's query: a capability token in the path, or user:pass@, would reach the agent
+# through cdexp_list_disks, cdexp_disk_info and the export logs (security scan F2).
+_secret_disks: dict[str, str] = {}
+SECRET_SOURCE = "(a secret held in memory, from {ref}: its URL is not shown)"
+
+
+def _source(name: Any, description: Any) -> Any:
+    """What this server shows of a disk's source: a placeholder for a secret disk or a blind examination, else
+    cdexp's description with control and format characters escaped (an inner disk's names a path on the evidence)."""
+    if name in _secret_disks:
+        return SECRET_SOURCE.format(ref=_secret_disks[name])
+    if _hide_sources():
+        return HIDDEN_SOURCE
+    return _visible(description) if isinstance(description, str) else description
+
+
 def _hide_sources() -> bool:
     """A blind examination: where each disk came from (a URL naming a case, a file name) is not shown."""
     return os.environ.get(HIDE_SOURCES_ENV, "") not in ("", "0")
@@ -344,8 +361,8 @@ async def cdexp_list_disks() -> dict[str, Any]:
     """The disks saved in cdexp, by name, with a description of each source (SAS tokens removed), and the
     images opened inside them with cdexp_open_inner (transient: true; gone when cdexp gui stops)."""
     data, _ = await client.get("disks")
-    hide = _hide_sources()
-    return {"disks": [{"name": d.get("name"), "description": HIDDEN_SOURCE if hide else d.get("description"),
+    return {"_untrusted": UNTRUSTED,
+            "disks": [{"name": d.get("name"), "description": _source(d.get("name"), d.get("description")),
                        **({"transient": True} if d.get("transient") else {})} for d in data]}
 
 
@@ -357,8 +374,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     """Open a disk and describe it: image type, size, and its volumes (label, filesystem, size,
     encryption, whether it is locked, whether it is indexed). Use a volume's label in the other tools."""
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
-    if _hide_sources():
-        data["description"] = HIDDEN_SOURCE
+    if "description" in data:
+        data["description"] = _source(disk, data["description"])
     outside = _outside_volumes(data)
     if outside is not None:
         data["outside_volumes_bytes"] = outside
@@ -1246,7 +1263,8 @@ async def _sniff(stream: AsyncIterator[bytes]) -> tuple[dict[str, Any], int]:
                 except StopAsyncIteration:
                     ended = True
             del data[filetypes.OLE_LIMIT:]
-            result, want = filetypes.sniff(bytes(data), ended)
+            # In a thread: the signatures parse evidence (ZIP and OLE2 structures), which must never hold the loop.
+            result, want = await asyncio.to_thread(filetypes.sniff, bytes(data), ended)
             if want is None:
                 return result, len(data)
             target = want  # always more than len(data): sniff asks only for bytes past what it was given
@@ -2988,6 +3006,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
         raise ToolError(f"{disk!r} is not a transient disk (from cdexp_open_inner or cdexp_open_secret_disk); "
                         "saved disks are removed by a person with cdexp remove")
     removed, _ = await client.request("DELETE", "disks", disk)
+    _secret_disks.pop(disk, None)
     return removed
 
 
@@ -3056,6 +3075,7 @@ async def cdexp_open_secret_disk(
     if not re.match(r"https?://", secret):
         raise ToolError(f"the secret at {secret_ref} is not an http(s) URL; nothing was opened")
     opened = await _post_secret(secret, "disks", body={"name": disk, "url": secret, "transient": True})
+    _secret_disks[disk] = secret_ref
     return {**opened, "transient": True, "note": "held in memory only; cdexp_close_inner forgets it"}
 
 
@@ -3730,7 +3750,7 @@ async def cdexp_export(
     volume_info = next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None)
     if volume_info is None:
         raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
-    sources = {d.get("name"): d.get("description") for d in (await client.get("disks"))[0]}
+    sources = {d.get("name"): _source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     try:
         base = export.root()
         everything = await asyncio.to_thread(export.root_log, base)
@@ -3749,7 +3769,7 @@ async def cdexp_export(
         "record": "export", "job": job["id"], "started_at": _utc_now(), "purpose": purpose,
         "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted},
         "folder": str(target), "disk_source": sources.get(disk),
-        "image": {k: v for k, v in disk_info.items() if k != "volumes"}, "volume": volume_info,
+        "image": {k: (_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"}, "volume": volume_info,
         "cdexp_version": info.get("version"),
         "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
         "examiner": {"host": platform.node(), "account": getpass.getuser()},
@@ -3768,9 +3788,9 @@ async def _export_header(disk: str, volume: str) -> dict[str, Any]:
     """What an export's first record says of the image and of this server, as cdexp_export records it."""
     info, _ = await client.get("info")
     disk_info, _ = await client.get("disks", disk)
-    sources = {d.get("name"): d.get("description") for d in (await client.get("disks"))[0]}
+    sources = {d.get("name"): _source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     return {
-        "disk_source": sources.get(disk), "image": {k: v for k, v in disk_info.items() if k != "volumes"},
+        "disk_source": sources.get(disk), "image": {k: (_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"},
         # An at:OFFSET volume is not in the partition table's list: it has no entry there.
         "volume": next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None) if volume else None,
         "cdexp_version": info.get("version"),

@@ -278,6 +278,11 @@ async def test_a_sas_disk_and_its_key_live_only_in_memory(call, outputs, prefix,
     assert opened["transient"] and opened["volumes"][0]["locked"]
     listed = {d["name"]: d for d in (await call("cdexp_list_disks"))["disks"]}
     assert listed["mem1"].get("transient")
+    # Security scan F2: cdexp's description drops only the query, so the URL's path (a capability token, say) and
+    # any user:pass@ would reach the agent; a secret disk's source is a placeholder naming its reference.
+    assert listed["mem1"]["description"] == srv.SECRET_SOURCE.format(ref="op://Agents/cdexp-web01/password")
+    assert (await call("cdexp_disk_info", disk="mem1"))["description"] == listed["mem1"]["description"]
+    assert (await srv._export_header("mem1", ""))["disk_source"] == listed["mem1"]["description"]
     unlocked = await call("cdexp_unlock", disk="mem1", volume="0", method="passphrase",
                           secret_ref="op://Agents/cdexp-web01-luks/password", purpose="read the LUKS volume")
     assert unlocked["unlocked"] and unlocked["saved"] is False and "warning" not in unlocked
@@ -288,6 +293,8 @@ async def test_a_sas_disk_and_its_key_live_only_in_memory(call, outputs, prefix,
     assert "mem1" not in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
     for text in outputs[start:]:
         assert "TOPSECRETSIG123" not in text and LUKS_PASSPHRASE not in text, text
+        assert "secretfolder77" not in text, text
+    assert "mem1" not in srv._secret_disks  # closed: the name is free for another disk
     # Nothing in cdexp's configuration holds the URL, its path or the key.
     for path in Path(cdexp_env["CDEXP_CONFIG"]).rglob("*"):
         if path.is_file():

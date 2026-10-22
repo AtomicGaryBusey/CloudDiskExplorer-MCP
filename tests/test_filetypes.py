@@ -331,3 +331,37 @@ def test_a_vm_disk_named_as_one_is_no_mismatch_and_one_named_otherwise_is():
     vmdk = filetypes.identify(SAMPLES["vmdk"])
     assert vmdk["type"] == "vmdk" and filetypes.compare(vmdk, "VM.vmdk")["mismatch"] is False
     assert filetypes.compare(vmdk, "holiday.jpg")["mismatch"] is True
+
+
+def test_ooxml_content_types_are_read_in_linear_time():
+    # Security scan F1: 64 KiB of "wordprocessingml." with no main+xml made the unanchored [A-Za-z.]* backtrack
+    # quadratically (minutes a member); a ZIP of 200 such members held the server's event loop for hours.
+    import time
+    import warnings
+    hostile = b"wordprocessingml." * (65536 // 17)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # zipfile warns of the duplicate names, which are the attack
+        data = _zip({"[Content_Types].xml": hostile, **{f"x{i}": b"" for i in range(3)}})
+        many = io.BytesIO()
+        with zipfile.ZipFile(many, "w", zipfile.ZIP_DEFLATED) as z:
+            for _ in range(200):
+                z.writestr("[Content_Types].xml", hostile + b"main+xml" * 100)
+    began = time.monotonic()
+    assert sniff(data, True)[0]["type"] == "zip"
+    assert sniff(many.getvalue(), True)[0]["type"] == "zip"  # "...ml.main+xml": 128 bytes back holds no "word."
+    assert time.monotonic() - began < 2
+
+
+def test_ooxml_main_finds_what_the_unanchored_patterns_found():
+    import random
+    import re
+    old = (("docx", re.compile(rb"(?:wordprocessingml|ms-word)\.[A-Za-z.]*main\+xml")),
+           ("xlsx", re.compile(rb"(?:spreadsheetml|ms-excel)\.[A-Za-z.]*main\+xml")),
+           ("pptx", re.compile(rb"(?:presentationml|ms-powerpoint)\.[A-Za-z.]*main\+xml")))
+    tokens = [b"wordprocessingml.", b"ms-word.", b"spreadsheetml.", b"ms-excel.", b"presentationml.",
+              b"ms-powerpoint.", b"document.", b"sheet.", b"main+xml", b'"/>', b" ", b"x", b".", b"-"]
+    rng = random.Random(1022)
+    for _ in range(3000):
+        xml = b"".join(rng.choice(tokens) for _ in range(rng.randint(0, 12)))
+        expected = next((kind for kind, pattern in old if pattern.search(xml)), None)
+        assert filetypes._ooxml_main(xml) == expected, xml

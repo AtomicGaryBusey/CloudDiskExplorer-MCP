@@ -141,9 +141,14 @@ EXTENSIONS: dict[str, frozenset[str]] = {
 _NO_CLAIM = frozenset({"empty", "zeros", "unknown"})
 
 _LNK = bytes.fromhex("4c000000" "0114020000000000c000000000000046")
-_OOXML = (("docx", re.compile(rb"(?:wordprocessingml|ms-word)\.[A-Za-z.]*main\+xml")),
-          ("xlsx", re.compile(rb"(?:spreadsheetml|ms-excel)\.[A-Za-z.]*main\+xml")),
-          ("pptx", re.compile(rb"(?:presentationml|ms-powerpoint)\.[A-Za-z.]*main\+xml")))
+# Each pattern is matched only against the 128 bytes before a "main+xml", anchored there: unanchored over a whole
+# member, a run of "wordprocessingml." with no main+xml made [A-Za-z.]* backtrack quadratically (security scan F1).
+_OOXML = (("docx", re.compile(rb"(?:wordprocessingml|ms-word)\.[A-Za-z.]*\Z")),
+          ("xlsx", re.compile(rb"(?:spreadsheetml|ms-excel)\.[A-Za-z.]*\Z")),
+          ("pptx", re.compile(rb"(?:presentationml|ms-powerpoint)\.[A-Za-z.]*\Z")))
+_OOXML_MAIN = b"main+xml"
+_OOXML_BEFORE = 128  # a content type's name before main+xml, at most (the longest real one is under 80)
+_OOXML_MAINS = 64  # main+xml occurrences looked at in one [Content_Types].xml
 _OD_MIME = {b"application/vnd.oasis.opendocument.text": "odt",
             b"application/vnd.oasis.opendocument.spreadsheet": "ods",
             b"application/vnd.oasis.opendocument.presentation": "odp", b"application/epub+zip": "epub"}
@@ -262,10 +267,23 @@ def _inflate(data: bytes, method: int) -> bytes:
         return b""
 
 
+def _ooxml_main(xml: bytes) -> str | None:
+    """The OOXML kind whose main part [Content_Types].xml declares: the first kind, in _OOXML's order, named just
+    before one of the first _OOXML_MAINS "main+xml"s, as the unanchored patterns would find it; linear in xml."""
+    ends, at = [], xml.find(_OOXML_MAIN)
+    while at >= 0 and len(ends) < _OOXML_MAINS:
+        ends.append(at)
+        at = xml.find(_OOXML_MAIN, at + 1)
+    for kind, pattern in _OOXML:
+        if any(pattern.search(xml, max(0, end - _OOXML_BEFORE), end) for end in ends):
+            return kind
+    return None
+
+
 def _zip(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     """A ZIP's subtype from its local headers: [Content_Types].xml (OOXML), mimetype (OpenDocument, EPUB), then
     part names."""
-    pos, parts, ended = 0, [], False
+    pos, parts, ended, typed = 0, [], False, False
     while len(parts) < 256:
         if data[pos:pos + 4] in (b"PK\x01\x02", b"PK\x05\x06"):
             ended = True  # the central directory: every member has been seen
@@ -282,11 +300,11 @@ def _zip(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
         parts.append(member)
         sized = not (flags & 8) and (csize or method == 0)
         content = data[body:body + csize] if sized else data[body:]
-        if member == b"[Content_Types].xml":
-            xml = _inflate(content, method)
-            for kind, pattern in _OOXML:
-                if pattern.search(xml):
-                    return _hit(kind, data, 0, 4, detail="[Content_Types].xml declares its main part"), None
+        if member == b"[Content_Types].xml" and not typed:
+            typed = True  # one is all a package has: a ZIP of hundreds of them is read for the first only
+            kind = _ooxml_main(_inflate(content, method))
+            if kind:
+                return _hit(kind, data, 0, 4, detail="[Content_Types].xml declares its main part"), None
         elif member == b"mimetype" and method == 0:
             kind = _OD_MIME.get(content.strip())
             if kind:

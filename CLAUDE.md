@@ -371,6 +371,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   converted by the volume's start; up to 50,000 rows, 3 per match, with fixed `assumption` and `note` text). find's
   time ranges (`find-times`), journal `under` (`journal-under`) and owner `cluster` (`owner-cluster`) are refused
   unless cdexp declares them: an older build ignores each and answers as if unfiltered. Mutation-checked.
+- Security scan (2026-10-22, Claude Security at high effort, whole repository at 0c048d7; verified, 2 findings,
+  3/3 votes each; report in CLAUDE-SECURITY-20261022-224754/, kept out of git by its own .gitignore):
+  - F1 (MEDIUM): filetypes' OOXML content-type regexes ran unanchored over up to 256 inflated
+    [Content_Types].xml members, quadratic on a crafted run of "wordprocessingml." (81 s for one file, measured), on
+    the event loop. Now `_ooxml_main` anchors each pattern within the 128 bytes before a "main+xml" (at most 64 of
+    them), only the first such member is read, and `_sniff` runs filetypes.sniff in a thread. Equivalent to the old
+    search on 3000 seeded inputs; the timing test fails with the old code.
+  - F2 (LOW): cdexp's description of a disk drops only a URL's query, so a secret disk's path token or user:pass@
+    reached the agent through cdexp_list_disks, cdexp_disk_info and the export logs' disk_source. `_secret_disks`
+    remembers what cdexp_open_secret_disk opened (forgotten on close), and `_source` shows a placeholder naming the
+    1Password reference; other descriptions pass through `_visible`, and cdexp_list_disks carries `_untrusted`.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
