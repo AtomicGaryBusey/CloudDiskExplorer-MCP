@@ -1192,6 +1192,11 @@ SEARCH_BYTES_MAX = 16 << 30
 SEARCH_BYTES_MATCHES_DEFAULT, SEARCH_BYTES_MATCHES_MAX = 50, 2000
 SEARCH_BYTES_ALIGN_MAX = 1 << 20
 SEARCH_BYTES_COUNT_NOTE = "; call it with count_only too, and add its counts to these"
+# No match is not absence: the bytes are searched as stored.
+SEARCH_BYTES_NOT_SEEN = ("nothing found in the bytes as stored: text inside compressed or encoded data is not seen "
+                         "(ZIP members and so Office 2007+ documents, compressed PDF streams, NTFS-compressed files, "
+                         "base64 in mail). For files, cdexp_search_files reads each file's data as the file system "
+                         "gives it; an archive opened with cdexp_open_inner is searched member by member")
 _AGAIN = "call again with start=next_start and resume=resume"
 SEARCH_BYTES_NOTES = {
     "max_matches": f"stopped at max_matches: {_AGAIN} for the matches after these",
@@ -1345,7 +1350,8 @@ async def cdexp_search_bytes(
     room = PAGE_BUDGET - _size({**head, "bytes_scanned": 1 << 50, "nonzero_bytes": 1 << 50, "reached_end": False,
                                 "stopped": "page_budget", "next_start": 1 << 50,
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
-                                "note": max(SEARCH_BYTES_NOTES.values(), key=len), "matches": []}) - 200
+                                "note": max(SEARCH_BYTES_NOTES.values(), key=len), "not_seen": SEARCH_BYTES_NOT_SEEN,
+                                "matches": []}) - 200
     seen = zeros = used = sized = 0
     began = time.monotonic()
     deadline = began + max_seconds
@@ -1417,10 +1423,12 @@ async def cdexp_search_bytes(
             result["estimated_seconds_left"] = int(max(0, left) / rate) if rate else None
     if stopped:
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
-    if count_only:
-        return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts}
     if owners is not None and matches:
         result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
+    if not (sum(searcher.counts.values()) if count_only else matches):
+        result["not_seen"] = SEARCH_BYTES_NOT_SEEN
+    if count_only:
+        return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts}
     return {**result, "matches": matches}
 
 
@@ -2387,7 +2395,8 @@ async def cdexp_registry(
         if found:
             item["utf16_text"], item["utf16_text_at"] = found  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
             item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
-                                  "what follows is binary (a stored password is usually a protected blob, not this)")
+                                  "what follows is binary, and binary bytes can happen to read as letters at the end of the text (a "
+                                  "stored password is usually a protected blob, not this)")
         values.append(item)
     page_subkeys = _fit(subkeys[subkey_offset:subkey_offset + limit], PAGE_BUDGET // 3)
     page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 2)
@@ -2419,7 +2428,10 @@ async def cdexp_open_inner(
     opened = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})
     result = {"_untrusted": UNTRUSTED, **opened,
               "note": f"use disk={opened.get('name')!r} with the other tools; it is not saved, and is forgotten "
-                      "when cdexp gui stops or with cdexp_close_inner"}
+                      "when cdexp gui stops or with cdexp_close_inner",
+              "times_note": ("times inside this image were written by its own system's clock (a virtual machine's "
+                             "guest, another computer), which can differ from the clock that wrote the image file's "
+                             "times on the outer disk: compare the two before putting them on one timeline")}
     volumes = opened.get("volumes") or []
     if volumes and not any(v.get("fs_type") for v in volumes):
         # cdexp 6e4f1ed and later refuse, with a named reason, the image formats they know they cannot read
@@ -3408,7 +3420,28 @@ async def cdexp_job_results(job_id: JobId, offset: Annotated[int, Field(ge=0)] =
     rows = _fit(page.get("rows", []))
     total = page.get("total", 0)
     end = offset + len(rows)
-    return {"_untrusted": UNTRUSTED, **page, "rows": rows, "next_offset": end if end < total else None}
+    out = {"_untrusted": UNTRUSTED, **page, "rows": rows, "next_offset": end if end < total else None}
+    here = _cli_words(page.get("summary"))
+    if here:
+        out["notes_here"] = here
+    return out
+
+
+# cdexp's notes are written for its CLI and GUI API; what each of their pointers is with this server's tools.
+CLI_WORDS = {
+    "--extract": "\"export them with --extract\": cdexp_export_range with a region's offset and length",
+    "-v at:": "\"open it with -v at:OFFSET:SIZE\": volume \"at:OFFSET:SIZE\" in cdexp_volume_info, cdexp_index_volume, "
+              "cdexp_ls and the other volume tools",
+    "/api/disks/": "the GUI API's bytes route and `cdexp read -v LABEL OFFSET LENGTH`: cdexp_read_bytes (64 KiB), or "
+                   "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
+                   "runs), with the same volume",
+}
+
+
+def _cli_words(summary: Any) -> list[str]:
+    """This server's tools for the CLI options and API routes that cdexp's notes name, in fixed text."""
+    text = pydantic_core.to_json(summary).decode() if summary else ""
+    return [here for words, here in CLI_WORDS.items() if words in text]
 
 
 MATCH_ROWS_MAX = 50_000  # rows read from each job by cdexp_match_hashes
@@ -3451,7 +3484,8 @@ async def cdexp_match_hashes(
                 break
         else:
             capped.append(job_id)
-    groups = [{"sha256": h, "jobs": len({r["job"] for r in where}), "rows": where} for h, where in seen.items()
+    groups = [{"sha256": h, "jobs": len({r["job"] for r in where}), "rows": where,
+               **({"given": True} if h in wanted else {})} for h, where in seen.items()
               if len(where) > 1 or h in wanted]
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
     shown = _fit(groups)
@@ -3459,6 +3493,12 @@ async def cdexp_match_hashes(
                            "groups_total": len(groups), "groups": shown}
     if wanted:
         out["not_found"] = sorted(wanted - set(seen))
+    single = sum(len(g["rows"]) == 1 for g in groups)
+    if single:
+        out["single_row_groups"] = single
+        out["single_row_note"] = ("a group of one row is a hash given in hashes (given: true) that occurs once; other "
+                                  "rows whose hash occurs once are not listed, so two files of the same name that are "
+                                  "missing from the groups differ in content")
     if len(shown) < len(groups):
         out["note"] = "more groups than fit a page: pass fewer jobs, or look for given hashes"
     if capped:

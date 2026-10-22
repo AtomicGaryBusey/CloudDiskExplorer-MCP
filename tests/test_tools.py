@@ -684,6 +684,7 @@ async def test_open_inner_browses_an_image_inside_a_saved_disk_and_closes_it(cal
     assert (await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/usb.img"))["name"] == name
     listed = {d["name"]: d for d in (await call("cdexp_list_disks"))["disks"]}
     assert listed[name].get("transient") is True
+    assert "clock" in opened["times_note"]
     label = opened["volumes"][0]["label"]
     await call("cdexp_index_volume", disk=name, volume=label, wait_seconds=30)
     root = await call("cdexp_ls", disk=name, volume=label)
@@ -1669,6 +1670,12 @@ async def test_search_bytes_finds_text_at_absolute_offsets(call):
     assert _found(disk) == [(HELLO, "utf-8")] and disk["matches"][0]["after"].startswith("\\r\\n")
     assert disk["reached_end"] and disk["stopped"] is None and disk["next_start"] is None
     assert disk["bytes_scanned"] == HIDDEN_SIZE and disk["nonzero_bytes"] == HIDDEN_SIZE - data.count(0)
+    assert "not_seen" not in disk
+    for count_only in (False, True):  # nothing found is not absence: compressed data is not searched
+        none = await call("cdexp_search_bytes", disk="hidden", pattern="no such text anywhere", count_only=count_only)
+        assert none["not_seen"] == srv.SEARCH_BYTES_NOT_SEEN
+    some = await call("cdexp_search_bytes", disk="hidden", pattern="hello from a floppy", count_only=True)
+    assert some["count"] == 1 and "not_seen" not in some
     assert "untrusted" in disk["_untrusted"]
     # On the volume, offsets count from its first byte; start takes hex as cdexp_read_bytes's offset does.
     vol = await call("cdexp_search_bytes", disk="hidden", volume="at:1048576", pattern="HELLO from")
@@ -2618,6 +2625,11 @@ async def test_match_hashes_finds_the_same_file_in_two_jobs(call, monkeypatch):
     group, = out["groups"]
     assert group["jobs"] == 2 and [r["path"] for r in group["rows"]] == ["/design/winter_storm.amr", "/de/winter_storm.amr"]
     assert out["not_found"] == ["c" * 64] and out["hashed_rows"] == 3
+    assert "given" not in group and "single_row_groups" not in out
+    # A given hash found once is a group of one row, and says why it is there.
+    given = await call("cdexp_match_hashes", job_ids=["1-1", "1-2"], hashes=["b" * 64])
+    assert given["single_row_groups"] == 1 and "given" in given["single_row_note"]
+    assert [g.get("given") for g in given["groups"]] == [None, True]
     with pytest.raises(ToolFailed, match="64 hex"):
         await call("cdexp_match_hashes", job_ids=["1-1"], hashes=["xyz"])
 
@@ -2718,6 +2730,10 @@ async def test_check_disk_names_an_earlier_file_system_and_its_label_opens_it(ca
     assert "at:OFFSET:SIZE" in started["next"] and "cdexp_volume_info" in started["next"]
     rows = await call("cdexp_job_results", job_id=started["job"]["id"], offset=0, limit=50)
     [earlier] = rows["summary"]["file systems not listed"]
+    # cdexp's notes name its CLI's options; each one gets this server's tool, in fixed text.
+    assert rows["notes_here"] == [srv.CLI_WORDS["--extract"], srv.CLI_WORDS["-v at:"]]
+    assert "notes_here" not in await call("cdexp_job_results", job_id=(await call(
+        "cdexp_run_analysis", disk="hidden", kind="check-disk", wait_seconds=60))["job"]["id"])
     assert earlier["offset"] == 32768 and earlier["fs"] == "FAT12" and earlier["volume"] == "at:32768:1474560"
     assert any(r["offset"] == 32768 and earlier["volume"] in r["what"] for r in rows["rows"])
     info = await call("cdexp_volume_info", disk="repart", volume=earlier["volume"])
@@ -2725,3 +2741,12 @@ async def test_check_disk_names_an_earlier_file_system_and_its_label_opens_it(ca
     await call("cdexp_index_volume", disk="repart", volume=earlier["volume"], wait_seconds=30)
     names = {e["name"] for e in (await call("cdexp_ls", disk="repart", volume=earlier["volume"]))["entries"]}
     assert "README.TXT" in names
+
+
+def test_cli_words_name_this_servers_tools_for_cdexps_read_pointers():
+    # fat-orphans and udf-history point at the GUI API's bytes route and `cdexp read` (cdexp/rawread.py how_to_read).
+    summary = {"notes": ["its data_runs are volume byte OFFSET+LENGTH ranges, read with the GUI API's GET "
+                         "/api/disks/DISK/bytes?volume=LABEL&offset=OFFSET&length=LENGTH (64 KiB at a time), or "
+                         "`cdexp read -v LABEL OFFSET LENGTH`"]}
+    assert srv._cli_words(summary) == [srv.CLI_WORDS["/api/disks/"]]
+    assert srv._cli_words({"notes": ["nothing to point at"]}) == [] and srv._cli_words(None) == []

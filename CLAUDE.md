@@ -352,6 +352,12 @@ before relying on it. When it was created, it matched an independent `ast` count
 - Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
   Digital Corpora (with its citation) wherever docs mention their images.
 
+- Real-world round 11 (2026-10-22, cdexp 99d1d99; 31/39/45 turns, all succeeded): check-disk's earlier-FAT32 naming was
+  used at once on rm#2. From its friction: cdexp's notes name CLI options and API routes (`--extract`, `-v at:`, the
+  bytes route and `cdexp read`), so `cdexp_job_results` adds `notes_here` (fixed text from `CLI_WORDS`, matched in the
+  summary) and check-disk's `next` says the same; `cdexp_match_hashes` marks a given hash's one-row group `given`
+  (`single_row_groups`); `cdexp_search_bytes` with no match says compressed data is not seen (`not_seen`, also in its
+  page room); `cdexp_open_inner` gives a `times_note` (a guest's clock is not the host's). Mutation-checked.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
