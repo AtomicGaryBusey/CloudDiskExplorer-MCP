@@ -2571,7 +2571,7 @@ async def test_find_says_when_its_folder_does_not_exist(call, indexed_ntfs):
     out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", under="/no/such/place")
     assert out["matched"] == 0 and "no such folder" in out["under_note"]
     empty = await call("cdexp_find", disk="ntfs", volume="0", pattern="*.nothing", under="/big")
-    assert "under_note" not in empty
+    assert empty["under_note"] == "the folder exists; nothing in it matches"
 
 
 async def test_timezone_points_elsewhere_when_nothing_is_found(call, monkeypatch):
@@ -2646,3 +2646,38 @@ async def test_owner_names_the_file_a_byte_belongs_to(call, monkeypatch):
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no owner support.*7c35fa8"):
         await call("cdexp_owner", disk="hidden", volume=label, offsets=[0])
+
+
+async def test_search_bytes_names_the_file_each_hit_falls_in(call):
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    text = (await call("cdexp_read_file", disk="hidden", volume=label, path="/README.TXT", max_bytes=24,
+                       encoding="latin-1"))["data"]
+    on_volume = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, encodings=["utf-8"],
+                           case_sensitive=True, owners=label)
+    assert on_volume["matches"][0]["owner"][0]["path"] == "/README.TXT" and on_volume["owners"]["job"]
+    on_disk = await call("cdexp_search_bytes", disk="hidden", pattern=text, encodings=["utf-8"],
+                         case_sensitive=True, owners=label)  # disk offsets, placed in the volume
+    assert on_disk["matches"][0]["owner"][0]["path"] == "/README.TXT"
+    with pytest.raises(ToolFailed, match="owners must be the volume searched"):
+        await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners="0")
+
+
+async def test_find_notes_noise_and_an_existing_empty_folder(call, monkeypatch, indexed_ntfs):
+    import httpx
+    empty = await call("cdexp_find", disk="ntfs", volume="0", pattern="*.nothing", under="/big")
+    assert empty["under_note"] == "the folder exists; nothing in it matches"
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "find":
+            rows = [{"path": f"/.Spotlight-V100/Store-V2/f{i}", "kind": "file"} for i in range(9)]
+            rows += [{"path": "/design", "kind": "dir", "deleted": True, "mtime": None}]
+            return rows, httpx.Headers()
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*")
+    assert "9 of 10" in out["noise_note"] and "udf-history" in out["deleted_dirs_note"]
+    quiet = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", exclude="/.Spotlight-V100*")
+    assert "noise_note" not in quiet

@@ -91,6 +91,7 @@ LOCAL_READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 LS_DEFAULT, LS_MAX = 200, 10_000
 BY_FOLDER_MAX = 200  # folders in one by_folder answer
+OS_NOISE = ("/.Spotlight-V100", "/.fseventsd", "/System Volume Information", "/$Extend")
 FIND_DEFAULT = 200
 READ_DEFAULT, READ_MAX = 64 * 1024, 1024 * 1024
 OFFSET_MAX = 256 * 1024 * 1024
@@ -668,9 +669,19 @@ async def cdexp_find(
     if not rows and not _same_path(under, "/"):
         try:  # an empty answer for a folder that is not there would read as "nothing matches in it"
             await client.get("disks", disk, "volumes", volume, "entry", params={"path": under})
+            result["under_note"] = "the folder exists; nothing in it matches"
         except CdexpApiError as exc:
             if exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
+    noise = sum(1 for r in rows if any(n in str(r.get("path", "")) for n in OS_NOISE))
+    if not exclude and rows and noise * 2 > len(rows):
+        result["noise_note"] = (f"{noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
+                                "fseventsd, System Volume Information, $Extend): exclude them, for example "
+                                "exclude=\"/.Spotlight-V100*\"")
+    if any(r.get("deleted") and r.get("kind") == "dir" and not any(r.get(t) for t in ("mtime", "btime", "ctime"))
+           for r in rows):
+        result["deleted_dirs_note"] = ("deleted folders here have no times or contents: on UDF, cdexp_run_analysis "
+                                       "udf-history recovers them; on FAT, fat-orphans")
     if by_folder:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
         folders: dict[str, dict[str, int]] = {}
@@ -805,6 +816,40 @@ async def _raw_chunks(disk: str, volume: str, offset: int, length: int) -> Async
             yield chunk
     finally:
         await stream.aclose()
+
+
+async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str, Any]], room: int) -> Any:
+    """Name the file each match falls in (cdexp's owner analysis), in place on the matches while the page has room:
+    the matches' offsets are the disk's when the search was (volume empty), else the volume's."""
+    if volume and owners != volume:
+        raise ToolError("owners must be the volume searched, or a volume of the disk when volume is empty")
+    offsets = sorted({m["offset"] for m in matches})[:OWNER_MAX]
+    started = await cdexp_run_analysis(disk=disk, kind="owner", volume=owners, wait_seconds=30,
+                                       options={"offsets": offsets, "disk_offset": not volume})
+    job = started.get("job") if isinstance(started, dict) else None
+    if not isinstance(job, dict) or job.get("status") != "done":
+        return {"job": job, "note": "the owner lookup is still running (its first run builds a location table): "
+                                    "follow the job, then cdexp_job_results"}
+    found: dict[int, list[dict[str, Any]]] = {}
+    for row in (await cdexp_job_results(job_id=job["id"], offset=0, limit=RESULT_MAX)).get("rows", []):
+        key = row.get("disk_offset") if not volume else row.get("offset")
+        try:
+            at = int(key)
+        except (TypeError, ValueError):
+            continue
+        found.setdefault(at, []).append({k: row.get(k) for k in ("path", "stream", "deleted", "claimed",
+                                                                  "offset_in_file", "note") if row.get(k) not in
+                                         (None, "", False)})
+    left = 0
+    for match in matches:
+        owner = found.get(match["offset"], [])[:3]
+        if room - _size(owner) < 0:
+            left += 1
+            continue
+        match["owner"] = owner
+        room -= _size(owner) + 16
+    return {"job": job["id"], **({"not_shown": left, "note": "owners left out to fit the page: cdexp_owner with "
+                                  "those offsets"} if left else {})}
 
 
 def _hexdump(data: bytes, base: int) -> list[str]:
@@ -996,6 +1041,8 @@ async def cdexp_file_types(
                 claim = ours.get("mismatch")
                 entry = {**given, **cdexp_says, "signature": ours,
                          "agree": None if claim is None else (cdexp_says["type_mismatch"] is not None) == claim}
+                if cdexp_says.get("file_type") is None:  # cdexp knows no type for these bytes: nothing to agree with
+                    entry["agree_note"] = "cdexp gave no type for this file: signature is this server's alone"
         except CdexpApiError as exc:
             entry = {**given, "error": _describe(exc)}
         except ToolError as exc:
@@ -1258,6 +1305,10 @@ async def cdexp_search_bytes(
         "max_matches or the page budget: the search goes on to the range's end or max_seconds. When it stops "
         "early, the next count_only call with start=next_start and resume=resume counts the rest; add them up"))]
         = False,
+    owners: Annotated[str | None, Field(description=(
+        "A volume label: also name the file whose data each match falls in (cdexp_owner, cdexp 7c35fa8+). With "
+        "volume empty (a disk search) the matches' disk offsets are placed in this volume; otherwise it must be "
+        "the volume searched"))] = None,
 ) -> dict[str, Any]:
     """Search the raw bytes of a whole disk or volume for text, outside files as well as in them: free and
     unallocated space, slack, unpartitioned space, a reformatted area, deleted directory records, file system
@@ -1364,6 +1415,8 @@ async def cdexp_search_bytes(
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
     if count_only:
         return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts}
+    if owners is not None and matches:
+        result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
     return {**result, "matches": matches}
 
 
@@ -1989,7 +2042,7 @@ async def cdexp_decode_time(
         "filetime (100 ns since 1601: NTFS, registry, $I records, LNK, prefetch), unix, unix_ms, unix_us, "
         "unix_ns, hfs (seconds since 1904: HFS+), cocoa (seconds since 2001: macOS plists), webkit "
         "(microseconds since 1601: Chrome), dos (FAT's packed date and time, local: one 32-bit value date << 16 | time, as a directory entry stores it, "
-        "for example 0x46788852), local (a local wall-clock time as text, 2004-08-20T10:52:00, from a log or "
+        "for example 0x46788852; a ZIP header's time-then-date bytes as stored, with byte_order le), local (a local wall-clock time as text, 2004-08-20T10:52:00, from a log or "
         "document: needs utc_offset)"))],
     byte_order: Annotated[timeconv.ByteOrder, Field(description=(
         "number: values are numbers; le or be: values are hex bytes in that byte order"))] = "number",
