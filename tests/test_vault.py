@@ -301,3 +301,22 @@ async def test_a_sas_disk_and_its_key_live_only_in_memory(call, outputs, prefix,
             data = path.read_bytes()
             assert b"TOPSECRETSIG123" not in data and b"secretfolder77" not in data, path
             assert LUKS_PASSPHRASE.encode() not in data, path
+
+
+async def test_a_secret_disk_is_shown_as_a_placeholder_even_when_its_open_fails(call, prefix, monkeypatch):
+    # A timeout or cancellation can come after cdexp made the disk: the name is recorded before the request.
+    if "transient-disks" not in (await srv._features() or []):
+        pytest.skip("this cdexp has no memory-only secrets")
+    monkeypatch.setattr(vault, "approve", lambda operation, ref, purpose: True)
+    monkeypatch.setattr(vault, "read", lambda ref: b"https://user:pass@files.example/s/tok123456789/disk.raw?v=1")
+
+    async def timed_out(*segments, body=None):
+        raise srv.CdexpApiError(504, "timeout", "cdexp did not answer in time", {})
+
+    monkeypatch.setattr(srv.client, "post", timed_out)
+    with pytest.raises(ToolFailed):
+        await call("cdexp_open_secret_disk", disk="mem9", secret_ref="op://Agents/cdexp-web01/password",
+                   purpose="open the web server's OS disk")
+    assert srv._source("mem9", "https://user:pass@files.example/s/tok123456789/disk.raw") == \
+        srv.SECRET_SOURCE.format(ref="op://Agents/cdexp-web01/password")
+    srv._secret_disks.pop("mem9", None)

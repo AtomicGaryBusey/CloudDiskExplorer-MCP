@@ -3074,8 +3074,10 @@ async def cdexp_open_secret_disk(
     secret = await _approved_secret(f"open a disk named \"{disk}\" from the URL stored in", secret_ref, purpose)
     if not re.match(r"https?://", secret):
         raise ToolError(f"the secret at {secret_ref} is not an http(s) URL; nothing was opened")
-    opened = await _post_secret(secret, "disks", body={"name": disk, "url": secret, "transient": True})
+    # Before the request, and kept if it fails: cdexp can have made the disk when an answer times out or the call is
+    # cancelled, and the placeholder must cover every moment it can exist (only cdexp_close_inner forgets the name).
     _secret_disks[disk] = secret_ref
+    opened = await _post_secret(secret, "disks", body={"name": disk, "url": secret, "transient": True})
     return {**opened, "transient": True, "note": "held in memory only; cdexp_close_inner forgets it"}
 
 
