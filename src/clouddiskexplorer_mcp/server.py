@@ -29,6 +29,7 @@ import unicodedata
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote
@@ -597,6 +598,8 @@ def _drop_noise(rows: list[dict[str, Any]], noise: str) -> tuple[list[dict[str, 
 NOISE_LIMIT_NOTE = ("noise=\"exclude\" left operating system bookkeeping out after cdexp's 5000-match limit, so those "
                     "entries counted towards it: to see past them, narrow with under, or exclude the largest tree, for "
                     "example exclude=\"/.Spotlight-V100*\"")
+NOISE_UNDER_NOTE = ("everything in the folder that matches is operating system bookkeeping, left out by "
+                    "noise=\"exclude\" (noise_excluded counts it): list it with noise=\"include\"")
 
 
 def _pattern_note(label: str, *patterns: str) -> str | None:
@@ -743,7 +746,9 @@ async def cdexp_find(
                              "these filters would keep; narrow the pattern, or update cdexp")
         if noise_excluded:
             result["noise_limit_note"] = NOISE_LIMIT_NOTE
-    if not rows and not _same_path(under, "/"):
+    if not rows and not _same_path(under, "/") and noise_excluded:
+        result["under_note"] = NOISE_UNDER_NOTE
+    elif not rows and not _same_path(under, "/"):
         try:  # an empty answer for a folder that is not there would read as "nothing matches in it"
             await client.get("disks", disk, "volumes", volume, "entry", params={"path": under})
             result["under_note"] = "the folder exists; nothing in it matches"
@@ -947,6 +952,13 @@ RECOVERED_ASSUMPTIONS = {
 }
 RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first byte, with offset_in_file; a match "
                   "with none is outside the rows read, which is not proof that it is outside every file")
+RECOVERED_RUNS_MAX = 4096  # runs of one row that are placed, as the range tools' runs allow
+RECOVERED_DIRS_NOTE = ("folders' own records (rows of kind dir) are not placed, since their size is not recorded: a "
+                       "match in one lists none of these rows")
+RECOVERED_RUNS_NOTE = ("rows with more than 4096 data_runs are not placed: a match in one lists none of these rows "
+                       "(cdexp_job_results gives their runs)")
+RECOVERED_OFFSET_NOTE = ("offset_in_file is null for a row whose contents are not \"recorded\": its data_runs leave "
+                         "out the extents with no recorded place, so where the match is in the file is not known")
 
 
 async def _recovered_job(disk: str, volume: str, job_id: str) -> dict[str, Any]:
@@ -991,6 +1003,67 @@ def _row_extents(row: dict[str, Any]) -> list[tuple[int, int]] | None:
     return [(start, size)] if start >= 0 and size > 0 else None
 
 
+def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches: list[dict[str, Any]],
+                     room: int) -> dict[str, int]:
+    """Put `recovered` (and recovered_more) on each match, in offset order, until one does not fit `room`; the rest
+    are counted in `left`. Run in a thread: up to 50,000 rows of up to 4096 runs each."""
+    extents, counts = [], {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "left": 0}
+    for index, row in enumerate(rows):
+        data_runs = row.get("data_runs")
+        if isinstance(data_runs, str) and data_runs.count(";") >= RECOVERED_RUNS_MAX:
+            counts["too_many_runs"] += 1
+            continue
+        runs = _row_extents(row)
+        if runs is None:
+            # A folder's own records (fat-orphans gives an orphaned folder's first cluster as data_offset, with no
+            # size), or a file with no data.
+            counts["directories" if row.get("kind") == "dir" else "unplaced"] += 1
+            continue
+        at = 0
+        for start, length in runs:
+            if length > 0:
+                extents.append((start, start + length, at, index))
+            at += length
+    extents.sort()
+    shift = place["base"] or 0  # a disk-wide search's offsets are the disk's
+    active: list[tuple[int, int, int, int]] = []  # (end, start, at, index), a heap by end
+    nxt = 0
+    for done, match in enumerate(matches):
+        x = match["offset"] - shift
+        while nxt < len(extents) and extents[nxt][0] <= x:
+            start, end, at, index = extents[nxt]
+            heapq.heappush(active, (end, start, at, index))
+            nxt += 1
+        while active and active[0][0] <= x:
+            heapq.heappop(active)
+        hits = heapq.nsmallest(RECOVERED_SHOWN, ((index, at + x - start) for _, start, at, index in active))
+        found = []
+        for index, in_file in hits:
+            row = rows[index]
+            path = row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"), row.get("name"))
+                                                     if p)
+            # udf-history's data_runs leave out the extents it found no place for (contents "not recorded"): where a
+            # match is in such a file is not known.
+            known = place["analysis"] != "udf-history" or str(row.get("contents") or "").startswith("recorded")
+            item = {"row": index, "path": path, "kind": row.get("kind"), "offset_in_file": in_file if known else None,
+                    "contents": row.get("contents")}
+            try:
+                if known and in_file >= int(row.get("size")):
+                    item["past_size"] = True
+            except (TypeError, ValueError):
+                pass
+            found.append({k: v for k, v in item.items() if v is not None or k == "offset_in_file"})
+            counts["unknown_offset"] += not known
+        shown: dict[str, Any] = {"recovered": found, **({"recovered_more": len(active) - len(found)}
+                                                         if len(active) > len(found) else {})}
+        if room - _size(shown) < 0:  # nothing more is placed once one does not fit
+            counts["left"] = len(matches) - done
+            break
+        match.update(shown)
+        room -= _size(shown) + 16
+    return counts
+
+
 async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int) -> dict[str, Any]:
     """List, in place on each match while the page has room, the rows of the job whose data covers the match's
     first byte. Matches are sorted by offset: one sweep over the rows' runs sorted by start."""
@@ -1005,57 +1078,21 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         if not page.get("rows") or len(rows) >= page.get("total", 0):
             break
     capped = len(rows) >= RECOVERED_ROWS_MAX and len(rows) < page.get("total", 0)
-    extents, unplaced = [], 0
-    for index, row in enumerate(rows):
-        runs = _row_extents(row)
-        if runs is None:
-            unplaced += 1
-            continue
-        at = 0
-        for start, length in runs:
-            if length > 0:
-                extents.append((start, start + length, at, index))
-            at += length
-    extents.sort()
-    shift = place["base"] or 0  # a disk-wide search's offsets are the disk's
-    active: list[tuple[int, int, int, int]] = []  # (end, start, at, index), a heap by end
-    nxt, left = 0, 0
-    for match in matches:
-        x = match["offset"] - shift
-        while nxt < len(extents) and extents[nxt][0] <= x:
-            start, end, at, index = extents[nxt]
-            heapq.heappush(active, (end, start, at, index))
-            nxt += 1
-        while active and active[0][0] <= x:
-            heapq.heappop(active)
-        hits = sorted((index, at + x - start) for _, start, at, index in active)
-        found = []
-        for index, in_file in hits[:RECOVERED_SHOWN]:
-            row = rows[index]
-            path = row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"), row.get("name"))
-                                                     if p)
-            item = {"row": index, "path": path, "kind": row.get("kind"), "offset_in_file": in_file,
-                    "contents": row.get("contents")}
-            try:
-                if in_file >= int(row.get("size")):
-                    item["past_size"] = True
-            except (TypeError, ValueError):
-                pass
-            found.append({k: v for k, v in item.items() if v is not None})
-        shown: dict[str, Any] = {"recovered": found, **({"recovered_more": len(hits) - len(found)}
-                                                         if len(hits) > len(found) else {})}
-        if room - _size(shown) < 0:
-            left += 1
-            continue
-        match.update(shown)
-        room -= _size(shown) + 16
+    placed = await asyncio.to_thread(_place_recovered, place, rows, matches, room)
     out: dict[str, Any] = {"job": place["id"], "analysis": place["analysis"], "volume": place["volume"],
                            "rows_read": len(rows), "assumption": RECOVERED_ASSUMPTIONS[place["analysis"]],
                            "note": RECOVERED_NOTE}
     if place["base"] is not None:
         out["volume_disk_offset"] = place["base"]  # a match's disk offset less this is its volume offset
-    if unplaced:
-        out["rows_without_data"] = unplaced  # no data_runs, nor data_offset and size: a directory found empty, ...
+    if placed["unplaced"]:
+        out["rows_without_data"] = placed["unplaced"]  # no data_runs, nor data_offset and size: a file with no data
+    if placed["directories"]:
+        out["directories_not_placed"], out["directories_note"] = placed["directories"], RECOVERED_DIRS_NOTE
+    if placed["too_many_runs"]:
+        out["rows_with_too_many_runs"], out["too_many_runs_note"] = placed["too_many_runs"], RECOVERED_RUNS_NOTE
+    if placed["unknown_offset"]:
+        out["offset_in_file_note"] = RECOVERED_OFFSET_NOTE
+    left = placed["left"]
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
     if left:
@@ -1549,6 +1586,8 @@ async def cdexp_search_bytes(
     each in every encoding, with pattern_index on each match: all of the above holds of it, as re.finditer over
     their alternation (at one offset, the first in the list wins). For text inside one file, cdexp_search_file."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
+    if recovered is not None and count_only:
+        raise ToolError("recovered places matches in files, and count_only keeps no match: pass one or the other")
     place = None if recovered is None else await _recovered_job(disk, volume, recovered)  # refused before the scan
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
@@ -2472,40 +2511,82 @@ LOCATION_CAUTION = ("findings with location \"older installation\" are an earlie
                     "not this system's")
 
 
-def _utc_times(value: Any, keys: frozenset[str]) -> None:
-    """Beside each ns-since-1970 time named in `keys`, at any depth, the same time as RFC 3339 (KEY_utc)."""
+# cdexp sends an integer above 2^53 as a decimal string, so an ns time as text has 16 digits or more (ASCII only:
+# int() would take full-width digits too).
+_NS_TEXT = re.compile(r"-?[0-9]{16,}")
+
+
+def _is_ns(value: Any) -> bool:
+    """A time as cdexp sends ns since 1970 (or null), never text as written ("08/27/2004", "20040819")."""
+    return (value is None or (isinstance(value, int) and not isinstance(value, bool))
+            or (isinstance(value, str) and _NS_TEXT.fullmatch(value) is not None))
+
+
+def _utc_times(value: Any, keys: frozenset[str], within: dict[str, frozenset[str]] | None = None) -> None:
+    """Beside each ns-since-1970 time named in `keys`, at any depth, the same time as RFC 3339 (KEY_utc). Below a
+    key named in `within`, that key's own set is used instead."""
     if isinstance(value, list):
         for item in value:
-            _utc_times(item, keys)
+            _utc_times(item, keys, within)
     elif isinstance(value, dict):
-        # A string that is not a number is text as written (a program's install_date, "08/27/2004"): not converted.
-        for key in [k for k in value if k in keys and not (isinstance(value[k], str) and not value[k].isdigit())]:
+        for key in [k for k in value if k in keys and _is_ns(value[k])]:
             value[f"{key}_utc"] = _ns_time(value[key])
-        for item in value.values():
-            _utc_times(item, keys)
+        for name, item in list(value.items()):
+            _utc_times(item, (within or {}).get(name, keys), within)
 
 
-def _trim_lists(data: dict[str, Any], keys: tuple[str, ...]) -> None:
-    """Halve the longest of the findings' `keys` lists until the result fits a page, saying so in KEY_total."""
-    while _size(data) > PAGE_BUDGET:
+TRIM_CUT = " [cut here to fit the page]"
+TRIM_NOTES = {
+    "lists": "some lists were cut to fit one page: *_total gives each one's full length",
+    "text": ("some text was too long for one page: it ends with \"" + TRIM_CUT.strip() + "\" where it was cut "
+             "(cdexp_registry reads a value whole)"),
+    "oversized": "too large for a page even with its lists and text cut: cdexp_registry reads its keys",
+}
+
+
+def _cut_text(value: Any, limit: int) -> Any:
+    """`value` with every string longer than `limit` characters, at any depth, cut to `limit` and marked."""
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit] + TRIM_CUT
+    if isinstance(value, list):
+        return [_cut_text(v, limit) for v in value]
+    if isinstance(value, dict):
+        return {k: _cut_text(v, limit) for k, v in value.items()}
+    return value
+
+
+def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_BUDGET) -> None:
+    """Fit the result to `budget`: halve the longest of the findings' `keys` lists, saying so in KEY_total; then cut
+    long text, marked; then, largest first, put a note in place of a finding still too large."""
+    while _size(data) > budget:
         lists = [(f, k) for f in data.get("found", []) for k in keys if isinstance(f.get(k), list) and len(f[k]) > 1]
         if not lists:
-            return
+            break
         finding, key = max(lists, key=lambda fk: len(fk[0][fk[1]]))
         finding.setdefault(f"{key}_total", len(finding[key]))
         finding[key] = finding[key][:len(finding[key]) // 2]
-        data["trimmed"] = "some lists were cut to fit one page: *_total gives each one's full length"
+        data["trimmed"] = TRIM_NOTES["lists"]
+    limit = 4096
+    while _size(data) > budget and limit >= 64:
+        data.update(_cut_text({k: v for k, v in data.items() if k not in ("caution", "trimmed", "text_cut")}, limit))
+        data["text_cut"] = TRIM_NOTES["text"]
+        limit //= 4
+    found = data.get("found")
+    while _size(data) > budget and isinstance(found, list) and any("oversized" not in f for f in found):
+        largest = max((i for i, f in enumerate(found) if "oversized" not in f), key=lambda i: _size(found[i]))
+        found[largest] = {"oversized": TRIM_NOTES["oversized"]}
 
 
 async def _windows_findings(disk: str, volume: str, route: str, times: frozenset[str],
-                            lists: tuple[str, ...], since: str = "2f45384") -> dict[str, Any]:
+                            lists: tuple[str, ...], since: str = "2f45384",
+                            within: dict[str, frozenset[str]] | None = None) -> dict[str, Any]:
     await _require(route, since)
     data, _ = await client.get("disks", disk, "volumes", volume, route)
     found = data.get("found", [])
-    _utc_times(found, times)
+    _utc_times(found, times, within)
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         data["caution"] = LOCATION_CAUTION
-    _trim_lists(data, lists)
+    _trim_lists(data, lists, PAGE_BUDGET - 2000)  # room for _untrusted, and cdexp_network's where_else
     return {"_untrusted": UNTRUSTED, **data}
 
 
@@ -2523,6 +2604,8 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
 
 
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written"})
+# A program's install_date is the installer's own text ("20040819", "08/27/2004"), never ns: only its key's write is.
+PROGRAM_TIMES = {"programs": frozenset({"written"})}
 
 
 @mcp.tool(annotations=READ)
@@ -2535,7 +2618,8 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     publisher, install_date as the installer wrote it, install location, the key's last write, wow64). Times
     are ns since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
     read gives system_error, the SOFTWARE findings still shown."""
-    return await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27")
+    return await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27",
+                                   within=PROGRAM_TIMES)
 
 
 @mcp.tool(annotations=READ)
@@ -2632,16 +2716,24 @@ REG_SUBKEY_NOTES = {
     "max_seconds": ("stopped reading subkeys' values after 60 seconds: the page ends at the last subkey read; call "
                     "again with subkey_offset=next_subkey_offset"),
     "slash": "its name holds / or \\, which a key path cannot name: its values were not read",
+    "empty": "its name is empty, which a key path cannot name (it would read as this key): its values were not read",
+    "case": ("another subkey's name differs from its name only in case, and key paths ignore case, so either "
+             "path could read the other: its values were not read"),
 }
 
 
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
-                         names: set[str] | None) -> dict[str, Any]:
+                         names: set[str] | None, folded: Counter[str]) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
-    page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call."""
+    page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
+    `folded` counts the key's subkey names, casefolded."""
     name = str(subkey.get("name", ""))
     if "/" in name or "\\" in name:
         return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
+    if not name:
+        return {**subkey, "values_error": REG_SUBKEY_NOTES["empty"]}
+    if folded[name.casefold()] > 1:
+        return {**subkey, "values_error": REG_SUBKEY_NOTES["case"]}
     path = "\\".join(p for p in (key.strip("\\/"), name) if p)
     try:
         data, _ = await client.get("disks", disk, "volumes", volume, "registry", params={"hive": hive, "key": path})
@@ -2698,11 +2790,12 @@ async def cdexp_registry(
     if subkey_values:
         names = None if value_names is None else {n.casefold() for n in value_names}
         deadline, read = time.monotonic() + REG_SUBKEY_VALUES_SECONDS, []
+        folded = Counter(str(s.get("name", "")).casefold() for s in subkeys)  # every page's names, not just this one's
         for subkey in listed[:REG_SUBKEY_VALUES_MAX]:
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
-            read.append(await _subkey_values(disk, volume, hive, key, subkey, names))
+            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded))
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -3817,6 +3910,8 @@ MATCH_ROWS_MAX = 50_000  # rows read from each job by cdexp_match_hashes
 # or runs), and its times as the analysis names them (FAT's local, UDF's with Z), where the row has them.
 MATCH_TRACE = ("ref", "data_offset", "data_runs", "created", "modified")
 MATCH_RUNS_SHOWN = 1024  # characters of data_runs in a row; longer ones are left out, so one group fits a page
+MATCH_ROWS_LEFT_OUT = ("more rows than fit a page: the first are listed, of rows_total; cdexp_job_results lists every "
+                       "row of each job (its sha256 column), with offset and limit")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -3869,9 +3964,8 @@ async def cdexp_match_hashes(
                **({"given": True} if h in wanted else {})} for h, where in seen.items()
               if len(where) > 1 or h in wanted]
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
-    shown = _fit(groups)
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "hashed_rows": sum(len(v) for v in seen.values()),
-                           "groups_total": len(groups), "groups": shown}
+                           "groups_total": len(groups), "groups": []}
     if wanted:
         out["not_found"] = sorted(wanted - set(seen))
     single = sum(len(g["rows"]) == 1 for g in groups)
@@ -3880,10 +3974,25 @@ async def cdexp_match_hashes(
         out["single_row_note"] = ("a group of one row is a hash given in hashes (given: true) that occurs once; other "
                                   "rows whose hash occurs once are not listed, so two files of the same name that are "
                                   "missing from the groups differ in content")
-    if len(shown) < len(groups):
-        out["note"] = "more groups than fit a page: pass fewer jobs, or look for given hashes"
     if capped:
         out["rows_capped"] = {"jobs": capped, "note": f"only the first {MATCH_ROWS_MAX} rows of these were read"}
+    # The room left once the rest is in, less the note below. Each group's rows are fitted first, to a share of it (a
+    # quarter when there are four groups or more), so that a large group keeps its sha256 and leaves room for others.
+    room = PAGE_BUDGET - _size(out) - 600
+    share = room // max(1, min(len(groups), 4)) - 600  # less the group's own fields
+    for group in groups:
+        used, kept = 0, 0
+        for row in group["rows"]:
+            used += _size(row)
+            if used > share:
+                break
+            kept += 1
+        if kept < len(group["rows"]):
+            group["rows_total"], group["rows_left_out"] = len(group["rows"]), MATCH_ROWS_LEFT_OUT
+            group["rows"] = group["rows"][:kept]
+    out["groups"] = shown = _fit(groups, room)
+    if len(shown) < len(groups):
+        out["note"] = "more groups than fit a page: pass fewer jobs, or look for given hashes"
     return out
 
 

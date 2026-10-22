@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import random
 import re
+import time
 
 import pydantic_core
 import pytest
@@ -696,6 +697,33 @@ async def test_registry_subkey_values_bounded_and_one_failure_is_its_own(call, m
     timed = await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True,
                        value_names=["Nothing"])
     assert timed["stopped"] == "max_seconds" and len(timed["subkeys"]) == 1 and timed["next_subkey_offset"] == 1
+
+
+async def test_registry_subkey_values_never_reads_another_key_for_an_empty_or_case_twin_name(call, monkeypatch):
+    real = srv.client.get
+    asked: list[str] = []
+
+    async def get(*segments, params=None):
+        if segments[-1] != "registry":
+            return await real(*segments, params=params)
+        # As cdexp's key_json: empty parts are dropped, and the hive's lookup ignores case.
+        key = "\\".join(p for p in (params or {}).get("key", "").replace("/", "\\").split("\\") if p)
+        asked.append(key)
+        if key.casefold() == "uninstall":
+            return {"path": key, "written": None, "values": [{"name": "ParentOnly", "type": "REG_SZ", "data": "x"}],
+                    "subkeys": [{"name": n, "written": None} for n in ("", "Run", "Other", "RUN")]}, {}
+        return {"path": key, "written": None, "subkeys": [], "values": [{"name": "Mine", "type": "REG_SZ", "data": key}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True)
+    empty, run, other, upper = out["subkeys"]
+    assert empty["values_error"] == srv.REG_SUBKEY_NOTES["empty"] and "values" not in empty
+    assert run["values_error"] == upper["values_error"] == srv.REG_SUBKEY_NOTES["case"]
+    assert [v["data"] for v in other["values"]] == ["Uninstall\\Other"] and asked == ["Uninstall", "Uninstall\\Other"]
+    # A twin on another page still counts.
+    page = await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True,
+                      subkey_offset=3)
+    assert page["subkeys"][0]["values_error"] == srv.REG_SUBKEY_NOTES["case"]
 
 
 async def test_registry_errors_pass_through(call):
@@ -2670,6 +2698,28 @@ async def test_sources_can_be_hidden_for_a_blind_examination(call, monkeypatch):
     assert (await call("cdexp_disk_info", disk="ntfs"))["description"] != srv.HIDDEN_SOURCE
 
 
+async def test_match_hashes_one_large_group_keeps_its_sha256_and_the_groups_after_it(call, monkeypatch):
+    runs = ";".join(f"{1_000_000 + 8192 * i}+4096" for i in range(60))[:1000]
+    rows = {"1": [{"path": f"/v{i}/DOC.DOC", "size": 123456, "sha256": "a" * 64, "data_runs": runs,
+                   "modified": "2004-08-19T22:48:27Z", "created": "2004-08-19T22:48:27Z"} for i in range(40)]
+            + [{"path": f"/b{i}", "size": 1, "sha256": "b" * 64} for i in range(2)]}
+
+    async def job_in(job_id):
+        return job_id.split("-")[1]
+
+    async def get(*segments, params=None):
+        return {"rows": rows[segments[1]][params["offset"]:], "total": len(rows[segments[1]])}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_match_hashes", job_ids=["1-1"], hashes=[c * 64 for c in "0123456789cdef"] + ["a" * 64])
+    big, small = out["groups"]
+    assert big["sha256"] == "a" * 64 and big["rows_total"] == 40 and 0 < len(big["rows"]) < 40
+    assert big["rows_left_out"] == srv.MATCH_ROWS_LEFT_OUT and big["given"] and big["jobs"] == 1
+    assert small["sha256"] == "b" * 64 and len(small["rows"]) == 2 and "rows_left_out" not in small
+    assert srv._size(out) <= PAGE_BUDGET and "note" not in out
+
+
 async def test_match_hashes_finds_the_same_file_in_two_jobs(call, monkeypatch):
     rows = {"1": [{"directory": "/design", "name": "winter_storm.amr", "size": 9, "sha256": "a" * 64},
                   {"directory": "/x", "name": "only-here", "size": 1, "sha256": "b" * 64}],
@@ -2855,6 +2905,71 @@ async def test_search_bytes_recovered_refuses_another_disk_volume_or_an_unfinish
     await job_as(volume="no such volume")
     with pytest.raises(ToolFailed, match="starts on the disk is not known"):
         await call("cdexp_search_bytes", disk="hidden", **args)
+    with pytest.raises(ToolFailed, match="count_only keeps no match"):  # it would place nothing, and say nothing
+        await call("cdexp_search_bytes", disk="hidden", volume=label, count_only=True, **args)
+
+
+async def test_search_bytes_recovered_gives_no_offset_in_a_udf_file_not_recorded(call, monkeypatch):
+    rows = [{"path": "/old/A.DOC", "kind": "file", "size": 9000, "data_runs": "42496+4096", "contents": "not recorded"},
+            {"path": "/old/B.DOC", "kind": "file", "size": 9000, "data_runs": "42496+4096",
+             "contents": "recorded; a live file's data is in the same place: it may have been overwritten"}]
+    label, job = await _recovered_job(call, monkeypatch, rows)
+    real_job = srv._job
+
+    async def udf(job_id):
+        return {**await real_job(job_id), "analysis": "udf-history"}
+
+    monkeypatch.setattr(srv, "_job", udf)
+    out = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="hello from a floppy",
+                     encodings=["utf-8"], case_sensitive=True, recovered=job["id"])
+    match = next(m for m in out["matches"] if m["offset"] == HELLO - FAT)
+    lost, kept = match["recovered"]
+    assert lost["path"] == "/old/A.DOC" and lost["offset_in_file"] is None and "past_size" not in lost
+    assert kept["offset_in_file"] == HELLO - FAT - 42496
+    assert out["recovered"]["offset_in_file_note"] == srv.RECOVERED_OFFSET_NOTE
+
+
+async def test_search_bytes_recovered_counts_folders_and_rows_of_too_many_runs_apart(call, monkeypatch):
+    # cdexp's fat-orphans row for an orphaned folder: its first cluster as data_offset, no size, no data_runs.
+    folder = {"directory": "orphan@5", "name": "", "path": "/orphan@5", "kind": "dir", "size": None,
+              "data_offset": 43000, "data_runs": None, "contents": "directory"}
+    many = {"path": "/lost/many", "kind": "file", "size": 4097, "contents": "recorded",
+            "data_runs": ";".join(f"{43000 + i}+1" for i in range(srv.RECOVERED_RUNS_MAX + 1))}
+    empty = {"path": "/lost/empty", "kind": "file", "size": 0, "contents": "readable"}
+    label, job = await _recovered_job(call, monkeypatch, [folder, many, empty, RECOVERED_ROWS[1]])
+    out = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="hello from a floppy",
+                     encodings=["utf-8"], case_sensitive=True, recovered=job["id"])
+    match = next(m for m in out["matches"] if m["offset"] == HELLO - FAT)
+    assert [r["path"] for r in match["recovered"]] == ["/lost/A.TXT"]
+    summary = out["recovered"]
+    assert summary["directories_not_placed"] == 1 and summary["directories_note"] == srv.RECOVERED_DIRS_NOTE
+    assert summary["rows_with_too_many_runs"] == 1 and summary["too_many_runs_note"] == srv.RECOVERED_RUNS_NOTE
+    assert summary["rows_without_data"] == 1
+
+
+async def test_recovered_placement_runs_in_a_thread_and_stops_once_nothing_fits(call, monkeypatch):
+    rows = [{"path": f"/lost/{i:05}", "kind": "file", "size": 10 ** 6, "data_offset": 0} for i in range(50_000)]
+    matches = [{"offset": 1000 + i} for i in range(1000)]
+    place = {"id": "1-1", "analysis": "fat-orphans", "volume": "0", "base": None}
+    started = time.monotonic()
+    counts = srv._place_recovered(place, rows, matches, PAGE_BUDGET // 2)
+    assert time.monotonic() - started < 2  # sorting every hit of every match took 3.65 s
+    shown = [m for m in matches if "recovered" in m]
+    assert 0 < len(shown) < 1000 and counts["left"] == 1000 - len(shown) and "recovered" not in matches[len(shown)]
+    assert [r["path"] for r in shown[0]["recovered"]] == ["/lost/00000", "/lost/00001", "/lost/00002"]
+    assert shown[0]["recovered_more"] == 50_000 - 3
+    threaded: list[str] = []
+    real_to_thread = srv.asyncio.to_thread
+
+    async def to_thread(func, *args, **kwargs):
+        threaded.append(getattr(func, "__name__", ""))
+        return await real_to_thread(func, *args, **kwargs)
+
+    label, job = await _recovered_job(call, monkeypatch, RECOVERED_ROWS)
+    monkeypatch.setattr(srv.asyncio, "to_thread", to_thread)
+    await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="hello from a floppy", encodings=["utf-8"],
+               recovered=job["id"])
+    assert "_place_recovered" in threaded
 
 
 async def test_find_notes_noise_and_an_existing_empty_folder(call, monkeypatch, indexed_ntfs):
@@ -3041,6 +3156,85 @@ async def test_system_gives_the_windows_installation_and_its_programs(call, monk
     assert "install_date_utc" not in program  # the installer's own string, not a time this server converts
 
 
+async def test_system_program_install_date_of_digits_is_not_an_ns_time(call, monkeypatch):
+    # The usual Uninstall InstallDate is a REG_SZ "YYYYMMDD", which cdexp passes as written: never 1970 plus 20 ms.
+    finding = {"location": "system", "install_date": 1092955707000000000,
+               "programs": [{"name": "WinPcap", "install_date": "20040819", "written": "1093619719121321000"},
+                            {"name": "Tool", "install_date": 20040819}]}  # an installer that wrote a REG_DWORD
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "system":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [dict(finding, programs=[dict(p) for p in finding["programs"]])]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = (await call("cdexp_system", disk="ntfs", volume="0"))["found"][0]
+    program, dword = out["programs"]
+    assert "install_date_utc" not in program and program["install_date"] == "20040819"
+    assert "install_date_utc" not in dword and dword["install_date"] == 20040819
+    assert program["written_utc"].startswith("2004-08-27T15:15:19")  # an ns time sent as a string still is one
+    assert out["install_date_utc"] == "2004-08-19T22:48:27Z"
+
+
+def test_ns_times_sent_as_strings_are_converted_and_text_is_not():
+    data = [{"written": "-1000000000000000000", "last_logon": "1093619719121321000", "lease_obtained": 1673023106000000000,
+             "account_expires": None, "password_last_set": "20040819", "last_failed_logon": "１" * 19,
+             "names_key_written": True}]
+    srv._utc_times(data, srv.ACCOUNT_TIMES | srv.NETWORK_TIMES)
+    item, = data
+    assert item["written_utc"].startswith("1938-04-24T22:13:20") and item["last_logon_utc"].startswith("2004-08-27")
+    assert item["lease_obtained_utc"] == "2023-01-06T16:38:26Z" and item["account_expires_utc"] is None
+    # Text as written, full-width digits (which int() would take) and a boolean are not ns times.
+    assert not {"password_last_set_utc", "last_failed_logon_utc", "names_key_written_utc"} & set(item)
+
+
+async def test_system_page_stays_within_budget_with_one_huge_program_name(call, monkeypatch):
+    finding = {"location": "system", "product_name": "B" * 50_000, "programs": [{"name": "A" * 100_000,
+                                                                                "install_date": None}]}
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] not in ("system", "accounts", "network"):
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [dict(finding, programs=[dict(finding["programs"][0])],
+                                              users=[{"name": "C" * 100_000}], adapters=[{"name": "D" * 100_000}])]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    for tool in ("cdexp_system", "cdexp_accounts", "cdexp_network"):
+        out = await call(tool, disk="ntfs", volume="0")
+        assert srv._size(out) <= PAGE_BUDGET, (tool, srv._size(out))
+        found, = out["found"]
+        assert found["product_name"].startswith("B" * 64) and found["product_name"].endswith(srv.TRIM_CUT)
+        assert out["text_cut"] == srv.TRIM_NOTES["text"]
+    assert "where_else" in out  # added after the trim, still within the page
+
+
+async def test_network_trimmed_to_leave_room_for_what_is_added_after(call, monkeypatch):
+    # 40 adapters fill a page all but a few hundred bytes, so where_else and _untrusted would push it over.
+    length = 900
+    while srv._size({"found": [{"adapters": [{"name": "D" * (length + 1)}] * 40}]}) <= PAGE_BUDGET - 300:
+        length += 1
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "network":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [{"location": "system", "adapters": [{"name": "D" * length}] * 80}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    assert "where_else" in out and out["found"][0]["adapters_total"] == 80
+    assert srv._size(out) <= PAGE_BUDGET, srv._size(out)
+
+
+def test_trim_lists_puts_a_note_in_place_of_a_finding_still_too_large():
+    data = {"found": [{"location": "system", "flags": list(range(20_000))}, {"location": "elsewhere"}]}
+    srv._trim_lists(data, ("users",))
+    assert srv._size(data) <= PAGE_BUDGET
+    assert data["found"] == [{"oversized": srv.TRIM_NOTES["oversized"]}, {"location": "elsewhere"}]
+
+
 async def test_evtx_reads_event_logs_and_checks_its_options(call):
     disk = await _winsys(call)
     started = await call("cdexp_run_analysis", disk=disk, volume="0", kind="evtx", wait_seconds=60)
@@ -3087,6 +3281,14 @@ async def test_noise_exclude_leaves_the_os_bookkeeping_trees_out(call, indexed_n
                       noise="exclude")
     assert left["noise_excluded"] > 0 and left["selected"] == kept["selected"] - left["noise_excluded"]
     assert "noise_excluded" not in kept
+
+
+async def test_noise_exclude_under_a_noise_tree_says_its_matches_were_left_out(call, indexed_ntfs):
+    plain = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", under="/$Extend")
+    assert plain["matched"] > 0 and "under_note" not in plain
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", under="/$Extend", noise="exclude")
+    assert out["matched"] == 0 and out["noise_excluded"] == plain["matched"]
+    assert out["under_note"] == srv.NOISE_UNDER_NOTE
 
 
 async def test_noise_exclude_says_when_the_limit_was_hit_before_it(call, monkeypatch, indexed_ntfs):
