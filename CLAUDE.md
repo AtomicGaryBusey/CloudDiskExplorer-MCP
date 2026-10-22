@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `fc6840f`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `d17c205`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -372,7 +372,7 @@ before relying on it. When it was created, it matched an independent `ast` count
 - Waiting on cdexp, asked for and queued there (CDE's TODO, "Requested through the cdexp MCP server"):
   - its small items first ($LogFile plain reason, full EA values, slack wording, bodyfile fractions, check-times on a
     record-only timestomp, check-image ETA);
-  - then parsers, all opt-in analyses: EVTX, prefetch, LNK and jump lists, shellbags, UserAssist, RecentDocs, RunMRU,
+  - then parsers, all opt-in analyses (EVTX landed in d68dcbd as `evtx`, and `cdexp_system` in e1d0b27): prefetch, LNK and jump lists, shellbags, UserAssist, RecentDocs, RunMRU,
     browser history, .evt, pcap (the Recycle Bin landed in 6eef35f as `recycle-bin`; check-disk's earlier file
     systems in 438705b and owner on UDF in be4abec, both adopted here);
   - then an unallocated-space view and keyword search as a job (this server's `cdexp_search_bytes` already searches

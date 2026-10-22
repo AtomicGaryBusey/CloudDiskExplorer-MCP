@@ -224,7 +224,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `fc6840f`.
+It was last checked against cdexp `d17c205`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -244,6 +244,9 @@ It was last checked against cdexp `fc6840f`.
 | `cdexp_owner` on UDF naming the volume's structures and the space bitmap's free blocks | `be4abec` |
 | `cdexp_owner` `cluster` (FAT/exFAT cluster numbers); `cdexp_volume_info` FAT and exFAT layout offsets | `1ffcf63`, declared `owner-cluster` in `cda2cb9` (refused without it: an older build reads the numbers as byte offsets) |
 | fat-orphans searching clusters an overwritten FAT marks with impossible values, and accounting for FSInfo's free count | `a94d12c` |
+| `cdexp_system` (Windows product, owner, install date, last shutdown, installed programs) | `e1d0b27` (feature `system`) |
+| `cdexp_run_analysis` kind `evtx` (Windows event logs, filtered by ID, provider and time) | `d68dcbd` (feature `evtx`) |
+| journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | `cdexp_network` profiles of Windows XP's wireless networks (source `WZC`: SSID, BSSID) | `a9fb3b4` |
 | diff: files made and moved between A and B reported as moved; a changed disk image's detail pointing inside it (translated in `notes_here`) | `1c76709` |
 | `cdexp_ls`/`cdexp_find` `types`, `cdexp_find` `type_mismatch` (file types and extension mismatches from cdexp) | `a21ac27` (feature `file-types`) |

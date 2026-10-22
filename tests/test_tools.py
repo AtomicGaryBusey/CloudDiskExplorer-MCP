@@ -19,7 +19,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
-    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner",
+    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner", "cdexp_system",
 }
 
 
@@ -2859,3 +2859,151 @@ async def test_triage_on_a_fat_index_with_few_names_points_to_fat_orphans_first(
     keys = [k for k in out if k != "_untrusted"]
     assert keys.index("hint") == keys.index("fs_type") + 1  # seen before the counts and the suggestions
     assert "hint" not in await call("cdexp_triage", disk="ntfs", volume="0")
+
+
+async def test_system_gives_the_windows_installation_and_its_programs(call, monkeypatch):
+    assert (await call("cdexp_system", disk=await _winsys(call), volume="0"))["found"][0]["control_set"] == 1
+    # gui-api.md's own example (the Hacking Case): ns times get *_utc, at any depth.
+    finding = {"location": "system", "product_name": "Microsoft Windows XP", "install_date": 1092955707000000000,
+               "install_time": None, "shutdown_time": 1093621593109216400,
+               "programs": [{"name": "WinPcap 3.01 alpha", "install_date": "08/27/2004",
+                             "written": 1093619719121321000}]}
+
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "system":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [dict(finding, programs=[dict(finding["programs"][0])])]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = (await call("cdexp_system", disk="winsys", volume="0"))["found"][0]
+    assert out["install_date_utc"] == "2004-08-19T22:48:27Z" and out["shutdown_time_utc"].startswith("2004-08-27T15:46:33")
+    program, = out["programs"]
+    assert program["written_utc"].startswith("2004-08-27T15:15:19") and program["install_date"] == "08/27/2004"
+    assert "install_date_utc" not in program  # the installer's own string, not a time this server converts
+
+
+async def test_evtx_reads_event_logs_and_checks_its_options(call):
+    disk = await _winsys(call)
+    started = await call("cdexp_run_analysis", disk=disk, volume="0", kind="evtx", wait_seconds=60)
+    assert started["job"]["status"] == "done" and started["formats"] == ["csv", "json"]
+    rows = await call("cdexp_job_results", job_id=started["job"]["id"], limit=5)
+    assert rows["total"] > 0 and {"event_id", "provider", "time_created"} <= set(rows["rows"][0])
+    for bad, why in (({"ids": [70000]}, "0 to 65535"), ({"ids": "4624"}, "0 to 65535"),
+                     ({"providers": "x"}, "provider names"), ({"path": 3}, "a path"), ({"after": 1}, "ISO 8601")):
+        with pytest.raises(ToolFailed, match=why):
+            await call("cdexp_run_analysis", disk=disk, volume="0", kind="evtx", options=bad)
+
+
+async def test_journal_under_only_where_cdexp_declares_it(call, monkeypatch):
+    # An older cdexp ignores under and returns the whole journal, which would read as the folder's records.
+    older = [f for f in await srv._features() or [] if f != srv.JOURNAL_UNDER_FEATURE]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no journal-under support.*48c5a0d"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options={"under": "/Users"})
+# -- real-world round 12 friction ------------------------------------------------------------------
+
+async def test_noise_exclude_leaves_the_os_bookkeeping_trees_out(call, indexed_ntfs):
+    async def paths(**options) -> tuple[set[str], dict]:
+        out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", limit=5000, streams=False,
+                         fields=["kind"], **options)
+        assert out["next_offset"] is None  # every entry on one page
+        return {e["path"] for e in out["entries"]}, out
+
+    every, out = await paths()
+    assert "noise_excluded" not in out
+    noise = {p for p in every if p == "/$Extend" or p.startswith("/$Extend/")}
+    assert "/$Extend/$ObjId" in noise and len(noise) > 1
+    quiet, out = await paths(noise="exclude")
+    assert quiet == every - noise and out["noise_excluded"] == len(noise) and out["matched"] == len(quiet)
+    # Together with the caller's exclude (cdexp's, before its limit): both apply.
+    both, _ = await paths(noise="exclude", exclude="/big*")
+    assert both == every - noise - {p for p in every if p.startswith("/big")} and both
+    # cdexp_search_files selects the same way.
+    kept = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="zzz-not-there", max_files=1)
+    left = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="zzz-not-there", max_files=1,
+                      noise="exclude")
+    assert left["noise_excluded"] > 0 and left["selected"] == kept["selected"] - left["noise_excluded"]
+    assert "noise_excluded" not in kept
+
+
+async def test_noise_exclude_says_when_the_limit_was_hit_before_it(call, monkeypatch, indexed_ntfs):
+    import httpx
+    real_get = srv.client.get
+
+    async def stub(*segments, params=None):
+        if segments[-1] == "find":
+            rows = [{"path": f"/.fseventsd/{i:04x}", "kind": "file"} for i in range(9)] + [{"path": "/a", "kind": "file"}]
+            return rows, httpx.Headers({"X-Cdexp-Truncated": "1"})
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", noise="exclude")
+    assert out["noise_limit_note"] == srv.NOISE_LIMIT_NOTE and [e["path"] for e in out["entries"]] == ["/a"]
+    assert "noise_limit_note" not in await call("cdexp_find", disk="ntfs", volume="0", pattern="*")
+    searched = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", noise="exclude", max_files=1)
+    assert srv.NOISE_LIMIT_NOTE in searched["notes"]
+    # Included, the noise note names the option.
+    assert 'noise="exclude"' in (await call("cdexp_find", disk="ntfs", volume="0", pattern="*"))["noise_note"]
+
+
+async def test_brackets_in_a_name_pattern_are_said_to_be_literal(call, indexed_ntfs):
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="[$B]*")
+    assert out["matched"] == 0 and "[ and ] are literal" in out["pattern_note"]
+    both = await call("cdexp_find", disk="ntfs", volume="0", pattern="[$B]*", exclude="(x|y)")
+    assert "[ and ] are literal" in both["pattern_note"] and "|, ( and )" in both["pattern_note"]
+    searched = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", name="[ab]*.txt")
+    assert searched["pattern_note"].startswith("name and exclude") and "[ and ] are literal" in searched["pattern_note"]
+    assert "pattern_note" not in await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x",
+                                            name="*.txt", max_files=1)
+
+
+def _match_job_rows(groups: int) -> dict[str, list[dict]]:
+    """fat-orphans and udf-history rows (as cdexp writes them) of `groups` documents found on both."""
+    fat, udf = [], []
+    for i in range(groups):
+        digest, name = f"{i:064x}", f"Quarterly report draft {i:02d} (final, reviewed).docx"
+        fat.append({"directory": f"orphan@{1200 + i}", "parent": "orphan@3", "name": name,
+                    "path": f"orphan@3/orphan@{1200 + i}/{name}", "kind": "file", "size": 123456 + i,
+                    "file_type": "docx", "type_mismatch": None, "sha256": digest, "first_cluster": 1200 + i,
+                    "data_offset": 4_915_200 + 65536 * i, "data_runs": f"{4_915_200 + 65536 * i}+{123456 + i}",
+                    "contents": "readable", "name_from": "its entry", "created": "2015-03-24 10:12:07.180",
+                    "modified": "2015-03-24 10:13:44", "accessed": "2015-03-24", "entry_offset": 1_048_576 + 32 * i})
+        udf.append({"path": f"/Secret Project Data/design/{name}", "kind": "file", "size": 123456 + i, "sha256": digest,
+                    "data_runs": f"{2_000_000 + 4096 * i}+65536;{9_000_000 + 4096 * i}+{57920 + i}",
+                    "modified": "2015-03-24T19:13:44.000000Z", "created": "2015-03-24T19:12:07.180000Z",
+                    "changed": "2015-03-24T19:13:44.000000Z", "versions": 2, "unique_id": 40 + i})
+    return {"1": fat, "2": udf}
+
+
+async def test_match_hashes_rows_carry_what_reads_and_times_them(call, monkeypatch):
+    rows = _match_job_rows(17)
+    rows["2"][0]["data_runs"] = ";".join(f"{1_000_000 * k}+4096" for k in range(1, 400))  # very fragmented
+    rows["2"][1]["ref"] = "4611686018427387905"  # a ref as cdexp gives one, a decimal string past 2^53
+
+    async def job_in(job_id):
+        return job_id.split("-")[1]
+
+    async def get(*segments, params=None):
+        page = rows[segments[1]][params["offset"]:]
+        return {"rows": page, "total": len(rows[segments[1]])}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_match_hashes", job_ids=["1-1", "1-2"])
+    assert out["groups_total"] == 17 and len(out["groups"]) == 17 and "note" not in out  # all fit one page
+    assert srv._size(out) < srv.PAGE_BUDGET
+    by_hash = {g["sha256"]: g["rows"] for g in out["groups"]}
+    fat, udf = by_hash[f"{3:064x}"]
+    assert fat == {"job": "1-1", "path": rows["1"][3]["path"], "size": 123459, "data_offset": 4_915_200 + 65536 * 3,
+                   "data_runs": rows["1"][3]["data_runs"], "created": "2015-03-24 10:12:07.180",
+                   "modified": "2015-03-24 10:13:44"}
+    assert udf["data_runs"] == rows["2"][3]["data_runs"] and udf["modified"].endswith("Z") and "ref" not in udf
+    assert by_hash[f"{1:064x}"][1]["ref"] == "4611686018427387905"
+    long = by_hash[f"{0:064x}"][1]
+    assert "data_runs" not in long and long["data_runs_left_out"].startswith("399 runs")

@@ -110,6 +110,9 @@ LS_SCAN_PAGES = 50  # deleted="only": directories of up to 500,000 entries are s
 
 Deleted = Annotated[Literal["include", "exclude", "only"], Field(
     description="Deleted entries: include them (the default), exclude them, or list only them")]
+Noise = Annotated[Literal["include", "exclude"], Field(description=(
+    "Operating system bookkeeping (the /.Spotlight-V100, /.fseventsd, /System Volume Information and /$Extend trees): "
+    "include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
                      "odd-short-name", "truncated-times", "mixed-utc-offsets"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
@@ -132,7 +135,7 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
 ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}),
     "check-times": frozenset({"path", "only", "history", "also"}),
-    "journal": frozenset({"reason", "since", "until", "name", "ref", "rules", "summary"}),
+    "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "rules", "summary"}),
     "logfile": frozenset({"record"}),
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
@@ -146,11 +149,15 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset(),
+    "evtx": frozenset({"path", "ids", "providers", "after", "before"}),
 }
+# An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
+JOURNAL_UNDER_FEATURE = "journal-under"
 OWNER_MAX = 1000
 # An older cdexp ignores owner's cluster and reads the numbers as byte offsets: refused unless declared.
 OWNER_CLUSTER_FEATURE = "owner-cluster"
-NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f"}
+NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f",
+               "evtx": "d68dcbd"}
 DIFF_FEATURE = "diff-filters"
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
@@ -161,6 +168,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "diff": ["txt", "json"], "check-archive": ["txt", "json", "csv"], "pageranges": ["txt"],
     "check-disk": ["txt", "json"], "check-image": ["txt", "json"], "fat-orphans": ["csv", "json"],
     "udf-history": ["csv", "json"], "owner": ["csv", "json"], "recycle-bin": ["csv", "json"],
+    "evtx": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -170,7 +178,7 @@ DISK_ANALYSES: dict[str, frozenset[str]] = {
 AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
-    "udf-history", "owner", "recycle-bin",
+    "udf-history", "owner", "recycle-bin", "evtx",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -566,6 +574,39 @@ def _name_pattern(pattern: str, ascii_case: bool = True) -> re.Pattern:
     return re.compile("".join(parts), re.IGNORECASE | re.DOTALL | (re.ASCII if ascii_case else 0))
 
 
+def _is_noise(path: Any) -> bool:
+    """Whether a path is in one of the OS_NOISE trees at the volume's root (ignoring case, as the file systems that
+    write them do)."""
+    folded = str(path or "").casefold()
+    return any(folded == root.casefold() or folded.startswith(root.casefold() + "/") for root in OS_NOISE)
+
+
+def _drop_noise(rows: list[dict[str, Any]], noise: str) -> tuple[list[dict[str, Any]], int]:
+    """rows without the OS_NOISE trees when noise is "exclude", and how many were left out."""
+    if noise != "exclude":
+        return rows, 0
+    kept = [r for r in rows if not _is_noise(r.get("path"))]
+    return kept, len(rows) - len(kept)
+
+
+NOISE_LIMIT_NOTE = ("noise=\"exclude\" left operating system bookkeeping out after cdexp's 5000-match limit, so those "
+                    "entries counted towards it: to see past them, narrow with under, or exclude the largest tree, for "
+                    "example exclude=\"/.Spotlight-V100*\"")
+
+
+def _pattern_note(label: str, *patterns: str) -> str | None:
+    """A fixed note for regex and glob habits that cdexp's * and ? patterns take literally, or None."""
+    text = "".join(patterns)
+    notes = []
+    if any(c in text for c in "|()"):  # an agent's regex habit: these match only themselves here
+        notes.append(f"{label} and exclude take * and ? only: |, ( and ) are literal characters, so A|B matches a name "
+                     "containing \"A|B\". Make one call per alternative")
+    if "[" in text:  # a glob habit: [DS]* matches names starting with the four characters "[DS]"
+        notes.append(f"{label} and exclude take * and ? only: [ and ] are literal characters, not a set, so [DS]* "
+                     "matches names starting with \"[DS]\". Make one call per letter (D*, then S*)")
+    return "; ".join(notes) or None
+
+
 FindKind = Literal["file", "dir", "symlink", "junction", "other"]
 
 
@@ -659,6 +700,7 @@ async def cdexp_find(
     by_folder: Annotated[bool, Field(description=(
         "Instead of entries, how many match in each folder directly inside `under`, and their bytes: a map of "
         "a large tree before listing it"))] = False,
+    noise: Noise = "include",
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
@@ -672,16 +714,21 @@ async def cdexp_find(
                                                   utc_offset, extra)
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
+    rows, noise_excluded = _drop_noise(rows, noise)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}
-    if any(c in pattern + exclude for c in "|()"):  # an agent's regex habit: these match only themselves here
-        result["pattern_note"] = ("pattern and exclude take * and ? only: |, ( and ) are literal characters, so "
-                                  "A|B matches a name containing \"A|B\". Make one call per alternative")
+    if noise == "exclude":
+        result["noise_excluded"] = noise_excluded
+    note = _pattern_note("pattern", pattern, exclude)
+    if note:
+        result["pattern_note"] = note
     if incomplete:
         result["warning"] = ("more than 5000 entries match: narrow the pattern or add under, kind or exclude"
                              if server_side else
                              "this cdexp (before c5b40e0) stopped at its 5000-match limit before the deleted, "
                              "under, kind and exclude filters ran here: there may be more matches, including ones "
                              "these filters would keep; narrow the pattern, or update cdexp")
+        if noise_excluded:
+            result["noise_limit_note"] = NOISE_LIMIT_NOTE
     if not rows and not _same_path(under, "/"):
         try:  # an empty answer for a folder that is not there would read as "nothing matches in it"
             await client.get("disks", disk, "volumes", volume, "entry", params={"path": under})
@@ -689,11 +736,11 @@ async def cdexp_find(
         except CdexpApiError as exc:
             if exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
-    noise = sum(1 for r in rows if any(n in str(r.get("path", "")) for n in OS_NOISE))
-    if not exclude and rows and noise * 2 > len(rows):
-        result["noise_note"] = (f"{noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
-                                "fseventsd, System Volume Information, $Extend): exclude them, for example "
-                                "exclude=\"/.Spotlight-V100*\"")
+    in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
+    if not exclude and rows and in_noise * 2 > len(rows):
+        result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
+                                "fseventsd, System Volume Information, $Extend): leave them all out with "
+                                "noise=\"exclude\", or one tree with exclude, for example exclude=\"/.Spotlight-V100*\"")
     if any(r.get("deleted") and r.get("kind") == "dir" and not any(r.get(t) for t in ("mtime", "btime", "ctime"))
            for r in rows):
         result["deleted_dirs_note"] = ("deleted folders here have no times or contents: on UDF, cdexp_run_analysis "
@@ -1481,8 +1528,8 @@ async def cdexp_search_files(
     volume: Volume,
     pattern: SearchPattern,
     name: Annotated[str, Field(description=(
-        "Which files to search, by name, as cdexp_find's pattern: * any run of characters, ? one character, ASCII "
-        "case ignored, whole names (for example *.txt)"))] = "*",
+        "Which files to search, by name, as cdexp_find's pattern: * any run of characters, ? one character, "
+        "everything else literal ([ and ] too), ASCII case ignored, whole names (for example *.txt)"))] = "*",
     under: Annotated[str, Field(description="Only files inside this folder (at any depth), for example /Users")] = "/",
     deleted: Deleted = "include",
     exclude: Annotated[str, Field(description="Leave out files whose whole path matches this pattern (* and ?, * "
@@ -1512,6 +1559,7 @@ async def cdexp_search_files(
         = SEARCH_FILES_TOTAL_DEFAULT,
     max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
         "Start no new file after this many seconds (default 300)"))] = SEARCH_FILES_SECONDS_DEFAULT,
+    noise: Noise = "include",
 ) -> dict[str, Any]:
     """Search the contents of many files at once: the files cdexp_find selects by name, under, deleted and
     exclude (files only, not streams), each read as a stream as cdexp_search_file reads one. `files` lists
@@ -1525,6 +1573,8 @@ async def cdexp_search_files(
     rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude)
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
+    rows, noise_excluded = _drop_noise(rows, noise)
+    name_note = _pattern_note("name", name, exclude)
     files: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     scanned_files = scanned_bytes = total_matches = 0
@@ -1542,6 +1592,8 @@ async def cdexp_search_files(
                          "this cdexp (before c5b40e0) stopped at its 5000-match limit before the deleted, under, kind "
                          "and exclude filters ran here: files may be missing from the selection; narrow name, or "
                          "update cdexp")
+            if noise_excluded:
+                notes.append(NOISE_LIMIT_NOTE)
         if stop:
             notes.append(STOP_NOTES[stop])
         if any(s["reason"] == "too_big" for s in skipped):
@@ -1561,6 +1613,10 @@ async def cdexp_search_files(
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
                "matches": total_matches, "stopped": stop, "next_offset": next_offset, "files": files,
                "files_skipped": skipped}
+        if noise == "exclude":
+            out["noise_excluded"] = noise_excluded
+        if name_note:
+            out["pattern_note"] = name_note
         if fatal:
             out["error"] = fatal
         return {**out, "notes": notes} if notes else out
@@ -2270,7 +2326,8 @@ def _utc_times(value: Any, keys: frozenset[str]) -> None:
         for item in value:
             _utc_times(item, keys)
     elif isinstance(value, dict):
-        for key in [k for k in value if k in keys]:
+        # A string that is not a number is text as written (a program's install_date, "08/27/2004"): not converted.
+        for key in [k for k in value if k in keys and not (isinstance(value[k], str) and not value[k].isdigit())]:
             value[f"{key}_utc"] = _ns_time(value[key])
         for item in value.values():
             _utc_times(item, keys)
@@ -2289,8 +2346,8 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...]) -> None:
 
 
 async def _windows_findings(disk: str, volume: str, route: str, times: frozenset[str],
-                            lists: tuple[str, ...]) -> dict[str, Any]:
-    await _require(route, "2f45384")
+                            lists: tuple[str, ...], since: str = "2f45384") -> dict[str, Any]:
+    await _require(route, since)
     data, _ = await client.get("disks", disk, "volumes", volume, route)
     found = data.get("found", [])
     _utc_times(found, times)
@@ -2311,6 +2368,22 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real: Windows
     keeps those logons elsewhere."""
     return await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups"))
+
+
+SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written"})
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
+    """Each Windows installation on this volume, from its SOFTWARE hive and the SYSTEM hive beside it (cdexp
+    e1d0b27+): product name, version and build, service pack or display version, edition, registered owner and
+    organization, system root, install date (InstallDate; InstallTime on Windows 10+), the control set in use and
+    the last shutdown time, and the installed programs (Uninstall keys with a DisplayName: name, version,
+    publisher, install_date as the installer wrote it, install location, the key's last write, wow64). Times
+    are ns since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
+    read gives system_error, the SOFTWARE findings still shown."""
+    return await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27")
 
 
 @mcp.tool(annotations=READ)
@@ -2687,6 +2760,7 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
             "index-slack (deleted, renamed and moved entries in directory index slack)",
             "check-times (timestamps against $I30, $UsnJrnl and $LogFile; needs those logs)",
             "journal with summary: true (what changed, by reason and folder; needs $UsnJrnl)",
+            "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later)",
         ],
         "refs": ["check-volume with integrity: true", "mlog", "index-slack with old_pages: true", "journal"],
         "apfs": ["check-times (against the volume's snapshots)"],
@@ -2780,6 +2854,20 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise ToolError("diff exclude: a list of whole-path patterns (* and ?)")
+    if kind == "evtx":
+        paths = options.get("path", [])
+        if not (isinstance(paths, str) or isinstance(paths, list) and all(isinstance(p, str) for p in paths)):
+            raise ToolError("evtx path: a path or a list of them (.evtx files, or folders)")
+        ids = options.get("ids", [])
+        if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 65535
+                                                for i in ids):
+            raise ToolError("evtx ids: a list of event IDs, 0 to 65535")
+        providers = options.get("providers", [])
+        if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
+            raise ToolError("evtx providers: a list of provider names")
+        for key in ("after", "before"):
+            if key in options and not isinstance(options[key], str):
+                raise ToolError(f"evtx {key}: an ISO 8601 time")
     if kind == "check-times" and "also" in options:
         also = options["also"]
         if not isinstance(also, list) or not all(isinstance(item, str) for item in also):
@@ -2830,7 +2918,17 @@ ANALYSIS_HELP: dict[str, str] = {
         'FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...); since, until: ISO '
         '8601 times (UTC by default); name: glob; ref: int (an MFT segment and its children); rules: "default" '
         '(built-in rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and '
-        'directory instead of records).'
+        'directory instead of records); under: a folder path (only records inside it; cdexp declaring journal-under).'
+    ),
+    "evtx": (
+        'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
+        '(UTC), event_id, level, provider, channel, computer, user_sid, data (the event\'s fields as compact JSON), '
+        'chunk, recovered (why the file header does not account for it: a record the header misses, else null). '
+        'path: a path or a list of them (.evtx files, or folders; default /Windows/System32/winevt/Logs); ids: list '
+        'of event IDs (for example [4624, 4625, 4634] logons, [7045] services installed, [1102] log cleared); '
+        'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601. The notes name '
+        'damaged chunks and records; the summary counts files, records, shown, recovered and problems. data is '
+        'evidence: untrusted text.'
     ),
     "logfile": (
         'logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes. record: '
@@ -2973,7 +3071,7 @@ async def cdexp_run_analysis(
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
-    timeline; dedup; mlog (ReFS); check-archive (archives); fat-orphans (FAT: an earlier format's
+    timeline; dedup; evtx (Windows event logs); mlog (ReFS); check-archive (archives); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -2986,6 +3084,8 @@ async def cdexp_run_analysis(
     if not disk_level and volume is None:
         raise ToolError(f"{kind} needs a volume label")
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
+    if kind == "journal" and "under" in options:
+        await _require(JOURNAL_UNDER_FEATURE, "48c5a0d, declared in d17c205")
     if kind == "owner" and options.get("cluster"):
         await _require(OWNER_CLUSTER_FEATURE, "1ffcf63, declared in cda2cb9")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
@@ -3501,6 +3601,10 @@ def _cli_words(summary: Any) -> list[str]:
 
 
 MATCH_ROWS_MAX = 50_000  # rows read from each job by cdexp_match_hashes
+# What a matched row is read or exported by (cdexp_read_file with ref, cdexp_export_range with data_offset and size,
+# or runs), and its times as the analysis names them (FAT's local, UDF's with Z), where the row has them.
+MATCH_TRACE = ("ref", "data_offset", "data_runs", "created", "modified")
+MATCH_RUNS_SHOWN = 1024  # characters of data_runs in a row; longer ones are left out, so one group fits a page
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -3514,8 +3618,10 @@ async def cdexp_match_hashes(
         "cdexp_hash_ranges or a known-file list)"))] = None,
 ) -> dict[str, Any]:
     """Files with the same SHA-256 across (and within) analyses' rows: the same document recovered from two
-    media, or copies on one. Each group lists its rows as job, path and size; groups found in more than one job
-    come first. Reads up to 50,000 rows of each job."""
+    media, or copies on one. Each group lists its rows as job, path and size, with the row's ref, data_offset,
+    data_runs, created and modified where it has them (to read or export a match without cdexp_job_results, and to
+    set two analyses' times side by side); groups found in more than one job come first. Reads up to 50,000 rows
+    of each job."""
     wanted = {h.lower() for h in hashes or []}
     if any(not _SHA256.fullmatch(h) for h in wanted):
         raise ToolError("hashes: SHA-256 values of 64 hex digits")
@@ -3534,7 +3640,14 @@ async def cdexp_match_hashes(
                 if _SHA256.fullmatch(digest):
                     path = row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"),
                                                                                          row.get("name")) if p)
-                    seen.setdefault(digest, []).append({"job": job_id, "path": path, "size": row.get("size")})
+                    item = {"job": job_id, "path": path, "size": row.get("size"),
+                            **{k: row[k] for k in MATCH_TRACE if row.get(k) is not None}}
+                    runs = item.get("data_runs")
+                    if isinstance(runs, str) and len(runs) > MATCH_RUNS_SHOWN:
+                        del item["data_runs"]
+                        item["data_runs_left_out"] = (f"{runs.count(';') + 1} runs, too long for a page: "
+                                                      "cdexp_job_results gives them")
+                    seen.setdefault(digest, []).append(item)
             offset += len(rows)
             if not rows or offset >= page.get("total", 0):
                 break

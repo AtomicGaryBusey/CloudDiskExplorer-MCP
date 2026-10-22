@@ -82,6 +82,10 @@ def _winsys_archive(dest: Path) -> Path | None:
     config.mkdir(parents=True)
     subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", WINSYS_SCRIPT, str(config), str(FIXTURES.parent)],
                    check=True, capture_output=True)
+    logs = dest / "winsys" / "Windows" / "System32" / "winevt" / "Logs"
+    logs.mkdir(parents=True)
+    if (FIXTURES / "evtx-dissect-testlogx.evtx").is_file():  # cdexp's own EVTX fixture, for the evtx analysis
+        shutil.copy(FIXTURES / "evtx-dissect-testlogx.evtx", logs / "Test.evtx")
     archive = dest / "winsys.tar"
     with tarfile.open(archive, "w") as tar:
         tar.add(dest / "winsys" / "Windows", arcname="Windows")
