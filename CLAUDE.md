@@ -358,6 +358,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   summary) and check-disk's `next` says the same; `cdexp_match_hashes` marks a given hash's one-row group `given`
   (`single_row_groups`); `cdexp_search_bytes` with no match says compressed data is not seen (`not_seen`, also in its
   page room); `cdexp_open_inner` gives a `times_note` (a guest's clock is not the host's). Mutation-checked.
+- Real-world round 12 (2026-10-22, cdexp fc6840f; 35/41/68 turns, all succeeded; usb-drive-diff found the VM's
+  email and password hint). From its friction: `noise: "exclude"` on find and search_files (the OS_NOISE trees, dropped
+  here after cdexp's limit, with a note when the limit came first); a `pattern_note` for `[` (literal); match_hashes
+  rows with ref, data_offset, data_runs (over 1024 characters left out) and times; `cdexp_registry` `subkey_values`
+  (and `value_names`): each subkey's values in one call, at most 50 subkeys, a page share each, a 60 s deadline, one
+  failing subkey its own `values_error`; `cdexp_search_bytes` `recovered: JOB` places matches in a finished
+  fat-orphans or udf-history job's rows (data_runs, or data_offset and size; same disk and volume, disk offsets
+  converted by the volume's start; up to 50,000 rows, 3 per match, with fixed `assumption` and `note` text). find's
+  time ranges (`find-times`), journal `under` (`journal-under`) and owner `cluster` (`owner-cluster`) are refused
+  unless cdexp declares them: an older build ignores each and answers as if unfiltered. Mutation-checked.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

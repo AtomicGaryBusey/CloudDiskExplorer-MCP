@@ -17,6 +17,7 @@ import errno
 import functools
 import getpass
 import hashlib
+import heapq
 import importlib.metadata
 import os
 import platform
@@ -126,6 +127,10 @@ TextEncoding = Annotated[textutil.Encoding, Field(description=(
 StringsMin = Annotated[int, Field(ge=2, le=256, description=(
     "encoding \"strings\": the shortest run to list (raise it, to 8 or more, to skip noise in compressed or "
     "binary data)"))]
+FindTime = Annotated[str, Field(max_length=40, description=(
+    "ISO 8601 (UTC unless it gives an offset), applied by cdexp before the limit (cdexp aebe4e8+): after is "
+    "inclusive, before exclusive; an entry without that time is left out; FAT wall-clock times are compared as if "
+    "UTC"))]
 Fields = Annotated[list[EntryField] | None, Field(description=(
     "Only these fields of each entry, for example [\"ref\", \"size\", \"deleted\"]. path is always included, "
     "and so is stream on a row that is a stream match"))]
@@ -701,6 +706,10 @@ async def cdexp_find(
         "Instead of entries, how many match in each folder directly inside `under`, and their bytes: a map of "
         "a large tree before listing it"))] = False,
     noise: Noise = "include",
+    created_after: FindTime = "",
+    created_before: FindTime = "",
+    modified_after: FindTime = "",
+    modified_before: FindTime = "",
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
@@ -710,6 +719,11 @@ async def cdexp_find(
     if types or type_mismatch:
         await _require("file-types", "a21ac27")  # an older cdexp ignores them: no types, or every file, unfiltered
         extra = {"types": 1, **({"type_mismatch": 1} if type_mismatch else {})}
+    times = {k: v for k, v in (("created_after", created_after), ("created_before", created_before),
+                               ("modified_after", modified_after), ("modified_before", modified_before)) if v}
+    if times:
+        await _require("find-times", "aebe4e8")  # an older cdexp ignores them: every entry, read as the range's
+        extra.update(times)
     rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
                                                   utc_offset, extra)
     if not streams:
@@ -918,6 +932,136 @@ async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str
         room -= _size(owner) + 16
     return {"job": job["id"], **({"not_shown": left, "note": "owners left out to fit the page: cdexp_owner with "
                                   "those offsets"} if left else {})}
+
+
+RECOVERED_ROWS_MAX = 50_000  # rows of a fat-orphans or udf-history job that cdexp_search_bytes's recovered reads
+RECOVERED_SHOWN = 3  # rows listed on one match
+RECOVERED_ASSUMPTIONS = {
+    "fat-orphans": ("fat-orphans places each file in one run from its first cluster, for its size: an assumption, since "
+                    "its FAT chain is gone. A match placed in a file is in it only if the file was contiguous; "
+                    "contents \"contiguous and free\" says its clusters are free now, not that they were all the "
+                    "file's"),
+    "udf-history": ("udf-history's data_runs are where each file entry says its data was recorded (contents "
+                    "\"recorded\"). On rewritable media the blocks can have been written again since. data_runs can "
+                    "total more than size: past_size marks a match beyond the file's size"),
+}
+RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first byte, with offset_in_file; a match "
+                  "with none is outside the rows read, which is not proof that it is outside every file")
+
+
+async def _recovered_job(disk: str, volume: str, job_id: str) -> dict[str, Any]:
+    """The finished fat-orphans or udf-history job of this disk (and of the volume searched, when one is) whose rows
+    `recovered` places matches in, and where its volume starts on the disk when the search is disk-wide."""
+    job = await _job(job_id)
+    kind = job.get("analysis")
+    if kind not in RECOVERED_ASSUMPTIONS:
+        raise ToolError("recovered: a fat-orphans or udf-history job (cdexp_run_analysis), not another kind")
+    if job.get("status") != "done":
+        raise ToolError("recovered: that job has not finished with results (status done): wait with "
+                        "cdexp_job_status, or run it again")
+    if job.get("disk") != disk:
+        raise ToolError("recovered: that job is of another disk than the one searched")
+    label = str(job.get("volume") or "")
+    if volume and volume != label:
+        raise ToolError("recovered: that job is of another volume than the one searched (its offsets are its "
+                        "volume's): search that volume, or the whole disk with volume empty")
+    base = None if volume else await _volume_start(disk, label)
+    if not volume and base is None:
+        raise ToolError("recovered: where that job's volume starts on the disk is not known: search the volume "
+                        "itself")
+    return {"id": job_id, "number": await _job_in(job_id), "analysis": kind, "volume": label, "base": base}
+
+
+def _row_extents(row: dict[str, Any]) -> list[tuple[int, int]] | None:
+    """A row's data as (volume offset, length) runs in file order: its data_runs, else data_offset for size bytes;
+    None when it has neither, or they are not well formed (they are never repaired)."""
+    runs = row.get("data_runs")
+    if isinstance(runs, str) and runs:
+        out = []
+        for part in runs.split(";"):
+            match = _RUN.fullmatch(part)
+            if not match:
+                return None
+            out.append((_offset(match[1]), int(match[2])))
+        return out
+    try:
+        start, size = int(row.get("data_offset")), int(row.get("size"))
+    except (TypeError, ValueError):
+        return None
+    return [(start, size)] if start >= 0 and size > 0 else None
+
+
+async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int) -> dict[str, Any]:
+    """List, in place on each match while the page has room, the rows of the job whose data covers the match's
+    first byte. Matches are sorted by offset: one sweep over the rows' runs sorted by start."""
+    rows: list[dict[str, Any]] = []
+    while len(rows) < RECOVERED_ROWS_MAX:
+        try:
+            page, _ = await client.get("jobs", place["number"], "result",
+                                       params={"offset": len(rows), "limit": min(RESULT_MAX, RECOVERED_ROWS_MAX - len(rows))})
+        except CdexpApiError as exc:
+            raise ToolError(await _why_no_result(place["id"], exc)) from None
+        rows += page.get("rows", [])
+        if not page.get("rows") or len(rows) >= page.get("total", 0):
+            break
+    capped = len(rows) >= RECOVERED_ROWS_MAX and len(rows) < page.get("total", 0)
+    extents, unplaced = [], 0
+    for index, row in enumerate(rows):
+        runs = _row_extents(row)
+        if runs is None:
+            unplaced += 1
+            continue
+        at = 0
+        for start, length in runs:
+            if length > 0:
+                extents.append((start, start + length, at, index))
+            at += length
+    extents.sort()
+    shift = place["base"] or 0  # a disk-wide search's offsets are the disk's
+    active: list[tuple[int, int, int, int]] = []  # (end, start, at, index), a heap by end
+    nxt, left = 0, 0
+    for match in matches:
+        x = match["offset"] - shift
+        while nxt < len(extents) and extents[nxt][0] <= x:
+            start, end, at, index = extents[nxt]
+            heapq.heappush(active, (end, start, at, index))
+            nxt += 1
+        while active and active[0][0] <= x:
+            heapq.heappop(active)
+        hits = sorted((index, at + x - start) for _, start, at, index in active)
+        found = []
+        for index, in_file in hits[:RECOVERED_SHOWN]:
+            row = rows[index]
+            path = row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"), row.get("name"))
+                                                     if p)
+            item = {"row": index, "path": path, "kind": row.get("kind"), "offset_in_file": in_file,
+                    "contents": row.get("contents")}
+            try:
+                if in_file >= int(row.get("size")):
+                    item["past_size"] = True
+            except (TypeError, ValueError):
+                pass
+            found.append({k: v for k, v in item.items() if v is not None})
+        shown: dict[str, Any] = {"recovered": found, **({"recovered_more": len(hits) - len(found)}
+                                                         if len(hits) > len(found) else {})}
+        if room - _size(shown) < 0:
+            left += 1
+            continue
+        match.update(shown)
+        room -= _size(shown) + 16
+    out: dict[str, Any] = {"job": place["id"], "analysis": place["analysis"], "volume": place["volume"],
+                           "rows_read": len(rows), "assumption": RECOVERED_ASSUMPTIONS[place["analysis"]],
+                           "note": RECOVERED_NOTE}
+    if place["base"] is not None:
+        out["volume_disk_offset"] = place["base"]  # a match's disk offset less this is its volume offset
+    if unplaced:
+        out["rows_without_data"] = unplaced  # no data_runs, nor data_offset and size: a directory found empty, ...
+    if capped:
+        out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
+    if left:
+        out["not_shown"], out["not_shown_note"] = left, ("left out to fit the page: search a narrower range, or with "
+                                                         "fewer max_matches")
+    return out
 
 
 def _hexdump(data: bytes, base: int) -> list[str]:
@@ -1385,6 +1529,10 @@ async def cdexp_search_bytes(
         "A volume label: also name the file whose data each match falls in (cdexp_owner, cdexp 7c35fa8+). With "
         "volume empty (a disk search) the matches' disk offsets are placed in this volume; otherwise it must be "
         "the volume searched"))] = None,
+    recovered: Annotated[JobId | None, Field(description=(
+        "A finished fat-orphans or udf-history job of this disk (of the volume searched, or any volume with volume "
+        "empty): list on each match the job's rows whose data_runs (or data_offset and size) cover it, with path, "
+        "offset_in_file and contents, which owners cannot name. Up to 50,000 rows"))] = None,
 ) -> dict[str, Any]:
     """Search the raw bytes of a whole disk or volume for text, outside files as well as in them: free and
     unallocated space, slack, unpartitioned space, a reformatted area, deleted directory records, file system
@@ -1401,6 +1549,7 @@ async def cdexp_search_bytes(
     each in every encoding, with pattern_index on each match: all of the above holds of it, as re.finditer over
     their alternation (at one offset, the first in the list wins). For text inside one file, cdexp_search_file."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
+    place = None if recovered is None else await _recovered_job(disk, volume, recovered)  # refused before the scan
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
     want = SEARCH_BYTES_MAX if length is None else length
@@ -1492,6 +1641,9 @@ async def cdexp_search_bytes(
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
     if owners is not None and matches:
         result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
+    if place is not None and matches:
+        result["recovered"] = await _recovered_in(place, matches, room - _size(matches) - _size(result.get("owners"))
+                                                  - 2000)  # the summary itself
     if not (sum(searcher.counts.values()) if count_only else matches):
         result["not_seen"] = SEARCH_BYTES_NOT_SEEN
     if count_only:
@@ -2455,6 +2607,57 @@ def _utf16_prefix(value: dict[str, Any]) -> tuple[str, int] | None:
     return None
 
 
+def _registry_value(value: dict[str, Any]) -> dict[str, Any]:
+    """One value as cdexp_registry shows it: `signed` for a large REG_DWORD or REG_QWORD, a time Windows writes as a
+    number decoded, and the UTF-16LE text a REG_BINARY starts with."""
+    item = dict(value)
+    bits = {"REG_DWORD": 32, "REG_QWORD": 64}.get(str(item.get("type")))
+    number = item.get("data")
+    if bits and isinstance(number, int) and number >= 1 << (bits - 1):
+        item["signed"] = number - (1 << bits)
+    item.update(_registry_time(item))
+    found = _utf16_prefix(item)
+    if found:
+        item["utf16_text"], item["utf16_text_at"] = found  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
+        item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
+                              "what follows is binary, and binary bytes can happen to read as letters at the end of the text (a "
+                              "stored password is usually a protected blob, not this)")
+    return item
+
+
+REG_SUBKEY_VALUES_MAX = 50  # subkeys whose values one call reads: one request each (cdexp keeps the hive parsed)
+REG_SUBKEY_VALUES_SECONDS = 60
+REG_SUBKEY_NOTES = {
+    "cut": "only the values that fit were kept: read this subkey with cdexp_registry",
+    "max_seconds": ("stopped reading subkeys' values after 60 seconds: the page ends at the last subkey read; call "
+                    "again with subkey_offset=next_subkey_offset"),
+    "slash": "its name holds / or \\, which a key path cannot name: its values were not read",
+}
+
+
+async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
+                         names: set[str] | None) -> dict[str, Any]:
+    """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
+    page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call."""
+    name = str(subkey.get("name", ""))
+    if "/" in name or "\\" in name:
+        return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
+    path = "\\".join(p for p in (key.strip("\\/"), name) if p)
+    try:
+        data, _ = await client.get("disks", disk, "volumes", volume, "registry", params={"hive": hive, "key": path})
+    except CdexpApiError as exc:
+        if exc.code in FATAL:
+            raise
+        return {**subkey, "values_error": _describe(exc)}
+    values = [_registry_value(v) for v in data.get("values", [])
+              if names is None or str(v.get("name", "")).casefold() in names]
+    shown = _fit(values, PAGE_BUDGET // 8)
+    out = {**subkey, "values_total": len(values), "values": shown}
+    if len(shown) < len(values) or any("oversized" in v for v in shown):
+        out["values_note"] = REG_SUBKEY_NOTES["cut"]
+    return out
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_registry(
@@ -2468,6 +2671,12 @@ async def cdexp_registry(
     subkey_offset: Annotated[int, Field(ge=0)] = 0,
     value_offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=REG_LIMIT, description="Subkeys and values per page, each")] = 200,
+    subkey_values: Annotated[bool, Field(description=(
+        "Also read each listed subkey's values (an Uninstall key's programs in one call): at most 50 subkeys a page, "
+        "within the page and 60 seconds; a subkey that cannot be read has values_error"))] = False,
+    value_names: Annotated[list[Annotated[str, Field(max_length=255)]] | None, Field(max_length=20, description=(
+        "subkey_values: only these values of each subkey, ignoring case, for example [\"DisplayName\", "
+        "\"DisplayVersion\", \"InstallDate\"]"))] = None,
 ) -> dict[str, Any]:
     """One registry key of a hive file on the volume: its last-write time, its subkeys (with theirs) and its
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
@@ -2475,35 +2684,38 @@ async def cdexp_registry(
     right for biases and offsets (TimeZoneInformation), wrong for flags and counts, so `data` keeps the
     unsigned value. Binary data comes as hex. Values Windows writes as times (InstallDate as a REG_DWORD,
     InstallTime, ShutdownTime) also show time_utc and time_format. Pages subkeys and values separately within
-    about 40 KB."""
+    about 40 KB. subkey_values reads every listed subkey's values too, shown the same way."""
     await _require("registry")
+    if value_names is not None and not subkey_values:
+        raise ToolError("value_names chooses among the subkeys' values: pass subkey_values: true too")
     params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
     data["written_utc"] = _ns_time(data.get("written"))
     subkeys = [{**s, "written_utc": _ns_time(s.get("written"))} for s in data.get("subkeys", [])]
-    values = []
-    for value in data.get("values", []):
-        item = dict(value)
-        bits = {"REG_DWORD": 32, "REG_QWORD": 64}.get(str(item.get("type")))
-        number = item.get("data")
-        if bits and isinstance(number, int) and number >= 1 << (bits - 1):
-            item["signed"] = number - (1 << bits)
-        item.update(_registry_time(item))
-        found = _utf16_prefix(item)
-        if found:
-            item["utf16_text"], item["utf16_text_at"] = found  # a REG_BINARY that starts with UTF-16LE text (Outlook Express's Password2)
-            item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
-                                  "what follows is binary, and binary bytes can happen to read as letters at the end of the text (a "
-                                  "stored password is usually a protected blob, not this)")
-        values.append(item)
-    page_subkeys = _fit(subkeys[subkey_offset:subkey_offset + limit], PAGE_BUDGET // 3)
-    page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 2)
+    values = [_registry_value(value) for value in data.get("values", [])]
+    stopped = None
+    listed = subkeys[subkey_offset:subkey_offset + limit]
+    if subkey_values:
+        names = None if value_names is None else {n.casefold() for n in value_names}
+        deadline, read = time.monotonic() + REG_SUBKEY_VALUES_SECONDS, []
+        for subkey in listed[:REG_SUBKEY_VALUES_MAX]:
+            if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
+                stopped = "max_seconds"
+                break
+            read.append(await _subkey_values(disk, volume, hive, key, subkey, names))
+        listed = read
+    # With each subkey's values, the subkeys take most of the page and the key's own values less.
+    page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
+    page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 6 if subkey_values else PAGE_BUDGET // 2)
     end_s, end_v = subkey_offset + len(page_subkeys), value_offset + len(page_values)
-    return {"_untrusted": UNTRUSTED, **{k: v for k, v in data.items() if k not in ("subkeys", "values")},
-            "subkeys_total": len(subkeys), "subkeys": page_subkeys,
-            "next_subkey_offset": end_s if end_s < len(subkeys) else None,
-            "values_total": len(values), "values": page_values,
-            "next_value_offset": end_v if end_v < len(values) else None}
+    out = {"_untrusted": UNTRUSTED, **{k: v for k, v in data.items() if k not in ("subkeys", "values")},
+           "subkeys_total": len(subkeys), "subkeys": page_subkeys,
+           "next_subkey_offset": end_s if end_s < len(subkeys) else None,
+           "values_total": len(values), "values": page_values,
+           "next_value_offset": end_v if end_v < len(values) else None}
+    if stopped and len(page_subkeys) == len(listed):
+        out["stopped"], out["note"] = stopped, REG_SUBKEY_NOTES[stopped]
+    return out
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True, idempotent_hint=True))

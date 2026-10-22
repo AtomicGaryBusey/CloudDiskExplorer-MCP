@@ -37,7 +37,14 @@ sys.path.insert(0, sys.argv[2])
 import hivewriter as hw
 root = hw.Key("CMI-CreateHive{2A7FB991-7BBE-4F9D-B91E-7CB51D4737F5}")
 root.key("Select").value("Current", hw.REG_DWORD, 1).value("Default", hw.REG_DWORD, 1)
-tz = root.key("ControlSet001").key("Control").key("TimeZoneInformation", 127374096027494704)
+controlset = root.key("ControlSet001")
+tz = controlset.key("Control").key("TimeZoneInformation", 127374096027494704)
+# Subkeys with values, as an Uninstall key's programs are: for cdexp_registry's subkey_values.
+programs = controlset.key("Programs")
+alpha = programs.key("Alpha").value("DisplayName", hw.REG_SZ, "Alpha Tool").value("DisplayVersion", hw.REG_SZ, "1.2")
+alpha.value("InstallDate", hw.REG_DWORD, 1092955707).value("Publisher", hw.REG_SZ, "Alpha Inc")
+programs.key("Beta").value("displayname", hw.REG_SZ, "Beta Tool").value("Flags", hw.REG_DWORD, 0xFFFFFFC4)
+programs.key("Empty")
 for name, (kind, data) in {"Bias": (hw.REG_DWORD, 360), "StandardName": (hw.REG_SZ, "Central Standard Time"),
         "StandardBias": (hw.REG_DWORD, 0), "DaylightName": (hw.REG_SZ, "Central Daylight Time"),
         "DaylightBias": (hw.REG_DWORD, -60), "ActiveTimeBias": (hw.REG_DWORD, 300),

@@ -632,6 +632,72 @@ async def test_registry_root_lists_subkeys_and_pages(call):
     assert len(one["subkeys"]) == 1 and one["next_subkey_offset"] == 1
 
 
+async def test_registry_reads_every_subkeys_values_in_one_call(call):
+    disk = await _winreg(call)
+    hive, key = "/Windows/System32/config/SYSTEM", "ControlSet001/Programs"
+    out = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key=key, subkey_values=True,
+                     value_names=["DisplayName", "DisplayVersion", "InstallDate"])
+    subkeys = {s["name"]: s for s in out["subkeys"]}
+    alpha = {v["name"]: v for v in subkeys["Alpha"]["values"]}
+    assert set(alpha) == {"DisplayName", "DisplayVersion", "InstallDate"} and alpha["DisplayVersion"]["data"] == "1.2"
+    assert alpha["InstallDate"]["time_utc"] == "2004-08-19T22:48:27Z"  # decoded as the key's own values are
+    assert [v["data"] for v in subkeys["Beta"]["values"]] == ["Beta Tool"]  # names compared ignoring case
+    assert subkeys["Empty"]["values"] == [] and subkeys["Empty"]["values_total"] == 0
+    every = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key=key, subkey_values=True)
+    beta = {v["name"]: v for v in next(s for s in every["subkeys"] if s["name"] == "Beta")["values"]}
+    assert beta["Flags"]["signed"] == -60 and len(next(s for s in every["subkeys"] if s["name"] == "Alpha")["values"]) == 4
+    plain = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key=key)
+    assert all("values" not in s for s in plain["subkeys"])
+    with pytest.raises(ToolFailed, match="pass subkey_values"):
+        await call("cdexp_registry", disk=disk, volume="0", hive=hive, key=key, value_names=["DisplayName"])
+
+
+async def test_registry_subkey_values_bounded_and_one_failure_is_its_own(call, monkeypatch):
+    import types
+    from clouddiskexplorer_mcp.client import CdexpApiError
+    real_get = srv.client.get
+    names = [f"App{i:03}" for i in range(60)] + ["a/b"]
+    asked: list[str] = []
+    gone: list[bool] = []
+
+    async def stub(*segments, params=None):
+        if segments[-1] != "registry":
+            return await real_get(*segments, params=params)
+        key = (params or {}).get("key", "")
+        if key == "Uninstall":
+            return {"key": key, "written": None, "values": [],
+                    "subkeys": [{"name": n, "written": None} for n in ["a/b", *names[:-1]]]}, {}
+        asked.append(key)
+        if key.endswith("App001"):
+            raise CdexpApiError(500, "read_failed", "cannot read that key")
+        if key.endswith("App002") and gone:
+            raise CdexpApiError(0, "timeout", "cdexp gui did not answer within 600 s")
+        return {"key": key, "written": None, "subkeys": [],
+                "values": [{"name": "DisplayName", "type": "REG_SZ", "data": "x" * 2000}] * 4}, {}
+
+    monkeypatch.setattr(srv.client, "get", stub)
+    out = await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True)
+    first = out["subkeys"][0]
+    assert "values_error" in first and "values" not in first and not any("a/b" in k for k in asked)  # never as a, b
+    assert out["subkeys"][2]["values_error"].endswith("[read_failed]") and out["subkeys"][3]["values_total"] == 4
+    assert len(asked) <= srv.REG_SUBKEY_VALUES_MAX and asked[0] == "Uninstall\\App000"
+    assert out["next_subkey_offset"] == len(out["subkeys"]) < 50  # the page budget, then subkey_offset goes on
+    assert srv._size(out) <= srv.PAGE_BUDGET
+    rest = await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True,
+                      subkey_offset=out["next_subkey_offset"])
+    assert rest["subkeys"][0]["name"] == names[len(out["subkeys"]) - 1]
+    gone.append(True)  # cdexp itself not answering is not one subkey's error: the call fails
+    with pytest.raises(ToolFailed, match="did not answer"):
+        await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True)
+    gone.clear()
+
+    clock = iter(range(0, 10_000, 100))
+    monkeypatch.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    timed = await call("cdexp_registry", disk="ntfs", volume="0", hive="/x", key="Uninstall", subkey_values=True,
+                       value_names=["Nothing"])
+    assert timed["stopped"] == "max_seconds" and len(timed["subkeys"]) == 1 and timed["next_subkey_offset"] == 1
+
+
 async def test_registry_errors_pass_through(call):
     disk = await _winreg(call)
     with pytest.raises(ToolFailed, match="no_key"):
@@ -2700,6 +2766,97 @@ async def test_search_bytes_names_the_file_each_hit_falls_in(call):
         await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners="0")
 
 
+RECOVERED_ROWS = [
+    {"directory": "orphan@5", "name": "", "kind": "directory", "contents": "directory"},  # no data to place
+    {"path": "/lost/A.TXT", "kind": "file", "size": 100, "data_offset": 43000, "contents": "contiguous and free"},
+    {"path": "/lost/B.DOC", "kind": "file", "size": 5000, "data_runs": "1000+512;42496+4096", "contents": "recorded"},
+    {"path": "/lost/after", "kind": "file", "size": 10, "data_offset": 43009},
+    {"path": "/lost/before", "kind": "file", "size": 3008, "data_offset": 40000},  # ends just before the match
+    {"path": "/lost/short", "kind": "file", "size": 4, "data_runs": "43000+4096"},
+    {"path": "/lost/late", "kind": "file", "size": 50, "data_offset": 43000},
+]
+
+
+async def _recovered_job(call, monkeypatch, rows):
+    """A real fat-orphans job on the hidden FAT volume, its rows replaced by `rows`."""
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    job = (await call("cdexp_run_analysis", disk="hidden", volume=label, kind="fat-orphans", wait_seconds=30))["job"]
+    number = job["id"].split("-")[1]
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[:3] == ("jobs", number, "result"):
+            at, limit = params["offset"], params["limit"]
+            return {"analysis": "fat-orphans", "total": len(rows), "offset": at, "rows": rows[at:at + limit]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    return label, job
+
+
+async def test_search_bytes_places_matches_in_recovered_files(call, monkeypatch):
+    label, job = await _recovered_job(call, monkeypatch, RECOVERED_ROWS)
+    args = {"pattern": "hello from a floppy", "encodings": ["utf-8"], "case_sensitive": True, "recovered": job["id"]}
+    on_volume = await call("cdexp_search_bytes", disk="hidden", volume=label, **args)
+    match = next(m for m in on_volume["matches"] if m["offset"] == HELLO - FAT)
+    placed = {r["path"]: r for r in match["recovered"]}
+    assert set(placed) == {"/lost/A.TXT", "/lost/B.DOC", "/lost/short"} and match["recovered_more"] == 1
+    assert placed["/lost/A.TXT"]["offset_in_file"] == 8 and placed["/lost/A.TXT"]["contents"] == "contiguous and free"
+    assert placed["/lost/B.DOC"]["offset_in_file"] == 512 + (HELLO - FAT - 42496) and placed["/lost/B.DOC"]["row"] == 2
+    assert placed["/lost/short"]["past_size"] and "past_size" not in placed["/lost/A.TXT"]
+    summary = on_volume["recovered"]
+    assert summary["rows_read"] == len(RECOVERED_ROWS) and summary["rows_without_data"] == 1
+    assert summary["assumption"] == srv.RECOVERED_ASSUMPTIONS["fat-orphans"] and "contiguous" in summary["assumption"]
+    # A disk-wide search: the disk offsets are placed in the job's volume, by where it starts.
+    on_disk = await call("cdexp_search_bytes", disk="hidden", **args)
+    match = next(m for m in on_disk["matches"] if m["offset"] == HELLO)
+    assert [r["path"] for r in match["recovered"]] == ["/lost/A.TXT", "/lost/B.DOC", "/lost/short"]
+    assert on_disk["recovered"]["volume_disk_offset"] == FAT
+    # Only so many rows are read.
+    monkeypatch.setattr(srv, "RECOVERED_ROWS_MAX", 2)
+    capped = await call("cdexp_search_bytes", disk="hidden", volume=label, **args)
+    match = next(m for m in capped["matches"] if m["offset"] == HELLO - FAT)
+    assert [r["path"] for r in match["recovered"]] == ["/lost/A.TXT"] and "rows_capped" in capped["recovered"]
+
+
+async def test_search_bytes_recovered_rows_stay_within_the_page(call, monkeypatch):
+    whole = {"path": "/lost/" + "x" * 3000, "kind": "file", "size": 1474560, "data_offset": 0}
+    label, job = await _recovered_job(call, monkeypatch, [whole])
+    out = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="e", encodings=["utf-8"],
+                     max_matches=20, context=0, recovered=job["id"])
+    assert out["recovered"]["not_shown"] > 0 and any("recovered" in m for m in out["matches"])
+    assert srv._size(out) <= srv.PAGE_BUDGET
+
+
+async def test_search_bytes_recovered_refuses_another_disk_volume_or_an_unfinished_job(call, monkeypatch):
+    label, job = await _recovered_job(call, monkeypatch, RECOVERED_ROWS)
+    args = {"pattern": "hello", "encodings": ["utf-8"], "recovered": job["id"]}
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    other = (await call("cdexp_run_analysis", disk="fat", volume="0", kind="fat-orphans", wait_seconds=30))["job"]
+    with pytest.raises(ToolFailed, match="another disk"):
+        await call("cdexp_search_bytes", disk="hidden", **{**args, "recovered": other["id"]})
+    index = next(j for j in (await call("cdexp_list_jobs"))["jobs"] if j["kind"] == "index" and j["disk"] == "hidden")
+    with pytest.raises(ToolFailed, match="not another kind"):
+        await call("cdexp_search_bytes", disk="hidden", **{**args, "recovered": index["id"]})
+    real_job = srv._job
+
+    async def job_as(**changes):
+        async def fake(job_id):
+            return {**await real_job(job_id), **changes}
+        monkeypatch.setattr(srv, "_job", fake)
+
+    await job_as(status="running")
+    with pytest.raises(ToolFailed, match="has not finished"):
+        await call("cdexp_search_bytes", disk="hidden", volume=label, **args)
+    await job_as(volume="at:2097152")
+    with pytest.raises(ToolFailed, match="another volume"):
+        await call("cdexp_search_bytes", disk="hidden", volume=label, **args)
+    await job_as(volume="no such volume")
+    with pytest.raises(ToolFailed, match="starts on the disk is not known"):
+        await call("cdexp_search_bytes", disk="hidden", **args)
+
+
 async def test_find_notes_noise_and_an_existing_empty_folder(call, monkeypatch, indexed_ntfs):
     import httpx
     empty = await call("cdexp_find", disk="ntfs", volume="0", pattern="*.nothing", under="/big")
@@ -3007,3 +3164,20 @@ async def test_match_hashes_rows_carry_what_reads_and_times_them(call, monkeypat
     assert by_hash[f"{1:064x}"][1]["ref"] == "4611686018427387905"
     long = by_hash[f"{0:064x}"][1]
     assert "data_runs" not in long and long["data_runs_left_out"].startswith("399 runs")
+
+
+async def test_find_by_time_range_only_where_cdexp_declares_it(call, indexed_ntfs, monkeypatch):
+    every = await call("cdexp_find", disk=indexed_ntfs, volume="0", full=True, limit=5000)
+    times = sorted({e["mtime"] for e in every["entries"] if isinstance(e.get("mtime"), str)})
+    middle = times[len(times) // 2]
+    later = await call("cdexp_find", disk=indexed_ntfs, volume="0", modified_after=middle, full=True, limit=5000)
+    assert 0 < len(later["entries"]) < len(every["entries"]) and all(e["mtime"] >= middle for e in later["entries"])
+    # An older cdexp ignores the times and lists every entry, which would read as the range's.
+    older = [f for f in await srv._features() or [] if f != "find-times"]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no find-times support.*aebe4e8"):
+        await call("cdexp_find", disk=indexed_ntfs, volume="0", created_before="2020-01-01")
