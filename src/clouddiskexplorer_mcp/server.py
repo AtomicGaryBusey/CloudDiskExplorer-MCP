@@ -159,6 +159,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
+JOURNAL_SUMMARY_NOTE = ("with summary there are no rows, by design: read the totals in summary.text from "
+                        "cdexp_job_results (or cdexp_job_result_text as txt)")
 OWNER_MAX = 1000
 # An older cdexp ignores owner's cluster and reads the numbers as byte offsets: refused unless declared.
 OWNER_CLUSTER_FEATURE = "owner-cluster"
@@ -662,6 +664,26 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
     return rows, headers.get("X-Cdexp-Truncated") == "1", server_side
 
 
+# File systems whose index cdexp builds from the live directories only (cdexp/index.py's builders): deleted entries
+# are listed on NTFS (records not in use), FAT, exFAT, ReFS (node slack) and UDF (identifiers), and in some archives.
+NO_DELETED_FS = frozenset({"ext", "xfs", "iso9660", "hfs", "apfs"})
+NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+ or APFS) lists live entries only: "
+                   "deleted entries are not looked for here, so 0 matches says nothing about deleted files. Search "
+                   "the raw bytes with cdexp_search_bytes")
+
+
+async def _fs_type(disk: str, volume: str) -> str | None:
+    """The volume's file system, from the disk's layout, or for an at:OFFSET volume from its metadata."""
+    info, _ = await client.get("disks", disk)
+    fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    if fs_type is None and "volume-metadata" in (await _features() or []):
+        try:
+            fs_type = (await client.get("disks", disk, "volumes", volume, "metadata"))[0].get("fs_type")
+        except CdexpApiError:
+            return None
+    return fs_type
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_find(
@@ -755,6 +777,8 @@ async def cdexp_find(
         except CdexpApiError as exc:
             if exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
+    if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
+        result["deleted_note"] = NO_DELETED_NOTE
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
     if not exclude and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
@@ -1348,16 +1372,49 @@ async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any) ->
         await stream.aclose()
 
 
+UTF16_HEAD = 64 << 10  # bytes from a file's start that tell whether it looks like UTF-16LE text
+REGEX_UTF16_NOTE = ("nothing found, and these bytes look like UTF-16LE text (or a registry hive or event log, which "
+                    "keep their strings in it): a regex sees the bytes as UTF-8 only, so search a literal (both "
+                    "encodings are searched), or put \\x00 between the characters (a\\x00d\\x00m\\x00)")
+
+
+def _looks_utf16(head: bytes) -> bool:
+    """A registry hive or an event log by its signature, or text whose odd bytes are mostly zero (and whose even
+    ones mostly not: zero fill is not text)."""
+    if head.startswith((b"regf", b"ElfFile")):
+        return True
+    odd, even = head[1::2], head[0::2]
+    return len(head) >= 64 and odd.count(0) * 2 > len(odd) and (len(even) - even.count(0)) * 2 > len(even)
+
+
 async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns: list[textutil.Needle], context: int,
-                         max_matches: int, scan_max_bytes: int) -> tuple[int, bool, str | None, list[dict[str, Any]]]:
+                         max_matches: int, scan_max_bytes: int, count_only: bool = False, distinct: bool = False,
+                         groups: bool = False) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
     """Search one file's download (body: the download-ticket request) as a stream: bytes scanned, whether the end
-    was reached, why the search stopped early (max_matches, scan_max_bytes, or None), and the matches."""
+    was reached, why the search stopped early (max_matches, scan_max_bytes, or None), the matches, and more:
+    `utf16` (the file's start looks like UTF-16LE text), and with count_only the Searcher (its counts, and with
+    distinct its distinct texts) and `counted_before` (every match starting before it is counted)."""
     ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
-    searcher = textutil.Searcher(patterns, context, max_matches)
+    searcher = textutil.Searcher(patterns, context, max_matches, count_only=count_only or distinct,
+                                 distinct=distinct, groups=groups)
+    head = bytearray()
+
+    def work(chunk: bytes) -> None:
+        if len(head) < UTF16_HEAD:
+            head.extend(chunk[:UTF16_HEAD - len(head)])
+        searcher.feed(chunk)
+
     scanned, reached_end, why = await _scan(client.chunks(("disks", disk, "volumes", volume, "download"), ticket),
-                                            searcher.feed, scan_max_bytes,
-                                            lambda: "max_matches" if searcher.full else None)
+                                            work, scan_max_bytes, lambda: "max_matches" if searcher.full else None)
     stopped = "scan_max_bytes" if why == "cap" else why
+    more: dict[str, Any] = {"utf16": _looks_utf16(bytes(head))}
+    if count_only or distinct:
+        # At a cut, the matches still undecided are left uncounted (bytes past the cut could change them): every
+        # match before counted_before is counted, exactly as over the whole file, and none after it.
+        if why != "cap":
+            await asyncio.to_thread(searcher.feed, b"", True)
+        more.update(searcher=searcher, counted_before=None if why != "cap" else min(searcher.next.values()))
+        return scanned, reached_end, stopped, [], more
     await asyncio.to_thread(searcher.feed, b"", True)  # releases matches still waiting for their after-context
     matches = searcher.matches[:max_matches]
     if why == "cap":
@@ -1368,12 +1425,12 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
         matches = sorted(matches, key=lambda m: m["offset"])
         sure = next((i for i, m in enumerate(matches) if m["offset"] + m["length"] + hold > scanned), len(matches))
         if sure < len(matches):
-            return scanned, reached_end, "scan_max_bytes", matches[:sure]
+            return scanned, reached_end, "scan_max_bytes", matches[:sure], more
     if searcher.overflow or (searcher.full and not reached_end):
         stopped = "max_matches"
     elif stopped == "max_matches":
         stopped = None  # exactly max_matches, and the file ended: nothing was left out
-    return scanned, reached_end, stopped, matches
+    return scanned, reached_end, stopped, matches, more
 
 
 @mcp.tool(annotations=READ)
@@ -1403,6 +1460,12 @@ async def cdexp_search_file(
     scan_max_bytes: Annotated[int, Field(ge=1, le=SEARCH_MAX_SCAN, description=(
         "Stop after reading this much (default 256 MiB; the file is read over the network for a cloud disk)"))]
         = SEARCH_DEFAULT_SCAN,
+    count_only: Annotated[bool, Field(description="Only counts per encoding, no matches (no max_matches limit)")]
+        = False,
+    distinct: Annotated[bool, Field(description=(
+        "Counts, and each distinct match text (exact bytes) with its count and first offset: the max_matches "
+        "most frequent, for one IP or name repeated thousands of times"))] = False,
+    groups: Annotated[bool, Field(description="regex: each match also gives its capture groups")] = False,
 ) -> dict[str, Any]:
     """Search inside one file (a log, a registry hive, a pagefile, a mailbox, a virtual disk) for text,
     reading it as a stream: each match's byte offset, the form it was found in, and context. Read around an
@@ -1410,6 +1473,8 @@ async def cdexp_search_file(
     ended early, if it did; `reached_end` whether the whole file was read. pattern can be a list of literals
     (WordDocument, Workbook, ...), each searched in every encoding: a match's pattern_index says which. A regex
     searches UTF-8 only."""
+    if groups and (not regex or count_only or distinct):
+        raise ToolError("groups is for a regex's matches: not with a literal, count_only or distinct")
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     body: dict[str, Any] = {"path": path}
     if ref is not None:
@@ -1418,10 +1483,15 @@ async def cdexp_search_file(
         body["stream"] = stream
     if variant:
         body["variant"] = variant
-    scanned, reached_end, stopped, matches = await _search_stream(disk, volume, body, patterns, context, max_matches,
-                                                                  scan_max_bytes)
+    scanned, reached_end, stopped, matches, more = await _search_stream(
+        disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped}
+    searcher = more.get("searcher")
+    if regex and more["utf16"] and not (sum(searcher.counts.values()) if searcher else matches):
+        result["utf16_note"] = REGEX_UTF16_NOTE
+    if searcher is not None:
+        return _counted(result, searcher, more["counted_before"], max_matches, scan_max_bytes)
     if stopped == "max_matches":
         result["note"] = "stopped at max_matches: there may be more after the last match; raise max_matches"
     elif stopped == "scan_max_bytes":
@@ -1430,6 +1500,38 @@ async def cdexp_search_file(
     result["matches"] = _fit(matches, PAGE_BUDGET - _size(result) - 500)
     if len(result["matches"]) < len(matches):
         result["note"] = "more matches than fit a page: lower context or max_matches"
+    return result
+
+
+DISTINCT_OTHER_NOTE = (f"more than {textutil.DISTINCT_KEYS} distinct texts: `other` counts the matches of texts "
+                       "first seen after those, which are not listed")
+DISTINCT_CUT_NOTE = (f"a match longer than {textutil.DISTINCT_KEY} bytes is told apart from others by its first "
+                     f"{textutil.DISTINCT_KEY} only (key_cut): read it whole with cdexp_read_file at first_offset")
+
+
+def _counted(result: dict[str, Any], searcher: textutil.Searcher, counted_before: int | None, top: int,
+             scan_max_bytes: int) -> dict[str, Any]:
+    """cdexp_search_file's answer for count_only or distinct: counts per encoding, and the most frequent texts."""
+    result.update(count=sum(searcher.counts.values()), counts=searcher.counts)
+    if counted_before is not None:
+        result["counted_before"] = counted_before
+        result["note"] = (f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it. "
+                          "The counts are of the matches starting before counted_before")
+    if searcher.distinct is None:
+        return result
+    ranked = sorted(searcher.distinct.items(), key=lambda kv: (-kv[1][0], kv[1][1]))
+    rows = [{"match": textutil.preview(key, encoding)[:textutil.MATCH_PREVIEW], "encoding": encoding, "count": count,
+             "first_offset": first, **({"key_cut": True} if longest > textutil.DISTINCT_KEY else {})}
+            for (encoding, key), (count, first, longest) in ranked[:top]]
+    result.update(distinct_texts=len(ranked), other=sum(searcher.other.values()))
+    notes = [DISTINCT_OTHER_NOTE] if result["other"] else []
+    if any("key_cut" in r for r in rows):
+        notes.append(DISTINCT_CUT_NOTE)
+    if notes:
+        result["distinct_notes"] = notes
+    result["distinct"] = _fit(rows, PAGE_BUDGET - _size(result) - 500)
+    if len(result["distinct"]) < len(rows):
+        result["distinct_left_out"] = len(rows) - len(result["distinct"])  # the least frequent of the top
     return result
 
 
@@ -1710,6 +1812,10 @@ STOP_NOTES = {
                     "with offset=next_offset, or lower context or max_matches"),
 }
 LONGEST_STOP = max(STOP_NOTES, key=lambda k: len(STOP_NOTES[k]))
+REGEX_UTF16_FILES_NOTE = ("utf16_files_without_matches: files the regex found nothing in that look like UTF-16LE "
+                          "text (or are registry hives or event logs, which keep their strings in it): a regex sees "
+                          "the bytes as UTF-8 only, so search a literal (both encodings are searched), or put \\x00 "
+                          "between the characters (a\\x00d\\x00m\\x00)")
 
 
 @mcp.tool(annotations=READ)
@@ -1769,6 +1875,7 @@ async def cdexp_search_files(
     files: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     scanned_files = scanned_bytes = total_matches = 0
+    utf16_unmatched = 0  # files a regex found nothing in whose start looks like UTF-16LE
     stopped: str | None = None
     next_offset: int | None = None
     fatal: str | None = None
@@ -1799,11 +1906,15 @@ async def cdexp_search_files(
         if any("matches_left_out" in f for f in files):
             notes.append("matches_left_out: more matches than fit a page; search that file with cdexp_search_file, "
                          "or lower context")
+        if utf16_unmatched:
+            notes.append(REGEX_UTF16_FILES_NOTE)
         out = {"_untrusted": UNTRUSTED, "encodings": encodings, "selected": len(rows), "incomplete": incomplete,
                "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
                "matches": total_matches, "stopped": stop, "next_offset": next_offset, "files": files,
                "files_skipped": skipped}
+        if utf16_unmatched:
+            out["utf16_files_without_matches"] = utf16_unmatched
         if noise == "exclude":
             out["noise_excluded"] = noise_excluded
         if name_note:
@@ -1846,8 +1957,8 @@ async def cdexp_search_files(
                 body["ref"] = row["ref"]  # the entry find listed, not another that shares its path
             cap, room = min(scan_max_bytes, left), min(max_matches, max_total_matches - total_matches)
             try:
-                read, reached_end, why, matches = await _search_stream(disk, volume, body, patterns, context, room,
-                                                                       cap)
+                read, reached_end, why, matches, more = await _search_stream(disk, volume, body, patterns, context,
+                                                                             room, cap)
             except CdexpApiError as exc:
                 if exc.code in FATAL:
                     fatal, stopped, next_offset = _describe(exc), "error", index
@@ -1859,6 +1970,8 @@ async def cdexp_search_files(
                 scanned_files += 1
                 scanned_bytes += read
                 total_matches += len(matches)
+                if regex and not matches and more["utf16"]:
+                    utf16_unmatched += 1
                 if why == "max_matches" and room < max_matches:
                     why = cut_run = "max_total_matches"
                 elif why == "scan_max_bytes" and cap < scan_max_bytes:
@@ -2600,7 +2713,15 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     read. Times are ns since 1970 UTC, also given as RFC 3339 in *_utc. Needs the volume's index; a hive that
     cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real: Windows
     keeps those logons elsewhere."""
-    return await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups"))
+    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups"))
+    if not out.get("found"):
+        out["note"] = NO_SAM_NOTE
+    return out
+
+
+NO_SAM_NOTE = ("no SAM hive found on this volume: on Linux the accounts are in /etc/passwd, /etc/shadow and "
+               "/etc/group (with their backups /etc/passwd-, /etc/shadow- and /etc/group-): read them with "
+               "cdexp_read_file")
 
 
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written"})
@@ -3227,16 +3348,21 @@ ANALYSIS_HELP: dict[str, str] = {
     "journal": (
         'journal (NTFS $UsnJrnl:$J; ReFS): every change with its reasons. reason: list of names (FILE_CREATE, '
         'FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...); since, until: ISO '
-        '8601 times (UTC by default); name: glob; ref: int (an MFT segment and its children); rules: "default" '
+        '8601 times (UTC by default); name: glob, matched against each record\'s own name (so after a '
+        'RENAME_OLD_NAME, follow the file by ref); ref: int (an MFT segment and its children, in any sequence: a '
+        'reused segment\'s other files too, told apart by the rows\' file and parent N-S); rules: "default" '
         '(built-in rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and '
-        'directory instead of records); under: a folder path (only records inside it; cdexp declaring journal-under).'
+        'directory instead of records: no rows, read summary.text in cdexp_job_results); under: a folder path (only '
+        'records inside it; cdexp declaring journal-under).'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
         '(UTC), event_id, level, provider, channel, computer, user_sid, data (the event\'s fields as compact JSON), '
         'chunk, recovered (why the file header does not account for it: a record the header misses, else null). '
         'path: a path or a list of them (.evtx files, or folders; default /Windows/System32/winevt/Logs); ids: list '
-        'of event IDs (for example [4624, 4625, 4634] logons, [7045] services installed, [1102] log cleared); '
+        'of event IDs (for example [4624, 4625, 4634] logons, [7045] services installed, [1102] log cleared; '
+        'System: [6005, 6006, 6008] event log started, stopped, unexpected shutdown, [20001, 20003] device '
+        'installs (UserPnp), [113] a disc burned with Windows\' own burning (cdrom)); '
         'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601. The notes name '
         'damaged chunks and records; the summary counts files, records, shown, recovered and problems. data is '
         'evidence: untrusted text.'
@@ -3417,6 +3543,9 @@ async def cdexp_run_analysis(
                         "and deleted in b, or made and deleted between them. So to read it as history, make the "
                         "older image a (the disk argument) and the newer one b (other_disk). Contents are compared "
                         "only with hash; deleted entries only with deleted")}}
+        rows = ((started.get("job") or {}).get("result") or {}).get("rows")
+        if isinstance(rows, int) and rows >= DIFF_NARROW_ROWS:
+            started["narrow_note"] = DIFF_NARROW_NOTE
     if kind == "check-disk" and isinstance(started, dict):
         started = {**started, "next": ("cdexp's notes use its CLI's words. \"export them with --extract\": here "
                                        "cdexp_export_range with a region's offset and length (volume empty: disk "
@@ -3430,6 +3559,8 @@ async def cdexp_run_analysis(
     formats = RESULT_FORMATS.get(kind, [])
     if kind == "journal" and options.get("summary"):
         formats = ["txt", "json"]
+        if isinstance(started, dict):
+            started = {**started, "note": JOURNAL_SUMMARY_NOTE}
     return {**started, "formats": formats} if isinstance(started, dict) else started
 
 
@@ -3866,7 +3997,16 @@ async def cdexp_cancel_job(job_id: JobId) -> dict[str, Any]:
     job = _job_out(await client.post("jobs", await _job_in(job_id), "cancel"), await client.generation())
     if isinstance(job, dict) and not job.get("cancellable", True):
         return {**job, "note": f"{job.get('kind')} jobs cannot be cancelled; it carries on"}
+    job = await _wait(job, CANCEL_WAIT)  # a job stops at its next check for cancellation
+    if isinstance(job, dict) and job.get("status") == "running":
+        return {**job, "note": CANCEL_PENDING_NOTE}
     return job
+
+
+CANCEL_WAIT = 3.0
+CANCEL_PENDING_NOTE = ("the cancel was requested and the job is still running: it stops at its next check for "
+                       "cancellation (an export before its next file, an analysis or index build at its next "
+                       "progress step); follow it with cdexp_job_status")
 
 
 @mcp.tool(annotations=LOCAL_READ)
@@ -3887,7 +4027,16 @@ async def cdexp_job_results(job_id: JobId, offset: Annotated[int, Field(ge=0)] =
     here = _cli_words({"summary": page.get("summary"), "rows": rows})
     if here:
         out["notes_here"] = here
+    if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
+        out["narrow_note"] = DIFF_NARROW_NOTE
     return out
+
+
+DIFF_NARROW_ROWS = 1000  # a diff this long is mostly an OS's own churn: worth narrowing before reading it
+DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with under (one folder, relative to both "
+                    "roots), exclude (whole-path patterns, for a Windows volume [\"/$*\", \"/System Volume "
+                    "Information*\", \"*/AppData/*\"]) or only (for example [\"added\", \"removed\"]); "
+                    "cdexp_analysis_help diff gives each")
 
 
 # cdexp's notes are written for its CLI and GUI API; what each of their pointers is with this server's tools.
@@ -4009,16 +4158,30 @@ async def cdexp_job_result_text(
     format: Annotated[Literal["txt", "json", "csv", "bodyfile"], Field(
         description="One of the formats cdexp_job_status lists for this job")],
     max_bytes: Annotated[int, Field(ge=1, le=READ_MAX)] = READ_DEFAULT,
+    offset: Annotated[int, Field(ge=0, le=OFFSET_MAX, description=(
+        "Byte to start at: a previous call's next_offset"))] = 0,
 ) -> dict[str, Any]:
     """A finished analysis's results exactly as the CLI prints them in that format (for example a
-    check-volume txt report, or a timeline bodyfile), up to max_bytes."""
+    check-volume txt report, or a timeline bodyfile), up to max_bytes from offset. A cut txt, csv or
+    bodyfile ends at its last whole line; next_offset continues it."""
     number = await _job_in(job_id)
     try:
         ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": format}))
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
-    data, more = await client.download(("jobs", number, "result", "download"), ticket, 0, max_bytes)
-    return {"_untrusted": UNTRUSTED, "format": format, "bytes": len(data), "truncated": more, **_encode(data)}
+    # cdexp's result download has no range: the bytes before offset are read and discarded.
+    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset, max_bytes)
+    if more and format != "json" and b"\n" in data:
+        data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
+    out = {"_untrusted": UNTRUSTED, "format": format, "offset": offset, "bytes": len(data), "truncated": more,
+           "next_offset": offset + len(data) if more else None, **_encode(data)}
+    if offset:
+        out["offset_note"] = RESULT_OFFSET_NOTE
+    return out
+
+
+RESULT_OFFSET_NOTE = ("cdexp's results download has no range, so the bytes before offset were read too and "
+                      "discarded: a large result is quicker read in fewer, larger calls")
 
 
 def _stop_and_exit(signum, _frame) -> None:

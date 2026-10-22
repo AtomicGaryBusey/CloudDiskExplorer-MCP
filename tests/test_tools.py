@@ -343,8 +343,11 @@ def _server_mode(monkeypatch, server_side: bool):
 
 async def test_old_cdexp_find_says_its_limit_hit_before_our_filters(call, monkeypatch):
     rows = [{"path": f"/f{i}", "name": f"f{i}", "deleted": False} for i in range(5000)]
+    real_get = srv.client.get
 
     async def truncated(*segments, params=None):
+        if segments[-1] != "find":  # the disk's layout, for its fs_type
+            return await real_get(*segments, params=params)
         return rows, {"X-Cdexp-Truncated": "1"}
 
     _server_mode(monkeypatch, False)
@@ -1284,7 +1287,7 @@ async def test_search_files_starts_no_file_after_max_seconds(call, monkeypatch):
     monkeypatch.setattr(srv.time, "monotonic", lambda: next(clock))
 
     async def slow(*args):
-        return 10, True, None, []
+        return 10, True, None, [], {"utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", slow)
     out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", max_seconds=5)
@@ -1296,7 +1299,7 @@ async def test_search_files_counts_only_the_matches_it_reports(call, monkeypatch
     big = {"offset": 0, "encoding": "utf-8", "match": "x", "before": "y" * 6000, "after": "z" * 6000}
 
     async def many(disk, volume, body, patterns, context, room, cap):
-        return 10, True, None, [dict(big, offset=i) for i in range(room)]
+        return 10, True, None, [dict(big, offset=i) for i in range(room)], {"utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", many)
     out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", max_matches=20)
@@ -1308,7 +1311,7 @@ async def test_a_file_the_total_cut_short_says_its_rest_was_not_searched(call, m
     _selection(monkeypatch, [{"path": "/a", "ref": 1, "size": None}, {"path": "/b", "ref": 2, "size": 10}])
 
     async def partial(disk, volume, body, patterns, context, room, cap):
-        return cap, False, "scan_max_bytes", []
+        return cap, False, "scan_max_bytes", [], {"utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", partial)
     out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", total_max_bytes=100)
@@ -2370,6 +2373,13 @@ async def test_analysis_help_gives_each_kinds_options(call):
     assert set(srv.ANALYSIS_HELP) == set(srv.AnalysisKind.__args__)
 
 
+def test_evtx_help_names_the_system_log_ids_round_13_missed():
+    # The Data Leakage agent missed the disc burn times for want of 113 (cdrom); devices and shutdowns too.
+    help_ = srv.ANALYSIS_HELP["evtx"]
+    assert all(re.search(rf"\b{i}\b", help_) for i in (113, 20001, 20003, 6005, 6006, 6008))
+    assert "cdrom" in help_ and "UserPnp" in help_ and len(help_) < 1300
+
+
 async def test_decode_time_gives_utc_for_a_local_time_and_its_offset(call):
     out = await call("cdexp_decode_time", values=["0x46788852"], format="dos", utc_offset="-04:00")
     assert out["items"][0]["local"] == "2015-03-24T17:02:36" and out["items"][0]["utc"] == "2015-03-24T21:02:36Z"
@@ -3398,3 +3408,185 @@ def test_subkey_name_twins_are_found_in_every_case_folding():
     # Only upper() (Windows' own comparison) joins DOTLESS i with i: casefold and lower keep them apart.
     assert twins("Rin", "Rın") and "Rın".casefold() != "rin" and "Rın".lower() != "rin"
     assert not twins("Run", "RunOnce")
+# -- round 13: counts, distinct texts, and why a regex finds nothing in UTF-16 ----------------------------
+
+NOTES_TXT = b"plain notes, nothing hidden\n" * 30  # the disguised disk's /photos/notes.txt
+
+
+async def test_search_file_count_only_and_distinct_are_finditers(call):
+    await call("cdexp_index_volume", disk="disguised", volume="0", wait_seconds=30)
+    args = {"disk": "disguised", "volume": "0", "path": "/photos/notes.txt", "pattern": r"\w+", "regex": True}
+    counted = await call("cdexp_search_file", **args, count_only=True)
+    words = [m.group() for m in re.finditer(rb"\w+", NOTES_TXT)]
+    assert counted["count"] == counted["counts"]["utf-8"] == len(words) == 120 and "matches" not in counted
+    assert counted["reached_end"] and "distinct" not in counted
+    top = await call("cdexp_search_file", **args, distinct=True, max_matches=2)
+    assert top["count"] == 120 and top["distinct_texts"] == 4 and top["other"] == 0
+    assert [(d["match"], d["count"], d["first_offset"]) for d in top["distinct"]] == [("plain", 30, 0),
+                                                                                  ("notes", 30, 6)]
+    # Cut by scan_max_bytes: exactly the matches that start before counted_before, never one the cut could change.
+    cut = await call("cdexp_search_file", **args, count_only=True, scan_max_bytes=100)
+    assert cut["stopped"] == "scan_max_bytes" and "counted_before" in cut
+    assert cut["count"] == sum(1 for m in re.finditer(rb"\w+", NOTES_TXT) if m.start() < cut["counted_before"])
+    # Byte 100 falls inside the fourth "nothing" (at 97): the cut must neither count a part of it as a text of its
+    # own, nor claim to have counted to the cut when it could not decide that match.
+    split = await call("cdexp_search_file", **args, distinct=True, scan_max_bytes=100)
+    assert {d["match"] for d in split["distinct"]} <= {"plain", "notes", "nothing", "hidden"}
+    literal = await call("cdexp_search_file", **{**args, "regex": False, "pattern": "nothing"}, count_only=True,
+                         scan_max_bytes=100)
+    assert literal["count"] == sum(1 for m in re.finditer(rb"nothing", NOTES_TXT)
+                                   if m.start() < literal["counted_before"])
+
+
+async def test_search_file_distinct_counts_texts_past_its_key_limit_as_other(call, monkeypatch):
+    monkeypatch.setattr(srv.textutil, "DISTINCT_KEYS", 2)
+    await call("cdexp_index_volume", disk="disguised", volume="0", wait_seconds=30)
+    top = await call("cdexp_search_file", disk="disguised", volume="0", path="/photos/notes.txt", pattern=r"\w+",
+                     regex=True, distinct=True)
+    assert top["distinct_texts"] == 2 and top["other"] == 60 and sum(d["count"] for d in top["distinct"]) == 60
+    assert top["distinct_notes"] == [srv.DISTINCT_OTHER_NOTE]
+
+
+async def test_search_file_groups_are_each_matchs_captures(call):
+    await call("cdexp_index_volume", disk="disguised", volume="0", wait_seconds=30)
+    args = {"disk": "disguised", "volume": "0", "path": "/photos/notes.txt", "pattern": r"(pl)(ai)(x)?n", "regex": True}
+    found = await call("cdexp_search_file", **args, groups=True, max_matches=3)
+    assert [m["groups"] for m in found["matches"]] == [["pl", "ai", None]] * 3
+    assert "groups" not in (await call("cdexp_search_file", **args, max_matches=1))["matches"][0]
+    with pytest.raises(ToolFailed, match="groups is for a regex"):
+        await call("cdexp_search_file", **{**args, "regex": False}, groups=True)
+
+
+def test_utf16_is_told_by_signature_or_zero_odd_bytes():
+    assert srv._looks_utf16(b"regf" + bytes(4000)) and srv._looks_utf16(b"ElfFile\x00" + bytes(100))
+    assert srv._looks_utf16("Central Standard Time, Administrator".encode("utf-16-le") * 4)
+    assert not srv._looks_utf16(b"Central Standard Time, Administrator" * 4)
+    assert not srv._looks_utf16(bytes(4096))  # zero fill is not text
+    assert not srv._looks_utf16("short".encode("utf-16-le"))
+
+
+async def test_a_regex_that_finds_nothing_in_a_hive_says_why(call):
+    disk = await _winreg(call)
+    args = {"disk": disk, "volume": "0", "pattern": "Central Standard"}
+    found = await call("cdexp_search_file", **args, path="/Windows/System32/config/SYSTEM", regex=True)
+    assert not found["matches"] and found["utf16_note"] == srv.REGEX_UTF16_NOTE
+    literal = await call("cdexp_search_file", **args, path="/Windows/System32/config/SYSTEM")
+    assert literal["matches"] and "utf16_note" not in literal
+    counted = await call("cdexp_search_file", **args, path="/Windows/System32/config/SYSTEM", regex=True,
+                         count_only=True)
+    assert counted["count"] == 0 and counted["utf16_note"] == srv.REGEX_UTF16_NOTE
+    many = await call("cdexp_search_files", **args, regex=True, name="SYSTEM")
+    assert many["matches"] == 0 and many["utf16_files_without_matches"] == 1
+    assert srv.REGEX_UTF16_FILES_NOTE in many["notes"]
+    plain = await call("cdexp_search_files", **args, name="SYSTEM")
+    assert plain["matches"] and "utf16_files_without_matches" not in plain
+
+
+async def test_journal_summary_says_where_its_totals_are(call, indexed_ntfs):
+    help_ = srv.ANALYSIS_HELP["journal"]
+    assert "any sequence" in help_ and "N-S" in help_ and "RENAME_OLD_NAME, follow the file by ref" in help_
+    assert "summary.text" in help_
+    summary = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="journal",
+                         options={"summary": True})
+    assert summary["note"] == srv.JOURNAL_SUMMARY_NOTE and summary["formats"] == ["txt", "json"]
+    records = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="journal")
+    assert "note" not in records
+
+
+@pytest.mark.parametrize("fs_type, noted", [("ext", True), ("apfs", True), ("ntfs", False), ("fat", False),
+                                            ("udf", False)])
+async def test_find_deleted_only_says_when_the_index_lists_no_deleted_entries(call, indexed_ntfs, monkeypatch,
+                                                                              fs_type, noted):
+    real = srv._fs_type
+    assert await real(indexed_ntfs, "0") == "ntfs"
+
+    async def fs(disk, volume):
+        return fs_type
+
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    none = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
+    assert none["matched"] == 0 and none.get("deleted_note") == (srv.NO_DELETED_NOTE if noted else None)
+    some = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", deleted="only")
+    assert some["matched"] and "deleted_note" not in some
+    live = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*")
+    assert "deleted_note" not in live
+
+
+async def test_job_result_text_continues_from_next_offset_at_whole_lines(call, indexed_ntfs):
+    done = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="index-slack", wait_seconds=30)
+    whole = await call("cdexp_job_result_text", job_id=done["job"]["id"], format="csv", max_bytes=1 << 20)
+    assert not whole["truncated"] and whole["next_offset"] is None and whole["data"].count("\n") > 5
+    pieces, offset = [], 0
+    while offset is not None:
+        assert len(pieces) < len(whole["data"]) // 100  # each call moves on, so this ends
+        part = await call("cdexp_job_result_text", job_id=done["job"]["id"], format="csv", max_bytes=600,
+                          offset=offset)
+        assert part["offset"] == offset and ("offset_note" in part) == (offset > 0)
+        if part["truncated"]:
+            assert part["data"].endswith("\n") and part["bytes"] <= 600
+        pieces.append(part["data"])
+        offset = part["next_offset"]
+    assert "".join(pieces) == whole["data"] and len(pieces) > 2
+    json_whole = await call("cdexp_job_result_text", job_id=done["job"]["id"], format="json", max_bytes=1 << 20)
+    assert "\n" in json_whole["data"][:-1]
+    cut = json_whole["data"].index("\n") + 5  # past a line's end, so a cut at whole lines would end before it
+    raw = await call("cdexp_job_result_text", job_id=done["job"]["id"], format="json", max_bytes=cut)
+    assert raw["bytes"] == cut and raw["next_offset"] == cut  # json is cut where max_bytes falls
+
+
+@pytest.mark.parametrize("later, noted", [("running", True), ("cancelled", False)])
+async def test_cancel_job_waits_and_says_when_the_job_still_runs(call, monkeypatch, later, noted):
+    generation = await srv.client.generation()
+    running = {"id": "77", "kind": "analysis", "status": "running", "cancellable": True}
+    real_post = srv.client.post
+    polled = []
+
+    async def post(*segments, body=None):
+        if segments[-1] == "cancel":
+            return running
+        return await real_post(*segments, body=body)
+
+    async def job(job_id):
+        polled.append(job_id)
+        return {**running, "id": job_id, "status": later}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "CANCEL_WAIT", 0.2)
+    out = await call("cdexp_cancel_job", job_id=f"{generation}-77")
+    assert polled and out["status"] == later and out.get("note") == (srv.CANCEL_PENDING_NOTE if noted else None)
+
+
+async def test_a_long_diff_points_to_under_and_exclude(call, indexed_ntfs, monkeypatch):
+    options = {"other_disk": "ntfs", "other_volume": "0"}
+    started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff", options=options,
+                         wait_seconds=30)
+    assert started["job"]["status"] == "done" and "narrow_note" not in started
+    short = await call("cdexp_job_results", job_id=started["job"]["id"])
+    assert short["analysis"] == "diff" and "narrow_note" not in short
+    real_get, real_wait = srv.client.get, srv._wait
+
+    async def long(*segments, params=None):
+        page, headers = await real_get(*segments, params=params)
+        return ({**page, "total": srv.DIFF_NARROW_ROWS} if segments[-1] == "result" else page), headers
+
+    async def long_wait(job, wait_seconds):
+        job = await real_wait(job, wait_seconds)
+        return {**job, "result": {**job["result"], "rows": srv.DIFF_NARROW_ROWS}}
+
+    monkeypatch.setattr(srv.client, "get", long)
+    monkeypatch.setattr(srv, "_wait", long_wait)
+    many = await call("cdexp_job_results", job_id=started["job"]["id"])
+    assert many["narrow_note"] == srv.DIFF_NARROW_NOTE and "under" in many["narrow_note"]
+    again = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff", options=options,
+                       wait_seconds=30)
+    assert again["narrow_note"] == srv.DIFF_NARROW_NOTE
+    other = await call("cdexp_job_results", job_id=(await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0",
+                                                               kind="index-slack", wait_seconds=30))["job"]["id"])
+    assert "narrow_note" not in other
+
+
+async def test_accounts_without_a_sam_point_to_the_linux_files(call):
+    out = await call("cdexp_accounts", disk=await _winreg(call), volume="0")
+    assert out["found"] == [] and out["note"] == srv.NO_SAM_NOTE and "/etc/shadow-" in out["note"]
+    assert "note" not in await call("cdexp_accounts", disk=await _winsys(call), volume="0")

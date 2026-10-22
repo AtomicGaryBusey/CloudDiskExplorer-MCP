@@ -170,6 +170,8 @@ def strings(data: bytes, min_length: int = 4, base_offset: int = 0) -> Iterator[
 REGEX_SPAN = 4096        # a regex match is found exactly if it is at most this long
 REGEX_RUNAWAY = 1 << 20  # a regex still growing after this much is taken as it stands
 MATCH_PREVIEW = 1024     # characters of one match shown; a longer one is cut, with its length
+DISTINCT_KEYS = 10_000   # distinct match texts counted one by one; matches of texts first seen after are `other`
+DISTINCT_KEY = 256       # bytes of a match that make its key: longer matches are told apart by these only
 
 
 LITERALS_MAX = 64  # literals in one search
@@ -254,7 +256,8 @@ class Searcher:
 
     def __init__(self, needles_: list[Needle], context: int, max_matches: int, origin: int = 0,
                  search_from: int | None = None, resume: dict[str, tuple[int, bool]] | None = None,
-                 align: int = 1, bound: int | None = None, count_only: bool = False):
+                 align: int = 1, bound: int | None = None, count_only: bool = False, distinct: bool = False,
+                 groups: bool = False):
         """origin: the offset of the stream's first byte. search_from (default origin): where matches may start;
         the bytes before it are history only, for the context and a regex's lookbehind or \\b. resume: a state
         per encoding (as `state()` gives it, each at or after origin) in place of search_from.
@@ -267,11 +270,20 @@ class Searcher:
         after it), so that a later search can go on from there although no kept match marks it. count_only:
         keep no match, only `counts` per encoding of the kept ones that start before bound (so the Searcher is
         never full). A search going on after them resumes from at_bound, or else from state(): no count ends past
-        bound without at_bound recording it."""
+        bound without at_bound recording it.
+
+        distinct (with count_only): also count each distinct match text (its bytes, the first DISTINCT_KEY of a
+        longer one) per encoding, with the offset of its first match, in `distinct` {(encoding, bytes): [count,
+        first offset, longest length]}; once DISTINCT_KEYS texts are held, a match of a text not among them is
+        counted in `other` (per encoding) instead. groups: each kept match also has `groups`, its capture
+        groups' previews (None for a group that did not take part)."""
         self.needles, self.context, self.max_matches = needles_, context, max_matches
         self.align, self.bound, self.count_only = align, bound, count_only
         self.at_bound: dict[str, tuple[int, bool]] = {}
         self.counts = {n.encoding: 0 for n in needles_}
+        self.distinct: dict[tuple[str, bytes], list[int]] | None = {} if distinct else None
+        self.other = {n.encoding: 0 for n in needles_}
+        self.groups = groups
         self.hold = max((n.length or REGEX_SPAN) for n in needles_)
         self.buffer = b""
         self.start = origin                              # stream offset of buffer[0]
@@ -286,6 +298,16 @@ class Searcher:
         # History kept before the next search position: the context, and for a regex enough for a
         # lookbehind or \b to see what precedes it.
         self.history = max(context, REGEX_SPAN if any(n.length is None for n in needles_) else 0)
+
+    def _tally(self, encoding: str, key: bytes, offset: int, length: int) -> None:
+        held = self.distinct.get((encoding, key))
+        if held is not None:
+            held[0] += 1
+            held[2] = max(held[2], length)
+        elif len(self.distinct) < DISTINCT_KEYS:
+            self.distinct[(encoding, key)] = [1, offset, length]
+        else:
+            self.other[encoding] += 1
 
     @property
     def full(self) -> bool:
@@ -330,8 +352,11 @@ class Searcher:
                 elif self.count_only:
                     if self.bound is None or s < self.bound:
                         self.counts[needle.encoding] += 1
+                        if self.distinct is not None:
+                            self._tally(needle.encoding, m.group()[:DISTINCT_KEY], s, e - s)
                 else:
-                    found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos))
+                    found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos,
+                                  m.groups() if self.groups else None))
                 pos, barred = e, e == s
             if not waiting:  # nothing more in what has arrived; a match can only start this near the end
                 low = end if final else end - (needle.length - 1 if needle.length else REGEX_SPAN)
@@ -339,7 +364,7 @@ class Searcher:
                     pos, barred = low, False
             self.next[needle.encoding], self.barred[needle.encoding] = pos, barred
         by_encoding = {n.encoding: n for n in self.needles}
-        for s, encoding, a, b, barred in sorted(found):
+        for s, encoding, a, b, barred, captured in sorted(found, key=lambda f: f[:5]):
             if self.full:
                 self.overflow = True
                 self.lost.setdefault(encoding, (s, barred))
@@ -355,6 +380,8 @@ class Searcher:
                      "before": preview(self.buffer[before_from:a], encoding), "after": preview(after, encoding)}
             if by_encoding[encoding].literals is not None:
                 match["pattern_index"] = by_encoding[encoding].which(self.buffer[a:b])
+            if captured is not None:
+                match["groups"] = [None if g is None else preview(g, encoding)[:MATCH_PREVIEW] for g in captured]
             if len(shown) > MATCH_PREVIEW:
                 match["match_cut"] = True  # read the rest with cdexp_read_file at offset, for length bytes
             self.matches.append(match)
