@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `6eef35f`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `99d1d99`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -367,12 +367,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   - its small items first ($LogFile plain reason, full EA values, slack wording, bodyfile fractions, check-times on a
     record-only timestomp, check-image ETA);
   - then parsers, all opt-in analyses: EVTX, prefetch, LNK and jump lists, shellbags, UserAssist, RecentDocs, RunMRU,
-    browser history, .evt, pcap (the Recycle Bin landed in 6eef35f as `recycle-bin`);
+    browser history, .evt, pcap (the Recycle Bin landed in 6eef35f as `recycle-bin`; check-disk's earlier file
+    systems in 438705b and owner on UDF in be4abec, both adopted here);
   - then an unallocated-space view and keyword search as a job (this server's `cdexp_search_bytes` already searches
     raw ranges); signature carving stays backlogged by the owner; hash-set lookup (NSRL, known-bad) and case notes
     are backlog with no urgency;
-  - from the eval rounds: XP wireless profiles in `network`, check-disk naming stale boot sectors, owner telling UDF
-    free space from metadata, diff pairing files created and moved between A and B, FAT lost directories (FOUND.000);
+  - from the eval rounds: XP wireless profiles in `network` (WZC `profiles`; the where-else note is ours, done), diff pairing files created and moved between A and B, FAT lost directories (FOUND.000);
   - formats: VMDK split/flat extents and snapshot chains, AFF, F2FS, L01/Ex01, unlocking an encrypted volume at an
     offset.
 

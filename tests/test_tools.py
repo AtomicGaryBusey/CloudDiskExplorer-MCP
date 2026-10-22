@@ -56,7 +56,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "repart"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -2710,3 +2710,18 @@ async def test_network_says_where_else_an_address_is_kept(call, monkeypatch):
     assert "WZCSVC" in out["where_else"] and "Look@LAN" in out["where_else"]
     found[0]["adapters"][0]["addresses"] = ["192.168.1.111"]
     assert "where_else" not in await call("cdexp_network", disk="ntfs", volume="0")
+
+
+async def test_check_disk_names_an_earlier_file_system_and_its_label_opens_it(call):
+    # cdexp 438705b: a boot sector outside the partitions is named with the at:OFFSET:SIZE label that opens it.
+    started = await call("cdexp_run_analysis", disk="repart", kind="check-disk", wait_seconds=60)
+    assert "at:OFFSET:SIZE" in started["next"] and "cdexp_volume_info" in started["next"]
+    rows = await call("cdexp_job_results", job_id=started["job"]["id"], offset=0, limit=50)
+    [earlier] = rows["summary"]["file systems not listed"]
+    assert earlier["offset"] == 32768 and earlier["fs"] == "FAT12" and earlier["volume"] == "at:32768:1474560"
+    assert any(r["offset"] == 32768 and earlier["volume"] in r["what"] for r in rows["rows"])
+    info = await call("cdexp_volume_info", disk="repart", volume=earlier["volume"])
+    assert info["fields"]["subtype"] == "FAT12"
+    await call("cdexp_index_volume", disk="repart", volume=earlier["volume"], wait_seconds=30)
+    names = {e["name"] for e in (await call("cdexp_ls", disk="repart", volume=earlier["volume"]))["entries"]}
+    assert "README.TXT" in names

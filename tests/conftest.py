@@ -12,6 +12,7 @@ import json
 import os
 import plistlib
 import shutil
+import struct
 import subprocess
 import tarfile
 from pathlib import Path
@@ -135,6 +136,17 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     hidden = work / "hidden.img"
     hidden.write_bytes(bytes(1 << 20) + Path(images["floppy"]).read_bytes())
     images["hidden"] = hidden
+    # A repartitioned stick: one FAT partition at 2 MiB, and at 32 KiB, outside it, the boot sector, FATs and root
+    # directory of the FAT the stick held before (check-disk names it, cdexp 438705b+).
+    floppy = Path(images["floppy"]).read_bytes()
+    mbr = bytearray(512)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x0C, b"\0\0\0", 4096, len(floppy) // 512)
+    mbr[510:512] = b"\x55\xaa"
+    earlier = 32 * 1024
+    repart = work / "repart.img"
+    repart.write_bytes(bytes(mbr) + bytes(earlier - 512) + floppy[:32 * 1024]
+                       + bytes((2 << 20) - 2 * earlier) + floppy)
+    images["repart"] = repart
     # Evidence named like the export's own files: the provenance log, and a manifest with a hostile header and an
     # open quote, at the top and one level down.
     hostile = work / "hostile"

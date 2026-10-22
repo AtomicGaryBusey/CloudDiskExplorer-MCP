@@ -345,7 +345,9 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         if outside >= 1 << 20 and outside * 20 >= (data.get("size") or 0):
             data["outside_volumes_note"] = ("a twentieth or more of the disk lies outside every volume: an earlier "
                                             "file system or other data can sit there (cdexp_run_analysis check-disk "
-                                            "lists it; cdexp_volume_info on at:OFFSET reads one)")
+                                            "lists it, and names an earlier file system's boot sector with the "
+                                            "at:OFFSET:SIZE volume that opens it; cdexp_volume_info on at:OFFSET "
+                                            "reads one)")
     return {"_untrusted": UNTRUSTED, **data}
 
 
@@ -2751,7 +2753,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'stream, deleted, offset_in_file, extent; a byte of $MFT adds mft_record and mft_record_is; claimed: a '
         'deleted FAT/exFAT file placed by its first cluster whose clusters are in use again, beside the live file '
         'that holds them now), or one row with a note where no file does (on FAT/exFAT: the cluster, and whether it '
-        'is free). offsets: 1 to 1000 (numbers, or decimal/0x strings), volume offsets unless disk_offset: true. The '
+        'is free). On UDF (cdexp be4abec+) an entry\'s own structures are owners too, named in stream ("(file entry)", '
+        '"(stream directory)", "(extended attribute file)"), and space no entry has is named from the layout '
+        '(descriptor sequences, space bitmap, metadata files, VAT) or as a block the space bitmap marks free or in '
+        'use; on a write-once disc a recorded block no entry has is an earlier version: see udf-history. offsets: 1 to 1000 (numbers, or decimal/0x strings), volume offsets unless disk_offset: true. The '
         'first call builds a location table, cached beside the index. cdexp_owner runs it and returns the rows.'
     ),
     "check-volume": (
@@ -2841,9 +2846,13 @@ ANALYSIS_HELP: dict[str, str] = {
         'checksums and stored hashes. No options.'
     ),
     "check-disk": (
-        'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
-        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01) image's chunk "
-        'checksums and stored hashes. No options.'
+        'check-disk (disk-level, no volume): every written region outside the partitions, named where cdexp can tell '
+        '(MBR, GPT, boot loaders, platform data), else "unexplained" (finding: true). With cdexp 438705b+, the boot '
+        'sector of a FAT, exFAT or NTFS file system the partition table does not list (an earlier format of the '
+        'disk) is named with the label that opens it, and its FATs, root directory and backups after it; the '
+        'summary\'s "file systems not listed" gives each one\'s offset, fs, size, overlaps and volume: pass that '
+        'volume (at:OFFSET:SIZE) to cdexp_volume_info, cdexp_index_volume and the browse tools. Offsets are the '
+        "disk's. No options."
     ),
     "check-image": (
         'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
@@ -2874,7 +2883,7 @@ async def cdexp_owner(
     """Which file's data covers each byte offset of a volume (cdexp's owner analysis, cdexp 7c35fa8+): its path,
     stream, whether it is deleted, offset_in_file and extent; a deleted FAT/exFAT file whose clusters are in use
     again comes back as claimed beside the live file that holds them. An offset no file covers gets a note (on
-    FAT/exFAT, its cluster and whether it is free). The first call on a volume builds a location table (cached),
+    FAT/exFAT, its cluster and whether it is free; on UDF, the structure or bitmap state there). The first call on a volume builds a location table (cached),
     which can take a while: then the job is returned to follow with cdexp_job_status and cdexp_job_results."""
     started = await cdexp_run_analysis(disk=disk, kind="owner", volume=volume, wait_seconds=wait_seconds,
                                        options={"offsets": offsets, "disk_offset": disk_offset})
@@ -2934,8 +2943,11 @@ async def cdexp_run_analysis(
                         "older image a (the disk argument) and the newer one b (other_disk). Contents are compared "
                         "only with hash; deleted entries only with deleted")}}
     if kind == "check-disk" and isinstance(started, dict):
-        started = {**started, "next": ("cdexp says \"export them with --extract\": here that is cdexp_export_range "
-                                       "with a region's offset and length (volume empty: disk offsets)")}
+        started = {**started, "next": ("cdexp's notes use its CLI's words. \"export them with --extract\": here "
+                                       "cdexp_export_range with a region's offset and length (volume empty: disk "
+                                       "offsets). \"open it with -v at:OFFSET:SIZE\" (an earlier file system, in the "
+                                       "summary's \"file systems not listed\"): here volume \"at:OFFSET:SIZE\" in "
+                                       "cdexp_volume_info, cdexp_index_volume, cdexp_ls and the other volume tools")}
     if kind in ("fat-orphans", "udf-history") and isinstance(started, dict) and volume:
         base = await _volume_start(disk, volume)
         if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
