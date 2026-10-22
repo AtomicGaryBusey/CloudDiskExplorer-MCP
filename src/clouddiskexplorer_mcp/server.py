@@ -142,10 +142,12 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-archive": frozenset(),
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
-    "owner": frozenset({"offsets", "disk_offset"}),
+    "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset(),
 }
 OWNER_MAX = 1000
+# An older cdexp ignores owner's cluster and reads the numbers as byte offsets: refused unless declared.
+OWNER_CLUSTER_FEATURE = "owner-cluster"
 NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f"}
 DIFF_FEATURE = "diff-filters"
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
@@ -2207,7 +2209,9 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
     """What a volume records about itself, from its boot sector, superblock or volume descriptors, without an
     index: serial number and labels (FAT: `label` is the root directory's, the one Windows shows, beside
     `boot_sector_label`), UUIDs, the OS or software that formatted and last wrote it, created / last mounted /
-    last written times, the last mount path (ext), dirty flags, geometry and hidden sectors. Keys depend on
+    last written times, the last mount path (ext), dirty flags, geometry and hidden sectors; on FAT and exFAT
+    (cdexp 1ffcf63+) where the FAT, root directory and data area or cluster heap start, in bytes from the volume's
+    start (cluster N is at data_area_offset or cluster_heap_offset + (N - 2) x bytes per cluster). Keys depend on
     fs_type (FAT, exFAT, NTFS, ext, XFS, UDF, ISO 9660, HFS+, APFS). Times are UTC with Z, or as recorded
     without Z when the volume keeps local time (HFS+ created_local); KEY_utc_offset is the writer's recorded
     offset (UDF, ISO 9660): time zone evidence for removable media. `notes` say what disagrees: hidden sectors
@@ -2719,8 +2723,10 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                 or not all(isinstance(o, int) and not isinstance(o, bool) and o >= 0
                            or isinstance(o, str) and re.fullmatch(OFFSET_PATTERN, o) for o in offsets)):
             raise ToolError(f"owner needs offsets: 1 to {OWNER_MAX} byte offsets, numbers or decimal/0x strings")
-        if not isinstance(options.get("disk_offset", False), bool):
-            raise ToolError("owner disk_offset: true or false")
+        if not isinstance(options.get("disk_offset", False), bool) or not isinstance(options.get("cluster", False), bool):
+            raise ToolError("owner disk_offset and cluster: true or false")
+        if options.get("disk_offset") and options.get("cluster"):
+            raise ToolError("owner: cluster numbers are the volume's; leave disk_offset out")
     unknown = sorted(set(options) - allowed)
     if unknown:
         raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
@@ -2770,7 +2776,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'is free). On UDF (cdexp be4abec+) an entry\'s own structures are owners too, named in stream ("(file entry)", '
         '"(stream directory)", "(extended attribute file)"), and space no entry has is named from the layout '
         '(descriptor sequences, space bitmap, metadata files, VAT) or as a block the space bitmap marks free or in '
-        'use; on a write-once disc a recorded block no entry has is an earlier version: see udf-history. offsets: 1 to 1000 (numbers, or decimal/0x strings), volume offsets unless disk_offset: true. The '
+        'use; on a write-once disc a recorded block no entry has is an earlier version: see udf-history. offsets: 1 to 1000 (numbers, or decimal/0x strings), volume offsets unless disk_offset: true, or with cluster: '
+        'true (FAT/exFAT, cdexp 1ffcf63+) cluster numbers as exfat_recovery and fat-orphans give them (rows then '
+        'carry cluster). The '
         'first call builds a location table, cached beside the index. cdexp_owner runs it and returns the rows.'
     ),
     "check-volume": (
@@ -2890,8 +2898,12 @@ async def cdexp_owner(
     disk: Disk,
     volume: Volume,
     offsets: Annotated[list[Annotated[int, Field(ge=0)] | Offset], Field(min_length=1, max_length=OWNER_MAX, description=(
-        "Byte offsets to place: search_bytes matches, check-image's unreadable sectors, a carved range's start"))],
+        "Byte offsets to place: search_bytes matches, check-image's unreadable sectors, a carved range's start; or "
+        "cluster numbers, with cluster"))],
     disk_offset: Annotated[bool, Field(description="The offsets are the disk's, not the volume's")] = False,
+    cluster: Annotated[bool, Field(description=(
+        "The numbers are FAT/exFAT cluster numbers (exfat_recovery's, fat-orphans' first_cluster), not byte "
+        "offsets (cdexp 1ffcf63+)"))] = False,
     wait_seconds: WaitSeconds = 30,
 ) -> dict[str, Any]:
     """Which file's data covers each byte offset of a volume (cdexp's owner analysis, cdexp 7c35fa8+): its path,
@@ -2900,7 +2912,8 @@ async def cdexp_owner(
     FAT/exFAT, its cluster and whether it is free; on UDF, the structure or bitmap state there). The first call on a volume builds a location table (cached),
     which can take a while: then the job is returned to follow with cdexp_job_status and cdexp_job_results."""
     started = await cdexp_run_analysis(disk=disk, kind="owner", volume=volume, wait_seconds=wait_seconds,
-                                       options={"offsets": offsets, "disk_offset": disk_offset})
+                                       options={"offsets": offsets, "disk_offset": disk_offset,
+                                                **({"cluster": True} if cluster else {})})
     job = started.get("job") if isinstance(started, dict) else None
     if not isinstance(job, dict) or job.get("status") != "done":
         return started
@@ -2938,6 +2951,8 @@ async def cdexp_run_analysis(
     if not disk_level and volume is None:
         raise ToolError(f"{kind} needs a volume label")
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
+    if kind == "owner" and options.get("cluster"):
+        await _require(OWNER_CLUSTER_FEATURE, "1ffcf63, declared in cda2cb9")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
                            or {"moved", "deleted"} & set(options.get("only") or [])):
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered

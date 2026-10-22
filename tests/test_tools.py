@@ -2660,6 +2660,31 @@ async def test_owner_names_the_file_a_byte_belongs_to(call, monkeypatch):
         await call("cdexp_owner", disk="hidden", volume=label, offsets=[0])
 
 
+async def test_owner_by_cluster_number_only_where_cdexp_declares_it(call, monkeypatch):
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    text = (await call("cdexp_read_file", disk="hidden", volume=label, path="/README.TXT", max_bytes=24,
+                       encoding="latin-1"))["data"]
+    hit = (await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, encodings=["utf-8"],
+                      case_sensitive=True, max_matches=1))["matches"][0]["offset"]
+    fields = (await call("cdexp_volume_info", disk="hidden", volume=label))["fields"]
+    number = (hit - fields["data_area_offset"]) // fields["bytes_per_cluster"] + 2
+    out = await call("cdexp_owner", disk="hidden", volume=label, offsets=[number], cluster=True, wait_seconds=60)
+    row, = out["rows"]
+    assert row["path"] == "/README.TXT" and int(row["cluster"]) == number
+    with pytest.raises(ToolFailed, match="leave disk_offset out"):
+        await call("cdexp_owner", disk="hidden", volume=label, offsets=[number], cluster=True, disk_offset=True)
+    # An older cdexp (1ffcf63 before cda2cb9 declared it) would read the cluster number as a byte offset: refused.
+    older = [f for f in await srv._features() or [] if f != srv.OWNER_CLUSTER_FEATURE]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no owner-cluster support.*1ffcf63"):
+        await call("cdexp_owner", disk="hidden", volume=label, offsets=[number], cluster=True)
+
+
 async def test_search_bytes_names_the_file_each_hit_falls_in(call):
     label = "at:1048576"
     await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
