@@ -2681,3 +2681,32 @@ async def test_find_notes_noise_and_an_existing_empty_folder(call, monkeypatch, 
     assert "9 of 10" in out["noise_note"] and "udf-history" in out["deleted_dirs_note"]
     quiet = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", exclude="/.Spotlight-V100*")
     assert "noise_note" not in quiet
+
+
+async def test_recycle_bin_is_an_analysis(call, indexed_ntfs, monkeypatch):
+    out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="recycle-bin", wait_seconds=30)
+    assert out["job"]["status"] == "done" and out["formats"] == ["csv", "json"]
+    assert "original_path" in (await call("cdexp_analysis_help", kind="recycle-bin"))["help"]
+
+    async def old():
+        return ["raw-read"]
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no recycle-bin support.*6eef35f"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="recycle-bin")
+
+
+async def test_network_says_where_else_an_address_is_kept(call, monkeypatch):
+    real_get = srv.client.get
+    found = [{"location": "system", "adapters": [{"name": "Wireless", "addresses": []}], "profiles": []}]
+
+    async def get(*segments, params=None):
+        if segments[-1] == "network":
+            return {"volume": "0", "found": [dict(f) for f in found]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    assert "WZCSVC" in out["where_else"] and "Look@LAN" in out["where_else"]
+    found[0]["adapters"][0]["addresses"] = ["192.168.1.111"]
+    assert "where_else" not in await call("cdexp_network", disk="ntfs", volume="0")

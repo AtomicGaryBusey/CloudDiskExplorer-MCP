@@ -143,8 +143,10 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset"}),
+    "recycle-bin": frozenset(),
 }
 OWNER_MAX = 1000
+NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f"}
 DIFF_FEATURE = "diff-filters"
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
@@ -154,7 +156,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "index-slack": ["csv", "json", "bodyfile"], "timeline": ["bodyfile"], "collect": ["txt"],
     "diff": ["txt", "json"], "check-archive": ["txt", "json", "csv"], "pageranges": ["txt"],
     "check-disk": ["txt", "json"], "check-image": ["txt", "json"], "fat-orphans": ["csv", "json"],
-    "udf-history": ["csv", "json"], "owner": ["csv", "json"],
+    "udf-history": ["csv", "json"], "owner": ["csv", "json"], "recycle-bin": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -164,7 +166,7 @@ DISK_ANALYSES: dict[str, frozenset[str]] = {
 AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
-    "udf-history", "owner",
+    "udf-history", "owner", "recycle-bin",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -2287,7 +2289,16 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     earlier networks; adapters with an address first. Remembered networks: name, wired or wireless, category,
     gateway MAC, and first and last connected, which are LOCAL time as Windows writes them (read the zone with
     cdexp_timezone). An adapter with no lease recorded has no address here: look for it in other artifacts."""
-    return await _windows_findings(disk, volume, "network", NETWORK_TIMES, ("profiles", "adapters"))
+    data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, ("profiles", "adapters"))
+    adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
+    if adapters and not any(a.get("addresses") for a in adapters):
+        data["where_else"] = ("no adapter has an address in the registry (no DHCP lease kept, or a static address "
+                              "elsewhere). Other places that record one: network tools' settings files (Look@LAN, "
+                              "mIRC, FTP clients) under Program Files and the profile's Application Data, setup "
+                              "and DHCP logs under /Windows, saved packet captures (cdexp_file_types finds pcap), "
+                              "and on Windows XP the wireless settings under SOFTWARE\\Microsoft\\WZCSVC "
+                              "(cdexp_registry). XP keeps no adapter MAC in the registry")
+    return data
 
 
 REG_LIMIT = 500
@@ -2649,7 +2660,8 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         result["recycle_bin"] = {"index_files": len(recycled), "paths": recycled[:TRIAGE_SAMPLES],
                                  "note": ("files moved to the Recycle Bin: INFO2 (Windows XP and earlier) lists them "
                                           "all; each $I file (Vista and later) holds one original path, size and "
-                                          "deletion time beside its $R copy. Read them with cdexp_read_file")}
+                                          "deletion time beside its $R copy. cdexp_run_analysis kind recycle-bin (cdexp 6eef35f+) "
+                                          "lists every one, with deletion times")}
     if metadata and metadata.get("notes"):
         result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format
     if fs_type != "ntfs":
@@ -2728,6 +2740,12 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
 
 
 ANALYSIS_HELP: dict[str, str] = {
+    "recycle-bin": (
+        "recycle-bin (any file system, cdexp 6eef35f+): every item the Recycle Bin's records name, from each INFO2 "
+        '(Windows XP and earlier) and $I file (Vista and later) the index has, live or deleted: original_path, '
+        'deleted (UTC), size, format, user (the SID folder), record and drive (INFO2), purged, contents (the Dc1.exe '
+        'or $R... copy beside it) and contents_kind (file, dir, file (deleted), not on the volume). No options.'
+    ),
     "owner": (
         "owner (any file system, cdexp 7c35fa8+): which file's data covers each byte offset: one row per file (path, "
         'stream, deleted, offset_in_file, extent; a byte of $MFT adds mft_record and mft_record_is; claimed: a '
@@ -2888,8 +2906,8 @@ async def cdexp_run_analysis(
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
-    if kind in ("fat-orphans", "udf-history", "owner"):  # an older cdexp has no such kind
-        await _require(kind, {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8"}[kind])
+    if kind in NEWER_KINDS:  # an older cdexp has no such kind
+        await _require(kind, NEWER_KINDS[kind])
     options = dict(options or {})
     disk_level = kind in DISK_ANALYSES
     if disk_level and volume is not None:
