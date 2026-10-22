@@ -95,6 +95,8 @@ OS_NOISE = ("/.Spotlight-V100", "/.fseventsd", "/System Volume Information", "/$
 FIND_DEFAULT = 200
 READ_DEFAULT, READ_MAX = 64 * 1024, 1024 * 1024
 OFFSET_MAX = 256 * 1024 * 1024
+OFFSET_NOTE = ("the bytes before offset were read too and discarded (a file is always read from its start): read "
+               "the next part with one larger max_bytes rather than several small windows")
 RESULT_DEFAULT, RESULT_MAX = 100, 5000
 READ_FILES_MAX = 100
 WAIT_MAX = 60.0
@@ -384,6 +386,10 @@ async def _volume_start(disk: str, volume: str) -> int | None:
 
 # -- index and browsing -----------------------------------------------------------------------
 
+INDEX_REUSED_NOTE = ("a complete index already existed and was kept, not built again (so no job and no build time); "
+                     "rebuild: true builds it anew. A job's build time is always a new build: a quick one read a "
+                     "small volume, or disk data cdexp had already cached")
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                                       open_world_hint=True))
 @cdexp_errors
@@ -394,6 +400,9 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
     only cdexp's cache, but a large volume can take minutes and hundreds of MB."""
     started = await _with_job(await client.post("disks", disk, "volumes", volume, "index",
                                                 body={"rebuild": True} if rebuild else {}))
+    if isinstance(started, dict) and started.get("indexed") and not started.get("job"):
+        # cdexp answers job null and indexed true only when it kept a complete index; a job always builds anew.
+        started = {**started, "reused": True, "reused_note": INDEX_REUSED_NOTE}
     if isinstance(started, dict) and started.get("job"):
         started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
         job = started["job"]
@@ -628,7 +637,8 @@ async def cdexp_find(
                                             "itself), for example /Users")] = "/",
     kind: Annotated[list[FindKind] | None, Field(description="Only entries of these kinds")] = None,
     exclude: Annotated[str, Field(description="Leave out entries whose whole path matches this pattern (* and ?, "
-                                              "ASCII case ignored), for example /.Spotlight-V100*")] = "",
+                                              "* crossing /, ASCII case ignored), for example /.Spotlight-V100*; by "
+                                              "name at any depth: */NAME")] = "",
     utc_offset: Annotated[str, Field(max_length=10, description=(
         "exFAT (cdexp d9a71cf+): only entries with a time recorded at this UTC offset, for example \"+04:00\", "
         "\"-0430\", \"UTC-5\", \"UTC\", or \"none\" for times recorded without one (the writer's local "
@@ -726,7 +736,9 @@ async def cdexp_read_file(
         "directory's hidden $DATA stream), before-recall (a deduplicated file as the chunk store holds it). "
         "NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the ordinary contents and the "
         "others are refused"))] = "",
-    offset: Annotated[int, Field(ge=0, le=OFFSET_MAX, description="Bytes to skip (read through, so keep it small)")] = 0,
+    offset: Annotated[int, Field(ge=0, le=OFFSET_MAX, description=(
+        "Bytes to skip. Each call reads the file from its start and discards them, so one call with a large "
+        "max_bytes costs less than many small windows"))] = 0,
     max_bytes: Annotated[int, Field(ge=1, le=READ_MAX)] = READ_DEFAULT,
     encoding: TextEncoding = "auto",
     strings_min_length: StringsMin = 4,
@@ -748,6 +760,9 @@ async def cdexp_read_file(
     # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
     out = {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
            "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more}
+    if offset:
+        # cdexp's download has no range: client.download reads from byte 0 and drops what comes before offset.
+        out["offset_note"] = OFFSET_NOTE
     return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length)}
 
 
@@ -1145,7 +1160,8 @@ async def cdexp_search_file(
         "text, not UTF-16); found exactly when a match is at most 4 KB long. . matches any byte but a "
         "newline (see dotall), NUL included"))] = False,
     multiline: Annotated[bool, Field(description="regex: ^ and $ match at the start and end of each line, as "
-                                                 "grep does")] = True,
+                                                 "grep does. $ is before \\n only, so on CRLF text .*$ keeps the \\r: "
+                                                 "match lines with [^\\r\\n]*, end with (?=\\r?$)")] = True,
     dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
     case_sensitive: bool = False,
     encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
@@ -1293,7 +1309,9 @@ async def cdexp_search_bytes(
         "pattern is a Python regular expression over the bytes as UTF-8 (so it finds ASCII and UTF-8 text, not "
         "UTF-16); found exactly when a match is at most 4 KB long. . matches any byte but a newline (see dotall), "
         "NUL included"))] = False,
-    multiline: Annotated[bool, Field(description="regex: ^ and $ match at the start and end of each line")] = True,
+    multiline: Annotated[bool, Field(description="regex: ^ and $ match at the start and end of each line (on CRLF "
+                                                 "text .*$ keeps the \\r: use [^\\r\\n]*, or end with "
+                                                 "(?=\\r?$))")] = True,
     dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
     case_sensitive: bool = False,
     encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
@@ -1467,12 +1485,13 @@ async def cdexp_search_files(
         "case ignored, whole names (for example *.txt)"))] = "*",
     under: Annotated[str, Field(description="Only files inside this folder (at any depth), for example /Users")] = "/",
     deleted: Deleted = "include",
-    exclude: Annotated[str, Field(description="Leave out files whose whole path matches this pattern (* and ?), for "
-                                              "example /Windows/*")] = "",
+    exclude: Annotated[str, Field(description="Leave out files whose whole path matches this pattern (* and ?, * "
+                                              "crossing /), for example /Windows/*; by name at any depth: */NAME")] = "",
     regex: Annotated[bool, Field(description="As for cdexp_search_file: a Python regular expression over each "
                                              "file's bytes as UTF-8, found exactly when a match is at most 4 KB "
                                              "long")] = False,
-    multiline: Annotated[bool, Field(description="regex: ^ and $ match at each line")] = True,
+    multiline: Annotated[bool, Field(description="regex: ^ and $ match at each line (on CRLF text .*$ keeps the "
+                                                 "\\r: use [^\\r\\n]*, or end with (?=\\r?$))")] = True,
     dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
     case_sensitive: bool = False,
     encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
@@ -2590,6 +2609,11 @@ TRIAGE_FILTERS: list[tuple[str, str]] = [
 ]
 TRIAGE_SAMPLES = 10
 TRIAGE_ANY_FS = frozenset({"truncated-times"})  # cdexp's _truncated reads timestamps any filesystem has
+TRIAGE_FEW_NAMES = 10
+TRIAGE_FAT_HINT = ("this FAT volume's index holds few or no names: a reformatted volume, or deleted folders, leave "
+                   "their directories in free clusters, which the index does not read. Run cdexp_run_analysis kind "
+                   "fat-orphans (it reads all free space), and check-disk for an earlier file system outside the "
+                   "partition")
 
 
 @mcp.tool(annotations=READ)
@@ -2673,7 +2697,13 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     }.get(fs_type or "", [])
     suggestions += ["check-disk, disk-level (data outside every partition: a reformatted or repartitioned disk "
                     "leaves earlier file systems there)"]
-    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type,
+    # An empty or nearly empty FAT index is where a reformat shows: say so first, not only in suggested_analyses.
+    hint: dict[str, str] = {}
+    if fs_type == "fat":
+        every, _ = await client.get(*segments, params={"pattern": "*"})
+        if sum(1 for r in every if not r.get("stream")) < TRIAGE_FEW_NAMES:
+            hint["hint"] = TRIAGE_FAT_HINT
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type, **hint,
                               "deleted": deleted, "anomalies": anomalies, "anomalies_checked": checked,
                               "suggested_analyses": suggestions}
     if recycled:

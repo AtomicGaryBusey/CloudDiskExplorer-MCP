@@ -2800,3 +2800,62 @@ async def test_job_results_translate_cli_words_found_in_rows(call, monkeypatch):
     monkeypatch.setattr(srv.client, "get", get)
     out = await call("cdexp_job_results", job_id="1-1")
     assert out["notes_here"] == [srv.CLI_WORDS["inner:DISK_A#"]]
+
+
+# -- real-world round 11 friction ------------------------------------------------------------------
+
+async def test_exclude_by_name_at_any_depth_is_star_slash_name(call):
+    # The descriptions' advice: exclude matches the whole path, and */NAME leaves a name out at any depth.
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    every = {e["path"] for e in (await call("cdexp_find", disk="fat", volume="0", pattern="*", limit=500))["entries"]}
+    assert "/README.TXT" in every
+    left = {e["path"] for e in (await call("cdexp_find", disk="fat", volume="0", pattern="*", limit=500,
+                                           exclude="*/readme.txt"))["entries"]}
+    assert left == every - {"/README.TXT"}
+    searched = await call("cdexp_search_files", disk="fat", volume="0", pattern="hello", exclude="*/README.TXT")
+    assert not any(f["path"] == "/README.TXT" for f in searched["files"])
+    tools = {t.name: t for t in await srv.mcp.list_tools()}
+    for name in ("cdexp_find", "cdexp_search_files"):
+        assert "*/NAME" in tools[name].input_schema["properties"]["exclude"]["description"]
+
+
+async def test_crlf_hint_in_the_multiline_descriptions_holds(call):
+    # README.TXT is "hello from a floppy\r\n": .*$ keeps the \r, [^\r\n]* and (?=\r?$) leave it out.
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+
+    async def lengths(pattern: str) -> list[int]:
+        out = await call("cdexp_search_file", disk="fat", volume="0", path="/README.TXT", pattern=pattern,
+                         regex=True, context=0)
+        return [m["length"] for m in out["matches"]]
+
+    assert await lengths("floppy$") == [] and await lengths("floppy.*$") == [len("floppy\r")]
+    assert await lengths(r"floppy[^\r\n]*") == await lengths(r"floppy(?=\r?$)") == [len("floppy")]
+    tools = {t.name: t for t in await srv.mcp.list_tools()}
+    for name in ("cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes"):
+        described = tools[name].input_schema["properties"]["multiline"]["description"]
+        assert r"[^\r\n]*" in described and r"(?=\r?$)" in described
+
+
+async def test_read_file_with_an_offset_says_it_was_read_through(call, indexed_ntfs):
+    at = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=4096, max_bytes=16)
+    assert at["offset_note"] == srv.OFFSET_NOTE and at["bytes"] == 16
+    assert "offset_note" not in await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", max_bytes=16)
+
+
+async def test_index_volume_says_when_it_kept_an_existing_index(call, indexed_ntfs):
+    kept = await call("cdexp_index_volume", disk="ntfs", volume="0")
+    assert kept["job"] is None and kept["indexed"] is True
+    assert kept["reused"] is True and kept["reused_note"] == srv.INDEX_REUSED_NOTE
+    built = await call("cdexp_index_volume", disk="ntfs", volume="0", rebuild=True, wait_seconds=60)
+    assert built["job"]["status"] == "done" and "reused" not in built
+
+
+async def test_triage_on_a_fat_index_with_few_names_points_to_fat_orphans_first(call, indexed_ntfs, monkeypatch):
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    assert "hint" not in await call("cdexp_triage", disk="fat", volume="0")  # the floppy has enough names
+    monkeypatch.setattr(srv, "TRIAGE_FEW_NAMES", 10 ** 6)
+    out = await call("cdexp_triage", disk="fat", volume="0")
+    assert out["hint"] == srv.TRIAGE_FAT_HINT and "fat-orphans" in out["hint"]
+    keys = [k for k in out if k != "_untrusted"]
+    assert keys.index("hint") == keys.index("fs_type") + 1  # seen before the counts and the suggestions
+    assert "hint" not in await call("cdexp_triage", disk="ntfs", volume="0")
