@@ -288,11 +288,18 @@ friction logs show what to fix next. A run costs roughly $1 to $2.
 
 ### On real cases
 
-`evals/realworld/run.sh` gives the same kind of agents three public forensic cases, read over HTTPS:
+`evals/realworld/run.sh` gives the same kind of agents six public forensic cases, read over HTTPS
+(`CASES="..."` runs only some of them):
 - NIST's Hacking Case laptop, with the case's own questions;
 - the 2012 NGDC scenario's USB drive, imaged on 2012-07-03 and 2012-07-16, to say what changed;
 - two removable media from NIST's Data Leakage Case, one of them reformatted. It tests whether an agent
-  reports "not determined" rather than "no evidence".
+  reports "not determined" rather than "no evidence";
+- the Data Leakage Case's Windows 7 PC: registry, browsers, Outlook, USB and cloud traces, the Recycle Bin
+  and a shadow copy, scored against NIST's published answers;
+- a Windows 10 desktop from the Africa Digital Forensics CTF 2021 (week 1): Recycle Bin `$I` records, Chrome,
+  Edge and Brave history, FileZilla, PowerShell history, prefetch and photo metadata;
+- a compromised Ubuntu 14.04 web server from Ali Hadi's Linux forensics workshop: ext4 on LVM, logs,
+  accounts and a web shell.
 
 Over three rounds on 2026-10-21, the agents answered the Hacking Case's published questions from the
 evidence, without outside knowledge. That covers the owner, computer name, network addresses, hacking
@@ -309,6 +316,10 @@ No image is copied into this repository; the evaluations read them from where th
   cite: Simson Garfinkel, Paul Farrell, Vassil Roussev and George Dinolt, "Bringing science to digital
   forensics with standardized forensic corpora", *Digital Investigation* 6 (2009), S2-S11, proceedings of
   DFRWS 2009, Montreal, [doi:10.1016/j.diin.2009.06.016](https://doi.org/10.1016/j.diin.2009.06.016).
+- **Ali Hadi** (Champlain College), for the compromised web server of his OSDFCon 2019 Linux forensics
+  workshop, published on the [Internet Archive](https://archive.org/details/case1-webserver).
+- **[DFIR.Science](https://dfir.science)** and the organisers of the **Africa Digital Forensics CTF 2021**, for
+  the week 1 Windows 10 image, published on the [Internet Archive](https://archive.org/details/africa-dfirctf-2021-WK01).
 
 ## License
 

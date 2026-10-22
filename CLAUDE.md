@@ -349,8 +349,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   this server's words, and evidence text in them would read as trusted (security review, 2026-10-21).
   A Windows system finding is still preferred, but any other system hive or zone with a different standard
   offset is named in `caution` (a SYSTEM hive planted on a phone's volume, or \\Windows beside \\WINNT).
-- Real-world evaluation: `evals/realworld/run.sh`, three public cases over HTTPS. Credit NIST CFReDS and
-  Digital Corpora (with its citation) wherever docs mention their images.
+- Real-world evaluation: `evals/realworld/run.sh`, six public cases over HTTPS (`CASES` picks some). Credit NIST
+  CFReDS, Digital Corpora (with its citation), Ali Hadi (the Linux web server) and DFIR.Science with the Africa
+  Digital Forensics CTF 2021 (the Windows 10 desktop) wherever docs mention their images. The new cases'
+  answers: NIST's `leakage-answers.pdf` (Data Leakage PC); the CTF's published week 1 questions with solvers'
+  write-ups (Windows 10); the workshop's case and public write-ups of it (web server: no official key).
 
 - Real-world round 11 (2026-10-22, cdexp 99d1d99; 31/39/45 turns, all succeeded): check-disk's earlier-FAT32 naming was
   used at once on rm#2. From its friction: cdexp's notes name CLI options and API routes (`--extract`, `-v at:`, the
