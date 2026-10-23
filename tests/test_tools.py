@@ -3741,9 +3741,7 @@ async def test_new_kinds_are_refused_where_cdexp_does_not_declare_them(call, mon
     ("browser-history", {"kinds": ["visit", "bookmark"]}, "kinds: a list"),
     ("browser-history", {"after": 1709294400}, "after: an ISO 8601"),
     ("browser-history", {"before": ["2024"]}, "before: an ISO 8601"),
-    ("exif", {}, "exif needs path"),
-    ("exif", {"path": ""}, "exif needs path"),
-    ("exif", {"path": [" "]}, "exif needs path"),
+    # exif with no path: allowed where cdexp declares exif-default-path (f0b1ecb), refused before (test_round22).
     ("execution", {"sources": "amcache"}, "sources: a list of userassist, shimcache, amcache"),
     ("execution", {"sources": ["prefetch"]}, "sources: a list"),
     ("execution", {"path": "/Windows"}, "does not take path"),
@@ -3885,7 +3883,12 @@ async def _journal(call, options: dict) -> list[dict]:
     started = await call("cdexp_run_analysis", disk="timecheck", volume="0", kind="journal", options=options,
                          wait_seconds=60)
     assert started["job"]["status"] == "done", started["job"]
-    return (await call("cdexp_job_results", job_id=started["job"]["id"], limit=5000))["rows"]
+    rows, offset = [], 0
+    while offset is not None:  # pages stop at the budget (cdexp 0f1c65c's file_now made rows longer)
+        page = await call("cdexp_job_results", job_id=started["job"]["id"], offset=offset, limit=5000)
+        rows += page["rows"]
+        offset = page["next_offset"]
+    return rows
 
 
 async def test_journal_filters_reach_cdexp(call):

@@ -7,8 +7,11 @@
 #   evals/realworld/run.sh [OUTDIR]     (needs: claude, uv, network; capped at $5 per case)
 #   CASES="linux-webserver data-leakage-pc" evals/realworld/run.sh [OUTDIR]     (only those cases)
 #
-# cdexp's config and caches live in OUTDIR, never in the user's real ones; so do exports (OUTDIR/CASE/exports).
-# Each case keeps its whole session as OUTDIR/CASE/transcript.jsonl (stream-json: every tool call and result, for
+# Each case runs in a folder with a neutral name, OUTDIR/caseN (round 22: the agent's working directory, which Claude
+# Code puts in its system prompt, named the case); OUTDIR/cases.tsv maps each caseN to its case's name, and the last
+# lines printed say where each report is. CASES still takes the cases' names. Below, CASE_DIR is OUTDIR/caseN.
+# cdexp's config and caches live in OUTDIR, never in the user's real ones; so do exports (CASE_DIR/exports).
+# Each case keeps its whole session as CASE_DIR/transcript.jsonl (stream-json: every tool call and result, for
 # scoring which tools ran), out.json (the stream's final result message: result, subtype, num_turns, duration_ms,
 # total_cost_usd) and report.md (that message's result text).
 #
@@ -59,6 +62,19 @@ case "$OUT/" in
 esac
 CASES=${CASES:-hacking-case usb-drive-diff data-leakage windows10-desktop linux-webserver data-leakage-pc}
 
+dir_of() {  # dir_of CASE: the case's neutral folder name, fixed per case so that rounds compare
+  case "$1" in
+    hacking-case) echo case1 ;; usb-drive-diff) echo case2 ;; data-leakage) echo case3 ;;
+    windows10-desktop) echo case4 ;; linux-webserver) echo case5 ;; data-leakage-pc) echo case6 ;;
+    *) echo "unknown case: $1" >&2; return 2 ;;
+  esac
+}
+: > "$OUT/cases.tsv"
+for task in $CASES; do
+  dir=$(dir_of "$task") || exit 2
+  printf '%s\t%s\n' "$dir" "$task" >> "$OUT/cases.tsv"
+done
+
 # Open each image once before the agent does, and retry: a remote read that times out while cdexp sniffs the format
 # made it open an E01 as a raw disk (round 14, two cases void), and cdexp keeps a disk as first opened. This also warms
 # the case's cache. An E01 that never reads as one fails its case instead of handing an agent a raw disk.
@@ -77,7 +93,7 @@ preflight() {  # preflight CASE_DIR NAME URL
 
 setup() {  # setup CASE NAME URL [NAME URL ...]; skipped unless CASE is in $CASES
   case " $CASES " in *" $1 "*) ;; *) return 0 ;; esac
-  case_dir="$OUT/$1"; shift
+  case_dir="$OUT/$(dir_of "$1")"; shift
   mkdir -p "$case_dir" "$case_dir/exports"
   while [ $# -gt 0 ]; do
     CDEXP_CONFIG="$case_dir/config" CDEXP_CACHE="$case_dir/cache" "$CDEXP" add "$1" "$2" > /dev/null
@@ -106,11 +122,12 @@ setup linux-webserver webserver https://archive.org/download/case1-webserver/Web
 setup data-leakage-pc pc https://cfreds-archive.nist.gov/data_leakage_case/images/pc/cfreds_2015_data_leakage_pc.E01
 
 for task in $CASES; do
-  [ -e "$OUT/$task/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$OUT/$task/report.md"; continue; }
-  (cd "$OUT/$task" && claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config mcp.json --tools "" \
+  dir="$OUT/$(dir_of "$task")"
+  [ -e "$dir/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$dir/report.md"; continue; }
+  (cd "$dir" && claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config mcp.json --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format stream-json --verbose \
     --max-budget-usd 5 < /dev/null > transcript.jsonl 2> err.txt || echo "claude exited with status $?" >> err.txt
-   finish "$OUT/$task") &
+   finish "$dir") &
 done
 wait
-for task in $CASES; do echo "$task: $OUT/$task/report.md"; done
+for task in $CASES; do echo "$task: $OUT/$(dir_of "$task")/report.md"; done

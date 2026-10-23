@@ -476,6 +476,24 @@ before relying on it. When it was created, it matched an independent `ast` count
   cdexp_file_types. Blind examinations hide image part names and E01 labels (above). where's eq true/false on cells
   that are never booleans gives `where_bool_note` (use {"exists": true}); evtx's note and message counts share one
   pattern (a path with ";" keeps its note in both). 27 more mutants, all killed.
+- Round 22 (2026-10-23, the first blind round: no case names in the server's text, neutral answer routes): the burns,
+  the 17 renamed documents (shadow_note, then cdexp_file_types) and the laptop's IP (network where_else) were all found
+  blind. From its friction: `where` `not` and `not_prefix` take a list (none may match), `contains`/`not_contains` test
+  a list cell's elements (a scalar cell is a list of one; a list of values: each / none), and `where_list_note` says a
+  text test reads a list as its JSON text ("A | B" matches nothing); cdexp_job_results `count_only` (matched, no rows)
+  and `max_cell_chars` (cut mark `[...cut]`, `cells_cut`); a CD-ROM shortcut target gets `BURN_CDROM_NOTE` (read, not
+  written) and only the Burn\Burn staging folder gets BURN_NOTE; `counts_by_pattern` with count_only and a list of
+  literals (Searcher.pattern_counts, chained-exact against finditer); search_bytes names `recovered_job` (a finished
+  fat-orphans or udf-history job this server started that `recovered` would take); `evtx_sort_note` (no sort in
+  cdexp_job_results: evtx's own sort "time"); check-archive with options names zipscan. cdexp f0b1ecb: prefetch `name`
+  (feature prefetch-names, refused without), exif with no path (exif-default-path; without it still refused).
+  confirm_cost now covers exif with no path or over one user's folder, and prefetch with no path or name when the
+  index has over 150 .pf files in /Windows/Prefetch (one find; unknown counts never refuse). The eval harness runs each
+  case in OUTDIR/caseN (cases.tsv maps them), since the cwd named the case. cdexp 0fac667: doc-meta `recovered: true` (a
+  boolean, unlike search_bytes' and owner's job ID; feature doc-meta-recovered, refused without it), with a cost_note on
+  ext volumes (ext-deleted is slow); where cdexp declares it, a doc-meta that read nothing points at it first
+  (`DOC_META_RECOVERED_FIRST`), before cdexp_file_types and cdexp_export_range. Mutation-checked (37 mutants, all
+  killed) in `tests/test_round22.py`; the page-room term for `recovered_note` is not tested.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

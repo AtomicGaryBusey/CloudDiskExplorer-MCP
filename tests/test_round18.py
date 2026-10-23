@@ -382,4 +382,4 @@ async def test_cd_rom_shortcut_rows_point_to_the_burn_timeline(call, monkeypatch
     # Round 20: the CD-ROM lnk rows ("IAMAN CD") came back at call 22, the Burn\Burn rows only at call 64.
     _job(monkeypatch, [{"target_path": "D:\\de\\x.zip", "drive_type": drive_type, "n": 1}], "lnk")
     out = await call("cdexp_job_results", job_id="1-1")
-    assert out.get("burn_note") == (srv.BURN_NOTE if noted else None)
+    assert out.get("burn_note") == (srv.BURN_CDROM_NOTE if noted else None)  # round 22: read, not burned

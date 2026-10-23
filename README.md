@@ -248,10 +248,12 @@ It was last checked against cdexp `d17c205`.
 | `cdexp_run_analysis` kind `evtx` (Windows event logs, filtered by ID, provider and time) | `d68dcbd` (feature `evtx`) |
 | `cdexp_find` `created_after`, `created_before`, `modified_after`, `modified_before` | `aebe4e8` (feature `find-times`; refused on older builds, which would ignore them) |
 | kinds `browser-history` (`593f0bd` adds IE WebCacheV01), `lnk`, `jumplists`, `shellbags`, `exif`, `prefetch`, `execution`, `logins`; `cdexp_usb`; Linux accounts; ext `owner` | `680e986`, `4256231`, `eb3e5a3`, `ab27b9e`, `0751703`, `40edaca` (each refused unless its feature is declared) |
+| prefetch `name` (executable name patterns: only their .pf files are read); exif with no `path` (every file the index names as an image), with progress and cancel | `f0b1ecb` (features `prefetch-names`, refused without it: an older build reads every file; `exif-default-path`, without it exif still needs a path) |
 | kinds `ext-deleted`, `ext-journal` (deleted ext inodes; what the jbd2 journal holds) | `a91f4c8` (features of the same names) |
 | kind `text-logs` (Linux syslog, auth.log, Apache in UTC, with each syslog line's year source) | `1781389` (feature `text-logs`) |
 | kind `doc-meta` (Office documents' own properties: OLE property sets and OOXML docProps) | `5c37dfc` (feature `doc-meta`) |
 | doc-meta `by_content` (under the folders in `path`, also files whose first bytes are OLE or OOXML: renamed documents) | `45f7359` (feature `doc-meta-by-content`; refused without it: an older build ignores it and selects by name) |
+| doc-meta `recovered` (true: also the documents only the volume's recovery finds: fat-orphans, udf-history, ext-deleted) | `0fac667` (feature `doc-meta-recovered`; refused without it: an older build ignores it) |
 | `mail` reading Thunderbird mbox and Outlook Express .dbx (deleted messages still in the file as orphans) | `998fdaa`, `8669886` (features `mail-mbox`, `mail-dbx`) |
 | journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | journal `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved`, the `renamed_from` column | `26fbabd` (feature `journal-filters`; refused on older builds, which would ignore them) |
