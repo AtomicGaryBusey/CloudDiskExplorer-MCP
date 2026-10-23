@@ -2393,11 +2393,10 @@ async def test_analysis_help_gives_each_kinds_options(call):
 
 
 def test_evtx_help_names_the_system_log_ids_round_13_missed():
-    # Devices and shutdowns. No burn event ID is claimed: "113 (cdrom) a disc burned" came from a scorer, not from
-    # NIST's key or any source found, and was removed (round 19).
+    # Burns (113, cdrom: NIST's Data Leakage answers, Q32), devices and shutdowns.
     help_ = srv.ANALYSIS_HELP["evtx"]
-    assert all(re.search(rf"\b{i}\b", help_) for i in (20001, 20003, 6005, 6006, 6008))
-    assert "113" not in help_ and "cdrom" not in help_ and "UserPnp" in help_ and len(help_) < 1300
+    assert all(re.search(rf"\b{i}\b", help_) for i in (113, 20001, 20003, 6005, 6006, 6008))
+    assert "cdrom" in help_ and "UserPnp" in help_ and len(help_) < 1400
 
 
 async def test_decode_time_gives_utc_for_a_local_time_and_its_offset(call):
@@ -4698,7 +4697,7 @@ def test_journal_and_burn_hints():
     assert any(s.startswith("journal") and "closes_only: true" in s and "name or under" in s
                for s in srv.TRIAGE_WINDOWS)
     assert "AppData/Local/Microsoft/Windows/Burn/Burn" in srv.ANALYSIS_HELP["journal"]
-    assert "113" not in srv.ANALYSIS_HELP["evtx"]  # an unverified claim, removed (round 19)
+    assert "[113] (cdrom)" in srv.ANALYSIS_HELP["evtx"] and "Q32" in srv.ANALYSIS_HELP["evtx"]
 
 
 def _posted(monkeypatch) -> list:

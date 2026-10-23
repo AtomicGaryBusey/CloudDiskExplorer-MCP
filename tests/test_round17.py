@@ -172,10 +172,10 @@ async def test_timezone_with_a_unix_zone_points_to_text_logs(call, monkeypatch, 
 
 def test_burn_evidence_is_named_in_triage_and_the_journal_help():
     evtx = next(s for s in srv.TRIAGE_NTFS if s.startswith("evtx"))
-    assert "113" not in evtx and "cdrom" not in evtx  # unverified, removed (round 19)
+    assert "[113]" in evtx and "cdrom" in evtx and "NIST" in evtx  # cited: NIST's Data Leakage answers, Q32
     journal = srv.ANALYSIS_HELP["journal"]
     burn = journal[journal.index("Burn/Burn"):]
-    assert "copied in and removed" in burn and "DAT*.tmp" not in burn  # the .tmp names were unverified (round 19)
+    assert all(name in burn for name in ("DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp", "Q32"))
 
 
 def _job(monkeypatch, rows: list[dict], analysis: str = "evtx", total: int | None = None) -> None:

@@ -53,10 +53,9 @@ async def test_job_results_point_burn_folder_rows_at_the_journal_and_evtx(call, 
     assert out.get("burn_note") == (srv.BURN_NOTE if burned else None)
     finished = await srv._finished(_done("recycle-bin"))
     assert finished.get("burn_note") == (srv.BURN_NOTE if burned else None)
-    for words in ("journal", "under", "IMAPI CD-Burning COM Service", "Service Control Manager", "also starts at boot"):
+    # Sourced from NIST's Data Leakage answers, Q32-Q33 (a round-19 "correction" misread the key and removed them).
+    for words in ("journal", "under", "DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp", "[113]", "cdrom", "NIST"):
         assert words in srv.BURN_NOTE
-    for claim in ("113", "cdrom", "DAT*.tmp"):  # unverified claims, removed (round 19)
-        assert claim not in srv.BURN_NOTE
     assert "informant" not in str(out.get("burn_note"))  # fixed text, never the row's path
 
 
@@ -95,7 +94,7 @@ async def test_job_results_point_mail_rows_at_the_mail_analysis(call, monkeypatc
 async def test_a_finished_evtx_job_lists_the_ids_that_matter(monkeypatch):
     _job(monkeypatch, [{"event_id": 1}], "evtx")
     out = await srv._finished(_done("evtx"))
-    assert "113" not in srv.EVTX_IDS_NOTE  # unverified, removed (round 19)
+    assert "113 (cdrom)" in srv.EVTX_IDS_NOTE
     for event_id in (4624, 4625, 4634, 7045, 1102, 6005, 6006, 6008, 20001, 20003):
         assert re.search(rf"\b{event_id}\b", out["evtx_note"]), event_id
     assert "evtx_note" not in await srv._finished(_done("journal"))
@@ -369,3 +368,12 @@ async def test_paging_past_the_end_says_where_the_last_row_is(call, monkeypatch)
     assert matched["matched"] == 3 and matched["past_end_note"].endswith("there are 3, so the last is at offset 2")
     _job(monkeypatch, [], "recycle-bin", columns=["n"])
     assert "past_end_note" not in await call("cdexp_job_results", job_id="1-1", offset=4)
+
+
+
+@pytest.mark.parametrize("drive_type, noted", [("CD-ROM", True), ("cdrom", True), ("fixed", False), (None, False)])
+async def test_cd_rom_shortcut_rows_point_to_the_burn_timeline(call, monkeypatch, drive_type, noted):
+    # Round 20: the CD-ROM lnk rows ("IAMAN CD") came back at call 22, the Burn\Burn rows only at call 64.
+    _job(monkeypatch, [{"target_path": "D:\\de\\x.zip", "drive_type": drive_type, "n": 1}], "lnk")
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out.get("burn_note") == (srv.BURN_NOTE if noted else None)

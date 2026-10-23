@@ -415,10 +415,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   their own notes; whole-journal, prefetch and large-exif starts carry a `cost_note`. `latin-1` searches raw bytes
   (each character U+0000-U+00FF one byte). Summary notes come whole only at offset 0; jumplists and lnk default to a
   compact column set; diff takes noise. cdexp_match_hashes pages groups and says N of M.
-- **Verify a scorer's domain claims before shipping them as guidance (2026-10-23).** "Event 113 (cdrom) = a disc burned"
-  and IMAPI's "DAT/FIL/POST*.tmp" staging names came from a scoring agent in round 13, not from NIST's key or any source
-  found, and went into evtx's help, triage and BURN_NOTE for five rounds. Round 19's agent found no 113 events and said
-  so; the key's burn times match the journal's Burn\Burn staging instead. Removed; tests now assert they are absent.
+- **Burn evidence, and a correction undone (2026-10-23).** NIST's Data Leakage answers (Q32-Q33) say Windows' own
+  burning, mastered type, logs System event 113 (cdrom) and leaves DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the
+  journal under Burn\Burn. ef29b9f removed those as a scorer's invention after a check that piped grep through `head`
+  and missed Q32; round 20's scorer found them, and they are back, cited to Q32 and hedged (round 19's evtx returned no
+  113 rows from that image, asked of cdexp). The lesson stands both ways: ground a claim in the source, and read the
+  whole source before calling one unsourced. BURN_NOTE also fires on CD-ROM targets (lnk, jumplists).
 - Round 19 (2026-10-23, the best round: no inventions, DL PC burns reconstructed against the key's real timeline):
   cdexp_job_results `distinct` (value counts, paged; with where); MAIL_NOTE names the folder to pass (files passed by
   name are the only ones read: the Hacking Case agent passed two .dbx and got 1 message); `waited_seconds`;
