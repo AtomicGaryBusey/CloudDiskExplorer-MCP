@@ -182,9 +182,9 @@ async def test_slow_whole_runs_on_large_volumes_need_confirm_cost(call, monkeypa
     else:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
         assert len(started) == 1
-    for words in ("under", "since", "until", "name", "ref", "closes_only", "about 7 minutes", "confirm_cost: true"):
+    for words in ("under", "since", "until", "name", "ref", "closes_only", "many minutes over a network", "confirm_cost: true"):
         assert words in srv.COST_REFUSED["journal"]
-    assert "about 9 minutes" in srv.COST_REFUSED["exif"] and "/Users" in srv.COST_REFUSED["exif"]
+    assert "many minutes over a network" in srv.COST_REFUSED["exif"] and "/Users" in srv.COST_REFUSED["exif"]
 
 
 # -- 5: where diagnostics -------------------------------------------------------------------------------------

@@ -185,7 +185,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   `cdexp zone`. Summaries carry `times` only where the raw time misleads (local_times, or a utc of null).
 - **Blind examinations:** `CDEXP_MCP_HIDE_SOURCES=1` replaces each disk's source description (a URL that names
   a public case) in `cdexp_list_disks` and `cdexp_disk_info`; the real-world eval harness sets it, after agents in
-  three rounds said the URL invited outside knowledge. Evidence fields (an E01's case notes) are still shown.
+  three rounds said the URL invited outside knowledge. Since the round 21 review it also hides, in cdexp_disk_info
+  and check-image's summary, a split image's part file names (the count and format kept) and an E01's acquirer labels
+  (`EVIDENCE_LABELS`: description, case number, evidence number, examiner, notes): in a public case they name it
+  (SCHARDT.001, cfreds_2015_data_leakage_pc). Hardware fields (model, serial number) and the stored hashes are
+  evidence and stay. The harnesses also run claude with `--setting-sources ""` (no CLAUDE.md or settings file loads;
+  checked: the MCP server still works), and the real-world one refuses an OUTDIR inside this repository.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
@@ -464,7 +469,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   (\uXXXX, \xNN, \0) gets `pattern_note` ESCAPE_NOTE in all three search tools. where reads a bare number or
   true/false as eq, and takes `not_in` (equal to none; a null cell fails it, counted in dropped_null). cdexp_usb
   converts portable_devices' times and may halve that list with a total. 24 mutants, all killed. Not handled here:
-  cdexp's lnk note named a case's volume label until 959f94f (fixed there).
+  cdexp's lnk note named a case's volume label until 959f94f (fixed there). From its review: answer routes and
+  examples taken from one case are generic too (cdexp_network's where_else named one case's network tools; the
+  registry segments example was another's scanner; file_types' .amr, decode_time's dates, and "round 19 of this
+  server's evaluations" in cost notes), and the denylist has them; SHADOW_NOTE only points at the volume and
+  cdexp_file_types. Blind examinations hide image part names and E01 labels (above). where's eq true/false on cells
+  that are never booleans gives `where_bool_note` (use {"exists": true}); evtx's note and message counts share one
+  pattern (a path with ";" keeps its note in both). 27 more mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

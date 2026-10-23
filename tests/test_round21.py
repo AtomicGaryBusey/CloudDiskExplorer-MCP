@@ -45,7 +45,12 @@ CASES = re.compile(
     r"\bNIST\b|CFReDS|Data[ -]Leakage|Leakage PC|Hacking[ -]Case|Schardt|\bQ[0-9]+\b|Mr\.? ?Evil|Tracy|"
     r"Authorized USB|secret_project|\b[0-9]+ of [0-9]+ in\b|Digital Corpora|DFIR|Ali Hadi|VulnOS|IAMAN|HACKPLANET|"
     r"LG Q7|OSDFCon|usb-0716|spy\.conspirator|Cruzer Fit|LMQ725|\bM57\b|informant|whoknowsme|N-1A9ODN6ZXK4LQ|"
-    r"DESKTOP-0J3S8C2|B4D8-5399|Africa|coralblue|answer key|answers print", re.IGNORECASE)
+    r"DESKTOP-0J3S8C2|B4D8-5399|Africa|coralblue|answer key|answers print|"
+    # Answer routes and examples taken from one case (round 21 review): the Hacking Case's network tools, the Windows
+    # 10 case's scanner (Java writes IPScan as /I/P/Scan), the Data Leakage media's .amr documents, and its dates
+    # (0x46788852 is a DOS time on 2015-03-24); and words telling an agent it is being evaluated.
+    r"Look@LAN|mIRC|/I/P/Scan|\bIPScan\b|\.amr\b|0x46788852|2004-08-|20040819|2015-03-2[0-9]|\bround [0-9]+ of\b|"
+    r"this server's evaluations", re.IGNORECASE)
 
 
 def _walk(value, seen: set[int]):
@@ -100,7 +105,8 @@ async def test_no_agent_visible_text_names_an_evaluation_case():
 async def test_the_case_check_fails_when_a_name_is_put_back(monkeypatch):
     monkeypatch.setattr(srv, "BURN_NOTE", srv.BURN_NOTE + " (NIST's Data Leakage answers, Q32)")
     assert any(CASES.search(t) for w, t in await _visible() if w.endswith("BURN_NOTE"))
-    for leak in ("17 of 17 in a Recycle Bin", "the Hacking Case laptop", "Q33", "CFReDS", "Mr. Evil"):
+    for leak in ("17 of 17 in a Recycle Bin", "the Hacking Case laptop", "Q33", "CFReDS", "Mr. Evil", "(Look@LAN, mIRC)",
+                 "saved as .amr", "In round 19 of this server's evaluations"):
         assert CASES.search(leak), leak
     for fine in ("17 renamed documents", "QWORD", "case-insensitive", "Equals"):
         assert not CASES.search(fine), fine
@@ -130,8 +136,9 @@ async def test_recycle_rows_in_a_shadow_copy_point_at_its_volume_and_file_types(
     assert out.get("shadow_note") == (srv.SHADOW_NOTE if noted else None)
     finished = await srv._finished(_done("1-9", "recycle-bin"))
     assert finished.get("shadow_note") == (srv.SHADOW_NOTE if noted else None)
-    for words in ("LABEL@vssN", "as volume", "cdexp_file_types", "doc-meta", "by_content: true"):
+    for words in ("LABEL@vssN", "as volume", "extension need not be its type: cdexp_file_types"):
         assert words in srv.SHADOW_NOTE
+    assert not any(w in srv.SHADOW_NOTE for w in ("doc-meta", "Recycle.Bin", "Office"))  # review: no prescription
     # The CLI's "-v LABEL@vssN", in the row or the summary's note, is translated for this server's tools.
     here = [h for h in out["notes_here"] if h.startswith("\"read it with -v LABEL@vssN\"")]
     assert len(here) == 1 and "volume \"LABEL@vssN\"" in here[0] and "informant" not in json.dumps(srv.SHADOW_NOTE)
@@ -320,3 +327,134 @@ async def test_a_file_search_carries_the_escape_note(call, monkeypatch):
     out = await call("cdexp_search_file", disk="meta", volume="0", path="/x", pattern="\\u0011x")
     assert out["pattern_note"] == srv.ESCAPE_NOTE
     assert "pattern_note" not in await call("cdexp_search_file", disk="meta", volume="0", path="/x", pattern="x")
+
+
+# -- round 21 review ----------------------------------------------------------------------------------------------
+
+async def test_network_where_else_names_no_product(call, monkeypatch):
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "network":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [{"location": "system", "adapters": [{"name": "a", "addresses": []}]}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    assert "chat or FTP clients" in out["where_else"] and not CASES.search(out["where_else"])
+
+
+E01_IMAGE = ("EnCase image (EWF-E01, 4 segment files; fixed disk; case number 'cfreds_2015_data_leakage_pc'; "
+             "evidence number \"pc 'one'\"; examiner 'Mr. Evil'; acquired 2019-03-14 10:15:20)")
+E01_EVIDENCE = [{"key": "description", "value": "cfreds_2015_data_leakage_pc"}, {"key": "case number", "value": "Q32"},
+                {"key": "examiner", "value": "NIST"}, {"key": "notes", "value": "Schardt laptop"},
+                {"key": "evidence number", "value": "IAMAN"}, {"key": "model", "value": "WDC WD800"},
+                {"key": "stored MD5", "value": "a" * 32}]
+
+
+def _disks(monkeypatch, image: str, evidence: list) -> None:
+    async def get(*segments, params=None):
+        if segments == ("disks",):
+            return [{"name": "pc", "description": "https://cfreds-archive.nist.gov/x/cfreds_2015_data_leakage_pc.E01"}], {}
+        if segments == ("disks", "pc"):
+            return {"name": "pc", "description": "https://cfreds-archive.nist.gov/x/SCHARDT.001", "size": 1 << 30,
+                    "image": image, "evidence": [dict(e) for e in evidence],
+                    "volumes": [{"label": "1", "fs_type": "ntfs", "offset": 0, "size": 1 << 30}]}, {}
+        raise AssertionError(segments)
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+@pytest.mark.parametrize("image", [E01_IMAGE, "split into 8 parts (SCHARDT.001 ...)",
+                                   "split into 3 parts (cfreds (copy).001 ...); " + E01_IMAGE])
+async def test_a_blind_examination_hides_image_part_names_and_acquirer_labels(call, monkeypatch, image):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    _disks(monkeypatch, image, E01_EVIDENCE)
+    info = await call("cdexp_disk_info", disk="pc")
+    disks = await call("cdexp_list_disks")
+    for out in (info, disks):
+        text = json.dumps(out)
+        assert not CASES.search(text) and "SCHARDT" not in text and "cfreds" not in text, text
+    if image.startswith("split"):
+        assert re.match(r"split into [0-9]+ parts \(part names hidden by this server's configuration\)", info["image"])
+    if "EWF-E01" in image:
+        assert "EnCase image (EWF-E01, 4 segment files; fixed disk; case number (hidden" in info["image"]
+        assert "acquired 2019-03-14 10:15:20)" in info["image"]  # the acquisition's time is evidence: kept
+        assert info["image"].count(srv.HIDDEN_LABEL) == 3
+    assert info["description"] == srv.HIDDEN_SOURCE  # the source's own placeholder, not an E01 label's
+    values = {e["key"]: e["value"] for e in info["evidence"]}
+    assert {k for k, v in values.items() if v == srv.HIDDEN_LABEL} == srv.EVIDENCE_LABELS
+    assert values["model"] == "WDC WD800" and values["stored MD5"] == "a" * 32
+
+
+async def test_without_hide_sources_disk_info_is_unchanged(call, monkeypatch):
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    _disks(monkeypatch, E01_IMAGE, E01_EVIDENCE)
+    info = await call("cdexp_disk_info", disk="pc")
+    assert info["image"] == E01_IMAGE and info["evidence"] == E01_EVIDENCE
+
+
+async def test_a_blind_check_image_summary_hides_the_labels(call, monkeypatch):
+    async def job_in(job_id):
+        return "1"
+
+    summary = {"image": E01_IMAGE, "case number": "cfreds_2015", "examiner": "x", "model": "WDC",
+               "text": "image: " + E01_IMAGE + "\ncase number: cfreds_2015\nmodel: WDC\n", "notes": ["1 image checked"]}
+
+    async def get(*segments, params=None):
+        return {"analysis": "check-image", "total": 1, "offset": 0, "columns": [{"key": "what", "label": "what"}],
+                "rows": [{"what": "x"}], "summary": json.loads(json.dumps(summary))}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    out = (await call("cdexp_job_results", job_id="1-1"))["summary"]
+    assert "cfreds" not in json.dumps(out) and out["model"] == "WDC" and out["notes"] == ["1 image checked"]
+    assert out["case number"] == out["examiner"] == srv.HIDDEN_LABEL and "model: WDC" in out["text"]
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV)
+    assert (await call("cdexp_job_results", job_id="1-1"))["summary"]["case number"] == "cfreds_2015"
+
+
+def test_the_eval_harnesses_load_no_claude_md_and_refuse_an_outdir_in_the_repository(tmp_path):
+    import subprocess
+    root = pathlib.Path(__file__).parent.parent
+    for script in ("evals/realworld/run.sh", "evals/run.sh"):
+        text = (root / script).read_text()
+        assert text.count("claude -p") == text.count('claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources ""')
+    inside = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(root / "tests")], capture_output=True,
+                            text=True, env={"PATH": "/usr/bin:/bin", "CASES": " ", "HOME": str(tmp_path)})
+    assert inside.returncode == 2 and "OUTDIR must be outside" in inside.stderr
+    outside = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,
+                             text=True, env={"PATH": "/usr/bin:/bin", "CASES": " ", "HOME": str(tmp_path)})
+    assert outside.returncode == 0, outside.stderr
+
+
+@pytest.mark.parametrize("rows, where, noted", [
+    ([{"recovered": "chunk 3: past the header's count"}, {"recovered": None}], {"recovered": True}, True),
+    ([{"recovered": "chunk 3"}], {"recovered": {"eq": False}}, True),
+    ([{"recovered": False}, {"recovered": "x"}], {"recovered": True}, False),  # booleans are there: no hint
+    ([{"recovered": None}], {"recovered": True}, False),  # nothing set to judge by
+    ([{"recovered": "x"}], {"recovered": "chunk"}, False),
+])
+async def test_true_or_false_against_cells_that_are_not_says_so(call, monkeypatch, rows, where, noted):
+    _job(monkeypatch, rows, "evtx")
+    out = await call("cdexp_job_results", job_id="1-1", where=where)
+    assert out.get("where_bool_note") == (srv.WHERE_BOOL_NOTE if noted else None)
+    assert out.get("where_bool_columns") == (["recovered"] if noted else None)
+    assert '{"exists": true}' in srv.WHERE_BOOL_NOTE and '{"recovered": {"exists": true}}' in srv.EVTX_NOTES_NOTE
+
+
+async def test_evtx_counts_agree_between_the_summary_and_the_message(call, monkeypatch):
+    def unc(path, n):
+        return (f"{path}: {n} record(s) the file header does not account for (recovered from chunks written after "
+                "it was last flushed); each says why in `recovered`")
+
+    notes = ["3 event log file(s)", unc("/A.evtx", 2), "/B.evtx" + srv.EVTX_DIRTY, unc("/weird; path/C.evtx", 1),
+             unc("relative/E.evtx", 4), unc("/F\nnewline.evtx", 4), "/weird;x.evtx" + srv.EVTX_DIRTY]
+    _job(monkeypatch, [{"file": "/a", "recovered": None}], "evtx", notes)
+    out = await call("cdexp_job_results", job_id="1-1")
+    job = srv._job_out({"id": 1, "message": "1 row(s). " + "; ".join(notes)}, 1)
+    assert (out["dirty_headers"], out["uncounted_records_files"]) == (job["dirty_headers"],
+                                                                      job["uncounted_records_files"]) == (1, 2)
+    assert out["summary"]["notes"] == [notes[0], notes[3], notes[4], notes[6]]
+    assert job["message"] == "1 row(s). " + "; ".join([notes[0], notes[3], notes[4], notes[6]])

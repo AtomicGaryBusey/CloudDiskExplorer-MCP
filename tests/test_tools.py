@@ -3049,7 +3049,7 @@ async def test_network_says_where_else_an_address_is_kept(call, monkeypatch):
 
     monkeypatch.setattr(srv.client, "get", get)
     out = await call("cdexp_network", disk="ntfs", volume="0")
-    assert "WZCSVC" in out["where_else"] and "Look@LAN" in out["where_else"]
+    assert "WZCSVC" in out["where_else"] and "chat or FTP clients" in out["where_else"]
     found[0]["adapters"][0]["addresses"] = ["192.168.1.111"]
     assert "where_else" not in await call("cdexp_network", disk="ntfs", volume="0")
 

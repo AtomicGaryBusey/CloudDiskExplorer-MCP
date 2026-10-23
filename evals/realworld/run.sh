@@ -50,6 +50,13 @@ if [ -n "${CDEXP_EVAL_FINISH:-}" ]; then
 fi
 
 OUT=${1:-$(mktemp -d "${TMPDIR:-/tmp}/cdexp-mcp-realworld.XXXXXX")}
+# Never inside this repository: its CLAUDE.md holds the cases' answers, and would load as a parent folder's memory
+# (round 21 review). --setting-sources "" below also keeps every CLAUDE.md and settings file out of the session.
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd -P)
+case "$OUT/" in
+  "$(cd "$PROJECT" && pwd -P)"/*) echo "OUTDIR must be outside $PROJECT (its CLAUDE.md holds answers)" >&2; exit 2;;
+esac
 CASES=${CASES:-hacking-case usb-drive-diff data-leakage windows10-desktop linux-webserver data-leakage-pc}
 
 # Open each image once before the agent does, and retry: a remote read that times out while cdexp sniffs the format
@@ -100,7 +107,7 @@ setup data-leakage-pc pc https://cfreds-archive.nist.gov/data_leakage_case/image
 
 for task in $CASES; do
   [ -e "$OUT/$task/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$OUT/$task/report.md"; continue; }
-  (cd "$OUT/$task" && claude -p "$(cat "$HERE/task-$task.txt")" --strict-mcp-config --mcp-config mcp.json --tools "" \
+  (cd "$OUT/$task" && claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config mcp.json --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format stream-json --verbose \
     --max-budget-usd 5 < /dev/null > transcript.jsonl 2> err.txt || echo "claude exited with status $?" >> err.txt
    finish "$OUT/$task") &

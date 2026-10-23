@@ -355,15 +355,18 @@ EVTX_DIRTY = (": the file header is marked dirty: the log was not closed cleanly
               "and records")
 EVTX_UNCOUNTED = (r": [0-9]+ record\(s\) the file header does not account for \(recovered from chunks written after "
                   r"it was last flushed\); each says why in `recovered`")
-_EVTX_NOTE_DIRTY = re.compile("/.*" + re.escape(EVTX_DIRTY), re.S)
-_EVTX_NOTE_UNCOUNTED = re.compile("/.*" + EVTX_UNCOUNTED, re.S)
-# In a message the notes are joined by "; ": a path holding ";" keeps its note there.
-_EVTX_MESSAGE_DIRTY = re.compile("; /[^;]*" + re.escape(EVTX_DIRTY) + "(?=; |$)")
-_EVTX_MESSAGE_UNCOUNTED = re.compile("; /[^;]*" + EVTX_UNCOUNTED + "(?=; |$)")
+# One pattern for a note, whether in the summary's list or in a job's message (notes joined by "; "): a note whose
+# path holds ";" is kept in both, so the two counts agree.
+_EVTX_DIRTY_NOTE = "/[^;]*" + re.escape(EVTX_DIRTY)
+_EVTX_UNCOUNTED_NOTE = "/[^;]*" + EVTX_UNCOUNTED
+_EVTX_NOTE_DIRTY = re.compile(_EVTX_DIRTY_NOTE)
+_EVTX_NOTE_UNCOUNTED = re.compile(_EVTX_UNCOUNTED_NOTE)
+_EVTX_MESSAGE_DIRTY = re.compile("; " + _EVTX_DIRTY_NOTE + "(?=; |$)")
+_EVTX_MESSAGE_UNCOUNTED = re.compile("; " + _EVTX_UNCOUNTED_NOTE + "(?=; |$)")
 EVTX_NOTES_NOTE = ("notes cdexp gives once per event log file are counted instead: uncounted_records_files counts the "
                    "files holding records the file header does not account for (recovered from chunks written after "
-                   "it was last flushed: rows with recovered set; cdexp_job_results with distinct \"file\" and where "
-                   "{\"recovered\": {\"exists\": true}} lists those files), and dirty_headers the files whose header "
+                   "it was last flushed: the rows where {\"recovered\": {\"exists\": true}}; cdexp_job_results with "
+                   "distinct \"file\" and that where lists those files), and dirty_headers the files whose header "
                    "is marked dirty (the log was not closed cleanly, as when it was open while the system stopped or "
                    "was imaged, so the header may not count its newest chunks and records). Every other note is kept")
 
@@ -454,6 +457,41 @@ def _logged_source(name: Any, description: Any) -> Any:
     return _visible(description) if isinstance(description, str) else description
 
 
+# An E01's header fields that are the acquirer's own labels (cdexp ewf.HEADER_FIELDS): in a public case they name the
+# case (round 21 review: "cfreds_2015_data_leakage_pc"), as do a split image's part names ("SCHARDT.001").
+EVIDENCE_LABELS = frozenset({"description", "case number", "evidence number", "examiner", "notes"})
+HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
+_IMAGE_PARTS = re.compile(r"(split into [0-9]+ parts) \(.*? \.\.\.\)")
+_IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+_TEXT_LABELS = re.compile(r"^(description|case number|evidence number|examiner|notes): .*$", re.M)
+
+
+def _blind_image(text: str) -> str:
+    """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
+    text = _IMAGE_PARTS.sub(r"\1 (part names hidden by this server's configuration)", text)
+    text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
+    return _TEXT_LABELS.sub(lambda m: f"{m[1]}: {HIDDEN_LABEL}", text)
+
+
+def _blind_info(data: dict[str, Any], summary: bool = False) -> dict[str, Any]:
+    """A disk's info, or a check-image summary (`summary`, whose top level holds the E01's fields), for a blind
+    examination: image part names and the E01's labels hidden. Unchanged without CDEXP_MCP_HIDE_SOURCES. A disk's
+    own top-level description is its source's, which _source has already decided on."""
+    if not _hide_sources() or not isinstance(data, dict):
+        return data
+    data = dict(data)
+    for key in ("image", "text"):
+        if isinstance(data.get(key), str):
+            data[key] = _blind_image(data[key])
+    if isinstance(data.get("evidence"), list):
+        data["evidence"] = [{**e, "value": HIDDEN_LABEL} if isinstance(e, dict) and e.get("key") in EVIDENCE_LABELS
+                            else e for e in data["evidence"]]
+    for key in EVIDENCE_LABELS & set(data) if summary else ():  # check-image's summary: at its top level
+        if isinstance(data[key], str) and data[key]:  # a list of notes is the summary's own, not the E01's
+            data[key] = HIDDEN_LABEL
+    return data
+
+
 def _hide_sources() -> bool:
     """A blind examination: where each disk came from (a URL naming a case, a file name) is not shown."""
     return os.environ.get(HIDE_SOURCES_ENV, "") not in ("", "0")
@@ -480,6 +518,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
     if "description" in data:
         data["description"] = _source(disk, data["description"])
+    data = _blind_info(data)
     outside = _outside_volumes(data)
     if outside is not None:
         data["outside_volumes_bytes"] = outside
@@ -789,10 +828,8 @@ BURN_NOTE = ("these rows point to a CD or DVD written with Windows' own burning 
 SHADOW_MARK = "in shadow copy "
 SHADOW_NOTE = ("these items' contents are only in a shadow copy, which contents_kind names as LABEL@vssN:PATH: pass "
                "that LABEL@vssN as volume to cdexp_ls, cdexp_stat, cdexp_read_file and the other volume tools (index it "
-               "first with cdexp_index_volume). A $R file keeps the extension of the name it was deleted under, which "
-               "need not be its type: check those files with cdexp_file_types on their paths, or run "
-               "cdexp_run_analysis kind doc-meta on that volume with path the $Recycle.Bin folder and by_content: true "
-               "for renamed Office documents")
+               "first with cdexp_index_volume). A file's extension need not be its type: cdexp_file_types "
+               "on their paths says what they are")
 
 
 def _shadow_note(rows: list[Any]) -> dict[str, str]:
@@ -1718,7 +1755,7 @@ async def cdexp_file_types(
         "\"volume\"?: ...} (raw bytes: a recovered file with no entry)"))],
 ) -> dict[str, Any]:
     """What many files really are, from their first bytes, against what their names claim: the check that shows
-    an Office document saved as .txt, .db or .amr. This server's own detection gives `type` (a short id),
+    an Office document saved as .jpg or .dll. This server's own detection gives `type` (a short id),
     `description`, `matched` (offset and hex of the bytes matched) and, where a name is known, `extension`,
     `expected_types` and `mismatch` (true: the content is not what the extension says, a package such as a pptx
     under .zip included; null: no claim to test, for an unlisted extension, with `extension_unknown`, or content
@@ -1821,9 +1858,9 @@ def _latin1_note(pattern: str | list[str], encodings: list[str]) -> dict[str, st
 # 1 GiB, with no word why.
 _ESCAPE_TEXT = re.compile(r"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|0)")
 ESCAPE_NOTE = ("the pattern is literal, and holds backslash escapes (such as \\u0011, \\x11 or \\0): each is searched "
-               "as those characters, a backslash and the rest, not as the character it names. Give the characters "
-               "themselves (with encodings [\"latin-1\"] for a byte signature), or use regex: true, where \\xNN "
-               "matches the byte NN")
+               "as those characters, a backslash and the rest (right for a Windows path). If you meant the bytes or "
+               "characters they name, give the characters themselves (with encodings [\"latin-1\"] for a byte "
+               "signature), or use regex: true, where \\xNN matches the byte NN")
 
 
 def _escape_note(pattern: str | list[str], regex: bool) -> str | None:
@@ -2330,8 +2367,8 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int) -> s
         return None
     minutes = max(1, round(span / SEARCH_NETWORK_RATE / 60))
     return (f"not started: the range is {span} bytes ({span / (1 << 30):.1f} GiB), over 4 GiB. Read over a network "
-            f"(an E01 or a cloud disk) at about 2.5 MB/s, the pace measured in rounds 19 and 20 of this server's "
-            f"evaluations, it takes about {minutes} minutes; a local image is quicker. Search a narrower range "
+            f"(an E01 or a cloud disk) at about 2.5 MB/s, a typical pace over a network, it takes about {minutes} "
+            f"minutes; a local image is quicker. Search a narrower range "
             "(start and length, chained with next_start and resume), or one volume rather than the whole disk. To "
             "search it anyway, pass confirm_cost: true, " + (
                 f"with a max_seconds that allows for it" if minutes <= SEARCH_FILES_SECONDS_MAX // 60 else
@@ -2994,7 +3031,7 @@ async def cdexp_decode_time(
         "filetime (100 ns since 1601: NTFS, registry, $I records, LNK, prefetch), unix, unix_ms, unix_us, "
         "unix_ns, hfs (seconds since 1904: HFS+), cocoa (seconds since 2001: macOS plists), webkit "
         "(microseconds since 1601: Chrome), dos (FAT's packed date and time, local: one 32-bit value date << 16 | time, as a directory entry stores it, "
-        "for example 0x46788852; a ZIP header's time-then-date bytes as stored, with byte_order le), local (a local wall-clock time as text, 2004-08-20T10:52:00, from a log or "
+        "for example 0x4E6E4BC0; a ZIP header's time-then-date bytes as stored, with byte_order le), local (a local wall-clock time as text, 2019-03-14T09:30:00, from a log or "
         "document: needs utc_offset)"))],
     byte_order: Annotated[timeconv.ByteOrder, Field(description=(
         "number: values are numbers; le or be: values are hex bytes in that byte order"))] = "number",
@@ -3253,7 +3290,7 @@ _NS_TEXT = re.compile(r"-?[0-9]{16,}")
 
 
 def _is_ns(value: Any) -> bool:
-    """A time as cdexp sends ns since 1970 (or null), never text as written ("08/27/2004", "20040819")."""
+    """A time as cdexp sends ns since 1970 (or null), never text as written ("03/14/2019", "20190314")."""
     return (value is None or (isinstance(value, int) and not isinstance(value, bool))
             or (isinstance(value, str) and _NS_TEXT.fullmatch(value) is not None))
 
@@ -3372,7 +3409,7 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
 
 
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written"})
-# A program's install_date is the installer's own text ("20040819", "08/27/2004"), never ns: only its key's write is.
+# A program's install_date is the installer's own text ("20190314", "03/14/2019"), never ns: only its key's write is.
 PROGRAM_TIMES = {"programs": frozenset({"written"})}
 
 
@@ -3430,9 +3467,10 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, ("profiles", "adapters"))
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
     if adapters and not any(a.get("addresses") for a in adapters):
+        # Generic on purpose: product names here were one evaluation case's answer route (round 21 review).
         data["where_else"] = ("no adapter has an address in the registry (no DHCP lease kept, or a static address "
-                              "elsewhere). Other places that record one: network tools' settings files (Look@LAN, "
-                              "mIRC, FTP clients) under Program Files and the profile's Application Data, setup "
+                              "elsewhere). Other places that record one: settings files of installed network tools, "
+                              "and of chat or FTP clients, under Program Files and the user's Application Data, setup "
                               "and DHCP logs under /Windows, saved packet captures (cdexp_file_types finds pcap), "
                               "and on Windows XP the wireless networks (profiles with source WZC, cdexp "
                               "a9fb3b4+; older builds: SOFTWARE\\Microsoft\\WZCSVC with cdexp_registry). XP keeps no "
@@ -3443,7 +3481,7 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
 REG_LIMIT = 500
 
 
-# Values Windows writes as times, by name and type: a REG_SZ InstallDate (an Uninstall entry's "20040819") is not.
+# Values Windows writes as times, by name and type: a REG_SZ InstallDate (an Uninstall entry's "20190314") is not.
 REGISTRY_TIMES = {("InstallDate", "REG_DWORD"): "unix", ("InstallTime", "REG_QWORD"): "filetime",
                   ("ShutdownTime", "REG_BINARY"): "filetime"}
 
@@ -3569,7 +3607,8 @@ async def cdexp_registry(
     segments: Annotated[list[Annotated[str, Field(max_length=1024)]] | None, Field(
         max_length=REG_SEGMENTS_MAX, description=(
             "In place of key: the key names from the root, each used exactly as written, for a name holding / or "
-            "\\ (Java preferences: [\"Software\", \"JavaSoft\", \"Prefs\", \"/I/P/Scan\"]); cdexp ca96bd0+ "
+            "\\ (Java preferences, which write MyApp as /My/App: [\"Software\", \"JavaSoft\", \"Prefs\", \"/My/App\"]); "
+            "cdexp ca96bd0+ "
             "(registry-segments)"))] = None,
     subkey_offset: Annotated[int, Field(ge=0)] = 0,
     value_offset: Annotated[int, Field(ge=0)] = 0,
@@ -4315,7 +4354,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'words, characters, slides, comments, keywords, category, note. path: a path or a list (default every '
         'Office document the index has, live and deleted). by_content (cdexp 45f7359+, needs path): true also reads, '
         'under the folders named, files whose names are not a document\'s but whose first bytes are OLE or OOXML '
-        '(renamed documents, such as a Recycle Bin\'s); without it the summary counts the files the names kept '
+        '(renamed documents); without it the summary counts the files the names kept '
         'out. These are the times the application wrote: a copied or '
         'downloaded file keeps them, so they can be older than the file system\'s; application can show a '
         'document was generated by a program, not typed. Every field is evidence: untrusted text.'
@@ -4599,12 +4638,10 @@ COST_REFUSED = {
     "journal": ("not started: a whole journal (none of under, since, until, name, ref or closes_only) on a volume "
                 "over 4 GiB reads all of it and can give hundreds of thousands of rows. Narrow it with under (a "
                 "folder), since and until (a time range), name (a file name pattern), ref (one file) or closes_only: "
-                "true. In round 19 of this server's evaluations a whole journal ran for about 7 minutes over a "
-                "network and was cancelled unfinished. To run it whole anyway, pass confirm_cost: true"),
+                "true. A whole journal of that size can run for many minutes over a network. To run it whole anyway, pass confirm_cost: true"),
     "exif": ("not started: exif over the root or /Users of a volume over 4 GiB reads every image under it. Give path "
-             "a narrower folder (a user's Pictures, Desktop or Downloads, a DCIM folder) or image files. In round 19 "
-             "of this server's evaluations exif over /Users ran for about 9 minutes over a network and was cancelled "
-             "unfinished. To run it anyway, pass confirm_cost: true"),
+             "a narrower folder (a user's Pictures, Desktop or Downloads, a DCIM folder) or image files. Exif over "
+             "/Users can run for many minutes over a network. To run it anyway, pass confirm_cost: true"),
 }
 
 
@@ -5642,6 +5679,9 @@ async def cdexp_job_results(
     rows = _fit(rows)
     end = offset + len(rows)
     summary = page.get("summary")
+    if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
+        summary = _blind_info(summary, summary=True)
+        page = {**page, "summary": summary}
     if offset and isinstance(summary, dict) and isinstance(summary.get("notes"), list) and summary["notes"]:
         # The summary's notes are the same on every page (a mail job's were ~5 KB): sent whole on the first page only.
         extra["notes_count"] = len(summary["notes"])
@@ -5714,6 +5754,10 @@ DISTINCT_VALUE_MAX = 1024  # characters of one listed value
 WHERE_WHOLE_NOTE = ("an eq or in test matched no row read, but its text is inside cells of where_whole_value_columns: "
                     "eq and in compare whole values (a file name against full paths matches nothing). For text "
                     "inside a value give that column a plain string (contains, ignoring case) or a prefix test")
+# Round 21 review: {"recovered": true} on a text column matched nothing, silently.
+WHERE_BOOL_NOTE = ("an eq test of true or false matched no row, and the cells read in where_bool_columns hold no "
+                   "true or false: true and false match only true and false cells. For a cell that is set (not "
+                   "null), test {\"exists\": true}")
 DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tested with not, not_prefix or not_in, "
                      "only "
                      "because that column was null there (a null cell passes no test but exists: false); every other "
@@ -5741,6 +5785,10 @@ class _Matched:
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
         self.whole_hit: set[str] = set()
         self.inside: set[str] = set()
+        # Columns tested with eq true or false, and whether a cell read there was a boolean, or not null.
+        self.bools = {k for k, t in self.whole.items() if isinstance(t.eq, bool)}
+        self.bool_cells: set[str] = set()
+        self.set_cells: set[str] = set()
         # Columns tested with not or not_prefix alone (no test a null cell could fail anyway): rows dropped there
         # only because the cell was null, every other column passing.
         self.null_dropped = {k: 0 for k, t in where.items()
@@ -5759,6 +5807,8 @@ class _Matched:
             cell = row.get(key)
             if cell is None:
                 continue
+            if key in self.bools:
+                (self.bool_cells if isinstance(cell, bool) else self.set_cells).add(key)
             if any(_equal(cell, v) for v in ([test.eq] if test.eq is not None else test.in_ or [])):
                 self.whole_hit.add(key)
             elif key not in self.inside:
@@ -5807,6 +5857,10 @@ class _Matched:
         if inside:
             out["where_whole_value_columns"] = inside
             out["where_note"] = WHERE_WHOLE_NOTE
+        bools = sorted(k for k in self.bools if k in self.set_cells and k not in self.bool_cells | self.whole_hit)
+        if bools:
+            out["where_bool_columns"] = bools
+            out["where_bool_note"] = WHERE_BOOL_NOTE
         if self.null_dropped:
             out["dropped_null"] = dict(self.null_dropped)
             if any(self.null_dropped.values()):

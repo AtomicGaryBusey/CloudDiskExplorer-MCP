@@ -24,7 +24,7 @@ cat > "$OUT/mcp.json" <<JSON
 JSON
 # The two tasks use different disks, so they can run at once without sharing an index.
 for task in cover-up malware-triage; do
-  claude -p "$(cat "$HERE/task-$task.txt")" --strict-mcp-config --mcp-config "$OUT/mcp.json" --tools "" \
+  claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config "$OUT/mcp.json" --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format json \
     < /dev/null > "$OUT/$task.json" 2> "$OUT/$task.err" &
 done
