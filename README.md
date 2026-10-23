@@ -248,6 +248,7 @@ It was last checked against cdexp `d17c205`.
 | `cdexp_run_analysis` kind `evtx` (Windows event logs, filtered by ID, provider and time) | `d68dcbd` (feature `evtx`) |
 | `cdexp_find` `created_after`, `created_before`, `modified_after`, `modified_before` | `aebe4e8` (feature `find-times`; refused on older builds, which would ignore them) |
 | kinds `browser-history` (`593f0bd` adds IE WebCacheV01), `lnk`, `jumplists`, `shellbags`, `exif`, `prefetch`, `execution`, `logins`; `cdexp_usb`; Linux accounts; ext `owner` | `680e986`, `4256231`, `eb3e5a3`, `ab27b9e`, `0751703`, `40edaca` (each refused unless its feature is declared) |
+| kinds `ext-deleted`, `ext-journal` (deleted ext inodes; what the jbd2 journal holds) | `a91f4c8` (features of the same names) |
 | journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | journal `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved`, the `renamed_from` column | `26fbabd` (feature `journal-filters`; refused on older builds, which would ignore them) |
 | `cdexp_read_file` `offset` read from where it starts (no longer through the bytes before it), offsets past 256 MiB, `tail` | `1f42e31` (feature `download-range`; older builds, and any `variant`, read from the start; `tail` is refused) |

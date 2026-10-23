@@ -173,6 +173,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path"}),
+    "ext-deleted": frozenset({"hash"}),
+    "ext-journal": frozenset(),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -186,7 +188,8 @@ OWNER_CLUSTER_FEATURE = "owner-cluster"
 NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f",
                "evtx": "d68dcbd", "browser-history": "680e986", "lnk": "4256231", "jumplists": "4256231",
                "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
-               "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69"}
+               "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69",
+               "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -204,6 +207,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "evtx": ["csv", "json"], "browser-history": ["csv", "json"], "lnk": ["csv", "json"], "jumplists": ["csv", "json"],
     "shellbags": ["csv", "json"], "exif": ["csv", "json"], "prefetch": ["csv", "json"], "execution": ["csv", "json"],
     "logins": ["csv", "json"], "zipscan": ["csv", "json"], "mail": ["csv", "json"],
+    "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -214,7 +218,7 @@ AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
-    "prefetch", "execution", "logins", "zipscan", "mail",
+    "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -3431,6 +3435,8 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         "fat": ["fat-orphans (directories of an earlier format or of deleted folders, in free clusters: reads all "
                 "free space)"],
         "udf": ["udf-history (deleted folders and earlier directory versions on the disc: reads the whole volume)"],
+        "ext": ["ext-deleted (deleted inodes, with names and earlier extents from the jbd2 journal; minutes "
+                "over a network) and ext-journal (what each logged block held)"],
     }.get(fs_type or "", [])
     if fs_type in ("ext", "xfs") or await _has_linux_root(segments):
         suggestions += TRIAGE_LINUX
@@ -3583,6 +3589,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
             raise ToolError(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}")
+    if kind == "ext-deleted" and not isinstance(options.get("hash", True), bool):
+        raise ToolError("ext-deleted hash: true or false")
     if kind == "evtx":
         ids = options.get("ids", [])
         if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 65535
@@ -3726,6 +3734,25 @@ ANALYSIS_HELP: dict[str, str] = {
         'line, host, address, pid, session, exit, service. path: a path or a list of them (default /var/log/wtmp*, '
         '/var/log/btmp* (failed logins), /var/run/utmp, /run/utmp, /var/log/lastlog, lastlog2.db). The notes name '
         'records cut short and files not read. Accounts: cdexp_accounts.'
+    ),
+    "ext-deleted": (
+        'ext-deleted (ext only, cdexp a91f4c8+): one row per deleted inode: inode, kind, permissions, uid, gid, size, '
+        'links, deleted (UTC dtime, or on the orphan list: deleted while open), modified/changed/accessed/created '
+        '(UTC), names (each name the journal\'s directory copies give, with its block, live or slack, and sequences: '
+        'one inode number can have held several files over time), journal_copies, earlier_size, earlier_extents, '
+        'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
+        'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
+        'free now (it may still have been overwritten while free); "partly reallocated" or "reallocated" means some '
+        'or all are in use again. hash: bool (default true; false skips sha256). Slow: minutes over a network, so '
+        'follow the job.'
+    ),
+    "ext-journal": (
+        'ext-journal (ext only, cdexp a91f4c8+): one row per block in the jbd2 journal: the transaction\'s sequence, '
+        'committed time and state (intact, or why not; in the log or checkpointed), block, block_type (inode table, '
+        'directory, bitmaps, superblock, GDT, other), group; for inode-table blocks `changes` (each inode\'s copy '
+        'against the inode now, extents too); for directory blocks `entries` (deleted ones in rec_len slack too); '
+        'revoked. What the volume looked like in its last minutes of writes: names of files since deleted, earlier '
+        'sizes and extents. No options.'
     ),
     "zipscan": (
         'zipscan (any file system, cdexp f4d8fc2+): ZIP records found by their PK signatures in raw bytes, for '
@@ -3893,7 +3920,7 @@ async def cdexp_run_analysis(
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
-    (files and folders opened); browser-history; mail (Outlook PST/OST); exif (photos: camera, time, GPS); logins (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
+    (files and folders opened); browser-history; mail (Outlook PST/OST); exif (photos: camera, time, GPS); logins, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""

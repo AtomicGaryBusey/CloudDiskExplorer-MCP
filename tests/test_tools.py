@@ -3831,7 +3831,8 @@ async def test_triage_suggests_the_windows_and_linux_artifacts(call, indexed_ntf
     assert {"prefetch", "execution", "lnk", "jumplists", "shellbags", "browser-history", "recycle-bin",
             "evtx", "mail"} <= set(named) and "logins" not in named
     linux = (await call("cdexp_triage", disk=await _linux(call), volume="0"))["suggested_analyses"]
-    assert linux[:2] == srv.TRIAGE_LINUX and not any(s.startswith("prefetch") for s in linux)
+    assert linux[1:3] == srv.TRIAGE_LINUX and linux[0].startswith("ext-deleted")  # ext first, then any Linux root
+    assert not any(s.startswith("prefetch") for s in linux)
     # A Linux root on a file system that is not ext or XFS: found by its /etc/passwd.
     archive = (await call("cdexp_triage", disk=await _artifacts(call), volume="0"))["suggested_analyses"]
     assert srv.TRIAGE_LINUX[0] in archive
@@ -4292,3 +4293,34 @@ async def test_ls_of_an_empty_fat_root_points_to_fat_orphans(call, indexed_ntfs,
     monkeypatch.setattr(srv, "_features", old)
     out = await call("cdexp_ls", disk="fat", volume="0")
     assert out["empty_root_note"] == srv.EMPTY_ROOT_NOTE and "volume_notes" not in out
+
+
+# -- cdexp a91f4c8: deleted ext inodes and the jbd2 journal --------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["ext-deleted", "ext-journal"])
+async def test_ext_deleted_and_journal_run_on_ext_and_need_their_feature(call, monkeypatch, kind):
+    disk = await _linux(call)
+    started = await call("cdexp_run_analysis", disk=disk, volume="0", kind=kind, wait_seconds=60)
+    assert started["job"]["status"] == "done" and started["formats"] == ["csv", "json"]
+    rows = await call("cdexp_job_results", job_id=started["job"]["id"], limit=5)
+    assert isinstance(rows["total"], int) and "summary" in rows
+    help_ = await call("cdexp_analysis_help", kind=kind)
+    assert "a91f4c8" in help_["help"] and help_["options"] == (["hash"] if kind == "ext-deleted" else [])
+    older = [f for f in await srv._features() or [] if f != kind]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match=f"no {kind} support.*a91f4c8"):
+        await call("cdexp_run_analysis", disk=disk, volume="0", kind=kind)
+
+
+async def test_ext_deleted_checks_hash_and_triage_suggests_both(call):
+    disk = await _linux(call)
+    with pytest.raises(ToolFailed, match="ext-deleted hash: true or false"):
+        await call("cdexp_run_analysis", disk=disk, volume="0", kind="ext-deleted", options={"hash": "no"})
+    with pytest.raises(ToolFailed, match="does not take output"):
+        await call("cdexp_run_analysis", disk=disk, volume="0", kind="ext-deleted", options={"output": "/tmp/x"})
+    triage = await call("cdexp_triage", disk=disk, volume="0")
+    assert any(s.startswith("ext-deleted") for s in triage["suggested_analyses"])
