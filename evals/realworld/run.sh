@@ -15,12 +15,29 @@ CDEXP=${CDEXP_MCP_CDEXP:-$HOME/AzureVhdExplorer/.venv/bin/cdexp}
 OUT=${1:-$(mktemp -d "${TMPDIR:-/tmp}/cdexp-mcp-realworld.XXXXXX")}
 CASES=${CASES:-hacking-case usb-drive-diff data-leakage windows10-desktop linux-webserver data-leakage-pc}
 
+# Open each image once before the agent does, and retry: a remote read that times out while cdexp sniffs the format
+# made it open an E01 as a raw disk (round 14, two cases void), and cdexp keeps a disk as first opened. This also warms
+# the case's cache. An E01 that never reads as one fails its case instead of handing an agent a raw disk.
+preflight() {  # preflight CASE_DIR NAME URL
+  tries=0
+  while [ $tries -lt 5 ]; do
+    tries=$((tries + 1))
+    info=$(CDEXP_CONFIG="$1/config" CDEXP_CACHE="$1/cache" "$CDEXP" info "$2" 2>&1) || true
+    case "$3" in *.E01|*.e01) echo "$info" | grep -q "EWF" && return 0 ;; *) [ -n "$info" ] && return 0 ;; esac
+    echo "preflight: $2 did not open as expected (try $tries of 5)" >&2
+    sleep 20
+  done
+  echo "preflight: $2 failed; its case is skipped" >&2
+  : > "$1/preflight-failed"
+}
+
 setup() {  # setup CASE NAME URL [NAME URL ...]; skipped unless CASE is in $CASES
   case " $CASES " in *" $1 "*) ;; *) return 0 ;; esac
   case_dir="$OUT/$1"; shift
   mkdir -p "$case_dir" "$case_dir/exports"
   while [ $# -gt 0 ]; do
     CDEXP_CONFIG="$case_dir/config" CDEXP_CACHE="$case_dir/cache" "$CDEXP" add "$1" "$2" > /dev/null
+    preflight "$case_dir" "$1" "$2"
     shift 2
   done
   cat > "$case_dir/mcp.json" <<JSON
@@ -45,6 +62,7 @@ setup linux-webserver webserver https://archive.org/download/case1-webserver/Web
 setup data-leakage-pc pc https://cfreds-archive.nist.gov/data_leakage_case/images/pc/cfreds_2015_data_leakage_pc.E01
 
 for task in $CASES; do
+  [ -e "$OUT/$task/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$OUT/$task/report.md"; continue; }
   (cd "$OUT/$task" && claude -p "$(cat "$HERE/task-$task.txt")" --strict-mcp-config --mcp-config mcp.json --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format json --max-budget-usd 5 \
     < /dev/null > out.json 2> err.txt \
