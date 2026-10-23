@@ -440,7 +440,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   rounds 19-20, passes). cdexp_owner takes `recovered`, through search_bytes' `_recovered_in`. check-disk's `next`
   and `CLI_WORDS` say to index an at: volume first (`AT_INDEX_FIRST`: every volume analysis needs the index). doc-meta
   `by_content` (feature `doc-meta-by-content`, 45f7359; needs path) and a `by_content_note` on a finished doc-meta over
-  folders. 30 mutants, all killed, in `tests/test_round20.py`.
+  folders. 30 mutants, all killed, in `tests/test_round20.py`. From its review: distinct's first_offset is the job's
+  row without where (offset reads it) and the matching row's place from rows_from with where (DISTINCT_NOTE says to
+  pass the same rows_from); only the per-store notes that count deleted, moved or orphan messages
+  (`STORE_COUNT_NOTES`) are collapsed, so "not read" and partly-read notes stay; cdexp_owner with recovered says
+  `recovered_note` when its job is still running, trims its rows to the page (they passed it by ~300 bytes wrapped),
+  keeps 1,500 bytes for the summary (or gives OWNER_RECOVERED_NO_ROOM), and words not_shown for owner; the search
+  refusal past an hour says to chain calls (max_seconds is at most 3600). 15 more mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -1470,7 +1470,9 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
     return counts
 
 
-async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int) -> dict[str, Any]:
+async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int,
+                        not_shown_note: str = "left out to fit the page: search a narrower range, or with fewer "
+                                              "max_matches") -> dict[str, Any]:
     """List, in place on each match while the page has room, the rows of the job whose data covers the match's
     first byte. Matches are sorted by offset: one sweep over the rows' runs sorted by start."""
     rows: list[dict[str, Any]] = []
@@ -1502,8 +1504,7 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
     if left:
-        out["not_shown"], out["not_shown_note"] = left, ("left out to fit the page: search a narrower range, or with "
-                                                         "fewer max_matches")
+        out["not_shown"], out["not_shown_note"] = left, not_shown_note
     return out
 
 
@@ -2244,7 +2245,10 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int) -> s
             f"(an E01 or a cloud disk) at about 2.5 MB/s, the pace measured in rounds 19 and 20 of this server's "
             f"evaluations, it takes about {minutes} minutes; a local image is quicker. Search a narrower range "
             "(start and length, chained with next_start and resume), or one volume rather than the whole disk. To "
-            "search it anyway, pass confirm_cost: true, with a max_seconds that allows for it")
+            "search it anyway, pass confirm_cost: true, " + (
+                f"with a max_seconds that allows for it" if minutes <= SEARCH_FILES_SECONDS_MAX // 60 else
+                f"in a chain of calls: max_seconds is at most {SEARCH_FILES_SECONDS_MAX} s, so call again with "
+                "start=next_start and resume=resume until next_start is null"))
 
 
 SEARCH_FILES_DEFAULT, SEARCH_FILES_MAX = 50, 500
@@ -4407,13 +4411,30 @@ async def cdexp_owner(
                                                 **({"cluster": True} if cluster else {})})
     job = started.get("job") if isinstance(started, dict) else None
     if not isinstance(job, dict) or job.get("status") != "done":
-        return started
+        return {**started, "recovered_note": OWNER_RECOVERED_LATER} if place is not None and isinstance(
+            started, dict) else started
     rows = await cdexp_job_results(job_id=job["id"], offset=0, limit=RESULT_MAX)
     out = {"_untrusted": UNTRUSTED, "job": job["id"], "rows": rows.get("rows", []), "total": rows.get("total"),
            "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
+    if _sent_bytes(out) > PAGE_BUDGET:
+        # cdexp_job_results fitted the rows to a page of its own; wrapped here they can pass it (by ~300 bytes).
+        kept = _fit(out["rows"], PAGE_BUDGET - _sent_bytes({**out, "rows": [], "next_offset": 1 << 50}) - 200)
+        out["rows"], out["next_offset"] = kept, len(kept)
     if place is not None:
-        out["recovered"] = await _recovered_owner_rows(place, out["rows"], PAGE_BUDGET - _size(out) - 2000)
+        room = PAGE_BUDGET - _sent_bytes(out) - OWNER_RECOVERED_ROOM
+        # Placement counts each list's size as it adds it (_size, which overstates the nesting here): with the
+        # summary's room kept, results measured 38,839 bytes at most over 33 shapes of up to 1,000 offsets.
+        out["recovered"] = (await _recovered_owner_rows(place, out["rows"], room) if room > 0 else
+                            {"job": place["id"], "note": OWNER_RECOVERED_NO_ROOM})
     return out
+
+
+OWNER_RECOVERED_ROOM = 1500  # bytes kept for recovered's summary (about 700); without it, 200+ offsets passed the page
+OWNER_RECOVERED_LATER = ("recovered is placed only once the owner job finishes: call cdexp_owner again with the same "
+                         "offsets and recovered (the location table is cached, so it is quicker), or wait longer")
+OWNER_RECOVERED_NO_ROOM = ("the rows filled the page, so no offset was placed in the recovered job's rows: call with "
+                           "fewer offsets")
+OWNER_NOT_SHOWN = "left out to fit the page: call cdexp_owner with fewer offsets"
 
 
 async def _recovered_owner_rows(place: dict[str, Any], rows: list[Any], room: int) -> dict[str, Any]:
@@ -4427,7 +4448,7 @@ async def _recovered_owner_rows(place: dict[str, Any], rows: list[Any], room: in
             continue
         points.setdefault(at, row)
     marks = [{"offset": at} for at in sorted(points)]
-    summary = await _recovered_in(place, marks, room)
+    summary = await _recovered_in(place, marks, room, OWNER_NOT_SHOWN)
     for mark in marks:
         for key in ("recovered", "recovered_more"):
             if key in mark:
@@ -5073,9 +5094,16 @@ COLUMNS_DEFAULT = {
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
                         "...), which columns gives")
-STORE_NOTES_NOTE = ("the summary's notes that name one mail store each (its deleted or orphan messages, a folder of "
-                    "an unknown kind) are left out with where or columns, and store_notes_left_out counts them: call "
-                    "without where and columns, at offset 0, to read them")
+# cdexp's per-store notes that only count messages (dbx.py, mbox.py): the ones collapsed with where or columns. A
+# store not read, read in part (a size or message limit, libpff's output cap or time limit), or of an unknown kind
+# keeps its note.
+STORE_COUNT_NOTES = (" message(s) deleted or moved from this folder, from index records still in the file",
+                     " message text(s) no index record points to (marked orphan)",
+                     ": deleted (X-Mozilla-Status 0x0008): still in the file")
+STORE_NOTES_NOTE = ("the summary's notes that count one mail store's deleted, moved or orphan messages are left out "
+                    "with where or columns, and store_notes_left_out counts them (the messages themselves are rows, "
+                    "orphan or deleted); notes saying a store was not read, or read only in part, are kept. Call "
+                    "without where and columns, at offset 0, to read them all")
 SUMMARY_NOTES_NOTE = ("the summary's notes are the same on every page, so they are sent whole only on the page at "
                       "offset 0 (notes_count says how many): call with offset 0 to read them")
 
@@ -5473,7 +5501,10 @@ async def cdexp_job_results(
         count = found.count
         if distinct is not None:
             out = {"_untrusted": UNTRUSTED, "analysis": page.get("analysis"), "total": total, **extra,
-                   "distinct": await asyncio.to_thread(found.distinct_values, offset, limit),
+                   # Without where, first_offset is the job's row (offset reads it); with where, a matching row's
+                   # place among those from rows_from (the same where and rows_from read it).
+                   "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
+                                                       rows_from if where is None else 0),
                    "distinct_note": DISTINCT_NOTE}
             if extra.get("timed_out"):
                 out["capped_note"] = _timed_out_note()
@@ -5506,7 +5537,8 @@ async def cdexp_job_results(
     elif page.get("analysis") == "mail" and (where or columns) and isinstance(summary, dict) \
             and isinstance(summary.get("notes"), list):
         # Round 20: 19 notes of one store each (~200 characters, each naming its path) on a page of 2 messages.
-        general = [n for n in summary["notes"] if not (isinstance(n, str) and n.startswith("/"))]
+        general = [n for n in summary["notes"]
+                   if not (isinstance(n, str) and n.startswith("/") and any(c in n for c in STORE_COUNT_NOTES))]
         if len(general) < len(summary["notes"]):
             extra["store_notes_left_out"] = len(summary["notes"]) - len(general)
             extra["store_notes_note"] = STORE_NOTES_NOTE
@@ -5568,8 +5600,10 @@ DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tes
                      "because that column was null there (a null cell passes no test but exists: false); every other "
                      "test held in them. To see them, test that column with {\"exists\": false} instead")
 DISTINCT_NOTE = ("distinct lists each value of its column among the rows read (matching where, if given), most "
-                 "frequent first, with its count and the offset of its first row (with where, among the matching "
-                 "rows: pass the same where, that offset and limit 1, without distinct, to read it). offset and limit "
+                 "frequent first, with its count and the offset of its first row: without where, the job's row (read "
+                 "it with that offset and limit 1, without distinct); with where, its place among the matching rows "
+                 "read from rows_from (pass the same where and rows_from, that offset and limit 1, without distinct). "
+                 "offset and limit "
                  "page the values (as many as fit a page, some 400 short ones); next_offset is the next page's. "
                  "other_values and other_rows count the values not listed and their rows")
 
@@ -5659,14 +5693,14 @@ class _Matched:
                 out["dropped_null_note"] = DROPPED_NULL_NOTE
         return out
 
-    def distinct_values(self, offset: int, limit: int) -> dict[str, Any]:
+    def distinct_values(self, offset: int, limit: int, base: int = 0) -> dict[str, Any]:
         """The distinct values counted, most frequent first (then first seen): limit of them from offset, as many as
         fit a page, each value's text cut to DISTINCT_VALUE_MAX characters; the values not listed counted as other.
         A page of about 40 KB holds some 400 short values (about 90 bytes each as the SDK sends them)."""
         ordered = sorted(self.values.values(), key=lambda v: (-v[1], v[2]))
         listed = []
         for value, count, first in ordered[offset:offset + limit]:
-            item: dict[str, Any] = {"value": value, "count": count, "first_offset": first}
+            item: dict[str, Any] = {"value": value, "count": count, "first_offset": base + first}
             if isinstance(value, str) and len(value) > DISTINCT_VALUE_MAX:
                 item["value"], item["value_cut"] = value[:DISTINCT_VALUE_MAX], len(value)
             elif isinstance(value, (list, dict)):

@@ -114,7 +114,8 @@ async def test_search_bytes_preflight_is_skipped_when_the_size_is_not_known(monk
 # -- 3: a mail job's per-store notes, once, with where or columns --------------------------------------------
 
 STORE_NOTES = ["27 mail store(s), 2035 message(s); times are UTC"] + [
-    f"/Documents and Settings/x/Outlook Express/f{i}.dbx: {i} message(s) deleted or moved" for i in range(19)]
+    f"/Documents and Settings/x/Outlook Express/f{i}.dbx: {i} message(s) deleted or moved from this folder, from "
+    "index records still in the file (marked orphan)" for i in range(19)]
 
 
 @pytest.mark.parametrize("args, left_out", [({"where": {"subject": "a"}}, True), ({"columns": ["subject"]}, True),
@@ -249,3 +250,128 @@ async def test_doc_meta_by_content_needs_a_path_a_boolean_and_the_feature(call, 
                    options={"path": "/x", "by_content": True})
     await call("cdexp_run_analysis", disk="meta", volume="0", kind="doc-meta",
                options={"path": "/x", "by_content": False})  # false asks nothing of an older cdexp
+
+
+# -- review of b5358de ----------------------------------------------------------------------------------------
+
+async def test_distinct_first_offset_with_rows_from_reads_back_by_the_notes_recipe(call, monkeypatch):
+    # D1: without where, first_offset counted from rows_from, and offset (without where) counts from row 0.
+    rows = [{"n": i, "v": "early" if i < 150 else "late"} for i in range(300)]
+    _job(monkeypatch, rows, "evtx")
+    monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 100)
+    monkeypatch.setattr(srv, "RESULT_MAX", 50)
+    out = await call("cdexp_job_results", job_id="1-1", distinct="v", rows_from=200)
+    late, = out["distinct"]["values"]
+    assert late["value"] == "late" and late["first_offset"] == 200
+    assert "the job's row (read it with that offset and limit 1" in srv.DISTINCT_NOTE
+    back = await call("cdexp_job_results", job_id="1-1", offset=late["first_offset"], limit=1)
+    assert back["rows"] == [{"n": 200, "v": "late"}]
+    # With where: its place among the matching rows from rows_from, read back with the same where and rows_from.
+    where = {"n": {"gte": 140}}
+    out = await call("cdexp_job_results", job_id="1-1", distinct="v", where=where, rows_from=100)
+    first = {v["value"]: v["first_offset"] for v in out["distinct"]["values"]}
+    assert first == {"early": 0, "late": 10} and "the same where and rows_from" in srv.DISTINCT_NOTE
+    back = await call("cdexp_job_results", job_id="1-1", where=where, rows_from=100, offset=first["late"], limit=1)
+    assert back["rows"] == [{"n": 150, "v": "late"}]
+
+
+def _owner_mocks(monkeypatch, status: str, owner_rows: list[dict] | None = None, rec_rows: list[dict] | None = None):
+    async def recovered_job(disk, volume, job_id, owner=False):
+        return {"id": job_id, "number": "2", "analysis": "fat-orphans", "volume": volume, "base": None}
+
+    async def run_analysis(**kw):
+        return {"job": {"id": "1-9", "status": status, "analysis": "owner"}}
+
+    async def job_results(job_id, offset, limit):
+        rows = srv._fit(owner_rows or [])
+        return {"rows": rows, "total": len(owner_rows or []), "summary": {"notes": ["x" * 200], "lines": 1},
+                "next_offset": len(rows) if len(rows) < len(owner_rows or []) else None}
+
+    async def get(*segments, params=None):
+        at, limit = int(params["offset"]), int(params["limit"])
+        return {"total": len(rec_rows or []), "rows": (rec_rows or [])[at:at + limit]}, {}
+
+    monkeypatch.setattr(srv, "_recovered_job", recovered_job)
+    monkeypatch.setattr(srv, "cdexp_run_analysis", run_analysis)
+    monkeypatch.setattr(srv, "cdexp_job_results", job_results)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+async def _owner(offsets: int, recovered: str | None = "1-2"):
+    return await srv.cdexp_owner(disk="d", volume="0", offsets=list(range(offsets)), disk_offset=False,
+                                 cluster=False, wait_seconds=1, recovered=recovered, ctx=None)
+
+
+async def test_owner_recovered_says_it_waits_for_the_owner_job(monkeypatch):
+    # D2: an unfinished owner job came back bare, recovered dropped in silence.
+    _owner_mocks(monkeypatch, "running")
+    out = await _owner(1)
+    assert out["recovered_note"] == srv.OWNER_RECOVERED_LATER and out["job"]["status"] == "running"
+    assert "recovered_note" not in await _owner(1, recovered=None)
+
+
+@pytest.mark.parametrize("n_offsets, path_len", [(20, 40), (60, 100), (120, 200), (200, 60), (400, 30)])
+async def test_owner_recovered_stays_within_the_page(monkeypatch, n_offsets, path_len):
+    # D4: 200 to 400 offsets with recovered gave 41,055 bytes; the rows alone overran by ~318.
+    owner_rows = [{"offset": i * 4096, "disk_offset": i * 4096 + 1048576, "cluster": None, "path": None,
+                   "stream": None, "deleted": None, "offset_in_file": None, "extent": None,
+                   "note": "no current entry: cluster free"} for i in range(n_offsets)]
+    rec_rows = [{"path": "/lost/" + "p" * path_len + str(k), "kind": "file", "data_offset": 0,
+                 "size": n_offsets * 4096 + 10, "contents": "contiguous and free"} for k in range(4)]
+    _owner_mocks(monkeypatch, "done", owner_rows, rec_rows)
+    out = await _owner(n_offsets)
+    assert srv._sent_bytes(out) <= srv.PAGE_BUDGET
+    shown = len(out["rows"])
+    assert out["next_offset"] == (shown if shown < n_offsets else None)
+    summary = out["recovered"]
+    placed = sum("recovered" in r for r in out["rows"])
+    if "assumption" not in summary:  # no room for the placement at all
+        assert summary == {"job": "1-2", "note": srv.OWNER_RECOVERED_NO_ROOM} and placed == 0
+    else:
+        assert placed + summary.get("not_shown", 0) == shown and placed
+        assert summary.get("not_shown_note", srv.OWNER_NOT_SHOWN) == srv.OWNER_NOT_SHOWN
+    if n_offsets == 20:
+        assert placed == 20 and "not_shown" not in summary
+    # Without recovered too: the rows cdexp_job_results fitted, wrapped here, passed the page by ~300 bytes.
+    bare = await _owner(n_offsets, recovered=None)
+    assert srv._sent_bytes(bare) <= srv.PAGE_BUDGET and "recovered" not in bare
+    assert bare["next_offset"] == (len(bare["rows"]) if len(bare["rows"]) < n_offsets else None)
+
+
+@pytest.mark.parametrize("n_offsets, path_len, files", [(n, p, f) for n in (200, 1000) for p in (1, 10) for f in (1, 4)])
+async def test_owner_recovered_of_many_small_rows_stays_within_the_page(monkeypatch, n_offsets, path_len, files):
+    # Placement adds each list's size as it goes: up to 1,000 tiny rows, each given a list, still fit.
+    rec_rows = [{"path": "/" + "p" * path_len + str(k), "kind": "f", "data_offset": 0, "size": n_offsets + 10,
+                 "contents": "c"} for k in range(files)]
+    _owner_mocks(monkeypatch, "done", [{"offset": i} for i in range(n_offsets)], rec_rows)
+    out = await _owner(n_offsets)
+    assert srv._sent_bytes(out) <= srv.PAGE_BUDGET
+    placed = sum("recovered" in r for r in out["rows"])
+    assert placed and placed + out["recovered"].get("not_shown", 0) == len(out["rows"])
+
+
+async def test_mail_store_notes_not_read_or_read_in_part_are_kept(call, monkeypatch):
+    # D3: "PATH: not read: ..." and libpff's cap and time-limit notes were hidden with the message counts.
+    kept = ["/x/Outlook.pst: not read: 3000000000 bytes, larger than 2147483648",
+            "/x/big.pst: libpff took more than 600 s: stopped after what it had listed",
+            "/x/Inbox: 9000000 bytes: only the first 4194304 read",
+            "/x/Offline.dbx: an Outlook Express .dbx file of an unknown kind (not a message folder)"]
+    dropped = ["/x/Inbox.dbx: 3 message(s) deleted or moved from this folder, from index records still in the file "
+               "(marked orphan)", "/x/a.dbx: 1 message text(s) no index record points to (marked orphan)",
+               "/x/Trash: deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since"]
+    notes = ["2 mail store(s), 5 message(s); times are UTC"] + kept + dropped
+    _job(monkeypatch, [{"subject": "a"}], "mail", notes=notes)
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject"])
+    assert out["summary"]["notes"] == notes[:1] + kept and out["store_notes_left_out"] == 3
+    assert "not read, or read only in part, are kept" in srv.STORE_NOTES_NOTE
+
+
+async def test_search_bytes_refusal_over_an_hour_says_to_chain(monkeypatch):
+    # D5: max_seconds is at most 3600, so "a max_seconds that allows for it" was impossible past an hour.
+    _sized_disk(monkeypatch, 32 << 30)  # 16 GiB a call at most
+    with pytest.raises(srv.ToolError, match=r"about 115 minutes.*chain of calls: max_seconds is at most 3600 s.*"
+                                            r"start=next_start and resume=resume"):
+        await _search()
+    _sized_disk(monkeypatch, 5 << 30)
+    with pytest.raises(srv.ToolError, match="with a max_seconds that allows for it$"):
+        await _search()
