@@ -8,7 +8,8 @@ import subprocess
 
 import pytest
 from conftest import ToolFailed
-from test_tools import DRAWN_ENCODINGS, FAT, HELLO, _disk_in_memory, _finditer, _literals, _search_bytes
+from test_tools import (DRAWN_ENCODINGS, FAT, HELLO, _chain, _cut_literals, _disk_in_memory, _finditer, _literals,
+                        _search_bytes)
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import textutil
@@ -302,7 +303,7 @@ def test_searcher_counts_each_literal_of_a_list():
     assert one.pattern_counts is None
 
 
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("seed", range(12))
 async def test_search_bytes_counts_by_pattern_chained_are_finditers(monkeypatch, seed):
     """Chained count_only calls over seeded in-memory disks: counts_by_pattern summed is, per literal, re.finditer's
     count of matches its alternation chose that literal for (any encoding), and sums to count."""
@@ -310,7 +311,8 @@ async def test_search_bytes_counts_by_pattern_chained_are_finditers(monkeypatch,
     for _ in range(60):
         disk = bytes(rng.choice(b"aAb\x00 \xc3\xa9\xe9") for _ in range(rng.randint(1, 80)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
-        kw = dict(pattern=_literals(rng), encodings=rng.choice(DRAWN_ENCODINGS), max_matches=1, context=0,
+        kw = dict(pattern=rng.choice([_literals, _cut_literals])(rng), encodings=rng.choice(DRAWN_ENCODINGS),
+                  max_matches=1, context=rng.choice([0, 0, 1]),
                   length=rng.choice([None, rng.randint(1, 30)]), align=rng.choice([1, 1, 2, 3]), max_seconds=300)
         total = [0] * len(kw["pattern"])
         start, resume = 0, None
@@ -443,16 +445,28 @@ async def test_doc_meta_recovered_on_ext_carries_a_cost_note(call, monkeypatch, 
     ({}, False, None),
     ({"recovered": True}, True, None),
     ({"path": "/x", "recovered": True}, True, "empty"),
+    ({"path": "/x"}, "ntfs", "empty"),  # review: no recovery to run there, deleted files are indexed
+    ({}, "apfs", None), ({}, "unknown", None), ({}, "udf", "first"), ({}, "exfat", "first"),
 ])
 async def test_empty_doc_meta_points_at_recovered_first_where_cdexp_has_it(monkeypatch, options, declared, note):
+    fs_type = declared if isinstance(declared, str) else "fat"
+    declared = bool(declared)
     _job(monkeypatch, [], "doc-meta")
+    results = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "d"):
+            return {"volumes": [{"label": "0", "fs_type": None if fs_type == "unknown" else fs_type}]}, {}
+        return await results(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
 
     async def features():
         return [srv.DOC_META_RECOVERED_FEATURE, srv.DOC_META_BY_CONTENT_FEATURE] if declared else ["doc-meta"]
 
     monkeypatch.setattr(srv, "_features", features)
     srv._remember_options("1-91", options)
-    out = await srv._finished(_done("1-91", "doc-meta"))
+    out = await srv._finished({**_done("1-91", "doc-meta"), "disk": "d", "volume": "0"})
     first = srv.DOC_META_RECOVERED_FIRST
     want = {"first+by_content": first + srv.DOC_META_BY_CONTENT_EMPTY_NOTE,
             "by_content": srv.DOC_META_BY_CONTENT_EMPTY_NOTE, "first+empty": first + srv.DOC_META_EMPTY_NOTE,
@@ -460,3 +474,58 @@ async def test_empty_doc_meta_points_at_recovered_first_where_cdexp_has_it(monke
     assert out.get("doc_meta_note") == want
     if note and note.startswith("first+"):  # recovered: true before the hand routes
         assert want.index("recovered: true") < want.index("cdexp_file_types") < len(want)
+
+
+# -- review of round 22 ---------------------------------------------------------------------------------------------
+
+async def test_a_longer_literal_cut_at_the_reads_end_is_not_overtaken(monkeypatch):
+    # ["a", "bab"] over b"xxbab" chained with length 1: the read of call 1 stopped at "xxba", and a final feed there
+    # took a@3, so bab@2 (finditer's only match) was skipped. The stream ending where the read was asked to is no end.
+    disk = b"xxbab"
+    _disk_in_memory(monkeypatch, disk, 64)
+    kw = dict(pattern=["a", "bab"], encodings=["utf-8"], context=0, case_sensitive=True, length=1, max_matches=50)
+    assert await _chain(len(disk), **kw) == [(2, "utf-8", 1)] == _finditer(disk, **kw)
+    counts, start, resume = [0, 0], 0, None
+    while start is not None:
+        out = await _search_bytes(start=start, resume=resume, count_only=True, **kw)
+        counts = [a + b for a, b in zip(counts, out["counts_by_pattern"])]
+        start, resume = out["next_start"], out["resume"]
+    assert counts == [0, 1]
+
+
+@pytest.mark.parametrize("seed", range(8))
+async def test_cut_literals_chained_report_finditers_matches(monkeypatch, seed):
+    """Seeded: short literals before longer ones holding them, small lengths and contexts, so the read often stops
+    inside the longer one; every match once, as re.finditer over the alternation (with case and align drawn)."""
+    rng = random.Random(1000 + seed)
+    for _ in range(40):
+        disk = bytes(rng.choice(b"ab\x00x") for _ in range(rng.randint(1, 30)))
+        _disk_in_memory(monkeypatch, disk, rng.randint(1, 16))
+        kw = dict(pattern=_cut_literals(rng), encodings=rng.choice([["utf-8"], None, ["latin-1"]]),
+                  max_matches=rng.randint(1, 4), context=rng.choice([0, 0, 1, 2]), length=rng.randint(1, 6),
+                  align=rng.choice([1, 1, 2]))
+        assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
+
+
+@pytest.mark.parametrize("key, value, kept", [
+    ("ref", "123456789012345678901234", True), ("data_runs", "4096+512;" * 10, True), ("sha256", "ab" * 32, True),
+    ("first_offset", "1" * 30, True), ("target_path", "C:/" + "x" * 40, True), ("note", "9" * 40, True),
+    ("note", "deadbeef" * 5, True), ("url", "data:" + "A" * 40, False), ("note", "words " * 10, False),
+])
+async def test_max_cell_chars_never_cuts_identifiers(call, monkeypatch, key, value, kept):
+    _job(monkeypatch, [{"n": 1, key: value}], "mail")
+    out = await call("cdexp_job_results", job_id="1-1", max_cell_chars=16)
+    assert (out["rows"][0][key] == value) == kept and out["cells_cut"] == (0 if kept else 1)
+
+
+@pytest.mark.parametrize("where, matched", [
+    ({"ok": True}, [0]), ({"ok": {"eq": False}}, [1]), ({"ok": {"in": [True]}}, [0]),
+    ({"ok": {"contains": True}}, [0, 5]), ({"ok": {"not_in": [True]}}, [1, 2, 3, 4, 5]),
+    ({"ok": {"eq": "true"}}, [0, 2, 3]),  # text eq still compares as text, ignoring case
+])
+async def test_true_and_false_match_only_json_booleans(call, monkeypatch, where, matched):
+    rows = [{"n": 0, "ok": True}, {"n": 1, "ok": False}, {"n": 2, "ok": "TRUE"}, {"n": 3, "ok": "true"},
+            {"n": 4, "ok": "False"}, {"n": 5, "ok": [True, "x"]}]
+    _job(monkeypatch, rows, "evtx")
+    out = await call("cdexp_job_results", job_id="1-1", where=where)
+    assert [r["n"] for r in out["rows"]] == matched

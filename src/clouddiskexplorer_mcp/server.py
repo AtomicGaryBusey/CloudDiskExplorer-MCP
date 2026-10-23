@@ -2336,7 +2336,10 @@ async def cdexp_search_bytes(
     if ended and fed < history:  # cdexp did not see start past the end: the read began before it
         raise ToolError(f"start {begin} is past the end of the {'volume' if volume else 'disk'} "
                         f"({begin - history + fed} bytes)")
-    if ended:  # the disk or volume ended: every match in what was read is decided
+    # The stream also ends when it has served all that was asked for (the range plus hold and context): that is no end
+    # of the disk, and a final feed there would decide a shorter literal that a longer one, cut at the read's end, still
+    # overtakes (round 22 review: ["a", "bab"] over b"xxbab" with length 1 reported a@3, not bab@2).
+    if ended and fed < requested:  # the disk or volume ended: every match in what was read is decided
         await asyncio.to_thread(searcher.feed, b"", True)
     reached_end = ended and fed <= history + want  # the range reached the end of the disk or volume
     stopped: str | None = None if reached_end else "max_seconds" if why == "max_seconds" else "length"
@@ -4793,6 +4796,18 @@ async def _prefetch_files(disk: str, volume: str) -> int | None:
     return len(rows)
 
 
+async def _fs_type(disk: Any, volume: Any) -> str | None:
+    """A volume's fs_type as cdexp lists it, or None when that is not known."""
+    if not isinstance(disk, str) or not isinstance(volume, str) or not volume:
+        return None
+    try:
+        info, _ = await client.get("disks", disk)
+    except (CdexpApiError, CdexpStartError):
+        return None
+    fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    return fs_type if isinstance(fs_type, str) else None
+
+
 async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
     """A fixed note when an analysis was started in its slowest form: a whole journal, exif over the root (or
     /Users) of a large volume, prefetch over every Prefetch file."""
@@ -4801,11 +4816,7 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
     if kind == "prefetch" and _no_path(options.get("path")) and not options.get("name"):
         return COST_NOTES["prefetch"]
     if kind == "doc-meta" and options.get("recovered") and volume:
-        try:
-            info, _ = await client.get("disks", disk)
-        except CdexpApiError:
-            return None
-        fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+        fs_type = await _fs_type(disk, volume)
         if isinstance(fs_type, str) and fs_type.startswith("ext"):
             return DOC_META_EXT_COST_NOTE
     if kind == "exif" and volume and _exif_wide(options.get("path")):
@@ -5412,6 +5423,11 @@ DOC_META_BY_CONTENT_EMPTY_NOTE = ("no Office documents read under the folders gi
 # cdexp 0fac667: doc-meta reads documents that only fat-orphans, udf-history or ext-deleted recover. Where cdexp has
 # it, a doc-meta that read nothing points there before cdexp_file_types and cdexp_export_range.
 DOC_META_RECOVERED_FEATURE = "doc-meta-recovered"
+RECOVERY_FS = ("fat", "exfat", "udf", "ext")  # the file systems doc-meta's recovered runs a recovery on
+
+
+def _recoverable(fs_type: str | None) -> bool:
+    return isinstance(fs_type, str) and (fs_type in RECOVERY_FS or fs_type.startswith("ext"))
 DOC_META_RECOVERED_FIRST = ("First run doc-meta again with recovered: true (a boolean here, not a job ID as in "
                             "cdexp_search_bytes and cdexp_owner): it runs the volume's own recovery (fat-orphans on "
                             "FAT and exFAT, udf-history on UDF, ext-deleted on ext) and reads the recovered files whose "
@@ -5463,7 +5479,10 @@ async def _finished(job: Any) -> Any:
         if empty:
             base = (DOC_META_BY_CONTENT_EMPTY_NOTE if options.get("by_content") else
                     DOC_META_EMPTY_NOTE if options.get("path") else "")
-            if DOC_META_RECOVERED_FEATURE in features and not options.get("recovered"):
+            # Only where the volume has a recovery to run (review of round 22: on NTFS, APFS or HFS+ recovered finds
+            # nothing, since their deleted files are indexed already); an unknown file system gets no pointer.
+            if (DOC_META_RECOVERED_FEATURE in features and not options.get("recovered")
+                    and _recoverable(await _fs_type(job.get("disk"), job.get("volume")))):
                 out["doc_meta_note"] = (DOC_META_RECOVERED_FIRST + base).strip()
             elif base:
                 out["doc_meta_note"] = base
@@ -5697,7 +5716,10 @@ def _number(value: Any) -> int | float | None:
 
 def _equal(cell: Any, value: Any) -> bool:
     """eq: numbers as numbers (1102 and "1102" alike), true and false as themselves, anything else as text
-    ignoring case (a list or object as its JSON text). true is no number (_number), so never equal to 1."""
+    ignoring case (a list or object as its JSON text). true is no number (_number), so never equal to 1; and a
+    true or false tested matches only a JSON true or false (review of round 22: it matched the text "TRUE")."""
+    if isinstance(value, bool):
+        return isinstance(cell, bool) and cell is value
     a, b = _number(cell), _number(value)
     if a is not None and b is not None:
         return a == b
@@ -5798,7 +5820,8 @@ async def cdexp_job_results(
         "every row), and no rows"))] = False,
     max_cell_chars: Annotated[int | None, Field(ge=16, le=100_000, description=(
         "Cut each text cell longer than this to this many characters, ending it with \"" + "[...cut]" + "\" "
-        "(cells_cut counts them): for long URLs or data fields"))] = None,
+        "(cells_cut counts them): for long URLs or data fields. Never cut: refs, offsets, data runs, hashes, ids and "
+        "paths (by column name), and decimal numbers or hex digits (by value), which other tools take back"))] = None,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
@@ -5950,8 +5973,22 @@ def _out_of_time_order(rows: list[Any]) -> bool:
     return any(b < a for a, b in zip(times, times[1:]))
 
 
+# Values agents pass back to other tools, never cut (review of round 22): refs and offsets (decimal strings above
+# 2^53), data runs, hashes, paths. By column name, and by value: a decimal number, or hex digits only (a hash).
+CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "data_runs", "runs", "md5", "sha1", "sha256", "sha512", "crc32",
+                             "crc", "hash", "id", "record", "usn"})
+CELL_KEEP_ENDS = ("_ref", "offset", "_runs", "_hash", "_path", "_md5", "_sha1", "_sha256", "_crc32", "_id")
+_KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
+
+
+def _keep_cell(key: Any, value: str) -> bool:
+    name = str(key).casefold()
+    return name in CELL_KEEP_NAMES or name.endswith(CELL_KEEP_ENDS) or bool(_KEEP_VALUE.fullmatch(value))
+
+
 def _cut_cells(rows: list[Any], most: int) -> tuple[list[Any], int]:
-    """Rows with each text cell longer than `most` characters cut to them and marked; how many were cut."""
+    """Rows with each text cell longer than `most` characters cut to them and marked, except identifiers (_keep_cell);
+    how many were cut."""
     cut = 0
     out = []
     for row in rows:
@@ -5960,7 +5997,7 @@ def _cut_cells(rows: list[Any], most: int) -> tuple[list[Any], int]:
             continue
         shown = {}
         for key, value in row.items():
-            if isinstance(value, str) and len(value) > most:
+            if isinstance(value, str) and len(value) > most and not _keep_cell(key, value):
                 value, cut = value[:most] + CELL_CUT_MARK, cut + 1
             shown[key] = value
         out.append(shown)

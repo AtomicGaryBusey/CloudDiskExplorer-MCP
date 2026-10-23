@@ -492,8 +492,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   case in OUTDIR/caseN (cases.tsv maps them), since the cwd named the case. cdexp 0fac667: doc-meta `recovered: true` (a
   boolean, unlike search_bytes' and owner's job ID; feature doc-meta-recovered, refused without it), with a cost_note on
   ext volumes (ext-deleted is slow); where cdexp declares it, a doc-meta that read nothing points at it first
-  (`DOC_META_RECOVERED_FIRST`), before cdexp_file_types and cdexp_export_range. Mutation-checked (37 mutants, all
-  killed) in `tests/test_round22.py`; the page-room term for `recovered_note` is not tested.
+  (`DOC_META_RECOVERED_FIRST`), before cdexp_file_types and cdexp_export_range, and only on fat, exfat, udf or ext
+  (an unknown file system gets none). From its review: search_bytes no longer feeds a final chunk when the stream
+  ends only because it served the range plus hold and context (that is no disk end): a short literal there was decided
+  ahead of a longer one cut at the read's end (["a", "bab"] over xxbab with length 1 reported a@3, not bab@2; a bug
+  since several literals). The seeded chained tests now draw such cut literals with small lengths and contexts.
+  max_cell_chars never cuts identifiers (ref, offsets, data runs, hashes, ids, paths by name; decimal or hex values).
+  A true or false tested (eq, in, contains) matches only JSON booleans, never the text "true". Mutation-checked (43
+  mutants, all killed) in `tests/test_round22.py` and the widened `tests/test_tools.py` chains; the page-room term for
+  `recovered_note` is not tested.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

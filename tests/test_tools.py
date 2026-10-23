@@ -2006,6 +2006,13 @@ def _literals(rng: random.Random) -> list[str]:
             for _ in range(rng.randint(1, 4))]
 
 
+def _cut_literals(rng: random.Random) -> list[str]:
+    """A short literal listed before a longer one that starts earlier and holds it (round 22 review: ["a", "bab"]):
+    where the read stops inside the longer one, only the short one has arrived, and it must not be decided."""
+    pair = rng.choice([["a", "bab"], ["b", "abab"], ["a", "baab"], ["ab", "bbab"], ["a", "bbba"], ["A", "ba"]])
+    return pair + rng.choice([[], [], ["b"], ["aa"]])
+
+
 # The encodings the seeded searches draw (None: the default), latin-1 among them (round 18).
 DRAWN_ENCODINGS = [None, None, ["utf-8"], ["utf-16le"], ["latin-1"], ["utf-8", "latin-1"], ["utf-16le", "latin-1"]]
 
@@ -2083,7 +2090,7 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
         disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(1, 100)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
         if case >= 100:
-            kw = dict(pattern=_literals(rng), encodings=rng.choice(DRAWN_ENCODINGS))
+            kw = dict(pattern=(_cut_literals if case % 2 else _literals)(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         elif case % 2:
             kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
         elif rng.random() < 0.4:
@@ -2094,6 +2101,8 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
                       encodings=rng.choice(DRAWN_ENCODINGS))
         kw.update(max_matches=rng.randint(1, 4), context=rng.choice([0, 1, 3, 48]),
                   length=rng.choice([None, rng.randint(1, 40)]), align=rng.choice([1, 1, 2, 3, 4, 8]))
+        if case >= 100 and case % 2:  # cut literals: the read's end (range + hold + context) often inside a long one
+            kw.update(context=rng.choice([0, 0, 1]), length=rng.randint(1, 6))
         assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
 
 
@@ -2109,7 +2118,7 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
         disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(1, 100)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
         if case >= 100:
-            kw = dict(pattern=_literals(rng), encodings=rng.choice(DRAWN_ENCODINGS))
+            kw = dict(pattern=(_cut_literals if case % 2 else _literals)(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         elif case % 2:
             kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
         elif rng.random() < 0.4:
@@ -2120,6 +2129,8 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
                       encodings=rng.choice(DRAWN_ENCODINGS))
         kw.update(max_matches=1, context=rng.choice([0, 1, 3, 48]), length=rng.choice([None, rng.randint(1, 40)]),
                   align=rng.choice([1, 1, 2, 3, 4, 8]), max_seconds=1)
+        if case >= 100 and case % 2:  # cut literals: the read's end (range + hold + context) often inside a long one
+            kw.update(context=rng.choice([0, 0, 1]), length=rng.randint(1, 6))
         clock = itertools.count(0, rng.choice([0, 10]))  # 10: every chunk after the first is past max_seconds
         with monkeypatch.context() as m:
             m.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
