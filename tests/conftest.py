@@ -99,6 +99,54 @@ def _winsys_archive(dest: Path) -> Path | None:
     return archive
 
 
+ARTIFACTS_SCRIPT = """
+import os, sys
+sys.path.insert(0, sys.argv[2])
+import hivewriter as hw, test_browsers as tb, test_execution as te, test_exif as tx, test_linux as tl
+import test_shortcuts as ts
+out = sys.argv[1]
+recent = "Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+files = {
+    recent + "/secret.docx.lnk": ts.make_lnk(),
+    recent + "/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms":
+        ts.make_cfb({"1": ts.make_lnk(), "DestList": ts.destlist(3, [(1, "C:\\\\a.txt", ts.FT_CREATED)])}),
+    "Users/x/NTUSER.DAT": ts._bag_hive(),
+    "Users/borch/NTUSER.DAT": te._ntuser(),
+    "Windows/Prefetch/NC.EXE-1A2B3C4D.pf": te._scca(17),
+    "Windows/System32/config/SYSTEM": te._system(te._win10_cache(["C:\\\\tools\\\\nc.exe"])),
+    "Windows/AppCompat/Programs/Amcache.hve": te._amcache(),
+    "DCIM/IMG_0001.JPG": tx.PHOTO,
+    "etc/passwd": b"root:x:0:0:root:/root:/bin/bash\\nalice:x:1000:1000::/home/alice:/bin/bash\\n",
+    "var/log/wtmp": tl._utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_600_000_000, addr=bytes([203, 0, 113, 9])),
+}
+for name, data in files.items():
+    os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
+    open(os.path.join(out, name), "wb").write(data)
+chrome = os.path.join(out, "Users/alice/AppData/Local/Google/Chrome/User Data/Default")
+os.makedirs(chrome)
+tb.make_chrome(os.path.join(chrome, "History"))
+"""
+
+
+def _artifacts_archive(dest: Path) -> Path | None:
+    """A tar of Windows and Linux artifacts built by cdexp's own tests (test_shortcuts, test_execution, test_exif,
+    test_browsers, test_linux), with cdexp's Python: a shortcut, a jump list, shellbags, UserAssist, Shimcache,
+    Amcache, a prefetch file, a photo with GPS, Chrome history and a wtmp record."""
+    needed = ("test_shortcuts.py", "test_execution.py", "test_exif.py", "test_browsers.py", "test_linux.py",
+              "hivewriter.py")
+    if not all((FIXTURES.parent / name).is_file() for name in needed):
+        return None
+    tree = dest / "artifacts"
+    tree.mkdir()
+    subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", ARTIFACTS_SCRIPT, str(tree), str(FIXTURES.parent)],
+                   check=True, capture_output=True)
+    archive = dest / "artifacts.tar"
+    with tarfile.open(archive, "w") as tar:
+        for top in sorted(tree.iterdir()):
+            tar.add(top, arcname=top.name)
+    return archive
+
+
 def _gunzip(name: str, dest: Path) -> Path:
     out = dest / name.removesuffix(".gz")
     with gzip.open(FIXTURES / name) as src, out.open("wb") as dst:
@@ -136,6 +184,11 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
     winsys = _winsys_archive(work)
     if winsys:
         images["winsys"] = winsys
+    artifacts = _artifacts_archive(work)
+    if artifacts:
+        images["artifacts"] = artifacts
+    if (FIXTURES / "linux-ext4.img.gz").is_file():  # ext4 with /etc/passwd and group: accounts and ext owner
+        images["linux"] = _gunzip("linux-ext4.img.gz", work)
     # A case folder holding a disk image as a file, for cdexp_open_inner.
     case = work / "case.tar"
     with tarfile.open(case, "w") as tar:

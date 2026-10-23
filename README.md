@@ -247,6 +247,7 @@ It was last checked against cdexp `d17c205`.
 | `cdexp_system` (Windows product, owner, install date, last shutdown, installed programs) | `e1d0b27` (feature `system`) |
 | `cdexp_run_analysis` kind `evtx` (Windows event logs, filtered by ID, provider and time) | `d68dcbd` (feature `evtx`) |
 | `cdexp_find` `created_after`, `created_before`, `modified_after`, `modified_before` | `aebe4e8` (feature `find-times`; refused on older builds, which would ignore them) |
+| kinds `browser-history` (`593f0bd` adds IE WebCacheV01), `lnk`, `jumplists`, `shellbags`, `exif`, `prefetch`, `execution`, `logins`; `cdexp_usb`; Linux accounts; ext `owner` | `680e986`, `4256231`, `eb3e5a3`, `ab27b9e`, `0751703`, `40edaca` (each refused unless its feature is declared) |
 | journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | `cdexp_network` profiles of Windows XP's wireless networks (source `WZC`: SSID, BSSID) | `a9fb3b4` |
 | diff: files made and moved between A and B reported as moved; a changed disk image's detail pointing inside it (translated in `notes_here`) | `1c76709` |

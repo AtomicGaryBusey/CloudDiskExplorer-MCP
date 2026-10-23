@@ -21,7 +21,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
-    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner", "cdexp_system",
+    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb",
 }
 
 
@@ -58,7 +58,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "repart"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "repart", "artifacts", "linux"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -3188,6 +3188,67 @@ async def test_system_program_install_date_of_digits_is_not_an_ns_time(call, mon
     assert out["install_date_utc"] == "2004-08-19T22:48:27Z"
 
 
+async def test_usb_dates_only_its_ns_times(call, monkeypatch):
+    # gui-api.md's shape: ns times in devices, volume_names and mount_points get *_utc; setupapi's local text and
+    # mounted's numbers (a disk signature, a partition offset) do not.
+    ns = 1427190000000000000
+    # "written" at the finding's own level is not cdexp's: it shows only the lists' own keys are dated.
+    finding = {"location": "system", "artifact": "/Windows/System32/config/SYSTEM", "control_set": 1, "notes": [],
+               "written": ns,
+               "devices": [{"serial": "AA", "key_written": ns, "installed": ns, "first_installed": str(ns),
+                            "last_arrival": None, "last_removal": ns, "setupapi_first_install_local":
+                            "2015-03-24 09:58:32.859", "pid": "5567"}],
+               "mounted": [{"name": "\\DosDevices\\E:", "kind": "mbr", "disk_signature": "1a2b3c4d",
+                            "partition_offset": ns, "written": ns}],
+               "volume_names": [{"label": "STICK", "volume_serial": "1234-ABCD", "written": ns}],
+               "mount_points": [{"user": "x", "volume_guid": "{g}", "written": ns}]}
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "usb":
+            return await real(*segments, params=params)
+        return {"volume": "0", "fs_type": "ntfs", "found": [{k: [dict(i) for i in v] if isinstance(v, list) else v
+                                                              for k, v in finding.items()}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = (await call("cdexp_usb", disk="ntfs", volume="0"))["found"][0]
+    device, = out["devices"]
+    assert {k for k in device if k.endswith("_utc")} == {"key_written_utc", "installed_utc", "first_installed_utc",
+                                                         "last_arrival_utc", "last_removal_utc"}
+    assert device["installed_utc"] == "2015-03-24T09:40:00Z" and device["last_arrival_utc"] is None
+    assert not any(k.endswith("_utc") for k in out["mounted"][0])
+    assert out["volume_names"][0]["written_utc"] == out["mount_points"][0]["written_utc"] == "2015-03-24T09:40:00Z"
+    assert not any(k.endswith("_utc") for k in out)
+    tools = {t.name: t.description for t in await srv.mcp.list_tools()}
+    assert "Windows 7 records no last arrival or removal" in " ".join(tools["cdexp_usb"].split())
+
+
+async def test_usb_is_refused_where_cdexp_does_not_declare_it(call, monkeypatch):
+    older = [f for f in await srv._features() or [] if f != "usb"]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no usb support.*40edaca"):
+        await call("cdexp_usb", disk="ntfs", volume="0")
+
+
+async def test_usb_lists_are_trimmed_to_a_page(call, monkeypatch):
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "usb":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [{"location": "system", **{key: [{"key": "K" * 2000}] * 40
+                                                                   for key in srv.USB_TIMES}}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_usb", disk="ntfs", volume="0")
+    assert srv._size(out) <= PAGE_BUDGET and out["trimmed"] == srv.TRIM_NOTES["lists"]
+    assert {f"{key}_total" for key in srv.USB_TIMES} <= set(out["found"][0])
+
+
 def test_ns_times_sent_as_strings_are_converted_and_text_is_not():
     data = [{"written": "-1000000000000000000", "last_logon": "1093619719121321000", "lease_obtained": 1673023106000000000,
              "account_expires": None, "password_last_set": "20040819", "last_failed_logon": "１" * 19,
@@ -3586,7 +3647,186 @@ async def test_a_long_diff_points_to_under_and_exclude(call, indexed_ntfs, monke
     assert "narrow_note" not in other
 
 
-async def test_accounts_without_a_sam_point_to_the_linux_files(call):
+async def test_accounts_without_a_sam_point_to_the_linux_files(call, monkeypatch):
+    # A cdexp that reads Linux accounts itself found no /etc/passwd: reading it by hand is no advice then.
     out = await call("cdexp_accounts", disk=await _winreg(call), volume="0")
-    assert out["found"] == [] and out["note"] == srv.NO_SAM_NOTE and "/etc/shadow-" in out["note"]
+    assert out["found"] == [] and out["note"] == srv.NO_ACCOUNTS_NOTE
     assert "note" not in await call("cdexp_accounts", disk=await _winsys(call), volume="0")
+    older = [f for f in await srv._features() or [] if f != srv.LINUX_ACCOUNTS_FEATURE]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    out = await call("cdexp_accounts", disk="winreg", volume="0")
+    assert out["note"] == srv.NO_SAM_NOTE and "/etc/shadow-" in out["note"]
+
+
+# -- cdexp df770cd's analyses: browser history, shortcuts, photos, execution, Linux ---------------------------
+
+NEW_KINDS = ("browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "execution", "logins")
+
+
+async def _artifacts(call) -> str:
+    disks = {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+    if "artifacts" not in disks:
+        pytest.skip("cdexp's tests (test_shortcuts.py, test_execution.py, ...) are not available")
+    await call("cdexp_index_volume", disk="artifacts", volume="0", wait_seconds=30)
+    return "artifacts"
+
+
+async def _linux(call) -> str:
+    disks = {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+    if "linux" not in disks:
+        pytest.skip("cdexp's tests/fixtures/linux-ext4.img.gz is not available")
+    await call("cdexp_index_volume", disk="linux", volume="0", wait_seconds=30)
+    return "linux"
+
+
+@pytest.mark.parametrize("kind", NEW_KINDS)
+async def test_new_kinds_are_refused_where_cdexp_does_not_declare_them(call, monkeypatch, kind):
+    older = [f for f in await srv._features() or [] if f != kind]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match=f"no {kind} support.*{srv.NEWER_KINDS[kind]}"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind,
+                   options={"path": "/DCIM"} if kind == "exif" else None)
+    help_ = await call("cdexp_analysis_help", kind=kind)
+    assert srv.NEWER_KINDS[kind] in help_["help"] and help_["formats"] == ["csv", "json"]
+
+
+@pytest.mark.parametrize("kind, bad, why", [
+    *[(kind, {"path": 3}, "a path or a list") for kind in NEW_KINDS if kind != "execution"],
+    *[(kind, {"path": ["/x", 3]}, "a path or a list") for kind in NEW_KINDS if kind != "execution"],
+    ("browser-history", {"kinds": "visit"}, "kinds: a list of visit, search, download"),
+    ("browser-history", {"kinds": ["visit", "bookmark"]}, "kinds: a list"),
+    ("browser-history", {"after": 1709294400}, "after: an ISO 8601"),
+    ("browser-history", {"before": ["2024"]}, "before: an ISO 8601"),
+    ("exif", {}, "exif needs path"),
+    ("exif", {"path": ""}, "exif needs path"),
+    ("exif", {"path": [" "]}, "exif needs path"),
+    ("execution", {"sources": "amcache"}, "sources: a list of userassist, shimcache, amcache"),
+    ("execution", {"sources": ["prefetch"]}, "sources: a list"),
+    ("execution", {"path": "/Windows"}, "does not take path"),
+    ("lnk", {"kinds": ["visit"]}, "does not take kinds"),
+])
+async def test_new_kinds_check_their_options(call, kind, bad, why):
+    with pytest.raises(ToolFailed, match=re.escape(why)):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=bad)
+
+
+async def _rows(call, disk: str, kind: str, options: dict | None = None) -> list[dict]:
+    started = await call("cdexp_run_analysis", disk=disk, volume="0", kind=kind, options=options, wait_seconds=60)
+    assert started["job"]["status"] == "done", started["job"]
+    assert started["formats"] == ["csv", "json"]
+    return (await call("cdexp_job_results", job_id=started["job"]["id"], limit=100))["rows"]
+
+
+async def test_browser_history_reads_chrome(call):
+    disk = await _artifacts(call)
+    rows = await _rows(call, disk, "browser-history")
+    assert {(r["browser"], r["user"], r["kind"]) for r in rows} >= {("Chrome", "alice", "visit"),
+                                                                     ("Chrome", "alice", "search")}
+    assert all(r["kind"] == "download" for r in await _rows(call, disk, "browser-history", {"kinds": ["download"]}))
+    assert await _rows(call, disk, "browser-history", {"before": "2000-01-01T00:00:00Z"}) == []
+    help_ = srv.ANALYSIS_HELP["browser-history"]  # cdexp 593f0bd reads IE's WebCacheV01.dat, its logs not replayed
+    assert "Internet Explorer" in help_ and "WebCacheV01.dat" in help_ and "not replayed" in help_
+    assert "Not read: Internet Explorer" not in help_
+
+
+async def test_shortcuts_jump_lists_and_shellbags(call):
+    disk = await _artifacts(call)
+    lnk = await _rows(call, disk, "lnk")
+    assert [(r["user"], r["target_path"], r["volume_serial"]) for r in lnk] == [("x", "C:\\Users\\x\\secret.docx",
+                                                                                  "1234-ABCD")]
+    jump = await _rows(call, disk, "jumplists")
+    assert [(r["application"], r["target_path"]) for r in jump] == [("Google Chrome", "C:\\Users\\x\\secret.docx")]
+    bags = await _rows(call, disk, "shellbags", {"path": "/Users/x/NTUSER.DAT"})
+    assert "My Computer\\C:\\Secret Plans" in [b["path"] for b in bags]
+
+
+async def test_exif_reads_a_photo_and_needs_a_path(call):
+    disk = await _artifacts(call)
+    rows = await _rows(call, disk, "exif", {"path": "/DCIM"})
+    assert [(r["model"], r["datetime_original"], r["map_datum"]) for r in rows] == [
+        ("Canon EOS 80D", "2024-05-01T09:59:58.25+02:00", "WGS-84")]
+    assert rows[0]["latitude"] == pytest.approx(-15.425075) and not rows[0]["datetime"].endswith("Z")
+    assert "local clock" in srv.ANALYSIS_HELP["exif"] and "OffsetTime" in srv.ANALYSIS_HELP["exif"]
+
+
+async def test_prefetch_and_execution(call):
+    disk = await _artifacts(call)
+    pf = await _rows(call, disk, "prefetch")
+    assert [(r["executable"], r["version"], r["run_count"]) for r in pf] == [("NC.EXE", 17, 7)]
+    rows = await _rows(call, disk, "execution")
+    assert {r["source"]: r["time_is"] for r in rows} == {"userassist": "last run", "shimcache": "file last modified",
+                                                         "amcache": "key written"}
+    assert {r["source"] for r in await _rows(call, disk, "execution", {"sources": ["amcache"]})} == {"amcache"}
+    assert all(meaning in srv.ANALYSIS_HELP["execution"] for meaning in ("time_is", "last run", "file last modified",
+                                                                         "key written"))
+
+
+async def test_logins_read_wtmp(call):
+    rows = await _rows(call, await _artifacts(call), "logins")
+    assert [(r["file"], r["type"], r["user"], r["address"]) for r in rows] == [
+        ("/var/log/wtmp", "USER_PROCESS", "alice", "203.0.113.9")]
+
+
+async def test_linux_accounts_are_a_finding_with_no_hash_and_no_note(call):
+    out = await call("cdexp_accounts", disk=await _linux(call), volume="0")
+    linux = [f for f in out["found"] if f.get("system") == "linux"]
+    assert len(linux) == 1 and "note" not in out
+    users = {u["name"]: u for u in linux[0]["users"]}
+    assert users["alice"]["uid"] == 501 and users["alice"]["groups"] == ["staff", "sudo"]
+    # Its day counts and YYYY-MM-DD dates are not ns: nothing is added beside them.
+    assert not any(key.endswith("_utc") for u in linux[0]["users"] for key in {**u, **(u.get("password") or {})})
+    # On an archive holding /etc/passwd too.
+    assert any(f.get("system") == "linux" for f in (await call("cdexp_accounts", disk=await _artifacts(call),
+                                                               volume="0"))["found"])
+
+
+async def test_a_linux_finding_cdexp_could_not_read_points_to_the_files(call, monkeypatch):
+    real_get = srv.client.get
+
+    async def failed(*segments, params=None):
+        if segments[-1] == "accounts":
+            return {"volume": "0", "found": [{"system": "linux", "artifact": "/etc/passwd", "location": None,
+                                              "error": "/etc/passwd: ValueError: x"}]}, {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", failed)
+    out = await call("cdexp_accounts", disk="ntfs", volume="0")
+    assert out["note"] == srv.LINUX_UNREAD_NOTE and "cdexp_read_file" in out["note"]
+
+
+async def test_ext_owner_is_in_stat_and_kept_compact_in_summaries(call):
+    entry = (await call("cdexp_stat", disk=await _linux(call), volume="0", path="/home/alice/notes.txt"))["entry"]
+    assert entry["owner"] | {} == {**entry["owner"], "uid": 501, "user": "alice", "permissions": "-rwsr-x---",
+                                   "mode": "4750"}
+    brief = srv._brief(entry)
+    assert brief["owner"] == {"uid": 501, "gid": 0, "user": "alice", "group": "root", "permissions": "-rwsr-x---"}
+    assert "owner" not in srv._brief({**entry, "owner": None})
+    assert "owner" in srv.EntryField.__args__
+
+
+async def test_triage_suggests_the_windows_and_linux_artifacts(call, indexed_ntfs, monkeypatch):
+    ntfs = (await call("cdexp_triage", disk=indexed_ntfs, volume="0"))["suggested_analyses"]
+    named = " ".join(s.split(" (")[0] for s in ntfs).replace(",", " ").split()  # the kinds before each "("
+    assert {"prefetch", "execution", "lnk", "jumplists", "shellbags", "browser-history", "recycle-bin",
+            "evtx"} <= set(named) and "logins" not in named
+    linux = (await call("cdexp_triage", disk=await _linux(call), volume="0"))["suggested_analyses"]
+    assert linux[:2] == srv.TRIAGE_LINUX and not any(s.startswith("prefetch") for s in linux)
+    # A Linux root on a file system that is not ext or XFS: found by its /etc/passwd.
+    archive = (await call("cdexp_triage", disk=await _artifacts(call), volume="0"))["suggested_analyses"]
+    assert srv.TRIAGE_LINUX[0] in archive
+    winsys = (await call("cdexp_triage", disk=await _winsys(call), volume="0"))["suggested_analyses"]
+    assert srv.TRIAGE_LINUX[0] not in winsys
+
+    async def no_etc(segments):
+        return False
+
+    monkeypatch.setattr(srv, "_has_linux_root", no_etc)  # an ext volume without /etc (a separate /home, say)
+    assert srv.TRIAGE_LINUX[0] in (await call("cdexp_triage", disk="linux", volume="0"))["suggested_analyses"]

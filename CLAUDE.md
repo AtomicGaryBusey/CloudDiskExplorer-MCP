@@ -396,7 +396,8 @@ before relying on it. When it was created, it matched an independent `ast` count
 - Waiting on cdexp, asked for and queued there (CDE's TODO, "Requested through the cdexp MCP server"):
   - its small items first ($LogFile plain reason, full EA values, slack wording, bodyfile fractions, check-times on a
     record-only timestomp, check-image ETA);
-  - then parsers, all opt-in analyses (EVTX landed in d68dcbd as `evtx`, and `cdexp_system` in e1d0b27): prefetch, LNK and jump lists, shellbags, UserAssist, RecentDocs, RunMRU,
+  - then parsers, all opt-in analyses (landed and adopted: evtx, system, browser-history with IE, lnk, jumplists,
+    shellbags, exif, prefetch, execution, logins, usb, Linux accounts, ext owner; still queued: LNK and jump lists, shellbags, UserAssist, RecentDocs, RunMRU,
     browser history, .evt, pcap (the Recycle Bin landed in 6eef35f as `recycle-bin`; check-disk's earlier file
     systems in 438705b and owner on UDF in be4abec, both adopted here);
   - then an unallocated-space view and keyword search as a job (this server's `cdexp_search_bytes` already searches

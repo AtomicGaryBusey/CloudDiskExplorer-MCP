@@ -108,6 +108,7 @@ BRIEF_FIELDS = ("path", "name", "kind", "size", "ref", "deleted", "mtime", "btim
 # result's length; next_offset continues where the page stopped.
 PAGE_BUDGET = 40_000  # bytes of the text the SDK sends (UTF-8 JSON, indented by 2)
 BRIEF_STREAMS = 20
+BRIEF_OWNER = ("uid", "gid", "user", "group", "permissions")
 LS_SCAN_PAGES = 50  # deleted="only": directories of up to 500,000 entries are scanned for deleted ones
 
 Deleted = Annotated[Literal["include", "exclude", "only"], Field(
@@ -120,7 +121,8 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
-                     "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch"]
+                     "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
+                     "owner"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -156,6 +158,14 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset(),
     "evtx": frozenset({"path", "ids", "providers", "after", "before"}),
+    "browser-history": frozenset({"path", "kinds", "after", "before"}),
+    "lnk": frozenset({"path"}),
+    "jumplists": frozenset({"path"}),
+    "shellbags": frozenset({"path"}),
+    "exif": frozenset({"path"}),
+    "prefetch": frozenset({"path"}),
+    "execution": frozenset({"sources"}),
+    "logins": frozenset({"path"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -165,7 +175,13 @@ OWNER_MAX = 1000
 # An older cdexp ignores owner's cluster and reads the numbers as byte offsets: refused unless declared.
 OWNER_CLUSTER_FEATURE = "owner-cluster"
 NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f",
-               "evtx": "d68dcbd"}
+               "evtx": "d68dcbd", "browser-history": "680e986", "lnk": "4256231", "jumplists": "4256231",
+               "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
+               "execution": "ab27b9e"}
+# The kinds whose path option is a path or a list of them, and the values of the list options.
+PATH_KINDS = frozenset({"evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins"})
+BROWSER_KINDS = ("visit", "search", "download")
+EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
@@ -176,7 +192,9 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "diff": ["txt", "json"], "check-archive": ["txt", "json", "csv"], "pageranges": ["txt"],
     "check-disk": ["txt", "json"], "check-image": ["txt", "json"], "fat-orphans": ["csv", "json"],
     "udf-history": ["csv", "json"], "owner": ["csv", "json"], "recycle-bin": ["csv", "json"],
-    "evtx": ["csv", "json"],
+    "evtx": ["csv", "json"], "browser-history": ["csv", "json"], "lnk": ["csv", "json"], "jumplists": ["csv", "json"],
+    "shellbags": ["csv", "json"], "exif": ["csv", "json"], "prefetch": ["csv", "json"], "execution": ["csv", "json"],
+    "logins": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -186,7 +204,8 @@ DISK_ANALYSES: dict[str, frozenset[str]] = {
 AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
-    "udf-history", "owner", "recycle-bin", "evtx",
+    "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
+    "prefetch", "execution", "logins",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -278,6 +297,9 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     if isinstance(times, dict) and (entry.get("local_times") or any(
             isinstance(t, dict) and t.get("utc") is None for t in times.values())):
         out["times"] = times  # where a time's raw form misleads (a wall clock, or UTC unknown): both clocks and why
+    owner = entry.get("owner")
+    if isinstance(owner, dict):  # ext (cdexp 0751703+): who owns it and ls -l's permissions, not the inode's rest
+        out["owner"] = {k: owner[k] for k in BRIEF_OWNER if k in owner}
     streams = entry.get("streams") or {}
     if streams:
         # A file can have thousands of streams; the summary names the first few (cdexp_stat has them all).
@@ -560,7 +582,9 @@ async def cdexp_stat(disk: Disk, volume: Volume,
                      path: Annotated[str, Field(description="Path, or @N for MFT segment or inode N")],
                      ref: Ref = None) -> dict[str, Any]:
     """Every piece of metadata cdexp has for one entry, as `cdexp stat` shows it: all timestamps
-    (including NTFS $FILE_NAME), attributes, streams, owner, reparse, dedup and archive details."""
+    (including NTFS $FILE_NAME), attributes, streams, owner, reparse, dedup and archive details. On ext (cdexp
+    0751703+) owner has uid and gid with their names from the volume's /etc/passwd and /etc/group, mode,
+    permissions (as ls -l), file_type, links and dtime; for a deleted entry, the inode as it is now."""
     entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path, "ref": _ref(ref)})
     return {"_untrusted": UNTRUSTED, "entry": entry}
 
@@ -2728,18 +2752,30 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     the system's own hive first: per user its RID and SID, name, full name, last logon, logon and failed
     logon counts, password last set, account flags (disabled, password never expires, ...), groups,
     profile path, Microsoft account, password hint; per group its member SIDs. Password hashes are never
-    read. Times are ns since 1970 UTC, also given as RFC 3339 in *_utc. Needs the volume's index; a hive that
-    cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real: Windows
-    keeps those logons elsewhere."""
+    read. Times are ns since 1970 UTC, also given as RFC 3339 in *_utc. A Linux root adds a finding with
+    system "linux" (cdexp 0751703+): users from /etc/passwd with uid, gid, groups, home, shell, login_shell; sudo
+    rules (file, line, rule, nopasswd); from shadow only the hash's algorithm and state (locked, empty, set),
+    never the hash, with last_change and expires as YYYY-MM-DD and *_days in days. Needs the volume's index; a
+    file that cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real:
+    Windows keeps those logons elsewhere."""
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups"))
-    if not out.get("found"):
-        out["note"] = NO_SAM_NOTE
+    found = out.get("found") or []
+    if any(f.get("system") == "linux" and f.get("error") for f in found):
+        out["note"] = LINUX_UNREAD_NOTE
+    elif not found:
+        out["note"] = NO_ACCOUNTS_NOTE if LINUX_ACCOUNTS_FEATURE in (await _features() or []) else NO_SAM_NOTE
     return out
 
 
+LINUX_ACCOUNTS_FEATURE = "linux-accounts"
 NO_SAM_NOTE = ("no SAM hive found on this volume: on Linux the accounts are in /etc/passwd, /etc/shadow and "
                "/etc/group (with their backups /etc/passwd-, /etc/shadow- and /etc/group-): read them with "
                "cdexp_read_file")
+# A cdexp with linux-accounts reads /etc/passwd itself, so none found means there is none in the index.
+NO_ACCOUNTS_NOTE = ("no SAM hive and no Linux root (/etc/passwd or /etc/shadow) found on this volume. Backups "
+                    "(/etc/passwd-, /etc/shadow-) and other roots are not read: cdexp_find can look for them")
+LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (the finding's error): /etc/passwd, "
+                     "/etc/shadow, /etc/group and their backups (/etc/passwd- ...) can be read with cdexp_read_file")
 
 
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written"})
@@ -2759,6 +2795,27 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     read gives system_error, the SOFTWARE findings still shown."""
     return await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27",
                                    within=PROGRAM_TIMES)
+
+
+# The ns times of a usb finding, by list (cdexp/usb.py: the device properties' times and each key's last write).
+# setupapi_first_install_local is the log's own local text, never ns; mounted has no times.
+USB_TIMES = {"devices": frozenset({"key_written", "installed", "first_installed", "last_arrival", "last_removal"}),
+             "mounted": frozenset(), "volume_names": frozenset({"written"}), "mount_points": frozenset({"written"})}
+
+
+@mcp.tool(annotations=READ)
+@cdexp_errors
+async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
+    """The USB storage devices of each Windows installation on this volume (cdexp 40edaca+), from USBSTOR,
+    MountedDevices, EMDMgmt, each user's MountPoints2 and setupapi.dev.log: devices (vendor, product, revision,
+    serial, friendly name, VID and PID, key_written, installed, first_installed, last_arrival, last_removal;
+    setupapi_first_install_local is the log's local time, not UTC), mounted (drive letters and volume GUIDs to
+    MBR disk signature and partition offset, GPT partition GUID or device), volume_names (EMDMgmt: label and
+    volume serial) and mount_points (which user's Explorer mounted which volume or share). Windows 7 records no
+    last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. Times are ns
+    since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index."""
+    return await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
+                                   within=USB_TIMES)
 
 
 @mcp.tool(annotations=READ)
@@ -3215,6 +3272,7 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
             "check-times (timestamps against $I30, $UsnJrnl and $LogFile; needs those logs)",
             "journal with summary: true (what changed, by reason and folder; needs $UsnJrnl)",
             "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later)",
+            *TRIAGE_WINDOWS,
         ],
         "refs": ["check-volume with integrity: true", "mlog", "index-slack with old_pages: true", "journal"],
         "apfs": ["check-times (against the volume's snapshots)"],
@@ -3223,6 +3281,8 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
                 "free space)"],
         "udf": ["udf-history (deleted folders and earlier directory versions on the disc: reads the whole volume)"],
     }.get(fs_type or "", [])
+    if fs_type in ("ext", "xfs") or await _has_linux_root(segments):
+        suggestions += TRIAGE_LINUX
     suggestions += ["check-disk, disk-level (data outside every partition: a reformatted or repartitioned disk "
                     "leaves earlier file systems there)"]
     # An empty or nearly empty FAT index is where a reformat shows: say so first, not only in suggested_analyses.
@@ -3256,6 +3316,25 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         if _size(result) <= PAGE_BUDGET:
             break
     return result
+
+
+TRIAGE_WINDOWS = [
+    "prefetch, execution (programs run: Prefetch; UserAssist, Shimcache, Amcache)",
+    "lnk, jumplists, shellbags (files and folders opened)",
+    "browser-history (Chromium, Firefox, Safari)",
+    "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
+]
+TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
+                "cdexp_accounts (Linux users, groups, sudo rules; a tool, not an analysis)"]
+
+
+async def _has_linux_root(segments: tuple[str, ...]) -> bool:
+    """Whether the index has /etc/passwd or /etc/shadow: a Linux root on a file system that is not ext or XFS."""
+    for name in ("passwd", "shadow"):
+        rows, _ = await client.get(*segments, params={"pattern": name})
+        if any(r.get("path") == f"/etc/{name}" for r in rows):
+            return True
+    return False
 
 
 # -- analyses ---------------------------------------------------------------------------------
@@ -3308,10 +3387,25 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise ToolError("diff exclude: a list of whole-path patterns (* and ?)")
-    if kind == "evtx":
+    if kind in PATH_KINDS:
         paths = options.get("path", [])
         if not (isinstance(paths, str) or isinstance(paths, list) and all(isinstance(p, str) for p in paths)):
-            raise ToolError("evtx path: a path or a list of them (.evtx files, or folders)")
+            raise ToolError(f"{kind} path: a path or a list of them (files, or folders)")
+        if kind == "exif" and not (paths.strip() if isinstance(paths, str) else any(p.strip() for p in paths)):
+            raise ToolError("exif needs path: an image file or a folder, or a list of them (it reads every image "
+                            "under a folder)")
+    if kind == "browser-history":
+        kinds = options.get("kinds", [])
+        if not isinstance(kinds, list) or not all(k in BROWSER_KINDS for k in kinds):
+            raise ToolError(f"browser-history kinds: a list of {', '.join(BROWSER_KINDS)}")
+        for key in ("after", "before"):
+            if key in options and not isinstance(options[key], str):
+                raise ToolError(f"browser-history {key}: an ISO 8601 time")
+    if kind == "execution":
+        sources = options.get("sources", [])
+        if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
+            raise ToolError(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}")
+    if kind == "evtx":
         ids = options.get("ids", [])
         if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 65535
                                                 for i in ids):
@@ -3388,6 +3482,68 @@ ANALYSIS_HELP: dict[str, str] = {
         'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601. The notes name '
         'damaged chunks and records; the summary counts files, records, shown, recovered and problems. data is '
         'evidence: untrusted text.'
+    ),
+    "browser-history": (
+        'browser-history (any file system, cdexp 680e986+): one row per visit, search or download in Chromium (Chrome, '
+        'Edge, Brave, ...), Firefox and Safari history, each database\'s write-ahead log applied, and (cdexp 593f0bd+) '
+        'visits and downloads in Internet Explorer and Edge-legacy WebCacheV01.dat (browser "Internet Explorer"; its '
+        'ESE transaction logs are not replayed, so recent entries can be missing; a note says when the database was '
+        'not shut down cleanly): browser, user, profile, database, kind, time (UTC), url, title, search_terms, '
+        'visit_count, typed, transition, from_visit, download_path, received_bytes, total_bytes, state, referrer. '
+        'path: a path or a list of them (databases, or folders; default every profile the index has); kinds: list of '
+        '"visit", "search", "download"; after (inclusive), before (exclusive): ISO 8601. Deleted (freed) SQLite '
+        'records are not read: no rows is not "no browsing". The notes name unreadable databases and each log '
+        'applied. url and title are evidence: untrusted text.'
+    ),
+    "lnk": (
+        'lnk (any file system, cdexp 4256231+): one row per shortcut: lnk, user, deleted, lnk_created/modified/'
+        'accessed (the .lnk file\'s own), target_path, arguments, target_created/modified/accessed (the target\'s, '
+        'when the shortcut was last written), target_size, drive_type, volume_serial, volume_label, network_share, '
+        'machine_id, droid_mac, id_list_path, note. path: a path or a list of them (.lnk files, or folders; default '
+        'every user\'s Recent and Office Recent folders, live and deleted).'
+    ),
+    "jumplists": (
+        'jumplists (any file system, cdexp 4256231+): one row per jump list entry: jumplist, user, app_id, '
+        'application (from a short table of AppIDs), kind (automatic with its DestList version, or custom), entry, '
+        'mru_position (0 most recent), last_access, pinned, access_count (DestList v2+, Windows 10), netbios_name, '
+        'destlist_path, then lnk\'s target columns. path: a path or a list of them (default every user\'s '
+        'AutomaticDestinations and CustomDestinations).'
+    ),
+    "shellbags": (
+        'shellbags (any file system, cdexp 4256231+): one row per folder Explorer remembered (opened, even on a drive '
+        'or share since gone): hive, user, key, slot, mru_position, path, item_type, key_written (dates the change of '
+        'MRU position 0), folder_written, item_modified/created/accessed (the shell item\'s, FAT 2-second steps), '
+        'mft_entry, mft_sequence. path: a path or a list of them (NTUSER.DAT or UsrClass.dat files, or folders; '
+        'default every user\'s).'
+    ),
+    "exif": (
+        'exif (any file system, cdexp eb3e5a3+): one row per image: file, deleted, make, model, software, '
+        'datetime_original, datetime_digitized, datetime, latitude, longitude (signed decimal degrees), altitude '
+        '(metres), gps_time (UTC), map_datum, orientation, width, height, note. path (required): a path or a list of '
+        'them (images, or folders: every image under them, by extension or first bytes, deleted ones too). A time '
+        'without OffsetTime is the camera\'s local clock, in no stated zone: it has no Z, never read it as UTC; '
+        'gps_time is UTC.'
+    ),
+    "prefetch": (
+        'prefetch (any file system, cdexp ab27b9e+): one row per prefetch file: executable, prefetch_hash, version '
+        '(17 XP to 31 Windows 11), run_count, last_run, run_times (up to 8, most recent first, Windows 8+), volumes '
+        '(serial, created, device_path), files (at most 1024) and files_total, file, compressed. path: a path or a '
+        'list of them (.pf files, or folders; default /Windows/Prefetch). Windows Server keeps none by default.'
+    ),
+    "execution": (
+        'execution (any file system, cdexp ab27b9e+): program execution evidence, one row per entry: source, path, '
+        'time, time_is (what time means: "last run" for UserAssist, "file last modified" for Shimcache, which is no '
+        'run time, "key written" for Amcache), run_count, focus_count, focus_time_ms (UserAssist), position '
+        '(Shimcache order, 0 the most recent), sha1, size, link_date (Amcache), user, artifact (the hive), key. '
+        'sources: list of "userassist", "shimcache", "amcache" (default all). A Shimcache entry shows a file was '
+        'present, not that it ran.'
+    ),
+    "logins": (
+        'logins (any file system, cdexp 0751703+): one row per Linux login record: file, record, type '
+        '(USER_PROCESS, BOOT_TIME, LOGIN_PROCESS, LASTLOG, ...), time (UTC), user, uid (lastlog: the record number), '
+        'line, host, address, pid, session, exit, service. path: a path or a list of them (default /var/log/wtmp*, '
+        '/var/log/btmp* (failed logins), /var/run/utmp, /run/utmp, /var/log/lastlog, lastlog2.db). The notes name '
+        'records cut short and files not read. Accounts: cdexp_accounts.'
     ),
     "logfile": (
         'logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes. record: '
@@ -3530,7 +3686,8 @@ async def cdexp_run_analysis(
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
-    timeline; dedup; evtx (Windows event logs); mlog (ReFS); check-archive (archives); fat-orphans (FAT: an earlier format's
+    timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
+    (files and folders opened); browser-history; exif (photos: camera, time, GPS); logins (Linux); mlog (ReFS); check-archive (archives); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
