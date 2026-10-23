@@ -3692,7 +3692,8 @@ async def test_accounts_without_a_sam_point_to_the_linux_files(call, monkeypatch
 
 # -- cdexp df770cd's analyses: browser history, shortcuts, photos, execution, Linux ---------------------------
 
-NEW_KINDS = ("browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "execution", "logins", "mail")
+NEW_KINDS = ("browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "execution", "logins", "mail",
+             "doc-meta")
 
 
 async def _artifacts(call) -> str:
