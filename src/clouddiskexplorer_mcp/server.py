@@ -189,6 +189,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "search-index": frozenset({"path", "stores", "grep", "text"}),
     "explorer": frozenset({"path"}),
     "sticky-notes": frozenset({"path"}),
+    "google-drive": frozenset({"path"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -207,9 +208,10 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
                "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69",
                "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8", "text-logs": "1781389", "doc-meta": "5c37dfc",
-               "search-index": "dfab82f", "explorer": "92f3e86", "sticky-notes": "23b0a1d"}
+               "search-index": "dfab82f", "explorer": "92f3e86", "sticky-notes": "23b0a1d",
+               "google-drive": "8ef887f"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
@@ -227,6 +229,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "logins": ["csv", "json"], "zipscan": ["csv", "json"], "mail": ["csv", "json"],
     "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"], "text-logs": ["csv", "json"], "doc-meta": ["csv", "json"],
     "search-index": ["csv", "json"], "explorer": ["csv", "json"], "sticky-notes": ["csv", "json"],
+    "google-drive": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -238,7 +241,7 @@ AnalysisKind = Literal[
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
-    "search-index", "explorer", "sticky-notes",
+    "search-index", "explorer", "sticky-notes", "google-drive",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -1080,7 +1083,7 @@ async def cdexp_ls(
             total = None if more or (not rows and offset) else offset + len(page)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, "next_offset": next_offset, "entries": page, **_mail_note(rows), **_burn_note(rows),
-           **_index_warning(disk, volume, path)}
+           **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
     if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
         # cdexp 9f48f6e: or that the index build could not read it (or one above it), with why: cdexp's error text,
@@ -1111,6 +1114,25 @@ MAIL_NOTE = ("these rows include Outlook Express .dbx mail folders or a Thunderb
              "or its Mail folder (every mbox under it with a .msf beside it), or leave path out for every mail "
              "store the index has. Files passed as path are the only ones read: passing Inbox.dbx and Outbox.dbx reads those two "
              "and no other folder")
+# Round 25: mail on one .dbx gave 0 rows and no word; MAIL_NOTE rides only on rows that name mail folders.
+MAIL_STORE_FILES = (".dbx", ".pst", ".ost")
+MAIL_FILES_EMPTY_NOTE = ("no message was read from the mail store file(s) given as path, and only those were read. An "
+                         "Outlook Express .dbx holds one mail folder, which can be empty; the other folders are the "
+                         "other .dbx files beside it. Pass as path the folder that holds them (every .dbx under it "
+                         "is read), or leave path out for every mail store the index has")
+NOTES_LEFT_OUT_NOTE = ("notes_left_out counts this page's rows whose note column is set but not shown, because columns "
+                       "leaves note out: cdexp's note on a row says how to read it (where else a recovered item was "
+                       "found, why a value is missing). Add \"note\" to columns to read them")
+
+
+def _mail_files_empty(options: dict[str, Any]) -> dict[str, str]:
+    """For a mail job that found no message, given mail store files by name as path, the fixed note on passing the
+    folder."""
+    paths = options.get("path")
+    paths = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
+    if any(isinstance(p, str) and p.strip().rstrip("/").casefold().endswith(MAIL_STORE_FILES) for p in paths):
+        return {"mail_files_note": MAIL_FILES_EMPTY_NOTE}
+    return {}
 
 
 PATH_FIELDS = ("path", "original_path", "target_path", "file")  # a row's fields that name a file (lnk, recycle-bin)
@@ -1182,6 +1204,92 @@ def _burn_note(rows: list[Any]) -> dict[str, str]:
     if any(isinstance(r, dict) and str(r.get("drive_type", "")).casefold() in ("cd-rom", "cdrom") for r in rows):
         return {"burn_note": BURN_CDROM_NOTE}
     return {}
+
+
+# Round 25: an agent read search_index_note on four pages and burn_note on two, and ran neither search-index nor evtx
+# with providers ["cdrom"]; the same agent ran the explorer kind that triage named. So where rows call for an analysis,
+# the exact call rides on the result as next_calls: a tool and arguments ready to pass, built only from the disk name
+# the caller gave, cdexp's volume label and fixed options (never a path or other text from the rows), and a fixed why.
+NEXT_CALLS_NOTE = ("next_calls: analyses these rows call for, each a tool and its arguments ready to pass as they are "
+                   "(the disk, the volume and fixed options; nothing taken from the rows' text), and why says what it "
+                   "reads; follow the job with cdexp_job_status")
+NEXT_WHY = {
+    "search-index": ("Windows Search's index of Outlook mail: messages' text, recipients and attachments, deleted ones "
+                     "too, including messages recovered here with no text or no recipients"),
+    "evtx": ("the System log's disc records (provider cdrom), which time each disc burned with Windows' own burning; "
+             "no time window is needed"),
+    "sticky-notes": "Sticky Notes' notes, with their times, and deleted notes' traces (every user's StickyNotes.snt)",
+    "google-drive": ("Google Drive's desktop client: its sync log's events and its databases' rows, live and deleted "
+                     "(every user's Drive folders)"),
+}
+NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
+                                           "sticky-notes": {}, "google-drive": {}}
+STICKY_FILE = "/microsoft/sticky notes/stickynotes.snt"
+# Google Drive 1.x and Backup and Sync keep each account's folder here (cdexp ops.GDRIVE_FILES): the folder, or its log
+# and databases, in a row.
+_GDRIVE_PATH = re.compile(r"/(?:appdata/local|local settings/application data|library/application support)"
+                          r"/google/drive(?:/[^/]+(?:/(?:sync_log\.log|snapshot\.db|sync_config\.db)(?:-wal)?)?)?$")
+
+
+def _recovered_without_text(rows: list[Any]) -> bool:
+    """Whether a mail page has a message recovered from a store's unused space (or an orphan) with no text read."""
+    return any(isinstance(r, dict) and (r.get("folder") == "(unused space)" or r.get("orphan") is True)
+               and not r.get("body") and not r.get("body_preview") for r in rows)
+
+
+def _wanted_kinds(rows: list[Any], analysis: Any = None) -> list[str]:
+    """The analyses these rows call for, in a fixed order: search-index for Outlook mail or a recovered message with
+    no text; evtx (provider cdrom) for the burning staging folder or a CD-ROM target; sticky-notes for a
+    StickyNotes.snt; google-drive for a Google Drive account folder, its log or its databases."""
+    paths = list(_row_paths(rows))
+    wanted = []
+    if analysis == "mail" and (_outlook_rows(rows) or _recovered_without_text(rows)):
+        wanted.append("search-index")
+    if any(BURN_FOLDER + "/" in path + "/" for path in paths) or any(
+            isinstance(r, dict) and str(r.get("drive_type", "")).casefold() in ("cd-rom", "cdrom") for r in rows):
+        wanted.append("evtx")
+    if any(path.endswith(STICKY_FILE) for path in paths):
+        wanted.append("sticky-notes")
+    if any(_GDRIVE_PATH.search(path.rstrip("/")) for path in paths):
+        wanted.append("google-drive")
+    return wanted
+
+
+def _next_call(disk: str, volume: str, kind: str) -> dict[str, Any]:
+    arguments: dict[str, Any] = {"disk": disk, "volume": volume, "kind": kind}
+    if NEXT_OPTIONS[kind]:
+        arguments["options"] = json.loads(json.dumps(NEXT_OPTIONS[kind]))  # a copy: never the shared constant
+    return {"tool": "cdexp_run_analysis", "arguments": arguments, "why": NEXT_WHY[kind]}
+
+
+async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = None,
+                      job_id: str | None = None) -> dict[str, Any]:
+    """next_calls for the analyses these rows call for (_wanted_kinds) that cdexp declares, on that disk and volume
+    (with job_id, the job's own, looked up only when a call is due); nothing where either is not known. A pointer is
+    never the reason a call fails: any error leaves it out."""
+    wanted = _wanted_kinds(rows, analysis)
+    if not wanted:
+        return {}
+    try:
+        features = await _features() or []
+        wanted = [kind for kind in wanted if kind in features]
+        if wanted and job_id is not None:
+            disk, volume = await _job_place(job_id)
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    if not wanted or not isinstance(disk, str) or not isinstance(volume, str) or not volume:
+        return {}
+    return {"next_calls": [_next_call(disk, volume, kind) for kind in wanted], "next_calls_note": NEXT_CALLS_NOTE}
+
+
+async def _job_place(job_id: str) -> tuple[Any, Any]:
+    """The disk and volume a job ran on, as cdexp lists it, or (None, None) when that is not known."""
+    number = await _job_in(job_id)
+    jobs, _ = await client.get("jobs")
+    for job in jobs if isinstance(jobs, list) else []:
+        if isinstance(job, dict) and str(job.get("id")) == number:
+            return job.get("disk"), job.get("volume")
+    return None, None
 
 
 EMPTY_ROOT_NOTE = ("this FAT volume's root lists nothing, deleted entries included: a reformatted volume, or "
@@ -1461,6 +1569,7 @@ async def cdexp_find(
     result.update(_mail_note(rows))
     result.update(_burn_note(rows))
     result.update(_index_warning(disk, volume))
+    result.update(await _next_calls(rows, disk, volume))
     if by_folder:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
         folders: dict[str, dict[str, int]] = {}
@@ -2772,6 +2881,42 @@ SEARCH_COST_LARGE = 4 << 30  # bytes of a cdexp_search_bytes range above which i
 SEARCH_NETWORK_RATE = 2_500_000  # bytes a second, about what rounds 19 and 20 measured over a network
 
 
+# Round 25: under CDEXP_MCP_HIDE_SOURCES an agent could not tell whether "over a network, about 32 minutes" applied to
+# its disk (a local split image). Where the source is read from says how far the pace can be trusted; it is told as one
+# of two fixed words, never the source itself.
+_URL_MARKS = ("://", "URL in ", "URL on ")
+_LOCAL_START = re.compile(r"^(?:(?:parts|optical|inner|spaces):)?(?:/|~|[A-Za-z]:[\\/])")
+SOURCE_PLACE_NOTE = {
+    "remote": "This disk's source is read over a network, as the estimate assumes.",
+    "local": ("This disk's source is a local file or device, so expect it to be quicker than an estimate over a "
+              "network."),
+}
+
+
+def _place_of(description: Any) -> str | None:
+    """remote for a source cdexp describes with a URL anywhere in it, local for one that is only local paths, None when
+    that is not known (a chain of saved names)."""
+    if not isinstance(description, str) or not description:
+        return None
+    if any(mark in description for mark in _URL_MARKS):
+        return "remote"
+    return "local" if _LOCAL_START.match(description) else None
+
+
+async def _source_place(disk: str) -> str:
+    """". " and SOURCE_PLACE_NOTE's sentence for this disk's source (to end a refusal's last sentence), or "" when that
+    is not known. Never the reason a refusal fails: any error leaves it out."""
+    try:
+        disks, _ = await client.get("disks")
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return ""
+    for d in disks if isinstance(disks, list) else []:
+        if isinstance(d, dict) and d.get("name") == disk:
+            place = _place_of(d.get("description"))
+            return ". " + SOURCE_PLACE_NOTE[place] if place else ""
+    return ""
+
+
 async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_seconds: int = 300,
                              confirm: Any = False) -> str | None:
     """The fixed refusal, with the range's size, a time estimate and what max_seconds would cover, and a
@@ -2805,7 +2950,8 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
             f"search it anyway, pass confirm_cost: \"{token}\" (confirm_cost_token: {token}; true is not enough), " + (
                 f"with a max_seconds that allows for it" if minutes <= SEARCH_FILES_SECONDS_MAX // 60 else
                 f"in a chain of calls: max_seconds is at most {SEARCH_FILES_SECONDS_MAX} s, so call again with "
-                "start=next_start and resume=resume, and the same token, until next_start is null"))
+                "start=next_start and resume=resume, and the same token, until next_start is null")
+            + ("" if measured else await _source_place(disk)))
 
 
 
@@ -4302,6 +4448,7 @@ TRIAGE_FILTERS: list[tuple[str, str]] = [
     ("object-id", "files with an object ID: link tracking, with the volume and time they were made on"),
 ]
 TRIAGE_SAMPLES = 10
+TRIAGE_FILE_KINDS = (("sticky-notes", "StickyNotes.snt"), ("google-drive", "sync_log.log"))  # kind, a file it reads
 TRIAGE_ANY_FS = frozenset({"truncated-times"})  # cdexp's _truncated reads timestamps any filesystem has
 TRIAGE_FEW_NAMES = 10
 TRIAGE_FAT_HINT = ("this FAT volume's index holds few or no names: a reformatted volume, or deleted folders, leave "
@@ -4402,9 +4549,18 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         every, _ = await client.get(*segments, params={"pattern": "*"})
         if sum(1 for r in every if not r.get("stream")) < TRIAGE_FEW_NAMES:
             hint["hint"] = TRIAGE_FAT_HINT
+    # Round 25: sticky-notes was listed here and never run. Where the index has the file a kind reads, the exact call.
+    named: list[Any] = []
+    if fs_type == "ntfs":
+        declared = await _features() or []
+        for kind, pattern in TRIAGE_FILE_KINDS:
+            if kind in declared:
+                found_rows, _ = await client.get(*segments, params={"pattern": pattern, "deleted": True})
+                named += [r for r in found_rows if isinstance(r, dict) and r.get("kind") == "file"
+                          and not r.get("stream")]
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type, **hint,
                               "deleted": deleted, "anomalies": anomalies, "anomalies_checked": checked,
-                              "suggested_analyses": suggestions}
+                              "suggested_analyses": suggestions, **await _next_calls(named, disk, volume)}
     if recycled:
         result["recycle_bin"] = {"index_files": len(recycled), "paths": recycled[:TRIAGE_SAMPLES],
                                  "note": ("files moved to the Recycle Bin: INFO2 (Windows XP and earlier) lists them "
@@ -4463,17 +4619,20 @@ TRIAGE_WINDOWS = [
 TRIAGE_EXPLORER = ("explorer (each user's Explorer lists: words searched for, paths typed in the address bar, Run "
                    "commands, documents opened, files opened and saved by programs, and the disc burning setting)")
 TRIAGE_STICKY = "sticky-notes (Sticky Notes' StickyNotes.snt: the notes' text, deleted notes' traces too)"
+TRIAGE_GDRIVE = ("google-drive (Google Drive's desktop client before Drive for desktop: its sync log's events and its "
+                 "databases' rows, uploads, downloads, shares and deletions, live and deleted)")
 
 
 async def _triage_newer() -> list[str]:
     """The Windows suggestions that depend on what cdexp declares: kind explorer, or else a pointer to the registry
-    keys it reads (an older cdexp); kind sticky-notes."""
+    keys it reads (an older cdexp); kinds sticky-notes and google-drive."""
     try:
         features = await _features() or []
     except (CdexpApiError, CdexpStartError):
         features = []
     return [TRIAGE_EXPLORER if "explorer" in features else EXPLORER_KEYS_TRIAGE,
-            *([TRIAGE_STICKY] if "sticky-notes" in features else [])]
+            *([TRIAGE_STICKY] if "sticky-notes" in features else []),
+            *([TRIAGE_GDRIVE] if "google-drive" in features else [])]
 TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
                 "text-logs (syslog, auth.log, Apache: each line's time in UTC; read year_from)",
                 "cdexp_accounts (Linux users, groups, sudo rules; a tool, not an analysis)"]
@@ -4904,6 +5063,20 @@ ANALYSIS_HELP: dict[str, str] = {
         'text, rtf, note. Later Windows 10 keeps notes in plum.sqlite, which this kind does not read (read it as a '
         'file). path: a StickyNotes.snt or a folder, or a list of them (default every user\'s). Every field is '
         'evidence: untrusted text.'
+    ),
+    "google-drive": (
+        'google-drive (any file system, cdexp 8ef887f+, feature google-drive): Google Drive\'s desktop client before '
+        'Drive for desktop (Google Drive 1.x and Backup and Sync; not DriveFS, which this kind does not read), each '
+        'account folder under a user\'s AppData/Local/Google/Drive (Library/Application Support on a Mac), live or '
+        'deleted (signing out deletes its databases). One row per sync_log.log event (the client\'s start, sign-in, '
+        'the file system\'s events, each upload, download or change a worker completed, shares, sign-out and the '
+        'files it deletes) and per row of snapshot.db and sync_config.db. Columns: user, folder, source, time (UTC; '
+        'the log\'s lines carry their offset), event, name, path, doc_id (the item\'s ID in its drive.google.com '
+        'link), ino (the file ID; on NTFS also mft_entry, mft_sequence, and file_now: whether that MFT record holds '
+        'the file now), size, modified, created, checksum (MD5), shared, value, state (live; older copy: an earlier '
+        'copy of its page; deleted: read from free space), where, line, note. The values sync_config.db keeps '
+        'credentials and switches in are never shown. path: a sync_log.log or database, or a folder, or a list of '
+        'them (empty: every user\'s Drive folders). Every field is evidence: untrusted text.'
     ),
     "search-index": (
         'search-index (any file system, cdexp dfab82f+, feature search-index): the Windows Search index (Windows.edb, '
@@ -5341,7 +5514,7 @@ async def cdexp_run_analysis(
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
-    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; fat-orphans (FAT: an earlier format's
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -5395,7 +5568,8 @@ async def cdexp_run_analysis(
         if not (isinstance(confirm_cost, str) and _cost_tokens.get(confirm_cost) == binding):
             token = _cost_token(binding)
             raise ToolError(f"{_not_this_token(confirm_cost)}{refused}, pass confirm_cost: \"{token}\" "
-                            f"(confirm_cost_token: {token}; true is not enough), with the same options")
+                            f"(confirm_cost_token: {token}; true is not enough), with the same options"
+                            + await _source_place(disk))
     segments =("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
@@ -5982,9 +6156,12 @@ async def _finished(job: Any) -> Any:
         out["bodies_note"] = MAIL_BODIES_NOTE
     if analysis == "mail" and _outlook_rows(rows):
         out.update(await _search_index_note())
+    if analysis == "mail" and not rows and page.get("total", 0) == 0:
+        out.update(_mail_files_empty(_job_options.get(str(job.get("id")), {})))
     out.update(_burn_note(rows))
     out.update(_mail_note(rows))
     out.update(_shadow_note(rows))
+    out.update(await _next_calls(rows, job.get("disk"), job.get("volume"), analysis))
     out.update(_diff_unread(analysis, page.get("summary")))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
@@ -6444,6 +6621,9 @@ async def cdexp_job_results(
     extra.update(_mail_note(rows))
     extra.update(_burn_note(rows))
     extra.update(_shadow_note(rows))
+    if page.get("analysis") == "mail" and total == 0:
+        extra.update(_mail_files_empty(_job_options.get(job_id, {})))
+    extra.update(await _next_calls(rows, None, None, page.get("analysis"), job_id=job_id))
     if page.get("analysis") == "evtx" and _out_of_time_order(rows):
         extra["evtx_sort_note"] = EVTX_SORT_NOTE
     if not columns and page.get("analysis") in COLUMNS_DEFAULT:
@@ -6452,6 +6632,12 @@ async def cdexp_job_results(
         if columns:
             extra["columns_default"] = columns
             extra["columns_note"] = COLUMNS_DEFAULT_NOTE
+    if columns and "note" in known and "note" not in columns:
+        # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed copy.
+        hidden = sum(1 for r in rows if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
+        if hidden:
+            extra["notes_left_out"] = hidden
+            extra["notes_left_out_note"] = NOTES_LEFT_OUT_NOTE
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
@@ -6649,6 +6835,11 @@ WHERE_CONTAINS_NOTE = ("no row matched, and the cells read of where_contains_tex
                        "them). For text inside a cell give that column a plain string (one text, contained, ignoring "
                        "case), {\"any\": [\"A\", \"B\"]} for any of several, or {\"not\": [\"A\", \"B\"]} for none "
                        "of them; in is whole-value equality too")
+WHERE_NOT_CONTAINS_NOTE = ("the cells read of where_contains_text_columns are text, not lists: not_contains compares a "
+                           "list cell's elements whole (journal reasons), so on a text cell it leaves out only a cell "
+                           "whose whole text equals a value given, and a cell holding that text inside it still "
+                           "passes. For cells that do not contain a text, give {\"not\": \"text\"} (or {\"not\": [\"A\", "
+                           "\"B\"]} for none of them)")
 WHERE_CONTAINS_ALL_NOTE = ("no row matched, and where_contains_all_columns were given contains with several values on "
                            "list cells: contains with a list asks for an element equal to each one, all of them in one "
                            "row. For rows having any one of them, give {\"any\": [\"A\", \"B\"]} (an element "
@@ -6695,6 +6886,7 @@ class _Matched:
         self.contained = {k for k, t in where.items()
                           if isinstance(t, WhereTest) and (t.contains is not None or t.not_contains is not None)}
         self.contained_text: set[str] = set()
+        self.not_contained = {k for k, t in where.items() if isinstance(t, WhereTest) and t.not_contains is not None}
         # Round 24: {"reasons": {"contains": ["A", "B"]}} on a list column asks for both, and matched 0 with no word.
         # Columns tested with contains of two or more values, and those whose cells read were lists.
         self.contained_all = {k for k, t in where.items()
@@ -6804,10 +6996,13 @@ class _Matched:
         if absent:
             out["where_absent_columns"] = absent
             out["where_absent_note"] = WHERE_ABSENT_NOTE
-        contained = sorted(self.contained_text) if self.count == 0 else []
+        # Round 25: {"file": {"not_contains": "btmp"}} on a text column matched all 1,316 rows, btmp's included, with no
+        # word: on text, not_contains leaves out only a cell equal to it whole. Said whatever the count.
+        contained = (sorted(self.contained_text) if self.count == 0
+                     else sorted(self.contained_text & self.not_contained))
         if contained:
             out["where_contains_text_columns"] = contained
-            out["where_contains_note"] = WHERE_CONTAINS_NOTE
+            out["where_contains_note"] = WHERE_CONTAINS_NOTE if self.count == 0 else WHERE_NOT_CONTAINS_NOTE
         every = sorted(self.contained_lists) if self.count == 0 else []
         if every:
             out["where_contains_all_columns"] = every
@@ -7052,6 +7247,10 @@ async def cdexp_job_result_text(
                "next_offset": offset + len(data) if more else None, **_encode(text)}
         if offset:
             out["offset_note"] = RESULT_OFFSET_NOTE
+        # Round 25: diff's txt said "inner:DISK_A#PATH inner:DISK_B#PATH"; notes_here rode on job_results pages only.
+        here = _cli_words(text.decode("utf-8", "replace"))
+        if here:
+            out["notes_here"] = here
         return out
 
     out = shown(data, more)

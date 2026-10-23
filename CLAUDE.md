@@ -585,6 +585,38 @@ before relying on it. When it was created, it matched an independent `ast` count
     where declared (`_triage_newer`), and else points to the Explorer keys for cdexp_registry (EXPLORER_KEYS_TRIAGE).
     cdexp_registry on WordWheelQuery, RecentDocs, RunMRU or TypedPaths under Explorer adds `explorer_note` (how the
     values read; with kind explorer declared, run it instead).
+- **Round 25 (2026-10-23)** (cdexp 8ef887f; `tests/test_round25.py`, 32 mutants, all killed after two survivors got
+  cases): agents read pointer notes and do not act on them (search_index_note on four pages, burn_note on two, sticky-notes
+  in triage: none run), but they ran the explorer kind that triage named. So the notes stay and the call rides beside them:
+  - **`next_calls`** (`_next_calls`, with `next_calls_note`): each `{tool: "cdexp_run_analysis", arguments: {disk, volume,
+    kind, options?}, why}`, built only from the disk name the caller gave, cdexp's volume label and fixed options
+    (`NEXT_OPTIONS`, copied), never row text; only for kinds cdexp declares. Rows decide it (`_wanted_kinds`): a mail page
+    with an Outlook store, or a message recovered (folder "(unused space)" or orphan) with no body and no preview, gives
+    search-index with stores ["mapi15"] on any page; rows under Burn\Burn or with a CD-ROM target give evtx with providers
+    ["cdrom"] (no time window: a burn follows its staging); a StickyNotes.snt under Microsoft/Sticky Notes gives
+    sticky-notes; Google Drive 1.x's account folder, sync_log.log, snapshot.db or sync_config.db (-wal too) under
+    AppData/Local, Local Settings/Application Data or Library/Application Support gives google-drive. On cdexp_ls,
+    cdexp_find, cdexp_job_results (the job's disk and volume from GET /api/jobs, `_job_place`, looked up only when a
+    call is due) and finished jobs; Windows triage on NTFS finds StickyNotes.snt and sync_log.log (deleted too) in the
+    index and gives their calls. A pointer never fails a call (any error leaves it out). Not done: leaving out a call
+    already run (the options of a job this server did not start are not known).
+  - `notes_left_out` and NOTES_LEFT_OUT_NOTE when columns (asked for or default) leave out a result's `note` column and
+    rows on the page have one set (cdexp 1e8d2e7 names a recovered message's indexed copy there).
+  - `not_contains` on a column whose cells read were text gives `where_contains_text_columns` with
+    WHERE_NOT_CONTAINS_NOTE whatever the count (on text it leaves out only a whole-value equal: all 1,316 rows passed);
+    a 0-match contains or not_contains keeps WHERE_CONTAINS_NOTE.
+  - cdexp_job_result_text gives `notes_here` (CLI_WORDS) for the text it returns: diff's txt said `inner:DISK_A#PATH`.
+  - A mail job with 0 rows whose `path` names .dbx, .pst or .ost files gets `mail_files_note` (pass the folder).
+  - Cost refusals (search_bytes without a measured pace, and run_analysis) end with whether the disk's source is local
+    or read over a network (`_place_of` on cdexp's description: a URL or "URL in/on" anywhere is remote; a path, or
+    parts:/optical:/inner:/spaces: of one, local; a chain of names unknown, said nothing), in fixed words that never
+    name the source, so a blind examination still learns the pace's basis.
+  - Kind `google-drive` (feature google-drive; Google Drive 1.x and Backup and Sync, not DriveFS; `path`, empty for every
+    user's Drive folders), triage line TRIAGE_GDRIVE where declared, README row.
+  - Scoring note: the DL PC's mastered burns, found in rounds 21-24, were missing in round 25 although burn_note fired
+    twice and nothing that serves them changed. With one run per case, a finding lost in one round can be run-to-run
+    variance (which calls an agent happens to make), not a regression: compare against several rounds, or run a case
+    again, before changing code for it.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
