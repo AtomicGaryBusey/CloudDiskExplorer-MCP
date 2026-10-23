@@ -61,6 +61,10 @@ alpha = programs.key("Alpha").value("DisplayName", hw.REG_SZ, "Alpha Tool").valu
 alpha.value("InstallDate", hw.REG_DWORD, 1092955707).value("Publisher", hw.REG_SZ, "Alpha Inc")
 programs.key("Beta").value("displayname", hw.REG_SZ, "Beta Tool").value("Flags", hw.REG_DWORD, 0xFFFFFFC4)
 programs.key("Empty")
+# Java's preferences write an upper-case letter as "/" and the letter: a key name holding "/", for segments.
+prefs = controlset.key("Prefs")
+prefs.key("/I/P/Scan").value("Last", hw.REG_SZ, "scan-1")
+prefs.key("Plain").value("Last", hw.REG_SZ, "plain-1")
 for name, (kind, data) in {"Bias": (hw.REG_DWORD, 360), "StandardName": (hw.REG_SZ, "Central Standard Time"),
         "StandardBias": (hw.REG_DWORD, 0), "DaylightName": (hw.REG_SZ, "Central Daylight Time"),
         "DaylightBias": (hw.REG_DWORD, -60), "ActiveTimeBias": (hw.REG_DWORD, 300),

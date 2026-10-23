@@ -231,7 +231,21 @@ before relying on it. When it was created, it matched an independent `ast` count
   7. else base64.
 
   An odd byte after UTF-16 text is reported as `trailing_byte`, never dropped. Nothing is decoded with
-  replacement characters except an explicitly chosen codec.
+  replacement characters except an explicitly chosen codec. After decode, and outside textutil: when auto gives
+  base64 for a file's start (cdexp_read_file at offset 0, with no variant or raw; cdexp_read_files) and
+  `filetypes.identify` says ELF, PE, MZ or Mach-O, `_fit_bytes` gives strings with `encoding_note` (round 16: an ELF
+  came back as 16 KB of base64).
+- Round 16 (2026-10-22): a finished analysis in cdexp_run_analysis and cdexp_job_status carries `columns` (its
+  result's keys, from a 1-row result read: `_finished`); mail rows with `body_length` but no `body` get
+  `bodies_note`. Options: `under` is read as `path` on PATH_KINDS (one folder, a string), `event_ids` as evtx's
+  `ids`, and `ids` may be one comma-separated string (`_aliases`, `options_read_as`). Every option type error ends
+  `(given TYPE)`, a JSON type name, never the value (`_given`). `where`: a null or absent cell passes only
+  `exists: false` (not `not` or `not_prefix`); `prefix` and `not_prefix` are case-insensitive startswith.
+  cdexp_read_files gives each item its share of the page (at least 1,500 bytes). cdexp_registry takes `segments`
+  (key names from the root, each as written, sent as a JSON list; feature `registry-segments`, cdexp ca96bd0, refused
+  without it; not with `key`), and with the feature subkey_values names each subkey as the key's segments plus its
+  name, so a name holding / or \ is read (the `slash` note is only for an older cdexp). Mutation-checked in the round 16
+  tests at the end of `tests/test_tools.py`.
 - `cdexp_file_types` (`filetypes.py`) exists because every real-world round's decisive finding on the CFReDS
   data-leakage media was "extension is not content" (17 Office documents named .amr, .db, .svg, .txt), seen only
   after 17 read_bytes calls. cdexp has no type column, so the signatures are ours. Rules:

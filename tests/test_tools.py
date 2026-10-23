@@ -4,6 +4,7 @@ import asyncio
 import base64
 from collections import Counter
 import io
+import json
 import random
 import re
 import threading
@@ -440,10 +441,11 @@ async def test_read_files_reads_a_batch_with_errors_per_item(call, indexed_ntfs,
 
 
 async def test_read_files_stops_at_the_budget(call, indexed_meta):
-    batch = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/slack.bin"] * 20,
+    batch = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/slack.bin"] * 100,
                        max_bytes_each=65536)
-    assert batch["items"] and batch["not_read"] and "budget" in batch["note"]
-    assert len(batch["items"]) + len(batch["not_read"]) == 20
+    assert batch["items"] and "budget" in batch["note"]  # each its share, 1500 bytes at least: not all fit
+    assert batch["next_index"] == len(batch["items"]) < 100
+    assert batch["not_read"] is None or len(batch["items"]) + len(batch["not_read"]) == 100
 
 
 async def test_fields_select_what_each_entry_carries(call, indexed_ntfs):
@@ -668,6 +670,7 @@ async def test_registry_subkey_values_bounded_and_one_failure_is_its_own(call, m
     names = [f"App{i:03}" for i in range(60)] + ["a/b"]
     asked: list[str] = []
     gone: list[bool] = []
+    await _older(monkeypatch, srv.REG_SEGMENTS_FEATURE)  # key paths: a/b cannot be named (segments: below)
 
     async def stub(*segments, params=None):
         if segments[-1] != "registry":
@@ -707,15 +710,21 @@ async def test_registry_subkey_values_bounded_and_one_failure_is_its_own(call, m
     assert timed["stopped"] == "max_seconds" and len(timed["subkeys"]) == 1 and timed["next_subkey_offset"] == 1
 
 
-async def test_registry_subkey_values_never_reads_another_key_for_an_empty_or_case_twin_name(call, monkeypatch):
+@pytest.mark.parametrize("named", [False, True])
+async def test_registry_subkey_values_never_reads_another_key_for_an_empty_or_case_twin_name(call, monkeypatch, named):
     real = srv.client.get
     asked: list[str] = []
+    if not named:
+        await _older(monkeypatch, srv.REG_SEGMENTS_FEATURE)
 
     async def get(*segments, params=None):
         if segments[-1] != "registry":
             return await real(*segments, params=params)
         # As cdexp's key_json: empty parts are dropped, and the hive's lookup ignores case.
-        key = "\\".join(p for p in (params or {}).get("key", "").replace("/", "\\").split("\\") if p)
+        if "segments" in (params or {}):
+            key = "\\".join(json.loads(params["segments"]))
+        else:
+            key = "\\".join(p for p in (params or {}).get("key", "").replace("/", "\\").split("\\") if p)
         asked.append(key)
         if key.casefold() == "uninstall":
             return {"path": key, "written": None, "values": [{"name": "ParentOnly", "type": "REG_SZ", "data": "x"}],
@@ -3325,7 +3334,7 @@ async def test_evtx_reads_event_logs_and_checks_its_options(call):
     assert started["job"]["status"] == "done" and started["formats"] == ["csv", "json"]
     rows = await call("cdexp_job_results", job_id=started["job"]["id"], limit=5)
     assert rows["total"] > 0 and {"event_id", "provider", "time_created"} <= set(rows["rows"][0])
-    for bad, why in (({"ids": [70000]}, "0 to 65535"), ({"ids": "4624"}, "0 to 65535"),
+    for bad, why in (({"ids": [70000]}, "0 to 65535"), ({"ids": "46x24"}, "0 to 65535"),
                      ({"providers": "x"}, "provider names"), ({"path": 3}, "a path"), ({"after": 1}, "ISO 8601")):
         with pytest.raises(ToolFailed, match=why):
             await call("cdexp_run_analysis", disk=disk, volume="0", kind="evtx", options=bad)
@@ -3582,6 +3591,9 @@ async def test_find_deleted_only_says_when_the_index_lists_no_deleted_entries(ca
     monkeypatch.setattr(srv, "_fs_type", fs)
     none = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
     expected = (srv.NO_DELETED_EXT_NOTE if fs_type == "ext" else srv.NO_DELETED_NOTE) if noted else None
+    if fs_type == "ntfs":  # round 16: a deleted file's MFT record is often reused; the journal still names it
+        expected = srv.NO_DELETED_NTFS_NOTE
+        assert "journal" in expected and "index-slack" in expected
     assert none["matched"] == 0 and none.get("deleted_note") == expected  # ext's points to ext-deleted
     some = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", deleted="only")
     assert some["matched"] and "deleted_note" not in some
@@ -4125,7 +4137,7 @@ async def test_mail_runs_and_reads_outlook_stores(call, indexed_ntfs):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"kinds": ["visit"]})
 
 
-def _fake_job(monkeypatch, rows: list[dict], sent: list | None = None) -> None:
+def _fake_job(monkeypatch, rows: list[dict], sent: list | None = None, analysis: str = "browser-history") -> None:
     async def job_in(job_id):
         return "1"
 
@@ -4133,7 +4145,7 @@ def _fake_job(monkeypatch, rows: list[dict], sent: list | None = None) -> None:
         if sent is not None:
             sent.append(dict(params or {}))
         at, limit = int(params["offset"]), int(params["limit"])
-        return {"analysis": "browser-history", "total": len(rows), "offset": at,
+        return {"analysis": analysis, "total": len(rows), "offset": at,
                 "columns": [{"key": k, "label": k} for k in rows[0]], "rows": rows[at:at + limit],
                 "summary": {"notes": []}}, {}
 
@@ -4205,7 +4217,7 @@ async def test_job_results_where_tests_exactly_and_by_range(call, monkeypatch):
     assert await _where(call, {"size": {"gte": "1", "lte": "9"}}) == [2, 4, 6, 8]  # numeric text, as numbers
     assert await _where(call, {"n": {"gte": "2008"}}) == []  # a number against text is no match
     assert await _where(call, {"channel": {"not": "secur"}}) == list(range(1, 600, 2))
-    assert await _where(call, {"time": {"not": "2008-05"}}) == [i for i, t in enumerate(times) if t is None]
+    assert await _where(call, {"time": {"not": "2008-05"}}) == []  # a null cell passes no not (round 16)
     assert await _where(call, {"event_id": {"eq": 1102, "not": "x"}, "channel": "system"}) == [
         i for i in exact if i % 2]  # every test, and every column, must hold
     for bad in ({}, {"eq": 1, "regex": "x"}, {"gte": True}, {"in": []}, {"in": list(range(101))}):
@@ -4616,3 +4628,246 @@ async def test_prefetch_files_is_checked_and_needs_its_feature(call, monkeypatch
     with pytest.raises(ToolFailed, match="no prefetch-files support.*0ee1a64"):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="prefetch", options={"files": True})
     assert "mail-mbox" in srv.ANALYSIS_HELP["mail"] and "jumplist-appids" in srv.ANALYSIS_HELP["jumplists"]
+
+
+# -- eval round 16 ----------------------------------------------------------------------------
+
+MESSAGES = [{"n": 0, "subject": "a", "body_length": 0, "body_preview": "", "body": None},
+            {"n": 1, "subject": "b", "body_length": 900, "body_preview": "Dear", "body": None},
+            {"n": 2, "subject": "c", "body_length": 5, "body_preview": "hello", "body": "hello"}]
+
+
+async def test_mail_rows_without_their_bodies_say_how_to_read_them(call, monkeypatch):
+    # The Data Leakage agent: "body is null while body_preview is set, with no note... I could not get the full
+    # text by any route."
+    _fake_job(monkeypatch, MESSAGES, analysis="mail")
+    assert srv.MAIL_BODIES_NOTE == ('run mail again with options {"bodies": true} for each message\'s whole text '
+                                    '(personal data: only as the question needs)')
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["bodies_note"] == srv.MAIL_BODIES_NOTE
+    narrow = await call("cdexp_job_results", job_id="1-1", columns=["subject"])  # body left out: still noted
+    assert narrow["bodies_note"] == srv.MAIL_BODIES_NOTE
+    for rows in ([MESSAGES[0]], [MESSAGES[2]]):  # no text left out: an empty message, or one read whole
+        _fake_job(monkeypatch, rows, analysis="mail")
+        assert "bodies_note" not in await call("cdexp_job_results", job_id="1-1")
+    _fake_job(monkeypatch, MESSAGES)  # not mail
+    assert "bodies_note" not in await call("cdexp_job_results", job_id="1-1")
+    assert any("bodies: true" in s for s in srv.TRIAGE_WINDOWS if s.startswith("mail"))
+
+
+async def test_a_finished_job_lists_its_column_keys(call, monkeypatch):
+    # Round 16: agents guessed lnk_path, time for time_created, dtime for deleted, before reading any row.
+    _fake_job(monkeypatch, MESSAGES[1:], analysis="mail")
+    state = {"status": "done", "kind": "analysis"}
+
+    async def job(job_id):
+        return {"id": job_id, "analysis": "mail", "result": {"rows": 2, "formats": ["csv", "json"]}, **state}
+
+    monkeypatch.setattr(srv, "_job", job)
+    done = await call("cdexp_job_status", job_id="1-1")
+    assert done["columns"] == ["n", "subject", "body_length", "body_preview", "body"]
+    assert done["bodies_note"] == srv.MAIL_BODIES_NOTE
+    for other in ({"status": "running"}, {"kind": "index"}, {"status": "error"}):
+        state.update({"status": "done", "kind": "analysis", **other})
+        assert "columns" not in await call("cdexp_job_status", job_id="1-1")
+
+
+async def test_run_analysis_gives_the_columns_of_a_finished_job(call, indexed_ntfs):
+    started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="index-slack", wait_seconds=30)
+    assert started["job"]["status"] == "done"
+    rows = await call("cdexp_job_results", job_id=started["job"]["id"], limit=1)
+    assert started["job"]["columns"] == [c["key"] for c in rows["columns"]] and started["job"]["columns"]
+    assert "bodies_note" not in started["job"]
+    status = await call("cdexp_job_status", job_id=started["job"]["id"])
+    assert status["columns"] == started["job"]["columns"]
+
+
+def test_journal_and_burn_hints():
+    assert any(s.startswith("journal") and "closes_only: true" in s and "name or under" in s
+               for s in srv.TRIAGE_WINDOWS)
+    assert "AppData/Local/Microsoft/Windows/Burn/Burn" in srv.ANALYSIS_HELP["journal"]
+    assert "113" in srv.ANALYSIS_HELP["evtx"] and "cdrom" in srv.ANALYSIS_HELP["evtx"]
+
+
+def _posted(monkeypatch) -> list:
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append(body)
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    return sent
+
+
+async def test_option_aliases_are_read_as_their_options(call, monkeypatch):
+    sent = _posted(monkeypatch)
+    out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="lnk", options={"under": "/Users/x"})
+    assert sent[-1] == {"path": "/Users/x"} and out["options_read_as"] == ["under was read as path"]
+    out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="evtx",
+                     options={"event_ids": [4624], "after": "2008-01-01"})
+    assert sent[-1] == {"ids": [4624], "after": "2008-01-01"} and out["options_read_as"] == ["event_ids was read as ids"]
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="evtx", options={"ids": " 4624, 4625,1102"})
+    assert sent[-1] == {"ids": [4624, 4625, 1102]}
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="evtx", options={"event_ids": "7045"})
+    assert sent[-1] == {"ids": [7045]}
+    plain = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"path": "/Users"})
+    assert sent[-1] == {"path": "/Users"} and "options_read_as" not in plain
+    for kind, options, error in (
+            ("lnk", {"under": "/a", "path": "/b"}, "under is another name for path"),
+            ("lnk", {"under": ["/a", "/b"]}, r"lnk under: one folder .*\(given a list\)"),
+            ("evtx", {"event_ids": [1], "ids": [2]}, "event_ids is another name for ids"),
+            ("evtx", {"ids": "4624;4625"}, "separated by commas"),
+            ("evtx", {"ids": "99999999"}, "separated by commas"),
+            ("journal", {"event_ids": [1]}, "journal does not take event_ids")):
+        with pytest.raises(ToolFailed, match=error):
+            await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options={"under": "/Users"})
+    assert sent[-1] == {"under": "/Users"}  # journal's own under stays its own
+
+
+def test_given_names_a_type_never_the_value():
+    assert [srv._given(v) for v in (None, True, 3, 2.5, "x", [], {})] == [
+        "null", "a boolean", "an integer", "a number", "a string", "a list", "an object"]
+    assert srv._given([1, "secret"], lambda i: isinstance(i, int)) == "a list whose item 1 is a string"
+    assert srv._given(["a", "b"], srv._is_str) == "a list"
+
+
+@pytest.mark.parametrize("kind, options, given", [
+    ("owner", {"offsets": [1, None]}, "a list whose item 1 is null"),
+    ("owner", {"offsets": [1], "disk_offset": "yes"}, "a string"),
+    ("owner", {"offsets": [1], "cluster": 1}, "an integer"),
+    ("journal", {"ref": 1.5}, "a number"),
+    ("journal", {"exclude": "SECRET"}, "a string"),
+    ("journal", {"keep_unresolved": "SECRET"}, "a string"),
+    ("journal", {"closes_only": 1}, "an integer"),
+    ("diff", {"other_disk": 1, "other_volume": "0"}, "an integer"),
+    ("diff", {"other_disk": "ntfs", "other_volume": "0", "under": ["SECRET"]}, "a list"),
+    ("diff", {"other_disk": "ntfs", "other_volume": "0", "hash": "SECRET"}, "a string"),
+    ("diff", {"other_disk": "ntfs", "other_volume": "0", "exclude": ["a", 2]}, "a list whose item 1 is an integer"),
+    ("lnk", {"path": {"a": "SECRET"}}, "an object"),
+    ("browser-history", {"kinds": "SECRET"}, "a string"),
+    ("browser-history", {"after": 2008}, "an integer"),
+    ("zipscan", {"path": 7}, "an integer"),
+    ("zipscan", {"disk_offset": True, "length": 1}, "a boolean"),
+    ("execution", {"sources": [None]}, "a list whose item 0 is null"),
+    ("prefetch", {"files": "SECRET"}, "a string"),
+    ("mail", {"bodies": "SECRET"}, "a string"),
+    ("ext-deleted", {"hash": 0}, "an integer"),
+    ("evtx", {"ids": [4624, "SECRET"]}, "a list whose item 1 is a string"),
+    ("evtx", {"providers": "SECRET"}, "a string"),
+    ("evtx", {"before": True}, "a boolean"),
+    ("evtx", {"sort": 1}, "an integer"),
+    ("check-times", {"also": "SECRET"}, "a string"),
+])
+async def test_option_type_errors_name_the_type_taken_and_the_type_given(call, kind, options, given):
+    with pytest.raises(ToolFailed) as failed:
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
+    message = str(failed.value)
+    assert message.endswith(f"(given {given})") and "SECRET" not in message
+
+
+def test_where_null_cells_pass_only_exists_false():
+    # Round 16: {"not": "x"} passed every null cell, so a not-filter on a column null in every row kept them all.
+    test = srv.WhereTest.model_validate
+    assert not srv._passes(None, test({"not": "x"})) and not srv._passes(None, test({"not_prefix": "x"}))
+    assert srv._passes(None, test({"exists": False})) and not srv._passes(None, test({"exists": True}))
+    assert srv._passes("", test({"exists": True})) and not srv._passes(0, test({"exists": False}))
+    with pytest.raises(ValueError, match="give it alone"):
+        test({"exists": False, "not": "x"})
+    with pytest.raises(ValueError):
+        test({"exists": 1})
+
+
+PATHS = [{"n": 0, "path": "/Windows/System32/cmd.exe"}, {"n": 1, "path": "/Users/x/AppData/Local/Microsoft/Windows/a"},
+         {"n": 2, "path": "/WINDOWS/notepad.exe"}, {"n": 3, "path": None}, {"n": 4}]
+
+
+async def test_job_results_where_prefix_and_exists(call, monkeypatch):
+    # Round 16: {"not": "/Windows/"} also dropped /Users/x/AppData/.../Windows/...
+    _fake_job(monkeypatch, PATHS)
+    assert await _where(call, {"path": {"prefix": "/windows/"}}) == [0, 2]  # ignoring case
+    assert await _where(call, {"path": {"not_prefix": "/windows/"}}) == [1]  # null and absent cells: out
+    assert await _where(call, {"path": {"not": "/windows/"}}) == []
+    assert await _where(call, {"path": {"prefix": "/users/", "not": "system32"}}) == [1]
+    assert await _where(call, {"path": {"exists": True}}) == [0, 1, 2]
+    assert await _where(call, {"path": {"exists": False}}) == [3, 4]
+
+
+def test_ls_and_find_fields_say_owner_comes_from_stat():
+    import typing
+    assert "owner (ext) is null here" in typing.get_args(srv.Fields)[1].description
+
+
+ELF = b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + b"\x02\x00\x3e\x00" + b"\x00" * 3000 + b"GLIBC_2.2.5\x00" + b"\x00" * 3000
+PE = b"MZ" + b"\x00" * 58 + b"\x80\x00\x00\x00" + b"\x00" * 64 + b"PE\x00\x00" + b"\x00" * 2000 + b"KERNEL32.dll\x00"
+
+
+def test_an_executable_start_comes_back_as_strings():
+    for data, name in ((ELF, "GLIBC_2.2.5"), (PE, "KERNEL32.dll")):
+        out = srv._fit_bytes({}, data, "auto", 0, 4, start=True)
+        assert out["encoding"] == "strings" and out["encoding_note"] == srv.EXECUTABLE_NOTE and name in str(out)
+        assert srv._fit_bytes({}, data, "auto", 0, 4)["encoding"] == "base64"  # not a file's start
+        assert srv._fit_bytes({}, data, "base64", 0, 4, start=True)["encoding"] == "base64"  # asked for
+    other = bytes(range(256)) * 8
+    assert srv._fit_bytes({}, other, "auto", 0, 4, start=True)["encoding"] == "base64"
+
+
+def _downloads(monkeypatch, files: dict[str, bytes]) -> None:
+    async def post(*segments, body=None):
+        return {"ticket": body["path"], "expires_in": 60}
+
+    async def download(segments, ticket, offset, max_bytes, params=None):
+        data = files[ticket]
+        if params:
+            offset, max_bytes = int(params["offset"]), int(params["length"]) - 1
+        return data[offset:offset + max_bytes], offset + max_bytes < len(data)
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "download", download)
+
+
+async def test_read_file_and_read_files_give_an_executable_as_strings(call, monkeypatch):
+    _downloads(monkeypatch, {"/bin/ls": ELF, "/a.exe": PE, "/inside": b"\x01" * 16 + ELF})
+    whole = await call("cdexp_read_file", disk="ntfs", volume="0", path="/bin/ls")
+    assert whole["encoding"] == "strings" and whole["encoding_note"] == srv.EXECUTABLE_NOTE
+    later = await call("cdexp_read_file", disk="ntfs", volume="0", path="/inside", offset=16)
+    assert later["encoding"] == "base64"  # an ELF header past a file's start says nothing of the file
+    slack = await call("cdexp_read_file", disk="ntfs", volume="0", path="/bin/ls", variant="slack")
+    assert slack["encoding"] == "base64"  # slack is not the file's start
+    batch = await call("cdexp_read_files", disk="ntfs", volume="0", paths=["/bin/ls", "/a.exe"])
+    assert [i["encoding"] for i in batch["items"]] == ["strings", "strings"]
+
+
+async def test_read_files_gives_each_file_its_share_of_the_page(call, monkeypatch, texts):
+    # Round 16: one 64 KB PDF pushed the other files out of the batch.
+    noise = bytes(random.Random(16).getrandbits(8) for _ in range(65536))
+    files = {f"/{c}.pdf": b"%PDF-1.4\n" + noise for c in "abc"}
+    files.update({f"/{n}.txt": f"note {n}".encode() for n in range(5)})
+    _downloads(monkeypatch, files)
+    out = await call("cdexp_read_files", disk="ntfs", volume="0", paths=list(files), max_bytes_each=65536)
+    assert out["not_read"] == [] and [i["path"] for i in out["items"]] == list(files)
+    assert all("cut_to_fit" in i and i["data"] for i in out["items"][:3])
+    assert [i["data"] for i in out["items"][3:]] == [f"note {n}" for n in range(5)]
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+
+
+async def test_registry_segments_name_a_key_holding_a_slash(call, monkeypatch):
+    # Java's preferences write "Scan" as "/I/P/Scan": a key path splits that name, segments do not.
+    disk = await _winreg(call)
+    hive = "/Windows/System32/config/SYSTEM"
+    one = await call("cdexp_registry", disk=disk, volume="0", hive=hive, segments=["ControlSet001", "Prefs", "/I/P/Scan"])
+    assert one["values"][0]["data"] == "scan-1" and one["segments"] == ["ControlSet001", "Prefs", "/I/P/Scan"]
+    for where in ({"key": "ControlSet001/Prefs"}, {"segments": ["ControlSet001", "Prefs"]}):
+        out = await call("cdexp_registry", disk=disk, volume="0", hive=hive, subkey_values=True, **where)
+        got = {s["name"]: [v["data"] for v in s.get("values", [])] for s in out["subkeys"]}
+        assert got == {"/I/P/Scan": ["scan-1"], "Plain": ["plain-1"]}
+        assert not any("values_error" in s for s in out["subkeys"])
+    with pytest.raises(ToolFailed, match="key and segments both name the key"):
+        await call("cdexp_registry", disk=disk, volume="0", hive=hive, key="ControlSet001", segments=["Prefs"])
+    await _older(monkeypatch, srv.REG_SEGMENTS_FEATURE)
+    with pytest.raises(ToolFailed, match="no registry-segments support.*ca96bd0"):
+        await call("cdexp_registry", disk=disk, volume="0", hive=hive, segments=["ControlSet001"])
+    old = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key="ControlSet001/Prefs", subkey_values=True)
+    slash = next(s for s in old["subkeys"] if s["name"] == "/I/P/Scan")
+    assert slash["values_error"] == srv.REG_SUBKEY_NOTES["slash"] and "values" not in slash

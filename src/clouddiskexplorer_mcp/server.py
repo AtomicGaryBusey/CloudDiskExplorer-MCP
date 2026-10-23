@@ -105,6 +105,7 @@ OFFSET_NOTE = ("the bytes before offset were read too and discarded (with a vari
                "small windows")
 RESULT_DEFAULT, RESULT_MAX = 100, 5000
 READ_FILES_MAX = 100
+READ_FILES_SHARE_MIN = 1500  # bytes of the page each cdexp_read_files item may take, however many are asked for
 WAIT_MAX = 300.0
 PROGRESS_EVERY = 5.0  # seconds between progress notifications while a call waits for a job
 
@@ -141,7 +142,8 @@ FindTime = Annotated[str, Field(max_length=40, description=(
     "UTC"))]
 Fields = Annotated[list[EntryField] | None, Field(description=(
     "Only these fields of each entry, for example [\"ref\", \"size\", \"deleted\"]. path is always included, "
-    "and so is stream on a row that is a stream match"))]
+    "and so is stream on a row that is a stream match. owner (ext) is null here: cdexp's list and find rows carry "
+    "none; cdexp_stat gives it"))]
 
 # The options each analysis may take here: the read-only subset of gui-api.md's table. Options that
 # write files (extract*, output) are absent, as is anything not listed there yet.
@@ -814,6 +816,11 @@ NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+ 
 # ext has its own (cdexp a91f4c8): round 15's agent tried find first.
 NO_DELETED_EXT_NOTE = NO_DELETED_NOTE + ("; on ext, cdexp_run_analysis kind ext-deleted lists deleted inodes, with their "
                                          "names and earlier extents from the journal")
+# NTFS lists deleted entries from MFT records not in use, but a deleted file's record is soon reused (round 16).
+NO_DELETED_NTFS_NOTE = ("no MFT record not in use matches: a deleted file's record is often reused soon after, which "
+                        "leaves no deleted entry to find. cdexp_run_analysis kind journal ($UsnJrnl: FILE_DELETE and "
+                        "rename records name files whose records are gone) and index-slack (names left in directory "
+                        "index slack) still name them")
 
 
 async def _fs_type(disk: str, volume: str) -> str | None:
@@ -924,6 +931,8 @@ async def cdexp_find(
     if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
         result["deleted_note"] = (NO_DELETED_EXT_NOTE if await _fs_type(disk, volume) == "ext"
                                   and "ext-deleted" in (await _features() or []) else NO_DELETED_NOTE)
+    elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
+        result["deleted_note"] = NO_DELETED_NTFS_NOTE
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
     if not exclude and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
@@ -983,7 +992,8 @@ async def cdexp_read_file(
         "start. Not with offset or a variant; cdexp 1f42e31+"))] = False,
 ) -> dict[str, Any]:
     """Read part of a file's contents (or an NTFS alternate data stream). Text that is valid UTF-8 comes back
-    as text, anything else as base64. truncated says whether the file goes on past what was returned."""
+    as text, anything else as base64, except an executable's start (ELF, PE, Mach-O), which comes back as its
+    strings. truncated says whether the file goes on past what was returned."""
     if stream and variant in ("record-slack", "dir-data"):
         raise ToolError(f"variant {variant} reads the entry's MFT record or its directory $DATA, not a stream: "
                         "leave stream empty")
@@ -1023,17 +1033,31 @@ async def cdexp_read_file(
     if offset and not ranged:
         # A variant, or a cdexp without download-range: client.download read from byte 0 and dropped what came first.
         out["offset_note"] = OFFSET_NOTE
-    return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length)}
+    return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length,
+                                start=offset == 0 and variant in ("", "raw"))}
+
+
+# An executable's bytes are mostly code and zeros: auto gives its strings, which say what it is (round 16: an ELF
+# came back as 16 KB of base64).
+EXECUTABLE_TYPES = frozenset({"elf", "pe", "mz", "macho"})
+EXECUTABLE_NOTE = ("an executable (an ELF, PE, MZ or Mach-O header at its start): auto gives its printable strings, "
+                   "not base64; encoding base64 or hex gives the bytes")
 
 
 def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, offset: int,
-               strings_min_length: int, budget: int = PAGE_BUDGET) -> dict[str, Any]:
-    """`data` encoded, cut to what fits `budget` (a page) beside `out`; `returned` and `cut_to_fit` say so."""
+               strings_min_length: int, budget: int = PAGE_BUDGET, start: bool = False) -> dict[str, Any]:
+    """`data` encoded, cut to what fits `budget` (a page) beside `out`; `returned` and `cut_to_fit` say so.
+    start: `data` is the start of a file, so that auto gives an executable's strings, not its base64."""
     encoded = _encode(data, encoding, offset, strings_min_length)
+    note = {}
+    if (encoding == "auto" and start and encoded.get("encoding") == "base64"
+            and filetypes.identify(data).get("type") in EXECUTABLE_TYPES):
+        encoding, note = "strings", {"encoding_note": EXECUTABLE_NOTE}
+        encoded = {**_encode(data, encoding, offset, strings_min_length), **note}
     shown = len(data)
     while _size({**out, **encoded}) > budget and shown > 16:  # base64 and hex outgrow a page below 64 KiB
         shown = shown * 3 // 4
-        encoded = _encode(data[:shown], encoding, offset, strings_min_length)
+        encoded = {**_encode(data[:shown], encoding, offset, strings_min_length), **note}
     if shown < len(data):
         encoded["cut_to_fit"] = f"only the first {shown} of the {len(data)} bytes read fit a page: read from offset " \
                                 f"{offset + shown} for the rest"
@@ -1425,9 +1449,11 @@ async def cdexp_read_files(
         "(where a download came from)"))] = "",
 ) -> dict[str, Any]:
     """Read the start of many files at once (for example every recovered deleted file), within one page of
-    about 40 KB in all. Each item has its own error instead of failing the batch; paths that did not fit
+    about 40 KB in all, each file cut to its share of it. Each item has its own error instead of failing the batch; paths that did not fit
     are listed in not_read, to read in another call. For one file, or more of it, use cdexp_read_file."""
     items: list[dict[str, Any]] = []
+    # Each item's own share of the page, so that one large file (a 64 KB PDF) cannot push the others out.
+    share = min(PAGE_BUDGET // 2, max(READ_FILES_SHARE_MIN, (PAGE_BUDGET - 2000) // len(paths)))
     for path in paths:
         try:
             body = {"path": path, **({"stream": stream} if stream else {})}
@@ -1437,13 +1463,13 @@ async def cdexp_read_files(
             item: dict[str, Any] = {"path": path, **({"stream": stream} if stream else {}), "bytes": len(data),
                                     "nonzero": len(data) - data.count(0),
                                     "truncated": more}
-            # Half a page at most each, cut to fit rather than left out: the start is what a batch is for.
-            item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, PAGE_BUDGET // 2))
+            # Cut to its share rather than left out: the start is what a batch is for.
+            item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True))
         except CdexpApiError as exc:
             item = {"path": path, "error": _describe(exc)}
         except ToolError as exc:
             item = {"path": path, "error": str(exc)}
-        if _size(item) > PAGE_BUDGET // 2:
+        if _size(item) > share:
             item = {k: v for k, v in item.items() if k not in ("data", "strings")}
             item["note"] = "too large for a batch: read it with cdexp_read_file, or lower max_bytes_each"
         items.append(item)
@@ -3128,13 +3154,15 @@ def _registry_value(value: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+REG_SEGMENTS_FEATURE, REG_SEGMENTS_MAX = "registry-segments", 512  # cdexp's MAX_SEGMENTS
 REG_SUBKEY_VALUES_MAX = 50  # subkeys whose values one call reads: one request each (cdexp keeps the hive parsed)
 REG_SUBKEY_VALUES_SECONDS = 60
 REG_SUBKEY_NOTES = {
     "cut": "only the values that fit were kept: read this subkey with cdexp_registry",
     "max_seconds": ("stopped reading subkeys' values after 60 seconds: the page ends at the last subkey read; call "
                     "again with subkey_offset=next_subkey_offset"),
-    "slash": "its name holds / or \\, which a key path cannot name: its values were not read",
+    "slash": ("its name holds / or \\, which a key path cannot name, and this cdexp has no registry-segments "
+              "(cdexp ca96bd0+): its values were not read"),
     "empty": "its name is empty, which a key path cannot name (it would read as this key): its values were not read",
     "case": ("another subkey's name differs from its name only in case, and key paths ignore case, so either "
              "path could read the other: its values were not read"),
@@ -3148,20 +3176,23 @@ def _name_folds(name: str) -> set[tuple[str, str]]:
 
 
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
-                         names: set[str] | None, folded: Counter[str]) -> dict[str, Any]:
+                         names: set[str] | None, folded: Counter[str],
+                         base: list[str] | None = None) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
-    `folded` counts the key's subkey names in each of their case foldings (_name_folds)."""
+    `folded` counts the key's subkey names in each of their case foldings (_name_folds). `base`: the key's names
+    from the root, with cdexp declaring registry-segments, so that a subkey is named exactly, / or \\ in it too."""
     name = str(subkey.get("name", ""))
-    if "/" in name or "\\" in name:
+    if base is None and ("/" in name or "\\" in name):
         return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
     if not name:
         return {**subkey, "values_error": REG_SUBKEY_NOTES["empty"]}
     if any(folded[f] > 1 for f in _name_folds(name)):
         return {**subkey, "values_error": REG_SUBKEY_NOTES["case"]}
     path = "\\".join(p for p in (key.strip("\\/"), name) if p)
+    where = {"segments": json.dumps([*base, name], ensure_ascii=False)} if base is not None else {"key": path}
     try:
-        data, _ = await client.get("disks", disk, "volumes", volume, "registry", params={"hive": hive, "key": path})
+        data, _ = await client.get("disks", disk, "volumes", volume, "registry", params={"hive": hive, **where})
     except CdexpApiError as exc:
         if exc.code in FATAL:
             raise
@@ -3185,6 +3216,11 @@ async def cdexp_registry(
         "/Users/NAME/NTUSER.DAT or .../UsrClass.dat (case ignored on NTFS, FAT, exFAT and ReFS)"))],
     key: Annotated[str, Field(description="Key path inside the hive, with \\ or /; empty for the root. For the "
                                           "current control set, read Select's Current first")] = "",
+    segments: Annotated[list[Annotated[str, Field(max_length=1024)]] | None, Field(
+        max_length=REG_SEGMENTS_MAX, description=(
+            "In place of key: the key names from the root, each used exactly as written, for a name holding / or "
+            "\\ (Java preferences: [\"Software\", \"JavaSoft\", \"Prefs\", \"/I/P/Scan\"]); cdexp ca96bd0+ "
+            "(registry-segments)"))] = None,
     subkey_offset: Annotated[int, Field(ge=0)] = 0,
     value_offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=REG_LIMIT, description="Subkeys and values per page, each")] = 200,
@@ -3205,7 +3241,17 @@ async def cdexp_registry(
     await _require("registry")
     if value_names is not None and not subkey_values:
         raise ToolError("value_names chooses among the subkeys' values: pass subkey_values: true too")
-    params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
+    if segments is not None and key.strip("\\/"):
+        raise ToolError("key and segments both name the key: pass one of them")
+    named = REG_SEGMENTS_FEATURE in (await _features() or [])
+    if segments is not None and not named:
+        await _require(REG_SEGMENTS_FEATURE, "ca96bd0")  # an older cdexp ignores segments and reads the root
+    if segments is not None:
+        params = {"hive": hive, "segments": json.dumps(segments, ensure_ascii=False)}
+    else:
+        params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
+    # The key's names from the root, for its subkeys': as cdexp splits a key path, on \ and /.
+    base = None if not named else list(segments) if segments is not None else [p for p in re.split(r"[\\/]", key) if p]
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
     data["written_utc"] = _ns_time(data.get("written"))
     subkeys = [{**s, "written_utc": _ns_time(s.get("written"))} for s in data.get("subkeys", [])]
@@ -3220,7 +3266,7 @@ async def cdexp_registry(
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
-            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded))
+            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base))
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -3547,7 +3593,8 @@ TRIAGE_WINDOWS = [
     "prefetch, execution (programs run: Prefetch; UserAssist, Shimcache, Amcache)",
     "lnk, jumplists, shellbags (files and folders opened)",
     "browser-history (Chromium, Firefox, Safari)",
-    "mail (Outlook .pst and .ost messages, deleted ones too)",
+    "mail (Outlook .pst and .ost messages, deleted ones too; previews only: bodies: true for whole texts)",
+    "journal with name or under and closes_only: true (one row per change to those files: renames, copies, wipes)",
     "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
 ]
 TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
@@ -3578,6 +3625,59 @@ def _also_name(spec: str) -> str:
     return spec
 
 
+def _given(value: Any, item_ok: Callable[[Any], bool] | None = None) -> str:
+    """The JSON type of an option's value, for an error message: a type name, never the value (it can be
+    anything an agent sent). For a list, with item_ok, the type of its first item that item_ok refuses."""
+    if isinstance(value, list) and item_ok is not None:
+        bad = next((i for i, item in enumerate(value) if not item_ok(item)), None)
+        if bad is not None:
+            return f"a list whose item {bad} is {_given(value[bad])}"
+    for type_, name in ((type(None), "null"), (bool, "a boolean"), (int, "an integer"), (float, "a number"),
+                        (str, "a string"), (list, "a list"), (dict, "an object")):
+        if isinstance(value, type_):
+            return name
+    return "another type"
+
+
+def _option_error(message: str, value: Any, item_ok: Callable[[Any], bool] | None = None) -> ToolError:
+    """An option's error, naming what it takes (message) and the type it was given."""
+    return ToolError(f"{message} (given {_given(value, item_ok)})")
+
+
+def _is_str(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+# Other names agents give options, and the option each is: path takes a folder (every file under it), so under
+# is path when it names one folder; event_ids is evtx's ids.
+OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS}, ("evtx", "event_ids"): "ids"}
+
+
+def _aliases(kind: str, options: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """options with an alias renamed to its option (and evtx's ids given as one string split), and fixed notes
+    saying which were read so."""
+    notes: list[str] = []
+    for (alias_kind, alias), name in OPTION_ALIASES.items():
+        if alias_kind != kind or alias not in options:
+            continue
+        if name in options:
+            raise ToolError(f"{kind}: {alias} is another name for {name} here: give one of them")
+        value = options[alias]
+        if name == "path" and not isinstance(value, str):
+            raise _option_error(f"{kind} {alias}: one folder (read as path; path also takes a list)", value)
+        options = {(name if k == alias else k): v for k, v in options.items()}
+        notes.append(f"{alias} was read as {name}")
+    ids = options.get("ids")
+    if kind == "evtx" and isinstance(ids, str):
+        parts = [p.strip() for p in ids.split(",")]
+        if not all(re.fullmatch(r"[0-9]{1,5}", p) for p in parts):
+            raise ToolError('evtx ids: a list of event IDs, 0 to 65535, or them in one string separated by commas '
+                            '("4624,4625"); this string holds something else')
+        options = {**options, "ids": [int(p) for p in parts]}
+        notes.append("ids was read as a list of event IDs")
+    return options, notes
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
     if kind == "owner":
@@ -3585,9 +3685,11 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if (not isinstance(offsets, list) or not 1 <= len(offsets) <= OWNER_MAX
                 or not all(isinstance(o, int) and not isinstance(o, bool) and o >= 0
                            or isinstance(o, str) and re.fullmatch(OFFSET_PATTERN, o) for o in offsets)):
-            raise ToolError(f"owner needs offsets: 1 to {OWNER_MAX} byte offsets, numbers or decimal/0x strings")
-        if not isinstance(options.get("disk_offset", False), bool) or not isinstance(options.get("cluster", False), bool):
-            raise ToolError("owner disk_offset and cluster: true or false")
+            raise _option_error(f"owner needs offsets: 1 to {OWNER_MAX} byte offsets, numbers or decimal/0x strings",
+                                offsets, lambda o: isinstance(o, (int, str)) and not isinstance(o, bool))
+        for key in ("disk_offset", "cluster"):
+            if not isinstance(options.get(key, False), bool):
+                raise _option_error(f"owner {key}: true or false", options[key])
         if options.get("disk_offset") and options.get("cluster"):
             raise ToolError("owner: cluster numbers are the volume's; leave disk_offset out")
     unknown = sorted(set(options) - allowed)
@@ -3603,54 +3705,55 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         ref = options.get("ref")
         if ref is not None and not (isinstance(ref, int) and not isinstance(ref, bool) and ref >= 0
                                     or isinstance(ref, str) and re.fullmatch(r"\d{1,20}-\d{1,10}", ref)):
-            raise ToolError('journal ref: an MFT segment number, or "SEGMENT-SEQUENCE" as the file column shows '
-                            'it (for example "223154-6")')
+            raise _option_error('journal ref: an MFT segment number, or "SEGMENT-SEQUENCE" as the file column shows '
+                                'it (for example "223154-6")', ref)
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
-            raise ToolError("journal exclude: a list of path patterns (* and ?, any case)")
-        if not isinstance(options.get("keep_unresolved", False), bool):
-            raise ToolError("journal keep_unresolved: true or false")
-        if not isinstance(options.get("closes_only", False), bool):
-            raise ToolError("journal closes_only: true or false")
+            raise _option_error("journal exclude: a list of path patterns (* and ?, any case)", exclude, _is_str)
+        for key in ("keep_unresolved", "closes_only"):
+            if not isinstance(options.get(key, False), bool):
+                raise _option_error(f"journal {key}: true or false", options[key])
         if options.get("keep_unresolved") and not options.get("under"):
             raise ToolError("journal keep_unresolved keeps the records whose folder is unresolved within under: give under, "
                             "or leave keep_unresolved out (without under, every record is listed, unresolved ones too)")
     if kind == "diff":
-        if not isinstance(options.get("other_disk"), str) or not isinstance(options.get("other_volume"), str):
-            raise ToolError("diff needs other_disk and other_volume, both strings (cdexp_analysis_help kind=diff)")
+        for key in ("other_disk", "other_volume"):
+            if not isinstance(options.get(key), str):
+                raise _option_error("diff needs other_disk and other_volume, both strings (cdexp_analysis_help "
+                                    f"kind=diff): {key}", options.get(key))
         if options["other_disk"] not in saved:
             raise ToolError(f"other_disk must be a saved disk name: {options['other_disk']!r}")
         for key in ("under", "label_a", "label_b"):
             if key in options and not isinstance(options[key], str):
-                raise ToolError(f"diff {key}: a string")
+                raise _option_error(f"diff {key}: a string", options[key])
         for key in ("deleted", "hash"):
             if key in options and not isinstance(options[key], bool):
-                raise ToolError(f"diff {key}: true or false")
+                raise _option_error(f"diff {key}: true or false", options[key])
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
-            raise ToolError("diff exclude: a list of whole-path patterns (* and ?)")
+            raise _option_error("diff exclude: a list of whole-path patterns (* and ?)", exclude, _is_str)
     if kind in PATH_KINDS:
         paths = options.get("path", [])
         if not (isinstance(paths, str) or isinstance(paths, list) and all(isinstance(p, str) for p in paths)):
-            raise ToolError(f"{kind} path: a path or a list of them (files, or folders)")
+            raise _option_error(f"{kind} path: a path or a list of them (files, or folders)", paths, _is_str)
         if kind == "exif" and not (paths.strip() if isinstance(paths, str) else any(p.strip() for p in paths)):
             raise ToolError("exif needs path: an image file or a folder, or a list of them (it reads every image "
                             "under a folder)")
     if kind == "browser-history":
         kinds = options.get("kinds", [])
         if not isinstance(kinds, list) or not all(k in BROWSER_KINDS for k in kinds):
-            raise ToolError(f"browser-history kinds: a list of {', '.join(BROWSER_KINDS)}")
+            raise _option_error(f"browser-history kinds: a list of {', '.join(BROWSER_KINDS)}", kinds, _is_str)
         for key in ("after", "before"):
             if key in options and not isinstance(options[key], str):
-                raise ToolError(f"browser-history {key}: an ISO 8601 time")
+                raise _option_error(f"browser-history {key}: an ISO 8601 time, a string", options[key])
     if kind == "zipscan":
         if "path" in options and not (isinstance(options["path"], str) and options["path"].strip()):
-            raise ToolError("zipscan path: one file's path")
+            raise _option_error("zipscan path: one file's path, a string", options["path"])
         for key in ("offset", "length", "disk_offset"):
             value = options.get(key)
             if key in options and not (isinstance(value, int) and not isinstance(value, bool) and value >= 0
                                        or isinstance(value, str) and re.fullmatch(OFFSET_PATTERN, value)):
-                raise ToolError(f"zipscan {key}: a number of bytes, or a decimal/0x string")
+                raise _option_error(f"zipscan {key}: a number of bytes, or a decimal/0x string", value)
         if ("path" in options) == ("disk_offset" in options):
             raise ToolError("zipscan needs path (a file, with offset and length into it) or disk_offset (and "
                             "length) for bytes of the disk, not both")
@@ -3659,31 +3762,31 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     if kind == "execution":
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
-            raise ToolError(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}")
-    if kind == "prefetch" and not isinstance(options.get("files", False), bool):
-        raise ToolError("prefetch files: true or false")
-    if kind == "mail" and not isinstance(options.get("bodies", False), bool):
-        raise ToolError("mail bodies: true or false")
-    if kind == "ext-deleted" and not isinstance(options.get("hash", True), bool):
-        raise ToolError("ext-deleted hash: true or false")
+            raise _option_error(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}", sources, _is_str)
+    for flag_kind, key, default in (("prefetch", "files", False), ("mail", "bodies", False),
+                                    ("ext-deleted", "hash", True)):
+        if kind == flag_kind and not isinstance(options.get(key, default), bool):
+            raise _option_error(f"{kind} {key}: true or false", options[key])
     if kind == "evtx":
         ids = options.get("ids", [])
         if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 65535
                                                 for i in ids):
-            raise ToolError("evtx ids: a list of event IDs, 0 to 65535")
+            raise _option_error('evtx ids: a list of event IDs, 0 to 65535 (or them in one string, "4624,4625")',
+                                ids, lambda i: isinstance(i, int) and not isinstance(i, bool))
         providers = options.get("providers", [])
         if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
-            raise ToolError("evtx providers: a list of provider names")
+            raise _option_error("evtx providers: a list of provider names", providers, _is_str)
         for key in ("after", "before"):
             if key in options and not isinstance(options[key], str):
-                raise ToolError(f"evtx {key}: an ISO 8601 time")
+                raise _option_error(f"evtx {key}: an ISO 8601 time, a string", options[key])
         if options.get("sort", "record") not in EVTX_SORTS:
-            raise ToolError('evtx sort: "record" (each file in record order) or "time" (every file\'s rows by '
-                            'time_created)')
+            raise _option_error('evtx sort: "record" (each file in record order) or "time" (every file\'s rows by '
+                                'time_created)', options["sort"])
     if kind == "check-times" and "also" in options:
         also = options["also"]
         if not isinstance(also, list) or not all(isinstance(item, str) for item in also):
-            raise ToolError("check-times also: a list of strings, each a saved disk name, optionally with :VOLUME")
+            raise _option_error("check-times also: a list of strings, each a saved disk name, optionally with "
+                                ":VOLUME", also, _is_str)
         for item in also:
             # Saved names come first in cdexp's resolve_source, so a saved name opens only what was saved.
             if _also_name(item) not in saved:
@@ -3743,7 +3846,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'RENAME_NEW_NAME row\'s renamed_from is the path its RENAME_OLD_NAME gave the file. A SEGMENT-SEQUENCE '
         'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters). closes_only: bool '
         '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
-        'a change still open when the disk was copied is not listed.'
+        'a change still open when the disk was copied is not listed. A disc burned with Windows\' own burning stages its '
+        'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder).'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
@@ -4031,6 +4135,7 @@ async def cdexp_run_analysis(
         raise ToolError(f"{kind} is a disk-level analysis: leave volume out")
     if not disk_level and volume is None:
         raise ToolError(f"{kind} needs a volume label")
+    options, read_as = _aliases(kind, options)
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
     if kind == "prefetch" and "files" in options:
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
@@ -4053,7 +4158,8 @@ async def cdexp_run_analysis(
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
         # A job's title and message can quote the evidence (names from the disk).
-        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds, ctx)}
+        started = {"_untrusted": UNTRUSTED, **started,
+                   "job": await _finished(await _wait(started["job"], wait_seconds, ctx))}
     if kind == "diff" and isinstance(started, dict):
         a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
         started = {**started, "sides": {
@@ -4087,6 +4193,8 @@ async def cdexp_run_analysis(
         formats = ["txt", "json"]
         if isinstance(started, dict):
             started = {**started, "note": JOURNAL_SUMMARY_NOTE}
+    if read_as and isinstance(started, dict):
+        started = {**started, "options_read_as": read_as}
     return {**started, "formats": formats} if isinstance(started, dict) else started
 
 
@@ -4477,6 +4585,37 @@ async def _wait(job: Any, wait_seconds: float, ctx: Context | None = None) -> An
                 pass
 
 
+MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
+                    'as the question needs)')
+COLUMNS_MAX = 128  # column keys listed with a finished job
+
+
+def _bodies_left_out(rows: list[Any]) -> bool:
+    """Whether a mail row has text that was not read: a body_length but no body (mail ran without bodies)."""
+    return any(isinstance(r, dict) and r.get("body") is None and (_number(r.get("body_length")) or 0) > 0
+               for r in rows)
+
+
+async def _finished(job: Any) -> Any:
+    """A finished analysis with its result's column keys (`columns`, from a 1-row read of its result), so that a
+    where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how."""
+    if not (isinstance(job, dict) and job.get("status") == "done" and job.get("kind") == "analysis"
+            and isinstance(job.get("result"), dict)):
+        return job
+    try:
+        page, _ = await client.get("jobs", await _job_in(str(job.get("id"))), "result",
+                                   params={"offset": 0, "limit": 1})
+    except (CdexpApiError, ToolError):
+        return job
+    if not isinstance(page, dict):
+        return job
+    keys = [c["key"] for c in page.get("columns") or [] if isinstance(c, dict) and isinstance(c.get("key"), str)]
+    out = {**job, "columns": keys[:COLUMNS_MAX]}
+    if job.get("analysis") == "mail" and _bodies_left_out(page.get("rows") or []):
+        out["bodies_note"] = MAIL_BODIES_NOTE
+    return out
+
+
 async def _job(job_id: str) -> dict[str, Any]:
     number = await _job_in(job_id)
     jobs, _ = await client.get("jobs")
@@ -4516,8 +4655,9 @@ async def cdexp_list_jobs() -> dict[str, Any]:
 @cdexp_errors
 async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Context | None = None) -> dict[str, Any]:
     """One job: status (running, done, error, cancelled), progress, latest message, for a finished
-    analysis its row count and result formats, and for a finished export its provenance summary."""
-    job = await _wait(await _job(job_id), wait_seconds, ctx)
+    analysis its row count, result formats and column keys (columns), and for a finished export its
+    provenance summary."""
+    job = await _finished(await _wait(await _job(job_id), wait_seconds, ctx))
     result = {"_untrusted": UNTRUSTED, **job}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
@@ -4556,11 +4696,18 @@ class WhereTest(BaseModel):
     lte: WhereBound | None = None
     lt: WhereBound | None = None
     not_: Annotated[str | None, Field(alias="not", min_length=1, max_length=1024)] = None
+    prefix: Annotated[str | None, Field(min_length=1, max_length=1024)] = None
+    not_prefix: Annotated[str | None, Field(min_length=1, max_length=1024)] = None
+    exists: StrictBool | None = None
 
     @model_validator(mode="after")
     def _some_test(self) -> WhereTest:
-        if all(v is None for v in (self.eq, self.in_, self.gte, self.gt, self.lte, self.lt, self.not_)):
-            raise ValueError("a where object needs eq, in, gte, gt, lte, lt or not")
+        if all(v is None for v in (self.eq, self.in_, self.gte, self.gt, self.lte, self.lt, self.not_, self.prefix,
+                                   self.not_prefix, self.exists)):
+            raise ValueError("a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix or exists")
+        if self.exists is False and any(v is not None for v in (self.eq, self.in_, self.gte, self.gt, self.lte,
+                                                                 self.lt, self.not_, self.prefix, self.not_prefix)):
+            raise ValueError("exists: false matches null cells only, which pass no other test: give it alone")
         return self
 
 
@@ -4601,6 +4748,17 @@ def _ordered(cell: Any, bound: Any) -> int | None:
 def _passes(cell: Any, test: str | WhereTest) -> bool:
     if isinstance(test, str):
         return test.casefold() in _cell_text(cell)
+    # A null (or absent) cell passes exists: false and no other test, not and not_prefix included: a column
+    # that is null in every row would otherwise pass a not-filter in every row.
+    if cell is None:
+        return test.exists is False
+    if test.exists is False:
+        return False
+    text = _cell_text(cell)
+    if test.prefix is not None and not text.startswith(test.prefix.casefold()):
+        return False
+    if test.not_prefix is not None and text.startswith(test.not_prefix.casefold()):
+        return False
     if test.eq is not None and not _equal(cell, test.eq):
         return False
     if test.in_ is not None and not any(_equal(cell, v) for v in test.in_):
@@ -4636,7 +4794,9 @@ async def cdexp_job_results(
             "ignoring case); {\"in\": [V, ...]} equal to one (at most 100); {\"gte\"|\"gt\"|\"lte\"|\"lt\": V} "
             "numbers as numbers, text as text, so ISO 8601 times compare as times only when both are in one form "
             "(UTC with Z: {\"time\": {\"gte\": \"2008-05-01T00:00:00Z\", \"lt\": \"2008-05-02T00:00:00Z\"}}); a "
-            "null cell is outside every range; {\"not\": \"text\"} does not contain it. Example: {\"event_id\": "
+            "{\"not\": \"text\"} does not contain it; {\"prefix\": \"/windows/\"} starts with it, {\"not_prefix\": "
+            "\"/windows/\"} does not (ignoring case); {\"exists\": true} not null, {\"exists\": false} null or "
+            "absent. A null cell passes only exists: false, never not or not_prefix. Example: {\"event_id\": "
             "{\"in\": [1102, 4624]}, \"channel\": \"security\"}. offset, limit and next_offset then count the "
             "matching rows"))] = None,
 ) -> dict[str, Any]:
@@ -4677,6 +4837,8 @@ async def cdexp_job_results(
         count = found.count
     else:
         rows, count = page.get("rows", []), total
+    if page.get("analysis") == "mail" and _bodies_left_out(rows):
+        extra["bodies_note"] = MAIL_BODIES_NOTE
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
