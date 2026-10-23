@@ -541,7 +541,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   any case), grep and text; text: true with neither grep nor stores gets SEARCH_INDEX_TEXT_COST_NOTE; a finished mail
   job with Outlook rows points at it (search_index_note, where cdexp declares it); triage, help and README name it.
   27 more mutants, all killed.
-- **Round 24 (2026-10-23)** (`tests/test_round24.py`, 39 mutants, all killed):
+- **Round 24 (2026-10-23)** (`tests/test_round24.py`, 49 mutants, all killed):
   - `search_index_note` is also on `cdexp_job_results` pages of mail jobs at offset 0 whose rows have an Outlook store
     (round 24's agent read that page, not the job status, and never ran search-index).
   - **Index builds that could not read a directory** (a remote read timeout: the folder then listed as empty, and a
@@ -558,6 +558,15 @@ before relying on it. When it was created, it matched an independent `ast` count
     start (`index_warning` per side) carry INDEX_WARNING. cdexp_ls scrubs its X-Cdexp-Note (the why is cdexp's error
     text) and sets `not_read` from it; a diff's results and finished job carry DIFF_UNREAD_NOTE when not_compared or
     unread_directories are set. `_INDEXED_NAMES` reads the "with gaps" message too.
+    From the review of a2b2fa8: `_follow_index` polls only while `client.server.running` and its generation is the
+    job's (a poll goes through `_job`, whose connection would start cdexp again after shutdown or a crash), and the
+    lifespan cancels every follower before stopping cdexp. Only a build at least as new as the newest seen for its
+    volume (`_index_newest`, by `finished`, clean or not) sets or clears `_incomplete`, so an old incomplete job read
+    again stays on the job only. A diff summary's unread_directories (up to 1,000 a side) is cut to 20 at offset 0
+    (each path cut in the middle to 512 characters) and left out after, with `unread_directories_count` and
+    `unread_directories_cut`. seen_note claims no cdexp version (9f48f6e counts no HFS+ or APFS directory in
+    unreadable_dirs). `_index_jobs` keeps 1,000 jobs and 20 paths each. Mail help: attachment_count null is unknown
+    (the attachment table lost, cdexp 1e8d2e7+), not zero.
   - `where` takes `any` (1-100 texts: the cell contains one, ignoring case; a list cell: one element contains one,
     never across elements). contains of 2+ values on list cells that matched 0 adds WHERE_CONTAINS_ALL_NOTE (it means
     all of them), and WHERE_CONTAINS_NOTE points to any.

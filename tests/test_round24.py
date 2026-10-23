@@ -17,6 +17,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(srv, "_saved_sources", None)
     monkeypatch.setattr(srv, "_index_jobs", {})
     monkeypatch.setattr(srv, "_incomplete", {})
+    monkeypatch.setattr(srv, "_index_newest", {})
     monkeypatch.setattr(srv, "_index_followers", {})
     monkeypatch.setattr(srv, "_cost_tokens", {})
     monkeypatch.setattr(srv, "_search_pace", {})
@@ -101,6 +102,8 @@ async def test_an_index_that_could_not_read_a_directory_is_incomplete_and_says_s
     assert done["status"] == "done" and done["incomplete"] and done["unreadable_dirs"] == 1
     assert done["incomplete_note"] == srv.INDEX_INCOMPLETE_NOTE and "_untrusted" in done
     assert done["seen_note"] == srv.INDEX_SEEN_NOTE  # an older cdexp: seen in its messages only
+    # Review: no version claim (cdexp 9f48f6e counts no HFS+ or APFS directory in unreadable_dirs).
+    assert not re.search(r"[0-9a-f]{7}", srv.INDEX_SEEN_NOTE) and "missing from the index" in srv.INDEX_SEEN_NOTE
     for words in ("rebuild: true", "removed", "empty"):
         assert words in srv.INDEX_INCOMPLETE_NOTE
     # ls of that folder, of another, and find, while that index is current
@@ -236,7 +239,9 @@ async def test_a_running_index_is_followed_without_a_wait(call, monkeypatch):
 
     monkeypatch.setattr(srv.client, "post", post)
     monkeypatch.setattr(srv, "INDEX_FOLLOW_POLL", 0.01)
-    await call("cdexp_index_volume", disk="usb", volume="0")
+    monkeypatch.setattr(srv.client, "server", _Cdexp(True, 1))
+    # Directly: a call through the client ends its session, whose lifespan cancels the followers.
+    await srv.cdexp_index_volume(disk="usb", volume="0")
     for _ in range(200):
         if not srv._index_followers:
             break
@@ -490,3 +495,95 @@ def test_no_new_text_names_an_eval_case():
                         srv.WHERE_CONTAINS_ALL_NOTE]).casefold()
     for name in ("leakage", "hacking", "schardt", "cfreds", "nist", "ngdc", "informant", "iaman", "m57", "corpora"):
         assert name not in words
+
+
+# -- review of round 24 ---------------------------------------------------------------------------------------------
+
+class _Cdexp:
+    def __init__(self, running: bool, generation: int):
+        self.running, self.generation = running, generation
+
+
+@pytest.mark.parametrize("running, generation", [(False, 1), (True, 2)])
+async def test_the_index_follower_never_starts_cdexp(monkeypatch, running, generation):
+    # probe3: after the lifespan stopped cdexp, the follower's _job started it again (generation 2).
+    polled: list = []
+
+    async def job(job_id):
+        polled.append(job_id)
+        return {"status": "running"}
+
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "INDEX_FOLLOW_POLL", 0.01)
+    monkeypatch.setattr(srv.client, "server", _Cdexp(running, generation))
+    await asyncio.wait_for(srv._follow_index("1-4"), 2)
+    assert polled == []
+
+
+async def test_the_lifespan_cancels_the_index_followers_before_cdexp_stops(monkeypatch):
+    order: list = []
+    task = asyncio.create_task(asyncio.sleep(60))
+    srv._index_followers["1-4"] = task
+
+    def stop():
+        order.append(task.cancelling() or task.cancelled())
+
+    monkeypatch.setattr(srv.server_process, "stop", stop)
+    async with srv.lifespan(srv.mcp):
+        pass
+    assert order == [True]
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_an_older_incomplete_build_read_again_does_not_bring_the_warning_back(call, monkeypatch):
+    # probe1: job 4 incomplete, job 7 a clean rebuild, then job 4 read again.
+    _features(monkeypatch, [])
+    old = {**_state("done", "Indexed (139 names), with gaps", finished=300.0), "incomplete": True,
+           "unreadable_dirs": 1, "unreadable_paths": ["/NGDC things"]}
+    _index_jobs(monkeypatch, [old])
+    await call("cdexp_job_status", job_id="1-4")
+    assert ("usb", "0") in srv._incomplete
+    _index_jobs(monkeypatch, [_state("done", "Indexed in 190s (146 names)", number=7, finished=900.0)])
+    await call("cdexp_job_status", job_id="1-7")
+    _index_jobs(monkeypatch, [old])
+    again = await call("cdexp_job_status", job_id="1-4")
+    assert again["incomplete"] and ("usb", "0") not in srv._incomplete  # the job says so; the volume is clean
+    assert "index_warning" not in await call("cdexp_ls", disk="usb", volume="0", path="/")
+    # A newer incomplete build does set it.
+    _index_jobs(monkeypatch, [{**old, "id": 8, "finished": 950.0}])
+    await call("cdexp_job_status", job_id="1-8")
+    assert srv._incomplete[("usb", "0")]["index_job"] == "1-8"
+
+
+async def test_a_diffs_unread_directories_are_cut_to_fit_a_page(call, monkeypatch):
+    # probe2: 1,000 long paths were 241,698 bytes on every page.
+    unread = {("/Users/someone/AppData/Local/Packages/" + "x" * 600 + f"/{i}"): ["A", "B"] for i in range(1000)}
+    summary = {"notes": ["warning: ..."], "not_compared": 5000, "unread_directories": unread}
+    rows = [{"change": "removed", "path": f"/f{i}"} for i in range(50)]
+
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        at, limit = int(params["offset"]), int(params["limit"])
+        return {"analysis": "diff", "total": 50, "offset": at, "columns": [{"key": "change"}, {"key": "path"}],
+                "rows": rows[at:at + limit], "summary": summary}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    first = await call("cdexp_job_results", job_id="1-1")
+    listed = first["summary"]["unread_directories"]
+    assert len(listed) == srv.UNREAD_SHOWN and all(len(k) <= srv.UNREAD_KEY_CHARS for k in listed)
+    assert first["unread_directories_count"] == 1000 and first["unread_directories_cut"] is True
+    assert len(srv.pydantic_core.to_json(first, indent=2)) < srv.PAGE_BUDGET + 4000
+    later = await call("cdexp_job_results", job_id="1-1", offset=10)
+    assert "unread_directories" not in later["summary"] and later["unread_directories_count"] == 1000
+    assert later["not_compared_note"] == srv.DIFF_UNREAD_NOTE
+    summary["unread_directories"] = {"/a": ["A"]}
+    whole = await call("cdexp_job_results", job_id="1-1")
+    assert whole["summary"]["unread_directories"] == {"/a": ["A"]} and "unread_directories_cut" not in whole
+
+
+def test_mail_help_says_a_null_attachment_count_is_not_zero():
+    assert "attachment_count (null: not known" in srv.ANALYSIS_HELP["mail"] and "not zero" in srv.ANALYSIS_HELP["mail"]

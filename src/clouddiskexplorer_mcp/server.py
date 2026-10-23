@@ -263,6 +263,9 @@ async def lifespan(_app: MCPServer):
     try:
         yield None
     finally:
+        # Review of round 24: a follower polling after this would start cdexp again.
+        for task in list(_index_followers.values()):
+            task.cancel()
         await asyncio.to_thread(server_process.stop)
 
 
@@ -448,8 +451,9 @@ INDEX_INCOMPLETE_NOTE = (
     "reads their files as removed. cdexp still ends such a build done. A read that timed out over a network is the "
     "usual cause: build the index again with cdexp_index_volume rebuild: true, follow it until done, and check that "
     "incomplete is gone")
-INDEX_SEEN_NOTE = ("this cdexp does not report these itself (cdexp 9f48f6e+ does): this server saw them in the job's "
-                   "messages while it followed the job, so a build it did not follow can have missed some")
+INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
+                   "messages while it followed the job: they are missing from the index. A message shown between two "
+                   "of this server's reads of the job is not seen, so there can be more")
 INDEX_WARNING = ("this volume's index, as this server last saw it built (index_job), is incomplete: cdexp could not "
                  "read unreadable_dirs directories, and what is under them is missing (see that job's "
                  "incomplete_note). An empty folder or a missing file may be one of them: rebuild the index with "
@@ -459,6 +463,8 @@ NOT_READ_NOTE = ("this directory is one cdexp could not read while it built the 
                  "because it was not read, not because it is empty")
 _index_jobs: dict[str, dict[str, Any]] = {}  # tagged job ID -> what its messages said (an older cdexp)
 _incomplete: dict[tuple[str, str], dict[str, Any]] = {}  # (disk, volume) -> its last index build seen with gaps
+_index_newest: dict[tuple[str, str], int | float] = {}  # (disk, volume) -> finish time of its newest build seen
+INDEX_JOBS_KEPT = 1000  # index jobs whose messages are kept (an older cdexp); the oldest dropped
 
 
 def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
@@ -466,6 +472,8 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     else what its messages said; the fields that say so on the job (with incomplete_note), or none. Remembers a done
     build's gaps for its volume (_index_warning), and forgets them once a later clean build is seen."""
     seen = _index_jobs.setdefault(str(job.get("id")), {"paths": [], "count": 0})
+    while len(_index_jobs) > INDEX_JOBS_KEPT:
+        _index_jobs.pop(next(iter(_index_jobs)))
     reported = job.get("incomplete") is True
     if reported:
         count = _number(job.get("unreadable_dirs"))
@@ -478,22 +486,25 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
             found = _UNREADABLE_DIR.search(message)
             if found:
                 path = _visible(found[1])[:UNREADABLE_PATH_CHARS]
-                if path not in seen["paths"]:
+                if found[1] != seen.get("last"):  # each directory named, beyond those listed
+                    seen["last"], seen["named"] = found[1], seen.get("named", 0) + 1
+                if path not in seen["paths"] and len(seen["paths"]) < UNREADABLE_SHOWN:
                     seen["paths"].append(path)
             counted = _UNREADABLE_COUNT.search(message)
             if counted:
                 seen["count"] = max(seen["count"], int(counted[1]))
-        paths = seen["paths"][:UNREADABLE_SHOWN]
-        problems = max(seen["count"], len(seen["paths"]))
+        paths = list(seen["paths"])
+        problems = max(seen["count"], len(seen["paths"]), seen.setdefault("named", 0))
     disk, volume = job.get("disk"), job.get("volume")
     if job.get("status") == "done" and isinstance(disk, str) and isinstance(volume, str):
         key, finished = (disk, volume), _number(job.get("finished")) or 0
-        if problems:
-            _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths,
-                                "finished": finished}
-        elif key in _incomplete and _incomplete[key]["index_job"] != job["id"] \
-                and finished >= _incomplete[key]["finished"]:
-            del _incomplete[key]  # built again since, cleanly
+        # Review of round 24: an older job read again (status, list) after a newer clean build set the warning again.
+        if finished >= _index_newest.get(key, finished):
+            _index_newest[key] = finished
+            if problems:
+                _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths}
+            else:
+                _incomplete.pop(key, None)  # built again since, cleanly
     if not problems:
         return {}
     return {"incomplete": True, "unreadable_dirs": problems, "unreadable_paths": paths,
@@ -520,9 +531,14 @@ _index_followers: dict[str, asyncio.Task[None]] = {}
 async def _follow_index(job_id: str) -> None:
     """Poll a running index job until it ends, so that its messages are seen (_index_seen) even when no tool waits."""
     deadline = time.monotonic() + INDEX_FOLLOW_SECONDS
+    generation = job_id.partition("-")[0]
     try:
         while time.monotonic() < deadline:
             await asyncio.sleep(INDEX_FOLLOW_POLL)
+            # Never a poll that would start cdexp (_job asks for a connection, which starts one): only while the cdexp
+            # that runs this job is still running.
+            if not client.server.running or str(client.server.generation) != generation:
+                return
             if (await _job(job_id)).get("status") != "running":
                 return
     except Exception:  # cdexp gone or the job forgotten: nothing more to see
@@ -4954,7 +4970,8 @@ ANALYSIS_HELP: dict[str, str] = {
         '(cdexp\'s optional [mail] extra) in a separate process with a 600 s limit: store, user, deleted, folder, '
         'orphan (found outside every folder: deleted), subject, sender, from, to, cc, date (from the transport '
         'headers, UTC), recipients (name, address, to/cc/bcc), delivered, submitted, created, modified (UTC), '
-        'conversation_topic, attachments (names and sizes), attachment_count, body_format (feature mail-bodies: '
+        'conversation_topic, attachments (names and sizes), attachment_count (null: not known, the attachment table '
+        'lost, cdexp 1e8d2e7+; not zero), body_format (feature mail-bodies: '
         'plain, html or rtf, the first form the message has, as text), body_length, body_preview (the first 120 '
         'characters), body (only with bodies: true, the whole text up to 1 MiB: personal data, read it only as the '
         'question needs), identifier, note; the summary counts stores, messages and problems. path: a path or a list '
@@ -6447,6 +6464,9 @@ async def cdexp_job_results(
     rows = _fit(rows)
     end = offset + len(rows)
     summary = _scrub_all(page.get("summary"))
+    if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("unread_directories"), dict):
+        summary, unread = _unread_cut(summary, offset)
+        extra.update(unread)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -6486,6 +6506,32 @@ async def cdexp_job_results(
         out["narrow_note"] = DIFF_NARROW_NOTE
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
     return out
+
+
+UNREAD_SHOWN = 20  # a diff's unread_directories listed on its first page (cdexp keeps up to 1000 per side)
+UNREAD_KEY_CHARS = 512
+
+
+def _cut_middle(text: str, most: int) -> str:
+    if len(text) <= most:
+        return text
+    mark = "[...cut]"
+    head = (most - len(mark)) // 3
+    return text[:head] + mark + text[-(most - len(mark) - head):]
+
+
+def _unread_cut(summary: dict[str, Any], offset: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A diff summary with unread_directories cut to UNREAD_SHOWN entries (each path to UNREAD_KEY_CHARS) on the page
+    at offset 0 and left out on the others; unread_directories_count, and unread_directories_cut when cut.
+    Review of round 24: 1,000 long paths were 241 KB on every page."""
+    unread = summary["unread_directories"]
+    # A long path keeps its start and its end (where paths that share a long start differ), cut in the middle.
+    shown = {} if offset else {_cut_middle(str(k), UNREAD_KEY_CHARS): v for k, v in list(unread.items())[:UNREAD_SHOWN]}
+    extra: dict[str, Any] = {"unread_directories_count": len(unread)}
+    if len(shown) < len(unread) or any(len(str(k)) > UNREAD_KEY_CHARS for k in list(unread)[:UNREAD_SHOWN]):
+        extra["unread_directories_cut"] = True
+    rest = {k: v for k, v in summary.items() if k != "unread_directories"}
+    return ({**rest, "unread_directories": shown} if not offset else rest), extra
 
 
 DIFF_UNREAD_NOTE = ("the summary's unread_directories (each with the side, A or B, whose index could not read it) were "
