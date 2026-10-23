@@ -420,7 +420,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   journal under Burn\Burn. ef29b9f removed those as a scorer's invention after a check that piped grep through `head`
   and missed Q32; round 20's scorer found them, and they are back, cited to Q32 and hedged (round 19's evtx returned no
   113 rows from that image, asked of cdexp). The lesson stands both ways: ground a claim in the source, and read the
-  whole source before calling one unsourced. BURN_NOTE also fires on CD-ROM targets (lnk, jumplists).
+  whole source before calling one unsourced. BURN_NOTE also fires on CD-ROM targets (lnk, jumplists). Then cdexp's developer read the image itself: the four burns are cdrom event **133**
+  (ErrorCode 0x40040085) at Q33's times, and no 113 exists, so Q32's "113" is a typo in the answers. The guidance now
+  filters by provider cdrom, naming 133. The key is evidence about the image, not the image: check it there.
 - Round 19 (2026-10-23, the best round: no inventions, DL PC burns reconstructed against the key's real timeline):
   cdexp_job_results `distinct` (value counts, paged; with where); MAIL_NOTE names the folder to pass (files passed by
   name are the only ones read: the Hacking Case agent passed two .dbx and got 1 message); `waited_seconds`;

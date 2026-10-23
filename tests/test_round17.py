@@ -172,7 +172,8 @@ async def test_timezone_with_a_unix_zone_points_to_text_logs(call, monkeypatch, 
 
 def test_burn_evidence_is_named_in_triage_and_the_journal_help():
     evtx = next(s for s in srv.TRIAGE_NTFS if s.startswith("evtx"))
-    assert "[113]" in evtx and "cdrom" in evtx and "NIST" in evtx  # cited: NIST's Data Leakage answers, Q32
+    assert 'providers [\"cdrom\"]' in evtx.replace('"', '\\"') or 'providers ["cdrom"]' in evtx
+    assert "133" in evtx and "[113]" not in evtx
     journal = srv.ANALYSIS_HELP["journal"]
     burn = journal[journal.index("Burn/Burn"):]
     assert all(name in burn for name in ("DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp", "Q32"))

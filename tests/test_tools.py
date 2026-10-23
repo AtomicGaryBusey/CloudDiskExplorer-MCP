@@ -2393,9 +2393,9 @@ async def test_analysis_help_gives_each_kinds_options(call):
 
 
 def test_evtx_help_names_the_system_log_ids_round_13_missed():
-    # Burns (113, cdrom: NIST's Data Leakage answers, Q32), devices and shutdowns.
+    # Burns (provider cdrom: event 133 on the Data Leakage PC; NIST's Q32 prints 113), devices and shutdowns.
     help_ = srv.ANALYSIS_HELP["evtx"]
-    assert all(re.search(rf"\b{i}\b", help_) for i in (113, 20001, 20003, 6005, 6006, 6008))
+    assert all(re.search(rf"\b{i}\b", help_) for i in (133, 20001, 20003, 6005, 6006, 6008))
     assert "cdrom" in help_ and "UserPnp" in help_ and len(help_) < 1400
 
 
@@ -4697,7 +4697,7 @@ def test_journal_and_burn_hints():
     assert any(s.startswith("journal") and "closes_only: true" in s and "name or under" in s
                for s in srv.TRIAGE_WINDOWS)
     assert "AppData/Local/Microsoft/Windows/Burn/Burn" in srv.ANALYSIS_HELP["journal"]
-    assert "[113] (cdrom)" in srv.ANALYSIS_HELP["evtx"] and "Q32" in srv.ANALYSIS_HELP["evtx"]
+    assert 'providers ["cdrom"]' in srv.ANALYSIS_HELP["evtx"] and "Q32" in srv.ANALYSIS_HELP["evtx"]
 
 
 def _posted(monkeypatch) -> list:
