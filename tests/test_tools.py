@@ -3748,6 +3748,7 @@ async def test_browser_history_reads_chrome(call):
     assert await _rows(call, disk, "browser-history", {"before": "2000-01-01T00:00:00Z"}) == []
     help_ = srv.ANALYSIS_HELP["browser-history"]  # cdexp 593f0bd reads IE's WebCacheV01.dat, its logs not replayed
     assert "Internet Explorer" in help_ and "WebCacheV01.dat" in help_ and "not replayed" in help_
+    assert "index.dat" in help_ and "LOCAL time" in help_ and "search_terms from the URL" in help_  # cdexp browser-index-dat
     assert "Not read: Internet Explorer" not in help_
 
 
