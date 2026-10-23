@@ -266,7 +266,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   - cdexp a21ac27 (feature `file-types`) types indexed entries itself (its OLE detection follows the FAT and
     DIFAT chains). Path items then take `file_type` and `type_mismatch` from the entry route, as data under
     `_untrusted` (cdexp's type_mismatch text quotes the extension), with ours under `signature` and `agree` as
-    a cross-check, because the two can disagree. Raw items, which cdexp does not cover, and older cdexp use
+    a cross-check, because the two can disagree. `agree` is null when ours left the subtype undetermined (an OLE2 directory past
+    1 MiB), with UNDETERMINED_AGREE_NOTE preferring cdexp's verdict. Raw items, which cdexp does not cover, and older cdexp use
     ours alone (flat, `matched` holding the signature bytes).
   Mutation-checked in `tests/test_filetypes.py` and the `file_types` tests of `tests/test_tools.py`.
 - What to build next is decided by consumer agents' friction logs, not by guesses: `evals/run.sh` on
@@ -372,6 +373,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   this server's words, and evidence text in them would read as trusted (security review, 2026-10-21).
   A Windows system finding is still preferred, but any other system hive or zone with a different standard
   offset is named in `caution` (a SYSTEM hive planted on a phone's volume, or \\Windows beside \\WINNT).
+- The harness keeps each case's stream-json transcript (transcript.jsonl); out.json and report.md come from its
+  final result message (`finish`; CDEXP_EVAL_FINISH=CASE_DIR rebuilds them), so a scorer can see which tools ran.
 - Real-world evaluation: `evals/realworld/run.sh`, six public cases over HTTPS (`CASES` picks some). Credit NIST
   CFReDS, Digital Corpora (with its citation), Ali Hadi (the Linux web server) and DFIR.Science with the Africa
   Digital Forensics CTF 2021 (the Windows 10 desktop) wherever docs mention their images. The new cases'

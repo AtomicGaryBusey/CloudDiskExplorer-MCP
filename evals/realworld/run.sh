@@ -8,10 +8,47 @@
 #   CASES="linux-webserver data-leakage-pc" evals/realworld/run.sh [OUTDIR]     (only those cases)
 #
 # cdexp's config and caches live in OUTDIR, never in the user's real ones; so do exports (OUTDIR/CASE/exports).
+# Each case keeps its whole session as OUTDIR/CASE/transcript.jsonl (stream-json: every tool call and result, for
+# scoring which tools ran), out.json (the stream's final result message: result, subtype, num_turns, duration_ms,
+# total_cost_usd) and report.md (that message's result text).
+#
+#   CDEXP_EVAL_FINISH=CASE_DIR evals/realworld/run.sh     (only rebuild out.json and report.md from a transcript)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 PROJECT=$(dirname "$(dirname "$HERE")")
 CDEXP=${CDEXP_MCP_CDEXP:-$HOME/AzureVhdExplorer/.venv/bin/cdexp}
+
+# out.json and report.md from CASE_DIR/transcript.jsonl: the last message of type "result" (a session that ran out of
+# budget or turns ends with one too, its subtype saying so). Lines that are not JSON objects are skipped. Fails, and
+# writes nothing, when the stream has no result message (claude did not start, or was killed).
+finish() {  # finish CASE_DIR
+  python3 -I -c '
+import json, sys
+case = sys.argv[1]
+final = None
+with open(case + "/transcript.jsonl", encoding="utf-8", errors="replace") as stream:
+    for line in stream:
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(message, dict) and message.get("type") == "result":
+            final = message
+if final is None:
+    sys.exit("no result message in " + case + "/transcript.jsonl")
+with open(case + "/out.json", "w", encoding="utf-8") as out:
+    json.dump(final, out)
+report = final.get("result")
+with open(case + "/report.md", "w", encoding="utf-8") as out:
+    out.write((report if isinstance(report, str) else "(no result text: " + str(final.get("subtype")) + ")") + "\n")
+' "$1"
+}
+
+if [ -n "${CDEXP_EVAL_FINISH:-}" ]; then
+  finish "$CDEXP_EVAL_FINISH"
+  exit
+fi
+
 OUT=${1:-$(mktemp -d "${TMPDIR:-/tmp}/cdexp-mcp-realworld.XXXXXX")}
 CASES=${CASES:-hacking-case usb-drive-diff data-leakage windows10-desktop linux-webserver data-leakage-pc}
 
@@ -64,9 +101,9 @@ setup data-leakage-pc pc https://cfreds-archive.nist.gov/data_leakage_case/image
 for task in $CASES; do
   [ -e "$OUT/$task/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$OUT/$task/report.md"; continue; }
   (cd "$OUT/$task" && claude -p "$(cat "$HERE/task-$task.txt")" --strict-mcp-config --mcp-config mcp.json --tools "" \
-    --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format json --max-budget-usd 5 \
-    < /dev/null > out.json 2> err.txt \
-   && python3 -c "import json, sys; print(json.load(open(sys.argv[1]))['result'])" out.json > report.md) &
+    --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format stream-json --verbose \
+    --max-budget-usd 5 < /dev/null > transcript.jsonl 2> err.txt || echo "claude exited with status $?" >> err.txt
+   finish "$OUT/$task") &
 done
 wait
 for task in $CASES; do echo "$task: $OUT/$task/report.md"; done

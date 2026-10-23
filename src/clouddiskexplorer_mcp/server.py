@@ -39,7 +39,8 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 import pydantic_core
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, ValidationError,
+                      WithJsonSchema, model_validator)
 
 from .client import CdexpApiError, CdexpClient
 from . import export, filetypes, textutil, timeconv, vault
@@ -656,7 +657,7 @@ async def cdexp_ls(
             # Past the end (an offset beyond the last entry) the count is not known from this page.
             total = None if more or (not rows and offset) else offset + len(page)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
-           "total": total, "next_offset": next_offset, "entries": page}
+           "total": total, "next_offset": next_offset, "entries": page, **_mail_note(rows)}
     note = headers.get("X-Cdexp-Note")
     if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
         out["note"] = _visible(unquote(note))
@@ -672,6 +673,20 @@ async def cdexp_ls(
                 except CdexpApiError:
                     pass
     return out
+
+
+MAIL_NOTE = ("these rows include Outlook Express .dbx mail folders or a Thunderbird profile's mail: "
+             "cdexp_run_analysis kind mail reads their messages (features mail-dbx, mail-mbox), with path set "
+             "to the files or their folder")
+
+
+def _mail_note(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """A fixed pointer to the mail analysis when returned rows hold .dbx files or Thunderbird mail."""
+    for row in rows:
+        path = str(row.get("path") or "").casefold()
+        if path.endswith(".dbx") or ("/thunderbird/" in path and ("/mail/" in path + "/" or "/imapmail/" in path + "/")):
+            return {"mail_note": MAIL_NOTE}
+    return {}
 
 
 EMPTY_ROOT_NOTE = ("this FAT or exFAT volume's root lists nothing, deleted entries included: a reformatted volume, or "
@@ -944,6 +959,7 @@ async def cdexp_find(
            for r in rows):
         result["deleted_dirs_note"] = ("deleted folders here have no times or contents: on UDF, cdexp_run_analysis "
                                        "udf-history recovers them; on FAT, fat-orphans")
+    result.update(_mail_note(rows))
     if by_folder:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
         folders: dict[str, dict[str, int]] = {}
@@ -1029,7 +1045,8 @@ async def cdexp_read_file(
         data, more = await client.download(segments, ticket, offset, max_bytes)
     # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
     out = {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
-           "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more}
+           "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more,
+           **await _text_logs_note([path])}
     if tail:
         out["tail"] = True
     if offset and not ranged:
@@ -1037,6 +1054,30 @@ async def cdexp_read_file(
         out["offset_note"] = OFFSET_NOTE
     return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length,
                                 start=offset == 0 and variant in ("", "raw"))}
+
+
+TEXT_LOG_NAMES = ("syslog", "auth.log", "messages", "kern.log")  # and their rotations: syslog.1, messages-20200101
+TEXT_LOG_FOLDERS = ("apache2", "httpd", "nginx")
+TEXT_LOGS_NOTE = ("a Linux text log: cdexp_run_analysis kind text-logs gives each line's time in UTC (year_from says "
+                  "how its year was found, since syslog lines carry none), with grep, after and before to narrow it; "
+                  "its path option takes this file or its folder")
+
+
+def _is_text_log(path: Any) -> bool:
+    """Whether a path is one of the Linux text logs that the text-logs analysis reads, under /var/log."""
+    parts = str(path or "").strip("/").split("/")
+    if parts[:2] != ["var", "log"] or len(parts) < 3:
+        return False
+    if parts[2] in TEXT_LOG_FOLDERS and len(parts) > 3:
+        return True
+    return any(parts[-1] == n or parts[-1].startswith((n + ".", n + "-")) for n in TEXT_LOG_NAMES)
+
+
+async def _text_logs_note(paths: Any) -> dict[str, str]:
+    """A fixed pointer to text-logs when a path read or searched is a Linux text log and cdexp has text-logs."""
+    if any(_is_text_log(p) for p in paths) and "text-logs" in (await _features() or []):
+        return {"text_logs_note": TEXT_LOGS_NOTE}
+    return {}
 
 
 # An executable's bytes are mostly code and zeros: auto gives its strings, which say what it is (round 16: an ELF
@@ -1545,7 +1586,8 @@ async def cdexp_file_types(
     that is empty, all zeros or unknown). Extensions are compared without case.
     A path item, with cdexp a21ac27+, gives cdexp's own `file_type` and `type_mismatch` (null, or why the
     extension does not fit), with this server's result under `signature` as a cross-check and `agree` (whether
-    the two mismatch verdicts agree; null when ours makes no claim). Raw items and older cdexp: ours alone.
+    the two mismatch verdicts agree; null when ours makes no claim or left the subtype undetermined: prefer
+    cdexp's then). Raw items and older cdexp: ours alone.
 
     Reads the first 4 KB; a ZIP's local headers up to 64 KB (docx, xlsx, pptx by [Content_Types].xml,
     OpenDocument and EPUB by mimetype); an OLE2 file's directory up to 1 MiB (doc, xls, ppt, msg by the root's
@@ -1585,11 +1627,15 @@ async def cdexp_file_types(
             if cdexp_says is None:
                 entry = {**given, **ours}
             else:
-                claim = ours.get("mismatch")
+                # A family compared for an undetermined subtype (an OLE read stopped at 1 MiB) is no verdict to set
+                # against cdexp's, which follows the OLE chains: agree is then null, not false.
+                claim = None if ours.get("undetermined") else ours.get("mismatch")
                 entry = {**given, **cdexp_says, "signature": ours,
                          "agree": None if claim is None else (cdexp_says["type_mismatch"] is not None) == claim}
                 if cdexp_says.get("file_type") is None:  # cdexp knows no type for these bytes: nothing to agree with
                     entry["agree_note"] = "cdexp gave no type for this file: signature is this server's alone"
+                elif ours.get("undetermined"):
+                    entry["agree_note"] = UNDETERMINED_AGREE_NOTE
         except CdexpApiError as exc:
             entry = {**given, "error": _describe(exc)}
         except ToolError as exc:
@@ -1598,6 +1644,10 @@ async def cdexp_file_types(
         if _size(out) > PAGE_BUDGET:
             break
     return _batch(out, [i.model_dump(exclude_none=True) for i in items], "not_read", "items")
+
+
+UNDETERMINED_AGREE_NOTE = ("this server's signature read stopped before it named the subtype (undetermined): prefer "
+                           "cdexp's file_type and type_mismatch, which read the whole structure; agree is null")
 
 
 SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
@@ -1765,7 +1815,8 @@ async def cdexp_search_file(
     scanned, reached_end, stopped, matches, more = await _search_stream(
         disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
-                              "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped}
+                              "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped,
+                              **await _text_logs_note([path])}
     searcher = more.get("searcher")
     if regex and more["utf16"] and not (sum(searcher.counts.values()) if searcher else matches):
         result["utf16_note"] = REGEX_UTF16_NOTE
@@ -2153,6 +2204,7 @@ async def cdexp_search_files(
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
     name_note = _pattern_note("name", name, exclude)
+    logs_note = await _text_logs_note(r.get("path") for r in rows)
     files: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     scanned_files = scanned_bytes = total_matches = 0
@@ -2200,6 +2252,7 @@ async def cdexp_search_files(
             out["noise_excluded"] = noise_excluded
         if name_note:
             out["pattern_note"] = name_note
+        out.update(logs_note)
         if fatal:
             out["error"] = fatal
         return {**out, "notes": notes} if notes else out
@@ -2860,7 +2913,15 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
                         "when written (written_utc); a device that travelled used other zones before that")
     if cautions:
         data["caution"] = "; ".join(cautions)
+    if (any(f.get("source") == "Unix zoneinfo" and f.get("name") for f in found)
+            and "text-logs" in (await _features() or [])):
+        data["text_logs_note"] = TIMEZONE_TEXT_LOGS_NOTE
     return {"_untrusted": UNTRUSTED, **data}
+
+
+TIMEZONE_TEXT_LOGS_NOTE = ("a Unix zone: cdexp_run_analysis kind text-logs gives each line of /var/log's syslog, "
+                           "auth.log, messages, kern.log and web server logs its time in UTC (year_from says how its "
+                           "year was found), with grep, after and before; no need to convert them by hand")
 
 
 @mcp.tool(annotations=READ)
@@ -3537,14 +3598,7 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
             if found["count"]:
                 anomalies[name] = {"meaning": meaning, **found}
     suggestions = {
-        "ntfs": [
-            "check-volume with ram_slack: true (data hidden in slack, unowned clusters, $MFTMirr and boot sector)",
-            "index-slack (deleted, renamed and moved entries in directory index slack)",
-            "check-times (timestamps against $I30, $UsnJrnl and $LogFile; needs those logs)",
-            "journal with summary: true (what changed, by reason and folder; needs $UsnJrnl)",
-            "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later)",
-            *TRIAGE_WINDOWS,
-        ],
+        "ntfs": [*TRIAGE_NTFS, *TRIAGE_WINDOWS],
         "refs": ["check-volume with integrity: true", "mlog", "index-slack with old_pages: true", "journal"],
         "apfs": ["check-times (against the volume's snapshots)"],
         "archive": ["check-archive"],
@@ -3591,12 +3645,20 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     return result
 
 
+TRIAGE_NTFS = [
+    "check-volume with ram_slack: true (data hidden in slack, unowned clusters, $MFTMirr and boot sector)",
+    "index-slack (deleted, renamed and moved entries in directory index slack)",
+    "check-times (timestamps against $I30, $UsnJrnl and $LogFile; needs those logs)",
+    "journal with summary: true (what changed, by reason and folder; needs $UsnJrnl)",
+    "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later; ids [113] (cdrom) for "
+    "discs burned with Windows' own burning)",
+]
 TRIAGE_WINDOWS = [
     "prefetch, execution (programs run: Prefetch; UserAssist, Shimcache, Amcache)",
     "lnk, jumplists, shellbags (files and folders opened)",
     "doc-meta (Office documents' authors, times and editing time)",
     "browser-history (Chromium, Firefox, Safari)",
-    "mail (Outlook .pst and .ost messages, deleted ones too; previews only: bodies: true for whole texts)",
+    "mail (Outlook .pst and .ost, Thunderbird mbox, Outlook Express .dbx: messages, deleted ones too; previews only: bodies: true for whole texts)",
     "journal with name or under and closes_only: true (one row per change to those files: renames, copies, wipes)",
     "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
 ]
@@ -3858,7 +3920,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters). closes_only: bool '
         '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
         'a change still open when the disk was copied is not listed. A disc burned with Windows\' own burning stages its '
-        'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder).'
+        'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder): IMAPI\'s staged '
+        'copies, named DAT*.tmp, FIL*.tmp and POST*.tmp (name: one of those patterns).'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
@@ -3897,7 +3960,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'accessed (the .lnk file\'s own), target_path, arguments, target_created/modified/accessed (the target\'s, '
         'when the shortcut was last written), target_size, drive_type, volume_serial, volume_label, network_share, '
         'machine_id, droid_mac, id_list_path, note. path: a path or a list of them (.lnk files, or folders; default '
-        'every user\'s Recent and Office Recent folders, live and deleted).'
+        'every user\'s Recent and Office\\Recent folders only, live and deleted: shortcuts on the Desktop, in the '
+        'Start Menu or anywhere else are read only when path names them or their folder, for example '
+        '["/Users/x/Desktop", "/ProgramData/Microsoft/Windows/Start Menu"]).'
     ),
     "jumplists": (
         'jumplists (any file system, cdexp 4256231+): one row per jump list entry: jumplist, user, app_id, '
@@ -3997,7 +4062,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'empty). name and comment are evidence: untrusted text.'
     ),
     "mail": (
-        'mail (any file system, cdexp fe31f69+): one row per message in each Outlook .pst and .ost, read by libpff '
+        'mail (any file system, cdexp fe31f69+): one row per message in Outlook .pst and .ost, Thunderbird mbox and '
+        'Outlook Express .dbx files (mbox and .dbx: features mail-mbox, mail-dbx), .pst/.ost read by libpff '
         '(cdexp\'s optional [mail] extra) in a separate process with a 600 s limit: store, user, deleted, folder, '
         'orphan (found outside every folder: deleted), subject, sender, from, to, cc, date (from the transport '
         'headers, UTC), recipients (name, address, to/cc/bcc), delivered, submitted, created, modified (UTC), '
@@ -4005,8 +4071,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'plain, html or rtf, the first form the message has, as text), body_length, body_preview (the first 120 '
         'characters), body (only with bodies: true, the whole text up to 1 MiB: personal data, read it only as the '
         'question needs), identifier, note; the summary counts stores, messages and problems. path: a path or a list '
-        'of them (.pst/.ost files, or folders: every one under them; default every one the index has, live and '
-        'deleted). With features mail-mbox and mail-dbx, Thunderbird mbox folders and Outlook Express .dbx folders too, same columns; orphan then also marks a message deleted from an mbox or .dbx that the file still holds (note says how much of its text survives). Subjects, senders, addresses and previews are '
+        'of them (.pst/.ost/.dbx or mbox files, or folders: every one under them; default every one the index has, live and '
+        'deleted). mbox and .dbx rows have the same columns; orphan there also marks a message deleted from an mbox or .dbx that the file still holds (note says how much of its text survives). Subjects, senders, addresses and previews are '
         'evidence: untrusted text.'
     ),
     "logfile": (
@@ -4153,7 +4219,7 @@ async def cdexp_run_analysis(
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
-    (files and folders opened); browser-history; mail (Outlook PST/OST); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); fat-orphans (FAT: an earlier format's
+    (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -4741,6 +4807,94 @@ class WhereTest(BaseModel):
         return self
 
 
+WHERE_COLUMNS_MAX = 16
+WhereText = Annotated[str, Field(min_length=1, max_length=1024)]
+
+
+def _inline_refs(schema: Any, defs: dict[str, Any]) -> Any:
+    """A JSON schema with each $ref to its $defs replaced by the definition itself."""
+    if isinstance(schema, dict):
+        if "$ref" in schema:
+            return _inline_refs(defs[schema["$ref"].rsplit("/", 1)[-1]], defs)
+        return {k: _inline_refs(v, defs) for k, v in schema.items()}
+    if isinstance(schema, list):
+        return [_inline_refs(v, defs) for v in schema]
+    return schema
+
+
+def _where_schema() -> dict[str, Any]:
+    """where's JSON schema as clients see it: its columns and tests. The tool checks them itself (_where_tests),
+    since pydantic's errors for the str | WhereTest union list both branches and quote the value given."""
+    schema = TypeAdapter(dict[Annotated[str, Field(min_length=1, max_length=64)], WhereText | WhereTest]).json_schema()
+    whole = _inline_refs(schema, schema.pop("$defs", {}))
+    return {"anyOf": [{**whole, "maxProperties": WHERE_COLUMNS_MAX}, {"type": "null"}]}
+
+
+WHERE_TESTS = ("eq", "in", "gte", "gt", "lte", "lt", "not", "prefix", "not_prefix", "exists")
+
+
+def _is_value(v: Any) -> bool:  # what eq and in's items take (WhereValue)
+    return isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 1024)
+
+
+def _is_bound(v: Any) -> bool:  # what gte, gt, lte and lt take (WhereBound)
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)) or (isinstance(v, str) and 1 <= len(v) <= 1024)
+
+
+def _is_text(v: Any) -> bool:
+    return isinstance(v, str) and 1 <= len(v) <= 1024
+
+
+WHERE_CHECKS: dict[str, tuple[Callable[[Any], bool], str]] = {
+    "eq": (_is_value, "`eq` takes a number, text (at most 1024 characters), true or false"),
+    **{k: (_is_bound, f"`{k}` takes a number, or text of 1 to 1024 characters") for k in ("gte", "gt", "lte", "lt")},
+    **{k: (_is_text, f"`{k}` takes text of 1 to 1024 characters") for k in ("not", "prefix", "not_prefix")},
+    "exists": (lambda v: isinstance(v, bool), "`exists` takes true or false"),
+}
+
+
+def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
+    """cdexp_job_results' where checked here, each error in fixed words naming the column and the test, and the
+    type given, never the value (pydantic's union error listed both branches and quoted it)."""
+    if len(where) > WHERE_COLUMNS_MAX:
+        raise ToolError(f"where: at most {WHERE_COLUMNS_MAX} columns (given {len(where)})")
+    tests: dict[str, str | WhereTest] = {}
+    for column, test in where.items():
+        if not 1 <= len(column) <= 64:
+            raise ToolError("where: each column name has 1 to 64 characters")
+        if isinstance(test, str):
+            if not _is_text(test):
+                raise ToolError(f"where {column}: text to look for has 1 to 1024 characters")
+            tests[column] = test
+            continue
+        if not isinstance(test, dict):
+            raise _option_error(f"where {column}: text to look for, or an object of tests ({', '.join(WHERE_TESTS)})",
+                                test)
+        others = [k for k in test if k not in WHERE_TESTS]
+        if others:
+            raise ToolError(f"where {column}: the tests are {', '.join(WHERE_TESTS)} ({len(others)} other key"
+                            f"{'s' if len(others) > 1 else ''} given)")
+        if "in" in test and test["in"] is not None:
+            values = test["in"]
+            if not isinstance(values, list) or not 1 <= len(values) <= WHERE_IN_MAX:
+                given = f"{len(values)} values" if isinstance(values, list) else _given(values)
+                raise ToolError(f"where {column}: `in` needs 1 to {WHERE_IN_MAX} values (given {given})")
+            if not all(_is_value(v) for v in values):
+                raise _option_error(f"where {column}: `in` takes numbers, text (at most 1024 characters), true or "
+                                    "false", values, _is_value)
+        for key, (ok, message) in WHERE_CHECKS.items():
+            if test.get(key) is not None and not ok(test[key]):
+                raise _option_error(f"where {column}: {message}", test[key])
+        try:
+            tests[column] = WhereTest.model_validate(test)
+        except ValidationError as exc:  # the model's own rules: a test given, exists: false alone
+            errors = exc.errors(include_input=False)
+            why = errors[0].get("ctx", {}).get("error") if errors else None
+            raise ToolError(f"where {column}: {why}" if isinstance(why, ValueError)
+                            else f"where {column}: not a valid test") from None
+    return tests
+
+
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
 
 
@@ -4815,9 +4969,8 @@ async def cdexp_job_results(
         max_length=64, description=(
             "Only these columns of each row (keys from the result's columns), for example [\"executable\", "
             "\"last_run\"] to leave out prefetch's long files lists"))] = None,
-    where: Annotated[dict[Annotated[str, Field(min_length=1, max_length=64)],
-                          Annotated[str, Field(min_length=1, max_length=1024)] | WhereTest] | None, Field(
-        max_length=16, description=(
+    where: Annotated[dict[str, Any] | None, WithJsonSchema(_where_schema()), Field(
+        description=(
             "Only rows where every one of these columns passes its test. Text: the column contains it, ignoring "
             "case (a list or object column as its JSON text), for example {\"url\": \"bing.com\"}. Or an object, "
             "every test in it holding: {\"eq\": V} equal (numbers as numbers, so 1102 and \"1102\" alike; text "
@@ -4834,6 +4987,7 @@ async def cdexp_job_results(
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
     job's rows and pages the matching ones: matched counts them, rows_read says how many rows were read, and
     capped is true when the job has more rows than were read (timed_out too when matching took over 60 s)."""
+    where = _where_tests(where) if where else None
     number = await _job_in(job_id)
     try:
         page, _ = await client.get("jobs", number, "result", params={"offset": 0 if where else offset,
@@ -4880,8 +5034,7 @@ async def cdexp_job_results(
         out["capped_note"] = (f"matching stopped after {JOB_WHERE_SECONDS} s, at rows_read: matching rows after it are "
                               "not counted or listed; narrow the analysis's own options, or test fewer columns")
     elif extra.get("capped"):
-        out["capped_note"] = (f"only the first {JOB_ROWS_READ_MAX} rows were read: matching rows after them are not "
-                              "counted or listed; narrow the analysis's own options to have fewer rows")
+        out["capped_note"] = _capped_note(page.get("analysis"))
     here = _cli_words({"summary": page.get("summary"), "rows": rows})
     if here:
         out["notes_here"] = here
@@ -4892,6 +5045,26 @@ async def cdexp_job_results(
 
 JOB_ROWS_READ_MAX = 50_000  # rows of one job that cdexp_job_results reads to match `where`
 JOB_WHERE_SECONDS = 60  # matching `where` stops after this long, saying where it got to
+# Options that change what a row says, or add rows, rather than select fewer: not named as ways to narrow a job.
+NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "hash", "sort", "files", "dry_run",
+                           "history", "also", "all", "old_pages", "integrity", "ram_slack", "deleted", "streams",
+                           "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
+                           "max_size"})
+CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
+                  "(a file name pattern), since and until (a time range), ref (one file's MFT segment) or closes_only: "
+                  "true (one row per change), then match where on its fewer rows")
+
+
+def _capped_note(kind: Any) -> str:
+    """Why matching stopped at JOB_ROWS_READ_MAX rows, and the job's own options that would give it fewer rows."""
+    read = f"only the first {JOB_ROWS_READ_MAX} rows were read: matching rows after them are not counted or listed. "
+    if kind == "journal":
+        return read + CAPPED_JOURNAL
+    options = sorted(ANALYSIS_OPTIONS.get(kind, frozenset()) - NOT_NARROWING) if isinstance(kind, str) else []
+    if options:
+        return (read + f"Run the {kind} job again narrowed by its own options ({', '.join(options)}: "
+                "cdexp_analysis_help gives each), then match where on its fewer rows")
+    return read + "Narrow the analysis's own options to have fewer rows, or page it without where"
 
 
 class _Matched:
@@ -4970,12 +5143,15 @@ async def cdexp_match_hashes(
     hashes: Annotated[list[str] | None, Field(max_length=100, description=(
         "Also report where each of these SHA-256 values occurs (64 hex digits, from cdexp_hash_files, "
         "cdexp_hash_ranges or a known-file list)"))] = None,
+    group_offset: Annotated[int, Field(ge=0, description=(
+        "First group to list: a previous call's next_group_offset"))] = 0,
 ) -> dict[str, Any]:
     """Files with the same SHA-256 across (and within) analyses' rows: the same document recovered from two
     media, or copies on one. Each group lists its rows as job, path and size, with the row's ref, data_offset,
     data_runs, created and modified where it has them (to read or export a match without cdexp_job_results, and to
-    set two analyses' times side by side); groups found in more than one job come first. Reads up to 50,000 rows
-    of each job."""
+    set two analyses' times side by side); groups found in more than one job come first. groups_total counts every
+    group, groups_shown this page's; when they differ, next_group_offset continues. To fit more groups, rows shed
+    data_runs, then their times (trace_left_out says so). Reads up to 50,000 rows of each job."""
     wanted = {h.lower() for h in hashes or []}
     if any(not _SHA256.fullmatch(h) for h in wanted):
         raise ToolError("hashes: SHA-256 values of 64 hex digits")
@@ -5012,7 +5188,9 @@ async def cdexp_match_hashes(
               if len(where) > 1 or h in wanted]
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "hashed_rows": sum(len(v) for v in seen.values()),
-                           "groups_total": len(groups), "groups": []}
+                           "groups_total": len(groups), "groups_shown": 0,
+                           "groups_across_jobs": sum(g["jobs"] > 1 for g in groups), "group_offset": group_offset,
+                           "next_group_offset": None, "groups": []}
     if wanted:
         out["not_found"] = sorted(wanted - set(seen))
     single = sum(len(g["rows"]) == 1 for g in groups)
@@ -5023,24 +5201,48 @@ async def cdexp_match_hashes(
                                   "missing from the groups differ in content")
     if capped:
         out["rows_capped"] = {"jobs": capped, "note": f"only the first {MATCH_ROWS_MAX} rows of these were read"}
-    # The room left once the rest is in, less the note below. Each group's rows are fitted first, to a share of it (a
+    # The room left once the rest is in, less the notes below. Each group's rows are fitted first, to a share of it (a
     # quarter when there are four groups or more), so that a large group keeps its sha256 and leaves room for others.
-    room = PAGE_BUDGET - _size(out) - 600
-    share = room // max(1, min(len(groups), 4)) - 600  # less the group's own fields
-    for group in groups:
-        used, kept = 0, 0
-        for row in group["rows"]:
-            used += _size(row)
-            if used > share:
-                break
-            kept += 1
-        if kept < len(group["rows"]):
-            group["rows_total"], group["rows_left_out"] = len(group["rows"]), MATCH_ROWS_LEFT_OUT
-            group["rows"] = group["rows"][:kept]
-    out["groups"] = shown = _fit(groups, room)
+    # Before a group is left for the next page, every row sheds its trace: data_runs first, then its times.
+    room = PAGE_BUDGET - _size(out) - 900
+    page = groups[group_offset:]
+    share = room // max(1, min(len(page), 4)) - 600  # less the group's own fields
+    shown: list[dict[str, Any]] = []
+    for shed in MATCH_SHED:
+        fitted = []
+        for group in page:
+            rows = [{k: v for k, v in row.items() if k not in shed} for row in group["rows"]]
+            used, kept = 0, 0
+            for row in rows:
+                used += _size(row)
+                if used > share:
+                    break
+                kept += 1
+            cut = {"rows_total": len(rows), "rows_left_out": MATCH_ROWS_LEFT_OUT} if kept < len(rows) else {}
+            fitted.append({**group, "rows": rows[:kept], **cut})
+        shown = _fit(fitted, room)
+        while len(shown) > 1 and _size({**out, "groups": shown}) > PAGE_BUDGET - 900:  # nested: indented deeper
+            shown = shown[:-1]
+        if len(shown) == len(page):
+            break
+    if shed:
+        out["trace_left_out"] = MATCH_SHED_NOTES[shed]
+    out["groups"], out["groups_shown"] = shown, len(shown)
+    if group_offset + len(shown) < len(groups):
+        out["next_group_offset"] = group_offset + len(shown)
     if len(shown) < len(groups):
-        out["note"] = "more groups than fit a page: pass fewer jobs, or look for given hashes"
+        out["note"] = (f"{len(shown)} of {len(groups)} groups shown, from group_offset {group_offset}: "
+                       + (f"call again with group_offset {out['next_group_offset']} for the rest"
+                          if out["next_group_offset"] is not None else "the groups before it are on earlier pages"))
     return out
+
+
+# What each row sheds, in turn, before a group is left for the next page.
+MATCH_SHED: tuple[frozenset[str], ...] = (frozenset(), frozenset({"data_runs", "data_runs_left_out"}),
+                                          frozenset({"data_runs", "data_runs_left_out", "created", "modified"}))
+MATCH_SHED_NOTES = {MATCH_SHED[1]: "data_runs left out of every row to fit more groups: cdexp_job_results gives them",
+                    MATCH_SHED[2]: "data_runs, created and modified left out of every row to fit more groups: "
+                                   "cdexp_job_results gives them"}
 
 
 @mcp.tool(annotations=LOCAL_READ)

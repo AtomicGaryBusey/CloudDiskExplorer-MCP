@@ -251,6 +251,7 @@ It was last checked against cdexp `d17c205`.
 | kinds `ext-deleted`, `ext-journal` (deleted ext inodes; what the jbd2 journal holds) | `a91f4c8` (features of the same names) |
 | kind `text-logs` (Linux syslog, auth.log, Apache in UTC, with each syslog line's year source) | `1781389` (feature `text-logs`) |
 | kind `doc-meta` (Office documents' own properties: OLE property sets and OOXML docProps) | `5c37dfc` (feature `doc-meta`) |
+| `mail` reading Thunderbird mbox and Outlook Express .dbx (deleted messages still in the file as orphans) | `998fdaa`, `8669886` (features `mail-mbox`, `mail-dbx`) |
 | journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | journal `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved`, the `renamed_from` column | `26fbabd` (feature `journal-filters`; refused on older builds, which would ignore them) |
 | journal `closes_only` (one row per change); evtx `sort` (`"time"`: every file's rows by time) | `ab2a9d3` (feature `journal-closes`), `a632beb` declared `evtx-sort` in `3fbfd7d` (each refused without its feature: an older build would ignore it) |
