@@ -169,7 +169,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
-    "prefetch": frozenset({"path"}),
+    "prefetch": frozenset({"path", "files"}),
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
@@ -3660,6 +3660,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
             raise ToolError(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}")
+    if kind == "prefetch" and not isinstance(options.get("files", False), bool):
+        raise ToolError("prefetch files: true or false")
     if kind == "mail" and not isinstance(options.get("bodies", False), bool):
         raise ToolError("mail bodies: true or false")
     if kind == "ext-deleted" and not isinstance(options.get("hash", True), bool):
@@ -3784,7 +3786,7 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "jumplists": (
         'jumplists (any file system, cdexp 4256231+): one row per jump list entry: jumplist, user, app_id, '
-        'application (from a short table of AppIDs), kind (automatic with its DestList version, or custom), entry, '
+        'application (from a table of AppIDs, or with feature jumplist-appids "computed from" a program\'s path or AppUserModelID), kind (automatic with its DestList version, or custom), entry, '
         'mru_position (0 most recent), last_access, pinned, access_count (DestList v2+, Windows 10), netbios_name, '
         'destlist_path, then lnk\'s target columns. path: a path or a list of them (default every user\'s '
         'AutomaticDestinations and CustomDestinations).'
@@ -3807,8 +3809,9 @@ ANALYSIS_HELP: dict[str, str] = {
     "prefetch": (
         'prefetch (any file system, cdexp ab27b9e+): one row per prefetch file: executable, prefetch_hash, version '
         '(17 XP to 31 Windows 11), run_count, last_run, run_times (up to 8, most recent first, Windows 8+), volumes '
-        '(serial, created, device_path), files (at most 1024) and files_total, file, compressed. path: a path or a '
-        'list of them (.pf files, or folders; default /Windows/Prefetch). Windows Server keeps none by default.'
+        '(serial, created, device_path), files (at most 1024; with feature prefetch-files only when files: true, '
+        'else null, keeping pages small) and files_total, file, compressed. path: a path or a list of them (.pf '
+        'files, or folders; default /Windows/Prefetch); files: bool. Windows Server keeps none by default.'
     ),
     "execution": (
         'execution (any file system, cdexp ab27b9e+): program execution evidence, one row per entry: source, path, '
@@ -3869,7 +3872,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'characters), body (only with bodies: true, the whole text up to 1 MiB: personal data, read it only as the '
         'question needs), identifier, note; the summary counts stores, messages and problems. path: a path or a list '
         'of them (.pst/.ost files, or folders: every one under them; default every one the index has, live and '
-        'deleted). Not read: Thunderbird mbox, Outlook Express .dbx. Subjects, senders, addresses and previews are '
+        'deleted). With features mail-mbox and mail-dbx, Thunderbird mbox folders and Outlook Express .dbx folders too, same columns; orphan then also marks a message deleted from an mbox or .dbx that the file still holds (note says how much of its text survives). Subjects, senders, addresses and previews are '
         'evidence: untrusted text.'
     ),
     "logfile": (
@@ -4029,6 +4032,8 @@ async def cdexp_run_analysis(
     if not disk_level and volume is None:
         raise ToolError(f"{kind} needs a volume label")
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
+    if kind == "prefetch" and "files" in options:
+        await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
     if kind == "mail" and "bodies" in options:
         await _require("mail-bodies", "c54081b")  # an older cdexp ignores it: previews only
     if kind == "journal" and "under" in options:

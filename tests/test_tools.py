@@ -4599,3 +4599,20 @@ def test_ext_deleted_help_gives_likely_name():
     help_ = srv.ANALYSIS_HELP["ext-deleted"]
     assert all(words in help_ for words in ("likely_name", "ext-likely-name", "journal order",
                                             "made and removed between two commits"))
+
+
+async def test_prefetch_files_is_checked_and_needs_its_feature(call, monkeypatch):
+    # cdexp 0ee1a64: files is null unless asked for (14 Hacking Case rows had come to 40 KB of files lists).
+    with pytest.raises(ToolFailed, match="prefetch files: true or false"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="prefetch", options={"files": 1})
+    help_ = await call("cdexp_analysis_help", kind="prefetch")
+    assert "files" in help_["options"] and "files: true" in help_["help"]
+    older = [f for f in await srv._features() or [] if f != "prefetch-files"]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no prefetch-files support.*0ee1a64"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="prefetch", options={"files": True})
+    assert "mail-mbox" in srv.ANALYSIS_HELP["mail"] and "jumplist-appids" in srv.ANALYSIS_HELP["jumplists"]
