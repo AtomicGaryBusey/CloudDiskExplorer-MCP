@@ -155,10 +155,10 @@ async def test_job_results_count_only_gives_the_count_and_no_rows(call, monkeypa
     monkeypatch.setattr(srv, "RESULT_MAX", 4)
     capped = await call("cdexp_job_results", job_id="1-1", where={"path": "/var/log/"}, count_only=True)
     assert capped["capped"] and capped["next_rows_from"] == 4 and "capped_note" in capped and "rows" not in capped
-    with pytest.raises(ToolFailed, match="count_only gives a count and no rows: leave out distinct, columns"):
+    with pytest.raises(ToolFailed, match="count_only gives a count and no rows, and distinct counts each value"):
         await call("cdexp_job_results", job_id="1-1", count_only=True, distinct="path")
-    with pytest.raises(ToolFailed, match="count_only gives a count and no rows"):
-        await call("cdexp_job_results", job_id="1-1", count_only=True, columns=["n"])
+    # Round 23: columns with count_only are left aside, not refused (test_round23 has the rest).
+    assert (await call("cdexp_job_results", job_id="1-1", count_only=True, columns=["n"]))["ignored"] == ["columns"]
 
 
 async def test_max_cell_chars_cuts_long_text_cells_with_a_fixed_mark(call, monkeypatch):

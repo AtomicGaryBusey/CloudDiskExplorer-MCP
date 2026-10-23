@@ -254,6 +254,7 @@ It was last checked against cdexp `d17c205`.
 | kind `doc-meta` (Office documents' own properties: OLE property sets and OOXML docProps) | `5c37dfc` (feature `doc-meta`) |
 | doc-meta `by_content` (under the folders in `path`, also files whose first bytes are OLE or OOXML: renamed documents) | `45f7359` (feature `doc-meta-by-content`; refused without it: an older build ignores it and selects by name) |
 | doc-meta `recovered` (true: also the documents only the volume's recovery finds: fat-orphans, udf-history, ext-deleted) | `0fac667` (feature `doc-meta-recovered`; refused without it: an older build ignores it) |
+| doc-meta reads PDFs too (Info dictionary, XMP, page count; `format` PDF, a `producer` column, `revision` the number of revisions, notes on what earlier revisions said) | `5a0e5b7` (feature `doc-meta-pdf`; an older build skips PDFs) |
 | `mail` reading Thunderbird mbox and Outlook Express .dbx (deleted messages still in the file as orphans) | `998fdaa`, `8669886` (features `mail-mbox`, `mail-dbx`) |
 | journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | journal `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved`, the `renamed_from` column | `26fbabd` (feature `journal-filters`; refused on older builds, which would ignore them) |

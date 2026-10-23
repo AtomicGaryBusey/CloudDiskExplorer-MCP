@@ -413,6 +413,16 @@ before relying on it. When it was created, it matched an independent `ast` count
     reached the agent through cdexp_list_disks, cdexp_disk_info and the export logs' disk_source. `_secret_disks`
     remembers what cdexp_open_secret_disk opened (forgotten on close), and `_source` shows a placeholder naming the
     1Password reference; other descriptions pass through `_visible`, and cdexp_list_disks carries `_untrusted`.
+  - F2's error path (round 23: a connection reset quoted a blind disk's whole image URL). `_scrub` replaces, with
+    `_source`'s placeholder, every form of a source in cdexp's text: errors (`_describe`, and every ToolError in
+    `cdexp_errors`), job message, errors and title (`_job_out`, `_why_no_result`) and job_results' summary. Forms
+    (`_url_forms`): the URL whole, without query or user:pass@, cdexp d6b5cf2's `scheme://host/…/FILE`, the path,
+    the file name and its stem (another segment, .E05), each percent-decoded and encoded, any case; the host alone
+    under HIDE_SOURCES; for a secret also each path segment and query piece of 8+ characters and the userinfo. A
+    secret disk's URL is kept in memory (`_secret_urls`, forgotten on close) for this, always; under HIDE_SOURCES every
+    saved disk's description (`_description_forms`: inner:, parents:, chain:/parts:..., URL in FILE, local paths) is
+    learned from GET /api/disks (`_learn_sources`: on the first call, for a disk name not seen, and on every cdexp
+    error). A disk's own name is never scrubbed. Mutation-checked in `tests/test_round23.py`.
 - Rounds 17-18 (2026-10-23; transcripts kept from 18): agents act on what results say, not on help or triage text. So
   pointers ride on result rows: `_mail_note` (.dbx, Thunderbird Mail) and `_burn_note` (Windows' Burn\Burn staging:
   journal under it; the IMAPI service's start and stop, hedged) fire in ls, find, cdexp_job_results and finished jobs (`_finished` reads 200 rows
@@ -501,6 +511,19 @@ before relying on it. When it was created, it matched an independent `ast` count
   A true or false tested (eq, in, contains) matches only JSON booleans, never the text "true". Mutation-checked (43
   mutants, all killed) in `tests/test_round22.py` and the widened `tests/test_tools.py` chains; the page-room term for
   `recovered_note` is not tested.
+- Round 23 (2026-10-23, all six succeeded; no answer leaked): besides the error scrub above, a blind check-image
+  report read as text (cdexp_job_result_text) is blinded line by line (`_blind_lines`, txt and json; round 21 had
+  blinded only cdexp_job_results' summary), with cdexp's offsets kept: the line a page starts inside is read from its
+  start (up to 64 KiB back) and, if it is a label's or its start is unknown, shown as the placeholder alone. where:
+  `where_inside_values` names which eq/in values were found inside cells (the old note read as if all were);
+  `where_contains_note` when a contains or not_contains on text cells matched nothing; count_only leaves columns and
+  max_cell_chars aside (`ignored`) instead of refusing. A capped journal points at reason and exclude too. evtx and
+  browser-history take since/until as after/before. Triage names Internet Explorer for browser-history (its omission
+  cost an answer). cdexp's open_failed and no_disk errors (not "unknown disk") carry OPEN_FAILED_NOTE: cdexp keeps no
+  disk whose open failed, so the same call again opens it anew. file_types gives `verdict` (cdexp's) when our subtype
+  is undetermined. doc-meta help and the README name PDFs (doc-meta-pdf, cdexp 5a0e5b7). Not done: page sizes (item
+  9): rows were 97-99% of each 31-34 KB page, which fills to the budget by design; the overhead was under 1.5 KB.
+  Mutation-checked in `tests/test_round23.py` (36 mutants, all killed).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

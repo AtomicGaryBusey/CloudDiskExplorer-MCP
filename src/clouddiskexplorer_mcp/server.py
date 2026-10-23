@@ -35,7 +35,7 @@ from pathlib import Path
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Annotated, Any, Literal
-from urllib.parse import unquote, unquote_to_bytes
+from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -269,12 +269,19 @@ def cdexp_errors(fn):
 
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
+        if _hide_sources():  # what to scrub: every disk's source, learned again for a disk not seen before
+            named = [kwargs.get(k) for k in ("disk", "other_disk")]
+            await _learn_sources(force=_saved_sources is not None and any(
+                isinstance(n, str) and n not in _saved_sources for n in named))
         try:
             return await fn(*args, **kwargs)
         except CdexpApiError as exc:
+            await _learn_sources(force=True)
             raise ToolError(_describe(exc)) from None
         except CdexpStartError as exc:
-            raise ToolError(f"cannot start cdexp gui: {exc}") from None
+            raise ToolError(_scrub(f"cannot start cdexp gui: {exc}")) from None
+        except ToolError as exc:  # many carry cdexp's text (a job's message, an item's error): scrubbed once more
+            raise ToolError(_scrub(str(exc))) from None
 
     return wrapper
 
@@ -290,7 +297,7 @@ HIDDEN = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
 def _describe(exc: CdexpApiError) -> str:
-    message = _visible(exc.message)
+    message = _scrub(_visible(exc.message))
     text = f"{message} [{exc.code}]" if exc.code else message
     if exc.code == "not_indexed":
         running = exc.extra.get("job")
@@ -304,7 +311,17 @@ def _describe(exc: CdexpApiError) -> str:
                  "shows each EA's name, size and a preview")
     elif exc.code == "rate_limited" and "retry_after" in exc.extra:
         text += f"; retry after {exc.extra['retry_after']} s"
+    elif exc.code == "open_failed" or (exc.code == "no_disk" and not exc.message.startswith("unknown disk")):
+        text += "; " + OPEN_FAILED_NOTE
     return text
+
+
+# Round 23: a remote E01's first open failed (a connection reset; "segment 6 is missing"), and the same call made again
+# opened it. cdexp keeps no disk whose open failed (gui/state.py), so the next call opens it anew.
+OPEN_FAILED_NOTE = ("cdexp keeps nothing of an open that failed, and had already tried each request several times: "
+                    "call the tool again to open the disk anew (a remote image's reset connection or missing segment "
+                    "is often a passing network fault). If it fails the same way again, a person checks the source "
+                    "(cdexp sources, or the network)")
 
 
 def _ref(ref: int | str | None) -> int | str | None:
@@ -399,6 +416,9 @@ def _job_out(job: Any, generation: int) -> Any:
             message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
             message, uncounted = _EVTX_MESSAGE_UNCOUNTED.subn("", message)
             job.update(message=message, **_evtx_counts(dirty, uncounted))
+        for key in ("message", "errors", "title"):  # cdexp's text, which can name the disk's source
+            if key in job:
+                job[key] = _scrub_all(job[key])
     return job
 
 
@@ -455,6 +475,132 @@ def _logged_source(name: Any, description: Any) -> Any:
     if name in _secret_disks:
         return SECRET_SOURCE.format(ref=_secret_disks[name])
     return _visible(description) if isinstance(description, str) else description
+
+
+# Round 23: cdexp's error text can name a disk's source ("cannot open disk 'X': request to https://HOST/PATH failed",
+# or since cdexp d6b5cf2 "https://HOST/…/FILE" and "HOST reset the connection"), which bypassed both the blind
+# examination and a secret disk's placeholder. Every cdexp error, job message and summary text is scrubbed here of each
+# source's forms: for a secret disk always (its URL, kept in memory for this, and forgotten on close), for every saved
+# disk under CDEXP_MCP_HIDE_SOURCES (cdexp's description of it, learned from GET /api/disks).
+_secret_urls: dict[str, str] = {}
+_saved_sources: dict[str, str] | None = None  # name -> cdexp's description; loaded under CDEXP_MCP_HIDE_SOURCES
+_SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it would hit ordinary words
+_scrub_memo: dict[Any, tuple[re.Pattern[str] | None, dict[str, str]]] = {}
+
+
+def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
+    """The ways an error can quote a URL: whole, without query or user:pass@, as cdexp's blob.where() names it
+    (scheme://host/…/FILE), its path, its file name and that name's stem (another segment of a set: .E01, .E02),
+    each percent-decoded and encoded too; a secret's every longer path segment and query piece; the host alone when
+    `host_too`."""
+    parts = urlsplit(url)
+    host = parts.netloc.rpartition("@")[2]
+    segments = [s for s in parts.path.split("/") if s]
+    forms = {url, f"{parts.scheme}://{parts.netloc}{parts.path}", f"{parts.scheme}://{host}{parts.path}",
+             f"{host}{parts.path}"}
+    if parts.path.count("/") > 1:
+        forms.add(parts.path)
+    if segments:
+        name = segments[-1]
+        forms |= {f"{parts.scheme}://{host}/…/{name}", f"/…/{name}", name, name.rsplit(".", 1)[0]}
+    if secret:
+        forms |= {s for s in segments if len(s) >= 8}
+        forms |= {p for p in re.split(r"[?&#=]", parts.query) if len(p) >= 8}
+        if "@" in parts.netloc:
+            forms.add(parts.netloc.rpartition("@")[0])
+    if host_too and host:
+        forms.add(host)
+    return forms
+
+
+def _path_forms(path: str) -> set[str]:
+    """A local path's forms: whole, its file name and the name's stem."""
+    name = path.rstrip("/").rsplit("/", 1)[-1]
+    return {path, name, name.rsplit(".", 1)[0]}
+
+
+def _description_forms(description: str) -> set[str]:
+    """The forms of each source part cdexp's description of a disk names (cdexp cli._describe: inner:, parents:,
+    chain:, optical:, spaces:, parts:, "URL in FILE", "URL on HOST (...)", a URL or a local path)."""
+    text = description.strip()
+    if text.startswith("inner:"):
+        return _description_forms(text[len("inner:"):].rpartition("#")[0] or text[len("inner:"):])
+    if text.startswith("parents:"):
+        folders, _, child = text[len("parents:"):].partition("#")
+        return set().union(*(_description_forms(p) for p in [*folders.split("+"), child] if p))
+    for prefix in ("chain:", "optical:", "spaces:", "parts:"):
+        if text.startswith(prefix):
+            return set().union(*(_description_forms(p) for p in text[len(prefix):].split("+") if p))
+    if text.startswith("URL in "):
+        return _path_forms(text[len("URL in "):])
+    host = re.fullmatch(r"URL on (\S+) \(.*\)", text)
+    if host:
+        return {host[1]}
+    if re.match(r"https?://", text):
+        return _url_forms(text, host_too=True, secret=False)
+    return _path_forms(text) if text else set()
+
+
+def _scrubber() -> tuple[re.Pattern[str] | None, dict[str, str]]:
+    """One pattern for every form to scrub (longest first, any case) and each form's placeholder."""
+    hide = _hide_sources()
+    key = (hide, tuple(sorted(_secret_urls.items())), tuple(sorted(_secret_disks.items())),
+           tuple(sorted((_saved_sources or {}).items())) if hide else ())
+    if key not in _scrub_memo:
+        names = {n.casefold() for n in [*(_saved_sources or {}), *_secret_urls]}
+        places: dict[str, str] = {}
+        if hide:
+            for description in (_saved_sources or {}).values():
+                for form in _description_forms(description):
+                    places.setdefault(form, HIDDEN_SOURCE)
+        for name, url in _secret_urls.items():  # a secret's own placeholder wins over the blind one
+            for form in _url_forms(url, host_too=hide, secret=True):
+                places[form] = SECRET_SOURCE.format(ref=_secret_disks.get(name, "1Password"))
+        for form, place in list(places.items()):
+            for other in (unquote(form), quote(unquote(form), safe=":/?&=@+#")):
+                places.setdefault(other, place)
+        places = {f.casefold(): p for f, p in places.items()
+                  if len(f) >= _SCRUB_SHORTEST and f.casefold() not in names and f.strip("/.…")}
+        pattern = (re.compile("|".join(re.escape(f) for f in sorted(places, key=len, reverse=True)), re.IGNORECASE)
+                   if places else None)
+        _scrub_memo.clear()
+        _scrub_memo[key] = (pattern, places)
+    return _scrub_memo[key]
+
+
+def _scrub(text: str) -> str:
+    """cdexp's text (an error, a job's message, a summary's notes) with every form of a hidden or secret source
+    replaced by the placeholder _source gives that disk."""
+    if not isinstance(text, str) or not (_secret_urls or _hide_sources()):
+        return text
+    pattern, places = _scrubber()
+    return pattern.sub(lambda m: places[m[0].casefold()], text) if pattern else text
+
+
+def _scrub_all(value: Any) -> Any:
+    """_scrub over every string in a value (a summary's notes and text), keys left as they are."""
+    if isinstance(value, str):
+        return _scrub(value)
+    if isinstance(value, list):
+        return [_scrub_all(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrub_all(v) for k, v in value.items()}
+    return value
+
+
+async def _learn_sources(force: bool = False) -> None:
+    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub (best effort: unlearned, an
+    error is still scrubbed of the secrets and of what was learned before)."""
+    global _saved_sources
+    if not _hide_sources() or (_saved_sources is not None and not force):
+        return
+    try:
+        disks, _ = await client.get("disks")
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return
+    if isinstance(disks, list):
+        _saved_sources = {str(d.get("name")): d["description"] for d in disks
+                          if isinstance(d, dict) and isinstance(d.get("description"), str)}
 
 
 # An E01's header fields that are the acquirer's own labels (cdexp ewf.HEADER_FIELDS): in a public case they name the
@@ -1802,7 +1948,7 @@ async def cdexp_file_types(
     A path item, with cdexp a21ac27+, gives cdexp's own `file_type` and `type_mismatch` (null, or why the
     extension does not fit), with this server's result under `signature` as a cross-check and `agree` (whether
     the two mismatch verdicts agree; null when ours makes no claim or left the subtype undetermined: prefer
-    cdexp's then). Raw items and older cdexp: ours alone.
+    cdexp's then, given as verdict). Raw items and older cdexp: ours alone.
 
     Reads the first 4 KB; a ZIP's local headers up to 64 KB (docx, xlsx, pptx by [Content_Types].xml,
     OpenDocument and EPUB by mimetype); an OLE2 file's directory up to 1 MiB (doc, xls, ppt, msg by the root's
@@ -1851,6 +1997,9 @@ async def cdexp_file_types(
                     entry["agree_note"] = "cdexp gave no type for this file: signature is this server's alone"
                 elif ours.get("undetermined"):
                     entry["agree_note"] = UNDETERMINED_AGREE_NOTE
+                    # Round 23 (asked since round 22): one verdict to read, rather than two that look at odds.
+                    entry["verdict"] = {"by": "cdexp", "file_type": cdexp_says["file_type"],
+                                        "mismatch": cdexp_says["type_mismatch"] is not None}
         except CdexpApiError as exc:
             entry = {**given, "error": _describe(exc)}
         except ToolError as exc:
@@ -1862,7 +2011,9 @@ async def cdexp_file_types(
 
 
 UNDETERMINED_AGREE_NOTE = ("this server's signature read stopped before it named the subtype (undetermined): prefer "
-                           "cdexp's file_type and type_mismatch, which read the whole structure; agree is null")
+                           "cdexp's file_type and type_mismatch, which read the whole structure; agree is null, and "
+                           "verdict is cdexp's (by: cdexp): its file_type, and mismatch true where it gave a "
+                           "type_mismatch")
 
 
 SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
@@ -3776,6 +3927,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
                         "saved disks are removed by a person with cdexp remove")
     removed, _ = await client.request("DELETE", "disks", disk)
     _secret_disks.pop(disk, None)
+    _secret_urls.pop(disk, None)
     return removed
 
 
@@ -3846,6 +3998,7 @@ async def cdexp_open_secret_disk(
     # Before the request, and kept if it fails: cdexp can have made the disk when an answer times out or the call is
     # cancelled, and the placeholder must cover every moment it can exist (only cdexp_close_inner forgets the name).
     _secret_disks[disk] = secret_ref
+    _secret_urls[disk] = secret  # in memory only, to scrub cdexp's errors of it (round 23)
     opened = await _post_secret(secret, "disks", body={"name": disk, "url": secret, "transient": True})
     return {**opened, "transient": True, "note": "held in memory only; cdexp_close_inner forgets it"}
 
@@ -4042,8 +4195,9 @@ TRIAGE_NTFS = [
 TRIAGE_WINDOWS = [
     "prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch)",
     "lnk, jumplists, shellbags (files and folders opened)",
-    "doc-meta (Office documents' authors, times and editing time)",
-    "browser-history (Chromium, Firefox, Safari)",
+    "doc-meta (Office documents' and PDFs' authors, times and editing time)",
+    "browser-history (Chromium, Firefox, Safari, and Internet Explorer: 10-11 and Edge-legacy WebCacheV01.dat, 4-9 "
+    "index.dat with cdexp declaring browser-index-dat)",
     "mail (Outlook .pst and .ost, Thunderbird mbox, Outlook Express .dbx: messages, deleted ones too; previews only: bodies: true for whole texts)",
     "journal with name or under and closes_only: true (one row per change to those files: renames, copies, wipes)",
     "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
@@ -4102,7 +4256,11 @@ def _is_str(value: Any) -> bool:
 
 # Other names agents give options, and the option each is: path takes a folder (every file under it), so under
 # is path when it names one folder; event_ids is evtx's ids.
-OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS}, ("evtx", "event_ids"): "ids"}
+OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS}, ("evtx", "event_ids"): "ids",
+                  # Round 23: evtx with since (the journal's name for it) was refused; cdexp's evtx and
+                  # browser-history call the range after (inclusive) and before (exclusive).
+                  **{(kind, alias): name for kind in ("evtx", "browser-history")
+                     for alias, name in (("since", "after"), ("until", "before"))}}
 
 
 def _aliases(kind: str, options: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -4424,7 +4582,8 @@ ANALYSIS_HELP: dict[str, str] = {
     "doc-meta": (
         'doc-meta (any file system, cdexp 5c37dfc+): what Office documents say about themselves, from OLE property '
         'sets (97-2003) and OOXML docProps: file, deleted, format, title, subject, author, last_saved_by, created, '
-        'last_saved, last_printed (UTC), editing_time, revision, application, company, manager, template, pages, '
+        'last_saved, last_printed (UTC), editing_time, revision, application, producer (PDFs), company, manager, '
+        'template, pages, '
         'words, characters, slides, comments, keywords, category, note. path: a path or a list (default every '
         'Office document the index has, live and deleted). by_content (cdexp 45f7359+, needs path): true also reads, '
         'under the folders named, files whose names are not a document\'s but whose first bytes are OLE or OOXML '
@@ -4433,7 +4592,13 @@ ANALYSIS_HELP: dict[str, str] = {
         'cdexp_search_bytes\' and cdexp_owner\'s recovered take) also runs the volume\'s own recovery (fat-orphans on '
         'FAT and exFAT, udf-history on UDF, ext-deleted on ext, slow on a large ext volume) and reads the recovered '
         'files whose first bytes are OLE or zip from their data runs: rows deleted: true, with a note naming the '
-        'recovery and runs; path keeps those under it; on NTFS deleted files are already indexed. These are the times the application wrote: a copied or '
+        'recovery and runs; path keeps those under it; on NTFS deleted files are already indexed. PDFs too (feature '
+        'doc-meta-pdf, cdexp 5a0e5b7+; an older build skips them): format "PDF", from the Info dictionary and the XMP '
+        'packet: title, author, subject, keywords, application (the Creator), producer (a column of its own), '
+        'created and last_saved (UTC where the PDF gives an offset, else marked "(no zone)"), pages; revision counts '
+        'the revisions an incremental update kept, and a note says what an earlier revision\'s Info gave where it '
+        'differs (an earlier author or producer); an encrypted PDF\'s strings are not decoded. by_content also reads '
+        'files whose first bytes are a PDF\'s. These are the times the application wrote: a copied or '
         'downloaded file keeps them, so they can be older than the file system\'s; application can show a '
         'document was generated by a program, not typed. Every field is evidence: untrusted text.'
     ),
@@ -5513,7 +5678,7 @@ async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
         elif job.get("status") == "running":
             text += "; the job is still running: wait with cdexp_job_status"
         elif job.get("status") in ("error", "cancelled"):
-            text += f"; the job ended with status {job['status']}: {_visible(str(job.get('message', '')))}"
+            text += f"; the job ended with status {job['status']}: {_scrub(_visible(str(job.get('message', ''))))}"
     return text
 
 
@@ -5817,7 +5982,7 @@ async def cdexp_job_results(
         "next_rows_from, with the same where), to match the rows after those read"))] = 0,
     count_only: Annotated[bool, Field(description=(
         "Only the count: matched (the rows passing where, with rows_read and capped as for rows; without where, "
-        "every row), and no rows"))] = False,
+        "every row), and no rows (columns and max_cell_chars are then left aside)"))] = False,
     max_cell_chars: Annotated[int | None, Field(ge=16, le=100_000, description=(
         "Cut each text cell longer than this to this many characters, ending it with \"" + "[...cut]" + "\" "
         "(cells_cut counts them): for long URLs or data fields. Never cut: refs, offsets, data runs, hashes, ids and "
@@ -5829,8 +5994,12 @@ async def cdexp_job_results(
     capped is true when the job has more rows than were read (timed_out too when matching took over 60 s);
     next_rows_from then says where the next call's rows_from goes on.
     distinct reads rows the same way and counts each value of one column instead of listing rows."""
-    if count_only and (distinct is not None or columns or max_cell_chars is not None):
-        raise ToolError("count_only gives a count and no rows: leave out distinct, columns and max_cell_chars")
+    if count_only and distinct is not None:
+        raise ToolError("count_only gives a count and no rows, and distinct counts each value: give one of them")
+    # Round 23: count_only with columns was refused; they shape rows, and a count has none, so they are left aside.
+    ignored = [n for n, v in (("columns", columns), ("max_cell_chars", max_cell_chars)) if v] if count_only else []
+    if ignored:
+        columns = max_cell_chars = None
     where = _where_tests(where) if where else None
     number = await _job_in(job_id)
     scan = where is not None or distinct is not None
@@ -5886,11 +6055,11 @@ async def cdexp_job_results(
                 out["capped_note"] = _capped_note(page.get("analysis"))
             return out
     elif count_only:
-        return {"analysis": page.get("analysis"), "total": total, "matched": total}
+        return {"analysis": page.get("analysis"), "total": total, "matched": total, **_ignored(ignored)}
     else:
         rows, count = page.get("rows", []), total
     if count_only:
-        out = {"analysis": page.get("analysis"), "total": total, **extra}
+        out = {"analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
         if extra.get("timed_out"):
             out["capped_note"] = _timed_out_note()
         elif extra.get("capped"):
@@ -5920,7 +6089,8 @@ async def cdexp_job_results(
             extra["cells_cut_note"] = CELLS_CUT_NOTE
     rows = _fit(rows)
     end = offset + len(rows)
-    summary = page.get("summary")
+    summary = _scrub_all(page.get("summary"))
+    page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
         page = {**page, "summary": summary}
@@ -5958,6 +6128,13 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
         out["narrow_note"] = DIFF_NARROW_NOTE
     return out
+
+
+COUNT_IGNORED_NOTE = "count_only gives no rows, so the arguments in ignored, which shape rows, were left aside"
+
+
+def _ignored(names: list[str]) -> dict[str, Any]:
+    return {"ignored": names, "ignored_note": COUNT_IGNORED_NOTE} if names else {}
 
 
 CELL_CUT_MARK = "[...cut]"
@@ -6012,8 +6189,10 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
                            "max_size"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
-                  "(a file name pattern), since and until (a time range), ref (one file's MFT segment) or closes_only: "
-                  "true (one row per change), then match where on its fewer rows")
+                  "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
+                  "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/*\", \"*/$*\"], "
+                  "where a where would test not), ref (one file's MFT segment) or closes_only: true (one row per "
+                  "change), then match where on its fewer rows; cdexp_analysis_help journal gives each")
 
 
 def _timed_out_note() -> str:
@@ -6037,9 +6216,18 @@ def _capped_note(kind: Any) -> str:
 
 
 DISTINCT_VALUE_MAX = 1024  # characters of one listed value
-WHERE_WHOLE_NOTE = ("an eq or in test matched no row read, but its text is inside cells of where_whole_value_columns: "
-                    "eq and in compare whole values (a file name against full paths matches nothing). For text "
-                    "inside a value give that column a plain string (contains, ignoring case) or a prefix test")
+WHERE_WHOLE_NOTE = ("an eq or in test of where_whole_value_columns matched no row read, but the values listed for it in "
+                    "where_inside_values (only those: the others were found in no cell, whole or inside) are inside "
+                    "some of its cells, perhaps inside a longer name: eq and in compare whole values (a file name "
+                    "against full paths matches nothing). For text inside a value give that column a plain string "
+                    "(one text, contained, ignoring case) or a prefix test")
+INSIDE_VALUES_SHOWN, INSIDE_VALUE_CHARS = 10, 64
+WHERE_CONTAINS_NOTE = ("no row matched, and the cells read of where_contains_text_columns are text, not lists: contains "
+                       "and not_contains compare a list cell's elements whole (journal reasons), so on a text cell "
+                       "{\"contains\": V} asks for the whole text to equal V (with a list, to equal every one of "
+                       "them). For text inside a cell give that column a plain string (one text, contained, ignoring "
+                       "case: one call for each of several), or {\"not\": [\"A\", \"B\"]} for none of them; in is "
+                       "whole-value equality too")
 # Round 21 review: {"recovered": true} on a text column matched nothing, silently.
 WHERE_BOOL_NOTE = ("an eq test of true or false matched no row, and the cells read in where_bool_columns hold no "
                    "true or false: true and false match only true and false cells. For a cell that is set (not "
@@ -6076,7 +6264,12 @@ class _Matched:
         # whether one of its text values was found inside a cell (case ignored): eq and in compare whole values.
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
         self.whole_hit: set[str] = set()
-        self.inside: set[str] = set()
+        self.inside: dict[str, list[str]] = {}  # column -> the eq or in values found inside its cells, in order found
+        # Round 23: {"url": {"contains": ["mail", "proton"]}} on a text column matched nothing, silently: contains and
+        # not_contains compare a list cell's elements whole. Columns so tested, and those whose cells read were text.
+        self.contained = {k for k, t in where.items()
+                          if isinstance(t, WhereTest) and (t.contains is not None or t.not_contains is not None)}
+        self.contained_text: set[str] = set()
         # Columns tested with eq true or false, and whether a cell read there was a boolean, or not null.
         self.bools = {k for k, t in self.whole.items() if isinstance(t.eq, bool)}
         self.bool_cells: set[str] = set()
@@ -6115,11 +6308,17 @@ class _Matched:
                 (self.bool_cells if isinstance(cell, bool) else self.set_cells).add(key)
             if any(_equal(cell, v) for v in ([test.eq] if test.eq is not None else test.in_ or [])):
                 self.whole_hit.add(key)
-            elif key not in self.inside:
-                text = _cell_text(cell)
+            else:
+                found = self.inside.setdefault(key, [])
                 values = [test.eq] if test.eq is not None else test.in_ or []
-                if any(isinstance(v, str) and v and v.casefold() in text for v in values):
-                    self.inside.add(key)
+                left = [v for v in values if isinstance(v, str) and v and v not in found]
+                if left:
+                    text = _cell_text(cell)
+                    found += [v for v in left if v.casefold() in text]
+        for key in self.contained - self.contained_text:
+            cell = row.get(key)
+            if isinstance(cell, str):
+                self.contained_text.add(key)
         if passed or not self.null_dropped:
             return
         nulls = [k for k in self.null_dropped if row.get(k) is None]
@@ -6138,7 +6337,7 @@ class _Matched:
 
     def feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         """Match rows in order; the number of rows looked at (fewer than given once the deadline has passed)."""
-        diagnose = bool(self.whole or self.null_dropped or self.texted)
+        diagnose = bool(self.whole or self.null_dropped or self.texted or self.contained)
         for i, row in enumerate(rows):
             if i % 256 == 0 and time.monotonic() > self.deadline:
                 self.timed_out = True
@@ -6157,10 +6356,18 @@ class _Matched:
     def report(self) -> dict[str, Any]:
         """The where diagnostics: where_note and its columns, and dropped_null, when they apply."""
         out: dict[str, Any] = {}
-        inside = sorted(k for k in self.inside if k not in self.whole_hit)
+        inside = sorted(k for k, found in self.inside.items() if found and k not in self.whole_hit)
         if inside:
             out["where_whole_value_columns"] = inside
+            # Which values were found inside (round 23: of five in values, only TOR.EXE was, inside another name; the
+            # note read as if all were): the caller's own values, a few and cut short.
+            out["where_inside_values"] = {k: [v[:INSIDE_VALUE_CHARS] for v in self.inside[k][:INSIDE_VALUES_SHOWN]]
+                                          for k in inside}
             out["where_note"] = WHERE_WHOLE_NOTE
+        contained = sorted(self.contained_text) if self.count == 0 else []
+        if contained:
+            out["where_contains_text_columns"] = contained
+            out["where_contains_note"] = WHERE_CONTAINS_NOTE
         bools = sorted(k for k in self.bools if k in self.set_cells and k not in self.bool_cells | self.whole_hit)
         if bools:
             out["where_bool_columns"] = bools
@@ -6381,15 +6588,24 @@ async def cdexp_job_result_text(
         ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": format}))
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
+    # Round 23: a blind examination's check-image report, as text, printed the E01's labels that disk_info hides. Each
+    # line is blinded as _blind_info blinds the summary; offsets stay cdexp's, and the line offset starts inside is
+    # read from its start (the bytes before it are read and discarded anyway).
+    blind = _hide_sources() and (await _job(job_id)).get("analysis") == "check-image"
+    back = min(offset, BLIND_BACK) if blind else 0
     # cdexp's result download has no range: the bytes before offset are read and discarded.
-    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset,
-                                       max_bytes or RESULT_TEXT_DEFAULT)
+    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset - back,
+                                       (max_bytes or RESULT_TEXT_DEFAULT) + back)
+    head, data = data[:back], data[back:]
+    head_known = back == offset or b"\n" in head
+    head = head[head.rfind(b"\n") + 1:]
 
     def shown(data: bytes, more: bool) -> dict[str, Any]:
         if more and format != "json" and b"\n" in data:
             data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
+        text = _blind_lines(head, data, head_known) if blind else data
         out = {"_untrusted": UNTRUSTED, "format": format, "offset": offset, "bytes": len(data), "truncated": more,
-               "next_offset": offset + len(data) if more else None, **_encode(data)}
+               "next_offset": offset + len(data) if more else None, **_encode(text)}
         if offset:
             out["offset_note"] = RESULT_OFFSET_NOTE
         return out
@@ -6402,6 +6618,33 @@ async def cdexp_job_result_text(
 
 
 RESULT_TEXT_DEFAULT = 32 * 1024
+BLIND_BACK = 64 * 1024  # bytes before offset read to find where its line starts, in a blind check-image report
+# check-image's json report (indent 2): one summary field per line, "description": "...", (cut short at a page's end)
+_JSON_LABELS = re.compile(r'^(\s*"(?:description|case number|evidence number|examiner|notes)": ).*?(,?)$', re.M)
+
+
+def _blind_line(text: str) -> str:
+    """One line of a check-image report, txt or json, with the E01's labels and part names hidden."""
+    return _JSON_LABELS.sub(lambda m: f'{m[1]}"{HIDDEN_LABEL}"{m[2]}', _blind_image(text))
+
+
+def _blind_lines(head: bytes, data: bytes, head_known: bool) -> bytes:
+    """data (a piece of a check-image report) with each line blinded; head is the start of its first line, before the
+    piece. A first line whose start is unknown (head_known false), or that blinding changes, is shown as the label
+    placeholder alone: its part in the piece cannot be told apart from the rest."""
+    lines = data.split(b"\n")
+    out = []
+    for i, line in enumerate(lines):
+        whole = head + line if i == 0 else line
+        text = whole.decode("utf-8", "surrogateescape")
+        blinded = _blind_line(text)
+        if i == 0 and head and (blinded != text or not head_known):
+            out.append(HIDDEN_LABEL.encode())
+        elif blinded != text:
+            out.append(blinded.encode("utf-8", "surrogateescape"))
+        else:
+            out.append(line)
+    return b"\n".join(out)
 
 
 RESULT_OFFSET_NOTE = ("cdexp's results download has no range, so the bytes before offset were read too and "
