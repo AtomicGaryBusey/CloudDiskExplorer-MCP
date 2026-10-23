@@ -3847,7 +3847,7 @@ async def test_triage_suggests_the_windows_and_linux_artifacts(call, indexed_ntf
     assert {"prefetch", "execution", "lnk", "jumplists", "shellbags", "browser-history", "recycle-bin",
             "evtx", "mail"} <= set(named) and "logins" not in named
     linux = (await call("cdexp_triage", disk=await _linux(call), volume="0"))["suggested_analyses"]
-    assert linux[1:3] == srv.TRIAGE_LINUX and linux[0].startswith("ext-deleted")  # ext first, then any Linux root
+    assert linux[1:4] == srv.TRIAGE_LINUX and linux[0].startswith("ext-deleted")  # ext first, then any Linux root
     assert not any(s.startswith("prefetch") for s in linux)
     # A Linux root on a file system that is not ext or XFS: found by its /etc/passwd.
     archive = (await call("cdexp_triage", disk=await _artifacts(call), volume="0"))["suggested_analyses"]
@@ -4871,3 +4871,23 @@ async def test_registry_segments_name_a_key_holding_a_slash(call, monkeypatch):
     old = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key="ControlSet001/Prefs", subkey_values=True)
     slash = next(s for s in old["subkeys"] if s["name"] == "/I/P/Scan")
     assert slash["values_error"] == srv.REG_SUBKEY_NOTES["slash"] and "values" not in slash
+
+
+async def test_text_logs_run_on_a_linux_root_and_need_their_feature(call, monkeypatch):
+    # cdexp 1781389: syslog, auth.log and Apache lines in UTC, each syslog line's year with year_from.
+    disk = await _linux(call)
+    started = await call("cdexp_run_analysis", disk=disk, volume="0", kind="text-logs", wait_seconds=60)
+    assert started["job"]["status"] == "done" and started["formats"] == ["csv", "json"]
+    assert "year_from" in srv.ANALYSIS_HELP["text-logs"] and any("text-logs" in s for s in srv.TRIAGE_LINUX)
+    for bad, why in (({"grep": ""}, "1 to 500 characters"), ({"grep": "x" * 501}, "1 to 500 characters"),
+                     ({"grep": 3}, "1 to 500 characters"), ({"after": 1}, "ISO 8601"), ({"path": 3}, "a path")):
+        with pytest.raises(ToolFailed, match=why):
+            await call("cdexp_run_analysis", disk=disk, volume="0", kind="text-logs", options=bad)
+    older = [f for f in await srv._features() or [] if f != "text-logs"]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no text-logs support.*1781389"):
+        await call("cdexp_run_analysis", disk=disk, volume="0", kind="text-logs")

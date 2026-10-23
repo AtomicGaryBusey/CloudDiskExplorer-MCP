@@ -178,6 +178,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "mail": frozenset({"path", "bodies"}),
     "ext-deleted": frozenset({"hash"}),
     "ext-journal": frozenset(),
+    "text-logs": frozenset({"path", "grep", "after", "before"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -195,9 +196,9 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "evtx": "d68dcbd", "browser-history": "680e986", "lnk": "4256231", "jumplists": "4256231",
                "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
                "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69",
-               "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8"}
+               "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8", "text-logs": "1781389"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"text-logs", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
@@ -213,7 +214,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "evtx": ["csv", "json"], "browser-history": ["csv", "json"], "lnk": ["csv", "json"], "jumplists": ["csv", "json"],
     "shellbags": ["csv", "json"], "exif": ["csv", "json"], "prefetch": ["csv", "json"], "execution": ["csv", "json"],
     "logins": ["csv", "json"], "zipscan": ["csv", "json"], "mail": ["csv", "json"],
-    "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"],
+    "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"], "text-logs": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -224,7 +225,7 @@ AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
-    "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal",
+    "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -3598,6 +3599,7 @@ TRIAGE_WINDOWS = [
     "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
 ]
 TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
+                "text-logs (syslog, auth.log, Apache: each line's time in UTC; read year_from)",
                 "cdexp_accounts (Linux users, groups, sudo rules; a tool, not an analysis)"]
 
 
@@ -3767,6 +3769,13 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                     ("ext-deleted", "hash", True)):
         if kind == flag_kind and not isinstance(options.get(key, default), bool):
             raise _option_error(f"{kind} {key}: true or false", options[key])
+    if kind == "text-logs":
+        grep = options.get("grep")
+        if grep is not None and not (isinstance(grep, str) and 0 < len(grep) <= 500):
+            raise _option_error("text-logs grep: a regular expression of 1 to 500 characters", grep)
+        for key in ("after", "before"):
+            if key in options and not isinstance(options[key], str):
+                raise _option_error(f"text-logs {key}: an ISO 8601 time, UTC unless it gives an offset", options[key])
     if kind == "evtx":
         ids = options.get("ids", [])
         if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 65535
@@ -3931,6 +3940,16 @@ ANALYSIS_HELP: dict[str, str] = {
         'line, host, address, pid, session, exit, service. path: a path or a list of them (default /var/log/wtmp*, '
         '/var/log/btmp* (failed logins), /var/run/utmp, /run/utmp, /var/log/lastlog, lastlog2.db). The notes name '
         'records cut short and files not read. Accounts: cdexp_accounts.'
+    ),
+    "text-logs": (
+        'text-logs (any file system, cdexp 1781389+): one row per line of Linux text logs: file, line, time (UTC), '
+        'time_local, year_from, kind (syslog, iso, apache-access, apache-error), host, program, pid, address, user, '
+        'request, status, size, referrer, agent, message. path: a path or a list (default /var/log\'s usual files, '
+        'apache2, httpd and nginx, rotated and .gz copies too); grep: a regex, any case, up to 500 characters; after '
+        '(inclusive), before (exclusive): UTC. A classic syslog line has no year and no zone: the zone is the '
+        'volume\'s, and the year comes from wtmp\'s boots, stepping at each December-January turn, else counted '
+        'back from the file\'s last write. year_from says which: a year counted back cannot see a gap of more than '
+        'a year, so corroborate those times. Lines are evidence: untrusted text.'
     ),
     "ext-deleted": (
         'ext-deleted (ext only, cdexp a91f4c8+): one row per deleted inode: inode, kind, permissions, uid, gid, size, '
@@ -4123,7 +4142,7 @@ async def cdexp_run_analysis(
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
-    (files and folders opened); browser-history; mail (Outlook PST/OST); exif (photos: camera, time, GPS); logins, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
+    (files and folders opened); browser-history; mail (Outlook PST/OST); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
