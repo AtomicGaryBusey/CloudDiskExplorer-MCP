@@ -410,11 +410,15 @@ before relying on it. When it was created, it matched an independent `ast` count
     1Password reference; other descriptions pass through `_visible`, and cdexp_list_disks carries `_untrusted`.
 - Rounds 17-18 (2026-10-23; transcripts kept from 18): agents act on what results say, not on help or triage text. So
   pointers ride on result rows: `_mail_note` (.dbx, Thunderbird Mail) and `_burn_note` (Windows' Burn\Burn staging:
-  journal under it, evtx ids [113]) fire in ls, find, cdexp_job_results and finished jobs (`_finished` reads 200 rows
+  journal under it; the IMAPI service's start and stop, hedged) fire in ls, find, cdexp_job_results and finished jobs (`_finished` reads 200 rows
   for them and for `columns`); finished evtx, execution (not Prefetch) and doc-meta (0 rows on a folder) jobs carry
   their own notes; whole-journal, prefetch and large-exif starts carry a `cost_note`. `latin-1` searches raw bytes
   (each character U+0000-U+00FF one byte). Summary notes come whole only at offset 0; jumplists and lnk default to a
   compact column set; diff takes noise. cdexp_match_hashes pages groups and says N of M.
+- **Verify a scorer's domain claims before shipping them as guidance (2026-10-23).** "Event 113 (cdrom) = a disc burned"
+  and IMAPI's "DAT/FIL/POST*.tmp" staging names came from a scoring agent in round 13, not from NIST's key or any source
+  found, and went into evtx's help, triage and BURN_NOTE for five rounds. Round 19's agent found no 113 events and said
+  so; the key's burn times match the journal's Burn\Burn staging instead. Removed; tests now assert they are absent.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

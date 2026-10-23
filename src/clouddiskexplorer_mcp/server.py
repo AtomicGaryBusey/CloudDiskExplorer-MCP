@@ -702,9 +702,11 @@ def _mail_note(rows: list[Any]) -> dict[str, str]:
 
 BURN_FOLDER = "/microsoft/windows/burn/burn"
 BURN_NOTE = ("these rows name files in a user's AppData/Local/Microsoft/Windows/Burn/Burn folder: files staged there "
-             "were being burned to a CD or DVD with Windows' own burning. When: cdexp_run_analysis kind journal with "
-             "under set to that folder (IMAPI's DAT*.tmp, FIL*.tmp and POST*.tmp files appear there as a disc is "
-             "written), and kind evtx with ids [113] (cdrom: a disc burned)")
+             "were being prepared for a CD or DVD with Windows' own burning. When: cdexp_run_analysis kind journal "
+             "with under set to that folder (when files were copied in and removed). The System log may bracket a "
+             "burn with the IMAPI CD-Burning COM Service's start and stop (kind evtx, providers [\"Service Control "
+             "Manager\"]), though that service also starts at boot; a burned disc's own image, if there is one, "
+             "records when it was written")
 
 
 def _burn_note(rows: list[Any]) -> dict[str, str]:
@@ -3697,8 +3699,7 @@ TRIAGE_NTFS = [
     "index-slack (deleted, renamed and moved entries in directory index slack)",
     "check-times (timestamps against $I30, $UsnJrnl and $LogFile; needs those logs)",
     "journal with summary: true (what changed, by reason and folder; needs $UsnJrnl)",
-    "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later; ids [113] (cdrom) for "
-    "discs burned with Windows' own burning)",
+    "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later)",
 ]
 TRIAGE_WINDOWS = [
     "prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch)",
@@ -3967,8 +3968,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters). closes_only: bool '
         '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
         'a change still open when the disk was copied is not listed. A disc burned with Windows\' own burning stages its '
-        'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder): IMAPI\'s staged '
-        'copies, named DAT*.tmp, FIL*.tmp and POST*.tmp (name: one of those patterns).'
+        'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder): when they were '
+        'copied in and removed brackets the burn.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
@@ -3977,7 +3978,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'path: a path or a list of them (.evtx files, or folders; default /Windows/System32/winevt/Logs); ids: list '
         'of event IDs (for example [4624, 4625, 4634] logons, [7045] services installed, [1102] log cleared; '
         'System: [6005, 6006, 6008] event log started, stopped, unexpected shutdown, [20001, 20003] device '
-        'installs (UserPnp), [113] a disc burned with Windows\' own burning (cdrom)); '
+        'installs (UserPnp)); '
         'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601; sort (evtx-sort): '
         '"record" (default: each file in record order) or "time" (every file\'s rows by time_created; past a million '
         'rows or 512 MiB, record order with a note). The notes name '
@@ -4833,7 +4834,7 @@ def _bodies_left_out(rows: list[Any]) -> bool:
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
 EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event_id): Security 4624 and 4625 logons "
                  "and failed logons, 4634 logoffs; System 7045 a service installed, 6005 and 6006 the event log "
-                 "started and stopped (boots and shutdowns), 6008 an unexpected shutdown, 113 (cdrom) a disc burned, "
+                 "started and stopped (boots and shutdowns), 6008 an unexpected shutdown, "
                  "20001 and 20003 (UserPnp) a device's driver installed; 1102 the Security log cleared")
 EXECUTION_NOTE = ("execution reads UserAssist, Shimcache and Amcache only, not Prefetch: run kind prefetch for the "
                   "Prefetch files (run counts and last run times)")

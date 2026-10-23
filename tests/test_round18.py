@@ -53,8 +53,10 @@ async def test_job_results_point_burn_folder_rows_at_the_journal_and_evtx(call, 
     assert out.get("burn_note") == (srv.BURN_NOTE if burned else None)
     finished = await srv._finished(_done("recycle-bin"))
     assert finished.get("burn_note") == (srv.BURN_NOTE if burned else None)
-    for words in ("journal", "under", "DAT*.tmp", "FIL*.tmp", "POST*.tmp", "evtx", "[113]", "cdrom"):
+    for words in ("journal", "under", "IMAPI CD-Burning COM Service", "Service Control Manager", "also starts at boot"):
         assert words in srv.BURN_NOTE
+    for claim in ("113", "cdrom", "DAT*.tmp"):  # unverified claims, removed (round 19)
+        assert claim not in srv.BURN_NOTE
     assert "informant" not in str(out.get("burn_note"))  # fixed text, never the row's path
 
 
@@ -93,7 +95,8 @@ async def test_job_results_point_mail_rows_at_the_mail_analysis(call, monkeypatc
 async def test_a_finished_evtx_job_lists_the_ids_that_matter(monkeypatch):
     _job(monkeypatch, [{"event_id": 1}], "evtx")
     out = await srv._finished(_done("evtx"))
-    for event_id in (4624, 4625, 4634, 7045, 1102, 6005, 6006, 6008, 113, 20001, 20003):
+    assert "113" not in srv.EVTX_IDS_NOTE  # unverified, removed (round 19)
+    for event_id in (4624, 4625, 4634, 7045, 1102, 6005, 6006, 6008, 20001, 20003):
         assert re.search(rf"\b{event_id}\b", out["evtx_note"]), event_id
     assert "evtx_note" not in await srv._finished(_done("journal"))
 
