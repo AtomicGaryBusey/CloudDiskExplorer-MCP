@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `d17c205`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `9f48f6e`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -189,7 +189,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   and check-image's summary, a split image's part file names (the count and format kept) and an E01's acquirer labels
   (`EVIDENCE_LABELS`: description, case number, evidence number, examiner, notes): in a public case they name it
   (SCHARDT.001, cfreds_2015_data_leakage_pc). Hardware fields (model, serial number) and the stored hashes are
-  evidence and stay. The harnesses also run claude with `--setting-sources ""` (no CLAUDE.md or settings file loads;
+  evidence and stay. Round 24's scorer noted that a public image's stored MD5/SHA-1 (and its acquisition tool and OS)
+  is a searchable identifier; decided (2026-10-23) to keep them: agents here have no web access, the hashes are what
+  an examiner verifies and reports (a scored answer in one case), and hiding them would be a placeholder over evidence.
+  Revisit if an eval agent ever gets web access. The harnesses also run claude with `--setting-sources ""` (no CLAUDE.md or settings file loads;
   checked: the MCP server still works), and the real-world one refuses an OUTDIR inside this repository.
 - **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
   one is added, it goes through the same root.
@@ -538,6 +541,41 @@ before relying on it. When it was created, it matched an independent `ast` count
   any case), grep and text; text: true with neither grep nor stores gets SEARCH_INDEX_TEXT_COST_NOTE; a finished mail
   job with Outlook rows points at it (search_index_note, where cdexp declares it); triage, help and README name it.
   27 more mutants, all killed.
+- **Round 24 (2026-10-23)** (`tests/test_round24.py`, 39 mutants, all killed):
+  - `search_index_note` is also on `cdexp_job_results` pages of mail jobs at offset 0 whose rows have an Outlook store
+    (round 24's agent read that page, not the job status, and never ran search-index).
+  - **Index builds that could not read a directory** (a remote read timeout: the folder then listed as empty, and a
+    diff would have called its files removed). cdexp 9f48f6e retries such reads, and a build that still has gaps
+    stays `done` with `incomplete: true`, `unreadable_dirs` and `unreadable_paths` (first 20; an index built before
+    9f48f6e has the count and no paths), "with gaps" in its message; ls of such a directory has an `X-Cdexp-Note`
+    (cli.unread_note: "could not be read when the index was built (WHY)"), a path under it a 404 saying the same,
+    and a diff leaves them out (summary `not_compared`, `unread_directories` {path: ["A"|"B"]}). Here `_job_out` runs
+    `_index_seen` on every index job: cdexp's fields are the signal (paths `_scrub`bed and `_visible`); for an older
+    cdexp, the running messages "unreadable directory PATH: ..." and "(E unreadable directories)" seen while this
+    server follows the job (its polls, and `_follow_index`, every 0.5 s from cdexp_index_volume), with `seen_note`.
+    The job gets INDEX_INCOMPLETE_NOTE (rebuild: true); once done, its (disk, volume) is in `_incomplete` until a later
+    clean build (by `finished`), and cdexp_ls (`not_read` for those paths), cdexp_find, a reused index and a diff's
+    start (`index_warning` per side) carry INDEX_WARNING. cdexp_ls scrubs its X-Cdexp-Note (the why is cdexp's error
+    text) and sets `not_read` from it; a diff's results and finished job carry DIFF_UNREAD_NOTE when not_compared or
+    unread_directories are set. `_INDEXED_NAMES` reads the "with gaps" message too.
+  - `where` takes `any` (1-100 texts: the cell contains one, ignoring case; a list cell: one element contains one,
+    never across elements). contains of 2+ values on list cells that matched 0 adds WHERE_CONTAINS_ALL_NOTE (it means
+    all of them), and WHERE_CONTAINS_NOTE points to any.
+  - **confirm_cost is a token.** True no longer confirms a search over 4 GiB or a slow journal/exif/prefetch: the
+    refusal gives `confirm_cost_token` (`cost-` and 12 hex digits, in memory, the newest 256), bound for search_bytes to
+    the disk, volume and the span from start to the disk's or volume's end (so a chain from next_start takes it), and
+    for run_analysis to the disk, volume, kind and options. The search refusal gives what max_seconds would cover at
+    the pace (the disk's last measured raw-search pace, `_search_pace`, from a search of 16 MiB and 2 s or more, else
+    2.5 MB/s) and the time for the rest of the disk or volume. The older tests now confirm with the token
+    (`conftest.cost_token`, `confirmed`).
+  - Item 5 (count_only drops where notes) was checked against the transcript: count_only keeps the notes (round 23's
+    test holds); the call (`from in ["whoknowsme", "Mr Evil"]`) matched no cell whole or inside, so no note applied.
+    Now such a test says so: `where_absent_columns` and WHERE_ABSENT_NOTE (text values only).
+  - Kinds `explorer` (cdexp 92f3e86) and `sticky-notes` (23b0a1d), `_require`d by feature, `path` only; help says
+    key_written dates position 0 only, and that Windows 10's later plum.sqlite is not read. Windows triage names them
+    where declared (`_triage_newer`), and else points to the Explorer keys for cdexp_registry (EXPLORER_KEYS_TRIAGE).
+    cdexp_registry on WordWheelQuery, RecentDocs, RunMRU or TypedPaths under Explorer adds `explorer_note` (how the
+    values read; with kind explorer declared, run it instead).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

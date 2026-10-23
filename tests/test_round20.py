@@ -1,6 +1,8 @@
 """Fixes from eval round 20."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from conftest import ToolFailed
 
@@ -90,9 +92,9 @@ async def test_search_bytes_over_4_gib_is_refused_with_an_estimate(monkeypatch):
     # Round 20: count_only over a 4.9 GB volume stopped at max_seconds after 408 MB; a 32 GB one needed ~2 hours.
     _sized_disk(monkeypatch, 4_870_000_000)
     with pytest.raises(srv.ToolError, match=r"not started: the range is 4870000000 bytes \(4\.5 GiB\).*about 32 "
-                                            r"minutes.*confirm_cost: true"):
+                                            r"minutes.*confirm_cost_token: cost-") as refused:
         await _search(count_only=True)
-    out = await _search(confirm_cost=True)
+    out = await _search(confirm_cost=re.search(r"cost-[0-9a-f]{12}", str(refused.value))[0])
     assert [m["offset"] for m in out["matches"]] == [3]
     # The range is what start and length leave of the disk: past 4 GiB from start, or a length within it, passes.
     assert (await _search(start=1_000_000_000))["bytes_scanned"] == 0

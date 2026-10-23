@@ -7,7 +7,7 @@ import random
 import subprocess
 
 import pytest
-from conftest import ToolFailed
+from conftest import ToolFailed, cost_token
 from test_tools import (DRAWN_ENCODINGS, FAT, HELLO, _chain, _cut_literals, _disk_in_memory, _finditer, _literals,
                         _search_bytes)
 
@@ -254,7 +254,8 @@ async def test_wide_exif_and_large_prefetch_need_confirm_cost(call, monkeypatch,
     with pytest.raises(ToolFailed) as failed:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
     assert srv.COST_REFUSED[kind] in str(failed.value) and not started
-    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options, confirm_cost=True)
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options,
+                     confirm_cost=cost_token(str(failed.value)))
     assert out["cost_note"] == srv.COST_NOTES[kind] and len(started) == 1 and "confirm_cost" not in started[0]
     assert "name (" in srv.COST_REFUSED["prefetch"] and "one user's folder" in srv.COST_REFUSED["exif"]
 

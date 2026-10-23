@@ -10,7 +10,7 @@ import zipfile
 import zlib
 
 import pytest
-from conftest import ToolFailed
+from conftest import ToolFailed, cost_token
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -175,14 +175,16 @@ async def test_slow_whole_runs_on_large_volumes_need_confirm_cost(call, monkeypa
         with pytest.raises(ToolFailed) as failed:
             await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
         assert srv.COST_REFUSED[refused] in str(failed.value) and not started
+        with pytest.raises(ToolFailed, match="true is not enough"):  # round 24: only the token confirms
+            await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options, confirm_cost=True)
         confirmed = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options,
-                               confirm_cost=True)
+                               confirm_cost=cost_token(str(failed.value)))
         assert confirmed["cost_note"] == srv.COST_NOTES[kind] and len(started) == 1
         assert "confirm_cost" not in started[0]  # this server's parameter, never a cdexp option
     else:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
         assert len(started) == 1
-    for words in ("under", "since", "until", "name", "ref", "closes_only", "many minutes over a network", "confirm_cost: true"):
+    for words in ("under", "since", "until", "name", "ref", "closes_only", "many minutes over a network"):
         assert words in srv.COST_REFUSED["journal"]
     assert "many minutes over a network" in srv.COST_REFUSED["exif"] and "/Users" in srv.COST_REFUSED["exif"]
 

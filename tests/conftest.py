@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import re
 import os
 import plistlib
 import shutil
@@ -295,6 +296,21 @@ def cdexp_server(cdexp_env):
 
 class ToolFailed(Exception):
     pass
+
+
+def cost_token(text: str) -> str:
+    """The confirm_cost_token a refusal gives (round 24: only it confirms a slow run)."""
+    found = re.search(r"confirm_cost_token: (cost-[0-9a-f]{12})", text)
+    assert found, text
+    return found[1]
+
+
+async def confirmed(call, tool: str, **kwargs):
+    """A call confirmed as an agent would: refused with a token, then called again with it (or started at once)."""
+    try:
+        return await call(tool, **kwargs)
+    except ToolFailed as exc:
+        return await call(tool, **kwargs, confirm_cost=cost_token(str(exc)))
 
 
 @pytest.fixture(scope="session")
