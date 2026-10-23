@@ -2827,6 +2827,8 @@ async def test_search_bytes_names_the_file_each_hit_falls_in(call):
     assert on_disk["matches"][0]["owner"][0]["path"] == "/README.TXT"
     with pytest.raises(ToolFailed, match="owners must be the volume searched"):
         await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners="0")
+    with pytest.raises(ToolFailed, match="owners places matches in files, and count_only keeps no match"):
+        await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners=label, count_only=True)
 
 
 RECOVERED_ROWS = [
@@ -3528,6 +3530,9 @@ async def test_search_file_groups_are_each_matchs_captures(call):
 
 def test_utf16_is_told_by_signature_or_zero_odd_bytes():
     assert srv._looks_utf16(b"regf" + bytes(4000)) and srv._looks_utf16(b"ElfFile\x00" + bytes(100))
+    ese = bytes.fromhex("a1b2c3d4") + bytes.fromhex("efcdab89") + bytes(4088)  # an ESE header: checksum, signature
+    assert srv._looks_utf16(ese) and not srv._looks_utf16(bytes.fromhex("efcdab89") + bytes(4092))
+    assert "WebCacheV01.dat" in srv.REGEX_UTF16_NOTE
     assert srv._looks_utf16("Central Standard Time, Administrator".encode("utf-16-le") * 4)
     assert not srv._looks_utf16(b"Central Standard Time, Administrator" * 4)
     assert not srv._looks_utf16(bytes(4096))  # zero fill is not text
@@ -3672,7 +3677,7 @@ async def test_accounts_without_a_sam_point_to_the_linux_files(call, monkeypatch
 
 # -- cdexp df770cd's analyses: browser history, shortcuts, photos, execution, Linux ---------------------------
 
-NEW_KINDS = ("browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "execution", "logins")
+NEW_KINDS = ("browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "execution", "logins", "mail")
 
 
 async def _artifacts(call) -> str:
@@ -3824,7 +3829,7 @@ async def test_triage_suggests_the_windows_and_linux_artifacts(call, indexed_ntf
     ntfs = (await call("cdexp_triage", disk=indexed_ntfs, volume="0"))["suggested_analyses"]
     named = " ".join(s.split(" (")[0] for s in ntfs).replace(",", " ").split()  # the kinds before each "("
     assert {"prefetch", "execution", "lnk", "jumplists", "shellbags", "browser-history", "recycle-bin",
-            "evtx"} <= set(named) and "logins" not in named
+            "evtx", "mail"} <= set(named) and "logins" not in named
     linux = (await call("cdexp_triage", disk=await _linux(call), volume="0"))["suggested_analyses"]
     assert linux[:2] == srv.TRIAGE_LINUX and not any(s.startswith("prefetch") for s in linux)
     # A Linux root on a file system that is not ext or XFS: found by its /etc/passwd.
@@ -4044,3 +4049,246 @@ async def test_zipscan_only_where_cdexp_declares_it(call, monkeypatch):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="zipscan", options={"path": "/a.zip"})
     help_ = await call("cdexp_analysis_help", kind="zipscan")
     assert help_["formats"] == ["csv", "json"] and help_["options"] == ["disk_offset", "length", "offset", "path"]
+
+
+# -- eval round 14 -------------------------------------------------------------------------------------------------
+
+EWF_HEAD = b"EVF\x09\x0d\x0a\xff\x00\x01\x01\x00" + b"\x00" * 501
+
+
+def _bytes_at_start(monkeypatch, disk: str, head: bytes | None = None, tail: bytes | None = None, layout=None):
+    """The disk's first bytes (and last 512) as `head` (and `tail`), its layout as `layout` changes it: a container
+    cdexp opened as raw, which a real cdexp opens only when a read fails during the open."""
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        data, headers = await real_get(*segments, params=params)
+        if segments == ("disks", disk, "bytes") and not params.get("volume"):
+            at = int(params["offset"])
+            if head is not None and at == 0:
+                data = {**data, "base64": base64.b64encode(head).decode()}
+            elif tail is not None and at == data["size"] - 512:
+                data = {**data, "base64": base64.b64encode(tail).decode()}
+        elif segments == ("disks", disk) and layout:
+            data = layout(data)
+        return data, headers
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+async def test_disk_info_names_a_container_opened_as_raw(call, monkeypatch):
+    info = await call("cdexp_disk_info", disk="hidden")
+    assert info.get("image") is None and len(info["volumes"]) == 1 and info["volumes"][0]["fs_type"] is None
+    assert "container_note" not in info  # zeros: a raw disk with no partition table, not a container
+    _bytes_at_start(monkeypatch, "hidden", EWF_HEAD)
+    info = await call("cdexp_disk_info", disk="hidden")
+    assert info["container_type"] == "e01" and info["container_note"] == srv.CONTAINER_NOTE
+    assert "refresh does not reopen it" in srv.CONTAINER_NOTE and "re-adding" in srv.CONTAINER_NOTE
+    for layout in (lambda d: {**d, "image": "EnCase (E01) image"},
+                   lambda d: {**d, "volumes": [{**d["volumes"][0], "fs_type": "fat"}]},
+                   lambda d: {**d, "volumes": d["volumes"] * 2}):
+        monkeypatch.undo()
+        _bytes_at_start(monkeypatch, "hidden", EWF_HEAD, layout=layout)
+        assert "container_note" not in await call("cdexp_disk_info", disk="hidden")
+    monkeypatch.undo()
+    _bytes_at_start(monkeypatch, "hidden", tail=b"koly" + bytes(508))  # a DMG's trailer, at the end
+    assert (await call("cdexp_disk_info", disk="hidden"))["container_type"] == "dmg"
+
+
+async def test_index_and_check_image_name_a_container_opened_as_raw(call, monkeypatch):
+    label = (await call("cdexp_disk_info", disk="hidden"))["volumes"][0]["label"]
+    plain = await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    assert plain["job"]["status"] == "error" and "no recognized filesystem" in plain["job"]["message"]
+    assert "container_note" not in plain
+    image = await call("cdexp_run_analysis", disk="hidden", kind="check-image", wait_seconds=30)
+    assert image["job"]["status"] == "error" and "this source is not one" in image["job"]["message"]
+    assert "container_note" not in image
+    _bytes_at_start(monkeypatch, "hidden", EWF_HEAD)
+    index = await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    assert index["job"]["status"] == "error" and index["container_note"] == srv.CONTAINER_NOTE
+    image = await call("cdexp_run_analysis", disk="hidden", kind="check-image", wait_seconds=30)
+    assert image["container_note"] == srv.CONTAINER_NOTE
+
+
+async def test_mail_runs_and_reads_outlook_stores(call, indexed_ntfs):
+    rows = await _rows(call, "ntfs", "mail")  # no .pst or .ost on this volume: done, with no rows
+    assert rows == []
+    help_ = await call("cdexp_analysis_help", kind="mail")
+    assert help_["options"] == ["path"] and help_["formats"] == ["csv", "json"]
+    assert all(word in help_["help"] for word in ("fe31f69", ".pst", ".ost", "orphan", "body_preview", "untrusted", "mbox", ".dbx"))
+    with pytest.raises(ToolFailed, match="mail does not take kinds"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"kinds": ["visit"]})
+
+
+def _fake_job(monkeypatch, rows: list[dict], sent: list | None = None) -> None:
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        if sent is not None:
+            sent.append(dict(params or {}))
+        at, limit = int(params["offset"]), int(params["limit"])
+        return {"analysis": "browser-history", "total": len(rows), "offset": at,
+                "columns": [{"key": k, "label": k} for k in rows[0]], "rows": rows[at:at + limit],
+                "summary": {"notes": []}}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+VISITS = [{"n": i, "kind": "search" if i % 1000 == 7 else "visit", "url": f"https://www.Bing.com/search?q={i}",
+           "files": [f"/WINDOWS/SYSTEM32/F{j}.DLL" for j in range(30)]} for i in range(12_000)]
+
+
+async def test_job_results_where_pages_the_matching_rows(call, monkeypatch):
+    sent: list = []
+    _fake_job(monkeypatch, VISITS, sent)
+    out = await call("cdexp_job_results", job_id="1-1", where={"kind": "SEARCH"})
+    assert [r["n"] for r in out["rows"]] == [i for i in range(12_000) if i % 1000 == 7]
+    assert out["matched"] == 12 and out["rows_read"] == 12_000 and out["capped"] is False
+    assert out["next_offset"] is None and out["total"] == 12_000 and "capped_note" not in out
+    assert [p["offset"] for p in sent] == [0, 5000, 10_000]  # read in pages, from the start
+    first = await call("cdexp_job_results", job_id="1-1", where={"kind": "search"}, limit=5)
+    assert [r["n"] for r in first["rows"]] == [7, 1007, 2007, 3007, 4007] and first["next_offset"] == 5
+    rest = await call("cdexp_job_results", job_id="1-1", where={"kind": "search"}, offset=10, limit=5)
+    assert [r["n"] for r in rest["rows"]] == [10_007, 11_007] and rest["next_offset"] is None and rest["offset"] == 10
+    both = await call("cdexp_job_results", job_id="1-1", where={"kind": "search", "url": "BING.com/search?q=7"})
+    assert [r["n"] for r in both["rows"]] == [7, 7007] and both["matched"] == 2  # every column must match
+    listed = await call("cdexp_job_results", job_id="1-1", where={"files": "system32/f29.dll", "n": "11999"})
+    assert [r["n"] for r in listed["rows"]] == [11_999]  # a list is matched as its JSON text
+    quoted = await call("cdexp_job_results", job_id="1-1", where={"files": '["/windows/system32/f0.dll"', "n": "11999"})
+    assert [r["n"] for r in quoted["rows"]] == [11_999]
+    none = await call("cdexp_job_results", job_id="1-1", where={"url": "google"})
+    assert none["rows"] == [] and none["matched"] == 0 and none["next_offset"] is None
+
+
+async def test_job_results_where_reads_a_bounded_number_of_rows(call, monkeypatch):
+    _fake_job(monkeypatch, VISITS)
+    monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 5000)
+    out = await call("cdexp_job_results", job_id="1-1", where={"kind": "search"})
+    assert out["rows_read"] == 5000 and out["capped"] is True and out["matched"] == 5
+    assert "5000" in out["capped_note"]
+
+
+async def test_job_results_columns_keep_only_those(call, monkeypatch):
+    sent: list = []
+    _fake_job(monkeypatch, VISITS, sent)
+    wide = await call("cdexp_job_results", job_id="1-1", limit=100)
+    assert len(wide["rows"]) < 100  # the files lists fill the page
+    narrow = await call("cdexp_job_results", job_id="1-1", limit=100, offset=200, columns=["n", "kind"])
+    assert narrow["rows"] == [{"n": i, "kind": "visit"} for i in range(200, 300)]
+    assert [c["key"] for c in narrow["columns"]] == ["n", "kind"] and narrow["next_offset"] == 300
+    assert sent[-1] == {"offset": 200, "limit": 100}  # without where, cdexp pages
+    picked = await call("cdexp_job_results", job_id="1-1", columns=["url"], where={"kind": "search"}, limit=2)
+    assert picked["rows"] == [{"url": "https://www.Bing.com/search?q=7"}, {"url": "https://www.Bing.com/search?q=1007"}]
+    for bad in ({"columns": ["n", "title"]}, {"where": {"title": "x"}}):
+        with pytest.raises(ToolFailed, match="no column 'title'"):
+            await call("cdexp_job_results", job_id="1-1", **bad)
+
+
+def _fake_result_file(monkeypatch, content: bytes, asked: list) -> None:
+    async def job_in(job_id):
+        return "1"
+
+    async def post(*segments, body=None):
+        return {"ticket": "t", "expires_in": 60}
+
+    async def download(segments, ticket, offset, max_bytes):
+        asked.append(max_bytes)
+        part = content[offset:offset + max_bytes]
+        return part, offset + len(part) < len(content)
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "download", download)
+
+
+async def test_job_result_text_default_fits_one_page(call, monkeypatch):
+    # A CSV of quoted fields: each quote is sent as \", so 32 KiB of it is more than a page.
+    line = b'"2008-01-01T00:00:00Z","""a"" ""b""","""c""","""d"" ""e"""\n'
+    content = line * 2000
+    asked: list = []
+    _fake_result_file(monkeypatch, content, asked)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="csv")
+    assert asked == [srv.RESULT_TEXT_DEFAULT] == [32 * 1024]
+    sent = pydantic_core.to_json(out, indent=2)
+    assert len(sent) <= PAGE_BUDGET and out["truncated"] and out["bytes"] % len(line) == 0
+    assert out["next_offset"] == out["bytes"] and out["data"].encode() == content[:out["bytes"]]
+    plain = b"a,b,c\n" * 20_000  # no growth: the 32 KiB read fits, cut to its last whole line
+    asked.clear()
+    _fake_result_file(monkeypatch, plain, asked)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="csv")
+    assert out["bytes"] == 32 * 1024 // 6 * 6 and out["truncated"]
+    chosen = await call("cdexp_job_result_text", job_id="1-1", format="csv", max_bytes=60_000)
+    assert asked[-1] == 60_000 and chosen["bytes"] == 60_000 // 6 * 6  # an explicit max_bytes is the agent's choice
+
+
+async def test_read_bytes_joins_runs(call, monkeypatch):
+    disk = (1 << 20) + 1474560
+    whole = await call("cdexp_read_bytes", disk="hidden", offset=str(1 << 20), length=4096, encoding="base64")
+    boot = base64.b64decode(whole["data"])
+    two = await call("cdexp_read_bytes", disk="hidden", runs="1049088+16;0x100000+16", encoding="base64")
+    assert base64.b64decode(two["data"]) == boot[512:528] + boot[:16] and two["read"] == two["length"] == 32
+    assert two["runs"] == [{"offset": 1049088, "length": 16}, {"offset": 1 << 20, "length": 16}]
+    assert two["size"] == disk and "overlapping_runs" not in two
+    dump = await call("cdexp_read_bytes", disk="hidden", volume="at:1048576", runs="510+2;0+3")
+    assert dump["hexdump"] == srv._hexdump(boot[510:512] + boot[:3], 0) and dump["volume"] == "at:1048576"
+    assert dump["volume_disk_offset"] == 1 << 20
+    shared = await call("cdexp_read_bytes", disk="hidden", runs="1048576+8;1048580+8", encoding="hex")
+    assert shared["data"] == (boot[:8] + boot[4:12]).hex() and "overlapping_runs" in shared
+    with pytest.raises(ToolFailed, match="at most 65536"):
+        await call("cdexp_read_bytes", disk="hidden", runs="0+40000;40000+40000", encoding="base64")
+    with pytest.raises(ToolFailed, match="a hexdump holds at most 4096"):
+        await call("cdexp_read_bytes", disk="hidden", runs="0+4000;4000+200")
+    with pytest.raises(ToolFailed, match=r"runs\[1\].*past the end of the disk"):
+        await call("cdexp_read_bytes", disk="hidden", runs=f"0+16;{disk - 8}+16")
+    for both in ({"offset": "0"}, {"length": 16}):
+        with pytest.raises(ToolFailed, match="not both"):
+            await call("cdexp_read_bytes", disk="hidden", runs="0+16", **both)
+    with pytest.raises(ToolFailed, match="each run is OFFSET\\+LENGTH"):
+        await call("cdexp_read_bytes", disk="hidden", runs="0+16; 32+16")
+    with pytest.raises(ToolFailed, match="give offset"):
+        await call("cdexp_read_bytes", disk="hidden")
+    big = await call("cdexp_read_bytes", disk="hidden", runs="1048576+32768;1081344+32768", encoding="hex")
+    assert big["returned"] < 65536 and "next_offset" not in big and "runs again" in big["cut_to_fit"]
+    assert (await call("cdexp_read_bytes", disk="hidden", offset="0x100000"))["length"] == 512  # the default
+
+    async def unknown_size(disk, volume, offset):
+        return None
+
+    monkeypatch.setattr(srv, "_range_size", unknown_size)  # no size to check against: a short run still fails
+    with pytest.raises(ToolFailed, match=r"runs\[1\] .* gave 8 of its 16 bytes"):
+        await call("cdexp_read_bytes", disk="hidden", runs=f"0+16;{disk - 8}+16")
+
+
+async def test_ls_of_an_empty_fat_root_points_to_fat_orphans(call, indexed_ntfs, monkeypatch):
+    for disk in ("fat", "exfat"):
+        await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=30)
+    assert "empty_root_note" not in await call("cdexp_ls", disk="fat", volume="0")  # a root with entries
+    real_get = srv.client.get
+
+    async def emptied(*segments, params=None):
+        if segments[-1] == "ls":
+            return [], {}
+        if segments[-1] == "metadata":
+            data, headers = await real_get(*segments, params=params)
+            return {**data, "notes": ["formatted again after it was used: try fat-orphans"]}, headers
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", emptied)
+    out = await call("cdexp_ls", disk="fat", volume="0")
+    assert out["entries"] == [] and out["empty_root_note"] == srv.EMPTY_ROOT_NOTE
+    assert "fat-orphans" in srv.EMPTY_ROOT_NOTE and "check-disk" in srv.EMPTY_ROOT_NOTE
+    assert out["volume_notes"] == ["formatted again after it was used: try fat-orphans"]
+    assert (await call("cdexp_ls", disk="exfat", volume="0"))["empty_root_note"] == srv.EMPTY_ROOT_NOTE
+    for other in ({"disk": "fat", "path": "/SUB"}, {"disk": "fat", "deleted": "exclude"}, {"disk": "fat", "offset": 5},
+                  {"disk": "ntfs"}):
+        assert "empty_root_note" not in await call("cdexp_ls", volume="0", **other)
+    older = await _without("volume-metadata")
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    out = await call("cdexp_ls", disk="fat", volume="0")
+    assert out["empty_root_note"] == srv.EMPTY_ROOT_NOTE and "volume_notes" not in out

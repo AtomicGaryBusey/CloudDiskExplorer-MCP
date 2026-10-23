@@ -339,6 +339,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   that forces `max_seconds`). Mutation-checked (removing `at_bound`, its crossing case, its first-only rule, the
   filter, counting unaligned matches towards `max_matches`, counting past the range, the past-the-range stop: each
   fails a test). One equivalent mutant: not advancing the state past an unaligned match only re-searches it.
+- Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
+  opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
+  signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
+  it too. cdexp b4ad0fd now fails such an open instead. Kind `mail` (fe31f69, `path` only). `cdexp_job_results`
+  `columns` and `where` (case-insensitive substrings, all must match; lists and objects as JSON), applied here over up to
+  50,000 rows read (`matched`, `rows_read`, `capped`). `cdexp_job_result_text` without max_bytes reads 32 KiB and cuts
+  to fit a page. `_looks_utf16` knows ESE (ef cd ab 89 at 4). `cdexp_read_bytes` takes `runs` (64 KiB in all; hexdump
+  offsets from the joined start). `owners` with `count_only` is refused. `cdexp_ls` of an empty FAT/exFAT root (deleted
+  included) adds `empty_root_note` and the volume's notes. Mutation-checked in `tests/test_tools.py`.
 - Features: `/api/info` `features` decides what cdexp offers (`find-filters`, `timezone`, `registry`,
   `open-inner`). The `deleted=2` probe is only for older builds.
 - Time zone: prefer the finding whose `location` is `system`. `older installation` and `elsewhere`

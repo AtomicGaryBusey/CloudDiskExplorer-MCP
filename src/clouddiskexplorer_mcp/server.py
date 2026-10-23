@@ -19,6 +19,7 @@ import getpass
 import hashlib
 import heapq
 import importlib.metadata
+import json
 import os
 import platform
 import re
@@ -171,6 +172,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
+    "mail": frozenset({"path"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -184,9 +186,9 @@ OWNER_CLUSTER_FEATURE = "owner-cluster"
 NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f",
                "evtx": "d68dcbd", "browser-history": "680e986", "lnk": "4256231", "jumplists": "4256231",
                "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
-               "execution": "ab27b9e", "zipscan": "f4d8fc2"}
+               "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins"})
+PATH_KINDS = frozenset({"evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
@@ -201,7 +203,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "udf-history": ["csv", "json"], "owner": ["csv", "json"], "recycle-bin": ["csv", "json"],
     "evtx": ["csv", "json"], "browser-history": ["csv", "json"], "lnk": ["csv", "json"], "jumplists": ["csv", "json"],
     "shellbags": ["csv", "json"], "exif": ["csv", "json"], "prefetch": ["csv", "json"], "execution": ["csv", "json"],
-    "logins": ["csv", "json"], "zipscan": ["csv", "json"],
+    "logins": ["csv", "json"], "zipscan": ["csv", "json"], "mail": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -212,7 +214,7 @@ AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
-    "prefetch", "execution", "logins", "zipscan",
+    "prefetch", "execution", "logins", "zipscan", "mail",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -414,7 +416,53 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                             "lists it, and names an earlier file system's boot sector with the "
                                             "at:OFFSET:SIZE volume that opens it; cdexp_volume_info on at:OFFSET "
                                             "reads one)")
+    container = await _raw_container(disk, data)
+    if container:
+        data["container_type"], data["container_note"] = container, CONTAINER_NOTE
     return {"_untrusted": UNTRUSTED, **data}
+
+
+# Disk-image containers by their signature (filetypes' type ids), and DMG's koly trailer in the last 512 bytes.
+CONTAINER_TYPES = frozenset({"e01", "vmdk", "vmdk-descriptor", "vhd", "vhdx", "qcow", "vdi", "aff"})
+CONTAINER_NOTE = ("these bytes are a disk-image container (container_type), but cdexp opened it as a raw disk, "
+                  "probably because a read failed while it was being opened: its volumes and contents here are the "
+                  "container's own bytes, not the disk inside. refresh does not reopen it; restarting this server's "
+                  "cdexp (restart the MCP server), or a person re-adding the disk with cdexp add, does")
+
+
+async def _raw_container(disk: str, info: dict[str, Any] | None = None) -> str | None:
+    """The container a disk's bytes are, when cdexp opened it as a raw disk: no image line, and one volume, the
+    whole disk, with no file system. None otherwise, and wherever the bytes cannot be read."""
+    if info is None:
+        info, _ = await client.get("disks", disk)
+    volumes = info.get("volumes") or []
+    if info.get("image") or len(volumes) != 1 or volumes[0].get("fs_type"):
+        return None
+    if not (str(volumes[0].get("description") or "").startswith("whole disk") or volumes[0].get("offset") == 0):
+        return None
+    if "raw-read" not in (await _features() or []):
+        return None
+    try:
+        data, _ = await client.get("disks", disk, "bytes", params={"offset": 0, "length": filetypes.HEAD})
+        found = filetypes.identify(base64.b64decode(data.get("base64") or "")).get("type")
+        if found in CONTAINER_TYPES:
+            return found
+        size = data.get("size")
+        if isinstance(size, int) and size >= 1024:
+            tail, _ = await client.get("disks", disk, "bytes", params={"offset": size - 512, "length": 512})
+            if base64.b64decode(tail.get("base64") or "").startswith(b"koly"):
+                return "dmg"
+    except CdexpApiError:
+        return None
+    return None
+
+
+async def _raw_container_or_none(disk: str) -> str | None:
+    """_raw_container for an error path: the disk's own failure to open is not this check's to report."""
+    try:
+        return await _raw_container(disk)
+    except CdexpApiError:
+        return None
 
 
 def _outside_volumes(info: dict[str, Any]) -> int | None:
@@ -468,6 +516,8 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
     if isinstance(started, dict) and started.get("job"):
         started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
         job = started["job"]
+        if isinstance(job, dict) and job.get("status") == "error" and await _raw_container_or_none(disk):
+            started["container_note"] = CONTAINER_NOTE
         if isinstance(job, dict) and job.get("status") == "done" and "(0 names)" in str(job.get("message")):
             # An empty index says nothing of why: the volume's own notes do (formatted again, a zeroed root).
             if "volume-metadata" in (await _features() or []):
@@ -580,7 +630,24 @@ async def cdexp_ls(
     note = headers.get("X-Cdexp-Note")
     if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
         out["note"] = _visible(unquote(note))
+    if not page and not offset and deleted == "include" and not path.strip("/"):
+        fs_type = await _fs_type(disk, volume)
+        if fs_type in ("fat", "exfat"):  # an empty root is where a reformat shows: say what reads the free space
+            out["empty_root_note"] = EMPTY_ROOT_NOTE
+            if "volume-metadata" in (await _features() or []):
+                try:
+                    meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+                    if meta.get("notes"):
+                        out["volume_notes"] = meta["notes"]
+                except CdexpApiError:
+                    pass
     return out
+
+
+EMPTY_ROOT_NOTE = ("this FAT or exFAT volume's root lists nothing, deleted entries included: a reformatted volume, or "
+                   "deleted folders, leave their directories in free clusters, which the index does not read. Run "
+                   "cdexp_run_analysis kind fat-orphans (it reads all free space), and check-disk for an earlier file "
+                   "system outside the partition")
 
 
 @mcp.tool(annotations=READ)
@@ -954,8 +1021,11 @@ Offset = Annotated[str, Field(pattern=OFFSET_PATTERN, description=(
 @cdexp_errors
 async def cdexp_read_bytes(
     disk: Disk,
-    offset: Offset,
-    length: Annotated[int, Field(ge=1, le=RAW_MAX, description="Bytes to read; at most 4096 as a hexdump")] = 512,
+    offset: Annotated[Offset | None, Field(description=(
+        "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63). Leave it out "
+        "to give runs instead"))] = None,
+    length: Annotated[int | None, Field(ge=1, le=RAW_MAX, description=(
+        "Bytes to read from offset (default 512); at most 4096 as a hexdump"))] = None,
     volume: Annotated[str, Field(description=(
         "Empty: the disk as the image describes it (an encrypted volume's bytes as stored, ciphertext). A volume "
         "label (or at:OFFSET): offsets from the volume's first byte, decrypted when it is unlocked"))] = "",
@@ -963,11 +1033,20 @@ async def cdexp_read_bytes(
         "hexdump (hexdump -C lines: offset, 16 bytes, printable ASCII with everything else as '.'), or any "
         "encoding cdexp_read_file takes: auto, a text encoding, base64, hex, strings"))] = "hexdump",
     strings_min_length: StringsMin = 4,
+    runs: Annotated[str, Field(max_length=4096 * 44, description=(
+        "Instead of offset and length: the byte runs of one file, read in this order and joined, as cdexp_hash_range "
+        "takes them (\"OFFSET+LENGTH;...\", udf-history's data_runs as they are, with the same volume); at most 64 "
+        "KiB in all. Each run must lie inside the disk or volume and be read whole"))] = "",
 ) -> dict[str, Any]:
     """Raw bytes at a byte offset of a disk or a volume, read-only, without an index: partition tables, boot
     sectors, file system headers, unallocated space, gaps between partitions. For a file's contents use
-    cdexp_read_file. `read` is less than `length` at the end of the disk or volume (`size` bytes)."""
+    cdexp_read_file. `read` is less than `length` at the end of the disk or volume (`size` bytes). With runs, a
+    file stored in pieces is read joined: offsets in the hexdump and the strings count from its first byte."""
     await _require("raw-read", "415b92b")
+    spans = _spans(offset, length, runs) if runs or offset is None else None
+    if spans:
+        return await _read_runs(disk, volume, spans, encoding, strings_min_length)
+    length = length or 512
     if encoding == "hexdump" and length > HEXDUMP_MAX:
         raise ToolError(f"a hexdump holds at most {HEXDUMP_MAX} bytes: read less, or use encoding base64 or strings")
     params: dict[str, Any] = {"offset": offset, "length": length}
@@ -975,7 +1054,7 @@ async def cdexp_read_bytes(
         params["volume"] = volume
     data, _ = await client.get("disks", disk, "bytes", params=params)
     raw = base64.b64decode(data.get("base64") or "")
-    start = int(offset, 0) if offset[:2].lower() == "0x" else int(offset)
+    start = _offset(offset)  # type: ignore[arg-type]
     out = {"_untrusted": UNTRUSTED, "volume": data.get("volume"), "offset": start, "length": length,
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
     base = await _volume_start(disk, volume)
@@ -984,6 +1063,44 @@ async def cdexp_read_bytes(
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
     return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length)}
+
+
+async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encoding: str,
+                     strings_min_length: int) -> dict[str, Any]:
+    """cdexp_read_bytes over runs: each read whole through the bytes route, joined in the order given."""
+    total = sum(n for _, n in spans)
+    if total > RAW_MAX:
+        raise ToolError(f"the runs total {total} bytes: cdexp_read_bytes reads at most {RAW_MAX} (64 KiB). Hash or "
+                        "export them whole with cdexp_hash_range or cdexp_export_range, or give fewer runs")
+    if encoding == "hexdump" and total > HEXDUMP_MAX:
+        raise ToolError(f"a hexdump holds at most {HEXDUMP_MAX} bytes: give fewer runs, or use encoding base64 or "
+                        "strings")
+    size = await _range_size(disk, volume, spans[0][0])
+    _check_runs(volume, size, spans)
+    pieces = []
+    for i, (start, length) in enumerate(spans):
+        params: dict[str, Any] = {"offset": str(start), "length": length, **({"volume": volume} if volume else {})}
+        data, _ = await client.get("disks", disk, "bytes", params=params)
+        piece = base64.b64decode(data.get("base64") or "")
+        if len(piece) != length:
+            raise ToolError(f"runs[{i}] ({start}+{length}) gave {len(piece)} of its {length} bytes: every run must "
+                            "be read whole")
+        pieces.append(piece)
+    raw = b"".join(pieces)
+    out = {"_untrusted": UNTRUSTED, "volume": volume or None, "runs": _run_list(spans), "length": total,
+           "read": len(raw), "size": size, "nonzero": len(raw) - raw.count(0), **_overlaps(spans)}
+    base = await _volume_start(disk, volume)
+    if base is not None:
+        out["volume_disk_offset"] = base
+    if encoding == "hexdump":
+        return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, 0)}
+    encoded = _fit_bytes(out, raw, encoding, 0, strings_min_length)  # type: ignore[arg-type]
+    if "cut_to_fit" in encoded:
+        del encoded["next_offset"]  # an offset into joined runs is no offset of the disk: say how to go on instead
+        encoded["cut_to_fit"] = (f"only the first {encoded['returned']} of the {total} bytes read fit a page: give "
+                                 "the runs again from that many bytes in (the first runs left out, the next one "
+                                 "started later and shortened), or read fewer bytes with encoding base64 or hex")
+    return {**out, **encoded}
 
 
 async def _raw_chunks(disk: str, volume: str, offset: int, length: int) -> AsyncIterator[bytes]:
@@ -1447,15 +1564,15 @@ async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any) ->
 
 
 UTF16_HEAD = 64 << 10  # bytes from a file's start that tell whether it looks like UTF-16LE text
-REGEX_UTF16_NOTE = ("nothing found, and these bytes look like UTF-16LE text (or a registry hive or event log, which "
-                    "keep their strings in it): a regex sees the bytes as UTF-8 only, so search a literal (both "
-                    "encodings are searched), or put \\x00 between the characters (a\\x00d\\x00m\\x00)")
+REGEX_UTF16_NOTE = ("nothing found, and these bytes look like UTF-16LE text (or a registry hive, an event log or an "
+                    "ESE database such as WebCacheV01.dat, which keep their strings in it): a regex sees the bytes as "
+                    "UTF-8 only, so search a literal (both encodings are searched), or put \\x00 between the characters (a\\x00d\\x00m\\x00)")
 
 
 def _looks_utf16(head: bytes) -> bool:
-    """A registry hive or an event log by its signature, or text whose odd bytes are mostly zero (and whose even
-    ones mostly not: zero fill is not text)."""
-    if head.startswith((b"regf", b"ElfFile")):
+    """A registry hive, an event log or an ESE database (WebCacheV01.dat, SRUDB.dat, Windows.edb) by its signature,
+    or text whose odd bytes are mostly zero (and whose even ones mostly not: zero fill is not text)."""
+    if head.startswith((b"regf", b"ElfFile")) or head.startswith(b"\xef\xcd\xab\x89", 4):
         return True
     odd, even = head[1::2], head[0::2]
     return len(head) >= 64 and odd.count(0) * 2 > len(odd) and (len(even) - even.count(0)) * 2 > len(even)
@@ -1764,6 +1881,8 @@ async def cdexp_search_bytes(
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     if recovered is not None and count_only:
         raise ToolError("recovered places matches in files, and count_only keeps no match: pass one or the other")
+    if owners is not None and count_only:
+        raise ToolError("owners places matches in files, and count_only keeps no match: pass one or the other")
     place = None if recovered is None else await _recovered_job(disk, volume, recovered)  # refused before the scan
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
@@ -3354,6 +3473,7 @@ TRIAGE_WINDOWS = [
     "prefetch, execution (programs run: Prefetch; UserAssist, Shimcache, Amcache)",
     "lnk, jumplists, shellbags (files and folders opened)",
     "browser-history (Chromium, Firefox, Safari)",
+    "mail (Outlook .pst and .ost messages, deleted ones too)",
     "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
 ]
 TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
@@ -3620,6 +3740,17 @@ ANALYSIS_HELP: dict[str, str] = {
         '(read a member\'s data with cdexp_read_file at data_offset) or the disk\'s (cdexp_export_range with volume '
         'empty). name and comment are evidence: untrusted text.'
     ),
+    "mail": (
+        'mail (any file system, cdexp fe31f69+): one row per message in each Outlook .pst and .ost, read by libpff '
+        '(cdexp\'s optional [mail] extra) in a separate process with a 600 s limit: store, user, deleted, folder, '
+        'orphan (found outside every folder: deleted), subject, sender, from, to, cc, date (from the transport '
+        'headers, UTC), recipients (name, address, to/cc/bcc), delivered, submitted, created, modified (UTC), '
+        'conversation_topic, attachments (names and sizes), attachment_count, body_length, body_preview (the first '
+        '120 characters), identifier, note; the summary counts stores, messages and problems. path: a path or a list '
+        'of them (.pst/.ost files, or folders: every one under them; default every one the index has, live and '
+        'deleted). Not read: Thunderbird mbox, Outlook Express .dbx. Subjects, senders, addresses and previews are '
+        'evidence: untrusted text.'
+    ),
     "logfile": (
         'logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes. record: '
         'int (only operations on this MFT record).'
@@ -3762,7 +3893,7 @@ async def cdexp_run_analysis(
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
-    (files and folders opened); browser-history; exif (photos: camera, time, GPS); logins (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
+    (files and folders opened); browser-history; mail (Outlook PST/OST); exif (photos: camera, time, GPS); logins (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -3808,6 +3939,11 @@ async def cdexp_run_analysis(
                                        "offsets). \"open it with -v at:OFFSET:SIZE\" (an earlier file system, in the "
                                        "summary's \"file systems not listed\"): here volume \"at:OFFSET:SIZE\" in "
                                        "cdexp_volume_info, cdexp_index_volume, cdexp_ls and the other volume tools")}
+    if kind == "check-image" and isinstance(started, dict):
+        job = started.get("job")
+        if (isinstance(job, dict) and job.get("status") == "error" and "this source is not one" in str(job.get("message"))
+                and await _raw_container_or_none(disk) == "e01"):
+            started = {**started, "container_note": CONTAINER_NOTE}
     if kind in ("fat-orphans", "udf-history") and isinstance(started, dict) and volume:
         base = await _volume_start(disk, volume)
         if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
@@ -4267,25 +4403,84 @@ CANCEL_PENDING_NOTE = ("the cancel was requested and the job is still running: i
 
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
-async def cdexp_job_results(job_id: JobId, offset: Annotated[int, Field(ge=0)] = 0,
-                            limit: Annotated[int, Field(ge=1, le=RESULT_MAX)] = RESULT_DEFAULT) -> dict[str, Any]:
+async def cdexp_job_results(
+    job_id: JobId,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=RESULT_MAX)] = RESULT_DEFAULT,
+    columns: Annotated[list[Annotated[str, Field(min_length=1, max_length=64)]] | None, Field(
+        max_length=64, description=(
+            "Only these columns of each row (keys from the result's columns), for example [\"executable\", "
+            "\"last_run\"] to leave out prefetch's long files lists"))] = None,
+    where: Annotated[dict[Annotated[str, Field(min_length=1, max_length=64)],
+                          Annotated[str, Field(min_length=1, max_length=1024)]] | None, Field(
+        max_length=16, description=(
+            "Only rows where every one of these columns contains its text, ignoring case (a list or object column "
+            "is matched as its JSON text), for example {\"kind\": \"search\"} or {\"url\": \"bing.com\"}. offset, "
+            "limit and next_offset then count the matching rows"))] = None,
+) -> dict[str, Any]:
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
-    notes, and the text the CLI prints besides the rows)."""
+    notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
+    job's rows and pages the matching ones: matched counts them, rows_read says how many rows were read, and
+    capped is true when the job has more rows than were read."""
     number = await _job_in(job_id)
     try:
-        page, _ = await client.get("jobs", number, "result", params={"offset": offset, "limit": limit})
+        page, _ = await client.get("jobs", number, "result", params={"offset": 0 if where else offset,
+                                                                     "limit": RESULT_MAX if where else limit})
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
-    rows = _fit(page.get("rows", []))
     total = page.get("total", 0)
+    known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
+    unknown = sorted({*(columns or []), *(where or {})} - known) if known else []
+    if unknown:
+        raise ToolError(f"this job's rows have no column {', '.join(map(repr, unknown))}: its columns are "
+                        f"{', '.join(sorted(map(str, known)))}")
+    extra: dict[str, Any] = {}
+    if where:
+        wanted = {key: text.casefold() for key, text in where.items()}
+        matching, read = [], 0
+        while True:
+            rows = page.get("rows", [])
+            read += len(rows)
+            matching += [r for r in rows if all(text in _cell_text(r.get(key)) for key, text in wanted.items())]
+            if not rows or read >= total or read >= JOB_ROWS_READ_MAX:
+                break
+            try:
+                page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
+            except CdexpApiError as exc:
+                raise ToolError(await _why_no_result(job_id, exc)) from None
+        rows = matching[offset:offset + limit]
+        extra = {"matched": len(matching), "rows_read": read, "capped": read < total}
+        count = len(matching)
+    else:
+        rows, count = page.get("rows", []), total
+    if columns:
+        rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
+        page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
+    rows = _fit(rows)
     end = offset + len(rows)
-    out = {"_untrusted": UNTRUSTED, **page, "rows": rows, "next_offset": end if end < total else None}
+    out = {"_untrusted": UNTRUSTED, **page, "offset": offset, "rows": rows, **extra,
+           "next_offset": end if end < count else None}
+    if extra.get("capped"):
+        out["capped_note"] = (f"only the first {JOB_ROWS_READ_MAX} rows were read: matching rows after them are not "
+                              "counted or listed; narrow the analysis's own options to have fewer rows")
     here = _cli_words({"summary": page.get("summary"), "rows": rows})
     if here:
         out["notes_here"] = here
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
         out["narrow_note"] = DIFF_NARROW_NOTE
     return out
+
+
+JOB_ROWS_READ_MAX = 50_000  # rows of one job that cdexp_job_results reads to match `where`
+
+
+def _cell_text(value: Any) -> str:
+    """A row's value as `where` matches it: text as it is, a list or object as its JSON, nothing as empty; folded."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, ensure_ascii=False, default=str).casefold()
+    return str(value).casefold()
 
 
 DIFF_NARROW_ROWS = 1000  # a diff this long is mostly an OS's own churn: worth narrowing before reading it
@@ -4413,7 +4608,9 @@ async def cdexp_job_result_text(
     job_id: JobId,
     format: Annotated[Literal["txt", "json", "csv", "bodyfile"], Field(
         description="One of the formats cdexp_job_status lists for this job")],
-    max_bytes: Annotated[int, Field(ge=1, le=READ_MAX)] = READ_DEFAULT,
+    max_bytes: Annotated[int | None, Field(ge=1, le=READ_MAX, description=(
+        "Bytes to read. Left out: at most 32 KiB, and less where the text would not fit one page (about 40 KB as "
+        "sent: quotes and non-ASCII text grow in JSON), so one call stays readable"))] = None,
     offset: Annotated[int, Field(ge=0, le=OFFSET_MAX, description=(
         "Byte to start at: a previous call's next_offset"))] = 0,
 ) -> dict[str, Any]:
@@ -4426,14 +4623,26 @@ async def cdexp_job_result_text(
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
     # cdexp's result download has no range: the bytes before offset are read and discarded.
-    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset, max_bytes)
-    if more and format != "json" and b"\n" in data:
-        data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
-    out = {"_untrusted": UNTRUSTED, "format": format, "offset": offset, "bytes": len(data), "truncated": more,
-           "next_offset": offset + len(data) if more else None, **_encode(data)}
-    if offset:
-        out["offset_note"] = RESULT_OFFSET_NOTE
+    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset,
+                                       max_bytes or RESULT_TEXT_DEFAULT)
+
+    def shown(data: bytes, more: bool) -> dict[str, Any]:
+        if more and format != "json" and b"\n" in data:
+            data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
+        out = {"_untrusted": UNTRUSTED, "format": format, "offset": offset, "bytes": len(data), "truncated": more,
+               "next_offset": offset + len(data) if more else None, **_encode(data)}
+        if offset:
+            out["offset_note"] = RESULT_OFFSET_NOTE
+        return out
+
+    out = shown(data, more)
+    while max_bytes is None and _size(out) > PAGE_BUDGET and out["bytes"] > 16:
+        data = data[:out["bytes"] * 3 // 4]  # cut further, to a whole line again, until it fits a page
+        out = shown(data, True)
     return out
+
+
+RESULT_TEXT_DEFAULT = 32 * 1024
 
 
 RESULT_OFFSET_NOTE = ("cdexp's results download has no range, so the bytes before offset were read too and "
