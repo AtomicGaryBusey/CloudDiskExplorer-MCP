@@ -35,7 +35,7 @@ from pathlib import Path
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Annotated, Any, Literal
-from urllib.parse import parse_qsl, quote, unquote, unquote_to_bytes, urlsplit
+from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -496,10 +496,13 @@ _SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it 
 _scrub_memo: dict[Any, tuple[re.Pattern[str] | None, list[str | None]]] = {}
 SCRUB_FAILED = ("(cdexp's message is not shown: this server could not check it for a hidden or secret disk "
                 "source)")
-# A secret URL's query parameters whose values are credentials (cdexp blob._CREDENTIAL_PARAMS less those that only
-# choose permissions, versions and dates, which would hit unrelated text), and any x-amz- or x-goog- parameter.
-CREDENTIAL_PARAMS = frozenset({"sig", "signature", "token", "key", "credential", "policy", "key-pair-id",
-                               "awsaccesskeyid", "skoid", "sktid", "code", "access_token", "auth", "password"})
+# A secret URL's query parameters known to hold no credential: SAS and presigned-URL versions, dates, permissions and
+# resource types, which would hit unrelated text. Every other query value of 8 or more characters is hidden, so a
+# credential parameter this list has never heard of is hidden too.
+NON_SECRET_PARAMS = frozenset({"sv", "se", "st", "sp", "sr", "spr", "srt", "ss", "sdd", "skt", "ske", "sks", "skv",
+                               "x-amz-date", "x-amz-expires", "x-amz-algorithm", "x-amz-signedheaders",
+                               "x-goog-date", "x-goog-expires", "x-goog-algorithm", "x-goog-signedheaders",
+                               "expires", "response-content-type", "response-content-disposition"})
 LEARN_SKIPPED = frozenset({"timeout", "unreachable", "server_exited"})  # cdexp cannot answer GET /api/disks either
 LEARN_SECONDS = 5
 
@@ -521,8 +524,12 @@ def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
         forms |= {f"{parts.scheme}://{host}/…/{name}", f"/…/{name}", name, name.rsplit(".", 1)[0]}
     if secret:
         forms |= {s for s in segments if len(s) >= 8}
-        forms |= {v for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                  if len(v) >= 8 and (k.lower() in CREDENTIAL_PARAMS or k.lower().startswith(("x-amz-", "x-goog-")))}
+        # The query split by hand, so each value is kept as written (parse_qsl would turn "+" into a space and decode
+        # %XX, and a message quoting the raw value would then match no form); _scrubber adds the decoded forms.
+        for piece in parts.query.split("&"):
+            key, _, value = piece.partition("=")
+            if len(value) >= 8 and unquote(key).casefold() not in NON_SECRET_PARAMS:
+                forms |= {value, unquote(value.replace("+", " "))}
         if "@" in parts.netloc:
             forms.add(parts.netloc.rpartition("@")[0])
     if host_too and host:

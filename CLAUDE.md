@@ -427,8 +427,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     placeholder by `m.lastgroup`, and saved and secret disk names as alternatives given back unchanged (a stem inside
     "schardt-laptop"); a scrub that fails gives SCRUB_FAILED for the whole text, never the text. A closed secret's URL
     stays in `_retired_secrets` until that cdexp gui's generation ends (its jobs still list it). The host without its
-    port too. A secret's query values only for credential parameters (CREDENTIAL_PARAMS, x-amz-, x-goog-), not SAS
-    dates. No learning after timeout, unreachable or server_exited, and at most LEARN_SECONDS (5 s) otherwise.
+    port too. A secret's query values of 8+ characters are all hidden except known non-secret parameters
+    (NON_SECRET_PARAMS: SAS and presigned versions, dates, permissions), each as written and decoded: an allowlist of
+    credential names (the first fix) missed unknown names, and parse_qsl's decoding missed a raw quote (automated
+    security review of 5be6b29). No learning after timeout, unreachable or server_exited, and at most LEARN_SECONDS (5 s) otherwise.
 - Rounds 17-18 (2026-10-23; transcripts kept from 18): agents act on what results say, not on help or triage text. So
   pointers ride on result rows: `_mail_note` (.dbx, Thunderbird Mail) and `_burn_note` (Windows' Burn\Burn staging:
   journal under it; the IMAPI service's start and stop, hedged) fire in ls, find, cdexp_job_results and finished jobs (`_finished` reads 200 rows

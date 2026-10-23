@@ -476,6 +476,19 @@ def test_a_secrets_dates_and_versions_are_left_but_its_signature_is_not(monkeypa
     assert "AKIAEXAMPLE1234" not in srv._scrub("credential AKIAEXAMPLE1234 refused")
 
 
+def test_a_secrets_query_values_are_hidden_as_written_and_under_any_parameter_name(monkeypatch):
+    # A credential quoted raw (+ and %2F as written) must be hidden as well as decoded, and a parameter this server
+    # has no name for is hidden by default: only known version, date and permission parameters are left.
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    srv._secret_disks["sec"] = "op://Agents/x/url"
+    srv._secret_urls["sec"] = ("https://acct.blob.core.windows.net/c/disk.vhd?sv=2021-08-06"
+                               "&sig=ab+cd%2Fefgh%3D1234&vendorauth=ZYXWVUTSRQ9876")
+    for text in ("refused sig=ab+cd%2Fefgh%3D1234", "refused ab cd/efgh=1234", "refused ZYXWVUTSRQ9876"):
+        out = srv._scrub(text)
+        assert "efgh" not in out and "ZYXWVUTSRQ" not in out, out
+    assert srv._scrub("version 2021-08-06") == "version 2021-08-06"
+
+
 async def test_a_closed_secret_disks_jobs_stay_scrubbed_while_its_cdexp_runs(call, monkeypatch):
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
     url = "https://share.example.net/s/AbCdEfGhIjKlMn/disk.img"
