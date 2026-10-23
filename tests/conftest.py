@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,21 @@ if not CDEXP.is_file() or not FIXTURES.is_dir():
     pytest.skip(f"needs cdexp ({CDEXP}) and its test fixtures ({FIXTURES}); set CDEXP_MCP_CDEXP and "
                 "CDEXP_FIXTURES", allow_module_level=True)
 
+
+def _zip(members: dict[str, tuple[bytes, int]]) -> bytes:
+    """A ZIP of {name: (data, compression)}, every member dated 2012-06-06 19:04:50 (local, as ZIP has it)."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for name, (data, compression) in members.items():
+            info = zipfile.ZipInfo(name, (2012, 6, 6, 19, 4, 50))
+            info.compress_type = compression
+            archive.writestr(info, data)
+    return out.getvalue()
+
+
+# The disguised disk's /photos/album.zip, for zipscan: one member stored, one deflated.
+ZIP_BYTES = _zip({"readme.txt": (b"an album of holiday photos\n", zipfile.ZIP_STORED),
+                  "list.txt": (b"beach.jpg\n" * 40, zipfile.ZIP_DEFLATED)})
 
 HIVE_SCRIPT = """
 import sys
@@ -189,6 +205,8 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
         images["artifacts"] = artifacts
     if (FIXTURES / "linux-ext4.img.gz").is_file():  # ext4 with /etc/passwd and group: accounts and ext owner
         images["linux"] = _gunzip("linux-ext4.img.gz", work)
+    if (FIXTURES / "timecheck.vhd.gz").is_file():  # NTFS with a change journal (the ntfs fixture has none)
+        images["timecheck"] = _gunzip("timecheck.vhd.gz", work)
     # A case folder holding a disk image as a file, for cdexp_open_inner.
     case = work / "case.tar"
     with tarfile.open(case, "w") as tar:
@@ -233,10 +251,11 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
         "db/timezone/localtime": ("/usr/share/zoneinfo/Europe/Paris", 1339009491),
         "mobile/Library/Preferences/com.apple.preferences.datetime.plist":
             (plistlib.dumps({"timezoneset": True, "timezone": "Paris"}, fmt=plistlib.FMT_BINARY), 1339009491)})
-    # A document under a picture's name beside an honest file: for file types and type_mismatch.
+    # A document under a picture's name beside honest files: for file types and type_mismatch; the ZIP for zipscan.
     images["disguised"] = _archive(work / "disguised.tar", {
         "photos/holiday.jpg": (b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj << /Type /Catalog >> endobj\n" + b" " * 600, 1339009491),
-        "photos/notes.txt": (b"plain notes, nothing hidden\n" * 30, 1339009491)})
+        "photos/notes.txt": (b"plain notes, nothing hidden\n" * 30, 1339009491),
+        "photos/album.zip": (ZIP_BYTES, 1339009491)})
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env

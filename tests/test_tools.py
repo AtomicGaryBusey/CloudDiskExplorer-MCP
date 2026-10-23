@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 from collections import Counter
+import io
 import random
 import re
 import time
+import zipfile
 
 import pydantic_core
 import pytest
@@ -58,7 +60,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "repart", "artifacts", "linux"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "repart", "artifacts", "linux", "timecheck"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]
@@ -3119,7 +3121,13 @@ async def test_crlf_hint_in_the_multiline_descriptions_holds(call):
         assert r"[^\r\n]*" in described and r"(?=\r?$)" in described
 
 
-async def test_read_file_with_an_offset_says_it_was_read_through(call, indexed_ntfs):
+async def test_read_file_with_an_offset_says_it_was_read_through(call, indexed_ntfs, monkeypatch):
+    older = [f for f in await srv._features() or [] if f != srv.DOWNLOAD_RANGE_FEATURE]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)  # a cdexp before 1f42e31: no ranged download
     at = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=4096, max_bytes=16)
     assert at["offset_note"] == srv.OFFSET_NOTE and at["bytes"] == 16
     assert "offset_note" not in await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", max_bytes=16)
@@ -3545,7 +3553,7 @@ async def test_a_regex_that_finds_nothing_in_a_hive_says_why(call):
 
 async def test_journal_summary_says_where_its_totals_are(call, indexed_ntfs):
     help_ = srv.ANALYSIS_HELP["journal"]
-    assert "any sequence" in help_ and "N-S" in help_ and "RENAME_OLD_NAME, follow the file by ref" in help_
+    assert "any sequence" in help_ and "N-S" in help_ and "renamed_from" in help_
     assert "summary.text" in help_
     summary = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="journal",
                          options={"summary": True})
@@ -3830,3 +3838,209 @@ async def test_triage_suggests_the_windows_and_linux_artifacts(call, indexed_ntf
 
     monkeypatch.setattr(srv, "_has_linux_root", no_etc)  # an ext volume without /etc (a separate /home, say)
     assert srv.TRIAGE_LINUX[0] in (await call("cdexp_triage", disk="linux", volume="0"))["suggested_analyses"]
+
+
+# -- cdexp 26fbabd, 1f42e31, f4d8fc2: journal filters, ranged downloads, zipscan ------------------------------
+
+async def _without(feature: str) -> list[str]:
+    return [f for f in await srv._features() or [] if f != feature]
+
+
+async def _journal(call, options: dict) -> list[dict]:
+    disks = {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}
+    if "timecheck" not in disks:
+        pytest.skip("cdexp's tests/fixtures/timecheck.vhd.gz is not available")
+    await call("cdexp_index_volume", disk="timecheck", volume="0", wait_seconds=30)
+    started = await call("cdexp_run_analysis", disk="timecheck", volume="0", kind="journal", options=options,
+                         wait_seconds=60)
+    assert started["job"]["status"] == "done", started["job"]
+    return (await call("cdexp_job_results", job_id=started["job"]["id"], limit=5000))["rows"]
+
+
+async def test_journal_filters_reach_cdexp(call):
+    every = await _journal(call, {})
+    assert len(every) > 100 and all("renamed_from" in r for r in every)
+    one = await _journal(call, {"ref": "38-1"})
+    assert one and {r["path"] for r in one} == {"/target.txt"}
+    assert await _journal(call, {"ref": "38-2"}) == []  # another sequence: another file
+    assert {r["usn"] for r in await _journal(call, {"ref": 38})} == {r["usn"] for r in one}
+    left = await _journal(call, {"exclude": ["/MANY/*"]})
+    assert left and len(left) < len(every) and not any(r["path"].startswith("/many/") for r in left)
+    under = await _journal(call, {"under": "/many"})
+    assert under and all(r["path"].startswith("/many") for r in under)
+    assert len(await _journal(call, {"under": "/many", "keep_unresolved": True})) >= len(under)
+
+
+@pytest.mark.parametrize("options", [{"ref": "5-1"}, {"exclude": []}, {"under": "/", "keep_unresolved": False}])
+async def test_journal_filters_only_where_cdexp_declares_them(call, monkeypatch, options):
+    older = await _without(srv.JOURNAL_FILTERS_FEATURE)
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)  # an older cdexp ignores exclude and keep_unresolved
+    with pytest.raises(ToolFailed, match="no journal-filters support.*26fbabd"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options=options)
+
+
+@pytest.mark.parametrize("bad, why", [
+    ({"ref": "5"}, "journal ref:"), ({"ref": "5-"}, "journal ref:"), ({"ref": "a-1"}, "journal ref:"),
+    ({"ref": " 5-1"}, "journal ref:"), ({"ref": True}, "journal ref:"), ({"ref": -1}, "journal ref:"),
+    ({"ref": 1.5}, "journal ref:"), ({"exclude": "*/~$*"}, "journal exclude: a list"),
+    ({"exclude": ["*", 3]}, "journal exclude: a list"), ({"under": "/", "keep_unresolved": "yes"}, "true or false"),
+    ({"keep_unresolved": True}, "keep_unresolved is for under"),
+])
+async def test_journal_checks_its_new_options(call, bad, why):
+    with pytest.raises(ToolFailed, match=re.escape(why)):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options=bad)
+
+
+def test_journal_help_gives_both_ref_forms_and_the_new_options():
+    help_ = srv.ANALYSIS_HELP["journal"]
+    assert all(word in help_ for word in ("SEGMENT-SEQUENCE", "223154-6", "in any sequence", "keep_unresolved",
+                                          "exclude", "renamed_from", "<parent N-S>", "26fbabd"))
+    assert "follow the file by ref" not in help_  # obsolete: renamed_from names the old path
+
+
+async def _upcase(call, monkeypatch) -> bytes:
+    """$UpCase read the old way, from its start in pages that fit (reference bytes for the ranged reads)."""
+    older = await _without(srv.DOWNLOAD_RANGE_FEATURE)
+    features = srv._features
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    data = b""
+    for offset in range(0, 128 * 1024, 16 * 1024):
+        part = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=offset,
+                          max_bytes=16 * 1024, encoding="base64")
+        assert "cut_to_fit" not in part
+        data += base64.b64decode(part["data"])
+    assert not part["truncated"] and len(data) == 128 * 1024
+    monkeypatch.setattr(srv, "_features", features)
+    return data
+
+
+async def test_read_file_reads_a_range_from_where_it_starts(call, indexed_ntfs, monkeypatch):
+    upcase = await _upcase(call, monkeypatch)
+    sent = []
+    chunks = srv.client.chunks
+
+    def spy(segments, ticket, params=None):
+        sent.append(params)
+        return chunks(segments, ticket, params)
+
+    monkeypatch.setattr(srv.client, "chunks", spy)
+    at = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=4096, max_bytes=16,
+                    encoding="base64")
+    assert base64.b64decode(at["data"]) == upcase[4096:4112] and at["truncated"] and "offset_note" not in at
+    assert sent == [{"offset": 4096, "length": 17}]  # cdexp starts there: nothing before it is read
+    end = len(upcase) - 16
+    last = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=end, max_bytes=16,
+                      encoding="base64")
+    assert base64.b64decode(last["data"]) == upcase[end:] and not last["truncated"]
+    cut = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=end, max_bytes=15)
+    assert cut["bytes"] == 15 and cut["truncated"]
+    past = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=srv.OFFSET_MAX + 1)
+    assert past["bytes"] == 0 and not past["truncated"]
+    raw = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=4096, max_bytes=16,
+                     variant="raw", encoding="base64")  # a range with a variant is cdexp's 400: read through
+    assert base64.b64decode(raw["data"]) == upcase[4096:4112] and raw["offset_note"] == srv.OFFSET_NOTE
+    assert sent[-1] is None
+    with pytest.raises(ToolFailed, match="offset past 268435456 bytes needs cdexp's ranged download"):
+        await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=srv.OFFSET_MAX + 1,
+                   variant="raw")
+    older = await _without(srv.DOWNLOAD_RANGE_FEATURE)
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    through = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=4096, max_bytes=16,
+                         encoding="base64")
+    assert base64.b64decode(through["data"]) == upcase[4096:4112] and through["offset_note"] == srv.OFFSET_NOTE
+    assert sent[-1] is None  # an older cdexp would ignore the range and send from byte 0
+    with pytest.raises(ToolFailed, match="offset past 268435456 bytes needs cdexp's ranged download"):
+        await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=srv.OFFSET_MAX + 1)
+
+
+async def test_read_file_tail_reads_the_end(call, indexed_ntfs, monkeypatch):
+    upcase = await _upcase(call, monkeypatch)
+    end = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", tail=True, max_bytes=16,
+                     encoding="base64")
+    assert end["offset"] == len(upcase) - 16 and end["bytes"] == 16 and end["tail"] and not end["truncated"]
+    assert base64.b64decode(end["data"]) == upcase[-16:] and "offset_note" not in end
+    whole = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", tail=True, max_bytes=1 << 20,
+                       encoding="base64")
+    assert whole["offset"] == 0 and whole["bytes"] == len(upcase) and not whole["truncated"]
+    sds = (await call("cdexp_stat", disk="ntfs", volume="0", path="/$Secure"))["entry"]["streams"]["$SDS"]
+    stream_end = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$Secure", stream="$SDS", tail=True,
+                            max_bytes=16, encoding="base64")
+    assert stream_end["offset"] == int(sds) - 16 and stream_end["bytes"] == 16  # the stream's size, not the file's
+    at = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$Secure", stream="$SDS", offset=int(sds) - 16,
+                    max_bytes=16, encoding="base64")
+    assert at["data"] == stream_end["data"]
+    for bad in ({"offset": 1}, {"variant": "raw"}):
+        with pytest.raises(ToolFailed, match="tail reads the end of a file's contents"):
+            await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", tail=True, **bad)
+    older = await _without(srv.DOWNLOAD_RANGE_FEATURE)
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no download-range support.*1f42e31"):
+        await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", tail=True)
+
+
+async def _album_rows(call, options: dict) -> list[dict]:
+    await call("cdexp_index_volume", disk="disguised", volume="0", wait_seconds=30)
+    return await _rows(call, "disguised", "zipscan", options)
+
+
+async def test_zipscan_decodes_a_zip_in_a_file_and_on_the_disk(call):
+    from conftest import ZIP_BYTES
+
+    infos = zipfile.ZipFile(io.BytesIO(ZIP_BYTES)).infolist()
+    rows = await _album_rows(call, {"path": "/photos/album.zip"})
+    members = [r for r in rows if r["record"] == "both"]
+    assert [r["name"] for r in members] == ["readme.txt", "list.txt"]
+    assert [(r["offset"], r["compressed_size"]) for r in members] == [(i.header_offset, i.compress_size)
+                                                                       for i in infos]
+    assert any(r["record"] == "eocd" for r in rows)
+    tail = await _album_rows(call, {"path": "/photos/album.zip", "offset": len(ZIP_BYTES) - 22})
+    assert [r["record"] for r in tail] == ["eocd"] and tail[0]["offset"] == len(ZIP_BYTES) - 22
+    disk = await _album_rows(call, {"disk_offset": 0, "length": "0x10000"})
+    found = [r for r in disk if r["record"] == "both"]
+    assert [r["name"] for r in found] == ["readme.txt", "list.txt"]
+    start = found[0]["offset"] - infos[0].header_offset  # the file's place on the disk
+    assert start >= 512 and [r["offset"] - start for r in found] == [i.header_offset for i in infos]
+    help_ = srv.ANALYSIS_HELP["zipscan"]
+    assert "f4d8fc2" in help_ and "does not decompress" in help_ and "CRC" in help_
+
+
+@pytest.mark.parametrize("bad, why", [
+    ({}, "zipscan needs path"), ({"path": "/a.zip", "disk_offset": 0}, "zipscan needs path"),
+    ({"length": 10}, "zipscan needs path"), ({"disk_offset": 0, "offset": 4}, "offset is into path"),
+    ({"path": 3}, "zipscan path: one file"), ({"path": " "}, "zipscan path: one file"),
+    ({"path": "/a.zip", "offset": -1}, "zipscan offset: a number"),
+    ({"path": "/a.zip", "length": "ten"}, "zipscan length: a number"),
+    ({"disk_offset": True}, "zipscan disk_offset: a number"), ({"path": "/a.zip", "name": "x"}, "does not take name"),
+])
+async def test_zipscan_checks_its_options(call, bad, why):
+    with pytest.raises(ToolFailed, match=re.escape(why)):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="zipscan", options=bad)
+
+
+async def test_zipscan_only_where_cdexp_declares_it(call, monkeypatch):
+    older = await _without("zipscan")
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no zipscan support.*f4d8fc2"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="zipscan", options={"path": "/a.zip"})
+    help_ = await call("cdexp_analysis_help", kind="zipscan")
+    assert help_["formats"] == ["csv", "json"] and help_["options"] == ["disk_offset", "length", "offset", "path"]

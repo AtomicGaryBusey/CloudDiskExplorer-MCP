@@ -92,14 +92,16 @@ class CdexpClient:
         data, _ = await self.request("POST", *segments, body=body if body is not None else {})
         return data
 
-    async def chunks(self, segments: tuple[str, ...], ticket: str) -> AsyncIterator[bytes]:
-        """A ticketed download's bytes as they arrive. Stopping early closes the connection, which ends the
+    async def chunks(self, segments: tuple[str, ...], ticket: str,
+                     params: dict[str, Any] | None = None) -> AsyncIterator[bytes]:
+        """A ticketed download's bytes as they arrive (params: more query parameters, such as a range). Stopping early closes the connection, which ends the
         download server-side. The response has no Content-Length by design: the end is known only by
         reading to it, and a reset after the headers is an error, never a short file."""
         base, _, _ = await self._connection()
         try:
             async with httpx.AsyncClient(base_url=base, timeout=TIMEOUT) as http:
-                async with http.stream("GET", api_path(*segments), params={"ticket": ticket}) as response:
+                async with http.stream("GET", api_path(*segments), params={**(_query(params) or {}),
+                                                                       "ticket": ticket}) as response:
                     if response.status_code >= 400:
                         await response.aread()
                         raise _error(response)
@@ -110,10 +112,12 @@ class CdexpClient:
                 raise self._unreachable(exc) from None
             raise CdexpApiError(0, "read_failed", f"the download was cut off ({type(exc).__name__})") from None
 
-    async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int) -> tuple[bytes, bool]:
-        """Bytes [offset, offset + max_bytes) of a ticketed download, and whether more followed."""
+    async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int,
+                       params: dict[str, Any] | None = None) -> tuple[bytes, bool]:
+        """Bytes [offset, offset + max_bytes) of a ticketed download (offset counted from the first byte it
+        sends), and whether more followed."""
         skipped, kept = 0, bytearray()
-        stream = self.chunks(segments, ticket)
+        stream = self.chunks(segments, ticket, params)
         try:
             async for chunk in stream:
                 if skipped < offset:

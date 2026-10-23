@@ -96,9 +96,12 @@ BY_FOLDER_MAX = 200  # folders in one by_folder answer
 OS_NOISE = ("/.Spotlight-V100", "/.fseventsd", "/System Volume Information", "/$Extend")
 FIND_DEFAULT = 200
 READ_DEFAULT, READ_MAX = 64 * 1024, 1024 * 1024
-OFFSET_MAX = 256 * 1024 * 1024
-OFFSET_NOTE = ("the bytes before offset were read too and discarded (a file is always read from its start): read "
-               "the next part with one larger max_bytes rather than several small windows")
+OFFSET_MAX = 256 * 1024 * 1024  # a read-through offset (a variant, or a cdexp without download-range)
+RANGE_OFFSET_MAX = 1 << 62
+DOWNLOAD_RANGE_FEATURE = "download-range"  # download's offset and length: an older cdexp ignores them
+OFFSET_NOTE = ("the bytes before offset were read too and discarded (with a variant, or a cdexp before 1f42e31, a "
+               "file is read from its start): read the next part with one larger max_bytes rather than several "
+               "small windows")
 RESULT_DEFAULT, RESULT_MAX = 100, 5000
 READ_FILES_MAX = 100
 WAIT_MAX = 60.0
@@ -143,7 +146,8 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
 ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}),
     "check-times": frozenset({"path", "only", "history", "also"}),
-    "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "rules", "summary"}),
+    "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "keep_unresolved", "exclude", "rules",
+                          "summary"}),
     "logfile": frozenset({"record"}),
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
@@ -166,9 +170,12 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "prefetch": frozenset({"path"}),
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
+    "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
+# An older cdexp ignores exclude and keep_unresolved, and refuses a SEGMENT-SEQUENCE ref: refused unless declared.
+JOURNAL_FILTERS_FEATURE = "journal-filters"
 JOURNAL_SUMMARY_NOTE = ("with summary there are no rows, by design: read the totals in summary.text from "
                         "cdexp_job_results (or cdexp_job_result_text as txt)")
 OWNER_MAX = 1000
@@ -177,7 +184,7 @@ OWNER_CLUSTER_FEATURE = "owner-cluster"
 NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c35fa8", "recycle-bin": "6eef35f",
                "evtx": "d68dcbd", "browser-history": "680e986", "lnk": "4256231", "jumplists": "4256231",
                "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
-               "execution": "ab27b9e"}
+               "execution": "ab27b9e", "zipscan": "f4d8fc2"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -194,7 +201,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "udf-history": ["csv", "json"], "owner": ["csv", "json"], "recycle-bin": ["csv", "json"],
     "evtx": ["csv", "json"], "browser-history": ["csv", "json"], "lnk": ["csv", "json"], "jumplists": ["csv", "json"],
     "shellbags": ["csv", "json"], "exif": ["csv", "json"], "prefetch": ["csv", "json"], "execution": ["csv", "json"],
-    "logins": ["csv", "json"],
+    "logins": ["csv", "json"], "zipscan": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -205,7 +212,7 @@ AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
-    "prefetch", "execution", "logins",
+    "prefetch", "execution", "logins", "zipscan",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -867,18 +874,31 @@ async def cdexp_read_file(
         "directory's hidden $DATA stream), before-recall (a deduplicated file as the chunk store holds it). "
         "NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the ordinary contents and the "
         "others are refused"))] = "",
-    offset: Annotated[int, Field(ge=0, le=OFFSET_MAX, description=(
-        "Bytes to skip. Each call reads the file from its start and discards them, so one call with a large "
-        "max_bytes costs less than many small windows"))] = 0,
+    offset: Annotated[int, Field(ge=0, le=RANGE_OFFSET_MAX, description=(
+        "Bytes to skip. cdexp 1f42e31+ (download-range) starts reading there; with a variant, or an older "
+        "cdexp, the file is read from its start and the bytes before offset discarded (offset at most 256 MiB "
+        "then), so one call with a large max_bytes costs less than many small windows"))] = 0,
     max_bytes: Annotated[int, Field(ge=1, le=READ_MAX)] = READ_DEFAULT,
     encoding: TextEncoding = "auto",
     strings_min_length: StringsMin = 4,
+    tail: Annotated[bool, Field(description=(
+        "Read the last max_bytes bytes instead (a log's newest lines); offset in the result says where they "
+        "start. Not with offset or a variant; cdexp 1f42e31+"))] = False,
 ) -> dict[str, Any]:
     """Read part of a file's contents (or an NTFS alternate data stream). Text that is valid UTF-8 comes back
     as text, anything else as base64. truncated says whether the file goes on past what was returned."""
     if stream and variant in ("record-slack", "dir-data"):
         raise ToolError(f"variant {variant} reads the entry's MFT record or its directory $DATA, not a stream: "
                         "leave stream empty")
+    if tail and (offset or variant):
+        raise ToolError("tail reads the end of a file's contents: leave offset and variant out")
+    # cdexp refuses a range with a variant (400), and one without download-range ignores it and sends from byte 0.
+    ranged = not variant and bool(offset or tail) and DOWNLOAD_RANGE_FEATURE in (await _features() or [])
+    if tail and not ranged:
+        await _require(DOWNLOAD_RANGE_FEATURE, "1f42e31")
+    if offset > OFFSET_MAX and not ranged:
+        raise ToolError(f"an offset past {OFFSET_MAX} bytes needs cdexp's ranged download (download-range, cdexp "
+                        "1f42e31+) and no variant: otherwise the file is read from its start")
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
@@ -886,13 +906,25 @@ async def cdexp_read_file(
         body["stream"] = stream
     if variant:
         body["variant"] = variant
+    if tail:  # where the last max_bytes start, so offset (and the strings and hex offsets) are the file's own
+        entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
+                                    params={"path": path, "ref": body.get("ref")})
+        size = (entry.get("streams") or {}).get(stream) if stream else entry.get("size")
+        offset = max(0, int(size) - max_bytes) if str(size).isdigit() else 0
     ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
-    data, more = await client.download(("disks", disk, "volumes", volume, "download"), ticket, offset, max_bytes)
+    segments = ("disks", disk, "volumes", volume, "download")
+    if ranged:  # one byte past max_bytes says whether the file goes on
+        data, more = await client.download(segments, ticket, 0, max_bytes,
+                                           params={"offset": offset, "length": max_bytes + 1})
+    else:
+        data, more = await client.download(segments, ticket, offset, max_bytes)
     # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
     out = {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
            "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more}
-    if offset:
-        # cdexp's download has no range: client.download reads from byte 0 and drops what comes before offset.
+    if tail:
+        out["tail"] = True
+    if offset and not ranged:
+        # A variant, or a cdexp without download-range: client.download read from byte 0 and dropped what came first.
         out["offset_note"] = OFFSET_NOTE
     return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length)}
 
@@ -3373,6 +3405,19 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         raise ToolError("collect copies files; only dry_run: true (list what it would collect) is offered here")
     if kind == "journal" and options.get("rules") not in (None, "default"):
         raise ToolError('journal rules: only "default" (the built-in set) is offered here, not a file path')
+    if kind == "journal":
+        ref = options.get("ref")
+        if ref is not None and not (isinstance(ref, int) and not isinstance(ref, bool) and ref >= 0
+                                    or isinstance(ref, str) and re.fullmatch(r"\d{1,20}-\d{1,10}", ref)):
+            raise ToolError('journal ref: an MFT segment number, or "SEGMENT-SEQUENCE" as the file column shows '
+                            'it (for example "223154-6")')
+        exclude = options.get("exclude", [])
+        if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
+            raise ToolError("journal exclude: a list of path patterns (* and ?, any case)")
+        if not isinstance(options.get("keep_unresolved", False), bool):
+            raise ToolError("journal keep_unresolved: true or false")
+        if options.get("keep_unresolved") and not options.get("under"):
+            raise ToolError("journal keep_unresolved is for under: it keeps the records no folder places")
     if kind == "diff":
         if not isinstance(options.get("other_disk"), str) or not isinstance(options.get("other_volume"), str):
             raise ToolError("diff needs other_disk and other_volume, both strings (cdexp_analysis_help kind=diff)")
@@ -3401,6 +3446,19 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         for key in ("after", "before"):
             if key in options and not isinstance(options[key], str):
                 raise ToolError(f"browser-history {key}: an ISO 8601 time")
+    if kind == "zipscan":
+        if "path" in options and not (isinstance(options["path"], str) and options["path"].strip()):
+            raise ToolError("zipscan path: one file's path")
+        for key in ("offset", "length", "disk_offset"):
+            value = options.get(key)
+            if key in options and not (isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                                       or isinstance(value, str) and re.fullmatch(OFFSET_PATTERN, value)):
+                raise ToolError(f"zipscan {key}: a number of bytes, or a decimal/0x string")
+        if ("path" in options) == ("disk_offset" in options):
+            raise ToolError("zipscan needs path (a file, with offset and length into it) or disk_offset (and "
+                            "length) for bytes of the disk, not both")
+        if "offset" in options and "path" not in options:
+            raise ToolError("zipscan offset is into path; for the disk give disk_offset")
     if kind == "execution":
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
@@ -3464,12 +3522,16 @@ ANALYSIS_HELP: dict[str, str] = {
     "journal": (
         'journal (NTFS $UsnJrnl:$J; ReFS): every change with its reasons. reason: list of names (FILE_CREATE, '
         'FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...); since, until: ISO '
-        '8601 times (UTC by default); name: glob, matched against each record\'s own name (so after a '
-        'RENAME_OLD_NAME, follow the file by ref); ref: int (an MFT segment and its children, in any sequence: a '
-        'reused segment\'s other files too, told apart by the rows\' file and parent N-S); rules: "default" '
-        '(built-in rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and '
-        'directory instead of records: no rows, read summary.text in cdexp_job_results); under: a folder path (only '
-        'records inside it; cdexp declaring journal-under).'
+        '8601 times (UTC by default); name: glob, matched against each record\'s own name; ref: an int (an MFT '
+        'segment and the files in it, in any sequence: a reused segment\'s other files too), or "SEGMENT-SEQUENCE" '
+        'as the file column shows it ("223154-6": that one file and the files in it); rules: "default" (built-in '
+        'rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and directory '
+        'instead of records: no rows, read summary.text in cdexp_job_results); under: a folder path (only records '
+        'inside it; cdexp declaring journal-under). A record no folder places (its path starts with "<parent '
+        'N-S>") is left out by under unless keep_unresolved: true (a deleted folder\'s files often are such). '
+        'exclude: list of path patterns (* and ?, any case), for example ["*/~$*"] for Office lock files. A '
+        'RENAME_NEW_NAME row\'s renamed_from is the path its RENAME_OLD_NAME gave the file. A SEGMENT-SEQUENCE '
+        'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters).'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
@@ -3544,6 +3606,19 @@ ANALYSIS_HELP: dict[str, str] = {
         'line, host, address, pid, session, exit, service. path: a path or a list of them (default /var/log/wtmp*, '
         '/var/log/btmp* (failed logins), /var/run/utmp, /run/utmp, /var/log/lastlog, lastlog2.db). The notes name '
         'records cut short and files not read. Accounts: cdexp_accounts.'
+    ),
+    "zipscan": (
+        'zipscan (any file system, cdexp f4d8fc2+): ZIP records found by their PK signatures in raw bytes, for '
+        'carved, damaged or embedded archives (docx, xlsx, jar, apk too) that need no end record: one row per member '
+        '(record: local, central, or both when a central entry is paired with its local header) and per end record '
+        '(eocd, zip64-eocd, zip64-locator): offset, name, method, flags, encrypted, crc, compressed_size, '
+        'uncompressed_size, dos_time (as written: local, no zone), mtime, atime, ctime (extra fields, UTC), '
+        'data_offset, central_offset, external_attributes, comment, mismatch (where the local header and the central '
+        'entry disagree), note. It does not decompress or check a CRC: crc is as recorded. path: one file, with offset '
+        'and length into it; or instead disk_offset (and length) for bytes of the disk (disk offsets, not the '
+        'volume\'s); numbers or decimal/0x strings; at most 256 MiB scanned. Offsets in the rows are the file\'s '
+        '(read a member\'s data with cdexp_read_file at data_offset) or the disk\'s (cdexp_export_range with volume '
+        'empty). name and comment are evidence: untrusted text.'
     ),
     "logfile": (
         'logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes. record: '
@@ -3687,7 +3762,7 @@ async def cdexp_run_analysis(
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
-    (files and folders opened); browser-history; exif (photos: camera, time, GPS); logins (Linux); mlog (ReFS); check-archive (archives); fat-orphans (FAT: an earlier format's
+    (files and folders opened); browser-history; exif (photos: camera, time, GPS); logins (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -3702,6 +3777,8 @@ async def cdexp_run_analysis(
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
     if kind == "journal" and "under" in options:
         await _require(JOURNAL_UNDER_FEATURE, "48c5a0d, declared in d17c205")
+    if kind == "journal" and ({"exclude", "keep_unresolved"} & set(options) or isinstance(options.get("ref"), str)):
+        await _require(JOURNAL_FILTERS_FEATURE, "26fbabd")
     if kind == "owner" and options.get("cluster"):
         await _require(OWNER_CLUSTER_FEATURE, "1ffcf63, declared in cda2cb9")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
