@@ -149,7 +149,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}),
     "check-times": frozenset({"path", "only", "history", "also"}),
     "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "keep_unresolved", "exclude", "rules",
-                          "summary"}),
+                          "summary", "closes_only"}),
     "logfile": frozenset({"record"}),
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
@@ -163,7 +163,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset(),
-    "evtx": frozenset({"path", "ids", "providers", "after", "before"}),
+    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort"}),
     "browser-history": frozenset({"path", "kinds", "after", "before"}),
     "lnk": frozenset({"path"}),
     "jumplists": frozenset({"path"}),
@@ -181,6 +181,9 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
 JOURNAL_UNDER_FEATURE = "journal-under"
 # An older cdexp ignores exclude and keep_unresolved, and refuses a SEGMENT-SEQUENCE ref: refused unless declared.
 JOURNAL_FILTERS_FEATURE = "journal-filters"
+# An older cdexp ignores closes_only (every record listed) and evtx's sort (each file in record order).
+JOURNAL_CLOSES_FEATURE, EVTX_SORT_FEATURE = "journal-closes", "evtx-sort"
+EVTX_SORTS = ("record", "time")
 JOURNAL_SUMMARY_NOTE = ("with summary there are no rows, by design: read the totals in summary.text from "
                         "cdexp_job_results (or cdexp_job_result_text as txt)")
 OWNER_MAX = 1000
@@ -385,6 +388,14 @@ def _source(name: Any, description: Any) -> Any:
         return SECRET_SOURCE.format(ref=_secret_disks[name])
     if _hide_sources():
         return HIDDEN_SOURCE
+    return _logged_source(name, description)
+
+
+def _logged_source(name: Any, description: Any) -> Any:
+    """What the export logs record of a disk's source. They are the examiner's and never reach the agent, so a blind
+    examination records cdexp's real (scrubbed) description; a secret disk still gets its placeholder."""
+    if name in _secret_disks:
+        return SECRET_SOURCE.format(ref=_secret_disks[name])
     return _visible(description) if isinstance(description, str) else description
 
 
@@ -545,6 +556,10 @@ def _size(entry: Any) -> int:
     return len(text) + 4 * (text.count(b"\n") + 1) + 2
 
 
+MATCH_OVERSIZED = ("this match is too large for a page: read length bytes at its offset with cdexp_read_file (a "
+                   "file's match) or cdexp_read_bytes (a disk's or volume's)")
+
+
 def _fit(entries: list[dict[str, Any]], budget: int = PAGE_BUDGET) -> list[dict[str, Any]]:
     """The leading entries that fit the page budget. One entry too large alone is replaced by its summary,
     and if even that is too large, by a note to read it with cdexp_stat."""
@@ -554,6 +569,9 @@ def _fit(entries: list[dict[str, Any]], budget: int = PAGE_BUDGET) -> list[dict[
         if used > budget:
             if i:
                 return entries[:i]
+            if "offset" in entry and "encoding" in entry:  # a search's match: where it is, to read it there
+                return [{**{k: entry[k] for k in ("offset", "encoding", "length", "pattern_index") if k in entry},
+                         "oversized": MATCH_OVERSIZED}]
             brief = {k: v for k, v in _brief(entry).items() if k in entry or k == "streams_total"}
             if _size(brief) <= budget:
                 return [{**brief, "oversized": "only the summary fits a page; cdexp_stat shows all of it"}]
@@ -1024,6 +1042,8 @@ def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, of
 
 
 RAW_MAX, HEXDUMP_MAX = 64 * 1024, 4096
+READ_RUNS_MAX, READ_RUNS_SECONDS_MAX = 256, 600  # runs cdexp_read_bytes reads in one call, and its time bound
+RUNS_LEFT_OUT = "the runs list did not fit a page beside the bytes: they are the runs given, read in that order"
 OFFSET_PATTERN = r"^(0|[1-9][0-9]{0,19}|0[xX][0-9a-fA-F]{1,16})$"
 Offset = Annotated[str, Field(pattern=OFFSET_PATTERN, description=(
     "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63)"))]
@@ -1048,7 +1068,9 @@ async def cdexp_read_bytes(
     runs: Annotated[str, Field(max_length=4096 * 44, description=(
         "Instead of offset and length: the byte runs of one file, read in this order and joined, as cdexp_hash_range "
         "takes them (\"OFFSET+LENGTH;...\", udf-history's data_runs as they are, with the same volume); at most 64 "
-        "KiB in all. Each run must lie inside the disk or volume and be read whole"))] = "",
+        "KiB and 256 runs in all. Each run must lie inside the disk or volume and be read whole"))] = "",
+    max_seconds: Annotated[float, Field(ge=1, le=READ_RUNS_SECONDS_MAX, description=(
+        "With runs: give up after this long, returning nothing (each run is one request)"))] = 60,
 ) -> dict[str, Any]:
     """Raw bytes at a byte offset of a disk or a volume, read-only, without an index: partition tables, boot
     sectors, file system headers, unallocated space, gaps between partitions. For a file's contents use
@@ -1057,7 +1079,7 @@ async def cdexp_read_bytes(
     await _require("raw-read", "415b92b")
     spans = _spans(offset, length, runs) if runs or offset is None else None
     if spans:
-        return await _read_runs(disk, volume, spans, encoding, strings_min_length)
+        return await _read_runs(disk, volume, spans, encoding, strings_min_length, max_seconds)
     length = length or 512
     if encoding == "hexdump" and length > HEXDUMP_MAX:
         raise ToolError(f"a hexdump holds at most {HEXDUMP_MAX} bytes: read less, or use encoding base64 or strings")
@@ -1078,8 +1100,12 @@ async def cdexp_read_bytes(
 
 
 async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encoding: str,
-                     strings_min_length: int) -> dict[str, Any]:
-    """cdexp_read_bytes over runs: each read whole through the bytes route, joined in the order given."""
+                     strings_min_length: int, max_seconds: float = 60) -> dict[str, Any]:
+    """cdexp_read_bytes over runs: each read whole through the bytes route, joined in the order given. The whole
+    result fits a page: the runs list is left out (runs_total kept) when it does not fit beside the bytes."""
+    if len(spans) > READ_RUNS_MAX:
+        raise ToolError(f"runs has {len(spans)} runs: cdexp_read_bytes reads at most {READ_RUNS_MAX}. Hash or export "
+                        "them whole with cdexp_hash_range or cdexp_export_range, or read them in parts")
     total = sum(n for _, n in spans)
     if total > RAW_MAX:
         raise ToolError(f"the runs total {total} bytes: cdexp_read_bytes reads at most {RAW_MAX} (64 KiB). Hash or "
@@ -1089,23 +1115,39 @@ async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encod
                         "strings")
     size = await _range_size(disk, volume, spans[0][0])
     _check_runs(volume, size, spans)
-    pieces = []
-    for i, (start, length) in enumerate(spans):
-        params: dict[str, Any] = {"offset": str(start), "length": length, **({"volume": volume} if volume else {})}
-        data, _ = await client.get("disks", disk, "bytes", params=params)
-        piece = base64.b64decode(data.get("base64") or "")
-        if len(piece) != length:
-            raise ToolError(f"runs[{i}] ({start}+{length}) gave {len(piece)} of its {length} bytes: every run must "
-                            "be read whole")
-        pieces.append(piece)
+    pieces: list[bytes] = []
+    try:
+        async with asyncio.timeout(max_seconds):
+            for i, (start, length) in enumerate(spans):
+                params: dict[str, Any] = {"offset": str(start), "length": length,
+                                          **({"volume": volume} if volume else {})}
+                data, _ = await client.get("disks", disk, "bytes", params=params)
+                piece = base64.b64decode(data.get("base64") or "")
+                if len(piece) != length:
+                    raise ToolError(f"runs[{i}] ({start}+{length}) gave {len(piece)} of its {length} bytes: every run "
+                                    "must be read whole")
+                pieces.append(piece)
+    except TimeoutError:
+        raise ToolError(f"{len(pieces)} of the {len(spans)} runs were read within max_seconds ({max_seconds:g} s): "
+                        "nothing is returned; raise max_seconds, or give fewer runs") from None
     raw = b"".join(pieces)
-    out = {"_untrusted": UNTRUSTED, "volume": volume or None, "runs": _run_list(spans), "length": total,
-           "read": len(raw), "size": size, "nonzero": len(raw) - raw.count(0), **_overlaps(spans)}
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "runs_total": len(spans),
+                           "length": total, "read": len(raw), "size": size, "nonzero": len(raw) - raw.count(0),
+                           **_overlaps(spans)}
     base = await _volume_start(disk, volume)
     if base is not None:
         out["volume_disk_offset"] = base
+    listed = {"runs": _run_list(spans)}
     if encoding == "hexdump":
-        return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, 0)}
+        encoded: dict[str, Any] = {"encoding": "hexdump", "hexdump": _hexdump(raw, 0)}  # 4 KiB: about 25 KB
+    else:
+        encoded = _encode(raw, encoding, 0, strings_min_length)  # type: ignore[arg-type]
+    if _size({**out, **listed, **encoded}) <= PAGE_BUDGET:
+        out.update(listed)
+    else:
+        out["runs_left_out"] = RUNS_LEFT_OUT
+    if encoding == "hexdump":
+        return {**out, **encoded}
     encoded = _fit_bytes(out, raw, encoding, 0, strings_min_length)  # type: ignore[arg-type]
     if "cut_to_fit" in encoded:
         del encoded["next_offset"]  # an offset into joined runs is no offset of the disk: say how to go on instead
@@ -1669,7 +1711,9 @@ async def cdexp_search_file(
     distinct: Annotated[bool, Field(description=(
         "Counts, and each distinct match text (exact bytes) with its count and first offset: the max_matches "
         "most frequent, for one IP or name repeated thousands of times"))] = False,
-    groups: Annotated[bool, Field(description="regex: each match also gives its capture groups")] = False,
+    groups: Annotated[bool, Field(description=(
+        "regex: each match also gives its capture groups (at most 32; 4096 characters of them in all, then "
+        "groups_cut)"))] = False,
 ) -> dict[str, Any]:
     """Search inside one file (a log, a registry hive, a pagefile, a mailbox, a virtual disk) for text,
     reading it as a stream: each match's byte offset, the form it was found in, and context. Read around an
@@ -1680,6 +1724,9 @@ async def cdexp_search_file(
     if groups and (not regex or count_only or distinct):
         raise ToolError("groups is for a regex's matches: not with a literal, count_only or distinct")
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
+    if groups and patterns[0].pattern.groups > textutil.GROUPS_MAX:
+        raise ToolError(f"the pattern has {patterns[0].pattern.groups} capture groups: groups gives at most "
+                        f"{textutil.GROUPS_MAX}; make the others non-capturing with (?:...)")
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
@@ -2874,9 +2921,11 @@ def _cut_text(value: Any, limit: int) -> Any:
     return value
 
 
-def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_BUDGET) -> None:
+def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_BUDGET,
+                oversized: dict[str, str] | None = None) -> None:
     """Fit the result to `budget`: halve the longest of the findings' `keys` lists, saying so in KEY_total; then cut
-    long text, marked; then, largest first, put a note in place of a finding still too large."""
+    long text, marked; then, largest first, put a note in place of a finding still too large: oversized's note for
+    the finding's system (its `system` kept beside it), else the registry's."""
     while _size(data) > budget:
         lists = [(f, k) for f in data.get("found", []) for k in keys if isinstance(f.get(k), list) and len(f[k]) > 1]
         if not lists:
@@ -2893,19 +2942,25 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
     found = data.get("found")
     while _size(data) > budget and isinstance(found, list) and any("oversized" not in f for f in found):
         largest = max((i for i, f in enumerate(found) if "oversized" not in f), key=lambda i: _size(found[i]))
-        found[largest] = {"oversized": TRIM_NOTES["oversized"]}
+        system = found[largest].get("system")
+        if isinstance(system, str) and system in (oversized or {}):
+            found[largest] = {"system": system, "oversized": oversized[system]}  # type: ignore[index]
+        else:
+            found[largest] = {"oversized": TRIM_NOTES["oversized"]}
 
 
 async def _windows_findings(disk: str, volume: str, route: str, times: frozenset[str],
                             lists: tuple[str, ...], since: str = "2f45384",
-                            within: dict[str, frozenset[str]] | None = None) -> dict[str, Any]:
+                            within: dict[str, frozenset[str]] | None = None,
+                            oversized: dict[str, str] | None = None) -> dict[str, Any]:
     await _require(route, since)
     data, _ = await client.get("disks", disk, "volumes", volume, route)
     found = data.get("found", [])
     _utc_times(found, times, within)
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         data["caution"] = LOCATION_CAUTION
-    _trim_lists(data, lists, PAGE_BUDGET - 2000)  # room for _untrusted, and cdexp_network's where_else
+    # Room for _untrusted, and cdexp_network's where_else. In a thread: each halving serialises the whole result.
+    await asyncio.to_thread(_trim_lists, data, lists, PAGE_BUDGET - 2000, oversized)
     return {"_untrusted": UNTRUSTED, **data}
 
 
@@ -2922,7 +2977,9 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     never the hash, with last_change and expires as YYYY-MM-DD and *_days in days. Needs the volume's index; a
     file that cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real:
     Windows keeps those logons elsewhere."""
-    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups"))
+    # A Linux finding's notes (one per account shadow names and passwd does not) and sudoers are lists to trim too.
+    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups", "notes", "sudoers"),
+                                  oversized={"linux": LINUX_OVERSIZED_NOTE})
     found = out.get("found") or []
     if any(f.get("system") == "linux" and f.get("error") for f in found):
         out["note"] = LINUX_UNREAD_NOTE
@@ -2932,6 +2989,8 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
 
 
 LINUX_ACCOUNTS_FEATURE = "linux-accounts"
+LINUX_OVERSIZED_NOTE = ("too large for a page even with its lists and text cut: read /etc/passwd, /etc/group, "
+                        "/etc/shadow and /etc/sudoers (and /etc/sudoers.d) with cdexp_read_file")
 NO_SAM_NOTE = ("no SAM hive found on this volume: on Linux the accounts are in /etc/passwd, /etc/shadow and "
                "/etc/group (with their backups /etc/passwd-, /etc/shadow- and /etc/group-): read them with "
                "cdexp_read_file")
@@ -3551,6 +3610,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             raise ToolError("journal exclude: a list of path patterns (* and ?, any case)")
         if not isinstance(options.get("keep_unresolved", False), bool):
             raise ToolError("journal keep_unresolved: true or false")
+        if not isinstance(options.get("closes_only", False), bool):
+            raise ToolError("journal closes_only: true or false")
         if options.get("keep_unresolved") and not options.get("under"):
             raise ToolError("journal keep_unresolved keeps the records whose folder is unresolved within under: give under, "
                             "or leave keep_unresolved out (without under, every record is listed, unresolved ones too)")
@@ -3614,6 +3675,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         for key in ("after", "before"):
             if key in options and not isinstance(options[key], str):
                 raise ToolError(f"evtx {key}: an ISO 8601 time")
+        if options.get("sort", "record") not in EVTX_SORTS:
+            raise ToolError('evtx sort: "record" (each file in record order) or "time" (every file\'s rows by '
+                            'time_created)')
     if kind == "check-times" and "also" in options:
         also = options["also"]
         if not isinstance(also, list) or not all(isinstance(item, str) for item in also):
@@ -3630,7 +3694,10 @@ ANALYSIS_HELP: dict[str, str] = {
         "recycle-bin (any file system, cdexp 6eef35f+): every item the Recycle Bin's records name, from each INFO2 "
         '(Windows XP and earlier) and $I file (Vista and later) the index has, live or deleted: original_path, '
         'deleted (UTC), size, format, user (the SID folder), record and drive (INFO2), purged, contents (the Dc1.exe '
-        'or $R... copy beside it) and contents_kind (file, dir, file (deleted), not on the volume). No options.'
+        'or $R... copy beside it) and contents_kind (file, dir, file (deleted), not on the volume; on NTFS with '
+        'feature recycle-bin-shadows, the shadow copies that still hold it, as "in shadow copy 1@vss1 (a folder)": '
+        'browse that volume label). A $I record does not say whether the item was a folder; a folder\'s size is '
+        'the total of its contents. No options.'
     ),
     "owner": (
         "owner (any file system, cdexp 7c35fa8+): which file's data covers each byte offset: one row per file (path, "
@@ -3662,7 +3729,8 @@ ANALYSIS_HELP: dict[str, str] = {
     "journal": (
         'journal (NTFS $UsnJrnl:$J; ReFS): every change with its reasons. reason: list of names (FILE_CREATE, '
         'FILE_DELETE, RENAME_OLD_NAME, RENAME_NEW_NAME, DATA_OVERWRITE, BASIC_INFO_CHANGE, ...); since, until: ISO '
-        '8601 times (UTC by default); name: glob, matched against each record\'s own name; ref: an int (an MFT '
+        '8601 times (UTC by default); name: glob, matched against each record\'s own name (journal-renames: also '
+        'a RENAME_NEW_NAME row whose renamed_from ends in a matching name, so the new name is kept too); ref: an int (an MFT '
         'segment and the files in it, in any sequence: a reused segment\'s other files too), or "SEGMENT-SEQUENCE" '
         'as the file column shows it ("223154-6": that one file and the files in it); rules: "default" (built-in '
         'rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and directory '
@@ -3671,7 +3739,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'N-S>") is left out by under unless keep_unresolved: true (a deleted folder\'s files often are such). '
         'exclude: list of path patterns (* and ?, any case), for example ["*/~$*"] for Office lock files. A '
         'RENAME_NEW_NAME row\'s renamed_from is the path its RENAME_OLD_NAME gave the file. A SEGMENT-SEQUENCE '
-        'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters).'
+        'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters). closes_only: bool '
+        '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
+        'a change still open when the disk was copied is not listed.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
@@ -3681,7 +3751,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'of event IDs (for example [4624, 4625, 4634] logons, [7045] services installed, [1102] log cleared; '
         'System: [6005, 6006, 6008] event log started, stopped, unexpected shutdown, [20001, 20003] device '
         'installs (UserPnp), [113] a disc burned with Windows\' own burning (cdrom)); '
-        'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601. The notes name '
+        'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601; sort (evtx-sort): '
+        '"record" (default: each file in record order) or "time" (every file\'s rows by time_created; past a million '
+        'rows or 512 MiB, record order with a note). The notes name '
         'damaged chunks and records; the summary counts files, records, shown, recovered and problems. data is '
         'evidence: untrusted text.'
     ),
@@ -3757,7 +3829,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'ext-deleted (ext only, cdexp a91f4c8+): one row per deleted inode: inode, kind, permissions, uid, gid, size, '
         'links, deleted (UTC dtime, or on the orphan list: deleted while open), modified/changed/accessed/created '
         '(UTC), names (each name the journal\'s directory copies give, with its block, live or slack, and sequences: '
-        'one inode number can have held several files over time), journal_copies, earlier_size, earlier_extents, '
+        'one inode number can have held several files over time; with ext-likely-name in journal order, the likely '
+        'one at deletion marked), likely_name (ext-likely-name: the name live in the last directory copy committed '
+        'before deletion; none for a file made and removed between two commits), journal_copies, earlier_size, earlier_extents, '
         'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
         'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
         'free now (it may still have been overwritten while free); "partly reallocated" or "reallocated" means some '
@@ -3961,6 +4035,10 @@ async def cdexp_run_analysis(
         await _require(JOURNAL_UNDER_FEATURE, "48c5a0d, declared in d17c205")
     if kind == "journal" and ({"exclude", "keep_unresolved"} & set(options) or isinstance(options.get("ref"), str)):
         await _require(JOURNAL_FILTERS_FEATURE, "26fbabd")
+    if kind == "journal" and "closes_only" in options:
+        await _require(JOURNAL_CLOSES_FEATURE, "ab2a9d3")
+    if kind == "evtx" and "sort" in options:
+        await _require(EVTX_SORT_FEATURE, "a632beb, declared in 3fbfd7d")
     if kind == "owner" and options.get("cluster"):
         await _require(OWNER_CLUSTER_FEATURE, "1ffcf63, declared in cda2cb9")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
@@ -4174,7 +4252,7 @@ async def cdexp_export(
     volume_info = next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None)
     if volume_info is None:
         raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
-    sources = {d.get("name"): _source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
+    sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     try:
         base = export.root()
         everything = await asyncio.to_thread(export.root_log, base)
@@ -4193,7 +4271,7 @@ async def cdexp_export(
         "record": "export", "job": job["id"], "started_at": _utc_now(), "purpose": purpose,
         "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted},
         "folder": str(target), "disk_source": sources.get(disk),
-        "image": {k: (_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"}, "volume": volume_info,
+        "image": {k: (_logged_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"}, "volume": volume_info,
         "cdexp_version": info.get("version"),
         "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
         "examiner": {"host": platform.node(), "account": getpass.getuser()},
@@ -4212,9 +4290,9 @@ async def _export_header(disk: str, volume: str) -> dict[str, Any]:
     """What an export's first record says of the image and of this server, as cdexp_export records it."""
     info, _ = await client.get("info")
     disk_info, _ = await client.get("disks", disk)
-    sources = {d.get("name"): _source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
+    sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     return {
-        "disk_source": sources.get(disk), "image": {k: (_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"},
+        "disk_source": sources.get(disk), "image": {k: (_logged_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"},
         # An at:OFFSET volume is not in the partition table's list: it has no entry there.
         "volume": next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None) if volume else None,
         "cdexp_version": info.get("version"),
@@ -4560,7 +4638,7 @@ async def cdexp_job_results(
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
     job's rows and pages the matching ones: matched counts them, rows_read says how many rows were read, and
-    capped is true when the job has more rows than were read."""
+    capped is true when the job has more rows than were read (timed_out too when matching took over 60 s)."""
     number = await _job_in(job_id)
     try:
         page, _ = await client.get("jobs", number, "result", params={"offset": 0 if where else offset,
@@ -4575,20 +4653,23 @@ async def cdexp_job_results(
                         f"{', '.join(sorted(map(str, known)))}")
     extra: dict[str, Any] = {}
     if where:
-        matching, read = [], 0
+        # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
+        found = _Matched(offset, offset + limit, time.monotonic() + JOB_WHERE_SECONDS)
+        read = 0
         while True:
             rows = page.get("rows", [])
-            read += len(rows)
-            matching += [r for r in rows if all(_passes(r.get(key), test) for key, test in where.items())]
-            if not rows or read >= total or read >= JOB_ROWS_READ_MAX:
+            read += await asyncio.to_thread(found.feed, rows, where)
+            if found.timed_out or not rows or read >= total or read >= JOB_ROWS_READ_MAX:
                 break
             try:
                 page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
             except CdexpApiError as exc:
                 raise ToolError(await _why_no_result(job_id, exc)) from None
-        rows = matching[offset:offset + limit]
-        extra = {"matched": len(matching), "rows_read": read, "capped": read < total}
-        count = len(matching)
+        rows = found.kept
+        extra = {"matched": found.count, "rows_read": read, "capped": read < total}
+        if found.timed_out:
+            extra["timed_out"] = True
+        count = found.count
     else:
         rows, count = page.get("rows", []), total
     if columns:
@@ -4598,7 +4679,10 @@ async def cdexp_job_results(
     end = offset + len(rows)
     out = {"_untrusted": UNTRUSTED, **page, "offset": offset, "rows": rows, **extra,
            "next_offset": end if end < count else None}
-    if extra.get("capped"):
+    if extra.get("timed_out"):
+        out["capped_note"] = (f"matching stopped after {JOB_WHERE_SECONDS} s, at rows_read: matching rows after it are "
+                              "not counted or listed; narrow the analysis's own options, or test fewer columns")
+    elif extra.get("capped"):
         out["capped_note"] = (f"only the first {JOB_ROWS_READ_MAX} rows were read: matching rows after them are not "
                               "counted or listed; narrow the analysis's own options to have fewer rows")
     here = _cli_words({"summary": page.get("summary"), "rows": rows})
@@ -4610,6 +4694,28 @@ async def cdexp_job_results(
 
 
 JOB_ROWS_READ_MAX = 50_000  # rows of one job that cdexp_job_results reads to match `where`
+JOB_WHERE_SECONDS = 60  # matching `where` stops after this long, saying where it got to
+
+
+class _Matched:
+    """cdexp_job_results' `where` over pages of rows: counts every matching row, and keeps only those from the
+    first-th to before the last-th (the page asked for). Fed in a worker thread; past the deadline it stops."""
+
+    def __init__(self, first: int, last: int, deadline: float):
+        self.first, self.last, self.deadline = first, last, deadline
+        self.count, self.kept, self.timed_out = 0, [], False
+
+    def feed(self, rows: list[Any], where: dict[str, Any]) -> int:
+        """Match rows in order; the number of rows looked at (fewer than given once the deadline has passed)."""
+        for i, row in enumerate(rows):
+            if i % 256 == 0 and time.monotonic() > self.deadline:
+                self.timed_out = True
+                return i
+            if all(_passes(row.get(key), test) for key, test in where.items()):
+                if self.first <= self.count < self.last:
+                    self.kept.append(row)
+                self.count += 1
+        return len(rows)
 
 
 def _cell_text(value: Any) -> str:

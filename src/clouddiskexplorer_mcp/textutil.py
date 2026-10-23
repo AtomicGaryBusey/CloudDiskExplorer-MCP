@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 import re
-from typing import Iterator, Literal
+from typing import Any, Iterator, Literal
 
 Encoding = Literal["auto", "utf-8", "utf-16le", "utf-16be", "cp1252", "latin-1", "base64", "hex", "strings"]
 
@@ -175,6 +175,8 @@ DISTINCT_KEY = 256       # bytes of a match that make its key: longer matches ar
 
 
 LITERALS_MAX = 64  # literals in one search
+GROUPS_MAX = 32  # capture groups in a regex searched with groups
+GROUPS_BUDGET = 4096  # characters of one match's group previews in all; past it they are cut, with groups_cut
 
 
 class Needle:
@@ -283,6 +285,8 @@ class Searcher:
         self.counts = {n.encoding: 0 for n in needles_}
         self.distinct: dict[tuple[str, bytes], list[int]] | None = {} if distinct else None
         self.other = {n.encoding: 0 for n in needles_}
+        if groups and any(n.pattern.groups > GROUPS_MAX for n in needles_):
+            raise ValueError(f"groups gives at most {GROUPS_MAX} capture groups: use (?:...) for the others")
         self.groups = groups
         self.hold = max((n.length or REGEX_SPAN) for n in needles_)
         self.buffer = b""
@@ -309,6 +313,24 @@ class Searcher:
         else:
             self.other[encoding] += 1
 
+    def _groups(self, spans: tuple[tuple[int, int], ...], encoding: str) -> dict[str, Any]:
+        """A kept match's capture groups (spans into the buffer; (-1, -1) for a group that did not take part) as
+        previews, each at most MATCH_PREVIEW characters and all of them together at most GROUPS_BUDGET: past it a
+        group is cut (to nothing, once the budget is spent), and groups_cut says so."""
+        shown: list[str | None] = []
+        left, cut = GROUPS_BUDGET, False
+        for a, b in spans:
+            if a < 0:
+                shown.append(None)
+                continue
+            # At most 4 bytes make one character of a preview: these bytes give MATCH_PREVIEW characters or more.
+            text = preview(self.buffer[a: min(b, a + 4 * MATCH_PREVIEW)], encoding)
+            if b - a > 4 * MATCH_PREVIEW or len(text) > min(MATCH_PREVIEW, left):
+                text, cut = text[:min(MATCH_PREVIEW, left)], True
+            left -= len(text)
+            shown.append(text)
+        return {"groups": shown, **({"groups_cut": True} if cut else {})}
+
     @property
     def full(self) -> bool:
         return len(self.matches) >= self.max_matches  # count_only keeps none, so is never full
@@ -325,8 +347,10 @@ class Searcher:
         end = self.start + len(self.buffer)
         limit = end if final else end - self.hold - self.context  # starts at or before this are decidable
         found = []
+        room = self.max_matches - len(self.matches)  # matches this feed can still keep
         for needle in self.needles:
             pos, barred = self.state(needle.encoding)
+            kept = 0  # this needle's matches decided in this feed (kept ones only, with align)
             if pos > end:  # still in the history before where this needle searches from (re would clamp pos)
                 continue
             waiting = False
@@ -355,8 +379,14 @@ class Searcher:
                         if self.distinct is not None:
                             self._tally(needle.encoding, m.group()[:DISTINCT_KEY], s, e - s)
                 else:
-                    found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos,
-                                  m.groups() if self.groups else None))
+                    # Only spans, and only for as many matches as can still be kept (with one more, which says that
+                    # one was left out and where): a group's bytes are copied only for a match that is kept.
+                    if kept < room:
+                        found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos,
+                                      m.regs[1:] if self.groups else None))
+                    elif kept == room:
+                        found.append((s, needle.encoding, m.start(), m.end(), barred and s == pos, None))
+                    kept += 1
                 pos, barred = e, e == s
             if not waiting:  # nothing more in what has arrived; a match can only start this near the end
                 low = end if final else end - (needle.length - 1 if needle.length else REGEX_SPAN)
@@ -381,7 +411,7 @@ class Searcher:
             if by_encoding[encoding].literals is not None:
                 match["pattern_index"] = by_encoding[encoding].which(self.buffer[a:b])
             if captured is not None:
-                match["groups"] = [None if g is None else preview(g, encoding)[:MATCH_PREVIEW] for g in captured]
+                match.update(self._groups(captured, encoding))
             if len(shown) > MATCH_PREVIEW:
                 match["match_cut"] = True  # read the rest with cdexp_read_file at offset, for length bytes
             self.matches.append(match)

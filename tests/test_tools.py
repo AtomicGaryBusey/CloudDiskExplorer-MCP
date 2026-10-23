@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections import Counter
 import io
 import random
 import re
+import threading
 import time
 import zipfile
 
@@ -4416,3 +4418,184 @@ async def test_mail_bodies_is_checked_and_needs_its_feature(call, monkeypatch):
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no mail-bodies support.*c54081b"):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"bodies": True})
+
+
+# -- review 16 -----------------------------------------------------------------------------------
+
+async def test_search_file_groups_have_a_budget_and_a_cap(call, texts):
+    # Review 16: 60 groups each capturing 800 bytes made one match of about 50 KB, which _fit replaced with a note
+    # that lost its offset. Now at most 32 groups, with 4096 characters of them in all.
+    await call("cdexp_index_volume", disk="disguised", volume="0", wait_seconds=30)
+    args = {"disk": "disguised", "volume": "0", "path": "/photos/notes.txt", "regex": True, "groups": True,
+            "max_matches": 1}
+    out = await call("cdexp_search_file", **args, pattern=r"(?=([\s\S]{800}))" * 32 + "plain")
+    match, = out["matches"]
+    assert match["offset"] == 0 and match["length"] == 5 and match["groups_cut"] is True
+    assert sum(len(g) for g in match["groups"]) == srv.textutil.GROUPS_BUDGET
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+    with pytest.raises(ToolFailed, match="33 capture groups: groups gives at most 32"):
+        await call("cdexp_search_file", **args, pattern="(p)" * 33)
+    assert (await call("cdexp_search_file", **{**args, "groups": False}, pattern="(p)" * 33))["matches"] == []
+
+
+def test_a_match_too_large_for_a_page_keeps_where_it_is():
+    match = {"offset": 123, "encoding": "utf-16le", "length": 10, "match": "x" * 50_000, "before": "", "after": "",
+             "pattern_index": 2}
+    assert _fit([match], 10_000) == [{"offset": 123, "encoding": "utf-16le", "length": 10, "pattern_index": 2,
+                                      "oversized": srv.MATCH_OVERSIZED}]
+    assert "cdexp_read_file" in srv.MATCH_OVERSIZED and "cdexp_read_bytes" in srv.MATCH_OVERSIZED
+
+
+async def test_read_bytes_runs_fit_a_page(call, texts):
+    # Review 16: 1000 runs of 4 bytes as a hexdump sent 78,784 bytes, the runs list alone over a page.
+    runs = ";".join(f"{(1 << 20) + 32 * i}+16" for i in range(srv.READ_RUNS_MAX))
+    out = await call("cdexp_read_bytes", disk="hidden", runs=runs)
+    assert len(texts[-1].encode()) <= PAGE_BUDGET
+    assert out["runs_total"] == 256 and "runs" not in out and out["runs_left_out"] == srv.RUNS_LEFT_OUT
+    assert len(out["hexdump"]) == 256 and out["read"] == 4096
+    wide = ";".join(f"{(1 << 20) + 128 * i}+64" for i in range(srv.READ_RUNS_MAX))
+    out = await call("cdexp_read_bytes", disk="hidden", runs=wide, encoding="base64")
+    assert len(texts[-1].encode()) <= PAGE_BUDGET and out["runs_total"] == 256 and out["read"] == 16384
+    few = await call("cdexp_read_bytes", disk="hidden", runs="1048576+4;1048584+4")
+    assert few["runs"] == [{"offset": 1048576, "length": 4}, {"offset": 1048584, "length": 4}]
+    assert few["runs_total"] == 2 and "runs_left_out" not in few
+    with pytest.raises(ToolFailed, match="runs has 257 runs: cdexp_read_bytes reads at most 256"):
+        await call("cdexp_read_bytes", disk="hidden", runs=runs + ";1048576+1")
+
+
+async def test_read_bytes_runs_are_bounded_in_time(call, monkeypatch):
+    real = srv.client.get
+
+    async def slow(*segments, params=None):
+        if segments[-1] == "bytes" and params and params.get("length") == 4:
+            await asyncio.sleep(0.4)
+        return await real(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", slow)
+    with pytest.raises(ToolFailed, match=r"[23] of the 4 runs were read within max_seconds \(1 s\): nothing"):
+        await call("cdexp_read_bytes", disk="hidden", runs=";".join(f"{(1 << 20) + 8 * i}+4" for i in range(4)),
+                   max_seconds=1)
+
+
+LINUX_USERS = [{"name": f"u{i}", "uid": 1000 + i, "gid": 100, "groups": [], "home": "/home/x", "shell": "/bin/sh",
+                "login_shell": True, "notes": [], "sudo": []} for i in range(5)]
+
+
+def _fake_accounts(monkeypatch, finding: dict) -> None:
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] == "accounts":
+            return {"volume": "0", "found": [finding]}, {}
+        return await real(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+async def test_a_linux_accounts_finding_is_trimmed_not_lost(call, monkeypatch):
+    # Review 16: a shadow file naming 50,000 accounts that passwd does not gave 50,000 notes; only users and groups
+    # were trimmed, so the whole finding became a note pointing to cdexp_registry.
+    _fake_accounts(monkeypatch, {"system": "linux", "artifact": "/etc/passwd", "location": None,
+                                 "sudoers": [f"/etc/sudoers.d/f{i}" for i in range(5000)], "users": LINUX_USERS,
+                                 "groups": [], "sudo_rules": 0,
+                                 "notes": [f"shadow names ghost{i}, which passwd does not" for i in range(50_000)]})
+    out = await call("cdexp_accounts", disk="ntfs", volume="0")
+    found, = out["found"]
+    assert found["users"] == LINUX_USERS and found["notes_total"] == 50_000 and 0 < len(found["notes"]) < 50_000
+    assert srv._size(out) <= PAGE_BUDGET and out["trimmed"] == srv.TRIM_NOTES["lists"]
+
+
+async def test_a_linux_accounts_finding_too_large_points_to_the_files(call, monkeypatch):
+    _fake_accounts(monkeypatch, {"system": "linux", "users": [{f"field{i}": i for i in range(5000)}]})
+    out = await call("cdexp_accounts", disk="ntfs", volume="0")
+    assert out["found"] == [{"system": "linux", "oversized": srv.LINUX_OVERSIZED_NOTE}]
+    assert "/etc/passwd" in srv.LINUX_OVERSIZED_NOTE and "cdexp_read_file" in srv.LINUX_OVERSIZED_NOTE
+    _fake_accounts(monkeypatch, {"location": "system", "users": [{f"field{i}": i for i in range(5000)}]})
+    out = await call("cdexp_accounts", disk="ntfs", volume="0")  # a SAM's finding: its keys are read with cdexp_registry
+    assert out["found"] == [{"oversized": srv.TRIM_NOTES["oversized"]}]
+
+
+async def test_findings_are_trimmed_off_the_event_loop(call, monkeypatch):
+    # Review 16: 100,000 accounts with 10 sudo rules each took seconds of serialising, on the event loop.
+    threads = []
+    real = srv._trim_lists
+
+    def trim(*args, **kwargs):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(srv, "_trim_lists", trim)
+    _fake_accounts(monkeypatch, {"system": "linux", "users": LINUX_USERS})
+    await call("cdexp_accounts", disk="ntfs", volume="0")
+    assert threads == [False]
+
+
+def test_job_results_where_keeps_only_the_page():
+    found = srv._Matched(3, 5, time.monotonic() + 60)
+    assert found.feed(VISITS, {"kind": "search"}) == len(VISITS)
+    assert [r["n"] for r in found.kept] == [3007, 4007] and found.count == 12 and not found.timed_out
+
+
+async def test_job_results_where_is_matched_in_a_thread_within_a_time_bound(call, monkeypatch):
+    _fake_job(monkeypatch, VISITS)
+    threads = []
+    real = srv._passes
+
+    def passes(cell, test):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real(cell, test)
+
+    monkeypatch.setattr(srv, "_passes", passes)
+    out = await call("cdexp_job_results", job_id="1-1", where={"kind": "search"}, limit=3)
+    assert [r["n"] for r in out["rows"]] == [7, 1007, 2007] and out["matched"] == 12 and out["next_offset"] == 3
+    assert threads and not any(threads)
+    monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", -1)
+    out = await call("cdexp_job_results", job_id="1-1", where={"kind": "search"})
+    assert out["timed_out"] is True and out["rows_read"] == 0 and out["matched"] == 0 and out["capped"] is True
+    assert out["capped_note"].startswith("matching stopped after -1 s")
+
+
+async def _older(monkeypatch, feature: str) -> None:
+    older = [f for f in await srv._features() or [] if f != feature]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+
+
+async def test_journal_closes_only_is_checked_needs_its_feature_and_gives_one_row_per_change(call, monkeypatch):
+    # cdexp ab2a9d3: only the CLOSE record that ends each change. An older cdexp ignores it and lists every record.
+    with pytest.raises(ToolFailed, match="journal closes_only: true or false"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options={"closes_only": 1})
+    assert "closes_only" in (await call("cdexp_analysis_help", kind="journal"))["options"]
+    help_ = srv.ANALYSIS_HELP["journal"]
+    assert all(words in help_ for words in ("closes_only", "journal-closes", "still open", "journal-renames",
+                                            "renamed_from ends in a matching name"))
+    if srv.JOURNAL_CLOSES_FEATURE in (await srv._features() or []):
+        every, closes = await _journal(call, {}), await _journal(call, {"closes_only": True})
+        assert closes and len(closes) < len(every) and all("CLOSE" in str(r["reasons"]) for r in closes)
+    await _older(monkeypatch, srv.JOURNAL_CLOSES_FEATURE)
+    with pytest.raises(ToolFailed, match="no journal-closes support.*ab2a9d3"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options={"closes_only": True})
+
+
+async def test_evtx_sort_is_checked_and_needs_its_feature(call, monkeypatch):
+    # cdexp a632beb: sort "time" orders every file's rows by time_created. An older cdexp ignores it.
+    with pytest.raises(ToolFailed, match='evtx sort: "record"'):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="evtx", options={"sort": "newest"})
+    assert "sort" in (await call("cdexp_analysis_help", kind="evtx"))["options"]
+    help_ = srv.ANALYSIS_HELP["evtx"]
+    assert all(words in help_ for words in ("evtx-sort", '"time"', "a million rows or 512 MiB")) and len(help_) < 1300
+    await _older(monkeypatch, srv.EVTX_SORT_FEATURE)
+    with pytest.raises(ToolFailed, match="no evtx-sort support.*a632beb"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="evtx", options={"sort": "time"})
+    with pytest.raises(ToolFailed, match="no evtx-sort support"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="evtx", options={"sort": "record"})
+
+
+def test_ext_deleted_help_gives_likely_name():
+    # cdexp 32be2af: names in journal order, and likely_name, the name live in the last directory copy before deletion.
+    help_ = srv.ANALYSIS_HELP["ext-deleted"]
+    assert all(words in help_ for words in ("likely_name", "ext-likely-name", "journal order",
+                                            "made and removed between two commits"))

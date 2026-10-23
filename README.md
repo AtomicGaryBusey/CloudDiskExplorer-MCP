@@ -251,6 +251,8 @@ It was last checked against cdexp `d17c205`.
 | kinds `ext-deleted`, `ext-journal` (deleted ext inodes; what the jbd2 journal holds) | `a91f4c8` (features of the same names) |
 | journal `under` | `48c5a0d`, declared `journal-under` in `d17c205` (refused without it: an older build lists the whole journal) |
 | journal `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved`, the `renamed_from` column | `26fbabd` (feature `journal-filters`; refused on older builds, which would ignore them) |
+| journal `closes_only` (one row per change); evtx `sort` (`"time"`: every file's rows by time) | `ab2a9d3` (feature `journal-closes`), `a632beb` declared `evtx-sort` in `3fbfd7d` (each refused without its feature: an older build would ignore it) |
+| journal `name` also keeping the new name of a file renamed from a matching one; ext-deleted `likely_name` | `964eb87` (feature `journal-renames`), `32be2af` (feature `ext-likely-name`); no option, so older builds simply lack them |
 | `cdexp_read_file` `offset` read from where it starts (no longer through the bytes before it), offsets past 256 MiB, `tail` | `1f42e31` (feature `download-range`; older builds, and any `variant`, read from the start; `tail` is refused) |
 | `cdexp_run_analysis` kind `zipscan` (ZIP records found by their signatures in a file or the disk's bytes) | `f4d8fc2` (feature `zipscan`) |
 | `cdexp_run_analysis` kind `mail` (Outlook PST and OST messages; needs cdexp's `[mail]` extra, libpff) | `fe31f69` (feature `mail`) |

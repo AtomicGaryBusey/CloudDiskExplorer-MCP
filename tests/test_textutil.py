@@ -4,7 +4,8 @@ import base64
 
 import pytest
 
-from clouddiskexplorer_mcp.textutil import Searcher, decode, needles, preview, strings
+from clouddiskexplorer_mcp.textutil import (GROUPS_BUDGET, GROUPS_MAX, MATCH_PREVIEW, Searcher, decode, needles,
+                                            preview, strings)
 
 
 @pytest.mark.parametrize("data, encoding, text", [
@@ -418,3 +419,62 @@ def test_a_list_is_for_literals_and_holds_1_to_64_non_empty_texts():
         with pytest.raises(ValueError, match=why):
             needles(*bad)
     assert len(needles(["a"] * 64, ["utf-8", "utf-16le"], False, False)) == 2
+
+
+# -- capture groups (review 16) --------------------------------------------------------------------
+
+def test_groups_copy_bytes_only_for_kept_matches():
+    # Review 16: every match decided in a feed kept a copy of its groups' bytes, max_matches=1 or not: lookaheads
+    # capturing 1000 bytes each held 4 KB per byte of input (6.5 GiB measured on the review's larger probe).
+    import tracemalloc
+    searcher = Searcher(needles(r"(?=([\s\S]{1000}))" * 4, ["utf-8"], True, True), 48, 1, groups=True)
+    data = b"A" * (16 << 10)
+    tracemalloc.start()
+    try:
+        searcher.feed(data, final=True)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(searcher.matches) == 1 and searcher.overflow and searcher.lost == {"utf-8": (1, False)}
+    assert searcher.matches[0]["groups"] == ["A" * 1000] * 4 and "groups_cut" not in searcher.matches[0]
+    assert peak < 1 << 20, peak  # the buffer and one match's groups, not thousands of matches' groups
+
+
+def test_groups_of_one_match_have_a_budget():
+    searcher = Searcher(needles(r"(?=(A{1000}))" * 6 + r"(B)?", ["utf-8"], True, True), 0, 1, groups=True)
+    searcher.feed(b"A" * 2000, final=True)
+    match, = searcher.matches
+    assert match["groups_cut"] is True and match["groups"][-1] is None  # a group that did not take part
+    assert [len(g) for g in match["groups"][:-1]] == [1000, 1000, 1000, 1000, 96, 0]
+    assert sum(map(len, match["groups"][:-1])) == GROUPS_BUDGET
+    long = Searcher(needles(r"(A{2000})", ["utf-8"], True, True), 0, 1, groups=True)
+    long.feed(b"A" * 2000, final=True)
+    assert long.matches[0]["groups"] == ["A" * MATCH_PREVIEW] and long.matches[0]["groups_cut"] is True
+
+
+def test_groups_are_capped():
+    with pytest.raises(ValueError, match=f"at most {GROUPS_MAX} capture groups"):
+        Searcher(needles("(a)" * (GROUPS_MAX + 1), ["utf-8"], True, True), 0, 1, groups=True)
+    Searcher(needles("(a)" * (GROUPS_MAX + 1), ["utf-8"], True, True), 0, 1)  # without groups, any number
+    Searcher(needles("(a)" * GROUPS_MAX, ["utf-8"], True, True), 0, 1, groups=True)
+
+
+def test_groups_matches_and_lost_are_as_when_every_match_was_held():
+    # Only max_matches (and one more) of a needle's matches in a feed are held: the kept ones and `lost` are
+    # unchanged, over any chunking.
+    rng = random.Random(16)
+    for _ in range(300):
+        data = bytes(rng.choice(b"ab\x00") for _ in range(rng.randrange(0, 300)))
+        top = rng.randrange(1, 6)
+        searcher = Searcher(needles(r"(a)(b)?", ["utf-8"], True, True), 2, top, groups=True)
+        at = 0
+        while at < len(data):
+            step = rng.randrange(1, 64)
+            searcher.feed(data[at:at + step])
+            at += step
+        searcher.feed(b"", final=True)
+        truth = list(_re.finditer(rb"(a)(b)?", data))
+        assert [m["offset"] for m in searcher.matches] == [m.start() for m in truth[:top]]
+        assert [m["groups"] for m in searcher.matches] == [[g.decode() if g else None for g in m.groups()]
+                                                           for m in truth[:top]]
+        assert searcher.lost == ({"utf-8": (truth[top].start(), False)} if len(truth) > top else {})

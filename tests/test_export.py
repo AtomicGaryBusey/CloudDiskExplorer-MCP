@@ -157,6 +157,23 @@ async def _finished(call, out) -> dict:
     return out if "export" in out else await call("cdexp_job_status", job_id=out["job"]["id"], wait_seconds=30)
 
 
+async def test_a_blind_examination_still_logs_the_real_source(call, indexed_ntfs, export_root, monkeypatch):
+    # Review 16: since 67a2639 the export logs recorded the placeholder under CDEXP_MCP_HIDE_SOURCES. The logs are the
+    # examiner's and never reach the agent, so they keep cdexp's (scrubbed) description of where the disk came from.
+    import clouddiskexplorer_mcp.server as srv
+    real = {d["name"]: d["description"] for d in (await call("cdexp_list_disks"))["disks"]}
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    assert {d["description"] for d in (await call("cdexp_list_disks"))["disks"]} == {srv.HIDDEN_SOURCE}
+    await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
+                                     purpose="blind", folder="blind", wait_seconds=30))
+    await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="blind range", folder="blindr")
+    for folder, disk in (("blind", indexed_ntfs), ("blindr", "hidden")):
+        start, record, *_ = _records(export_root / folder / export.LOG_NAME)
+        assert start["disk_source"] == real[disk] != srv.HIDDEN_SOURCE and start["image"]["description"] == real[disk]
+        assert record["source"].get("disk_source", real[disk]) == real[disk]
+    assert srv.HIDDEN_SOURCE not in (export_root / export.PRIVATE / export.LOG_NAME).read_text()
+
+
 async def test_export_never_reuses_a_folder(call, indexed_ntfs, export_root):
     await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                                      purpose="first", folder="twice", wait_seconds=30))
