@@ -4117,7 +4117,7 @@ async def test_mail_runs_and_reads_outlook_stores(call, indexed_ntfs):
     rows = await _rows(call, "ntfs", "mail")  # no .pst or .ost on this volume: done, with no rows
     assert rows == []
     help_ = await call("cdexp_analysis_help", kind="mail")
-    assert help_["options"] == ["path"] and help_["formats"] == ["csv", "json"]
+    assert help_["options"] == ["bodies", "path"] and help_["formats"] == ["csv", "json"]
     assert all(word in help_["help"] for word in ("fe31f69", ".pst", ".ost", "orphan", "body_preview", "untrusted", "mbox", ".dbx"))
     with pytest.raises(ToolFailed, match="mail does not take kinds"):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"kinds": ["visit"]})
@@ -4326,3 +4326,18 @@ async def test_ext_deleted_checks_hash_and_triage_suggests_both(call):
         await call("cdexp_run_analysis", disk=disk, volume="0", kind="ext-deleted", options={"output": "/tmp/x"})
     triage = await call("cdexp_triage", disk=disk, volume="0")
     assert any(s.startswith("ext-deleted") for s in triage["suggested_analyses"])
+
+
+async def test_mail_bodies_is_checked_and_needs_its_feature(call, monkeypatch):
+    # cdexp c54081b: bodies adds each message's whole text; an older cdexp ignores it and gives previews only.
+    with pytest.raises(ToolFailed, match="mail bodies: true or false"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"bodies": "yes"})
+    assert "bodies" in (await call("cdexp_analysis_help", kind="mail"))["options"]
+    older = [f for f in await srv._features() or [] if f != "mail-bodies"]
+
+    async def old():
+        return older
+
+    monkeypatch.setattr(srv, "_features", old)
+    with pytest.raises(ToolFailed, match="no mail-bodies support.*c54081b"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"bodies": True})
