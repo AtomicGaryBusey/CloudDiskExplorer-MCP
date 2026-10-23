@@ -423,6 +423,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     saved disk's description (`_description_forms`: inner:, parents:, chain:/parts:..., URL in FILE, local paths) is
     learned from GET /api/disks (`_learn_sources`: on the first call, for a disk name not seen, and on every cdexp
     error). A disk's own name is never scrubbed. Mutation-checked in `tests/test_round23.py`.
+  - Its review (8 defects, fixed): one pattern of every form and its casefold (ß, İ), each alternative its own group,
+    placeholder by `m.lastgroup`, and saved and secret disk names as alternatives given back unchanged (a stem inside
+    "schardt-laptop"); a scrub that fails gives SCRUB_FAILED for the whole text, never the text. A closed secret's URL
+    stays in `_retired_secrets` until that cdexp gui's generation ends (its jobs still list it). The host without its
+    port too. A secret's query values only for credential parameters (CREDENTIAL_PARAMS, x-amz-, x-goog-), not SAS
+    dates. No learning after timeout, unreachable or server_exited, and at most LEARN_SECONDS (5 s) otherwise.
 - Rounds 17-18 (2026-10-23; transcripts kept from 18): agents act on what results say, not on help or triage text. So
   pointers ride on result rows: `_mail_note` (.dbx, Thunderbird Mail) and `_burn_note` (Windows' Burn\Burn staging:
   journal under it; the IMAPI service's start and stop, hedged) fire in ls, find, cdexp_job_results and finished jobs (`_finished` reads 200 rows
@@ -523,7 +529,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   disk whose open failed, so the same call again opens it anew. file_types gives `verdict` (cdexp's) when our subtype
   is undetermined. doc-meta help and the README name PDFs (doc-meta-pdf, cdexp 5a0e5b7). Not done: page sizes (item
   9): rows were 97-99% of each 31-34 KB page, which fills to the budget by design; the overhead was under 1.5 KB.
-  Mutation-checked in `tests/test_round23.py` (36 mutants, all killed).
+  Mutation-checked in `tests/test_round23.py` (36 mutants, all killed). From the review: the json image value is
+  decoded, blinded and encoded again (ewf's !r prints a value holding ' in escaped double quotes), and a last line cut
+  short that starts a label or the image line is the placeholder alone. Kind `search-index` (cdexp dfab82f, feature
+  search-index, `_require`d): the Windows Search index (Windows.edb) with path, stores (checked against SEARCH_STORES,
+  any case), grep and text; text: true with neither grep nor stores gets SEARCH_INDEX_TEXT_COST_NOTE; a finished mail
+  job with Outlook rows points at it (search_index_note, where cdexp declares it); triage, help and README name it.
+  27 more mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

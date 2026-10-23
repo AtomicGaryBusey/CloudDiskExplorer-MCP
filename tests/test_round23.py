@@ -2,7 +2,9 @@
 notes on text columns, and smaller items."""
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 
 import pytest
 from conftest import ToolFailed
@@ -17,6 +19,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(srv, "_secret_disks", {})
     monkeypatch.setattr(srv, "_secret_urls", {})
     monkeypatch.setattr(srv, "_scrub_memo", {})
+    monkeypatch.setattr(srv, "_retired_secrets", {})
 
 
 def _job(monkeypatch, rows: list[dict], analysis: str, notes: list[str] | None = None, disks: list | None = None):
@@ -208,6 +211,9 @@ def test_a_disks_own_name_is_never_scrubbed(monkeypatch):
     monkeypatch.setattr(srv, "_saved_sources", {"usb-0703": "/cases/usb-0703"})
     assert srv._scrub("cannot open disk 'usb-0703': /cases/usb-0703 is gone") == \
         f"cannot open disk 'usb-0703': {srv.HIDDEN_SOURCE} is gone"
+    # The same in another case: the file name is no form to scrub, so the name ahead of it stays too.
+    monkeypatch.setattr(srv, "_saved_sources", {"USB-0703": "/cases/usb-0703"})
+    assert srv._scrub("disk 'USB-0703' is gone") == "disk 'USB-0703' is gone"
 
 
 @pytest.mark.parametrize("code, message, noted", [
@@ -231,12 +237,15 @@ async def test_a_failed_open_says_to_call_again(call, monkeypatch, code, message
 DESCRIPTION = "public_case_2015_rm#2 made for the training exercise of the acquiring team in spring"
 LABELS = ("public_case_2015_rm#2", "training", "exercise", "spring", "the_case_notes", "Team_Examiner", "CN-4471",
           "EV-9")
-TXT = ("image: EnCase image (EWF-E01, 1 segment file; media type 0x11; case number 'CN-4471'; evidence number 'EV-9'; "
+TXT = ("image: EnCase image (EWF-E01, 1 segment file; media type 0x11; case number \"O'Brien-CN-4471\"; evidence number "
+       "'EV-9'; "
        "examiner 'Team_Examiner'; acquired 2015-03-27 19:21:33 UTC)\nsegments: 1\nmedia: 4004511744 bytes\n"
        f"description: {DESCRIPTION}\ncase number: CN-4471\nevidence number: EV-9\nexaminer: Team_Examiner\n"
        "notes: the_case_notes\nmodel: Cruzer\nserial number: 4C53\nmd5: b464\nverified: True\n"
        + "".join(f"!           {657408 + i * 2048} +2048         sectors {i}-{i} could not be read\n" for i in range(40)))
-JSON = json.dumps({"image": "EnCase image (EWF-E01; examiner 'Team_Examiner')", "description": DESCRIPTION,
+# ewf.describe quotes with !r: a value holding ' is printed in double quotes, escaped in the json report.
+JSON = json.dumps({"image": "EnCase image (EWF-E01; case number \"O'Brien-CN-4471\"; examiner 'Team_Examiner')",
+                   "description": DESCRIPTION,
                    "case number": "CN-4471", "evidence number": "EV-9", "examiner": "Team_Examiner",
                    "notes": "the_case_notes", "model": "Cruzer", "findings": [{"offset": 1, "what": "x"}] * 30},
                   indent=2) + "\n"
@@ -264,7 +273,7 @@ def _report(monkeypatch, text: str, analysis: str = "check-image") -> None:
 
 
 @pytest.mark.parametrize("fmt, text", [("txt", TXT), ("json", JSON)], ids=["txt", "json"])
-@pytest.mark.parametrize("step", [None, 37, 64, 200])
+@pytest.mark.parametrize("step", [None, 37, 64, 90, 100, 200])
 async def test_a_blind_check_image_report_hides_the_labels_on_every_page(call, monkeypatch, fmt, text, step):
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
     _report(monkeypatch, text)
@@ -411,3 +420,185 @@ def test_doc_meta_help_says_pdfs_are_read():
     help_ = srv.ANALYSIS_HELP["doc-meta"]
     for words in ("PDF", "doc-meta-pdf", "producer", "revision", "pages"):
         assert words in help_
+
+
+# -- review of round 23 ----------------------------------------------------------------------------------------------
+
+def _hidden(monkeypatch, sources: dict[str, str]) -> None:
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", sources)
+
+
+@pytest.mark.parametrize("source, text, gone", [
+    # U+0130 matches i under IGNORECASE, but folds to two characters: a lookup by casefold missed it (KeyError).
+    ("https://h.example.org/corpora/case/stick-image.E01", "cannot read STİCK-IMAGE.E05", "IMAGE"),
+    # ß folds to ss: a pattern of folded forms alone missed the original spelling.
+    ("/Volumes/ev/Straße-Laptop.dd", "cannot open /Volumes/ev/Straße-Laptop.dd: EIO", "Laptop"),
+    ("/Volumes/ev/Straße-Laptop.dd", "segment STRASSE-LAPTOP.E02 missing", "LAPTOP"),
+])
+def test_the_scrub_holds_outside_ascii(monkeypatch, source, text, gone):
+    _hidden(monkeypatch, {"usb": source})
+    scrubbed = srv._scrub(text)
+    assert gone not in scrubbed and srv.HIDDEN_SOURCE in scrubbed
+
+
+def test_a_scrub_that_fails_hides_the_whole_text(monkeypatch):
+    _hidden(monkeypatch, {"usb": "/cases/stick.E01"})
+
+    def broken(secrets):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(srv, "_scrubber", broken)
+    assert srv._scrub("cannot read /cases/stick.E01") == srv.SCRUB_FAILED
+
+
+def test_a_disks_name_holding_a_sources_stem_is_left_whole(monkeypatch):
+    _hidden(monkeypatch, {"schardt-laptop": "https://h.example.org/x/y/SCHARDT.001"})
+    assert srv._scrub("unknown volume 'C' on disk 'schardt-laptop'") == "unknown volume 'C' on disk 'schardt-laptop'"
+    assert srv._scrub("SCHARDT.002 is short") == f"{srv.HIDDEN_SOURCE}.002 is short"
+
+
+@pytest.mark.parametrize("text", ["h.example.org reset the connection", "cannot resolve host h.example.org",
+                                  "h.example.org:8080 refused the connection", "h.example.org did not answer in time"])
+def test_a_host_is_hidden_with_and_without_its_port(monkeypatch, text):
+    _hidden(monkeypatch, {"usb": "http://h.example.org:8080/a/b/x.E01"})
+    assert "h.example.org" not in srv._scrub(text)
+
+
+def test_a_secrets_dates_and_versions_are_left_but_its_signature_is_not(monkeypatch):
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    srv._secret_disks["sec"] = "op://Agents/x/url"
+    srv._secret_urls["sec"] = ("https://acct.blob.core.windows.net/c/disk.vhd?sv=2021-08-06&se=2026-10-24T00:00:00Z"
+                               "&sig=abcdefghijklmnop&X-Amz-Credential=AKIAEXAMPLE1234")
+    text = "record written 2026-10-24T00:00:00Z, version 2021-08-06"
+    assert srv._scrub(text) == text
+    assert "abcdefghijklmnop" not in srv._scrub("sig abcdefghijklmnop refused")
+    assert "AKIAEXAMPLE1234" not in srv._scrub("credential AKIAEXAMPLE1234 refused")
+
+
+async def test_a_closed_secret_disks_jobs_stay_scrubbed_while_its_cdexp_runs(call, monkeypatch):
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    url = "https://share.example.net/s/AbCdEfGhIjKlMn/disk.img"
+    srv._secret_disks["sec"] = "op://Agents/x/url"
+    srv._secret_urls["sec"] = url
+
+    async def get(*segments, params=None):
+        if segments == ("disks",):
+            return [{"name": "sec", "transient": True}], {}
+        return [{"id": 3, "status": "error", "message": f"read failed: {url}"}], {}
+
+    async def request(method, *segments, **kwargs):
+        return {"removed": segments[-1]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "request", request)
+    monkeypatch.setattr(srv.client.server, "generation", 7)
+    await call("cdexp_close_inner", disk="sec")
+    jobs = await call("cdexp_list_jobs")
+    assert "AbCdEfGhIjKlMn" not in json.dumps(jobs) and "op://Agents/x/url" in jobs["jobs"][0]["message"]
+    monkeypatch.setattr(srv.client.server, "generation", 8)  # that cdexp exited, and its jobs with it
+    assert srv._scrub(f"read failed: {url}") == f"read failed: {url}"
+
+
+async def test_no_learning_after_cdexp_failed_to_answer_and_a_bounded_one_otherwise(call, monkeypatch):
+    _hidden(monkeypatch, {"usb": "https://h.example.org/a/b/x.E01"})
+    listed: list = []
+    code = "timeout"
+
+    async def get(*segments, params=None):
+        if segments == ("disks",):
+            listed.append(1)
+            await asyncio.sleep(2)
+            return [{"name": "usb", "description": "https://h.example.org/a/b/x.E01"}], {}
+        raise CdexpApiError(0 if code == "timeout" else 502, code, "request to https://h.example.org/a/b/x.E01 failed")
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "LEARN_SECONDS", 0.2)
+    with pytest.raises(ToolFailed) as exc:
+        await call("cdexp_disk_info", disk="usb")
+    assert listed == [] and "x.E01" not in str(exc.value)
+    code = "open_failed"
+    started = time.monotonic()
+    with pytest.raises(ToolFailed):
+        await call("cdexp_disk_info", disk="usb")
+    assert listed == [1] and time.monotonic() - started < 1.5
+
+
+# -- 13: search-index -----------------------------------------------------------------------------------------------
+
+def _started(monkeypatch, features: list[str]) -> list:
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append((segments, body))
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    async def feats():
+        return features
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_features", feats)
+    return sent
+
+
+async def test_search_index_runs_where_cdexp_declares_it(call, monkeypatch):
+    sent = _started(monkeypatch, ["search-index"])
+    out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="search-index",
+                     options={"stores": ["mapi15", "StickyNotes"], "grep": "invoice", "text": True})
+    assert sent[-1][0][-1] == "search-index"
+    assert sent[-1][1] == {"stores": ["mapi15", "StickyNotes"], "grep": "invoice", "text": True}
+    assert "cost_note" not in out
+    whole = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="search-index", options={"text": True})
+    assert whole["cost_note"] == srv.SEARCH_INDEX_TEXT_COST_NOTE
+    for narrowed in ({"text": True, "grep": "invoice"}, {"text": True, "stores": ["file"]}):
+        assert "cost_note" not in await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="search-index",
+                                             options=narrowed), narrowed
+    _started(monkeypatch, [])
+    with pytest.raises(ToolFailed, match="no search-index support"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="search-index")
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"stores": ["outlook"]}, "search-index stores: a list of"),
+    ({"stores": "mapi15"}, "search-index stores: a list of"),
+    ({"grep": ""}, "search-index grep"),
+    ({"text": "yes"}, "search-index text: true or false"),
+    ({"path": 5}, "search-index path"),
+    ({"output": "/tmp/x"}, "search-index does not take output"),
+])
+async def test_search_index_options_are_checked(call, monkeypatch, options, message):
+    _started(monkeypatch, ["search-index"])
+    with pytest.raises(ToolFailed, match=message):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="search-index", options=options)
+
+
+def test_search_index_is_described_and_triaged():
+    help_ = srv.ANALYSIS_HELP["search-index"]
+    for words in ("Windows.edb", "deleted", "mapi15", "StickyNotes", "grep", "text_preview", "untrusted"):
+        assert words in help_
+    assert any(t.startswith("search-index") for t in srv.TRIAGE_WINDOWS)
+    assert srv.RESULT_FORMATS["search-index"] == ["csv", "json"] and "search-index" in srv.PATH_KINDS
+
+
+@pytest.mark.parametrize("store, features, noted", [
+    ("/Users/a/AppData/Local/Microsoft/Outlook/a@b.ost", ["search-index"], True),
+    ("/Users/a/Documents/Outlook Files/archive.PST", ["search-index"], True),
+    ("/Users/a/AppData/Local/Microsoft/Outlook/a@b.ost", [], False),
+    ("/Users/a/AppData/Roaming/Thunderbird/Profiles/x/Mail/Inbox", ["search-index"], False),
+])
+async def test_a_finished_outlook_mail_job_points_at_the_search_index(monkeypatch, store, features, noted):
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        return {"columns": [{"key": "store"}], "rows": [{"store": store}], "total": 1}, {}
+
+    async def feats():
+        return features
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_features", feats)
+    out = await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "mail",
+                               "result": {"rows": 1}})
+    assert (out.get("search_index_note") == srv.SEARCH_INDEX_MAIL_NOTE) == noted

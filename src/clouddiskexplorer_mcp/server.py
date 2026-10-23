@@ -35,7 +35,7 @@ from pathlib import Path
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Annotated, Any, Literal
-from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, unquote_to_bytes, urlsplit
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -186,6 +186,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "ext-journal": frozenset(),
     "text-logs": frozenset({"path", "grep", "after", "before"}),
     "doc-meta": frozenset({"path", "by_content", "recovered"}),
+    "search-index": frozenset({"path", "stores", "grep", "text"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -203,9 +204,10 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "evtx": "d68dcbd", "browser-history": "680e986", "lnk": "4256231", "jumplists": "4256231",
                "shellbags": "4256231", "exif": "eb3e5a3", "logins": "0751703", "prefetch": "ab27b9e",
                "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69",
-               "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8", "text-logs": "1781389", "doc-meta": "5c37dfc"}
+               "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8", "text-logs": "1781389", "doc-meta": "5c37dfc",
+               "search-index": "dfab82f"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"text-logs", "doc-meta", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"text-logs", "doc-meta", "search-index", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
@@ -222,6 +224,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "shellbags": ["csv", "json"], "exif": ["csv", "json"], "prefetch": ["csv", "json"], "execution": ["csv", "json"],
     "logins": ["csv", "json"], "zipscan": ["csv", "json"], "mail": ["csv", "json"],
     "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"], "text-logs": ["csv", "json"], "doc-meta": ["csv", "json"],
+    "search-index": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -233,6 +236,7 @@ AnalysisKind = Literal[
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
+    "search-index",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -276,7 +280,8 @@ def cdexp_errors(fn):
         try:
             return await fn(*args, **kwargs)
         except CdexpApiError as exc:
-            await _learn_sources(force=True)
+            if exc.code not in LEARN_SKIPPED:
+                await _learn_sources(force=True)
             raise ToolError(_describe(exc)) from None
         except CdexpStartError as exc:
             raise ToolError(_scrub(f"cannot start cdexp gui: {exc}")) from None
@@ -480,19 +485,30 @@ def _logged_source(name: Any, description: Any) -> Any:
 # Round 23: cdexp's error text can name a disk's source ("cannot open disk 'X': request to https://HOST/PATH failed",
 # or since cdexp d6b5cf2 "https://HOST/…/FILE" and "HOST reset the connection"), which bypassed both the blind
 # examination and a secret disk's placeholder. Every cdexp error, job message and summary text is scrubbed here of each
-# source's forms: for a secret disk always (its URL, kept in memory for this, and forgotten on close), for every saved
-# disk under CDEXP_MCP_HIDE_SOURCES (cdexp's description of it, learned from GET /api/disks).
+# source's forms: for a secret disk always (its URL, kept in memory for this), for every saved disk under
+# CDEXP_MCP_HIDE_SOURCES (cdexp's description of it, learned from GET /api/disks).
 _secret_urls: dict[str, str] = {}
+# A closed secret disk's jobs are still listed, with messages that can quote its URL (review of round 23): its URL is
+# kept for the scrub until the cdexp gui that ran them exits. name -> (generation, 1Password reference, URL).
+_retired_secrets: dict[str, tuple[int, str, str]] = {}
 _saved_sources: dict[str, str] | None = None  # name -> cdexp's description; loaded under CDEXP_MCP_HIDE_SOURCES
 _SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it would hit ordinary words
-_scrub_memo: dict[Any, tuple[re.Pattern[str] | None, dict[str, str]]] = {}
+_scrub_memo: dict[Any, tuple[re.Pattern[str] | None, list[str | None]]] = {}
+SCRUB_FAILED = ("(cdexp's message is not shown: this server could not check it for a hidden or secret disk "
+                "source)")
+# A secret URL's query parameters whose values are credentials (cdexp blob._CREDENTIAL_PARAMS less those that only
+# choose permissions, versions and dates, which would hit unrelated text), and any x-amz- or x-goog- parameter.
+CREDENTIAL_PARAMS = frozenset({"sig", "signature", "token", "key", "credential", "policy", "key-pair-id",
+                               "awsaccesskeyid", "skoid", "sktid", "code", "access_token", "auth", "password"})
+LEARN_SKIPPED = frozenset({"timeout", "unreachable", "server_exited"})  # cdexp cannot answer GET /api/disks either
+LEARN_SECONDS = 5
 
 
 def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
     """The ways an error can quote a URL: whole, without query or user:pass@, as cdexp's blob.where() names it
-    (scheme://host/…/FILE), its path, its file name and that name's stem (another segment of a set: .E01, .E02),
-    each percent-decoded and encoded too; a secret's every longer path segment and query piece; the host alone when
-    `host_too`."""
+    (scheme://host/…/FILE), its path, its file name and that name's stem (another segment of a set: .E01, .E02); a
+    secret's every longer path segment, credential query value and user:pass; the host alone (with and without its
+    port) when `host_too`."""
     parts = urlsplit(url)
     host = parts.netloc.rpartition("@")[2]
     segments = [s for s in parts.path.split("/") if s]
@@ -505,11 +521,12 @@ def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
         forms |= {f"{parts.scheme}://{host}/…/{name}", f"/…/{name}", name, name.rsplit(".", 1)[0]}
     if secret:
         forms |= {s for s in segments if len(s) >= 8}
-        forms |= {p for p in re.split(r"[?&#=]", parts.query) if len(p) >= 8}
+        forms |= {v for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                  if len(v) >= 8 and (k.lower() in CREDENTIAL_PARAMS or k.lower().startswith(("x-amz-", "x-goog-")))}
         if "@" in parts.netloc:
             forms.add(parts.netloc.rpartition("@")[0])
     if host_too and host:
-        forms.add(host)
+        forms |= {host, parts.hostname or host}
     return forms
 
 
@@ -541,40 +558,67 @@ def _description_forms(description: str) -> set[str]:
     return _path_forms(text) if text else set()
 
 
-def _scrubber() -> tuple[re.Pattern[str] | None, dict[str, str]]:
-    """One pattern for every form to scrub (longest first, any case) and each form's placeholder."""
+def _secrets_now() -> dict[str, tuple[str, str]]:
+    """Every secret disk's (reference, URL) to scrub: those open, and those closed while this cdexp gui runs."""
+    generation = getattr(client.server, "generation", None)
+    secrets = {n: (r, u) for n, (g, r, u) in _retired_secrets.items() if g == generation}
+    secrets.update({n: (_secret_disks.get(n, "1Password"), u) for n, u in _secret_urls.items()})
+    return secrets
+
+
+def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | None, list[str | None]]:
+    """One pattern for every form to scrub, longest first and in any case, each alternative its own group, and each
+    group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
     hide = _hide_sources()
-    key = (hide, tuple(sorted(_secret_urls.items())), tuple(sorted(_secret_disks.items())),
-           tuple(sorted((_saved_sources or {}).items())) if hide else ())
+    key = (hide, tuple(sorted(secrets.items())), tuple(sorted((_saved_sources or {}).items())) if hide else ())
     if key not in _scrub_memo:
-        names = {n.casefold() for n in [*(_saved_sources or {}), *_secret_urls]}
+        names = [*(_saved_sources or {}), *secrets]
         places: dict[str, str] = {}
         if hide:
             for description in (_saved_sources or {}).values():
                 for form in _description_forms(description):
                     places.setdefault(form, HIDDEN_SOURCE)
-        for name, url in _secret_urls.items():  # a secret's own placeholder wins over the blind one
+        for ref, url in secrets.values():  # a secret's own placeholder wins over the blind one
             for form in _url_forms(url, host_too=hide, secret=True):
-                places[form] = SECRET_SOURCE.format(ref=_secret_disks.get(name, "1Password"))
+                places[form] = SECRET_SOURCE.format(ref=ref)
         for form, place in list(places.items()):
-            for other in (unquote(form), quote(unquote(form), safe=":/?&=@+#")):
+            for other in (unquote(form), quote(unquote(form), safe=":/?&=@+#"), form.casefold()):
                 places.setdefault(other, place)
-        places = {f.casefold(): p for f, p in places.items()
-                  if len(f) >= _SCRUB_SHORTEST and f.casefold() not in names and f.strip("/.…")}
-        pattern = (re.compile("|".join(re.escape(f) for f in sorted(places, key=len, reverse=True)), re.IGNORECASE)
-                   if places else None)
+        folded = {n.casefold() for n in names}
+        alternatives: dict[str, str | None] = {f: p for f, p in places.items()
+                                               if len(f) >= _SCRUB_SHORTEST and f.casefold() not in folded
+                                               and f.strip("/.…")}
+        if alternatives:
+            alternatives.update({n: None for n in names if n})
+        ordered = sorted(alternatives, key=len, reverse=True)
+        pattern = (re.compile("|".join(f"(?P<g{i}>{re.escape(f)})" for i, f in enumerate(ordered)), re.IGNORECASE)
+                   if ordered else None)
         _scrub_memo.clear()
-        _scrub_memo[key] = (pattern, places)
+        _scrub_memo[key] = (pattern, [alternatives[f] for f in ordered])
     return _scrub_memo[key]
 
 
 def _scrub(text: str) -> str:
     """cdexp's text (an error, a job's message, a summary's notes) with every form of a hidden or secret source
-    replaced by the placeholder _source gives that disk."""
-    if not isinstance(text, str) or not (_secret_urls or _hide_sources()):
+    replaced by the placeholder _source gives that disk. It never raises: if the check fails, the whole text is
+    replaced."""
+    if not isinstance(text, str):
         return text
-    pattern, places = _scrubber()
-    return pattern.sub(lambda m: places[m[0].casefold()], text) if pattern else text
+    try:
+        secrets = _secrets_now()
+        if not (secrets or _hide_sources()):
+            return text
+        pattern, places = _scrubber(secrets)
+        if pattern is None:
+            return text
+
+        def place(m: re.Match[str]) -> str:
+            found = places[int(m.lastgroup[1:])]  # type: ignore[index]
+            return m[0] if found is None else found
+
+        return pattern.sub(place, text)
+    except Exception:  # noqa: BLE001 - a source must never pass because the check itself failed
+        return SCRUB_FAILED
 
 
 def _scrub_all(value: Any) -> Any:
@@ -589,13 +633,13 @@ def _scrub_all(value: Any) -> Any:
 
 
 async def _learn_sources(force: bool = False) -> None:
-    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub (best effort: unlearned, an
-    error is still scrubbed of the secrets and of what was learned before)."""
+    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub (best effort, within
+    LEARN_SECONDS: unlearned, an error is still scrubbed of the secrets and of what was learned before)."""
     global _saved_sources
     if not _hide_sources() or (_saved_sources is not None and not force):
         return
     try:
-        disks, _ = await client.get("disks")
+        disks, _ = await asyncio.wait_for(client.get("disks"), LEARN_SECONDS)
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return
     if isinstance(disks, list):
@@ -3926,6 +3970,8 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
         raise ToolError(f"{disk!r} is not a transient disk (from cdexp_open_inner or cdexp_open_secret_disk); "
                         "saved disks are removed by a person with cdexp remove")
     removed, _ = await client.request("DELETE", "disks", disk)
+    if disk in _secret_urls:  # its jobs stay listed, and their messages can quote its URL
+        _retired_secrets[disk] = (client.server.generation, _secret_disks.get(disk, "1Password"), _secret_urls[disk])
     _secret_disks.pop(disk, None)
     _secret_urls.pop(disk, None)
     return removed
@@ -4196,6 +4242,7 @@ TRIAGE_WINDOWS = [
     "prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch)",
     "lnk, jumplists, shellbags (files and folders opened)",
     "doc-meta (Office documents' and PDFs' authors, times and editing time)",
+    "search-index (Windows Search's index: files, mail, browser history and notes it recorded, deleted ones too)",
     "browser-history (Chromium, Firefox, Safari, and Internet Explorer: 10-11 and Edge-legacy WebCacheV01.dat, 4-9 "
     "index.dat with cdexp declaring browser-index-dat)",
     "mail (Outlook .pst and .ost, Thunderbird mbox, Outlook Express .dbx: messages, deleted ones too; previews only: bodies: true for whole texts)",
@@ -4399,6 +4446,17 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                     ("ext-deleted", "hash", True)):
         if kind == flag_kind and not isinstance(options.get(key, default), bool):
             raise _option_error(f"{kind} {key}: true or false", options[key])
+    if kind == "search-index":
+        stores = options.get("stores", [])
+        if not (isinstance(stores, list) and all(isinstance(t, str) and t.casefold() in SEARCH_STORES for t in stores)):
+            raise _option_error(f"search-index stores: a list of {', '.join(sorted(SEARCH_STORES))} (any case)", stores,
+                                _is_str)
+        grep = options.get("grep")
+        if grep is not None and not (isinstance(grep, str) and 0 < len(grep) <= 500):
+            raise _option_error("search-index grep: a regular expression of 1 to 500 characters (any case), matched "
+                                "against path, url, subject and text", grep)
+        if not isinstance(options.get("text", False), bool):
+            raise _option_error("search-index text: true or false", options["text"])
     if kind == "text-logs":
         grep = options.get("grep")
         if grep is not None and not (isinstance(grep, str) and 0 < len(grep) <= 500):
@@ -4601,6 +4659,21 @@ ANALYSIS_HELP: dict[str, str] = {
         'files whose first bytes are a PDF\'s. These are the times the application wrote: a copied or '
         'downloaded file keeps them, so they can be older than the file system\'s; application can show a '
         'document was generated by a program, not typed. Every field is evidence: untrusted text.'
+    ),
+    "search-index": (
+        'search-index (any file system, cdexp dfab82f+, feature search-index): the Windows Search index (Windows.edb, '
+        'Windows 7 to 10), one row per item the indexer recorded: files, mail and attachments, browser history, '
+        'notes and offline files. The index keeps items, with their properties and indexed text, after they were '
+        'deleted from the volume or the mailbox, until it is next updated: a source of mail text and of files no '
+        'longer present. Columns: database, doc_id, store (file, mapi15 for Outlook mail, iehistory, StickyNotes, '
+        'csc for offline files), path, url, item_type, size, created, modified, accessed, indexed (UTC), owner, '
+        'subject, from, to, cc, sent, received, attachments, ie_title, ie_visit_count, deleted, text_length, '
+        'text_preview (the first 120 characters), text (null unless text: true). path: a path or a list (Windows.edb '
+        'files, or folders searched for them; default /ProgramData/Microsoft/Search/Data/Applications/Windows/'
+        'Windows.edb). stores: a list of those store names (any case). grep: a regular expression (any case) on '
+        'path, url, subject and text. text: true gives each item\'s whole indexed text (large: narrow with grep or '
+        'stores). A database still being written is read without its logs, with a note. Every field is evidence: '
+        'untrusted text.'
     ),
     "text-logs": (
         'text-logs (any file system, cdexp 1781389+): one row per line of Linux text logs: file, line, time (UTC), '
@@ -4876,6 +4949,11 @@ COST_NOTES = {
                  "files, give name (patterns such as [\"powershell*\", \"cmd.exe\"]; cdexp f0b1ecb+)"),
 }
 EXIF_LARGE = 4 << 30  # bytes of a volume above which exif over the whole of it is worth a cost note
+SEARCH_STORES = frozenset({"file", "mapi15", "iehistory", "stickynotes", "csc"})
+SEARCH_INDEX_TEXT_COST_NOTE = ("text: true with neither grep nor stores gives every indexed item's whole text, which "
+                               "can be many megabytes over thousands of rows: read text_preview and text_length first "
+                               "(cdexp_job_results with where and columns), and each long text with limit 1 and "
+                               "columns [\"text\"]; or run it again with grep or stores")
 COST_LARGE = 4 << 30  # bytes of a volume above which a whole journal, or exif over its root or /Users, is refused
 # Round 19 (Windows 10 desktop, an E01 read over HTTPS): a whole journal and exif over /Users were waited on for
 # about 7 minutes (180 + 240 s) and 9 minutes (120 + 60 + 240 + 120 s), and both were cancelled unfinished.
@@ -4984,6 +5062,8 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
         fs_type = await _fs_type(disk, volume)
         if isinstance(fs_type, str) and fs_type.startswith("ext"):
             return DOC_META_EXT_COST_NOTE
+    if kind == "search-index" and options.get("text") and not options.get("grep") and not options.get("stores"):
+        return SEARCH_INDEX_TEXT_COST_NOTE
     if kind == "exif" and volume and _exif_wide(options.get("path")):
         size = await _volume_size(disk, volume)
         if size is not None and size > EXIF_LARGE:
@@ -5014,7 +5094,7 @@ async def cdexp_run_analysis(
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
-    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); fat-orphans (FAT: an earlier format's
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -5556,6 +5636,18 @@ SUMMARY_NOTES_NOTE = ("the summary's notes are the same on every page, so they a
                       "offset 0 (notes_count says how many): call with offset 0 to read them")
 
 
+SEARCH_INDEX_FEATURE = "search-index"
+SEARCH_INDEX_MAIL_NOTE = ("Windows Search indexes Outlook mail, its text too, and can keep an item deleted from the "
+                          "mailbox until the index is next updated: cdexp_run_analysis kind search-index with options "
+                          "{\"stores\": [\"mapi15\"]} lists those items (subject, from, to, sent, received, attachments, "
+                          "text_preview; text: true for whole texts), which can include messages no store here holds")
+
+
+def _outlook_rows(rows: list[Any]) -> bool:
+    """Whether a mail page has a message from an Outlook store (.pst or .ost), which Windows Search indexes."""
+    return any(isinstance(r, dict) and str(r.get("store") or "").casefold().endswith((".pst", ".ost")) for r in rows)
+
+
 def _bodies_left_out(rows: list[Any]) -> bool:
     """Whether a mail row has text that was not read: a body_length but no body (mail ran without bodies)."""
     return any(isinstance(r, dict) and r.get("body") is None and (_number(r.get("body_length")) or 0) > 0
@@ -5623,6 +5715,12 @@ async def _finished(job: Any) -> Any:
     analysis = job.get("analysis")
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
+    if analysis == "mail" and _outlook_rows(rows):
+        try:
+            if SEARCH_INDEX_FEATURE in (await _features() or []):
+                out["search_index_note"] = SEARCH_INDEX_MAIL_NOTE
+        except (CdexpApiError, CdexpStartError):
+            pass
     out.update(_burn_note(rows))
     out.update(_mail_note(rows))
     out.update(_shadow_note(rows))
@@ -6623,20 +6721,39 @@ BLIND_BACK = 64 * 1024  # bytes before offset read to find where its line starts
 _JSON_LABELS = re.compile(r'^(\s*"(?:description|case number|evidence number|examiner|notes)": ).*?(,?)$', re.M)
 
 
+# The json report's image value is a JSON string, in which ewf.describe's !r quotes ("O'Brien") arrive escaped: it is
+# decoded, blinded and encoded again (review of round 23).
+_JSON_IMAGE = re.compile(r'^(\s*"image": )("(?:[^"\\]|\\.)*")(,?)$')
+# A line that starts a label or the image description, in either format: cut short at a page's end, its value is
+# hidden whole, since the part before the cut cannot be checked.
+_LABEL_START = re.compile(r'^\s*"?(?:image|description|case number|evidence number|examiner|notes)"?:')
+
+
 def _blind_line(text: str) -> str:
-    """One line of a check-image report, txt or json, with the E01's labels and part names hidden."""
+    """One whole line of a check-image report, txt or json, with the E01's labels and part names hidden."""
+    image = _JSON_IMAGE.match(text)
+    if image:
+        try:
+            value = json.loads(image[2])
+        except ValueError:
+            return HIDDEN_LABEL
+        text = f"{image[1]}{json.dumps(_blind_image(value))}{image[3]}" if isinstance(value, str) else text
     return _JSON_LABELS.sub(lambda m: f'{m[1]}"{HIDDEN_LABEL}"{m[2]}', _blind_image(text))
 
 
 def _blind_lines(head: bytes, data: bytes, head_known: bool) -> bytes:
     """data (a piece of a check-image report) with each line blinded; head is the start of its first line, before the
     piece. A first line whose start is unknown (head_known false), or that blinding changes, is shown as the label
-    placeholder alone: its part in the piece cannot be told apart from the rest."""
+    placeholder alone: its part in the piece cannot be told apart from the rest. So is a last line cut short (no
+    newline) that starts a label or the image description."""
     lines = data.split(b"\n")
     out = []
     for i, line in enumerate(lines):
         whole = head + line if i == 0 else line
         text = whole.decode("utf-8", "surrogateescape")
+        if i == len(lines) - 1 and line and _LABEL_START.match(text):
+            out.append(HIDDEN_LABEL.encode())
+            continue
         blinded = _blind_line(text)
         if i == 0 and head and (blinded != text or not head_known):
             out.append(HIDDEN_LABEL.encode())
