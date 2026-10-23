@@ -408,6 +408,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     reached the agent through cdexp_list_disks, cdexp_disk_info and the export logs' disk_source. `_secret_disks`
     remembers what cdexp_open_secret_disk opened (forgotten on close), and `_source` shows a placeholder naming the
     1Password reference; other descriptions pass through `_visible`, and cdexp_list_disks carries `_untrusted`.
+- Rounds 17-18 (2026-10-23; transcripts kept from 18): agents act on what results say, not on help or triage text. So
+  pointers ride on result rows: `_mail_note` (.dbx, Thunderbird Mail) and `_burn_note` (Windows' Burn\Burn staging:
+  journal under it, evtx ids [113]) fire in ls, find, cdexp_job_results and finished jobs (`_finished` reads 200 rows
+  for them and for `columns`); finished evtx, execution (not Prefetch) and doc-meta (0 rows on a folder) jobs carry
+  their own notes; whole-journal, prefetch and large-exif starts carry a `cost_note`. `latin-1` searches raw bytes
+  (each character U+0000-U+00FF one byte). Summary notes come whole only at offset 0; jumplists and lnk default to a
+  compact column set; diff takes noise. cdexp_match_hashes pages groups and says N of M.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

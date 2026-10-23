@@ -198,6 +198,7 @@ class Needle:
 def needles(pattern: str | list[str], encodings: list[str], case_sensitive: bool, regex: bool,
             multiline: bool = False, dotall: bool = False) -> list[Needle]:
     """One compiled bytes pattern per encoding. Case folding covers ASCII letters (re.IGNORECASE on bytes).
+    latin-1 is raw bytes: each character U+0000 to U+00FF is the one byte of that value ("\u00d0\u00cf" is D0 CF).
     For a regex: multiline makes ^ and $ match at each line, dotall makes . match a newline too.
 
     A list of literals is one alternation per encoding of each literal's bytes in that form, escaped, in the list's
@@ -217,10 +218,12 @@ def needles(pattern: str | list[str], encodings: list[str], case_sensitive: bool
         codec = {"utf-16le": "utf-16-le"}.get(encoding, encoding)
         if regex:
             if encoding != "utf-8":
-                raise ValueError("regex searches only the utf-8 (and ASCII) form; for utf-16le use a literal, or a "
-                                 "list of literals")
+                raise ValueError("regex searches only the utf-8 (and ASCII) form, and any byte as \\xNN; for "
+                                 "utf-16le or latin-1 use a literal, or a list of literals")
             out.append(Needle(encoding, re.compile(literals[0].encode("utf-8"), flags), None))
         else:
+            if encoding == "latin-1" and any(ord(c) > 0xFF for literal in literals for c in literal):
+                raise ValueError("latin-1 takes characters U+0000 to U+00FF only, each one byte (\\u00d0 for D0)")
             encoded = [literal.encode(codec) for literal in literals]
             compiled = re.compile(b"|".join(re.escape(e) for e in encoded), flags)
             # The longest literal is what a match can need to arrive before it is decided (the Searcher's hold).

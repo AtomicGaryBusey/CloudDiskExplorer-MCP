@@ -31,7 +31,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote
 
@@ -160,7 +160,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "timeline": frozenset({"deleted"}),
     "collect": frozenset({"targets", "deleted", "streams", "dry_run"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
-                       "label_b"}),
+                       "label_b", "noise"}),
     "check-archive": frozenset(),
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
@@ -657,7 +657,7 @@ async def cdexp_ls(
             # Past the end (an offset beyond the last entry) the count is not known from this page.
             total = None if more or (not rows and offset) else offset + len(page)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
-           "total": total, "next_offset": next_offset, "entries": page, **_mail_note(rows)}
+           "total": total, "next_offset": next_offset, "entries": page, **_mail_note(rows), **_burn_note(rows)}
     note = headers.get("X-Cdexp-Note")
     if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
         out["note"] = _visible(unquote(note))
@@ -680,12 +680,37 @@ MAIL_NOTE = ("these rows include Outlook Express .dbx mail folders or a Thunderb
              "to the files or their folder")
 
 
-def _mail_note(rows: list[dict[str, Any]]) -> dict[str, str]:
-    """A fixed pointer to the mail analysis when returned rows hold .dbx files or Thunderbird mail."""
+PATH_FIELDS = ("path", "original_path", "target_path", "file")  # a row's fields that name a file (lnk, recycle-bin)
+
+
+def _row_paths(rows: list[Any]) -> Iterator[str]:
+    """Each path a row names (PATH_FIELDS), folded, with \\ as / (recycle-bin and lnk give Windows paths)."""
     for row in rows:
-        path = str(row.get("path") or "").casefold()
+        if isinstance(row, dict):
+            for key in PATH_FIELDS:
+                if isinstance(row.get(key), str):
+                    yield row[key].replace("\\", "/").casefold()
+
+
+def _mail_note(rows: list[Any]) -> dict[str, str]:
+    """A fixed pointer to the mail analysis when returned rows hold .dbx files or Thunderbird mail."""
+    for path in _row_paths(rows):
         if path.endswith(".dbx") or ("/thunderbird/" in path and ("/mail/" in path + "/" or "/imapmail/" in path + "/")):
             return {"mail_note": MAIL_NOTE}
+    return {}
+
+
+BURN_FOLDER = "/microsoft/windows/burn/burn"
+BURN_NOTE = ("these rows name files in a user's AppData/Local/Microsoft/Windows/Burn/Burn folder: files staged there "
+             "were being burned to a CD or DVD with Windows' own burning. When: cdexp_run_analysis kind journal with "
+             "under set to that folder (IMAPI's DAT*.tmp, FIL*.tmp and POST*.tmp files appear there as a disc is "
+             "written), and kind evtx with ids [113] (cdrom: a disc burned)")
+
+
+def _burn_note(rows: list[Any]) -> dict[str, str]:
+    """A fixed pointer to the burn timeline when returned rows name the Windows CD burning staging folder."""
+    if any(BURN_FOLDER + "/" in path + "/" for path in _row_paths(rows)):
+        return {"burn_note": BURN_NOTE}
     return {}
 
 
@@ -960,6 +985,7 @@ async def cdexp_find(
         result["deleted_dirs_note"] = ("deleted folders here have no times or contents: on UDF, cdexp_run_analysis "
                                        "udf-history recovers them; on FAT, fat-orphans")
     result.update(_mail_note(rows))
+    result.update(_burn_note(rows))
     if by_folder:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
         folders: dict[str, dict[str, int]] = {}
@@ -1663,6 +1689,21 @@ SearchPattern = Annotated[
         "could match at one offset, the first in the list wins, as re's alternation chooses (not the longest)"))]
 
 
+SearchEncoding = Literal["utf-8", "utf-16le", "latin-1"]
+LATIN1_NOTE = ("the pattern has characters U+0080 to U+00FF, searched as their UTF-8 (two bytes each), not as one "
+               "byte each: for raw bytes such as OLE's D0 CF 11 E0, search the literal with encodings [\"latin-1\"] "
+               "(each character U+0000 to U+00FF is one byte), or a regex of \\xNN escapes (\\xd0\\xcf\\x11\\xe0)")
+
+
+def _latin1_note(pattern: str | list[str], encodings: list[str]) -> dict[str, str]:
+    """A fixed pointer to latin-1 when a pattern has characters U+0080 to U+00FF and latin-1 was not chosen: such a
+    pattern is most often meant as bytes (a signature copied as text), and UTF-8 gives each of them two bytes."""
+    texts = [pattern] if isinstance(pattern, str) else pattern
+    if "latin-1" not in encodings and any(0x80 <= ord(c) <= 0xFF for text in texts for c in text):
+        return {"latin1_note": LATIN1_NOTE}
+    return {}
+
+
 def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensitive: bool, regex: bool,
              multiline: bool, dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
     """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns: for a
@@ -1773,9 +1814,11 @@ async def cdexp_search_file(
                                                  "match lines with [^\\r\\n]*, end with (?=\\r?$)")] = True,
     dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
     case_sensitive: bool = False,
-    encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
+    encodings: Annotated[list[SearchEncoding] | None, Field(description=(
         "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le (Windows strings, registry "
-        "hives, event logs, LNK files). Default: both for a literal, utf-8 for a regex"))] = None,
+        "hives, event logs, LNK files); latin-1 for raw bytes (each character U+0000 to U+00FF one byte: "
+        "\"\u00d0\u00cf\u0011\u00e0\" is OLE's D0 CF 11 E0). Default: utf-8 and utf-16le for a literal, utf-8 for a "
+        "regex"))] = None,
     ref: Ref = None,
     stream: Annotated[str, Field(description="NTFS alternate data stream name; empty for the file's data")] = "",
     variant: Annotated[Variant, Field(description="As for cdexp_read_file, for example slack")] = "",
@@ -1816,7 +1859,7 @@ async def cdexp_search_file(
         disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped,
-                              **await _text_logs_note([path])}
+                              **await _text_logs_note([path]), **_latin1_note(pattern, encodings)}
     searcher = more.get("searcher")
     if regex and more["utf16"] and not (sum(searcher.counts.values()) if searcher else matches):
         result["utf16_note"] = REGEX_UTF16_NOTE
@@ -1883,7 +1926,7 @@ SEARCH_BYTES_NOTES = {
     "length": (f"stopped at the end of the range (length, at most 16 GiB a call): {_AGAIN} to search on; no match "
                "before next_start says nothing about the rest"),
 }
-_RESUME_PART = re.compile(r"(utf-8|utf-16le)=(\d{1,20})(!?)")
+_RESUME_PART = re.compile(r"(utf-8|utf-16le|latin-1)=(\d{1,20})(!?)")
 
 
 def _resume_token(states: dict[str, tuple[int, bool]]) -> str:
@@ -1974,9 +2017,11 @@ async def cdexp_search_bytes(
                                                  "(?=\\r?$))")] = True,
     dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
     case_sensitive: bool = False,
-    encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
+    encodings: Annotated[list[SearchEncoding] | None, Field(description=(
         "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le (NTFS and FAT long names, UDF, "
-        "registry and other Windows strings). Default: both for a literal, utf-8 for a regex"))] = None,
+        "registry and other Windows strings); latin-1 for raw bytes (each character U+0000 to U+00FF one byte: "
+        "\"\u00d0\u00cf\u0011\u00e0\" is OLE's D0 CF 11 E0). Default: utf-8 and utf-16le for a literal, utf-8 for a "
+        "regex"))] = None,
     resume: Annotated[str | None, Field(description=(
         "The resume of the call before, unchanged, with start=its next_start and the same pattern and options: "
         "where each encoding's search goes on, so that no match is missed or reported twice"))] = None,
@@ -2035,7 +2080,8 @@ async def cdexp_search_bytes(
                                  count_only=count_only)
     # Read past the range by what a match starting inside it needs to be decided: its length and the context after.
     requested = history + want + searcher.hold + context
-    head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings}
+    head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings,
+                            **_latin1_note(pattern, encodings)}
     room = PAGE_BUDGET - _size({**head, "bytes_scanned": 1 << 50, "nonzero_bytes": 1 << 50, "reached_end": False,
                                 "stopped": "page_budget", "next_start": 1 << 50,
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
@@ -2104,7 +2150,7 @@ async def cdexp_search_bytes(
         rate = scanned / max(time.monotonic() - began, 1e-3)
         try:
             size = await _range_size(disk, volume, begin)
-        except (CdexpApiError, ToolError):  # an estimate never fails the search
+        except (CdexpApiError, CdexpStartError, ToolError):  # an estimate never fails the search
             size = None
         left = (min(range_end, size) if size is not None else range_end) - (begin + scanned)
         result["bytes_per_second"] = int(rate)
@@ -2170,9 +2216,9 @@ async def cdexp_search_files(
                                                  "\\r: use [^\\r\\n]*, or end with (?=\\r?$))")] = True,
     dotall: Annotated[bool, Field(description="regex: . matches a newline too")] = False,
     case_sensitive: bool = False,
-    encodings: Annotated[list[Literal["utf-8", "utf-16le"]] | None, Field(description=(
-        "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le. Default: both for a literal, "
-        "utf-8 for a regex"))] = None,
+    encodings: Annotated[list[SearchEncoding] | None, Field(description=(
+        "Forms of the text to look for: utf-8 (which covers ASCII) and utf-16le; latin-1 for raw bytes (each "
+        "character U+0000 to U+00FF one byte). Default: utf-8 and utf-16le for a literal, utf-8 for a regex"))] = None,
     max_files: Annotated[int, Field(ge=1, le=SEARCH_FILES_MAX, description=(
         "Files to take from the selection in this call, searched or skipped"))] = SEARCH_FILES_DEFAULT,
     offset: Annotated[int, Field(ge=0, description="Where to start in the selection (sorted by path): a previous "
@@ -2253,6 +2299,7 @@ async def cdexp_search_files(
         if name_note:
             out["pattern_note"] = name_note
         out.update(logs_note)
+        out.update(_latin1_note(pattern, encodings))
         if fatal:
             out["error"] = fatal
         return {**out, "notes": notes} if notes else out
@@ -3654,7 +3701,7 @@ TRIAGE_NTFS = [
     "discs burned with Windows' own burning)",
 ]
 TRIAGE_WINDOWS = [
-    "prefetch, execution (programs run: Prefetch; UserAssist, Shimcache, Amcache)",
+    "prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch)",
     "lnk, jumplists, shellbags (files and folders opened)",
     "doc-meta (Office documents' authors, times and editing time)",
     "browser-history (Chromium, Firefox, Safari)",
@@ -4132,7 +4179,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'whole-path patterns (for a VM: ["/$*", "/System Volume Information*", "*/AppData/*"]); deleted: bool (also '
         'entries deleted in B, or made and deleted between A and B); hash: bool (compare contents by SHA-256: slower, '
         'reads both; also matches copy-then-delete moves); label_a, label_b: str (names for the sides in the '
-        'summary). Moves are reported as moved, with from.'
+        'summary); noise: "exclude" (this server\'s: leave out the /.Spotlight-V100, /.fseventsd, /System Volume '
+        'Information and /$Extend trees, as exclude patterns added to any given). Moves are reported as moved, with '
+        'from.'
     ),
     "collect": (
         'collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true; targets: '
@@ -4201,6 +4250,73 @@ async def cdexp_owner(
             "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
 
 
+def _diff_noise(options: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """diff's noise: "exclude" becomes cdexp exclude patterns for the OS_NOISE trees (each tree and everything in
+    it, whole-path patterns as diff's exclude takes them), added to any exclude given; "include" is dropped."""
+    options = dict(options)
+    noise = options.pop("noise")
+    if noise not in ("include", "exclude"):
+        raise _option_error('diff noise: "include" (the default) or "exclude" (leave out Spotlight, fseventsd, '
+                            'System Volume Information and $Extend)', noise)
+    if noise == "include":
+        return options, []
+    given = options.get("exclude", [])
+    if not isinstance(given, list):
+        return options, []  # _check_options refuses it
+    patterns = [p for root in OS_NOISE for p in (root, root + "/*")]
+    options["exclude"] = [*given, *(p for p in patterns if p not in given)]
+    return options, ['noise "exclude" was read as exclude patterns for the /.Spotlight-V100, /.fseventsd, '
+                     '/System Volume Information and /$Extend trees']
+
+
+JOB_OPTIONS_MAX = 1000  # jobs whose options are remembered, for notes given when they finish
+_job_options: dict[str, dict[str, Any]] = {}
+
+
+def _remember_options(job_id: str, options: dict[str, Any]) -> None:
+    """The options a job of this server was started with (cdexp's job has none), by its tagged ID."""
+    _job_options[job_id] = options
+    while len(_job_options) > JOB_OPTIONS_MAX:
+        del _job_options[next(iter(_job_options))]
+
+
+JOURNAL_NARROWING = ("under", "since", "until", "name", "ref", "closes_only")
+COST_NOTES = {
+    "journal": ("a whole journal (none of under, since, until, name, ref or closes_only) can take minutes and give "
+                "hundreds of thousands of rows: follow the job with cdexp_job_status, cancel it with cdexp_cancel_job "
+                "if it is not needed whole, and narrow it with those options"),
+    "exif": ("exif over a whole large volume reads every image on it, which can take minutes over a network: follow "
+             "the job with cdexp_job_status, and cancel it with cdexp_cancel_job if needed; a folder as path "
+             "(a user's Pictures, DCIM) is quicker"),
+    "prefetch": ("prefetch reads every Prefetch file, which can take minutes over a network: follow the job with "
+                 "cdexp_job_status, and cancel it with cdexp_cancel_job if needed"),
+}
+EXIF_LARGE = 4 << 30  # bytes of a volume above which exif over the whole of it is worth a cost note
+
+
+async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
+    """A fixed note when an analysis was started in its slowest form: a whole journal, exif over the root of a large
+    volume, prefetch over every Prefetch file."""
+    given = [k for k in JOURNAL_NARROWING
+             if options.get(k) is not None and options.get(k) is not False and options.get(k) not in ("", [])]
+    if kind == "journal" and not options.get("summary") and not given:
+        return COST_NOTES["journal"]
+    if kind == "prefetch" and not options.get("path"):
+        return COST_NOTES["prefetch"]
+    if kind == "exif" and volume:
+        paths = options.get("path")
+        paths = [paths] if isinstance(paths, str) else paths or []
+        if any(isinstance(p, str) and not p.strip().strip("/") for p in paths):
+            try:
+                info, _ = await client.get("disks", disk)
+            except CdexpApiError:
+                return None
+            size = next((v.get("size") for v in info.get("volumes", []) if v.get("label") == volume), None)
+            if _number(size) is not None and _number(size) > EXIF_LARGE:
+                return COST_NOTES["exif"]
+    return None
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
 @cdexp_errors
 async def cdexp_run_analysis(
@@ -4218,8 +4334,9 @@ async def cdexp_run_analysis(
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
-    timeline; dedup; evtx (Windows event logs); prefetch, execution (programs run); lnk, jumplists, shellbags
-    (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); fat-orphans (FAT: an earlier format's
+    timeline; dedup; evtx (Windows event logs);
+    prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -4232,6 +4349,9 @@ async def cdexp_run_analysis(
     if not disk_level and volume is None:
         raise ToolError(f"{kind} needs a volume label")
     options, read_as = _aliases(kind, options)
+    if kind == "diff" and "noise" in options:
+        options, noise_read_as = _diff_noise(options)
+        read_as += noise_read_as
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
     if kind == "prefetch" and "files" in options:
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
@@ -4253,9 +4373,14 @@ async def cdexp_run_analysis(
     segments = ("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
+        if isinstance(started["job"], dict) and started["job"].get("id") is not None:
+            _remember_options(str(started["job"]["id"]), options)
         # A job's title and message can quote the evidence (names from the disk).
         started = {"_untrusted": UNTRUSTED, **started,
                    "job": await _finished(await _wait(started["job"], wait_seconds, ctx))}
+        cost = await _cost_note(disk, volume, kind, options)
+        if cost:
+            started["cost_note"] = cost
     if kind == "diff" and isinstance(started, dict):
         a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
         started = {**started, "sides": {
@@ -4684,6 +4809,19 @@ async def _wait(job: Any, wait_seconds: float, ctx: Context | None = None) -> An
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
                     'as the question needs)')
 COLUMNS_MAX = 128  # column keys listed with a finished job
+# The columns cdexp_job_results gives when none are asked for, for kinds whose rows are too wide to page whole
+# (gui-api.md, "Analyses"): which program, which target, when, how often, and where the target was.
+COLUMNS_DEFAULT = {
+    "jumplists": ("jumplist", "user", "application", "target_path", "last_access", "access_count", "pinned",
+                  "mru_position", "volume_label", "volume_serial", "network_share"),
+    "lnk": ("lnk", "user", "deleted", "target_path", "lnk_modified", "target_modified", "arguments", "drive_type",
+            "volume_label", "volume_serial", "network_share"),
+}
+COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
+                        "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
+                        "...), which columns gives")
+SUMMARY_NOTES_NOTE = ("the summary's notes are the same on every page, so they are sent whole only on the page at "
+                      "offset 0 (notes_count says how many): call with offset 0 to read them")
 
 
 def _bodies_left_out(rows: list[Any]) -> bool:
@@ -4692,23 +4830,50 @@ def _bodies_left_out(rows: list[Any]) -> bool:
                for r in rows)
 
 
+FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
+EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event_id): Security 4624 and 4625 logons "
+                 "and failed logons, 4634 logoffs; System 7045 a service installed, 6005 and 6006 the event log "
+                 "started and stopped (boots and shutdowns), 6008 an unexpected shutdown, 113 (cdrom) a disc burned, "
+                 "20001 and 20003 (UserPnp) a device's driver installed; 1102 the Security log cleared")
+EXECUTION_NOTE = ("execution reads UserAssist, Shimcache and Amcache only, not Prefetch: run kind prefetch for the "
+                  "Prefetch files (run counts and last run times)")
+DOC_META_EMPTY_NOTE = ("no Office documents read: folders are selected by Office extension (.doc, .docx, .xls, ...), "
+                       "so documents renamed to other extensions are skipped. Pass disguised files by their paths "
+                       "(cdexp_file_types finds them by content). Files that fat-orphans and udf-history recover are "
+                       "not indexed, so no path reaches them: export them with cdexp_export_range, or check their "
+                       "bytes with cdexp_file_types")
+
+
 async def _finished(job: Any) -> Any:
-    """A finished analysis with its result's column keys (`columns`, from a 1-row read of its result), so that a
-    where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how."""
+    """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
+    where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
+    fixed notes its kind or its first rows call for (burned discs, mail stores, evtx IDs, what execution reads, a
+    doc-meta that found nothing in the folders given)."""
     if not (isinstance(job, dict) and job.get("status") == "done" and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
         return job
     try:
         page, _ = await client.get("jobs", await _job_in(str(job.get("id"))), "result",
-                                   params={"offset": 0, "limit": 1})
+                                   params={"offset": 0, "limit": FINISHED_ROWS})
     except (CdexpApiError, ToolError):
         return job
     if not isinstance(page, dict):
         return job
     keys = [c["key"] for c in page.get("columns") or [] if isinstance(c, dict) and isinstance(c.get("key"), str)]
     out = {**job, "columns": keys[:COLUMNS_MAX]}
-    if job.get("analysis") == "mail" and _bodies_left_out(page.get("rows") or []):
+    rows = page.get("rows") or []
+    analysis = job.get("analysis")
+    if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
+    out.update(_burn_note(rows))
+    out.update(_mail_note(rows))
+    if analysis == "evtx":
+        out["evtx_note"] = EVTX_IDS_NOTE
+    elif analysis == "execution":
+        out["execution_note"] = EXECUTION_NOTE
+    elif analysis == "doc-meta" and not rows and page.get("total", 0) == 0 \
+            and _job_options.get(str(job.get("id")), {}).get("path"):
+        out["doc_meta_note"] = DOC_META_EMPTY_NOTE
     return out
 
 
@@ -5023,11 +5188,28 @@ async def cdexp_job_results(
         rows, count = page.get("rows", []), total
     if page.get("analysis") == "mail" and _bodies_left_out(rows):
         extra["bodies_note"] = MAIL_BODIES_NOTE
+    extra.update(_mail_note(rows))
+    extra.update(_burn_note(rows))
+    if not columns and page.get("analysis") in COLUMNS_DEFAULT:
+        # A jump list or shortcut row has some 35 columns: a default page of them was ~33 KB.
+        columns = [k for k in COLUMNS_DEFAULT[page["analysis"]] if k in known] if known else []
+        if columns:
+            extra["columns_default"] = columns
+            extra["columns_note"] = COLUMNS_DEFAULT_NOTE
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
     rows = _fit(rows)
     end = offset + len(rows)
+    summary = page.get("summary")
+    if offset and isinstance(summary, dict) and isinstance(summary.get("notes"), list) and summary["notes"]:
+        # The summary's notes are the same on every page (a mail job's were ~5 KB): sent whole on the first page only.
+        extra["notes_count"] = len(summary["notes"])
+        extra["notes_note"] = SUMMARY_NOTES_NOTE
+        page = {**page, "summary": {k: v for k, v in summary.items() if k != "notes"}}
+    if isinstance(count, int) and count and offset >= count:
+        extra["past_end_note"] = (f"offset {offset} is past the last {'matching ' if where else ''}row: there are "
+                                  f"{count}, so the last is at offset {count - 1}")
     out = {"_untrusted": UNTRUSTED, **page, "offset": offset, "rows": rows, **extra,
            "next_offset": end if end < count else None}
     if extra.get("timed_out"):
@@ -5100,7 +5282,8 @@ def _cell_text(value: Any) -> str:
 DIFF_NARROW_ROWS = 1000  # a diff this long is mostly an OS's own churn: worth narrowing before reading it
 DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with under (one folder, relative to both "
                     "roots), exclude (whole-path patterns, for a Windows volume [\"/$*\", \"/System Volume "
-                    "Information*\", \"*/AppData/*\"]) or only (for example [\"added\", \"removed\"]); "
+                    "Information*\", \"*/AppData/*\"]), noise \"exclude\" (Spotlight, fseventsd, System Volume "
+                    "Information, $Extend) or only (for example [\"added\", \"removed\"]); "
                     "cdexp_analysis_help diff gives each")
 
 

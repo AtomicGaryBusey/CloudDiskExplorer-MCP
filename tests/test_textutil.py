@@ -253,7 +253,8 @@ def test_origin_search_from_and_resume_give_finditer_exactly(seed):
             pattern, regex, encodings = rng.choice(EMPTY_MATCHING + [r"a+", r"\ba", r"(?<=b)a", r"a$"]), True, ["utf-8"]
         else:
             pattern, regex = "".join(rng.choice("ab") for _ in range(rng.randint(1, 3))), False
-            encodings = rng.choice([["utf-8"], ["utf-16le"], ["utf-8", "utf-16le"]])
+            encodings = rng.choice([["utf-8"], ["utf-16le"], ["utf-8", "utf-16le"], ["latin-1"],
+                                    ["utf-16le", "latin-1"]])
         found = needles(pattern, encodings, True, regex, multiline=True)
         origin, chunk = rng.randint(0, 20), rng.randint(1, 9)
         search_from = rng.randint(0, len(body))  # (re clamps a pos past the end; cdexp refuses such a start)
@@ -350,11 +351,13 @@ def test_several_literals_are_finditer_over_their_alternation(seed):
     rng = random.Random(seed)
     for _ in range(150):
         # Half of the bodies and lists only a and b, so that long literals match often, and across feeds.
+        # The others hold \xc3, \xa9 and \xe9 too, and é in the literals: UTF-8's C3 A9 and latin-1's E9 (round 18).
         narrow = rng.random() < 0.5
-        body = bytes(rng.choice(b"ab" if narrow else b"aAbB\x00\n ") for _ in range(rng.randint(0, 80)))
-        literals = ["".join(rng.choice("ab" if narrow else "aAbB ") for _ in range(rng.randint(1, 4)))
+        body = bytes(rng.choice(b"ab" if narrow else b"aAbB\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(0, 80)))
+        literals = ["".join(rng.choice("ab" if narrow else "aAbB \xe9") for _ in range(rng.randint(1, 4)))
                     for _ in range(rng.randint(1, 5))]
-        encodings = rng.choice([["utf-8"], ["utf-16le"], ["utf-8", "utf-16le"]])
+        encodings = rng.choice([["utf-8"], ["utf-16le"], ["utf-8", "utf-16le"], ["latin-1"],
+                                ["utf-16le", "latin-1"], ["utf-8", "utf-16le", "latin-1"]])
         case_sensitive = rng.random() < 0.5
         found = needles(literals, encodings, case_sensitive, False)
         search_from, chunk, context = rng.randint(0, len(body)), rng.randint(1, 9), rng.choice([0, 3])

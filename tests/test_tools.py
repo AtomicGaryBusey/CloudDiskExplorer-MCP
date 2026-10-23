@@ -2000,8 +2000,14 @@ def _finditer(disk: bytes, **kw) -> list[tuple]:
 
 
 def _literals(rng: random.Random) -> list[str]:
-    """1 to 4 literals that overlap, are prefixes of each other or repeat, of mixed lengths and case."""
-    return [rng.choice(["aa", "aaa", "a", "ba", "ab", "A", "bab", "a a"]) for _ in range(rng.randint(1, 4))]
+    """1 to 4 literals that overlap, are prefixes of each other or repeat, of mixed lengths and case; some with é,
+    which is C3 A9 in UTF-8 and E9 in latin-1."""
+    return [rng.choice(["aa", "aaa", "a", "ba", "ab", "A", "bab", "a a", "\xe9a", "a\xe9"])
+            for _ in range(rng.randint(1, 4))]
+
+
+# The encodings the seeded searches draw (None: the default), latin-1 among them (round 18).
+DRAWN_ENCODINGS = [None, None, ["utf-8"], ["utf-16le"], ["latin-1"], ["utf-8", "latin-1"], ["utf-16le", "latin-1"]]
 
 
 async def _count_chain(disk_size: int, **kw) -> dict[str, int]:
@@ -2074,10 +2080,10 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
     for case in range(140):
         # Every other disk is only a, NUL and b: UTF-8 and UTF-16LE matches of a self-overlapping literal then
         # interleave, as in the review's failing case.
-        disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(1, 100)))
+        disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(1, 100)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
         if case >= 100:
-            kw = dict(pattern=_literals(rng), encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+            kw = dict(pattern=_literals(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         elif case % 2:
             kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
         elif rng.random() < 0.4:
@@ -2085,7 +2091,7 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
                                                 r"(?=b)|b", r"(?<!a)a\b", r"\x00a", r"a\x00a"]), regex=True)
         else:
             kw = dict(pattern="".join(rng.choice("ab ") for _ in range(rng.randint(1, 3))),
-                      encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+                      encodings=rng.choice(DRAWN_ENCODINGS))
         kw.update(max_matches=rng.randint(1, 4), context=rng.choice([0, 1, 3, 48]),
                   length=rng.choice([None, rng.randint(1, 40)]), align=rng.choice([1, 1, 2, 3, 4, 8]))
         assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
@@ -2100,10 +2106,10 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
     import types
     rng = random.Random(seed)
     for case in range(140):
-        disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(1, 100)))
+        disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(1, 100)))
         _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
         if case >= 100:
-            kw = dict(pattern=_literals(rng), encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+            kw = dict(pattern=_literals(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         elif case % 2:
             kw = dict(pattern=rng.choice(["aa", "aaa", "abab", "a", "ba"]), encodings=None)
         elif rng.random() < 0.4:
@@ -2111,7 +2117,7 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
                                           r"(?=b)|b", r"(?<!a)a\b", r"\x00a", r"a\x00a"]), regex=True)
         else:
             kw = dict(pattern="".join(rng.choice("ab ") for _ in range(rng.randint(1, 3))),
-                      encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+                      encodings=rng.choice(DRAWN_ENCODINGS))
         kw.update(max_matches=1, context=rng.choice([0, 1, 3, 48]), length=rng.choice([None, rng.randint(1, 40)]),
                   align=rng.choice([1, 1, 2, 3, 4, 8]), max_seconds=1)
         clock = itertools.count(0, rng.choice([0, 10]))  # 10: every chunk after the first is past max_seconds
@@ -2149,11 +2155,11 @@ async def test_file_searches_of_several_literals_are_finditer_over_their_alterna
     (and with max_matches reached, the first max_matches of them)."""
     rng = random.Random(seed)
     for case in range(60):
-        files = {f"/f{i}": bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n ") for _ in range(rng.randint(0, 120)))
+        files = {f"/f{i}": bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(0, 120)))
                  for i in range(3)}
         _files_in_memory(monkeypatch, files, rng.randint(1, 20))
         _selection(monkeypatch, [{"path": p, "ref": i, "size": len(d)} for i, (p, d) in enumerate(files.items())])
-        kw = dict(pattern=_literals(rng), encodings=rng.choice([None, None, ["utf-8"], ["utf-16le"]]))
+        kw = dict(pattern=_literals(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         cap = rng.choice([3, 500])
         args = {**SEARCH_ARGS, **kw, "context": rng.choice([0, 1, 3, 48])}
         want = {p: [(s, e, i) for s, e, i in _finditer(d, **kw)] for p, d in files.items()}
@@ -3844,7 +3850,8 @@ async def test_ext_owner_is_in_stat_and_kept_compact_in_summaries(call):
 
 async def test_triage_suggests_the_windows_and_linux_artifacts(call, indexed_ntfs, monkeypatch):
     ntfs = (await call("cdexp_triage", disk=indexed_ntfs, volume="0"))["suggested_analyses"]
-    named = " ".join(s.split(" (")[0] for s in ntfs).replace(",", " ").split()  # the kinds before each "("
+    # The kinds before each "(", in each part of a line (prefetch (...); execution (...))
+    named = " ".join(p.split(" (")[0] for s in ntfs for p in s.split("; ")).replace(",", " ").split()
     assert {"prefetch", "execution", "lnk", "jumplists", "shellbags", "browser-history", "recycle-bin",
             "evtx", "mail"} <= set(named) and "logins" not in named
     linux = (await call("cdexp_triage", disk=await _linux(call), volume="0"))["suggested_analyses"]
