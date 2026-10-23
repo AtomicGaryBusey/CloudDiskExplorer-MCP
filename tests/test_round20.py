@@ -220,7 +220,7 @@ async def test_doc_meta_on_a_folder_points_at_by_content_where_cdexp_has_it(monk
     assert out["doc_meta_note"] == srv.DOC_META_EMPTY_NOTE
     srv._remember_options("1-72", {"path": "/$Recycle.Bin", "by_content": True})
     out = await srv._finished(_done("1-72"))
-    assert "by_content_note" not in out and "doc_meta_note" not in out
+    assert "by_content_note" not in out and out["doc_meta_note"] == srv.DOC_META_BY_CONTENT_EMPTY_NOTE  # round 21
 
 
 async def test_doc_meta_by_content_needs_a_path_a_boolean_and_the_feature(call, monkeypatch):

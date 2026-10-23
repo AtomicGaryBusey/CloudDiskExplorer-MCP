@@ -422,7 +422,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   113 rows from that image, asked of cdexp). The lesson stands both ways: ground a claim in the source, and read the
   whole source before calling one unsourced. BURN_NOTE also fires on CD-ROM targets (lnk, jumplists). Then cdexp's developer read the image itself: the four burns are cdrom event **133**
   (ErrorCode 0x40040085) at Q33's times, and no 113 exists, so Q32's "113" is a typo in the answers. The guidance now
-  filters by provider cdrom, naming 133. The key is evidence about the image, not the image: check it there.
+  filters by provider cdrom. The key is evidence about the image, not the image: check it there. **But the sourcing
+  belongs in comments only**: until round 21, BURN_NOTE, triage, the journal and evtx help, EVTX_IDS_NOTE and the
+  doc-meta note named NIST, the Data Leakage PC, Q32 and event 133 there, which told the eval's agents the answer (the
+  burn scores of rounds 20-21 are not blind). Agent-visible text is generic guidance and names no case, image, answer
+  key, question number or count from a case; `test_no_agent_visible_text_names_an_evaluation_case` enforces it.
 - Round 19 (2026-10-23, the best round: no inventions, DL PC burns reconstructed against the key's real timeline):
   cdexp_job_results `distinct` (value counts, paged; with where); MAIL_NOTE names the folder to pass (files passed by
   name are the only ones read: the Hacking Case agent passed two .dbx and got 1 message); `waited_seconds`;
@@ -447,6 +451,20 @@ before relying on it. When it was created, it matched an independent `ast` count
   `recovered_note` when its job is still running, trims its rows to the page (they passed it by ~300 bytes wrapped),
   keeps 1,500 bytes for the summary (or gives OWNER_RECOVERED_NO_ROOM), and words not_shown for owner; the search
   refusal past an hour says to chain calls (max_seconds is at most 3600). 15 more mutants, all killed.
+- Round 21 (2026-10-23, cdexp 8f833bf, then 959f94f): no agent-visible string names an evaluation case
+  (`tests/test_round21.py` walks the instructions, every tool's description and input schema, every module-level
+  string constant of the package and every string literal in its source, docstrings included, against a denylist
+  shared with cdexp's `tests/test_no_case_names.py`); the burn notes now say filter by provider, not by one event ID.
+  Recycle-bin rows whose contents_kind says "in shadow copy" carry `shadow_note` (volume LABEL@vssN; cdexp_file_types
+  or doc-meta by_content there for renamed files), and CLI_WORDS translates "-v LABEL@vssN". evtx's per-file notes
+  (records the header does not count, and before 959f94f the dirty header) are counted in `dirty_headers` and
+  `uncounted_records_files` with `evtx_notes_note`, in cdexp_job_results' summary and in a job's message
+  (`_job_out`); cdexp 959f94f's single dirty note passes as it is. doc-meta with by_content and no rows says
+  recovered files are not indexed (DOC_META_BY_CONTENT_EMPTY_NOTE). A literal search pattern with escape text
+  (\uXXXX, \xNN, \0) gets `pattern_note` ESCAPE_NOTE in all three search tools. where reads a bare number or
+  true/false as eq, and takes `not_in` (equal to none; a null cell fails it, counted in dropped_null). cdexp_usb
+  converts portable_devices' times and may halve that list with a total. 24 mutants, all killed. Not handled here:
+  cdexp's lnk note named a case's volume label until 959f94f (fixed there).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

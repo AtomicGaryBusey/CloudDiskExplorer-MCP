@@ -173,10 +173,10 @@ async def test_timezone_with_a_unix_zone_points_to_text_logs(call, monkeypatch, 
 def test_burn_evidence_is_named_in_triage_and_the_journal_help():
     evtx = next(s for s in srv.TRIAGE_NTFS if s.startswith("evtx"))
     assert 'providers [\"cdrom\"]' in evtx.replace('"', '\\"') or 'providers ["cdrom"]' in evtx
-    assert "133" in evtx and "[113]" not in evtx
+    assert "for discs burned" in evtx  # no event ID: the provider is the filter (round 21: no case's ID or name)
     journal = srv.ANALYSIS_HELP["journal"]
     burn = journal[journal.index("Burn/Burn"):]
-    assert all(name in burn for name in ("DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp", "Q32"))
+    assert all(name in burn for name in ("DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp"))
 
 
 def _job(monkeypatch, rows: list[dict], analysis: str = "evtx", total: int | None = None) -> None:
@@ -199,9 +199,10 @@ def _job(monkeypatch, rows: list[dict], analysis: str = "evtx", total: int | Non
     ({"n": {"in": "SECRET"}}, "where n: `in` needs 1 to 100 values (given a string)"),
     ({"n": {"in": [1, {"x": "SECRET"}]}}, "where n: `in` takes numbers, text (at most 1024 characters), true or "
                                           "false (given a list whose item 1 is an object)"),
-    ({"n": {}}, "where n: a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix or exists"),
-    ({"n": {"eq": 1, "SECRET": "x"}}, "where n: the tests are eq, in, gte, gt, lte, lt, not, prefix, not_prefix, "
-                                      "exists (1 other key given)"),
+    ({"n": {}}, "where n: a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix, not_in or "
+                "exists"),
+    ({"n": {"eq": 1, "SECRET": "x"}}, "where n: the tests are eq, in, not_in, gte, gt, lte, lt, not, prefix, "
+                                      "not_prefix, exists (1 other key given)"),
     ({"n": {"gte": True}}, "where n: `gte` takes a number, or text of 1 to 1024 characters (given a boolean)"),
     ({"n": {"lt": ""}}, "where n: `lt` takes a number, or text of 1 to 1024 characters (given a string)"),
     ({"n": {"not": 5}}, "where n: `not` takes text of 1 to 1024 characters (given an integer)"),
@@ -209,8 +210,8 @@ def _job(monkeypatch, rows: list[dict], analysis: str = "evtx", total: int | Non
     ({"n": {"eq": [1]}}, "where n: `eq` takes a number, text (at most 1024 characters), true or false (given a list)"),
     ({"n": {"exists": False, "eq": 1}}, "where n: exists: false matches null cells only, which pass no other test: "
                                         "give it alone"),
-    ({"n": 5}, "where n: text to look for, or an object of tests (eq, in, gte, gt, lte, lt, not, prefix, "
-               "not_prefix, exists) (given an integer)"),
+    ({"n": [5]}, "where n: text to look for, a number or true/false (equal to it), or an object of tests (eq, in, "
+                 "not_in, gte, gt, lte, lt, not, prefix, not_prefix, exists) (given a list)"),
     ({"n": ""}, "where n: text to look for has 1 to 1024 characters"),
     ({f"c{i}": "x" for i in range(17)}, "where: at most 16 columns (given 17)"),
     ({"": "x"}, "where: each column name has 1 to 64 characters"),
@@ -230,7 +231,7 @@ async def test_where_schema_still_shows_the_tests():
     where = tool.input_schema["properties"]["where"]
     columns = where["anyOf"][0]
     assert columns["maxProperties"] == 16 and columns["propertyNames"] == {"maxLength": 64, "minLength": 1}
-    test = columns["additionalProperties"]["anyOf"][1]
+    test = next(t for t in columns["additionalProperties"]["anyOf"] if "properties" in t)
     assert set(test["properties"]) == set(srv.WHERE_TESTS) and test["additionalProperties"] is False
     assert test["properties"]["in"]["anyOf"][0]["minItems"] == 1 and "$ref" not in str(where)
     assert "Only rows where" in where["description"]

@@ -348,9 +348,54 @@ def _ticket(response: Any) -> str:
 # Job IDs are tagged GENERATION-ID: cdexp numbers jobs from 1 in each process, and the cdexp gui is
 # started again if it exits, so a bare ID could name a different job of a later process.
 
+# cdexp's evtx notes said once per log file (evtx.py: read's records past the header's count, and before cdexp 959f94f,
+# which gives one note for them all, read_header's dirty flag). Round 21 (Windows 10): 138 of them, one per file, were
+# 28 KB of a 37 KB page, in the job's message and the summary.
+EVTX_DIRTY = (": the file header is marked dirty: the log was not closed cleanly, so it may not count the newest chunks "
+              "and records")
+EVTX_UNCOUNTED = (r": [0-9]+ record\(s\) the file header does not account for \(recovered from chunks written after "
+                  r"it was last flushed\); each says why in `recovered`")
+_EVTX_NOTE_DIRTY = re.compile("/.*" + re.escape(EVTX_DIRTY), re.S)
+_EVTX_NOTE_UNCOUNTED = re.compile("/.*" + EVTX_UNCOUNTED, re.S)
+# In a message the notes are joined by "; ": a path holding ";" keeps its note there.
+_EVTX_MESSAGE_DIRTY = re.compile("; /[^;]*" + re.escape(EVTX_DIRTY) + "(?=; |$)")
+_EVTX_MESSAGE_UNCOUNTED = re.compile("; /[^;]*" + EVTX_UNCOUNTED + "(?=; |$)")
+EVTX_NOTES_NOTE = ("notes cdexp gives once per event log file are counted instead: uncounted_records_files counts the "
+                   "files holding records the file header does not account for (recovered from chunks written after "
+                   "it was last flushed: rows with recovered set; cdexp_job_results with distinct \"file\" and where "
+                   "{\"recovered\": {\"exists\": true}} lists those files), and dirty_headers the files whose header "
+                   "is marked dirty (the log was not closed cleanly, as when it was open while the system stopped or "
+                   "was imaged, so the header may not count its newest chunks and records). Every other note is kept")
+
+
+def _evtx_counts(dirty: int, uncounted: int) -> dict[str, Any]:
+    if not (dirty or uncounted):
+        return {}
+    return {"dirty_headers": dirty, "uncounted_records_files": uncounted, "evtx_notes_note": EVTX_NOTES_NOTE}
+
+
+def _evtx_notes(notes: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+    """An evtx summary's notes without those that cdexp gives once per log file, and their counts with a fixed
+    note (no counts, and no note, when there are none of them)."""
+    kept, dirty, uncounted = [], 0, 0
+    for note in notes:
+        if isinstance(note, str) and _EVTX_NOTE_DIRTY.fullmatch(note):
+            dirty += 1
+        elif isinstance(note, str) and _EVTX_NOTE_UNCOUNTED.fullmatch(note):
+            uncounted += 1
+        else:
+            kept.append(note)
+    return kept, _evtx_counts(dirty, uncounted)
+
+
 def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
-        return {**job, "id": f"{generation}-{job['id']}"}
+        job = {**job, "id": f"{generation}-{job['id']}"}
+        message = job.get("message")
+        if isinstance(message, str) and "the file header" in message:  # an evtx job's message holds its notes
+            message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
+            message, uncounted = _EVTX_MESSAGE_UNCOUNTED.subn("", message)
+            job.update(message=message, **_evtx_counts(dirty, uncounted))
     return job
 
 
@@ -728,12 +773,34 @@ BURN_FOLDER = "/microsoft/windows/burn/burn"
 # Sourced: NIST CFReDS Data Leakage Case answers, Q32 and Q33 (Windows' own burning, "mastered" type, Vista and later),
 # checked on that image by cdexp's developer: the four burns are cdrom event 133 (ErrorCode 0x40040085, code 133) at
 # Q33's times; Q32 prints 113, which the image does not hold. So the provider is the reliable filter, not one id.
+# Agent-visible text names no case, image, answer key or question (round 21: these notes, citing that key, told the
+# eval's agents its answer): the sourcing stays in comments like this one. test_round21 walks every string for it.
 BURN_NOTE = ("these rows point to a CD or DVD written with Windows' own burning (a staging folder under a user's "
-             "AppData/Local/Microsoft/Windows/Burn/Burn, or a CD-ROM target). For the mastered type (a CD/DVD player "
-             "disc), NIST's Data Leakage answers time each burn by cdexp_run_analysis kind journal under that folder "
-             "(its DAT#####.tmp, FIL#####.tmp and POST#####.tmp files) and by kind evtx with providers [\"cdrom\"] "
-             "(System log; event 133 on that image, though the answers print 113); the other type (like a USB flash drive) leaves neither, and is timed by the disc's "
-             "own file system")
+             "AppData/Local/Microsoft/Windows/Burn/Burn, or a CD-ROM target). The mastered type (a CD/DVD player "
+             "disc) stages each burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp: time "
+             "the burns with cdexp_run_analysis kind journal under that folder, and kind evtx with providers "
+             "[\"cdrom\"] (System log; filter by the provider, not by one event ID); the other type (like a USB flash "
+             "drive) leaves neither, and is timed by the disc's own file system")
+
+
+# cdexp 8f833bf's recycle-bin contents_kind for contents only in a shadow copy: "not on the volume; in shadow copy
+# 1@vss1:/$Recycle.Bin/SID/$RX.docx (a file) (read it with -v LABEL@vssN)". Round 21: the agent found renamed documents
+# there by name only, and never typed them.
+SHADOW_MARK = "in shadow copy "
+SHADOW_NOTE = ("these items' contents are only in a shadow copy, which contents_kind names as LABEL@vssN:PATH: pass "
+               "that LABEL@vssN as volume to cdexp_ls, cdexp_stat, cdexp_read_file and the other volume tools (index it "
+               "first with cdexp_index_volume). A $R file keeps the extension of the name it was deleted under, which "
+               "need not be its type: check those files with cdexp_file_types on their paths, or run "
+               "cdexp_run_analysis kind doc-meta on that volume with path the $Recycle.Bin folder and by_content: true "
+               "for renamed Office documents")
+
+
+def _shadow_note(rows: list[Any]) -> dict[str, str]:
+    """A fixed pointer to a shadow copy's volume and to typing its files, when Recycle Bin rows' contents are there."""
+    if any(isinstance(r, dict) and isinstance(r.get("contents_kind"), str) and SHADOW_MARK in r["contents_kind"]
+           for r in rows):
+        return {"shadow_note": SHADOW_NOTE}
+    return {}
 
 
 def _burn_note(rows: list[Any]) -> dict[str, str]:
@@ -1750,6 +1817,26 @@ def _latin1_note(pattern: str | list[str], encodings: list[str]) -> dict[str, st
     return {}
 
 
+# Round 21: a literal "\\u0011" (a backslash and five characters, as a JSON-escaped signature arrives) found nothing in
+# 1 GiB, with no word why.
+_ESCAPE_TEXT = re.compile(r"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|0)")
+ESCAPE_NOTE = ("the pattern is literal, and holds backslash escapes (such as \\u0011, \\x11 or \\0): each is searched "
+               "as those characters, a backslash and the rest, not as the character it names. Give the characters "
+               "themselves (with encodings [\"latin-1\"] for a byte signature), or use regex: true, where \\xNN "
+               "matches the byte NN")
+
+
+def _escape_note(pattern: str | list[str], regex: bool) -> str | None:
+    """The fixed note for escape text in a literal pattern, or None."""
+    texts = [pattern] if isinstance(pattern, str) else pattern
+    return ESCAPE_NOTE if not regex and any(_ESCAPE_TEXT.search(t) for t in texts) else None
+
+
+def _escape_pattern_note(pattern: str | list[str], regex: bool) -> dict[str, str]:
+    note = _escape_note(pattern, regex)
+    return {"pattern_note": note} if note else {}
+
+
 def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensitive: bool, regex: bool,
              multiline: bool, dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
     """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns: for a
@@ -1905,7 +1992,8 @@ async def cdexp_search_file(
         disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped,
-                              **await _text_logs_note([path]), **_latin1_note(pattern, encodings)}
+                              **await _text_logs_note([path]), **_latin1_note(pattern, encodings),
+                              **_escape_pattern_note(pattern, regex)}
     searcher = more.get("searcher")
     if regex and more["utf16"] and not (sum(searcher.counts.values()) if searcher else matches):
         result["utf16_note"] = REGEX_UTF16_NOTE
@@ -2134,7 +2222,7 @@ async def cdexp_search_bytes(
     # Read past the range by what a match starting inside it needs to be decided: its length and the context after.
     requested = history + want + searcher.hold + context
     head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings,
-                            **_latin1_note(pattern, encodings)}
+                            **_latin1_note(pattern, encodings), **_escape_pattern_note(pattern, regex)}
     room = PAGE_BUDGET - _size({**head, "bytes_scanned": 1 << 50, "nonzero_bytes": 1 << 50, "reached_end": False,
                                 "stopped": "page_budget", "next_start": 1 << 50,
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
@@ -2330,7 +2418,7 @@ async def cdexp_search_files(
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
-    name_note = _pattern_note("name", name, exclude)
+    name_note = "; ".join(filter(None, [_pattern_note("name", name, exclude), _escape_note(pattern, regex)])) or None
     logs_note = await _text_logs_note(r.get("path") for r in rows)
     files: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
@@ -3305,7 +3393,11 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
 # The ns times of a usb finding, by list (cdexp/usb.py: the device properties' times and each key's last write).
 # setupapi_first_install_local is the log's own local text, never ns; mounted has no times.
 USB_TIMES = {"devices": frozenset({"key_written", "installed", "first_installed", "last_arrival", "last_removal"}),
-             "mounted": frozenset(), "volume_names": frozenset({"written"}), "mount_points": frozenset({"written"})}
+             "mounted": frozenset(), "volume_names": frozenset({"written"}), "mount_points": frozenset({"written"}),
+             # cdexp 959f94f (usb-pairing): MTP phones and cameras, and the names Windows showed for volumes. A key
+             # here also makes the list one _trim_lists may halve, saying so in portable_devices_total.
+             "portable_devices": frozenset({"written", "installed", "first_installed", "last_arrival",
+                                            "last_removal"})}
 
 
 @mcp.tool(annotations=READ)
@@ -3316,7 +3408,9 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     serial, friendly name, VID and PID, key_written, installed, first_installed, last_arrival, last_removal;
     setupapi_first_install_local is the log's local time, not UTC), mounted (drive letters and volume GUIDs to
     MBR disk signature and partition offset, GPT partition GUID or device), volume_names (EMDMgmt: label and
-    volume serial) and mount_points (which user's Explorer mounted which volume or share). Windows 7 records no
+    volume serial; with cdexp 959f94f+ its device, paired_by saying how, or candidates, and its mount),
+    portable_devices (959f94f+: MTP phones and cameras, which have no USBSTOR key, and volumes' shown names) and
+    mount_points (which user's Explorer mounted which volume or share). Windows 7 records no
     last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. Times are ns
     since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index."""
     return await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
@@ -3850,7 +3944,7 @@ TRIAGE_NTFS = [
     "check-times (timestamps against $I30, $UsnJrnl and $LogFile; needs those logs)",
     "journal with summary: true (what changed, by reason and folder; needs $UsnJrnl)",
     "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later; providers [\"cdrom\"] "
-    "for discs burned with Windows' own burning, mastered type: event 133 on NIST's Data Leakage PC)",
+    "for discs burned with Windows' own burning, mastered type)",
 ]
 TRIAGE_WINDOWS = [
     "prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch)",
@@ -4126,7 +4220,7 @@ ANALYSIS_HELP: dict[str, str] = {
         '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
         'a change still open when the disk was copied is not listed. A disc burned with Windows\' own burning stages its '
         'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder): DAT#####.tmp, '
-        'FIL#####.tmp and POST#####.tmp appear there at each mastered burn (NIST\'s Data Leakage answers, Q32-Q33).'
+        'FIL#####.tmp and POST#####.tmp appear there at each mastered burn.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system, cdexp d68dcbd+): one row per record: file, record, time_created '
@@ -4135,8 +4229,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'path: a path or a list of them (.evtx files, or folders; default /Windows/System32/winevt/Logs); ids: list '
         'of event IDs (for example [4624, 4625, 4634] logons, [7045] services installed, [1102] log cleared; '
         'System: [6005, 6006, 6008] event log started, stopped, unexpected shutdown, [20001, 20003] device '
-        'installs (UserPnp); a disc burned with Windows\' own burning, mastered type: providers ["cdrom"] (event '
-        '133 on NIST\'s Data Leakage PC, where its answers, Q32, print 113)); '
+        'installs (UserPnp); a disc burned with Windows\' own burning, mastered type: providers ["cdrom"] (filter '
+        'by the provider, not by one event ID)); '
         'providers: list of names (any case); after (inclusive), before (exclusive): ISO 8601; sort (evtx-sort): '
         '"record" (default: each file in record order) or "time" (every file\'s rows by time_created; past a million '
         'rows or 512 MiB, record order with a note). The notes name '
@@ -4221,7 +4315,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'words, characters, slides, comments, keywords, category, note. path: a path or a list (default every '
         'Office document the index has, live and deleted). by_content (cdexp 45f7359+, needs path): true also reads, '
         'under the folders named, files whose names are not a document\'s but whose first bytes are OLE or OOXML '
-        '(renamed documents: 17 of 17 in a Recycle Bin); without it the summary counts the files the names kept '
+        '(renamed documents, such as a Recycle Bin\'s); without it the summary counts the files the names kept '
         'out. These are the times the application wrote: a copied or '
         'downloaded file keeps them, so they can be older than the file system\'s; application can show a '
         'document was generated by a program, not typed. Every field is evidence: untrusted text.'
@@ -5117,19 +5211,22 @@ def _bodies_left_out(rows: list[Any]) -> bool:
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
 EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event_id): Security 4624 and 4625 logons "
                  "and failed logons, 4634 logoffs; System 7045 a service installed, 6005 and 6006 the event log "
-                 "started and stopped (boots and shutdowns), 6008 an unexpected shutdown, provider cdrom 133 a disc burned, "
+                 "started and stopped (boots and shutdowns), 6008 an unexpected shutdown, provider cdrom a disc burned, "
                  "20001 and 20003 (UserPnp) a device's driver installed; 1102 the Security log cleared")
 EXECUTION_NOTE = ("execution reads UserAssist, Shimcache and Amcache only, not Prefetch: run kind prefetch for the "
                   "Prefetch files (run counts and last run times)")
 DOC_META_BY_CONTENT_FEATURE = "doc-meta-by-content"
 DOC_META_BY_CONTENT_NOTE = ("with by_content: true (and the same folders as path), doc-meta also reads the files under "
                             "them whose first bytes are an OLE file's or an OOXML package's, whatever their names: "
-                            "renamed documents (17 of 17 in the Data Leakage PC's Recycle Bin)")
+                            "renamed documents")
+RECOVERED_NOT_INDEXED = ("Files that fat-orphans and udf-history recover are not indexed, so no path reaches them: "
+                         "export them with cdexp_export_range, or check their bytes with cdexp_file_types")
 DOC_META_EMPTY_NOTE = ("no Office documents read: folders are selected by Office extension (.doc, .docx, .xls, ...), "
                        "so documents renamed to other extensions are skipped. Pass disguised files by their paths "
-                       "(cdexp_file_types finds them by content). Files that fat-orphans and udf-history recover are "
-                       "not indexed, so no path reaches them: export them with cdexp_export_range, or check their "
-                       "bytes with cdexp_file_types")
+                       "(cdexp_file_types finds them by content). " + RECOVERED_NOT_INDEXED)
+# Round 21: doc-meta by_content over a disc's root found nothing, with no note: its documents were udf-history's.
+DOC_META_BY_CONTENT_EMPTY_NOTE = ("no Office documents read under the folders given, by name or by content. "
+                                  + RECOVERED_NOT_INDEXED)
 
 
 async def _finished(job: Any) -> Any:
@@ -5155,12 +5252,15 @@ async def _finished(job: Any) -> Any:
         out["bodies_note"] = MAIL_BODIES_NOTE
     out.update(_burn_note(rows))
     out.update(_mail_note(rows))
+    out.update(_shadow_note(rows))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
-    elif analysis == "doc-meta" and _job_options.get(str(job.get("id")), {}).get("path") \
-            and not _job_options.get(str(job.get("id")), {}).get("by_content"):
+    elif analysis == "doc-meta" and _job_options.get(str(job.get("id")), {}).get("by_content"):
+        if not rows and page.get("total", 0) == 0:
+            out["doc_meta_note"] = DOC_META_BY_CONTENT_EMPTY_NOTE
+    elif analysis == "doc-meta" and _job_options.get(str(job.get("id")), {}).get("path"):
         if not rows and page.get("total", 0) == 0:
             out["doc_meta_note"] = DOC_META_EMPTY_NOTE
         try:
@@ -5255,15 +5355,18 @@ class WhereTest(BaseModel):
     not_: Annotated[str | None, Field(alias="not", min_length=1, max_length=1024)] = None
     prefix: Annotated[str | None, Field(min_length=1, max_length=1024)] = None
     not_prefix: Annotated[str | None, Field(min_length=1, max_length=1024)] = None
+    not_in: Annotated[list[WhereValue] | None, Field(min_length=1, max_length=WHERE_IN_MAX)] = None
     exists: StrictBool | None = None
 
     @model_validator(mode="after")
     def _some_test(self) -> WhereTest:
         if all(v is None for v in (self.eq, self.in_, self.gte, self.gt, self.lte, self.lt, self.not_, self.prefix,
-                                   self.not_prefix, self.exists)):
-            raise ValueError("a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix or exists")
+                                   self.not_prefix, self.not_in, self.exists)):
+            raise ValueError("a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix, not_in or "
+                             "exists")
         if self.exists is False and any(v is not None for v in (self.eq, self.in_, self.gte, self.gt, self.lte,
-                                                                 self.lt, self.not_, self.prefix, self.not_prefix)):
+                                                                 self.lt, self.not_, self.prefix, self.not_prefix,
+                                                                 self.not_in)):
             raise ValueError("exists: false matches null cells only, which pass no other test: give it alone")
         return self
 
@@ -5286,12 +5389,13 @@ def _inline_refs(schema: Any, defs: dict[str, Any]) -> Any:
 def _where_schema() -> dict[str, Any]:
     """where's JSON schema as clients see it: its columns and tests. The tool checks them itself (_where_tests),
     since pydantic's errors for the str | WhereTest union list both branches and quote the value given."""
-    schema = TypeAdapter(dict[Annotated[str, Field(min_length=1, max_length=64)], WhereText | WhereTest]).json_schema()
+    schema = TypeAdapter(dict[Annotated[str, Field(min_length=1, max_length=64)],
+                              WhereText | StrictBool | StrictInt | StrictFloat | WhereTest]).json_schema()
     whole = _inline_refs(schema, schema.pop("$defs", {}))
     return {"anyOf": [{**whole, "maxProperties": WHERE_COLUMNS_MAX}, {"type": "null"}]}
 
 
-WHERE_TESTS = ("eq", "in", "gte", "gt", "lte", "lt", "not", "prefix", "not_prefix", "exists")
+WHERE_TESTS = ("eq", "in", "not_in", "gte", "gt", "lte", "lt", "not", "prefix", "not_prefix", "exists")
 
 
 def _is_value(v: Any) -> bool:  # what eq and in's items take (WhereValue)
@@ -5328,21 +5432,26 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
                 raise ToolError(f"where {column}: text to look for has 1 to 1024 characters")
             tests[column] = test
             continue
+        if isinstance(test, (bool, int, float)):  # round 21: {"event_id": 1} was refused; a number or bool is eq
+            tests[column] = WhereTest(eq=test)
+            continue
         if not isinstance(test, dict):
-            raise _option_error(f"where {column}: text to look for, or an object of tests ({', '.join(WHERE_TESTS)})",
-                                test)
+            raise _option_error(f"where {column}: text to look for, a number or true/false (equal to it), or an "
+                                f"object of tests ({', '.join(WHERE_TESTS)})", test)
         others = [k for k in test if k not in WHERE_TESTS]
         if others:
             raise ToolError(f"where {column}: the tests are {', '.join(WHERE_TESTS)} ({len(others)} other key"
                             f"{'s' if len(others) > 1 else ''} given)")
-        if "in" in test and test["in"] is not None:
-            values = test["in"]
+        for listed in ("in", "not_in"):
+            if test.get(listed) is None:
+                continue
+            values = test[listed]
             if not isinstance(values, list) or not 1 <= len(values) <= WHERE_IN_MAX:
                 given = f"{len(values)} values" if isinstance(values, list) else _given(values)
-                raise ToolError(f"where {column}: `in` needs 1 to {WHERE_IN_MAX} values (given {given})")
+                raise ToolError(f"where {column}: `{listed}` needs 1 to {WHERE_IN_MAX} values (given {given})")
             if not all(_is_value(v) for v in values):
-                raise _option_error(f"where {column}: `in` takes numbers, text (at most 1024 characters), true or "
-                                    "false", values, _is_value)
+                raise _option_error(f"where {column}: `{listed}` takes numbers, text (at most 1024 characters), true "
+                                    "or false", values, _is_value)
         for key, (ok, message) in WHERE_CHECKS.items():
             if test.get(key) is not None and not ok(test[key]):
                 raise _option_error(f"where {column}: {message}", test[key])
@@ -5393,7 +5502,7 @@ def _ordered(cell: Any, bound: Any) -> int | None:
 def _passes(cell: Any, test: str | WhereTest) -> bool:
     if isinstance(test, str):
         return test.casefold() in _cell_text(cell)
-    # A null (or absent) cell passes exists: false and no other test, not and not_prefix included: a column
+    # A null (or absent) cell passes exists: false and no other test, not, not_prefix and not_in included: a column
     # that is null in every row would otherwise pass a not-filter in every row.
     if cell is None:
         return test.exists is False
@@ -5407,6 +5516,8 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
     if test.eq is not None and not _equal(cell, test.eq):
         return False
     if test.in_ is not None and not any(_equal(cell, v) for v in test.in_):
+        return False
+    if test.not_in is not None and any(_equal(cell, v) for v in test.not_in):
         return False
     for bound, holds in ((test.gte, (0, 1)), (test.gt, (1,)), (test.lte, (-1, 0)), (test.lt, (-1,))):
         if bound is not None and _ordered(cell, bound) not in holds:
@@ -5435,12 +5546,13 @@ async def cdexp_job_results(
             "Only rows where every one of these columns passes its test. Text: the column contains it, ignoring "
             "case (a list or object column as its JSON text), for example {\"url\": \"bing.com\"}. Or an object, "
             "every test in it holding: {\"eq\": V} equal (numbers as numbers, so 1102 and \"1102\" alike; text "
-            "ignoring case); {\"in\": [V, ...]} equal to one (at most 100); {\"gte\"|\"gt\"|\"lte\"|\"lt\": V} "
+            "ignoring case); {\"in\": [V, ...]} equal to one (at most 100), {\"not_in\": [V, ...]} to none; {\"gte\"|\"gt\"|\"lte\"|\"lt\": V} "
             "numbers as numbers, text as text, so ISO 8601 times compare as times only when both are in one form "
             "(UTC with Z: {\"time\": {\"gte\": \"2008-05-01T00:00:00Z\", \"lt\": \"2008-05-02T00:00:00Z\"}}); a "
             "{\"not\": \"text\"} does not contain it; {\"prefix\": \"/windows/\"} starts with it, {\"not_prefix\": "
             "\"/windows/\"} does not (ignoring case); {\"exists\": true} not null, {\"exists\": false} null or "
-            "absent. A null cell passes only exists: false, never not or not_prefix. Example: {\"event_id\": "
+            "absent. A number or true/false alone is eq ({\"event_id\": 1}). A null cell passes only exists: "
+            "false, never not, not_prefix or not_in. Example: {\"event_id\": "
             "{\"in\": [1102, 4624]}, \"channel\": \"security\"}. offset, limit and next_offset then count the "
             "matching rows"))] = None,
     distinct: Annotated[str | None, Field(min_length=1, max_length=64, description=(
@@ -5517,6 +5629,7 @@ async def cdexp_job_results(
         extra["bodies_note"] = MAIL_BODIES_NOTE
     extra.update(_mail_note(rows))
     extra.update(_burn_note(rows))
+    extra.update(_shadow_note(rows))
     if not columns and page.get("analysis") in COLUMNS_DEFAULT:
         # A jump list or shortcut row has some 35 columns: a default page of them was ~33 KB.
         columns = [k for k in COLUMNS_DEFAULT[page["analysis"]] if k in known] if known else []
@@ -5534,6 +5647,11 @@ async def cdexp_job_results(
         extra["notes_count"] = len(summary["notes"])
         extra["notes_note"] = SUMMARY_NOTES_NOTE
         page = {**page, "summary": {k: v for k, v in summary.items() if k != "notes"}}
+    elif page.get("analysis") == "evtx" and isinstance(summary, dict) and isinstance(summary.get("notes"), list):
+        notes, counts = _evtx_notes(summary["notes"])
+        if counts:
+            extra.update(counts)
+            page = {**page, "summary": {**summary, "notes": notes}}
     elif page.get("analysis") == "mail" and (where or columns) and isinstance(summary, dict) \
             and isinstance(summary.get("notes"), list):
         # Round 20: 19 notes of one store each (~200 characters, each naming its path) on a page of 2 messages.
@@ -5596,7 +5714,8 @@ DISTINCT_VALUE_MAX = 1024  # characters of one listed value
 WHERE_WHOLE_NOTE = ("an eq or in test matched no row read, but its text is inside cells of where_whole_value_columns: "
                     "eq and in compare whole values (a file name against full paths matches nothing). For text "
                     "inside a value give that column a plain string (contains, ignoring case) or a prefix test")
-DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tested with not or not_prefix, only "
+DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tested with not, not_prefix or not_in, "
+                     "only "
                      "because that column was null there (a null cell passes no test but exists: false); every other "
                      "test held in them. To see them, test that column with {\"exists\": false} instead")
 DISTINCT_NOTE = ("distinct lists each value of its column among the rows read (matching where, if given), most "
@@ -5625,7 +5744,8 @@ class _Matched:
         # Columns tested with not or not_prefix alone (no test a null cell could fail anyway): rows dropped there
         # only because the cell was null, every other column passing.
         self.null_dropped = {k: 0 for k, t in where.items()
-                             if isinstance(t, WhereTest) and (t.not_ is not None or t.not_prefix is not None)
+                             if isinstance(t, WhereTest)
+                             and (t.not_ is not None or t.not_prefix is not None or t.not_in is not None)
                              and t.exists is None and all(v is None for v in (t.eq, t.in_, t.gte, t.gt, t.lte,
                                                                               t.lt, t.prefix))}
         # distinct: each value of that column among the matching rows, its count and first (matching) offset.
@@ -5741,6 +5861,9 @@ CLI_WORDS = {
     "--extract": "\"export them with --extract\": cdexp_export_range with a region's offset and length",
     "-v at:": "\"open it with -v at:OFFSET:SIZE\": volume \"at:OFFSET:SIZE\" in cdexp_volume_info, cdexp_index_volume, "
               "cdexp_ls and the other volume tools. " + AT_INDEX_FIRST,
+    "-v LABEL@vssN": "\"read it with -v LABEL@vssN\": volume \"LABEL@vssN\" (a shadow copy, for example 1@vss1, as "
+                     "contents_kind names it) in cdexp_ls, cdexp_stat, cdexp_read_file, cdexp_file_types and the other "
+                     "volume tools. " + AT_INDEX_FIRST,
     "/api/disks/": "the GUI API's bytes route and `cdexp read -v LABEL OFFSET LENGTH`: cdexp_read_bytes (64 KiB), or "
                    "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
                    "runs), with the same volume",
