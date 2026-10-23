@@ -419,6 +419,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   and IMAPI's "DAT/FIL/POST*.tmp" staging names came from a scoring agent in round 13, not from NIST's key or any source
   found, and went into evtx's help, triage and BURN_NOTE for five rounds. Round 19's agent found no 113 events and said
   so; the key's burn times match the journal's Burn\Burn staging instead. Removed; tests now assert they are absent.
+- Round 19 (2026-10-23, the best round: no inventions, DL PC burns reconstructed against the key's real timeline):
+  cdexp_job_results `distinct` (value counts, paged; with where); MAIL_NOTE names the folder to pass (files passed by
+  name are the only ones read: the Hacking Case agent passed two .dbx and got 1 message); `waited_seconds`;
+  `confirm_cost` refuses a whole journal or exif over the root or /Users on a volume over 4 GiB until confirmed;
+  where's `where_note` (eq/in that a substring would have matched) and `dropped_null`; hash_files `crc32`;
+  `cdexp_decode_text` (base64, url, hex, quoted-printable; local, untrusted output). exFAT's empty-root and few-names
+  notes no longer point to fat-orphans, which cdexp refuses on exFAT (a bug since round 11).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -26,7 +26,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
-    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb",
+    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb", "cdexp_decode_text",
 }
 
 
@@ -2919,7 +2919,8 @@ async def test_search_bytes_recovered_refuses_another_disk_volume_or_an_unfinish
     other = (await call("cdexp_run_analysis", disk="fat", volume="0", kind="fat-orphans", wait_seconds=30))["job"]
     with pytest.raises(ToolFailed, match="another disk"):
         await call("cdexp_search_bytes", disk="hidden", **{**args, "recovered": other["id"]})
-    index = next(j for j in (await call("cdexp_list_jobs"))["jobs"] if j["kind"] == "index" and j["disk"] == "hidden")
+    # A job of its own: an index another test built before cdexp restarted is kept, with no job in the list.
+    index = (await call("cdexp_index_volume", disk="hidden", volume=label, rebuild=True, wait_seconds=30))["job"]
     with pytest.raises(ToolFailed, match="not another kind"):
         await call("cdexp_search_bytes", disk="hidden", **{**args, "recovered": index["id"]})
     real_job = srv._job
@@ -3660,18 +3661,18 @@ async def test_a_long_diff_points_to_under_and_exclude(call, indexed_ntfs, monke
     assert started["job"]["status"] == "done" and "narrow_note" not in started
     short = await call("cdexp_job_results", job_id=started["job"]["id"])
     assert short["analysis"] == "diff" and "narrow_note" not in short
-    real_get, real_wait = srv.client.get, srv._wait
+    real_get, real_wait = srv.client.get, srv._waited
 
     async def long(*segments, params=None):
         page, headers = await real_get(*segments, params=params)
         return ({**page, "total": srv.DIFF_NARROW_ROWS} if segments[-1] == "result" else page), headers
 
     async def long_wait(job, wait_seconds, ctx=None):
-        job = await real_wait(job, wait_seconds, ctx)
-        return {**job, "result": {**job["result"], "rows": srv.DIFF_NARROW_ROWS}}
+        job, waited = await real_wait(job, wait_seconds, ctx)
+        return {**job, "result": {**job["result"], "rows": srv.DIFF_NARROW_ROWS}}, waited
 
     monkeypatch.setattr(srv.client, "get", long)
-    monkeypatch.setattr(srv, "_wait", long_wait)
+    monkeypatch.setattr(srv, "_waited", long_wait)
     many = await call("cdexp_job_results", job_id=started["job"]["id"])
     assert many["narrow_note"] == srv.DIFF_NARROW_NOTE and "under" in many["narrow_note"]
     again = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff", options=options,
@@ -4381,7 +4382,9 @@ async def test_ls_of_an_empty_fat_root_points_to_fat_orphans(call, indexed_ntfs,
     assert out["entries"] == [] and out["empty_root_note"] == srv.EMPTY_ROOT_NOTE
     assert "fat-orphans" in srv.EMPTY_ROOT_NOTE and "check-disk" in srv.EMPTY_ROOT_NOTE
     assert out["volume_notes"] == ["formatted again after it was used: try fat-orphans"]
-    assert (await call("cdexp_ls", disk="exfat", volume="0"))["empty_root_note"] == srv.EMPTY_ROOT_NOTE
+    # fat-orphans is FAT only: cdexp refuses it on exFAT, so the exFAT note does not send the agent there.
+    assert (await call("cdexp_ls", disk="exfat", volume="0"))["empty_root_note"] == srv.EXFAT_EMPTY_ROOT_NOTE
+    assert "FAT only" in srv.EXFAT_EMPTY_ROOT_NOTE and "kind fat-orphans" not in srv.EXFAT_EMPTY_ROOT_NOTE
     for other in ({"disk": "fat", "path": "/SUB"}, {"disk": "fat", "deleted": "exclude"}, {"disk": "fat", "offset": 5},
                   {"disk": "ntfs"}):
         assert "empty_root_note" not in await call("cdexp_ls", volume="0", **other)

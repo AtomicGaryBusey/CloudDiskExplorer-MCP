@@ -349,7 +349,8 @@ async def test_slow_analyses_come_with_a_cost_note(call, monkeypatch, kind, opti
     monkeypatch.setattr(srv.client, "post", post)
     monkeypatch.setattr(srv.client, "get", get)
     monkeypatch.setattr(srv, "_require", require)
-    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
+    # confirm_cost (round 20): a whole journal or a wide exif on a large volume is otherwise refused before it starts.
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options, confirm_cost=True)
     assert out.get("cost_note") == (srv.COST_NOTES[note] if note else None)
     assert all(w in srv.COST_NOTES["journal"] for w in ("under", "since", "until", "name", "ref", "closes_only",
                                                         "minutes", "hundreds of thousands"))
