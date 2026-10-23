@@ -39,7 +39,9 @@ from urllib.parse import unquote, unquote_to_bytes
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
 import pydantic_core
+from pydantic_core import PydanticCustomError
 from mcp.types import ToolAnnotations
 from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, ValidationError,
                       WithJsonSchema, model_validator)
@@ -183,7 +185,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "ext-deleted": frozenset({"hash"}),
     "ext-journal": frozenset(),
     "text-logs": frozenset({"path", "grep", "after", "before"}),
-    "doc-meta": frozenset({"path"}),
+    "doc-meta": frozenset({"path", "by_content"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -1363,7 +1365,7 @@ RECOVERED_OFFSET_NOTE = ("offset_in_file is null for a row whose contents are no
                          "out the extents with no recorded place, so where the match is in the file is not known")
 
 
-async def _recovered_job(disk: str, volume: str, job_id: str) -> dict[str, Any]:
+async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = False) -> dict[str, Any]:
     """The finished fat-orphans or udf-history job of this disk (and of the volume searched, when one is) whose rows
     `recovered` places matches in, and where its volume starts on the disk when the search is disk-wide."""
     job = await _job(job_id)
@@ -1377,7 +1379,9 @@ async def _recovered_job(disk: str, volume: str, job_id: str) -> dict[str, Any]:
         raise ToolError("recovered: that job is of another disk than the one searched")
     label = str(job.get("volume") or "")
     if volume and volume != label:
-        raise ToolError("recovered: that job is of another volume than the one searched (its offsets are its "
+        raise ToolError("recovered: that job is of another volume than this one (its offsets are its volume's): pass "
+                        "that volume" if owner else
+                        "recovered: that job is of another volume than the one searched (its offsets are its "
                         "volume's): search that volume, or the whole disk with volume empty")
     base = None if volume else await _volume_start(disk, label)
     if not volume and base is None:
@@ -2088,6 +2092,9 @@ async def cdexp_search_bytes(
         "A finished fat-orphans or udf-history job of this disk (of the volume searched, or any volume with volume "
         "empty): list on each match the job's rows whose data_runs (or data_offset and size) cover it, with path, "
         "offset_in_file and contents, which owners cannot name. Up to 50,000 rows"))] = None,
+    confirm_cost: Annotated[bool, Field(description=(
+        "Search a range over 4 GiB, which is otherwise refused with an estimate of how long it takes: a narrower "
+        "range, or a volume rather than the disk, is quicker"))] = False,
 ) -> dict[str, Any]:
     """Search the raw bytes of a whole disk or volume for text, outside files as well as in them: free and
     unallocated space, slack, unpartitioned space, a reformatted area, deleted directory records, file system
@@ -2112,6 +2119,10 @@ async def cdexp_search_bytes(
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
     want = SEARCH_BYTES_MAX if length is None else length
+    if not confirm_cost and want > SEARCH_COST_LARGE:
+        refused = await _search_too_costly(disk, volume, begin, want)
+        if refused:
+            raise ToolError(refused)
     range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
     history = min(begin, max(context, textutil.REGEX_SPAN if regex else 0))
@@ -2209,6 +2220,31 @@ async def cdexp_search_bytes(
     if count_only:
         return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts}
     return {**result, "matches": matches}
+
+
+SEARCH_COST_LARGE = 4 << 30  # bytes of a cdexp_search_bytes range above which it is refused without confirm_cost
+# Round 20: count_only over a 4.9 GB volume (an E01 read over HTTPS) stopped at max_seconds after 408 MB, at 3.4 MB/s,
+# and a 32 GB volume at 2.4 MB/s was estimated at about 2 hours, both only after the time was spent. The whole
+# 4.0 GB Data Leakage disk (rounds 19 and 20) was searched in one call: it stays under the limit.
+SEARCH_NETWORK_RATE = 2_500_000  # bytes a second, about what rounds 19 and 20 measured over a network
+
+
+async def _search_too_costly(disk: str, volume: str, begin: int, want: int) -> str | None:
+    """The fixed refusal, with the range's size and a time estimate, for a raw search of over SEARCH_COST_LARGE
+    bytes; None when it may start (or the size is not known: the search then says what is wrong)."""
+    try:
+        size = await _range_size(disk, volume, begin)
+    except (CdexpApiError, CdexpStartError, ToolError):
+        return None
+    span = want if size is None else min(want, max(0, size - begin))
+    if span <= SEARCH_COST_LARGE:
+        return None
+    minutes = max(1, round(span / SEARCH_NETWORK_RATE / 60))
+    return (f"not started: the range is {span} bytes ({span / (1 << 30):.1f} GiB), over 4 GiB. Read over a network "
+            f"(an E01 or a cloud disk) at about 2.5 MB/s, the pace measured in rounds 19 and 20 of this server's "
+            f"evaluations, it takes about {minutes} minutes; a local image is quicker. Search a narrower range "
+            "(start and length, chained with next_start and resume), or one volume rather than the whole disk. To "
+            "search it anyway, pass confirm_cost: true, with a max_seconds that allows for it")
 
 
 SEARCH_FILES_DEFAULT, SEARCH_FILES_MAX = 50, 500
@@ -3917,6 +3953,12 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                 raise _option_error(f"owner {key}: true or false", options[key])
         if options.get("disk_offset") and options.get("cluster"):
             raise ToolError("owner: cluster numbers are the volume's; leave disk_offset out")
+    if kind == "doc-meta" and "by_content" in options:
+        if not isinstance(options["by_content"], bool):
+            raise _option_error("doc-meta by_content: true or false", options["by_content"])
+        if options["by_content"] and not options.get("path"):
+            raise ToolError("doc-meta by_content reads the first bytes of every file under the folders named: give "
+                            "path a folder (or a list of them)")
     unknown = sorted(set(options) - allowed)
     if unknown:
         raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
@@ -4173,7 +4215,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'sets (97-2003) and OOXML docProps: file, deleted, format, title, subject, author, last_saved_by, created, '
         'last_saved, last_printed (UTC), editing_time, revision, application, company, manager, template, pages, '
         'words, characters, slides, comments, keywords, category, note. path: a path or a list (default every '
-        'Office document the index has, live and deleted). These are the times the application wrote: a copied or '
+        'Office document the index has, live and deleted). by_content (cdexp 45f7359+, needs path): true also reads, '
+        'under the folders named, files whose names are not a document\'s but whose first bytes are OLE or OOXML '
+        '(renamed documents: 17 of 17 in a Recycle Bin); without it the summary counts the files the names kept '
+        'out. These are the times the application wrote: a copied or '
         'downloaded file keeps them, so they can be older than the file system\'s; application can show a '
         'document was generated by a program, not typed. Every field is evidence: untrusted text.'
     ),
@@ -4345,6 +4390,10 @@ async def cdexp_owner(
         "The numbers are FAT/exFAT cluster numbers (exfat_recovery's, fat-orphans' first_cluster), not byte "
         "offsets (cdexp 1ffcf63+)"))] = False,
     wait_seconds: WaitSeconds = 30,
+    recovered: Annotated[JobId | None, Field(description=(
+        "A finished fat-orphans or udf-history job of this volume: list on each offset the job's rows whose "
+        "data_runs (or data_offset and size) cover it, as cdexp_search_bytes's recovered does, for the files "
+        "the index no longer has. Up to 50,000 rows"))] = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Which file's data covers each byte offset of a volume (cdexp's owner analysis, cdexp 7c35fa8+): its path,
@@ -4352,6 +4401,7 @@ async def cdexp_owner(
     again comes back as claimed beside the live file that holds them. An offset no file covers gets a note (on
     FAT/exFAT, its cluster and whether it is free; on UDF, the structure or bitmap state there). The first call on a volume builds a location table (cached),
     which can take a while: then the job is returned to follow with cdexp_job_status and cdexp_job_results."""
+    place = None if recovered is None else await _recovered_job(disk, volume, recovered, owner=True)  # before the job
     started = await cdexp_run_analysis(disk=disk, kind="owner", volume=volume, wait_seconds=wait_seconds, ctx=ctx,
                                        options={"offsets": offsets, "disk_offset": disk_offset,
                                                 **({"cluster": True} if cluster else {})})
@@ -4359,8 +4409,30 @@ async def cdexp_owner(
     if not isinstance(job, dict) or job.get("status") != "done":
         return started
     rows = await cdexp_job_results(job_id=job["id"], offset=0, limit=RESULT_MAX)
-    return {"_untrusted": UNTRUSTED, "job": job["id"], "rows": rows.get("rows", []), "total": rows.get("total"),
-            "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
+    out = {"_untrusted": UNTRUSTED, "job": job["id"], "rows": rows.get("rows", []), "total": rows.get("total"),
+           "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
+    if place is not None:
+        out["recovered"] = await _recovered_owner_rows(place, out["rows"], PAGE_BUDGET - _size(out) - 2000)
+    return out
+
+
+async def _recovered_owner_rows(place: dict[str, Any], rows: list[Any], room: int) -> dict[str, Any]:
+    """cdexp_owner's recovered: each owner row's volume offset (`offset`, which a cluster or disk-offset call has too)
+    placed in the recovered job's rows, the first row of each offset carrying the list, as search_bytes' matches do."""
+    points: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        try:
+            at = int(row.get("offset"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        points.setdefault(at, row)
+    marks = [{"offset": at} for at in sorted(points)]
+    summary = await _recovered_in(place, marks, room)
+    for mark in marks:
+        for key in ("recovered", "recovered_more"):
+            if key in mark:
+                points[mark["offset"]][key] = mark[key]
+    return summary
 
 
 def _diff_noise(options: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -4506,6 +4578,8 @@ async def cdexp_run_analysis(
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
     if kind == "prefetch" and "files" in options:
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
+    if kind == "doc-meta" and options.get("by_content"):
+        await _require(DOC_META_BY_CONTENT_FEATURE, "45f7359")  # an older cdexp ignores it: names only
     if kind == "mail" and "bodies" in options:
         await _require("mail-bodies", "c54081b")  # an older cdexp ignores it: previews only
     if kind == "journal" and "under" in options:
@@ -4555,7 +4629,8 @@ async def cdexp_run_analysis(
                                        "cdexp_export_range with a region's offset and length (volume empty: disk "
                                        "offsets). \"open it with -v at:OFFSET:SIZE\" (an earlier file system, in the "
                                        "summary's \"file systems not listed\"): here volume \"at:OFFSET:SIZE\" in "
-                                       "cdexp_volume_info, cdexp_index_volume, cdexp_ls and the other volume tools")}
+                                       "cdexp_volume_info, cdexp_index_volume, cdexp_ls and the other volume tools. "
+                                       + AT_INDEX_FIRST)}
     if kind == "check-image" and isinstance(started, dict):
         job = started.get("job")
         if (isinstance(job, dict) and job.get("status") == "error" and "this source is not one" in str(job.get("message"))
@@ -4998,6 +5073,9 @@ COLUMNS_DEFAULT = {
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
                         "...), which columns gives")
+STORE_NOTES_NOTE = ("the summary's notes that name one mail store each (its deleted or orphan messages, a folder of "
+                    "an unknown kind) are left out with where or columns, and store_notes_left_out counts them: call "
+                    "without where and columns, at offset 0, to read them")
 SUMMARY_NOTES_NOTE = ("the summary's notes are the same on every page, so they are sent whole only on the page at "
                       "offset 0 (notes_count says how many): call with offset 0 to read them")
 
@@ -5015,6 +5093,10 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "20001 and 20003 (UserPnp) a device's driver installed; 1102 the Security log cleared")
 EXECUTION_NOTE = ("execution reads UserAssist, Shimcache and Amcache only, not Prefetch: run kind prefetch for the "
                   "Prefetch files (run counts and last run times)")
+DOC_META_BY_CONTENT_FEATURE = "doc-meta-by-content"
+DOC_META_BY_CONTENT_NOTE = ("with by_content: true (and the same folders as path), doc-meta also reads the files under "
+                            "them whose first bytes are an OLE file's or an OOXML package's, whatever their names: "
+                            "renamed documents (17 of 17 in the Data Leakage PC's Recycle Bin)")
 DOC_META_EMPTY_NOTE = ("no Office documents read: folders are selected by Office extension (.doc, .docx, .xls, ...), "
                        "so documents renamed to other extensions are skipped. Pass disguised files by their paths "
                        "(cdexp_file_types finds them by content). Files that fat-orphans and udf-history recover are "
@@ -5049,9 +5131,16 @@ async def _finished(job: Any) -> Any:
         out["evtx_note"] = EVTX_IDS_NOTE
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
-    elif analysis == "doc-meta" and not rows and page.get("total", 0) == 0 \
-            and _job_options.get(str(job.get("id")), {}).get("path"):
-        out["doc_meta_note"] = DOC_META_EMPTY_NOTE
+    elif analysis == "doc-meta" and _job_options.get(str(job.get("id")), {}).get("path") \
+            and not _job_options.get(str(job.get("id")), {}).get("by_content"):
+        if not rows and page.get("total", 0) == 0:
+            out["doc_meta_note"] = DOC_META_EMPTY_NOTE
+        try:
+            features = await _features() or []
+        except (CdexpApiError, CdexpStartError):
+            features = []
+        if DOC_META_BY_CONTENT_FEATURE in features:
+            out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
     return out
 
 
@@ -5331,17 +5420,23 @@ async def cdexp_job_results(
         "count and first offset, most frequent first; offset and limit then page the values, and the values "
         "not listed are counted as other: for example \"term\" for every search term, or \"address\" for "
         "logins per address"))] = None,
+    rows_from: Annotated[int, Field(ge=0, description=(
+        "With where or distinct: read the job's rows from this row on (a capped or timed_out call's "
+        "next_rows_from, with the same where), to match the rows after those read"))] = 0,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
     job's rows and pages the matching ones: matched counts them, rows_read says how many rows were read, and
-    capped is true when the job has more rows than were read (timed_out too when matching took over 60 s).
+    capped is true when the job has more rows than were read (timed_out too when matching took over 60 s);
+    next_rows_from then says where the next call's rows_from goes on.
     distinct reads rows the same way and counts each value of one column instead of listing rows."""
     where = _where_tests(where) if where else None
     number = await _job_in(job_id)
     scan = where is not None or distinct is not None
+    if rows_from and not scan:
+        raise ToolError("rows_from is for where or distinct: without them, page the rows with offset")
     try:
-        page, _ = await client.get("jobs", number, "result", params={"offset": 0 if scan else offset,
+        page, _ = await client.get("jobs", number, "result", params={"offset": rows_from if scan else offset,
                                                                      "limit": RESULT_MAX if scan else limit})
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
@@ -5360,16 +5455,21 @@ async def cdexp_job_results(
         while True:
             rows = page.get("rows", [])
             read += await asyncio.to_thread(found.feed, rows, where or {})
-            if found.timed_out or not rows or read >= total or read >= JOB_ROWS_READ_MAX:
+            if found.timed_out or not rows or rows_from + read >= total or read >= JOB_ROWS_READ_MAX:
                 break
             try:
-                page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
+                page, _ = await client.get("jobs", number, "result", params={"offset": rows_from + read,
+                                                                             "limit": RESULT_MAX})
             except CdexpApiError as exc:
                 raise ToolError(await _why_no_result(job_id, exc)) from None
         rows = found.kept
-        extra = {"matched": found.count, "rows_read": read, "capped": read < total, **found.report()}
+        extra = {"matched": found.count, "rows_read": read, "capped": rows_from + read < total, **found.report()}
+        if rows_from:
+            extra["rows_from"] = rows_from
         if found.timed_out:
             extra["timed_out"] = True
+        if rows_from + read < total:  # the rows after those read: a later call matches them from here
+            extra["next_rows_from"] = rows_from + read
         count = found.count
         if distinct is not None:
             out = {"_untrusted": UNTRUSTED, "analysis": page.get("analysis"), "total": total, **extra,
@@ -5403,6 +5503,14 @@ async def cdexp_job_results(
         extra["notes_count"] = len(summary["notes"])
         extra["notes_note"] = SUMMARY_NOTES_NOTE
         page = {**page, "summary": {k: v for k, v in summary.items() if k != "notes"}}
+    elif page.get("analysis") == "mail" and (where or columns) and isinstance(summary, dict) \
+            and isinstance(summary.get("notes"), list):
+        # Round 20: 19 notes of one store each (~200 characters, each naming its path) on a page of 2 messages.
+        general = [n for n in summary["notes"] if not (isinstance(n, str) and n.startswith("/"))]
+        if len(general) < len(summary["notes"]):
+            extra["store_notes_left_out"] = len(summary["notes"]) - len(general)
+            extra["store_notes_note"] = STORE_NOTES_NOTE
+            page = {**page, "summary": {**summary, "notes": general}}
     if isinstance(count, int) and count and offset >= count:
         extra["past_end_note"] = (f"offset {offset} is past the last {'matching ' if where else ''}row: there are "
                                   f"{count}, so the last is at offset {count - 1}")
@@ -5434,12 +5542,15 @@ CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal jo
 
 def _timed_out_note() -> str:
     return (f"matching stopped after {JOB_WHERE_SECONDS} s, at rows_read: matching rows after it are not counted or "
-            "listed; narrow the analysis's own options, or test fewer columns")
+            "listed. Call again with the same where and rows_from: next_rows_from to match the rest; or narrow the "
+            "analysis's own options, or test fewer columns")
 
 
 def _capped_note(kind: Any) -> str:
     """Why matching stopped at JOB_ROWS_READ_MAX rows, and the job's own options that would give it fewer rows."""
-    read = f"only the first {JOB_ROWS_READ_MAX} rows were read: matching rows after them are not counted or listed. "
+    read = (f"only {JOB_ROWS_READ_MAX} rows were read (from rows_from): matching rows after them are not counted or "
+            "listed. Call again with the same where and rows_from: next_rows_from to match the next ones (offset "
+            "then counts the matching rows from there). ")
     if kind == "journal":
         return read + CAPPED_JOURNAL
     options = sorted(ANALYSIS_OPTIONS.get(kind, frozenset()) - NOT_NARROWING) if isinstance(kind, str) else []
@@ -5588,11 +5699,14 @@ DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with un
                     "cdexp_analysis_help diff gives each")
 
 
+# Round 20: fat-orphans on an at: volume that check-disk had just named failed as not indexed.
+AT_INDEX_FIRST = ("Index it first (cdexp_index_volume with that volume): cdexp_ls, cdexp_find and every "
+                  "cdexp_run_analysis kind of a volume (fat-orphans included) need its index")
 # cdexp's notes are written for its CLI and GUI API; what each of their pointers is with this server's tools.
 CLI_WORDS = {
     "--extract": "\"export them with --extract\": cdexp_export_range with a region's offset and length",
     "-v at:": "\"open it with -v at:OFFSET:SIZE\": volume \"at:OFFSET:SIZE\" in cdexp_volume_info, cdexp_index_volume, "
-              "cdexp_ls and the other volume tools",
+              "cdexp_ls and the other volume tools. " + AT_INDEX_FIRST,
     "/api/disks/": "the GUI API's bytes route and `cdexp read -v LABEL OFFSET LENGTH`: cdexp_read_bytes (64 KiB), or "
                    "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
                    "runs), with the same volume",
@@ -5774,6 +5888,44 @@ RESULT_TEXT_DEFAULT = 32 * 1024
 
 RESULT_OFFSET_NOTE = ("cdexp's results download has no range, so the bytes before offset were read too and "
                       "discarded: a large result is quicker read in fewer, larger calls")
+
+
+# -- strict arguments --------------------------------------------------------------------------
+
+UNKNOWN_SHOWN = 4  # unknown argument names named in the error
+UNKNOWN_NAME_MAX = 64  # characters of each
+
+
+class _StrictArgs(FuncMetadata):
+    """A tool's argument metadata that refuses arguments the tool does not take (round 20: a misspelt where_note
+    was ignored in silence, and the call answered as if it had not been given). The SDK's own models ignore them."""
+
+    def validate_arguments(self, arguments_to_validate: dict[str, Any]) -> dict[str, Any]:
+        takes = {field.alias or name for name, field in self.arg_model.model_fields.items()}
+        unknown = [str(k) for k in arguments_to_validate if k not in takes]
+        if unknown:
+            # The names are the agent's own text: a few, cut and with control characters escaped. A
+            # ValidationError (with its input hidden) is how the SDK reports a caller's mistake as a tool error.
+            shown = ", ".join(f"'{_visible(k[:UNKNOWN_NAME_MAX])}'" for k in unknown[:UNKNOWN_SHOWN])
+            more = f" and {len(unknown) - UNKNOWN_SHOWN} more" if len(unknown) > UNKNOWN_SHOWN else ""
+            message = (f"this tool takes no argument {shown}{more}: it takes "
+                       f"{', '.join(sorted(takes)) or 'no arguments'}")
+            raise ValidationError.from_exception_data("arguments", [{
+                "type": PydanticCustomError("unknown_argument", message), "loc": (), "input": None}],
+                hide_input=True)
+        return super().validate_arguments(arguments_to_validate)
+
+
+def _strict_tools() -> None:
+    """Every tool's arguments checked by _StrictArgs: done once, after all tools are defined."""
+    for tool in mcp._tool_manager._tools.values():
+        meta = tool.fn_metadata
+        if not isinstance(meta, _StrictArgs):
+            tool.fn_metadata = _StrictArgs(arg_model=meta.arg_model, output_schema=meta.output_schema,
+                                           output_model=meta.output_model, wrap_output=meta.wrap_output)
+
+
+_strict_tools()
 
 
 def _stop_and_exit(signum, _frame) -> None:

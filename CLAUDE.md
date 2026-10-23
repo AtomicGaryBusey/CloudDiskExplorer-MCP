@@ -430,6 +430,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   where's `where_note` (eq/in that a substring would have matched) and `dropped_null`; hash_files `crc32`;
   `cdexp_decode_text` (base64, url, hex, quoted-printable; local, untrusted output). exFAT's empty-root and few-names
   notes no longer point to fat-orphans, which cdexp refuses on exFAT (a bug since round 11).
+- Round 20 (2026-10-23): every tool refuses an argument it does not take (`_StrictArgs`, swapped in for each tool's
+  FuncMetadata by `_strict_tools`; a ValidationError with its input hidden, naming at most 4 names, each cut to 64
+  characters and escaped, never a value): a misspelt where_note had been ignored in silence. cdexp_job_results'
+  where and distinct take `rows_from` and give `next_rows_from` when capped or timed out (a journal's deletions past
+  50,000 rows were out of reach); with where or columns, a mail job's per-store summary notes (those starting with a
+  path) are left out (`store_notes_left_out`). cdexp_search_bytes refuses a range over 4 GiB (of the disk or volume
+  left from start) with its size and a time at 2.5 MB/s unless `confirm_cost` (the 4.0 GB DL disk, searched whole in
+  rounds 19-20, passes). cdexp_owner takes `recovered`, through search_bytes' `_recovered_in`. check-disk's `next`
+  and `CLI_WORDS` say to index an at: volume first (`AT_INDEX_FIRST`: every volume analysis needs the index). doc-meta
+  `by_content` (feature `doc-meta-by-content`, 45f7359; needs path) and a `by_content_note` on a finished doc-meta over
+  folders. 30 mutants, all killed, in `tests/test_round20.py`.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

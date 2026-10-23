@@ -20,6 +20,8 @@ def _job(monkeypatch, rows: list[dict], analysis: str, total: int | None = None,
         return "1"
 
     async def get(*segments, params=None):
+        if segments == ("info",):  # doc-meta's finished note asks for cdexp's features
+            return {"features": []}, {}
         reads.append(dict(params or {}))
         at, limit = int(params["offset"]), int(params["limit"])
         keys = columns or (list(rows[0]) if rows else [])

@@ -251,7 +251,7 @@ async def test_capped_where_names_the_kinds_own_narrowing_options(call, monkeypa
     monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 100)
     out = await call("cdexp_job_results", job_id="1-1", where={"name": "a"})
     note = out["capped_note"]
-    assert out["capped"] is True and note.startswith("only the first 100 rows were read")
+    assert out["capped"] is True and note.startswith("only 100 rows were read")
     assert all(s in note for s in says) and not any(s in note for s in never), note
     assert srv.ANALYSIS_OPTIONS["journal"] - srv.NOT_NARROWING == {"reason", "since", "until", "name", "ref", "under",
                                                                     "exclude", "closes_only"}
