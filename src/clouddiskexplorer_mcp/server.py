@@ -789,6 +789,9 @@ NO_DELETED_FS = frozenset({"ext", "xfs", "iso9660", "hfs", "apfs"})
 NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+ or APFS) lists live entries only: "
                    "deleted entries are not looked for here, so 0 matches says nothing about deleted files. Search "
                    "the raw bytes with cdexp_search_bytes")
+# ext has its own (cdexp a91f4c8): round 15's agent tried find first.
+NO_DELETED_EXT_NOTE = NO_DELETED_NOTE + ("; on ext, cdexp_run_analysis kind ext-deleted lists deleted inodes, with their "
+                                         "names and earlier extents from the journal")
 
 
 async def _fs_type(disk: str, volume: str) -> str | None:
@@ -897,7 +900,8 @@ async def cdexp_find(
             if exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
     if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
-        result["deleted_note"] = NO_DELETED_NOTE
+        result["deleted_note"] = (NO_DELETED_EXT_NOTE if await _fs_type(disk, volume) == "ext"
+                                  and "ext-deleted" in (await _features() or []) else NO_DELETED_NOTE)
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
     if not exclude and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "

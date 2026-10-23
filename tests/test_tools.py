@@ -3579,7 +3579,8 @@ async def test_find_deleted_only_says_when_the_index_lists_no_deleted_entries(ca
 
     monkeypatch.setattr(srv, "_fs_type", fs)
     none = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
-    assert none["matched"] == 0 and none.get("deleted_note") == (srv.NO_DELETED_NOTE if noted else None)
+    expected = (srv.NO_DELETED_EXT_NOTE if fs_type == "ext" else srv.NO_DELETED_NOTE) if noted else None
+    assert none["matched"] == 0 and none.get("deleted_note") == expected  # ext's points to ext-deleted
     some = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", deleted="only")
     assert some["matched"] and "deleted_note" not in some
     live = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*")
