@@ -35,11 +35,11 @@ from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import unquote
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 import pydantic_core
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
 
 from .client import CdexpApiError, CdexpClient
 from . import export, filetypes, textutil, timeconv, vault
@@ -105,7 +105,8 @@ OFFSET_NOTE = ("the bytes before offset were read too and discarded (with a vari
                "small windows")
 RESULT_DEFAULT, RESULT_MAX = 100, 5000
 READ_FILES_MAX = 100
-WAIT_MAX = 60.0
+WAIT_MAX = 300.0
+PROGRESS_EVERY = 5.0  # seconds between progress notifications while a call waits for a job
 
 BRIEF_FIELDS = ("path", "name", "kind", "size", "ref", "deleted", "mtime", "btime")
 # Entries per page are also capped by size, so one page stays readable for a client that limits a tool
@@ -228,8 +229,10 @@ Volume = Annotated[str, Field(description='Volume label from cdexp_disk_info, fo
 Ref = Annotated[int | str | None, Field(description="The entry's ref, exactly as received; selects one of several "
                                                     "entries sharing a path (a deleted file and its replacement)")]
 
-WaitSeconds = Annotated[float, Field(ge=0, le=WAIT_MAX, description="Wait up to this long for the job to "
-                                                                  "finish before answering")]
+WaitSeconds = Annotated[float, Field(ge=0, le=WAIT_MAX, description=(
+    "Wait up to this long (at most 300 s) for the job to finish before answering. While waiting, progress is "
+    "sent every 5 s, which keeps a client that resets its timeout on progress waiting (Claude Code waits); a "
+    "client that stops every call at 60 s whatever the progress needs 50 or less, then cdexp_job_status"))]
 JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "1-3"')]
 
 server_process = CdexpServer()
@@ -508,7 +511,8 @@ INDEX_REUSED_NOTE = ("a complete index already existed and was kept, not built a
                                       open_world_hint=True))
 @cdexp_errors
 async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool, Field(
-        description="Rebuild an existing complete index")] = False, wait_seconds: WaitSeconds = 0) -> dict[str, Any]:
+        description="Rebuild an existing complete index")] = False, wait_seconds: WaitSeconds = 0,
+        ctx: Context | None = None) -> dict[str, Any]:
     """Build a volume's file index, which ls, stat, find and read_file need. Runs in the background and
     returns a job (or indexed: true if a complete index exists); follow it with cdexp_job_status. Writes
     only cdexp's cache, but a large volume can take minutes and hundreds of MB."""
@@ -518,7 +522,7 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
         # cdexp answers job null and indexed true only when it kept a complete index; a job always builds anew.
         started = {**started, "reused": True, "reused_note": INDEX_REUSED_NOTE}
     if isinstance(started, dict) and started.get("job"):
-        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
+        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds, ctx)}
         job = started["job"]
         if isinstance(job, dict) and job.get("status") == "error" and await _raw_container_or_none(disk):
             started["container_note"] = CONTAINER_NOTE
@@ -1466,8 +1470,9 @@ async def cdexp_file_types(
     """What many files really are, from their first bytes, against what their names claim: the check that shows
     an Office document saved as .txt, .db or .amr. This server's own detection gives `type` (a short id),
     `description`, `matched` (offset and hex of the bytes matched) and, where a name is known, `extension`,
-    `expected_types` and `mismatch` (true: the content is not what the extension says; null: no claim to test, for
-    an unlisted extension or content that is empty, all zeros or unknown). Extensions are compared without case.
+    `expected_types` and `mismatch` (true: the content is not what the extension says, a package such as a pptx
+    under .zip included; null: no claim to test, for an unlisted extension, with `extension_unknown`, or content
+    that is empty, all zeros or unknown). Extensions are compared without case.
     A path item, with cdexp a21ac27+, gives cdexp's own `file_type` and `type_mismatch` (null, or why the
     extension does not fit), with this server's result under `signature` as a cross-check and `agree` (whether
     the two mismatch verdicts agree; null when ours makes no claim). Raw items and older cdexp: ours alone.
@@ -3547,7 +3552,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not isinstance(options.get("keep_unresolved", False), bool):
             raise ToolError("journal keep_unresolved: true or false")
         if options.get("keep_unresolved") and not options.get("under"):
-            raise ToolError("journal keep_unresolved is for under: it keeps the records no folder places")
+            raise ToolError("journal keep_unresolved keeps the records whose folder is unresolved within under: give under, "
+                            "or leave keep_unresolved out (without under, every record is listed, unresolved ones too)")
     if kind == "diff":
         if not isinstance(options.get("other_disk"), str) or not isinstance(options.get("other_volume"), str):
             raise ToolError("diff needs other_disk and other_volume, both strings (cdexp_analysis_help kind=diff)")
@@ -3900,13 +3906,14 @@ async def cdexp_owner(
         "The numbers are FAT/exFAT cluster numbers (exfat_recovery's, fat-orphans' first_cluster), not byte "
         "offsets (cdexp 1ffcf63+)"))] = False,
     wait_seconds: WaitSeconds = 30,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Which file's data covers each byte offset of a volume (cdexp's owner analysis, cdexp 7c35fa8+): its path,
     stream, whether it is deleted, offset_in_file and extent; a deleted FAT/exFAT file whose clusters are in use
     again comes back as claimed beside the live file that holds them. An offset no file covers gets a note (on
     FAT/exFAT, its cluster and whether it is free; on UDF, the structure or bitmap state there). The first call on a volume builds a location table (cached),
     which can take a while: then the job is returned to follow with cdexp_job_status and cdexp_job_results."""
-    started = await cdexp_run_analysis(disk=disk, kind="owner", volume=volume, wait_seconds=wait_seconds,
+    started = await cdexp_run_analysis(disk=disk, kind="owner", volume=volume, wait_seconds=wait_seconds, ctx=ctx,
                                        options={"offsets": offsets, "disk_offset": disk_offset,
                                                 **({"cluster": True} if cluster else {})})
     job = started.get("job") if isinstance(started, dict) else None
@@ -3927,6 +3934,7 @@ async def cdexp_run_analysis(
     options: Annotated[dict[str, Any] | None, Field(description=(
         "Options for the kind, all optional unless marked: cdexp_analysis_help gives each kind's"))] = None,
     wait_seconds: WaitSeconds = 0,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Start one of cdexp's forensic analyses as a background job (the same code and results as the CLI
     command of that name). Follow it with cdexp_job_status, then read rows with cdexp_job_results (or the
@@ -3962,7 +3970,7 @@ async def cdexp_run_analysis(
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
         # A job's title and message can quote the evidence (names from the disk).
-        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds)}
+        started = {"_untrusted": UNTRUSTED, **started, "job": await _wait(started["job"], wait_seconds, ctx)}
     if kind == "diff" and isinstance(started, dict):
         a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
         started = {**started, "sides": {
@@ -4149,6 +4157,7 @@ async def cdexp_export(
     deleted: Annotated[bool, Field(description=(
         "Also export deleted files found under a folder. A deleted file named in paths is always exported"))] = False,
     wait_seconds: WaitSeconds = 0,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Copy files off the disk into the export folder a person configured (CDEXP_MCP_EXPORT_ROOT), for tools
     outside this server: an event log viewer, a SQLite reader, a malware scanner. Refused while no root is
@@ -4191,7 +4200,7 @@ async def cdexp_export(
     }
     # Nothing that can fail comes between starting the job and following it.
     _exports[job["id"]] = asyncio.create_task(_follow_export(job["id"], disk, volume, target, logs, header))
-    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds), "folder": str(target),
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx), "folder": str(target),
                               "provenance_logs": [str(p) for p in logs]}
     summary = await _export_result(job["id"], 5.0 if wait_seconds else 0)
     if summary is not None:
@@ -4363,16 +4372,26 @@ async def cdexp_export_range(
 
 # -- jobs -------------------------------------------------------------------------------------
 
-async def _wait(job: Any, wait_seconds: float) -> Any:
-    """The job once finished, or as it stands after wait_seconds."""
+async def _wait(job: Any, wait_seconds: float, ctx: Context | None = None) -> Any:
+    """The job once finished, or as it stands after wait_seconds. With ctx, a progress notification (seconds
+    waited of wait_seconds, in fixed text) every PROGRESS_EVERY seconds, for a client that resets its timeout on
+    progress; the SDK sends none when the client asked for none."""
     if not isinstance(job, dict) or not wait_seconds or job.get("status") != "running":
         return job
-    deadline = time.monotonic() + wait_seconds
+    start = time.monotonic()
+    deadline, told = start + wait_seconds, start
     while True:
         await asyncio.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
         job = await _job(job["id"])
-        if job.get("status") != "running" or time.monotonic() >= deadline:
+        now = time.monotonic()
+        if job.get("status") != "running" or now >= deadline:
             return job
+        if ctx is not None and now - told >= PROGRESS_EVERY:
+            told = now
+            try:
+                await ctx.report_progress(round(now - start, 1), wait_seconds, "waiting for the job to finish")
+            except Exception:  # a notification that cannot be sent does not end the wait: the answer still comes
+                pass
 
 
 async def _job(job_id: str) -> dict[str, Any]:
@@ -4412,10 +4431,10 @@ async def cdexp_list_jobs() -> dict[str, Any]:
 
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
-async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0) -> dict[str, Any]:
+async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Context | None = None) -> dict[str, Any]:
     """One job: status (running, done, error, cancelled), progress, latest message, for a finished
     analysis its row count and result formats, and for a finished export its provenance summary."""
-    job = await _wait(await _job(job_id), wait_seconds)
+    job = await _wait(await _job(job_id), wait_seconds, ctx)
     result = {"_untrusted": UNTRUSTED, **job}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
@@ -4438,6 +4457,77 @@ async def cdexp_cancel_job(job_id: JobId) -> dict[str, Any]:
     return job
 
 
+WHERE_IN_MAX = 100  # values in one where "in" list
+# Strict, so that true is never read as 1 (nor 1 as "1"): a range bound is a number or text, never a boolean.
+WhereValue = StrictBool | StrictInt | StrictFloat | Annotated[str, Field(strict=True, max_length=1024)]
+WhereBound = StrictInt | StrictFloat | Annotated[str, Field(strict=True, min_length=1, max_length=1024)]
+
+
+class WhereTest(BaseModel):
+    """One column's test in cdexp_job_results' where; every test given must hold."""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    eq: WhereValue | None = None
+    in_: Annotated[list[WhereValue] | None, Field(alias="in", min_length=1, max_length=WHERE_IN_MAX)] = None
+    gte: WhereBound | None = None
+    gt: WhereBound | None = None
+    lte: WhereBound | None = None
+    lt: WhereBound | None = None
+    not_: Annotated[str | None, Field(alias="not", min_length=1, max_length=1024)] = None
+
+    @model_validator(mode="after")
+    def _some_test(self) -> WhereTest:
+        if all(v is None for v in (self.eq, self.in_, self.gte, self.gt, self.lte, self.lt, self.not_)):
+            raise ValueError("a where object needs eq, in, gte, gt, lte, lt or not")
+        return self
+
+
+_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+
+
+def _number(value: Any) -> int | float | None:
+    """A cell or bound as a number: a JSON number, or a decimal string (cdexp sends integers above 2^53 so)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str) and len(value) <= 64 and _NUMBER.fullmatch(value):
+        return int(value) if value.lstrip("-").isdigit() else float(value)
+    return None
+
+
+def _equal(cell: Any, value: Any) -> bool:
+    """eq: numbers as numbers (1102 and "1102" alike), true and false as themselves, anything else as text
+    ignoring case (a list or object as its JSON text). true is no number (_number), so never equal to 1."""
+    a, b = _number(cell), _number(value)
+    if a is not None and b is not None:
+        return a == b
+    return _cell_text(cell) == _cell_text(value)
+
+
+def _ordered(cell: Any, bound: Any) -> int | None:
+    """-1, 0 or 1 for cell against a range bound: as numbers when both are, as text (exactly, so ISO 8601 times
+    in one form order as times) when both are text; None (no match) otherwise."""
+    a, b = _number(cell), _number(bound)
+    if a is None or b is None:
+        if not (isinstance(cell, str) and isinstance(bound, str)):
+            return None
+        a, b = cell, bound
+    return (a > b) - (a < b)
+
+
+def _passes(cell: Any, test: str | WhereTest) -> bool:
+    if isinstance(test, str):
+        return test.casefold() in _cell_text(cell)
+    if test.eq is not None and not _equal(cell, test.eq):
+        return False
+    if test.in_ is not None and not any(_equal(cell, v) for v in test.in_):
+        return False
+    for bound, holds in ((test.gte, (0, 1)), (test.gt, (1,)), (test.lte, (-1, 0)), (test.lt, (-1,))):
+        if bound is not None and _ordered(cell, bound) not in holds:
+            return False
+    return test.not_ is None or test.not_.casefold() not in _cell_text(cell)
+
+
 CANCEL_WAIT = 3.0
 CANCEL_PENDING_NOTE = ("the cancel was requested and the job is still running: it stops at its next check for "
                        "cancellation (an export before its next file, an analysis or index build at its next "
@@ -4455,11 +4545,17 @@ async def cdexp_job_results(
             "Only these columns of each row (keys from the result's columns), for example [\"executable\", "
             "\"last_run\"] to leave out prefetch's long files lists"))] = None,
     where: Annotated[dict[Annotated[str, Field(min_length=1, max_length=64)],
-                          Annotated[str, Field(min_length=1, max_length=1024)]] | None, Field(
+                          Annotated[str, Field(min_length=1, max_length=1024)] | WhereTest] | None, Field(
         max_length=16, description=(
-            "Only rows where every one of these columns contains its text, ignoring case (a list or object column "
-            "is matched as its JSON text), for example {\"kind\": \"search\"} or {\"url\": \"bing.com\"}. offset, "
-            "limit and next_offset then count the matching rows"))] = None,
+            "Only rows where every one of these columns passes its test. Text: the column contains it, ignoring "
+            "case (a list or object column as its JSON text), for example {\"url\": \"bing.com\"}. Or an object, "
+            "every test in it holding: {\"eq\": V} equal (numbers as numbers, so 1102 and \"1102\" alike; text "
+            "ignoring case); {\"in\": [V, ...]} equal to one (at most 100); {\"gte\"|\"gt\"|\"lte\"|\"lt\": V} "
+            "numbers as numbers, text as text, so ISO 8601 times compare as times only when both are in one form "
+            "(UTC with Z: {\"time\": {\"gte\": \"2008-05-01T00:00:00Z\", \"lt\": \"2008-05-02T00:00:00Z\"}}); a "
+            "null cell is outside every range; {\"not\": \"text\"} does not contain it. Example: {\"event_id\": "
+            "{\"in\": [1102, 4624]}, \"channel\": \"security\"}. offset, limit and next_offset then count the "
+            "matching rows"))] = None,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
@@ -4479,12 +4575,11 @@ async def cdexp_job_results(
                         f"{', '.join(sorted(map(str, known)))}")
     extra: dict[str, Any] = {}
     if where:
-        wanted = {key: text.casefold() for key, text in where.items()}
         matching, read = [], 0
         while True:
             rows = page.get("rows", [])
             read += len(rows)
-            matching += [r for r in rows if all(text in _cell_text(r.get(key)) for key, text in wanted.items())]
+            matching += [r for r in rows if all(_passes(r.get(key), test) for key, test in where.items())]
             if not rows or read >= total or read >= JOB_ROWS_READ_MAX:
                 break
             try:

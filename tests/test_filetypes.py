@@ -296,13 +296,32 @@ def test_mismatch_is_true_false_or_no_claim():
     docx = identify(SAMPLES["docx"])
     assert compare(docx, "/Users/x/song.amr") == {"extension": "amr", "expected_types": ["amr"], "mismatch": True}
     assert compare(docx, "Report.DocX")["mismatch"] is False  # without case
-    assert compare(docx, "file.weird") == {"extension": "weird", "expected_types": None, "mismatch": None}
+    assert compare(docx, "file.weird") == {"extension": "weird", "expected_types": None, "mismatch": None,
+                                           "extension_unknown": True}  # null here is "not judged"
+    assert "extension_unknown" not in compare(identify(SAMPLES["zeros"]), "a.docx")
     assert compare(docx, "noext") == {} and compare(docx, None) == {}
     assert compare(identify(SAMPLES["text"]), "notes.TXT")["mismatch"] is False
     assert compare(identify(SAMPLES["zeros"]), "a.docx")["mismatch"] is None  # content gone: no claim
     assert compare(identify(SAMPLES["unknown"]), "a.docx")["mismatch"] is None
     assert compare(identify(SAMPLES["ole"]), "Thumbs.db")["mismatch"] is False
-    assert compare(identify(SAMPLES["xlsx"]), "x.zip")["mismatch"] is False
+    assert compare(identify(SAMPLES["zip"]), "x.zip")["mismatch"] is False
+    assert compare(identify(SAMPLES["xlsx"]), "x.xlsx")["mismatch"] is False
+
+
+@pytest.mark.parametrize("kind", ["docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "jar"])
+def test_a_package_under_zip_is_a_disguise(kind):
+    # winter_whether_advisory.zip held a PowerPoint: .zip names only the container, as cdexp's type_mismatch says.
+    found = identify(SAMPLES[kind])
+    assert found["type"] == kind and not found.get("undetermined")
+    assert compare(found, "winter_whether_advisory.zip")["mismatch"] is True
+    assert compare(found, "winter_whether_advisory.zip")["expected_types"] == ["zip"]
+
+
+def test_an_undetermined_zip_under_zip_is_no_mismatch():
+    big = _zip({"a.bin": bytes(range(256)) * 400, "word/document.xml": b"<x/>"})  # its second header 100 KB in
+    cut = sniff(big[:filetypes.ZIP_LIMIT], False)[0]  # it may well be a package: the kind is not known
+    assert cut["type"] == "zip" and cut.get("undetermined")
+    assert compare(cut, "a.zip")["mismatch"] is False and compare(cut, "a.pdf")["mismatch"] is True
 
 
 def test_an_undetermined_subtype_is_compared_by_its_family():

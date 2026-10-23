@@ -101,7 +101,6 @@ FAMILY: dict[str, str] = {
     **dict.fromkeys(("docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "jar"), "zip"),
 }
 _TEXTLIKE = frozenset({"text", "xml", "html"})
-_ZIPS = frozenset({"zip", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "jar"})
 
 
 def _ext(names: str, types: frozenset[str] | set[str]) -> dict[str, frozenset[str]]:
@@ -115,7 +114,10 @@ EXTENSIONS: dict[str, frozenset[str]] = {
     **_ext("docx docm dotx dotm", {"docx"}), **_ext("xlsx xlsm xltx xltm", {"xlsx"}),
     **_ext("pptx pptm ppsx ppsm potx", {"pptx"}),
     **_ext("odt", {"odt"}), **_ext("ods", {"ods"}), **_ext("odp", {"odp"}), **_ext("epub", {"epub"}),
-    **_ext("jar", {"jar", "zip"}), **_ext("zip", _ZIPS),
+    **_ext("jar", {"jar", "zip"}),
+    # .zip names only the container: an Office, OpenDocument, EPUB or Java package under it is a disguise in
+    # practice (cdexp's type_mismatch says so too). An undetermined subtype is still compared by its family.
+    **_ext("zip", {"zip"}),
     **_ext("pdf", {"pdf"}), **_ext("png", {"png"}), **_ext("jpg jpeg jpe jfif", {"jpeg"}), **_ext("gif", {"gif"}),
     **_ext("bmp dib", {"bmp"}), **_ext("tif tiff", {"tiff"}), **_ext("webp", {"webp"}), **_ext("avi", {"avi"}),
     **_ext("wav", {"wav"}), **_ext("mp3", {"mp3"}), **_ext("mp4 m4v", {"mp4"}), **_ext("m4a", {"m4a", "mp4"}),
@@ -457,14 +459,17 @@ def extension(name: str) -> str | None:
 
 def compare(result: dict[str, Any], name: str | None) -> dict[str, Any]:
     """extension, expected_types and mismatch for a result and the name it was found under. mismatch is null
-    where there is no claim to test: no extension, one not in the table, or content that says nothing (empty,
-    zeros, unknown). An undetermined subtype is compared by its family (ole, zip)."""
+    where there is no claim to test: no extension, one not in the table (then extension_unknown: true, so that
+    null reads as "not judged"), or content that says nothing (empty, zeros, unknown). An undetermined subtype
+    is compared by its family (ole, zip)."""
     ext = extension(name) if name else None
     if ext is None:
         return {}
     expected = EXTENSIONS.get(ext.casefold())
     out: dict[str, Any] = {"extension": ext, "expected_types": sorted(expected) if expected else None,
                            "mismatch": None}
+    if expected is None:
+        out["extension_unknown"] = True
     type_ = result.get("type")
     if expected is None or type_ in _NO_CLAIM or type_ is None:
         return out

@@ -3645,8 +3645,8 @@ async def test_a_long_diff_points_to_under_and_exclude(call, indexed_ntfs, monke
         page, headers = await real_get(*segments, params=params)
         return ({**page, "total": srv.DIFF_NARROW_ROWS} if segments[-1] == "result" else page), headers
 
-    async def long_wait(job, wait_seconds):
-        job = await real_wait(job, wait_seconds)
+    async def long_wait(job, wait_seconds, ctx=None):
+        job = await real_wait(job, wait_seconds, ctx)
         return {**job, "result": {**job["result"], "rows": srv.DIFF_NARROW_ROWS}}
 
     monkeypatch.setattr(srv.client, "get", long)
@@ -3896,7 +3896,7 @@ async def test_journal_filters_only_where_cdexp_declares_them(call, monkeypatch,
     ({"ref": " 5-1"}, "journal ref:"), ({"ref": True}, "journal ref:"), ({"ref": -1}, "journal ref:"),
     ({"ref": 1.5}, "journal ref:"), ({"exclude": "*/~$*"}, "journal exclude: a list"),
     ({"exclude": ["*", 3]}, "journal exclude: a list"), ({"under": "/", "keep_unresolved": "yes"}, "true or false"),
-    ({"keep_unresolved": True}, "keep_unresolved is for under"),
+    ({"keep_unresolved": True}, "folder is unresolved within under: give under, or leave keep_unresolved out"),
 ])
 async def test_journal_checks_its_new_options(call, bad, why):
     with pytest.raises(ToolFailed, match=re.escape(why)):
@@ -4163,6 +4163,81 @@ async def test_job_results_where_pages_the_matching_rows(call, monkeypatch):
     assert [r["n"] for r in quoted["rows"]] == [11_999]
     none = await call("cdexp_job_results", job_id="1-1", where={"url": "google"})
     assert none["rows"] == [] and none["matched"] == 0 and none["next_offset"] is None
+
+
+EVENTS = [{"n": i, "event_id": [1102, "1102", 11020, "4624", None, True][i % 6],
+           "time": f"2008-05-{1 + i % 20:02d}T{i % 24:02d}:00:00Z" if i % 7 else None,
+           "size": str(2 ** 60 + i) if i % 2 else i, "channel": ["Security", "System"][i % 2]} for i in range(600)]
+
+
+async def _where(call, where):
+    out = await call("cdexp_job_results", job_id="1-1", where=where, limit=5000, columns=["n"])
+    return [r["n"] for r in out["rows"]]
+
+
+async def test_job_results_where_tests_exactly_and_by_range(call, monkeypatch):
+    # Round 15: event_id "1102" matched only as a substring (11020 too), and times only by their prefix.
+    _fake_job(monkeypatch, EVENTS)
+    ids = [e["event_id"] for e in EVENTS]
+    exact = [i for i, v in enumerate(ids) if v in (1102, "1102") and v is not True]
+    assert await _where(call, {"event_id": {"eq": 1102}}) == exact  # a number and its decimal text alike
+    assert await _where(call, {"event_id": {"eq": "1102"}}) == exact
+    assert len(await _where(call, {"event_id": "1102"})) > len(exact)  # a plain string is still a substring
+    assert await _where(call, {"event_id": {"in": [4624, 11020]}}) == [i for i, v in enumerate(ids)
+                                                                       if v in ("4624", 11020)]
+    assert await _where(call, {"event_id": {"eq": True}}) == [i for i, v in enumerate(ids) if v is True]
+    assert await _where(call, {"n": {"eq": 3.0}}) == [3] and await _where(call, {"n": {"in": ["3e0", 5]}}) == [3, 5]
+    assert await _where(call, {"n": {"eq": True}}) == []  # true is not 1
+    assert await _where(call, {"channel": {"eq": "SECURITY"}}) == list(range(0, 600, 2))  # text ignoring case
+    assert await _where(call, {"channel": {"eq": "Secur"}}) == []
+    times = [e["time"] for e in EVENTS]
+    day = [i for i, t in enumerate(times) if t and "2008-05-03T00:00:00Z" <= t < "2008-05-05T00:00:00Z"]
+    assert day and await _where(call, {"time": {"gte": "2008-05-03T00:00:00Z", "lt": "2008-05-05T00:00:00Z"}}) == day
+    assert await _where(call, {"time": {"gt": "2008-05-19T23:00:00Z"}}) == [
+        i for i, t in enumerate(times) if t and t > "2008-05-19T23:00:00Z"]
+    assert await _where(call, {"time": {"lte": "2008-05-01T00:00:00Z"}}) == [
+        i for i, t in enumerate(times) if t and t <= "2008-05-01T00:00:00Z"]  # a null time is in no range
+    big = 2 ** 60 + 100
+    assert await _where(call, {"size": {"gte": big}, "n": {"lt": 300}}) == [i for i in range(101, 300, 2)]
+    assert await _where(call, {"size": {"gt": 590}}) == [i for i in range(600) if i % 2 or i > 590]
+    assert await _where(call, {"size": {"gte": "1", "lte": "9"}}) == [2, 4, 6, 8]  # numeric text, as numbers
+    assert await _where(call, {"n": {"gte": "2008"}}) == []  # a number against text is no match
+    assert await _where(call, {"channel": {"not": "secur"}}) == list(range(1, 600, 2))
+    assert await _where(call, {"time": {"not": "2008-05"}}) == [i for i, t in enumerate(times) if t is None]
+    assert await _where(call, {"event_id": {"eq": 1102, "not": "x"}, "channel": "system"}) == [
+        i for i in exact if i % 2]  # every test, and every column, must hold
+    for bad in ({}, {"eq": 1, "regex": "x"}, {"gte": True}, {"in": []}, {"in": list(range(101))}):
+        with pytest.raises(ToolFailed):
+            await call("cdexp_job_results", job_id="1-1", where={"n": bad})
+
+
+async def test_a_long_wait_sends_progress(monkeypatch):
+    # Round 15: ext-deleted took 97 s, past the 60 s cap, and needed a second call. A wait past 60 s now sends
+    # progress, so that a client that resets its timeout on progress keeps waiting.
+    polls = {"n": 0}
+
+    async def job(job_id):
+        polls["n"] += 1
+        return {"id": job_id, "status": "running" if polls["n"] < 4 else "done", "message": "evidence\x1b[2J"}
+
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "PROGRESS_EVERY", 0.5)
+    seen: list = []
+
+    async def progress(value, total, message):
+        seen.append((value, total, message))
+
+    async with Client(srv.mcp) as client:
+        result = await client.call_tool("cdexp_job_status", {"job_id": "1-1", "wait_seconds": 240},
+                                        progress_callback=progress)
+        assert not result.is_error and result.structured_content["status"] == "done"
+        assert len(seen) >= 2 and all(t == 240 and m == "waiting for the job to finish" for _, t, m in seen)
+        assert [v for v, _, _ in seen] == sorted(v for v, _, _ in seen) and seen[0][0] > 0
+        polls["n"] = 0
+        quiet = await client.call_tool("cdexp_job_status", {"job_id": "1-1", "wait_seconds": 300})  # no token
+        assert not quiet.is_error and quiet.structured_content["status"] == "done"
+        too_long = await client.call_tool("cdexp_job_status", {"job_id": "1-1", "wait_seconds": 301})
+        assert too_long.is_error
 
 
 async def test_job_results_where_reads_a_bounded_number_of_rows(call, monkeypatch):
