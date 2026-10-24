@@ -316,7 +316,9 @@ async def test_cdrom_records_offer_the_staging_journal(monkeypatch, provider, of
          FsVolume("ntfs", entries=[srv.VISTA_LOGS]))
     _generation(monkeypatch)
     out = await srv._finished(_done("evtx"))
-    assert [c["arguments"] for c in out.get("next_calls", [])] == ([JOURNAL_BURN] if offered else [])
+    # Round 31, item 5: every finished evtx on Vista or later offers clock-changes too (tests/test_round31.py).
+    assert [c["arguments"] for c in out.get("next_calls", []) if c["arguments"]["kind"] != "clock-changes"] == (
+        [JOURNAL_BURN] if offered else [])
 
 
 @pytest.mark.parametrize("options, covered", [

@@ -964,6 +964,38 @@ before relying on it. When it was created, it matched an independent `ast` count
       time_basis sentence is decided for the reported pair of jobs alone.
     - prefetch's estimate does not use a measured time a file under 0.05 s (it showed as "0.0 s a file"). Minutes are
       written "1 minute" or "N minutes" (`_minutes`, used by check-image's estimate too).
+- **Round 31 (2026-10-24, server c40f115):** next_calls 11 offered, 8 taken (all exact), 0 false positives, none after
+  the same call ran. The Hacking Case's composed Hotmail message was reported for the first time, through
+  `substance_left_out` on a narrow pcap page; Linux named eggdrop. Still "offered and run" is not "reported": the sticky
+  note was read and left out, and the shadow copy's google-drive job was never read. From its friction
+  (`tests/test_round31.py`; 45 mutants, all killed; the script is in the session scratchpad):
+  - diff's help and DIFF_NARROW_NOTE suggested `exclude: ["/$*"]`, which also drops /$Recycle.Bin; they now give
+    `NTFS_METADATA_EXCLUDE` (/$MFT*, /$LogFile, ..., /$Extend*) and warn against "/$*"; CAPPED_JOURNAL's "*/$*" is
+    "/$Extend*". A test matches every suggested pattern against Recycle Bin paths as cdexp does (whole path, any case).
+  - A finished google-drive job on a shadow copy (LABEL@vssN) carries its first `DRIVE_ROWS_HERE` (20) rows as `rows_here`,
+    fitted to the page, beside drive_only_here (`_drive_rows`, from `_few_rows`).
+  - The volumes where the staging journal was offered are remembered (`_burn_seen`, set in `_next_calls`). A journal job
+    this server started there whose options leave the staging files out (`_journal_leaves_out_burn`: an under not on the
+    way to or inside a Burn/Burn, names missing a staging name by fnmatch, an exclude matching a staging path, a ref)
+    offers it again on its status and its results at offset 0 (`_journal_burn_again`), with the narrower-run why. The
+    coverage logic never treated the Desktop journal as covering it; the gap was that a journal's own pages offer no journal.
+  - sticky-notes rows shown (rows_here, cdexp_job_results) carry `sticky_note` (STICKY_ROWS_NOTE: the note's own words,
+    dated by id_time and its storage's times, a finding to report).
+  - `clock-changes` is a next_call: from cdexp_timezone when a finding's earlier has changed, its history names more
+    than one zone, or a run is out of order (`clock-changes-zone`), and from every finished evtx job (`clock-changes`);
+    both need the Vista logs and the feature, and are not offered once run (`_offer_on`, `_merge_calls`).
+  - The XP evtx why names the payoff: the System log's network configuration (DHCP leases with IP addresses) and
+    services, the Security log's logons.
+  - search_bytes' refusal with no pace measured first reads up to 16 MiB of the range for at most 3 s (`_probe_pace`) and
+    estimates from that ("estimated from reading N MiB of the range just now"), starting the search when it fits; no
+    answer, and a local source is estimated at `SEARCH_LOCAL_RATE` (40 MB/s: round 31's confirmed 2,930,704,384 bytes in
+    71 s) with no network wording. The round's disk was in fact read over a network (a mostly zero E01 range), so the
+    probe is what would have changed that call. Every search refusal says the token binds disk, volume and range, not the
+    pattern (`SEARCH_TOKEN_BINDS`). conftest stubs the probe for the older tests' in-memory disks.
+  - An unknown column in columns, where or distinct gets "nearest columns" (`_nearest_columns`: Unix time words read as
+    cdexp's, then difflib over the job's columns; names only, no evidence).
+  - Not done (scorer's items 4, 10, 11): a count for search-index's payoff (needs cdexp), a where_note on JSON cells,
+    check-archive with path.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

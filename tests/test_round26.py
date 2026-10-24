@@ -661,6 +661,7 @@ async def test_time_notes_point_at_clock_changes_where_declared(call, monkeypatc
         return {"found": json.loads(json.dumps(found))}, {}
 
     monkeypatch.setattr(srv.client, "get", get)
+    srv._has_cache.clear()  # round 31: the evtx job's clock-changes offer checked the first volume, which has no logs
     assert ((await call("cdexp_timezone", disk="pc", volume="2")).get("clock_note") == srv.CLOCK_NOTE) == noted
     found[0]["source"] = "Unix zoneinfo"  # not a Windows clock's log
     assert "clock_note" not in await call("cdexp_timezone", disk="pc", volume="2")

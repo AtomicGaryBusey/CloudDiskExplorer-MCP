@@ -412,7 +412,10 @@ async def test_cost_refusals_say_whether_the_source_is_local(call, monkeypatch, 
     refusals.append(str(refused.value))
     for text in refusals:
         assert "hidden" not in text and "example" not in text  # never the source itself
-        if sentence:
+        if sentence == srv.SOURCE_PLACE_NOTE["local"] and text is refusals[0]:
+            # Round 31, item 7: a raw search of a local source is estimated at a local pace, and says so.
+            assert "estimated for a local source" in text and not any(s in text for s in srv.SOURCE_PLACE_NOTE.values())
+        elif sentence:
             assert text.endswith(". " + sentence)
         else:
             assert not any(s in text for s in srv.SOURCE_PLACE_NOTE.values())

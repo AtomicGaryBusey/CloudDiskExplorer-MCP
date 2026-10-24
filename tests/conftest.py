@@ -297,6 +297,14 @@ def _per_test_memory(monkeypatch):
     # Decided once per cdexp process: a test that mocks features must not decide it for the tests after it.
     monkeypatch.setattr(srv, "_server_filters", {})
     monkeypatch.setattr(srv, "_parent_names", set())
+    monkeypatch.setattr(srv, "_burn_seen", {})
+
+    # Round 31: a search refusal with no pace measured reads the range's first bytes to estimate one. The older tests'
+    # in-memory disks read at memory speed, so they keep the estimate they were written for; test_round31 probes.
+    async def no_probe(*_args):
+        return None
+
+    monkeypatch.setattr(srv, "_probe_pace", no_probe)
 
 
 @pytest.fixture(scope="session")

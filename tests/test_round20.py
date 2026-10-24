@@ -376,5 +376,7 @@ async def test_search_bytes_refusal_over_an_hour_says_to_chain(monkeypatch):
                                             r"start=next_start and resume=resume"):
         await _search()
     _sized_disk(monkeypatch, 5 << 30)
-    with pytest.raises(srv.ToolError, match="with a max_seconds that allows for it$"):
+    # Round 31, item 7: what the token binds follows.
+    with pytest.raises(srv.ToolError, match=r"with a max_seconds that allows for it\. " + re.escape(srv.SEARCH_TOKEN_BINDS)
+                       + "$"):
         await _search()
