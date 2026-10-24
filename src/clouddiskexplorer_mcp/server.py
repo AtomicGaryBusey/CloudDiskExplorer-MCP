@@ -6109,6 +6109,7 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
         out["note"] = LINUX_UNREAD_NOTE
     elif not found:
         out["note"] = NO_ACCOUNTS_NOTE if LINUX_ACCOUNTS_FEATURE in (await _features() or []) else NO_SAM_NOTE
+    _note_sudo_accounts(disk, volume, out)  # round 37, item 1
     return out
 
 
@@ -6259,9 +6260,33 @@ def _utf16_prefix(value: dict[str, Any]) -> tuple[str, int] | None:
     return None
 
 
-def _registry_value(value: dict[str, Any]) -> dict[str, Any]:
+# Round 37, item 5: Outlook Express's "POP3 Password2", shown with utf16_text ("pop.sbcglobal.net..."), read as a
+# decoded password. Values that by their name or their key are, by the program's own convention, kept protected
+# carry a fixed note. By the name or key only: the bytes are not examined.
+PROTECTED_VALUE_NAME = re.compile(r"(?:pop3|imap|smtp|httpmail) password2", re.IGNORECASE | re.ASCII)
+PROTECTED_STORE_KEY = "protected storage system provider"
+INTELLIFORMS_STORES = ("storage1", "storage2")
+PROTECTED_NOTE = ("by its name or its key (Outlook Express's account values named ... Password2, Internet Explorer's "
+                  "IntelliForms Storage1 and Storage2, the Protected Storage System Provider key), this value is "
+                  "usually kept protected: encrypted by Windows for the user who saved it (CryptProtectData, or the "
+                  "Protected Storage service, PStore). Its data is those protected bytes, and utf16_text, where shown, "
+                  "is only what its first bytes read as: not a decoded password. Decrypting it needs that user's keys, "
+                  "which this server does not use")
+
+
+def _protected(name: Any, key_parts: list[str] | None) -> bool:
+    """Whether a value is one PROTECTED_NOTE names, by its name or its key's names (casefolded, from the root)."""
+    if isinstance(name, str) and PROTECTED_VALUE_NAME.fullmatch(name.strip()):
+        return True
+    parts = key_parts or []
+    return PROTECTED_STORE_KEY in parts or any(a == "intelliforms" and b in INTELLIFORMS_STORES
+                                               for a, b in zip(parts, parts[1:]))
+
+
+def _registry_value(value: dict[str, Any], key_parts: list[str] | None = None) -> dict[str, Any]:
     """One value as cdexp_registry shows it: `signed` for a large REG_DWORD or REG_QWORD, a time Windows writes as a
-    number decoded, and the UTF-16LE text a REG_BINARY starts with."""
+    number decoded, and the UTF-16LE text a REG_BINARY starts with; a value kept protected says so (PROTECTED_NOTE).
+    key_parts: the key's names from the root, casefolded."""
     item = dict(value)
     bits = {"REG_DWORD": 32, "REG_QWORD": 64}.get(str(item.get("type")))
     number = item.get("data")
@@ -6274,6 +6299,8 @@ def _registry_value(value: dict[str, Any]) -> dict[str, Any]:
         item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
                               "what follows is binary, and binary bytes can happen to read as letters at the end of the text (a "
                               "stored password is usually a protected blob, not this)")
+    if _protected(item.get("name"), key_parts):
+        item["protected_note"] = PROTECTED_NOTE
     return item
 
 
@@ -6320,7 +6347,8 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
         if exc.code in FATAL:
             raise
         return {**subkey, "values_error": _describe(exc)}
-    values = [_registry_value(v) for v in data.get("values", [])
+    parts = [p.casefold() for p in ([*base, name] if base is not None else re.split(r"[\\/]", path)) if p]
+    values = [_registry_value(v, parts) for v in data.get("values", [])
               if names is None or str(v.get("name", "")).casefold() in names]
     shown = _fit(values, PAGE_BUDGET // 8)
     out = {**subkey, "values_total": len(values), "values": shown}
@@ -6382,7 +6410,8 @@ async def cdexp_registry(
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
     data["written_utc"] = _ns_time(data.get("written"))
     subkeys = [{**s, "written_utc": _ns_time(s.get("written"))} for s in data.get("subkeys", [])]
-    values = [_registry_value(value) for value in data.get("values", [])]
+    key_parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
+    values = [_registry_value(value, key_parts) for value in data.get("values", [])]
     stopped = None
     listed = subkeys[subkey_offset:subkey_offset + limit]
     if subkey_values:
@@ -8379,6 +8408,8 @@ async def cdexp_run_analysis(
         job = _shown(await _finished(job))
         top = {k: job[k] for k in STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
+        if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
+            top.update(await _unread_jobs(but=str(job.get("id"))))
         started = {"_untrusted": UNTRUSTED, **top, **started, "job": job, **_wait_report(job, waited)}
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
@@ -9336,7 +9367,99 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
             flags.append({"flag": flag, **out[key], **({"partial": True} if key.endswith("_at_least") else {})})
     counted("login_names", "login_names", "login_names_at_least")
     counted("form_posts", "form_posts", "form_posts_at_least")
+    counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
+    flags += _summary_flags(out.get("analysis"), summary)
     return flags
+
+
+# Round 37, item 1: cdexp_flagged returned nothing on the Linux server and the removable media, where the agents named
+# clear findings (1,298 failed root logins, sudo accounts, 17 recovered documents whose type does not fit their name,
+# a hash on two media). Each flag below is a count cdexp's own summary or rows give, by a fixed rule.
+def _count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
+    """Flags from a finished job's summary: logins' failed_logins (cdexp's first 50 user and host pairs, most attempts
+    first), packages' installs_by_hand, doc-meta's recovered documents."""
+    if not isinstance(summary, dict):
+        return []
+    if analysis == "logins" and isinstance(summary.get("failed_logins"), list):
+        attempts = [_count(p.get("attempts")) for p in summary["failed_logins"] if isinstance(p, dict)]
+        attempts = [a for a in attempts if a]
+        if attempts:
+            return [{"flag": "failed_logins", "most_attempts": max(attempts), "attempts_listed": sum(attempts),
+                     "pairs_listed": len(attempts)}]
+    if analysis == "packages" and _count(summary.get("installs_by_hand")):
+        return [{"flag": "installs_by_hand", "count": summary["installs_by_hand"]}]
+    if analysis == "doc-meta" and _count(summary.get("recovered")):
+        return [{"flag": "recovered_documents", "count": summary["recovered"]}]
+    return []
+
+
+TYPE_MISMATCH_WHERE = {"type_mismatch": {"exists": True}}
+TYPE_MISMATCHES_NOTE = ("type_mismatches counts this job's recovered files whose content, by cdexp's file type "
+                        "(file_type), does not fit their name's extension (type_mismatch): a file renamed, perhaps to "
+                        "hide what it is, reads this way, and so can one whose recovered data is now other data. "
+                        "cdexp_job_results with where " + json.dumps(TYPE_MISMATCH_WHERE) + " reads them")
+FLAG_NOTES.update(
+    recovered_type_mismatches=TYPE_MISMATCHES_NOTE,
+    failed_logins=("failed_logins: the btmp failed logins in this logins job's summary (summary.failed_logins, cdexp's "
+                   "first 50 user and host pairs, most attempts first, with their first and last times): most_attempts "
+                   "is the most by one pair, attempts_listed and pairs_listed those of the pairs listed. Many failures "
+                   "from one address in a short time is the shape of password guessing; the logins and the auth log "
+                   "(text-logs) after them can say whether one succeeded"),
+    installs_by_hand=("installs_by_hand: cdexp's count (this packages job's summary) of apt installs run by a "
+                      "command typed by hand, not by the installer (apt's command line); their rows' note says so. "
+                      "What was installed by hand after the system was set up is one to weigh"),
+    recovered_documents=("recovered_documents: the documents this doc-meta job found among recovered files "
+                         "(summary.recovered), read from their data runs, which may hold other data since; each row's "
+                         "note names the recovery that found it. A document recovered from deleted space is a finding "
+                         "to weigh, with its properties' times and author"),
+    sudo_accounts=("sudo_accounts counts the Linux accounts cdexp_accounts found that a sudoers rule names (by name, "
+                   "a group, the uid or ALL), root among them: each can run commands as another user, usually root. "
+                   "cdexp_accounts lists each one's rules with their file and line"),
+    hashes_across_jobs=("hashes_across_jobs counts the SHA-256 values cdexp_match_hashes found in the rows of more "
+                        "than one of these jobs (its groups_across_jobs): the same content in each, such as one "
+                        "document recovered from two media. Its groups give each row's job, path and size"),
+)
+TYPE_MISMATCH_KINDS = ("fat-orphans", "udf-history", "reiserfs-deleted", "f2fs-deleted")
+
+# Flags from tools that are not jobs (cdexp_accounts, cdexp_match_hashes), each the last such call's for its place.
+_tool_flags: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+def _keep_tool_flag(key: tuple[Any, ...], item: dict[str, Any] | None) -> None:
+    _tool_flags.pop(key, None)
+    if item is not None:
+        _tool_flags[key] = item
+    while len(_tool_flags) > FLAGGED_MAX:
+        del _tool_flags[next(iter(_tool_flags))]
+
+
+def _tool_flags_now(generation: Any) -> list[dict[str, Any]]:
+    """The tools' flags that still hold: a match_hashes flag only while its jobs are this cdexp gui's."""
+    return [item for item in _tool_flags.values()
+            if all(str(j).split("-", 1)[0] == str(generation) for j in item.get("job_ids", ()))]
+
+
+def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
+    """Keep the count of Linux accounts with sudo rules that a cdexp_accounts result gives (none: no flag)."""
+    count = 0
+    for finding in out.get("found") or []:
+        if isinstance(finding, dict) and finding.get("system") == "linux":
+            count += sum(1 for u in finding.get("users") or [] if isinstance(u, dict) and u.get("sudo"))
+    _keep_tool_flag(("accounts", disk, volume), {"tool": "cdexp_accounts", "disk": disk, "volume": volume,
+                                                 "flag": "sudo_accounts", "count": count} if count else None)
+
+
+def _note_hashes_across(job_ids: list[str], across: Any) -> None:
+    """Keep a cdexp_match_hashes call's groups_across_jobs, when every job is one this server started."""
+    ids = sorted(dict.fromkeys(map(str, job_ids)))
+    if len(ids) < 2 or not all(j in _runs for j in ids):
+        return
+    _keep_tool_flag(("match_hashes", *ids), {"tool": "cdexp_match_hashes", "job_ids": ids,
+                                             "flag": "hashes_across_jobs", "count": across} if _count(across) else None)
 
 
 def _note_flags(out: dict[str, Any], summary: Any) -> None:
@@ -9370,6 +9493,10 @@ DRIVE_ROWS_GIVEN_NOTE = ("this shadow copy job's first {n} rows were given alrea
                          "of this job (not repeated here): cdexp_job_results gives the rest from offset {n}")
 DRIVE_ROWS_REPEAT_NOTE = ("rows at offsets 0 to {last} of this job were given already in rows_here on its status: "
                           "offset {n} goes on after them")
+# Review of 16db817 (5): a job of at most FEW_ROWS rows gave every one, and the pointer named a rest there was not.
+DRIVE_ROWS_GIVEN_ALL_NOTE = ("all {n} of this shadow copy job's rows were given already, in rows_here on an earlier "
+                             "result of this job (not repeated here)")
+DRIVE_ROWS_REPEAT_ALL_NOTE = ("these are the rows given already in rows_here on this job's status: all {n} of them")
 
 
 def _shown(job: Any) -> Any:
@@ -9381,8 +9508,10 @@ def _shown(job: Any) -> Any:
     if job.get("analysis") == "google-drive" and _VSS.match(str(job.get("volume") or "")):
         given = _rows_here_given.get(job_id)
         if given is not None:
+            total = (job.get("result") or {}).get("rows") if isinstance(job.get("result"), dict) else None
             job = {k: v for k, v in job.items() if k != "rows_here"}
-            job["rows_here_note"] = DRIVE_ROWS_GIVEN_NOTE.format(n=given)
+            every = isinstance(total, int) and given >= total
+            job["rows_here_note"] = (DRIVE_ROWS_GIVEN_ALL_NOTE if every else DRIVE_ROWS_GIVEN_NOTE).format(n=given)
             job["rows_here_given"] = given
             return job
         _rows_here_given[job_id] = len(job["rows_here"])
@@ -9406,21 +9535,27 @@ FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
 FORM_POSTS_WHERE = {"kind": {"eq": "http exchange"}, "request": {"prefix": "POST "}, "http": {"any": list(FORM_TYPES)}}
 CLOCK_JUMPS_WHERE = {"large": True}
 CLOCK_JUMPS_NOTE = ("clock_jumps counts this job's clock changes of more than 60 s, forward (the clock set later) and "
-                    "back (set earlier), and security_4616 its Security log 4616 records (each names the process and "
-                    "account that set the clock). Times written near a large jump were stamped by the clock before or "
+                    "back (set earlier), each change once by its old and new time (one that the System log's "
+                    "Kernel-General 1 and the Security log's 4616 both record is one change); large_records counts "
+                    "the records of them, and security_4616 the job's Security log 4616 records (each names the "
+                    "process and account that set the clock). Times written near a large jump were stamped by the clock before or "
                     "after it: read these rows (cdexp_job_results with where " + json.dumps(CLOCK_JUMPS_WHERE)
                     + ") and say in the report which times they affect")
-LOGIN_NAMES_NOTE = ("login_names counts this job's rows whose url names a sign-in or sign-up page (one of "
-                    + ", ".join(LOGIN_WORDS) + " in it, ignoring case): such pages, and the visits just before and "
-                    "after them, can name an account used or made. cdexp_job_results with where "
+LOGIN_NAMES_NOTE = ("login_names counts this job's rows whose url contains one of " + ", ".join(LOGIN_WORDS)
+                    + " (ignoring case): often a sign-in or sign-up page, or a link to one. Such pages, and the "
+                    "visits just before and after them, can name an account used or made. cdexp_job_results with where "
                     + json.dumps(LOGIN_WHERE) + " reads them; read the rows near them by time too")
-FORM_POSTS_NOTE = ("form_posts counts this capture's http exchange rows whose request is a POST with a form body ("
-                   + " or ".join(FORM_TYPES) + "): a form sent (a sign-in, a search, a message), its fields in the "
-                   "http column's request preview. cdexp_job_results with where " + json.dumps(FORM_POSTS_WHERE)
-                   + " reads them (it can also give an exchange whose response is a form)")
+FORM_POSTS_NOTE = ("form_posts counts this capture's http exchange rows whose request is a POST with a form body that "
+                   "is not empty (" + " or ".join(FORM_TYPES) + "): a form sent (a sign-in, a search, a message). "
+                   "cdexp previews only an urlencoded body (its first 300 characters, in the http column's request "
+                   "preview, which holds the form's fields); a multipart body has no preview. cdexp_job_results with "
+                   "where " + json.dumps(FORM_POSTS_WHERE) + " reads every one counted, and can give others too: a "
+                   "POST whose form body is empty, or one whose http column names a form type elsewhere (its "
+                   "response's)")
 FLAG_NOTES.update(clock_large_jumps=CLOCK_JUMPS_NOTE, login_names=LOGIN_NAMES_NOTE, form_posts=FORM_POSTS_NOTE)
 ROW_COUNTS_TOP = ("clock_jumps", "clock_jumps_at_least", "clock_jumps_note", "login_names", "login_names_at_least",
-                  "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note")
+                  "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
+                  "type_mismatches_at_least", "type_mismatches_note")
 
 
 def _login_row(row: Any) -> bool:
@@ -9442,14 +9577,26 @@ def _form_post_row(row: Any) -> bool:
     return isinstance(kind, str) and kind.strip().lower() in FORM_TYPES and bool(request.get("size"))
 
 
-def _clock_counts(rows: list[Any]) -> dict[str, int]:
-    counts = {"forward": 0, "back": 0, "security_4616": 0}
+def _mismatch_row(row: Any) -> bool:
+    """A recovered file's row whose type_mismatch cdexp set (round 37, item 1)."""
+    return isinstance(row, dict) and row.get("kind") != "dir" and isinstance(row.get("type_mismatch"), str) \
+        and bool(row["type_mismatch"].strip())
+
+
+def _clock_counts(rows: list[Any]) -> dict[str, Any]:
+    """Review of 16db817 (2): forward and back are sets of changes, each its (old_time, new_time) (a row without both
+    is a change of its own), so that one change logged by Kernel-General 1 and by 4616 counts once; large_records and
+    security_4616 count records."""
+    counts: dict[str, Any] = {"forward": set(), "back": set(), "large_records": 0, "security_4616": 0}
     for row in rows:
         if not isinstance(row, dict):
             continue
         jump = row.get("jump_seconds")
-        if row.get("large") is True and isinstance(jump, (int, float)) and not isinstance(jump, bool):
-            counts["forward" if jump > 0 else "back"] += jump != 0
+        if row.get("large") is True and isinstance(jump, (int, float)) and not isinstance(jump, bool) and jump:
+            old, new = row.get("old_time"), row.get("new_time")
+            change = (old, new) if isinstance(old, str) and isinstance(new, str) else object()
+            counts["forward" if jump > 0 else "back"].add(change)
+            counts["large_records"] += 1
         counts["security_4616"] += row.get("source") == CLOCK_4616_SOURCE
     return counts
 
@@ -9458,6 +9605,7 @@ ROW_COUNTERS = {
     "clock-changes": _clock_counts,
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows))},
+    **{kind: (lambda rows: {"type_mismatches": sum(map(_mismatch_row, rows))}) for kind in TYPE_MISMATCH_KINDS},
 }
 
 
@@ -9483,10 +9631,13 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
                 if not more:
                     break
                 for k, v in (await asyncio.to_thread(counter, more)).items():
-                    counts[k] += v
+                    if isinstance(v, set):
+                        counts[k] |= v
+                    else:
+                        counts[k] += v
                 read += len(more)
                 whole = read >= total
-            held = (counts, whole)
+            held = ({k: len(v) if isinstance(v, set) else v for k, v in counts.items()}, whole)
             _row_counts_cache[key] = held
             while len(_row_counts_cache) > FLAGGED_MAX:
                 del _row_counts_cache[next(iter(_row_counts_cache))]
@@ -9501,7 +9652,10 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
     name = next(iter(counts))
     if not counts[name]:
         return {}
-    return {name + suffix: counts[name], f"{name}_note": LOGIN_NAMES_NOTE if name == "login_names" else FORM_POSTS_NOTE}
+    return {name + suffix: counts[name], f"{name}_note": ROW_COUNT_NOTES[name]}
+
+
+ROW_COUNT_NOTES = {"login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE}
 
 
 # Round 36, item 5: a journal's "200 of 326026 records listed" (cdexp's note and message) with exactly 200 rows was read
@@ -9510,7 +9664,8 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
 _JOURNAL_LISTED = re.compile(r"([0-9]+) of ([0-9]+) records listed(?: \([0-9]+ rules\))?")
 JOURNAL_LISTED_NOTE = ("cdexp's \"N of M records listed\" is no page and no cap: N is every record that passed this "
                        "job's options (cdexp's journal lists all of them; they are this job's rows, its total), and M "
-                       "every record in the volume's change journal. cdexp_job_results pages the rows: offset and "
+                       "the volume's change journal's version 2 and 3 records (its version 4 range-tracking records, "
+                       "never listed, are counted apart, in a note of their own when there are any). cdexp_job_results pages the rows: offset and "
                        "limit, then next_offset for the next page (a page also stops at about 40 KB); with where, "
                        "rows_from as next_rows_from says when a call is capped")
 
@@ -9606,31 +9761,68 @@ async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
     return text
 
 
+def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
+    """The finished analyses with rows that this server started in this cdexp gui and whose rows none read (round
+    36, item 1a): job IDs, kinds, places and row counts only."""
+    unread: list[dict[str, Any]] = []
+    for job in jobs if isinstance(jobs, list) else []:
+        if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "done"):
+            continue
+        job_id = f"{generation}-{job.get('id')}"
+        rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
+        if job_id in _runs and isinstance(rows, int) and not isinstance(rows, bool) and rows > 0 \
+                and not _results_read.get(job_id):
+            unread.append({"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"),
+                           "volume": job.get("volume"), "rows": rows})
+    return unread
+
+
+# Round 37, item 2: the unread list came only with cdexp_flagged, at the end. A count of the other unread jobs rides on
+# cdexp_list_jobs and on each finished job's status.
+UNREAD_JOBS_NOTE = ("unread_jobs counts the other finished analyses this server started, with rows, whose rows no "
+                    "cdexp_job_results call has read yet: cdexp_flagged lists them")
+
+
+async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, Any]:
+    """unread_jobs (a count, of the unread jobs other than `but`) and its note, or {}; never the reason a call fails."""
+    try:
+        if jobs is None:
+            jobs, _ = await client.get("jobs")
+        count = sum(1 for j in _unread_of(jobs, await client.generation()) if j["job_id"] != but)
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+    return {"unread_jobs": count, "unread_jobs_note": UNREAD_JOBS_NOTE} if count else {}
+
+
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_list_jobs() -> dict[str, Any]:
     """Every index build and analysis since the cdexp gui server started, oldest first."""
     jobs, _ = await client.get("jobs")
     generation = await client.generation()
-    return {"_untrusted": UNTRUSTED, "jobs": [_job_out(job, generation) for job in jobs]}
+    return {"_untrusted": UNTRUSTED, **await _unread_jobs(jobs), "jobs": [_job_out(job, generation) for job in jobs]}
 
 
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
-async def cdexp_flagged() -> dict[str, Any]:
+async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
+        "The first flag to list: a previous call's next_offset (flags stay listed once read)"))] = 0
+                        ) -> dict[str, Any]:
     """Before writing a report: the findings this server flagged on the analyses it started in this cdexp gui, one
     item per flag, with the job's ID, kind, disk and volume and a count where it has one: sticky notes with text,
     Windows' burning working files in a journal, what only a shadow copy's or only the live volume's google-drive job
     holds, Outlook messages only Windows Search's index holds, the System log's cdrom records, large clock jumps and
-    4616 records, sign-in or sign-up pages visited, form POSTs in a capture. unread lists the finished jobs with rows
-    that no cdexp_job_results call has read. Fixed words and counts only, no evidence text; each flag's words are in
-    notes. A finished job not checked yet is checked here (its first rows read, as cdexp_job_status does)."""
+    4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
+    recovered documents, recovered files whose type does not fit their name; and from tools, Linux accounts sudo names
+    (cdexp_accounts) and hashes found in more than one job (cdexp_match_hashes). unread lists the finished jobs with
+    rows that no cdexp_job_results call has read. Fixed words and counts only, no evidence text; each flag's words are
+    in notes. A finished job not checked yet is checked here (its first rows read, as cdexp_job_status does)."""
     generation = await client.generation()
     jobs, _ = await client.get("jobs")
     deadline = time.monotonic() + FLAGGED_SECONDS
     flagged: list[dict[str, Any]] = []
     not_checked: list[str] = []
-    unread: list[dict[str, Any]] = []
+    unread = _unread_of(jobs, generation)
     checked = 0
     for job in jobs if isinstance(jobs, list) else []:
         if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "done"):
@@ -9638,10 +9830,6 @@ async def cdexp_flagged() -> dict[str, Any]:
         job_id = f"{generation}-{job.get('id')}"
         if job_id not in _runs:
             continue
-        rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
-        if isinstance(rows, int) and not isinstance(rows, bool) and rows > 0 and not _results_read.get(job_id):
-            unread.append({"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"),
-                           "volume": job.get("volume"), "rows": rows})  # round 36, item 1a
         if job_id not in _flag_checked:
             if time.monotonic() >= deadline:
                 not_checked.append(job_id)
@@ -9658,18 +9846,28 @@ async def cdexp_flagged() -> dict[str, Any]:
         checked += 1
         place = {"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"), "volume": job.get("volume")}
         flagged += [{**place, **flag} for flag in _flag_checked[job_id]]
+    flagged += _tool_flags_now(generation)  # round 37, item 1
+    total = len(flagged)
+    flagged = flagged[offset:]
     out: dict[str, Any] = {"flagged": flagged, "jobs_checked": checked, "flagged_note": FLAGGED_NOTE,
                            "notes": {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in flagged)}}
+    if offset:
+        out.update(offset=offset, flagged_total=total)
     if unread:
         out.update(unread=unread, unread_note=UNREAD_NOTE)
     if not_checked:
         out.update(not_checked=not_checked, not_checked_note=FLAGGED_NOT_CHECKED_NOTE)
-    return _flagged_fitted(out)
+    out = _flagged_fitted(out)
+    if out.get("flagged_left_out"):  # review of 16db817 (6): flags stay listed, so the rest is paged by offset
+        out["next_offset"] = offset + len(out["flagged"])
+    return out
 
 
 FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out and "
-                         "not_checked_left_out count those left out from the end of each list; read the jobs listed, "
-                         "then call again for the rest")
+                         "not_checked_left_out count those left out from the end of each list. Flags stay listed: "
+                         "call again with offset: next_offset for the flags after these. Unread jobs leave their list "
+                         "once read and checked jobs leave not_checked: read the jobs listed, then call again for the "
+                         "rest of those")
 
 
 def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
@@ -9716,7 +9914,9 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     provenance summary."""
     job, waited = await _waited(await _job(job_id), wait_seconds, ctx)
     job = _shown(await _finished(job))
-    result = {"_untrusted": UNTRUSTED, **job, **_wait_report(job, waited)}
+    # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
+    unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" else {}
+    result = {"_untrusted": UNTRUSTED, **unread, **job, **_wait_report(job, waited)}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
         if summary is not None:
@@ -10127,6 +10327,7 @@ async def cdexp_job_results(
         if converted:
             epoch = {"where_epoch_columns": converted, "where_epoch_note": WHERE_EPOCH_NOTE}
     extra: dict[str, Any] = {}
+    ahead: dict[str, Any] = {}
     if scan:
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
@@ -10173,9 +10374,16 @@ async def cdexp_job_results(
             extra["timed_out"] = True
         if rows_from + read < total:  # the rows after those read: a later call matches them from here
             extra["next_rows_from"] = rows_from + read
+            # Round 37, item 3: a journal's where, capped, showed harmless rows on its first page, and the rows wanted
+            # were past the cap. Said first in the result.
+            ahead = {"rows_not_read": total - rows_from - read,
+                     "rows_not_read_note": ROWS_NOT_READ_NOTE.format(first=rows_from, last=rows_from + read - 1,
+                                                                     total=total, next=rows_from + read)}
+        if where and read and found.count == read:  # round 37, item 4
+            extra["where_kept_all_note"] = WHERE_KEPT_ALL_NOTE
         count = found.count
         if distinct is not None:
-            out = {"_untrusted": UNTRUSTED, "analysis": page.get("analysis"), "total": total, **extra,
+            out = {"_untrusted": UNTRUSTED, **ahead, "analysis": page.get("analysis"), "total": total, **extra,
                    # Without where, first_offset is the job's row (offset reads it); with where, a matching row's
                    # place among those from rows_from (the same where and rows_from read it).
                    "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
@@ -10192,7 +10400,7 @@ async def cdexp_job_results(
         rows, count = page.get("rows", []), total
         extra.update(aliased)
     if count_only:
-        out = {"analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
+        out = {**ahead, "analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
         if extra.get("timed_out"):
             out["capped_note"] = _timed_out_note()
         elif extra.get("capped"):
@@ -10308,13 +10516,15 @@ async def cdexp_job_results(
     burn = (await _burn_files(job_id, page.get("analysis"), [] if scan else whole, total)
             if offset == 0 and page.get("analysis") == "journal" else {})
     tagged = f"{await client.generation()}-{number}"
-    _mark_read(tagged)  # round 36, item 1a: a page of rows (not columns_only, count_only or distinct)
+    if rows:  # round 36, item 1a: a page of rows (not columns_only, count_only or distinct); review of 16db817 (1): one
+        _mark_read(tagged)  # with no rows (a where that matched none, an offset past the end) read none of them
     given = _rows_here_given.get(tagged)
     if given and where is None and offset < given and rows:  # round 36, item 4
-        extra["rows_here_given_note"] = DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given)
+        extra["rows_here_given_note"] = (DRIVE_ROWS_REPEAT_ALL_NOTE.format(n=given) if given >= total else
+                                         DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given))
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
     extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
-    out = {"_untrusted": UNTRUSTED, **burn, **page, "offset": offset, "rows": rows, **extra,
+    out = {"_untrusted": UNTRUSTED, **ahead, **burn, **page, "offset": offset, "rows": rows, **extra,
            "next_offset": end if end < count else None}
     if extra.get("timed_out"):
         out["capped_note"] = _timed_out_note()
@@ -10755,6 +10965,13 @@ def _timed_out_note() -> str:
     return (f"matching stopped after {JOB_WHERE_SECONDS} s, at rows_read: matching rows after it are not counted or "
             "listed. Call again with the same where and rows_from: next_rows_from to match the rest; or narrow the "
             "analysis's own options, or test fewer columns")
+
+
+ROWS_NOT_READ_NOTE = ("this call matched only the job's rows {first} to {last} of {total}: the rows_not_read rows after "
+                      "them were not read, and rows among them can match too, possibly the ones wanted (no page of "
+                      "this call shows them). Call again with the same where and rows_from: {next}")
+WHERE_KEPT_ALL_NOTE = ("every row read passed this where (matched equals rows_read): it left none of them out. If it was "
+                       "meant to narrow, check its tests against the rows' values (distinct gives one column's values)")
 
 
 def _capped_note(kind: Any) -> str:
@@ -11248,6 +11465,7 @@ async def cdexp_match_hashes(
                            "groups_total": len(groups), "groups_shown": 0,
                            "groups_across_jobs": sum(g["jobs"] > 1 for g in groups), "group_offset": group_offset,
                            "next_group_offset": None, "groups": []}
+    _note_hashes_across(list(job_ids), out["groups_across_jobs"])  # round 37, item 1
     if wanted:
         out["not_found"] = sorted(wanted - set(seen))
     single = sum(len(g["rows"]) == 1 for g in groups)

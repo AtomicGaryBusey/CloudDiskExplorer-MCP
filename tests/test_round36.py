@@ -116,11 +116,11 @@ async def test_an_empty_job_or_one_started_elsewhere_is_not_unread(call, monkeyp
 async def test_clock_changes_flags_large_jumps_and_4616(call, monkeypatch):
     _flag_job(monkeypatch, CLOCK_ROWS, "clock-changes")
     status = await call("cdexp_job_status", job_id="1-1")
-    assert status["clock_jumps"] == {"forward": 2, "back": 1, "security_4616": 2}
+    assert status["clock_jumps"] == {"forward": 2, "back": 1, "large_records": 3, "security_4616": 2}
     assert status["clock_jumps_note"] == srv.CLOCK_JUMPS_NOTE
     out = await call("cdexp_flagged")
     assert [_place(i) for i in out["flagged"]] == [{"flag": "clock_large_jumps", "forward": 2, "back": 1,
-                                                    "security_4616": 2}]
+                                                    "large_records": 3, "security_4616": 2}]
     assert out["notes"] == {"clock_large_jumps": srv.CLOCK_JUMPS_NOTE} and EVIDENCE not in json.dumps(out)
     tests = srv._where_tests(srv.CLOCK_JUMPS_WHERE)
     assert [r for r in CLOCK_ROWS if all(srv._passes(srv._cell(r, k), t) for k, t in tests.items())] == CLOCK_ROWS[:3]
@@ -135,7 +135,7 @@ async def test_small_clock_changes_alone_are_no_flag(call, monkeypatch):
 async def test_a_4616_alone_is_a_flag(call, monkeypatch):
     _flag_job(monkeypatch, [CLOCK_ROWS[3]], "clock-changes")
     assert [_place(i) for i in (await call("cdexp_flagged"))["flagged"]] == [
-        {"flag": "clock_large_jumps", "forward": 0, "back": 0, "security_4616": 1}]
+        {"flag": "clock_large_jumps", "forward": 0, "back": 0, "large_records": 0, "security_4616": 1}]
 
 
 async def test_clock_counts_read_past_the_first_rows(call, monkeypatch):
@@ -143,7 +143,7 @@ async def test_clock_counts_read_past_the_first_rows(call, monkeypatch):
     _flag_job(monkeypatch, rows, "clock-changes")
     out = await call("cdexp_flagged")
     assert [_place(i) for i in out["flagged"]] == [{"flag": "clock_large_jumps", "forward": 1, "back": 0,
-                                                    "security_4616": 0}]
+                                                    "large_records": 1, "security_4616": 0}]
 
 
 async def test_clock_counts_not_all_read_are_partial(call, monkeypatch):
@@ -152,7 +152,7 @@ async def test_clock_counts_not_all_read_are_partial(call, monkeypatch):
     monkeypatch.setattr(srv, "ROW_COUNTS_SECONDS", 0)
     out = await call("cdexp_flagged")
     assert [_place(i) for i in out["flagged"]] == [{"flag": "clock_large_jumps", "forward": 200, "back": 0,
-                                                    "security_4616": 0, "partial": True}]
+                                                    "large_records": 200, "security_4616": 0, "partial": True}]
 
 
 # -- 2: sign-in pages and form POSTs -----------------------------------------------------------------------------------

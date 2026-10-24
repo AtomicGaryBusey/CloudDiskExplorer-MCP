@@ -1263,6 +1263,47 @@ before relying on it. When it was created, it matched an independent `ast` count
       `not_checked`.
     - (D4) `_flagged_fitted` keeps the result within PAGE_BUDGET. It cuts not_checked first, then unread, then flagged,
       each to its longest prefix, with `*_left_out` counts and `left_out_note`. `notes` then covers only the flags kept.
+- **Round 37 (2026-10-24, server 16db817):** asked-only coverage was 96% (24 of 26 fully right; rounds 33-36 were
+  77-87%), with 0 stable-missing asked items. W10's 4616 (the clock set forward 18,002 s) reached the report for the
+  first time in nine tracked rounds. HC got W32Time (read_with), mrevil2000 (unread plus login_names) and the Hotmail
+  message (form_posts). DL PC acted on all 8 flags and reported the sticky note. cdexp_flagged returned `[]` on Linux
+  and DL. From its friction and the review of 16db817 (`tests/test_round37.py`; 34 mutants, all killed after two
+  survivors got stronger cases; the script is `r37/mutate.py` in the session scratchpad):
+  - New flags (`_summary_flags`, `_mismatch_row`, `_tool_flags`), counts and fixed words only:
+    - `failed_logins` comes from a logins job's `summary.failed_logins` (cdexp's first 50 user and host pairs). It
+      gives `most_attempts`, `attempts_listed` and `pairs_listed`.
+    - `installs_by_hand` is packages' `summary.installs_by_hand`.
+    - `recovered_documents` is doc-meta's `summary.recovered`.
+    - `recovered_type_mismatches` counts fat-orphans, udf-history, reiserfs-deleted and f2fs-deleted rows (not dirs)
+      with a non-blank `type_mismatch`. It also rides on the job as `type_mismatches` (`ROW_COUNTS_TOP`), and the
+      note's where is `{"type_mismatch": {"exists": true}}`.
+    - `sudo_accounts` counts the Linux users in a cdexp_accounts result that have sudo rules. It is kept per disk and
+      volume, and replaced by the next call there.
+    - `hashes_across_jobs` is cdexp_match_hashes' `groups_across_jobs`, kept only when every job is one this server
+      started, and listed only while the jobs' generation is current.
+    - Tool flags carry `tool` instead of `job_id` and `kind`. cdexp gives no account creation time (passwd has none),
+      so no "accounts created" flag was added.
+  - `unread_jobs` (a count, with `UNREAD_JOBS_NOTE`) rides on cdexp_list_jobs and on the status of each finished job
+    (cdexp_job_status, and a finished cdexp_run_analysis's top). It counts the other unread jobs, never the one shown.
+  - A where (or distinct) scan that left rows unread puts `rows_not_read` and `ROWS_NOT_READ_NOTE` first in the
+    result, on rows, count_only and distinct pages. A where that passed every row it read (`matched == rows_read`)
+    gets `WHERE_KEPT_ALL_NOTE`.
+  - cdexp_registry adds `PROTECTED_NOTE` (`protected_note`) to values that are usually kept protected, by the
+    program's convention: Outlook Express's `POP3|IMAP|SMTP|HTTPMail Password2`, values under IntelliForms\Storage1 or
+    Storage2, and values under the Protected Storage System Provider key. The rule uses the name or key only and
+    never reads the bytes. utf16_text stays, and the note says it is not a decoded password.
+  - Review of 16db817:
+    - (1) A cdexp_job_results page with no rows (a where that matched none, an offset past the end) marks nothing read.
+    - (2) clock_large_jumps counts each change once by its `(old_time, new_time)`, across pages (sets merged), and
+      gives `large_records` apart. A row without both times is its own change.
+    - (3) `LOGIN_NAMES_NOTE` now says "contains one of …: often a sign-in or sign-up page, or a link to one".
+    - (4) `FORM_POSTS_NOTE` says cdexp previews only urlencoded bodies (300 characters) and that a multipart body has
+      none. It also says the where can give empty-body POSTs and form types elsewhere in the http JSON.
+    - (5) A few shadow-copy drive rows given whole get `DRIVE_ROWS_GIVEN_ALL_NOTE` (and `DRIVE_ROWS_REPEAT_ALL_NOTE` on
+      a page), never "the rest from offset N".
+    - (6) cdexp_flagged takes `offset` over the flagged list. A cut page gives `next_offset`, and with an offset it
+      gives `flagged_total`.
+    - (7) `JOURNAL_LISTED_NOTE` says M counts version 2 and 3 records only, with version 4 counted apart.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -303,6 +303,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_results_read", {})
     monkeypatch.setattr(srv, "_rows_here_given", {})
     monkeypatch.setattr(srv, "_row_counts_cache", {})
+    monkeypatch.setattr(srv, "_tool_flags", {})  # round 37: the flags of cdexp_accounts and cdexp_match_hashes
 
     # Round 31: a search refusal with no pace measured reads the range's first bytes to estimate one. The older tests'
     # in-memory disks read at memory speed, so they keep the estimate they were written for; test_round31 probes.
