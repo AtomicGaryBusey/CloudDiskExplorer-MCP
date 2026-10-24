@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -243,6 +243,9 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "google-drive": ["csv", "json"], "free-search": ["csv", "json"], "sqlite": ["csv", "json"],
     "packages": ["csv", "json"], "pcap": ["csv", "json"], "clock-changes": ["csv", "json"], "f2fs-deleted": ["csv", "json"], "reiserfs-deleted": ["csv", "json"],
 }
+# The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
+# not in NEWER_KINDS. Set after AnalysisKind below.
+BASE_KINDS: frozenset[str] = frozenset()
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
     "check-disk": frozenset(),
@@ -255,6 +258,7 @@ AnalysisKind = Literal[
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
 ]
+BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
 Volume = Annotated[str, Field(description='Volume label from cdexp_disk_info, for example "0", "1@vss2", "1:apfs0", '
@@ -1711,6 +1715,13 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
     return wanted, elsewhere
 
 
+def _why_declared(why: str, features: list[str]) -> bool:
+    """Whether cdexp offers the call for why: its kind (a base kind needs no feature: review of be20d87, journal is no
+    feature, so journal-burn never fired against a real cdexp) and the feature NEXT_FEATURE names."""
+    kind = NEXT_KIND.get(why, why)
+    return (kind in BASE_KINDS or kind in features) and NEXT_FEATURE.get(why, kind) in [*features, *BASE_KINDS]
+
+
 def _next_call(disk: str, volume: str, why: str, n: int | None = None) -> dict[str, Any]:
     if why == "index-shadow":
         return {"tool": "cdexp_index_volume", "arguments": {"disk": disk, "volume": volume}, "why": NEXT_WHY[why]}
@@ -1789,6 +1800,7 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
         else:
             patterns = {"outlook": ("*.pst", "*.ost"), "pcap-file": PCAP_PATTERNS}.get(need, ("StickyNotes.snt",))
             has = False
+            named: list[str] = []
             for pattern in patterns:
                 found, _ = await client.get("disks", disk, "volumes", volume, "find",
                                             params={"pattern": pattern, "deleted": True})
@@ -1796,11 +1808,17 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                          and not r.get("stream") and not (need == "pcap-file" and r.get("deleted"))]
                 if need == "sticky-file":
                     files = [p for p in files if _STICKY_DEFAULT.search(p.replace("\\", "/").casefold())]
-                if need == "pcap-file":
-                    files = await _captures_among(disk, volume, files)
+                if need == "pcap-file":  # review of be20d87: one read budget for every pattern's files
+                    named += [f for f in files if f not in named]
+                    continue
                 if files:
                     has = True
                     break
+            if need == "pcap-file":
+                captures = await _captures_among(disk, volume, named)
+                if captures is None:
+                    return None  # a read failed and none was a capture: unknown, not cached
+                has = bool(captures)
     except (CdexpApiError, CdexpStartError, AttributeError, TypeError):
         return None
     _has_cache[key] = has
@@ -1817,8 +1835,11 @@ PCAP_CHECK_MAX = 16
 PCAP_HEAD = 16
 
 
-async def _captures_among(disk: str, volume: str, paths: list[str]) -> list[str]:
-    """The first of `paths` (up to PCAP_CHECK_MAX read) that is a packet capture by its first bytes, as a list."""
+async def _captures_among(disk: str, volume: str, paths: list[str]) -> list[str] | None:
+    """The first of `paths` (up to PCAP_CHECK_MAX read) that is a packet capture by its first bytes, as a list; None
+    where none was and a read failed for another reason than the file being gone (review of be20d87: a timeout read
+    as "no capture" was cached for the whole process)."""
+    failed = False
     for path in paths[:PCAP_CHECK_MAX]:
         try:
             ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket",
@@ -1832,12 +1853,16 @@ async def _captures_among(disk: str, volume: str, paths: list[str]) -> list[str]
                         break
             finally:
                 await stream.aclose()
-        except (CdexpApiError, ToolError):
+        except CdexpApiError as exc:
+            failed = failed or exc.code != "not_found"
             continue  # this one cannot be read: another may be a capture
+        except ToolError:
+            failed = True
+            continue
         found, _ = filetypes.sniff(bytes(head[:PCAP_HEAD]), len(head) < PCAP_HEAD)
         if found.get("type") in CAPTURE_SIGNATURES:
             return [path]
-    return []
+    return None if failed else []
 
 
 async def _volume_has(disk: str, volume: str, need: str) -> bool:
@@ -1957,8 +1982,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
     try:
         features = await _features() or []
         for whys, elsewhere, place, counts in wanted:
-            whys = [w for w in whys if NEXT_KIND.get(w, w) in features
-                    and NEXT_FEATURE.get(w, NEXT_KIND.get(w, w)) in features]
+            whys = [w for w in whys if _why_declared(w, features)]
             if place is None and analysis is not None:  # round 26: the google-drive job offered google-drive
                 whys = [w for w in whys if NEXT_KIND.get(w, w) != analysis]
             if elsewhere & set(features):
@@ -2100,20 +2124,27 @@ async def _analyses_run() -> list[tuple[Any, Any, Any, dict[str, Any] | None]]:
     return out
 
 
+# Review of be20d87: a narrower run (evtx cdrom with ids that found nothing, a time window, a journal since or summary,
+# under one user's folder, search-index with grep) hid the call that would read what it missed. A run covers an offer
+# only with the offer's options, and beyond them only options that select nothing away (COVERING_EXTRAS), or ones
+# left at nothing (null, false, empty). Gap, by design: an analysis started elsewhere (its options unknown), and a run
+# this server has forgotten (past RUNS_MAX), cover only an offer that passes no options.
+COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractions", "keep_unresolved", "streams",
+                             "old_pages", "history"})
+
+
 def _covered(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str, Any] | None]]) -> bool:
-    """Whether an analysis call is one already run: the same disk, volume and kind, with every option it passes, and
-    no path of its own (a path reads that file, not the default's); options unknown cover a call that passes none."""
+    """Whether an analysis call is one already run: the same disk, volume and kind, every option it passes, and no
+    other option that narrows what is read (COVERING_EXTRAS); options unknown cover a call that passes none."""
     offered = arguments.get("options") or {}
     for disk, volume, kind, options in ran:
         if (disk, volume, kind) != (arguments.get("disk"), arguments.get("volume"), arguments.get("kind")):
             continue
-        if (kind == "journal" and options is not None and offered == NEXT_OPTIONS["journal"]
-                and str(options.get("under") or "").replace("\\", "/").casefold().rstrip("/").endswith(BURN_FOLDER)):
-            return True  # the staging folder's journal, asked for by its path: compared only, never echoed
         if options is None:
             if not offered:
                 return True
-        elif all(options.get(k) == v for k, v in offered.items()) and ("path" not in options or "path" in offered):
+        elif all(options.get(k) == v for k, v in offered.items()) and all(
+                k in offered or k in COVERING_EXTRAS or v in (None, False, "", [], {}) for k, v in options.items()):
             return True
     return False
 
@@ -7041,8 +7072,10 @@ async def _fs_type(disk: Any, volume: Any) -> str | None:
     except (CdexpApiError, CdexpStartError):
         return None
     fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
-    if fs_type is None and "volume-metadata" in (await _features() or []):
+    if fs_type is None:
         try:
+            if "volume-metadata" not in (await _features() or []):
+                return None
             fs_type = (await client.get("disks", disk, "volumes", volume, "metadata"))[0].get("fs_type")
         except (CdexpApiError, CdexpStartError, IndexError, AttributeError, TypeError):
             return None
@@ -8727,9 +8760,11 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
                     else None
                 if listed is not None:
                     value, cut = _cut_entries(*listed, most, source, value[:most] + CELL_CUT_MARK), cut + 1
-                elif trimmed is not None and lists is not None:
+                elif trimmed is not None and lists is not None and trimmed[1] < trimmed[2]:
                     value, cut = trimmed[0], cut + 1
                     lists.append({"row": at, "column": str(key), "kept": trimmed[1], "of": trimmed[2]})
+                elif trimmed is not None and lists is not None and len(trimmed[0]) <= most:
+                    value = trimmed[0]  # every item kept: only written compactly, nothing cut
                 elif str(key) in JOINED_CELLS and JOINED_SEP in value:
                     plain = value[:most] + CELL_CUT_MARK
                     value, cut = _cut_joined(value, most, row, str(key)), cut + 1

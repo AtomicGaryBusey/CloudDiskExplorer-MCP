@@ -847,23 +847,30 @@ before relying on it. When it was created, it matched an independent `ast` count
   because of the server's own note ("a burn is still an inference"), with the CD Burning setting (Live File System, its
   key written after the last burn) taken as the method. Fixes:
   - next_calls never offer an analysis already run or running in this cdexp gui (`_runs` by tagged job ID, cdexp's job
-    list for done/running; `_covered`: same disk, volume and kind, every offered option, no path of its own; an
-    analysis started elsewhere covers only an offer with no options; an error or cancel is offered again).
+    list for done/running; `_covered`: same disk, volume and kind, every offered option, and beyond them only
+    `COVERING_EXTRAS` (free, sort, hash, ...) or options left empty, so a narrower run (ids, a time window, since,
+    summary, under, path, grep) never hides the offer; an error or cancel is offered again). Known gap: an analysis
+    started elsewhere (options unknown), or one past `RUNS_MAX`, covers only an offer with no options.
+  - Review of be20d87: a next_call's kind needs a feature only if cdexp has one for it (`_why_declared`; `BASE_KINDS`,
+    the analysis kinds not in NEWER_KINDS, such as journal, need none): journal-burn had never fired against a real
+    cdexp, whose FEATURES has journal-names but no journal. The tests read cdexp's real FEATURES list.
   - pcap is offered (next_call and triage line) only where a live capture-named file is one by its first 16 bytes
-    (`_captures_among`, filetypes' pcap/pcapng signatures, at most 16 files a volume, cached); a row whose cdexp
+    (`_captures_among`, filetypes' pcap/pcapng signatures, at most 16 files a volume across all patterns, cached; a
+    failed read other than not_found, with no capture found, leaves it unknown and uncached); a row whose cdexp
     file_type is something else triggers nothing.
   - Burn guidance (generic): the cdrom exclusive-access records with staging files created and removed around them
     support a burn by Windows' own burning, and the caller's name alone stays an inference (as cdexp 7ec6402's decoded
     text says); the CD Burning setting's key_written dates the setting, not earlier burns (`BURN_SETTING_NOTE` on
     explorer's DefaultToMastered row). Staging rows and cdrom evtx rows offer `journal {name: ["DAT*.tmp", "FIL*.tmp",
-    "POST*.tmp"]}` (fixed patterns, never a user folder; journal-names; NTFS); a journal run under Burn/Burn covers it.
+    "POST*.tmp"]}` (fixed patterns, never a user folder; journal-names; NTFS); a journal under one user's Burn/Burn does
+    not cover it.
   - search-index's indexed-only why leads with what only the index holds. Triage on a volume without winevt/Logs names
     evtx's XP .evt (evtx-evt) and IE's index.dat first (browser-index-dat) (`_triage_windows`).
   - cdexp_search_bytes refuses by estimated time too: over `SEARCH_TIME_MARGIN` (2) times max_seconds at the measured
     pace, else 2.5 MB/s unless the source is local; a max_seconds stop gives `range_bytes` and `coverage`.
   - cdexp 7ac758d `separator-safe-lists`: where declared, a joined cell (names, entries, changes, earlier_names) whose
     JSON list gives it back exactly is cut by the list's entries (no entries_cut_rows), and a JSON list cell is cut to
-    whole items, still JSON (`lists_cut`); where reads the lists as lists (names_json.name, contains, any per item).
+    whole items, still JSON (`lists_cut`, only when items were left out); where reads the lists as lists (names_json.name, contains, any per item).
   - cdexp 28e79df's "URL (its host and path are not shown)" (`HIDDEN_URL`) reads as remote and adds no scrub form; the
     secret placeholders still replace it.
   - cdexp main after the round: mail's rows only in Windows Search's index (6292c03; note "only in Windows Search's
@@ -872,7 +879,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     (31c6d65) an extensionless live capture by content gets the pcap call (`pcap-content`, also from cdexp_file_types)
     instead of pcap_note, which stays for a capture named with another extension (or an older cdexp); help names
     source_mac, destination_mac and user_agents as evidence. fat-orphans' quick-format note passes through as cdexp's.
-  47 mutants, all killed (`tests/test_round28.py`).
+  55 mutants (47, then 13 more after the review, 5 earlier ones retired with the code they mutated), all killed
+  (`tests/test_round28.py`).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

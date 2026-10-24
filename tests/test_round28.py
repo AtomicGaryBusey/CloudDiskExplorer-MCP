@@ -5,8 +5,10 @@ searches refused by their estimated time and their coverage told; cdexp's separa
 description."""
 from __future__ import annotations
 
+import ast
 import json
 import re
+from pathlib import Path
 
 import pytest
 import test_round27b
@@ -16,6 +18,18 @@ from test_round26 import BURN, EVIDENCE, Volume, _done, _features, _job, _kinds
 from test_round27 import FsVolume
 
 import clouddiskexplorer_mcp.server as srv
+
+
+CDEXP_SERVER = Path("/Users/aharmon/AzureVhdExplorer/cdexp/gui/server.py")
+
+
+def _real_features() -> list[str]:
+    """cdexp's own FEATURES list (GET /api/info), read from its source: review of be20d87, a made-up "journal"
+    feature hid that journal-burn never fired against a real cdexp."""
+    if not CDEXP_SERVER.exists():
+        pytest.skip("cdexp's source is not here")
+    found = re.search(r"^FEATURES = (\[.*?\])", CDEXP_SERVER.read_text(), re.M | re.S)
+    return ast.literal_eval(found.group(1))
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +80,11 @@ async def test_a_call_already_run_is_not_offered_again(monkeypatch, status, offe
 
 
 @pytest.mark.parametrize("options, covered", [
-    ({"providers": ["cdrom"], "ids": [6005]}, True),  # more options: the offered ones are still there
+    ({"providers": ["cdrom"]}, True),
+    ({"providers": ["cdrom"], "sort": "time", "free": True}, True),  # options that select nothing away
+    ({"providers": ["cdrom"], "ids": [], "after": None}, True),  # narrowing options left at nothing
+    ({"providers": ["cdrom"], "ids": [6005]}, False),  # review of be20d87: narrower, and it can have found nothing
+    ({"providers": ["cdrom"], "after": "2015-03-25T00:00:00Z", "before": "2015-03-25T00:01:00Z"}, False),
     ({"providers": ["cdrom"], "path": "/x/System.evtx"}, False),  # a path reads that file, not the default
     ({"ids": [6005]}, False),  # not the offered provider
     ({}, False),
@@ -186,6 +204,39 @@ async def test_a_capture_file_that_cannot_be_read_is_skipped(monkeypatch):
     assert _kinds(await srv._next_calls(rows, "pc", "2")) == ["pcap"]
 
 
+@pytest.mark.parametrize("error, known", [("timeout", False), ("not_found", True)])
+async def test_a_failed_read_leaves_the_capture_check_unknown_and_uncached(monkeypatch, error, known):
+    rows = _capture_volume(monkeypatch, {"/u/a.pcap": PCAP}, [{"path": "/u/x.pcap"}])
+    failing = [True]
+
+    async def post(*segments, body=None):
+        if failing[0]:
+            raise srv.CdexpApiError(0, error, "no answer")
+        return {"ticket": body["path"]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    assert await srv._volume_check("pc", "2", "pcap-file") is (False if known else None)
+    failing[0] = False
+    assert await srv._volume_check("pc", "2", "pcap-file") is (False if known else True)  # retried when unknown
+    assert _kinds(await srv._next_calls(rows, "pc", "2")) == ([] if known else ["pcap"])
+
+
+async def test_capture_reads_are_one_budget_for_every_pattern(monkeypatch):
+    files = {f"/u/{i}.pcap": CAPLET for i in range(10)}
+    files.update({f"/u/{i}.cap": CAPLET for i in range(10)})
+    files["/u/z.cap"] = PCAP  # the 21st by the patterns' order, within the 16 of its own pattern
+    _capture_volume(monkeypatch, files, [])
+    read: list[str] = []
+
+    async def post(*segments, body=None):
+        read.append(body["path"])
+        return {"ticket": body["path"]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    assert await srv._volume_check("pc", "2", "pcap-file") is False  # the capture is past the budget
+    assert len(read) == srv.PCAP_CHECK_MAX
+
+
 async def test_triage_suggests_pcap_only_for_a_capture_by_content(call, monkeypatch):
     files = {"/u/a.cap": CAPLET}
     _capture_volume(monkeypatch, files, [])
@@ -236,42 +287,68 @@ def test_burn_notes_say_what_supports_a_burn_and_what_the_settings_time_dates():
 
 JOURNAL_BURN = {"disk": "pc", "volume": "2", "kind": "journal",
                 "options": {"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}}
-BURN_FEATURES = ["evtx", "journal", "journal-names"]
+BURN_FEATURES = [f for f in _real_features() if f != "journal-names"] if CDEXP_SERVER.exists() else []
 
 
 async def test_staging_rows_offer_the_staging_journal(monkeypatch):
-    _burn_rows(monkeypatch, BURN_FEATURES)
+    real = _real_features()
+    assert "journal" not in real and "journal-names" in real  # journal is a base kind: no feature of its own
+    _burn_rows(monkeypatch, real)
     out = await srv._finished(_done("lnk"))
     assert _kinds(out) == ["evtx", "journal"] and out["next_calls"][1]["arguments"] == JOURNAL_BURN
     assert out["next_calls"][1]["why"] == srv.NEXT_WHY["journal-burn"] and EVIDENCE not in json.dumps(out["next_calls"])
     # Without journal-names (a list of names) there is no such call; nor on a volume with no USN journal.
     srv._job_wanted.clear()
-    _burn_rows(monkeypatch, ["evtx", "journal"])
+    _burn_rows(monkeypatch, BURN_FEATURES)
     assert _kinds(await srv._finished(_done("lnk"))) == ["evtx"]
     srv._job_wanted.clear()
     srv._has_cache.clear()
-    _job(monkeypatch, [{"path": BURN}], "lnk", BURN_FEATURES, FsVolume("fat", entries=[srv.VISTA_LOGS]))
+    _job(monkeypatch, [{"path": BURN}], "lnk", real, FsVolume("fat", entries=[srv.VISTA_LOGS]))
     assert _kinds(await srv._finished(_done("lnk"))) == ["evtx"]
 
 
 @pytest.mark.parametrize("provider, offered", [("cdrom", True), ("Cdrom", True), ("disk", False)])
 async def test_cdrom_records_offer_the_staging_journal(monkeypatch, provider, offered):
-    _job(monkeypatch, [{"provider": provider, "event_id": 1}], "evtx", BURN_FEATURES,
+    _job(monkeypatch, [{"provider": provider, "event_id": 1}], "evtx", _real_features(),
          FsVolume("ntfs", entries=[srv.VISTA_LOGS]))
     _generation(monkeypatch)
     out = await srv._finished(_done("evtx"))
     assert [c["arguments"] for c in out.get("next_calls", [])] == ([JOURNAL_BURN] if offered else [])
 
 
-@pytest.mark.parametrize("under, covered", [("/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn", True),
-                                            ("\\Users\\x\\AppData\\Local\\Microsoft\\Windows\\Burn\\Burn\\", True),
-                                            ("/Users/x/AppData/Local/Microsoft/Windows/Burn", False)])
-async def test_a_journal_under_the_staging_folder_covers_the_staging_journal(monkeypatch, under, covered):
-    _burn_rows(monkeypatch, BURN_FEATURES)
-    srv._remember_run("1-4", "pc", "2", "journal", {"under": under})
+@pytest.mark.parametrize("options, covered", [
+    ({"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}, True),
+    # Review of be20d87: one user's staging folder is not every user's; a since or a summary reads less.
+    ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn"}, False),
+    ({"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"], "under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn"},
+     False),
+    ({"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"], "since": "2030-01-01"}, False),
+    ({"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"], "summary": True}, False),
+])
+async def test_only_the_staging_journal_itself_covers_it(monkeypatch, options, covered):
+    _burn_rows(monkeypatch, _real_features())
+    srv._remember_run("1-4", "pc", "2", "journal", options)
     _jobs_listed(monkeypatch, [_analysis(4, "journal")])
     assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == (
         ["evtx"] if covered else ["evtx", "journal"])
+
+
+def test_search_index_with_grep_does_not_cover_the_offer():
+    offered = srv._next_call("pc", "2", "search-index-indexed-only", 3)["arguments"]
+    assert not srv._covered(offered, [("pc", "2", "search-index", {"stores": ["mapi15"], "grep": "x"})])
+    assert srv._covered(offered, [("pc", "2", "search-index", {"stores": ["mapi15"]})])
+    assert not srv._covered(offered, [("pc", "2", "search-index", None)])  # a foreign run covers no options
+    assert srv._covered(srv._next_call("pc", "2", "pcap")["arguments"], [("pc", "2", "pcap", None)])
+
+
+def test_every_next_call_kind_is_declared_by_a_real_cdexp():
+    real = _real_features()
+    for why in srv.NEXT_WHY:
+        if why != "index-shadow":
+            assert srv._why_declared(why, real), why
+    assert not srv._why_declared("journal-burn", [f for f in real if f != "journal-names"])
+    assert not srv._why_declared("pcap", [f for f in real if f != "pcap"])
+    assert "journal" in srv.BASE_KINDS and "evtx" not in srv.BASE_KINDS
 
 
 async def test_the_cd_burning_setting_row_carries_its_note(call, monkeypatch):
@@ -467,6 +544,13 @@ def test_a_cut_by_the_list_is_exact_and_not_named_as_imitable():
     cut_list = json.loads(shown["names_json"])
     assert cut_list and all(i in ITEMS for i in cut_list) and len(shown["names_json"]) <= 300
     assert lists == [{"row": 0, "column": "names_json", "kept": len(cut_list), "of": len(ITEMS)}]
+    # Review of be20d87: a list that fits whole once written compactly is no cut.
+    items = [{"name": f"f{i}.txt", "dir_block": i, "state": "deleted", "sequences": [1], "likely": False}
+             for i in range(5)]
+    compact = json.dumps(items, separators=(",", ":"))
+    lists2: list[dict] = []
+    (fits,), cut2 = srv._cut_cells([{"names_json": json.dumps(items, indent=2)}], len(compact) + 5, [], None, lists2)
+    assert lists2 == [] and cut2 == 0 and json.loads(fits["names_json"]) == items
     # An older cdexp (no lists): the text cut, and the row named.
     (old,), _ = srv._cut_cells([row], 300, whole)
     assert whole == [0] and old["names_json"].endswith(srv.CELL_CUT_MARK)
@@ -647,3 +731,9 @@ async def test_fs_type_reads_an_at_volumes_metadata_and_never_raises(monkeypatch
     assert await srv._fs_type("usb", "0") == "exfat"
     assert await srv._fs_type("usb", "at:1048576") == "fat32"
     assert await srv._fs_type("other", "0") is None
+
+    async def broken():
+        raise srv.CdexpApiError(0, "timeout", "no answer")
+
+    monkeypatch.setattr(srv, "_features", broken)  # review of be20d87: a features read that fails is no answer
+    assert await srv._fs_type("usb", "at:1048576") is None and await srv._fs_type("usb", "0") == "exfat"
