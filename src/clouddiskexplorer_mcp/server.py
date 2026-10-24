@@ -7462,18 +7462,44 @@ def _prefetch_estimate(disk: str, count: int) -> str:
     """The time a whole prefetch would take: its .pf files (the index's find) at the time a file measured here by an
     earlier search_files (_file_seconds), else SEARCH_FILE_SECONDS, a typical time over a network."""
     measured = _file_seconds.get(disk)
+    if measured is not None and measured < PREFETCH_MEASURED_MIN:
+        measured = None  # review of 2bad18d: "0.0 s a file ... about 1 minutes"
     each = measured if measured is not None else SEARCH_FILE_SECONDS
     pace = ("measured on this disk by an earlier search_files here" if measured is not None else
             "a typical time over a network, an E01 or a cloud disk")
     return (f" The Prefetch folder holds {count} .pf files: at {each:.1f} s a file ({pace}), about "
-            f"{max(1, round(count * each / 60))} minutes; a local image is quicker.")
+            f"{_minutes(count * each / 60)}; a local image is quicker.")
+
+
+PREFETCH_MEASURED_MIN = 0.05  # seconds a file below which a measured time is not used (shown as 0.0 s)
 
 
 # Round 30, item 1: W10 started check-image on a network-read E01 as its third call; it sat at chunk 0 of 1,638,400 for
 # 9.6 minutes and never finished. On a remote source over COST_LARGE it is refused with an estimate and a token.
+# Review of 2bad18d: check-image checks only EnCase (E01) and AFF images, and fails at once on any other source (an
+# Azure VHD snapshot): only those are refused. cdexp's image line names them (ewf's and aff's describe()); an E01's
+# evidence list is never empty. Matched only, never echoed.
+_CHECKED_IMAGE = re.compile(r"\b(?:EnCase image|AFF image)\b")
+
+
+def _checked_image(info: Any) -> bool:
+    """Whether cdexp lists the disk as an image check-image checks: an EnCase (E01) or AFF image."""
+    if not isinstance(info, dict):
+        return False
+    image = info.get("image")
+    return (isinstance(image, str) and bool(_CHECKED_IMAGE.search(image))) or bool(info.get("evidence"))
+
+
+def _minutes(n: float) -> str:
+    """About n minutes, at least 1, as words: "1 minute", "6 minutes"."""
+    whole = max(1, round(n))
+    return f"{whole} minute" + ("s" if whole != 1 else "")
+
+
 async def _check_image_refusal(disk: str) -> str | None:
-    """The refusal of check-image on a disk read over a network (_disk_place) larger than COST_LARGE, with its size and
-    a time at the pace measured on this disk (or SEARCH_NETWORK_RATE); None otherwise, or when either is not known."""
+    """The refusal of check-image on an E01 or AFF image (_checked_image) read over a network (_disk_place) larger than
+    COST_LARGE, with its size and a time at the pace measured on this disk (or SEARCH_NETWORK_RATE); None otherwise,
+    or when any of that is not known."""
     if await _disk_place(disk) != "remote":
         return None
     try:
@@ -7481,7 +7507,7 @@ async def _check_image_refusal(disk: str) -> str | None:
     except (CdexpApiError, CdexpStartError):
         return None
     size = _number(info.get("size")) if isinstance(info, dict) else None
-    if size is None or size <= COST_LARGE:
+    if size is None or size <= COST_LARGE or not _checked_image(info):
         return None
     measured = _search_pace.get(disk)
     rate = measured or SEARCH_NETWORK_RATE
@@ -7489,9 +7515,9 @@ async def _check_image_refusal(disk: str) -> str | None:
             f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
     return (f"not started: check-image verifies the whole image: it reads all of it to check every chunk and compute "
             f"the media's MD5 and SHA-1. The disk is {int(size)} bytes ({size / (1 << 30):.1f} GiB): about "
-            f"{max(1, round(size / rate / 60))} minutes {pace} (a compressed image sends fewer bytes, so it can be "
-            "quicker). The hashes stored at acquisition are already in cdexp_disk_info, read without this; only "
-            "verifying them against the data takes the time. Once started, cdexp c524b37 and later reports its "
+            f"{_minutes(size / rate / 60)} {pace} (a compressed image sends fewer bytes, so it can be quicker). "
+            "Where the acquisition stored hashes, cdexp_disk_info already shows them (its evidence: stored MD5 and "
+            "stored SHA-1), read without this; only verifying them against the data takes the time. Once started, cdexp c524b37 and later reports its "
             "progress at least every 5 s, and cdexp_cancel_job takes effect at each report. To verify it anyway")
 
 
@@ -9248,6 +9274,8 @@ def _cut_names_list(value: str, most: int) -> str | None:
         return None
     if not (isinstance(items, list) and items and all(isinstance(i, str) for i in items)):
         return None
+    if len(items) <= 2:
+        return value  # review of 2bad18d: one name came back as [name, "[-1 names ...]", name]
     texts = [json.dumps(i, ensure_ascii=False) for i in items]
     marker = len(json.dumps(LIST_LEFT_OUT.format(n=len(items)), ensure_ascii=False)) + 2
     room = most - 2 - len(texts[0]) - len(texts[-1]) - 2 - marker
@@ -9258,6 +9286,10 @@ def _cut_names_list(value: str, most: int) -> str | None:
         middle.insert(0, i)
         room -= len(texts[i]) + 1
     left = len(items) - 2 - len(middle)
+    dropped = sum(len(texts[i]) + 1 for i in range(1, 1 + left))
+    if left > 0 and dropped <= marker:
+        # Review of 2bad18d: never names dropped for a marker as long; past it, the cut is shorter than the value.
+        return value
     shown = [items[0], *([LIST_LEFT_OUT.format(n=left)] if left else []), *(items[i] for i in middle), items[-1]]
     return json.dumps(shown, ensure_ascii=False)
 
@@ -9740,21 +9772,29 @@ def _row_time(text: Any) -> datetime | None:
 def _time_offset(groups: list[dict[str, Any]], job_ids: list[str]) -> dict[str, Any] | None:
     """For the pair of jobs (A before B in job_ids) with the most groups in both, B's modified time less A's (each
     job's first row in a group) in whole minutes, when at least OFFSET_FILES groups differ and OFFSET_SHARE of them by
-    one nonzero amount: {a, b, minutes, files, of}; None otherwise."""
+    one nonzero amount: {a, b, minutes, files, of, compared} (compared: groups with both times, equal ones too), and
+    whether the pair's rows are on different time bases there (time_bases); None otherwise. Review of 2bad18d: 97
+    equal groups and 3 at +60 minutes had read as "most matching files"."""
     best: dict[str, Any] | None = None
     order = list(dict.fromkeys(job_ids))
     for i, a in enumerate(order):
         for b in order[i + 1:]:
             amounts: dict[int, int] = {}
+            compared, mixed = 0, False
             for group in groups:
-                first = {}
-                for row in group["rows"]:
-                    first.setdefault(row.get("job"), row)
+                first: dict[Any, int] = {}
+                for at, row in enumerate(group["rows"]):
+                    first.setdefault(row.get("job"), at)
                 if a not in first or b not in first:
                     continue
-                ta, tb = _row_time(first[a].get("modified")), _row_time(first[b].get("modified"))
+                row_a, row_b = group["rows"][first[a]], group["rows"][first[b]]
+                ta, tb = _row_time(row_a.get("modified")), _row_time(row_b.get("modified"))
                 if ta is None or tb is None:
                     continue
+                compared += 1
+                bases = group.get("time_bases")
+                if bases and bases[first[a]] and bases[first[b]] and bases[first[a]] != bases[first[b]]:
+                    mixed = True
                 seconds = (tb - ta).total_seconds()
                 if abs(seconds) >= OFFSET_SAME_SECONDS:
                     minutes = round(seconds / 60)
@@ -9764,16 +9804,21 @@ def _time_offset(groups: list[dict[str, Any]], job_ids: list[str]) -> dict[str, 
             minutes, n = max(amounts.items(), key=lambda kv: kv[1])
             differ = sum(amounts.values())
             if minutes and n >= OFFSET_FILES and n >= OFFSET_SHARE * differ and (best is None or differ > best["of"]):
-                best = {"a": a, "b": b, "minutes": minutes, "files": n, "of": differ}
+                best = {"a": a, "b": b, "minutes": minutes, "files": n, "of": differ, "compared": compared,
+                        "_mixed": mixed}
     return best
 
 
 def _time_offset_note(found: dict[str, Any], mixed: bool) -> str:
     sign, whole = "+" if found["minutes"] > 0 else "-", abs(found["minutes"])
-    return (f"B's times = A's {sign}{whole // 60}:{whole % 60:02} in most matching files ({found['files']} of the "
-            f"{found['of']} groups whose modified times differ; A is job {found['a']}, B is job {found['b']}, each "
-            "group's first row of each): one offset for them all is a clock or time-zone difference between the "
-            "sides, not edits: an inference"
+    most = found["files"] >= OFFSET_SHARE * found["compared"]
+    return (f"B's times = A's {sign}{whole // 60}:{whole % 60:02} in "
+            + ("most matching files" if most else "some matching files only") + f" ({found['files']} of the "
+            f"{found['compared']} groups compared, of the {found['of']} whose modified times differ; A is job "
+            f"{found['a']}, B is job {found['b']}, each group's first row of each): "
+            + ("one offset for them all is a clock or time-zone difference between the sides, not edits"
+               if most else "the other groups compared do not share it, so it is no offset of the sides as a whole")
+            + ": an inference"
             + (". time_basis_note applies too: these rows' times are on different bases, which such an offset fits"
                if mixed else ""))
 
@@ -9873,7 +9918,7 @@ async def cdexp_match_hashes(
     # Before a group is left for the next page, every row sheds its trace: data_runs first, then its times.
     room = PAGE_BUDGET - _size(out) - 900 - _size(TIME_BASIS_NOTE) - 400  # and the basis note, with its indexes
     if offset_found:
-        room -= _size({"time_offset": offset_found, "time_offset_minutes": 0,
+        room -= _size({"time_offset": {**offset_found, "_mixed": None}, "time_offset_minutes": 0,
                        "time_offset_note": _time_offset_note(offset_found, True)})
     page = groups[group_offset:]
     share = room // max(1, min(len(page), 4)) - 600  # less the group's own fields
@@ -9912,8 +9957,9 @@ async def cdexp_match_hashes(
     if mixed:
         out.update(time_basis_groups=mixed, time_basis_note=TIME_BASIS_NOTE)
     if offset_found:
+        mixed_pair = offset_found.pop("_mixed")
         out.update(time_offset=offset_found, time_offset_minutes=offset_found["minutes"],
-                   time_offset_note=_time_offset_note(offset_found, any("time_bases" in g for g in groups)))
+                   time_offset_note=_time_offset_note(offset_found, mixed_pair))
     if group_offset + len(shown) < len(groups):
         out["next_group_offset"] = group_offset + len(shown)
     if len(shown) < len(groups):

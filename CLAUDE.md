@@ -916,13 +916,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   cannot see (sticky-notes, search-index and the burn-names journal declined), and data hidden by its own column choices
   (pcap's `http`, a shellbags `note`, a shadow copy's google-drive job never read). From its friction
   (`tests/test_round30.py`; 40 mutants, all killed, three of them after tests were added; a 41st was equivalent, and the dead code it mutated was removed):
-  - check-image on a disk read over a network (`_disk_place` remote) over 4 GiB is refused with a confirm_cost token
+  - check-image of an E01 or AFF image read over a network (`_disk_place` remote) over 4 GiB is refused with a confirm_cost token
     (`_check_image_refusal`): the disk's size, minutes at the pace measured here or 2.5 MB/s, that cdexp_disk_info
     already has the stored hashes, and that cdexp c524b37+ reports every 5 s, where a cancel takes effect. W10's sat at
     chunk 0 for 9.6 minutes. A local or unknown source, or 4 GiB or less, starts.
   - journal lifecycles' `names` cut (`_cut_names_list`) keeps the first name (the original) and the last (its name
     now), then the later middle ones that fit; `LIST_LEFT_OUT` stands where names were left out and says this server's
-    max_cell_chars cut them. Two names are never cut, so such a cell can stay over max_cell_chars.
+    max_cell_chars cut them. One or two names are never cut, so such a cell can stay over max_cell_chars.
   - `substance_left_out` and its note: when `columns` leave out a kind's `SUBSTANCE_COLUMNS` (pcap http, mail
     body_preview and body, sticky-notes text, search-index text_preview) that hold data on rows shown, the page names
     each column and its count (server words only). pcap's note points to cdexp 0e82da9's note of requests with bodies.
@@ -951,6 +951,19 @@ before relying on it. When it was created, it matched an independent `ast` count
     is shown to the examiner as it is. cdexp_accounts never reads the hash because accounts is a summary, not because
     the hash is secret from the examiner. A redacted search would hide what the file holds, and the agent could not
     tell that from an absent value.
+  - Review of 2bad18d (5 defects; 12 more mutants, all killed, and the 40 above still killed; a separate check that the cut is never longer than the value was dropped: it followed from the marker rule, and its mutant could not fail):
+    - check-image is refused only for an image check-image checks (`_checked_image`: cdexp's image line names an
+      "EnCase image" or "AFF image", or the evidence list is not empty). A remote VHD snapshot had been refused, though
+      cdexp fails at once on it. The hashes sentence now says "where the acquisition stored hashes".
+    - `_cut_names_list` gives a list of one or two names back whole: one name had come back as
+      [name, "[-1 names ...]", name]. It also keeps the value whole when the names it would leave out are no longer than
+      the marker. Past that, the cut is always shorter than the value.
+    - `time_offset` gives `compared` (groups with both times, equal ones included). The note says "most matching
+      files" only when the offset holds for 80% of those. Otherwise it says "some matching files only", and that this
+      is no offset of the sides as a whole: 57 equal groups and 3 at +60 minutes had read as "most". The
+      time_basis sentence is decided for the reported pair of jobs alone.
+    - prefetch's estimate does not use a measured time a file under 0.05 s (it showed as "0.0 s a file"). Minutes are
+      written "1 minute" or "N minutes" (`_minutes`, used by check-image's estimate too).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

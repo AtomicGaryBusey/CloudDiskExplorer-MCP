@@ -26,8 +26,13 @@ def _fresh(monkeypatch):
 
 # -- 1: check-image on a large remote disk is refused with an estimate --------------------------------------------------
 
-def _image_disk(monkeypatch, size: int, description: str) -> list:
-    """Disk w10 of `size` bytes whose source cdexp describes as `description`; the analyses started are listed."""
+E01_IMAGE = "EnCase image (EWF-E01, 3 segment files, fixed disk)"
+
+
+def _image_disk(monkeypatch, size: int, description: str, image: str | None = E01_IMAGE,
+                evidence: list | None = None) -> list:
+    """Disk w10 of `size` bytes whose source cdexp describes as `description`, an image cdexp names `image`; the
+    analyses started are listed."""
     started: list = []
 
     async def post(*segments, body=None):
@@ -38,7 +43,7 @@ def _image_disk(monkeypatch, size: int, description: str) -> list:
         if segments == ("disks",):
             return [{"name": "w10", "description": description}], {}
         if segments == ("disks", "w10"):
-            return {"size": size, "volumes": []}, {}
+            return {"size": size, "image": image, "evidence": evidence or [], "volumes": []}, {}
         if segments == ("info",):
             return {"features": ["check-image"]}, {}
         raise AssertionError(segments)
@@ -61,6 +66,7 @@ async def test_check_image_of_a_large_remote_disk_is_refused_with_an_estimate(ca
     assert "not started: check-image verifies the whole image" in text and not started
     assert f"The disk is {50 << 30} bytes (50.0 GiB): about 358 minutes at 2.50 MB/s, a typical pace" in text
     assert "cdexp_disk_info" in text and srv.SOURCE_PLACE_NOTE["remote"] in text and EVIDENCE not in text
+    assert "Where the acquisition stored hashes" in text
     out = await call("cdexp_run_analysis", disk="w10", kind="check-image", confirm_cost=cost_token(text))
     assert out["job"]["status"] == "running" and started == [("check-image", {})]
     # A pace measured on this disk sets the estimate.
@@ -80,13 +86,31 @@ async def test_check_image_starts_when_small_local_or_not_known_remote(call, mon
     assert started == [("check-image", {})]
 
 
+@pytest.mark.parametrize("image, evidence, refused", [
+    ("fixed VHD, 127 GiB", None, False),  # review of 2bad18d: an Azure snapshot, which check-image does not check
+    (None, None, False),  # a raw image
+    ("AFF image (12 pages of 16 MiB)", None, True),
+    ("zip archive; EnCase image (EWF-E01, 1 segment file, fixed disk)", None, True),
+    (None, [{"key": "stored MD5", "value": "none"}], True),  # an E01's evidence list
+])
+async def test_only_images_check_image_checks_are_refused(call, monkeypatch, image, evidence, refused):
+    started = _image_disk(monkeypatch, 128 << 30, "https://acct.blob.core.windows.net/snap/disk.vhd", image, evidence)
+    if refused:
+        with pytest.raises(ToolFailed, match="not started: check-image"):
+            await call("cdexp_run_analysis", disk="w10", kind="check-image")
+        assert not started
+        return
+    await call("cdexp_run_analysis", disk="w10", kind="check-image")
+    assert started == [("check-image", {})]
+
+
 # -- 2: a lifecycle's names keep the first and the last ------------------------------------------------------------------
 
 def _names(n: int) -> list[str]:
     return [f"/Users/a/{EVIDENCE}/name{i:02}.doc" for i in range(n)]
 
 
-@pytest.mark.parametrize("n, most", [(3, 60), (5, 100), (20, 300), (20, 600), (40, 120)])
+@pytest.mark.parametrize("n, most", [(12, 200), (8, 120), (20, 300), (20, 600), (40, 120)])
 def test_a_cut_names_list_keeps_the_original_and_the_final_name(n, most):
     names = _names(n)
     rows, cut = srv._cut_cells([{"file": "5-1", "names": json.dumps(names)}], most)
@@ -100,12 +124,30 @@ def test_a_cut_names_list_keeps_the_original_and_the_final_name(n, most):
         assert len(rows[0]["names"]) <= max(most, len(json.dumps([names[0], marker, names[-1]])))
 
 
-def test_a_names_list_that_fits_or_has_two_names_is_whole():
-    names = _names(2)
-    rows, cut = srv._cut_cells([{"names": json.dumps(names)}], 20)
-    assert json.loads(rows[0]["names"]) == names and cut == 0
+@pytest.mark.parametrize("n", [1, 2])
+def test_a_names_list_that_fits_or_has_two_names_is_whole(n):
+    # Review of 2bad18d: one name came back as [name, "[-1 names ... left out]", name].
+    value = json.dumps(_names(n) if n == 2 else ["/x/" + "a" * 300])
+    assert srv._cut_cells([{"names": value}], 20) == ([{"names": value}], 0)
     names = _names(20)
     assert srv._cut_cells([{"names": json.dumps(names)}], 100_000) == ([{"names": json.dumps(names)}], 0)
+
+
+@pytest.mark.parametrize("names", [
+    ["/a/x1.doc", "/a/x2.doc", "/a/x3.doc"],  # the marker is longer than the name it would stand for
+    ["/a/x1.doc"] + ["/a/" + "m" * 30 + f"{i}.doc" for i in range(3)] + ["/a/x9.doc"],  # and than these three
+])
+def test_a_cut_never_drops_names_for_a_longer_marker(names):
+    value = json.dumps(names)
+    assert srv._cut_cells([{"names": value}], 30) == ([{"names": value}], 0)
+
+
+def test_a_cut_is_shorter_than_the_value_or_none():
+    for n in range(3, 30):
+        for most in range(20, 900, 37):
+            value = json.dumps(_names(n))
+            got = srv._cut_names_list(value, most)
+            assert got == value or len(got) < len(value), (n, most)
 
 
 def test_the_marker_says_this_server_cut_the_list():
@@ -247,7 +289,8 @@ async def test_the_burn_journal_offer_says_what_it_costs(monkeypatch):
     (None, "The Prefetch folder holds 300 .pf files: at 1.2 s a file (a typical time over a network, an E01 or a "
            "cloud disk), about 6 minutes; a local image is quicker. To read them all anyway, pass confirm_cost"),
     (0.1, "The Prefetch folder holds 300 .pf files: at 0.1 s a file (measured on this disk by an earlier search_files "
-          "here), about 1 minutes; a local image is quicker."),
+          "here), about 1 minute; a local image is quicker."),
+    (0.001, "at 1.2 s a file (a typical time over a network"),  # review of 2bad18d: "0.0 s a file"
 ])
 async def test_the_prefetch_refusal_gives_a_time(call, monkeypatch, measured, words):
     started = _runs(monkeypatch, 64 << 30, NEW, 300)
@@ -368,15 +411,41 @@ def _pairs(n: int, fat_offsets: list[int]) -> dict[str, list[dict]]:
 async def test_one_offset_in_most_groups_is_named(call, monkeypatch):
     _hash_jobs(monkeypatch, _pairs(17, [240] * 16 + [0]))
     out = await call("cdexp_match_hashes", job_ids=["1-1", "1-2"])
-    assert out["time_offset"] == {"a": "1-1", "b": "1-2", "minutes": 240, "files": 16, "of": 16}
+    assert out["time_offset"] == {"a": "1-1", "b": "1-2", "minutes": 240, "files": 16, "of": 16, "compared": 17}
     assert out["time_offset_minutes"] == 240
     note = out["time_offset_note"]
-    assert note.startswith("B's times = A's +4:00 in most matching files (16 of the 16 groups")
+    assert note.startswith("B's times = A's +4:00 in most matching files (16 of the 17 groups compared, of the 16 "
+                           "whose modified times differ")
     assert "A is job 1-1, B is job 1-2" in note and "an inference" in note and EVIDENCE not in note
     assert "time_basis_note applies too" in note and out["time_basis_note"] == srv.TIME_BASIS_NOTE
     # The other way round: B's times are A's less 4 hours.
     out = await call("cdexp_match_hashes", job_ids=["1-2", "1-1"])
     assert out["time_offset_minutes"] == -240 and "B's times = A's -4:00" in out["time_offset_note"]
+
+
+async def test_a_few_differing_groups_among_many_equal_are_not_most(call, monkeypatch):
+    # Review of 2bad18d: 97 equal groups and 3 at +60 minutes read as "most matching files".
+    _hash_jobs(monkeypatch, _pairs(60, [0] * 57 + [60] * 3))
+    out = await call("cdexp_match_hashes", job_ids=["1-1", "1-2"])
+    assert out["time_offset"]["compared"] == 60 and out["time_offset"]["files"] == 3
+    note = out["time_offset_note"]
+    assert "most" not in note and "some matching files only (3 of the 60 groups compared" in note
+    assert "no offset of the sides as a whole" in note
+
+
+async def test_the_basis_sentence_is_for_the_reported_pair(call, monkeypatch):
+    # A third job's local rows make other groups mixed; jobs 1 and 2 here are both UTC.
+    rows = _pairs(4, [60] * 4)
+    for row in rows["1"]:
+        row["modified"] = row["modified"].replace(" ", "T") + "Z"
+    rows["3"] = [{"path": f"/z{i}", "size": 10, "sha256": f"{i + 100:064x}", "modified": "2015-03-24 10:00:00"}
+                 for i in range(2)]
+    rows["1"] += [{"path": f"/y{i}", "size": 10, "sha256": f"{i + 100:064x}", "modified": "2015-03-24T10:00:00Z"}
+                  for i in range(2)]
+    _hash_jobs(monkeypatch, rows)
+    out = await call("cdexp_match_hashes", job_ids=["1-1", "1-2", "1-3"])
+    assert out["time_basis_note"] and out["time_offset"]["b"] == "1-2"
+    assert "time_basis_note applies" not in out["time_offset_note"]
 
 
 @pytest.mark.parametrize("offsets, named", [
