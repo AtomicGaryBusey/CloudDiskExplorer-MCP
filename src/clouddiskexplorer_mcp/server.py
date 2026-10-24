@@ -386,10 +386,16 @@ def _describe(exc: CdexpApiError) -> str:
 
 
 # cdexp 973eca6 (qcow2 LUKS) and encrypted Apple images: the whole image is locked (423 image_locked, whose extra names
-# cdexp's CLI command). The route here is cdexp_unlock's volume "image"; fixed text, never cdexp's.
-IMAGE_LOCKED_NOTE = ("the whole image is encrypted (an Apple disk image, or a LUKS-encrypted qcow2): unlock it with "
-                     "cdexp_unlock, volume \"image\" and method image_password, with the password's 1Password "
-                     "reference (a person approves it; a LUKS image takes a few seconds to check)")
+# cdexp's CLI command). The route here is cdexp_unlock's volume "image"; fixed text, never cdexp's. cdexp 6a8a0bc: an
+# encrypted AFF4 container takes its password the same way (the same route and body, 422 bad_key, 429 after 5). Its
+# certificate key bags (b647c08, keyfile_base64) are not offered: a private key is a new kind of secret, and needs the
+# owner's decision.
+AFF4_CERTIFICATE_NOTE = ("an AFF4 container that only a certificate's private key opens is unlocked by the examiner "
+                         "(cdexp unlock DISK -v image --keyfile), not here")
+IMAGE_LOCKED_NOTE = ("the whole image is encrypted (an Apple disk image, a LUKS-encrypted qcow2, or an encrypted AFF4 "
+                     "container): unlock it with cdexp_unlock, volume \"image\" and method image_password, with the "
+                     "password's 1Password reference (a person approves it; a LUKS image or an AFF4 container takes a "
+                     "second or more to check); " + AFF4_CERTIFICATE_NOTE)
 
 
 # Round 23: a remote E01's first open failed (a connection reset; "segment 6 is missing"), and the same call made again
@@ -6267,7 +6273,7 @@ async def cdexp_open_inner(
         "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later; a "
         "descriptor with flat or split extents beside it, or a snapshot over its parent, with cdexp 2ea72b4 or later), "
         "VHD/VHDX, qcow2 v2 and v3 (cdexp faab46c+), VirtualBox VDI dynamic or fixed (cdexp 7322186+), raw image, E01, "
-        "AFF (cdexp a3a9583+), ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. An image "
+        "Ex01 (cdexp e53c0fa+), AFF (cdexp a3a9583+), AFF4, an AFF4 logical image (cdexp ec01170+), ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. An image "
         "opened this way is read alone: a snapshot's parent, a qcow2's backing file and a descriptor's extents are "
         "never looked for, so such an image is refused. cdexp also refuses, naming the format: ESXi -delta and "
         "-sesparse VMDKs, encrypted qcow2 or one with external data files or subclusters, qcow v1, VDI "
@@ -6428,23 +6434,25 @@ async def cdexp_unlock(
     disk: Disk,
     volume: Annotated[str, Field(description=(
         "The locked volume's label from cdexp_disk_info; for image_password, \"image\" (the whole image: an "
-        "encrypted Apple disk image or a LUKS-encrypted qcow2)"))],
+        "encrypted Apple disk image, a LUKS-encrypted qcow2 or an encrypted AFF4 container)"))],
     method: Annotated[UnlockMethod, Field(description=(
         "What the secret is: recovery_password (BitLocker), passphrase (LUKS, APFS/FileVault), password (an "
         "encrypted zip, 7z or RAR archive), bek (a BitLocker .BEK file) or keyfile (a LUKS key file), both "
-        "stored base64, or image_password (an encrypted Apple disk image, or a LUKS-encrypted qcow2 image)"))],
+        "stored base64, or image_password (an encrypted Apple disk image, a LUKS-encrypted qcow2 image, or an "
+        "encrypted AFF4 container's password; its certificate key bags are not offered)"))],
     secret_ref: SecretRef,
     purpose: Purpose,
 ) -> dict[str, Any]:
-    """Unlock an encrypted volume (BitLocker, LUKS, FileVault, an archive), or an encrypted Apple disk image or
-    LUKS qcow2 image (volume "image"), with a key held in 1Password. A person approves each use in a dialog on the Mac first, which can take up to two minutes;
+    """Unlock an encrypted volume (BitLocker, LUKS, FileVault, an archive), or an encrypted Apple disk image,
+    LUKS qcow2 image or AFF4 container (volume "image"; an AFF4 container that only a certificate's private key
+    opens is unlocked by the examiner with cdexp unlock --keyfile), with a key held in 1Password. A person approves each use in a dialog on the Mac first, which can take up to two minutes;
     you never see the key. cdexp checks it and holds it in memory only: nothing is saved, and after cdexp gui
     restarts the volume is locked again. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
     await _require("unlock-unsaved", SECRETS_SINCE)
     image = method == "image_password"
     if image != (volume == "image"):
-        raise ToolError("image_password unlocks volume \"image\" (a whole encrypted Apple disk image or LUKS "
-                        "qcow2 image), and only it")
+        raise ToolError("image_password unlocks volume \"image\" (a whole encrypted Apple disk image, LUKS "
+                        "qcow2 image or AFF4 container), and only it")
     # The dialog names only a disk and volume that exist, so an agent cannot dress up the question.
     if not any(d.get("name") == disk for d in (await client.get("disks"))[0]):
         raise ToolError(f"no disk named {disk!r}: cdexp_list_disks lists them")
@@ -6486,8 +6494,15 @@ CHECK_VOLUME_FAT_FEATURE = "check-volume-fat"
 # cdexp f982965 (feature check-volume-udf): on UDF, the anchors, the descriptor sequences' copies, the integrity
 # descriptor. The file systems check-volume reads beyond NTFS and ReFS, each with its feature and the commit it came in.
 CHECK_VOLUME_UDF_FEATURE = "check-volume-udf"
+# cdexp 2c31569 (feature check-volume-exfat): on exFAT, the boot region's checksums, entry sets, chains against the
+# allocation bitmap (exfatcheck.py), repairing nothing.
+CHECK_VOLUME_EXFAT_FEATURE = "check-volume-exfat"
 CHECK_VOLUME_FS = {"fat": (CHECK_VOLUME_FAT_FEATURE, "691f1ce, declared in 5ee9c5c"),
-                   "udf": (CHECK_VOLUME_UDF_FEATURE, "f982965")}
+                   "udf": (CHECK_VOLUME_UDF_FEATURE, "f982965"),
+                   "exfat": (CHECK_VOLUME_EXFAT_FEATURE, "2c31569")}
+TRIAGE_EXFAT_CHECK = ("check-volume (the boot region's checksums and its backup, the dirty and media-failure flags, "
+                      "the up-case table, each entry set's checksum and name hash, each file's clusters against the "
+                      "FAT and the allocation bitmap, cross-links, and clusters in use that nothing reaches)")
 TRIAGE_UDF_CHECK = ("check-volume (the anchors, the main and reserve descriptor sequences against each other, and the "
                     "integrity descriptor's free blocks, unique IDs and counts; one anchor alone is what an "
                     "unfinalized disc has)")
@@ -6593,6 +6608,7 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         "archive": ["check-archive"],
         "fat": ["fat-orphans (directories of an earlier format or of deleted folders, in free clusters: reads all "
                 "free space)", *([TRIAGE_FAT_CHECK] if CHECK_VOLUME_FAT_FEATURE in (await _features() or []) else [])],
+        "exfat": [*([TRIAGE_EXFAT_CHECK] if CHECK_VOLUME_EXFAT_FEATURE in (await _features() or []) else [])],
         "udf": ["udf-history (deleted folders and earlier directory versions on the disc: reads the whole volume)",
                 *([TRIAGE_UDF_CHECK] if CHECK_VOLUME_UDF_FEATURE in (await _features() or []) else [])],
         "ext": ["ext-deleted (deleted inodes, with names and earlier extents from the jbd2 journal; minutes "
@@ -7170,7 +7186,13 @@ ANALYSIS_HELP: dict[str, str] = {
         "failing its CRC), descriptor (a descriptor failing its tag checksum or CRC, the reserve sequence missing, a "
         "note, or the main and reserve copies differing), integrity (the integrity descriptor open, a note, not said "
         "of write-once discs; when closed, its free blocks against the space bitmap, its next unique ID against the "
-        "files', its counts against the tree's)."
+        "files', its counts against the tree's). On exFAT (feature check-volume-exfat, cdexp 2c31569+; no options, "
+        "repairs nothing): boot (the main and backup boot regions' checksums, and the two compared), dirty "
+        "(VolumeDirty, MediaFailure: notes), percent (PercentInUse against the bitmap, a note), upcase (the up-case "
+        "table's checksum), bitmap (its size, clusters in use marked free), entry-set (SetChecksum, NameLength, "
+        "NameHash, ValidDataLength), chain (a file's FAT chain or contiguous run: loops, free or bad links, out of the "
+        "heap, shorter or longer than its size needs), cross-link, lost (clusters in use that nothing reaches), "
+        "fat-copies (TexFAT's second FAT)."
     ),
     "check-times": (
         'check-times (NTFS, APFS): timestamps cross-checked against other copies: on NTFS $I30, $UsnJrnl and $LogFile '
@@ -7649,8 +7671,9 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "pageranges": (
         'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
-        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01) image's chunk "
-        'checksums and stored hashes. No options.'
+        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01, or Ex01 "
+        "with cdexp e53c0fa+) image's chunk checksums and stored hashes, or an AFF or AFF4 image's (an AFF4 logical "
+        "image is files: check-archive verifies their recorded hashes). No options."
     ),
     "check-disk": (
         'check-disk (disk-level, no volume): every written region outside the partitions, named where cdexp can tell '
@@ -7665,8 +7688,9 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "check-image": (
         'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
-        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01) image's chunk "
-        'checksums and stored hashes. No options.'
+        "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01, or Ex01 "
+        "with cdexp e53c0fa+) image's chunk checksums and stored hashes, or an AFF or AFF4 image's (an AFF4 logical "
+        "image is files: check-archive verifies their recorded hashes). No options."
     ),
 }
 
@@ -7953,6 +7977,9 @@ PREFETCH_MEASURED_MIN = 0.05  # seconds a file below which a measured time is no
 # Azure VHD snapshot): only those are refused. cdexp's image line names them (ewf's and aff's describe()); an E01's
 # evidence list is never empty. Matched only, never echoed.
 # cdexp's AFF4 support (Standard v1.0, striped sets): "AFF4 image (...)", and check-image verifies its streams' hashes.
+# cdexp e53c0fa: EnCase 7's EWF2 (Ex01) images open, "EnCase image (EWF2 Ex01, ...)", and check-image checks them as
+# E01s (Ewf2Disk is an EwfDisk): "EnCase image" covers both. An AFF4 logical image ("AFF4 logical image (AFF4-L ...)",
+# cdexp ec01170) is files, not a disk: check-image refuses it (check-archive verifies its hashes), so it is not one.
 _CHECKED_IMAGE = re.compile(r"\b(?:EnCase image|AFF image|AFF4 image)\b")
 
 
@@ -8129,12 +8156,12 @@ async def cdexp_run_analysis(
     if kind == "evtx" and "sort" in options:
         await _require(EVTX_SORT_FEATURE, "a632beb, declared in 3fbfd7d")
     if kind == "check-volume" and (checked := CHECK_VOLUME_FS.get(await _fs_type(disk, volume) or "")):
-        await _require(*checked)  # an older cdexp refuses check-volume on FAT and UDF
+        await _require(*checked)  # an older cdexp refuses check-volume on FAT, exFAT and UDF
         # Review of 3e74e67: ram_slack: false and integrity: false ask for nothing, as their defaults do: left out.
         options = {k: v for k, v in options.items() if v}
         if options:
-            raise ToolError("check-volume on FAT or UDF takes no options: ram_slack and integrity are NTFS's and "
-                            "ReFS's")
+            raise ToolError("check-volume on FAT, exFAT or UDF takes no options: ram_slack and integrity are NTFS's "
+                            "and ReFS's")
     if kind == "evtx" and "free" in options:
         if not isinstance(options["free"], bool):
             raise _option_error("evtx free: true or false", options["free"])

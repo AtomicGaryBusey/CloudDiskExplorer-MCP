@@ -13,8 +13,11 @@ from test_round26 import EVIDENCE, STICKY, Volume, _done, _features, _job, _kind
 from test_round27 import FsVolume, _count_reads
 from test_round28 import _generation, _jobs_listed
 from test_round30 import SYSEVENT
+from test_vault import features_on, prefix  # noqa: F401 - fixtures
 
 import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp import vault
+from clouddiskexplorer_mcp.client import CdexpApiError
 
 
 @pytest.fixture(autouse=True)
@@ -402,3 +405,135 @@ async def test_the_free_search_pointer_without_a_size_has_no_why(monkeypatch):
     _ext(monkeypatch, 0)
     pointer = await srv._free_search_pointer("lin", "1", "x", False, True)
     assert pointer.startswith(srv.FREE_SEARCH_POINTER) and "why" not in _pointed(pointer)
+
+
+# -- 8a: check-volume on exFAT (cdexp 2c31569, feature check-volume-exfat) ---------------------------------------------
+
+def test_check_volume_help_lists_the_exfat_checks():
+    text = srv.ANALYSIS_HELP["check-volume"]
+    for words in ("check-volume-exfat", "cdexp 2c31569+", "SetChecksum", "NameHash", "PercentInUse", "up-case",
+                  "TexFAT", "repairs nothing"):
+        assert words in text, words
+    assert srv.CHECK_VOLUME_FS["exfat"] == (srv.CHECK_VOLUME_EXFAT_FEATURE, "2c31569")
+    assert srv.CHECK_VOLUME_EXFAT_FEATURE == "check-volume-exfat"
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_exfat_triage_suggests_check_volume_where_declared(call, monkeypatch, declared):
+    async def get(*segments, params=None):
+        if segments == ("disks", "usb"):
+            return {"volumes": [{"label": "0", "size": 1 << 20, "fs_type": "exfat"}]}, {}
+        if segments[-1] == "find":
+            return [{"path": "/a.jpg", "kind": "file", "name": "a.jpg"}] * 300, {}
+        return [], {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_server_filters", {})
+    _features(monkeypatch, ["find-filters", *([srv.CHECK_VOLUME_EXFAT_FEATURE] if declared else [])])
+    out = await call("cdexp_triage", disk="usb", volume="0")
+    assert (srv.TRIAGE_EXFAT_CHECK in out["suggested_analyses"]) == declared
+
+
+# The gate itself (the feature required on exFAT, no options) is tested with FAT's and UDF's in
+# tests/test_round27.py's test_check_volume_on_fat_needs_its_feature_and_takes_no_options.
+
+
+# -- 8b: Ex01 (cdexp e53c0fa) -----------------------------------------------------------------------------------------
+
+EX01_IMAGE = (f"EnCase image (EWF2 Ex01, 2 segment files; fixed disk; case number '{EVIDENCE}-7'; evidence number "
+              f"'{EVIDENCE}-E1'; examiner '{EVIDENCE} X'; acquired 2026-10-24 09:00:00)")
+# cdexp ewf2.CASE_FIELDS' labels, and drive type.
+EX01_EVIDENCE = [{"key": "description", "value": EVIDENCE + " desc"}, {"key": "case number", "value": EVIDENCE + "-7"},
+                 {"key": "evidence number", "value": EVIDENCE + "-E1"}, {"key": "examiner", "value": EVIDENCE + " X"},
+                 {"key": "notes", "value": EVIDENCE + " notes"}, {"key": "acquired with", "value": "libewf"},
+                 {"key": "acquired on", "value": "Linux"}, {"key": "acquired", "value": "2026-10-24 09:00:00"},
+                 {"key": "system time", "value": "2026-10-24 09:00:00"}, {"key": "drive type", "value": "fixed"}]
+
+
+async def test_check_image_treats_an_ex01_as_an_e01(call, monkeypatch):
+    from test_round30 import _image_disk
+    assert srv._checked_image({"image": EX01_IMAGE})
+    started = _image_disk(monkeypatch, 50 << 30, "https://example.org/x.Ex01", EX01_IMAGE, EX01_EVIDENCE)
+    with pytest.raises(ToolFailed, match="not started: check-image"):
+        await call("cdexp_run_analysis", disk="w10", kind="check-image")
+    assert not started
+
+
+def test_a_blind_ex01_hides_its_acquirer_labels(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    info = srv._blind_info({"image": EX01_IMAGE, "evidence": [dict(e) for e in EX01_EVIDENCE]})
+    assert EVIDENCE not in json.dumps(info)
+    assert info["image"].startswith("EnCase image (EWF2 Ex01, 2 segment files; fixed disk; case number (hidden")
+    values = {e["key"]: e["value"] for e in info["evidence"]}
+    for key in ("description", "case number", "evidence number", "examiner", "notes"):
+        assert values[key] == srv.HIDDEN_LABEL, key
+    assert values["acquired with"] == "libewf" and values["drive type"] == "fixed"
+
+
+def test_the_help_names_ex01_and_aff4_logical_images():
+    for kind in ("check-image", "pageranges"):  # one text, given under both
+        assert "E01, or Ex01" in srv.ANALYSIS_HELP[kind], kind
+    assert "an AFF4 logical image is files: check-archive" in srv.ANALYSIS_HELP["check-image"]
+
+
+# -- 8c: AFF4 logical images (cdexp ec01170) and encrypted AFF4 (6a8a0bc) -------------------------------------------------
+
+AFF4L_IMAGE = "AFF4 logical image (AFF4-L, version 1.1, by pyaff4; 18 file(s))"
+
+
+def test_an_aff4_logical_image_is_not_one_check_image_checks(monkeypatch):
+    assert not srv._checked_image({"image": AFF4L_IMAGE})
+    assert srv._checked_image({"image": "AFF4 image (deflate, by Evimetry 3.0)"})
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    assert srv._blind_info({"image": AFF4L_IMAGE})["image"] == AFF4L_IMAGE  # no acquirer label in it: kept
+
+
+AFF4_LOCKED = "vm is an encrypted AFF4 container: enter its password to open it"
+
+
+def test_a_locked_aff4_points_at_cdexp_unlock():
+    text = srv._describe(CdexpApiError(423, "image_locked", AFF4_LOCKED))
+    assert text.endswith("; " + srv.IMAGE_LOCKED_NOTE)
+    assert "an encrypted AFF4 container" in srv.IMAGE_LOCKED_NOTE
+    assert 'cdexp_unlock, volume "image" and method image_password' in srv.IMAGE_LOCKED_NOTE
+    assert srv.IMAGE_LOCKED_NOTE.endswith(srv.AFF4_CERTIFICATE_NOTE)
+    assert "cdexp unlock DISK -v image --keyfile" in srv.AFF4_CERTIFICATE_NOTE
+
+
+async def test_unlocks_text_names_aff4_and_leaves_certificates_to_the_examiner():
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_unlock")
+    props = tool.input_schema["properties"]
+    assert "an encrypted AFF4 container" in props["volume"]["description"]
+    assert "AFF4 container's password; its certificate key bags are not offered" in props["method"]["description"]
+    assert "unlocked by the examiner with cdexp unlock --keyfile" in tool.description
+    # Certificate key bags are not offered: image_password sends a password, never a private key.
+    assert srv.UNLOCK_FIELDS["image_password"] == "password"
+
+
+AFF4_PASSWORD = "aff4-Secret-Passw0rd"
+
+
+async def test_an_encrypted_aff4_unlocks_through_unlock_image(call, outputs, prefix, features_on, monkeypatch):
+    monkeypatch.setattr(vault, "approve", lambda *_: True)
+    monkeypatch.setattr(vault, "read", lambda _ref: AFF4_PASSWORD.encode() + b"\n")
+    posted = []
+
+    async def get(*segments, params=None):
+        if segments == ("disks",):
+            return [{"name": "vm"}], {}
+        raise CdexpApiError(423, "image_locked", AFF4_LOCKED)
+
+    async def post(*segments, body=None):
+        posted.append((segments, body))
+        return {"unlocked": True, "encryption": "image", "saved": False}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    start = len(outputs)
+    out = await call("cdexp_unlock", disk="vm", volume="image", method="image_password",
+                     secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+    assert posted == [(("disks", "vm", "unlock-image"), {"password": AFF4_PASSWORD, "save": False})]
+    assert out["unlocked"] and all(AFF4_PASSWORD not in text for text in outputs[start:])
+    with pytest.raises(ToolFailed, match="AFF4 container"):
+        await call("cdexp_unlock", disk="vm", volume="0", method="image_password",
+                   secret_ref="op://Agents/cdexp-vm/password", purpose="test")

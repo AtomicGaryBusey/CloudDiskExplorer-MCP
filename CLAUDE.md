@@ -1137,6 +1137,21 @@ before relying on it. When it was created, it matched an independent `ast` count
     - BURN_FILE_NAME has re.ASCII, because Unicode case folding took ſ, ı and İ as letters.
     - free-search's free_blocks branch never ran (cdexp's ext volmeta has none) and is gone. The why gives the volume's
       size as an upper bound. A TODO names s_free_blocks_count, asked of CDE.
+  - cdexp main's adoptions (15 more mutants, all killed):
+    - check-volume on exFAT (2c31569, feature check-volume-exfat) is gated as FAT's and UDF's are (CHECK_VOLUME_FS:
+      the feature required, no options). Its checks are in the help, and triage on exFAT offers TRIAGE_EXFAT_CHECK
+      where declared.
+    - Ex01 (EWF2, e53c0fa): cdexp's line is "EnCase image (EWF2 Ex01, ...)", and check-image checks it as an E01, so
+      `_CHECKED_IMAGE` already gates it. Its case fields (ewf2.CASE_FIELDS) carry E01's labels, which are hidden in
+      blind mode as E01's are (description, case number, evidence number, examiner, notes). Tested.
+    - AFF4 logical images (ec01170) are files, not a disk. check-image refuses them (check-archive verifies their
+      hashes), so `_CHECKED_IMAGE` leaves "AFF4 logical image" out. Their image line holds no acquirer label and is
+      kept as it is in blind mode.
+    - Encrypted AFF4 (6a8a0bc) uses the qcow2 LUKS route and body (POST unlock-image {password, save: false}; 423
+      image_locked, 422 bad_key, 429 after 5), so cdexp_unlock's image_password covers it. Its text and
+      IMAGE_LOCKED_NOTE name it. Certificate key bags (b647c08, keyfile_base64) are not offered, because a private
+      key is a new kind of secret and needs an owner decision. AFF4_CERTIFICATE_NOTE and the tool's text say the
+      examiner unlocks such a container (cdexp unlock DISK -v image --keyfile).
   - Not done: scorer's items 6-15 (IE history first on XP, search-index and vss google-drive counts, a 4616 probe,
     doc-meta by_content, journal exclude_name, jump list kinds, a prefetch names mode, auth.log repeats, the smaller
     ones).
@@ -1164,9 +1179,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - from the eval rounds (XP wireless profiles landed in a9fb3b4, diff's made-and-moved in 1c76709): round 11's
     items 3-6 (item 2, layout offsets and owner by cluster, landed in 1ffcf63/cda2cb9; item 4, fat-orphans vs FSInfo, in a94d12c; item 3, which file system came first, in fc6840f; still: check-image vs udf-history,
     exFAT local zones), FAT lost directories (FOUND.000);
-  - formats (VMDK split/flat extents and snapshot chains, qcow2, VDI, AFF and F2FS have landed; cdexp still refuses
-    qcow v1, VDI differencing and ESXi -delta/-sesparse VMDKs): L01/Ex01, unlocking an encrypted volume at an
-    offset.
+  - formats (VMDK split/flat extents and snapshot chains, qcow2, VDI, AFF, F2FS, Ex01, AFF4 logical and encrypted
+    AFF4 have landed; cdexp still refuses qcow v1, VDI differencing, ESXi -delta/-sesparse VMDKs, and encrypted, BZip2
+    or Lx01 EWF2): L01, AD1, unlocking an encrypted volume at an offset.
 
 ## Test data
 
