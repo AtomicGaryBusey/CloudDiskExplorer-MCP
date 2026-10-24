@@ -4,7 +4,7 @@
 # (nothing is downloaded whole, and no image is copied into this repository). Each ends with answers, what
 # the tools could not do, and a friction log. Score the answers against each case's published questions.
 #
-#   evals/realworld/run.sh [OUTDIR]     (needs: claude, uv, network; capped at $5 per case)
+#   evals/realworld/run.sh [OUTDIR]     (needs: claude, uv, network; no cost cap: the owner's plan is not billed per run)
 #   CASES="linux-webserver data-leakage-pc" evals/realworld/run.sh [OUTDIR]     (only those cases)
 #
 # Each case runs in a folder with a neutral name, OUTDIR/caseN (round 22: the agent's working directory, which Claude
@@ -126,7 +126,7 @@ for task in $CASES; do
   [ -e "$dir/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$dir/report.md"; continue; }
   (cd "$dir" && claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config mcp.json --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format stream-json --verbose \
-    --max-budget-usd 5 < /dev/null > transcript.jsonl 2> err.txt || echo "claude exited with status $?" >> err.txt
+    < /dev/null > transcript.jsonl 2> err.txt || echo "claude exited with status $?" >> err.txt
    finish "$dir") &
 done
 wait
