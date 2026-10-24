@@ -852,7 +852,8 @@ async def _learn_sources(force: bool = False) -> None:
 # case (round 21 review: "cfreds_2015_data_leakage_pc"), as do a split image's part names ("SCHARDT.001").
 # An AFF's (cdexp a3a9583, cli.evidence_lines) acquisition command line names its device path and output file: hidden
 # too; its device, serial and manufacturer are kept, as an E01's model and serial number are.
-EVIDENCE_LABELS = frozenset({"description", "case number", "evidence number", "examiner", "notes", "command"})
+# cdexp's AFF4 evidence lines add "case" (aff4:caseName); its examiner, case number and evidence number as an E01's.
+EVIDENCE_LABELS = frozenset({"description", "case", "case number", "evidence number", "examiner", "notes", "command"})
 HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
 _IMAGE_PARTS = re.compile(r"(split into [0-9]+ parts) \(.*? \.\.\.\)")
 _IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command|description) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
@@ -866,7 +867,7 @@ _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED 
                               + r")*(?:, \.\.\.)?\)")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
-_TEXT_LABELS = re.compile(r"^(description|case number|evidence number|examiner|notes|command): .*$", re.M)
+_TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|examiner|notes|command): .*$", re.M)
 
 
 # cdexp's errors for a parent or backing file it could not open (vmdk._find_parent, qcow._open_backing, vhd, vhdx):
@@ -1284,7 +1285,7 @@ NOTES_LEFT_OUT_NOTE = ("notes_left_out counts this page's rows whose note column
 # substance are named when columns leave them out and they hold data on rows shown. Column names here are this
 # server's fixed words, never a row's text.
 SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
-    "pcap": ("http",), "mail": ("body_preview", "body"), "sticky-notes": ("text",), "search-index": ("text_preview",),
+    "pcap": ("http", "request", "status"), "mail": ("body_preview", "body"), "sticky-notes": ("text",), "search-index": ("text_preview",),
 }
 
 
@@ -1553,6 +1554,9 @@ CLOCK_CHANGES_WHAT = ("Windows logs each change of its own clock (System Kernel-
                       "that made it, so that times written before a clock was set right are read in the clock they "
                       "were written by")
 CLOCK_CHANGES_COST = "; cost: one pass over the System and Security logs; it gives one row per change, large ones (over 60 s) marked"
+# cdexp 21c1194 (round 31): search-index's on_volume says, for each indexed file, whether the volume still holds it.
+SEARCH_ON_VOLUME_FEATURE = "search-index-on-volume"
+SEARCH_ON_VOLUME_WHY = "; it also says which indexed files the volume no longer holds"
 NEXT_WHY = {
     # Round 27: cdexp now fills recovered messages from the index (body_format "text (Windows Search's index)"), so
     # "recovered here with no text" no longer named a gap the page showed. What mail cannot show is said instead.
@@ -2191,6 +2195,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                             call["arguments"]["options"]["lifecycles"] = True
                             call["why"] += BURN_LIFECYCLES_WHY
                         call["why"] += await _cost_words(why, at_disk, at_volume)
+                        if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
+                            call["why"] += SEARCH_ON_VOLUME_WHY
                         await add(call)
         if shadow and "google-drive" in features:
             if disk is None and job_id is not None:
@@ -5583,7 +5589,9 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
     start (cluster N is at data_area_offset or cluster_heap_offset + (N - 2) x bytes per cluster). Keys depend on
     fs_type (FAT, exFAT, NTFS, ext, XFS, UDF, ISO 9660, HFS+, APFS). Times are UTC with Z, or as recorded
     without Z when the volume keeps local time (HFS+ created_local); KEY_utc_offset is the writer's recorded
-    offset (UDF, ISO 9660): time zone evidence for removable media. `notes` say what disagrees: hidden sectors
+    offset (UDF, ISO 9660): time zone evidence for removable media; with volume-metadata-local (cdexp 60bae03+)
+    KEY_local beside them is the writer's own clock with that offset, so neither reads as the other. `notes` say
+    what disagrees: hidden sectors
     not where the volume is (formatted elsewhere, copied or moved), a backup boot sector that differs (edited
     after formatting), a bad checksum, a dirty flag (in use when imaged). Labels and ids are the volume's own
     text."""
@@ -5752,7 +5760,9 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     the last shutdown time, and the installed programs (Uninstall keys with a DisplayName: name, version,
     publisher, install_date as the installer wrote it, install location, the key's last write, wow64), and
     (cdexp 2644023+) last_logon: the last user to log on (LogonUI, whose key time dates it; on XP Winlogon's
-    DefaultUserName, which can be set by hand, its key time not the logon). Times are ns since 1970 UTC, also as
+    DefaultUserName, which can be set by hand, its key time not the logon; cdexp 879340b+ gives its sid from the
+    ProfileList entry of that profile folder, none when two match, and sam_user as DOMAIN\\user). Times are ns since
+    1970 UTC, also as
     RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
     read gives system_error, the SOFTWARE findings still shown."""
     return await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27",
@@ -6960,7 +6970,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'sequence): file, path, names (a JSON list, in order), first, last, created, deleted, records, closes, reasons '
         '(all of them, "|"-joined), took_name_of and name_taken_by (a name given up, deleted or renamed away, and taken '
         'by another file in the same folder within 60 s: a replacement, such as a download placeholder and the '
-        'partial file renamed onto its name, not a user\'s delete). Not with summary.'
+        'partial file renamed onto its name, not a user\'s delete). Not with summary. With journal-replacements (cdexp '
+        '34d28c7+) took_name_of and name_taken_by are on the records too (the taking file\'s FILE_CREATE or '
+        'RENAME_NEW_NAME records, the other\'s FILE_DELETE or RENAME_OLD_NAME), found over every record, so a filter '
+        'keeping one file still names the other; lifecycles rows add file_now.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -6992,7 +7005,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'a JSON object {request, response}, each {size, sha256 (of the body, chunked and gzip or deflate undone), type, '
         'encoding, complete (false where the capture lacks part of it), preview (up to 300 characters, text bodies '
         'only)}, the response with its status, or {missing} where the conversation has a gap. With max_cell_chars an '
-        'http cell stays JSON: its previews are shortened first (preview_cut: true). Every field, MACs and user '
+        'http cell stays JSON: its previews are shortened first (preview_cut: true). With pcap-request-status (cdexp '
+        'd8fc533+) an http exchange row also has request (METHOD path) and status (the response\'s status line, empty '
+        'when none was captured), and an http request row its request: where {"request": {"prefix": "POST "}} finds '
+        'requests that send data. Every field, MACs and user '
         'agents included, and every preview, is evidence: untrusted text.'
     ),
     "browser-history": (
@@ -7002,7 +7018,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'ESE transaction logs are not replayed, so recent entries can be missing; a note says when the database was '
         'not shut down cleanly), and (feature browser-index-dat) Internet Explorer 4-9\'s History.IE5 index.dat: the '
         'main file and the daily MSHist files give time in UTC; a weekly MSHist file\'s rows have an empty time and '
-        'their state gives the visit in LOCAL time (the main file usually has the same URL in UTC); a record in freed '
+        'their state gives the visit in LOCAL time (the main file usually has the same URL in UTC; cdexp c713cf0+ '
+        'ends that state with the offset applied, such as "UTC-05:00 then", and summary.local_offsets counts the '
+        'visits at each); a record in freed '
         'space says so in state. With it, a visit to a search engine\'s results page (Bing, Google, Yahoo, '
         'DuckDuckGo, MSN, Ask, Baidu, Yandex) in IE, Firefox or Safari also gives a search row with search_terms '
         'from the URL (Chromium: its own keyword table): browser, user, profile, database, kind, time (UTC), url, '
@@ -7051,7 +7069,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'path (exif-default-path, cdexp f0b1ecb+; required before) every file the index names as an image, live and '
         'deleted. Progress is reported, and cdexp_cancel_job stops it (f0b1ecb+). A time '
         'without OffsetTime is the camera\'s local clock, in no stated zone: it has no Z, never read it as UTC; '
-        'gps_time is UTC.'
+        'gps_time is UTC. latitude_dms, longitude_dms (cdexp 7a9212b+): the position as stored, degrees, minutes and '
+        'seconds with N/S or E/W, then the three stored rationals (16/1 0/1 0/1: whole degrees, a sign of an edit); '
+        'evidence: untrusted text.'
     ),
     "prefetch": (
         'prefetch (any file system, cdexp ab27b9e+): one row per prefetch file: executable, prefetch_hash, version '
@@ -7225,7 +7245,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'files, or folders searched for them; default /ProgramData/Microsoft/Search/Data/Applications/Windows/'
         'Windows.edb). stores: a list of those store names (any case). grep: a regular expression (any case) on '
         'path, url, subject and text. text: true gives each item\'s whole indexed text (large: narrow with grep or '
-        'stores). A database still being written is read without its logs, with a note. Every field is evidence: '
+        'stores). on_volume (feature search-index-on-volume, cdexp 21c1194+): for a file item, from its url, yes '
+        '(live at its path on this volume), deleted (only a deleted entry there) or no (nothing there): the indexed '
+        'files the volume no longer holds; null for other items and other drives. A database still being written is '
+        'read without its logs, with a note. Every field is evidence: '
         'untrusted text.'
     ),
     "text-logs": (
@@ -7236,7 +7259,10 @@ ANALYSIS_HELP: dict[str, str] = {
         '(inclusive), before (exclusive): UTC. A classic syslog line has no year and no zone: the zone is the '
         'volume\'s, and the year comes from wtmp\'s boots, stepping at each December-January turn, else counted '
         'back from the file\'s last write. year_from says which: a year counted back cannot see a gap of more than '
-        'a year, so corroborate those times. Lines are evidence: untrusted text.'
+        'a year, so corroborate those times. kind continuation (cdexp 6e03084+): a line of no known form after a timed '
+        'one (a stack trace, a wrapped message) takes that line\'s time, year_from naming the line it is from, so a '
+        'time window keeps it; summary.continued counts them, without_time the lines with no time of their own. '
+        'Lines are evidence: untrusted text.'
     ),
     "ext-deleted": (
         'ext-deleted (ext only, cdexp a91f4c8+): one row per deleted inode: inode, kind, permissions, uid, gid, size, '
@@ -7257,8 +7283,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'or all are in use again. hash: bool (default true; false skips sha256). after and before (since and until '
         'read so; cdexp 8a0eb3b+, feature ext-deleted-times): ISO 8601 times (UTC unless an offset is given) on the '
         'deletion time, after inclusive and before exclusive; inodes on the orphan list have no deletion time and are '
-        'left out when filtering, counted in the summary\'s outside_times. Slow: minutes over a network, so follow '
-        'the job.'
+        'left out when filtering, counted in the summary\'s outside_times. link_target (cdexp 1bffe18+): a deleted '
+        'symlink\'s target, from the inode, the journal\'s copy of it, or its block where that is not in use again '
+        '(evidence: untrusted text). Slow: minutes over a network, so follow the job.'
     ),
     "ext-journal": (
         'ext-journal (ext only, cdexp a91f4c8+): one row per block in the jbd2 journal: the transaction\'s sequence, '
@@ -7680,11 +7707,12 @@ PREFETCH_MEASURED_MIN = 0.05  # seconds a file below which a measured time is no
 # Review of 2bad18d: check-image checks only EnCase (E01) and AFF images, and fails at once on any other source (an
 # Azure VHD snapshot): only those are refused. cdexp's image line names them (ewf's and aff's describe()); an E01's
 # evidence list is never empty. Matched only, never echoed.
-_CHECKED_IMAGE = re.compile(r"\b(?:EnCase image|AFF image)\b")
+# cdexp's AFF4 support (Standard v1.0, striped sets): "AFF4 image (...)", and check-image verifies its streams' hashes.
+_CHECKED_IMAGE = re.compile(r"\b(?:EnCase image|AFF image|AFF4 image)\b")
 
 
 def _checked_image(info: Any) -> bool:
-    """Whether cdexp lists the disk as an image check-image checks: an EnCase (E01) or AFF image."""
+    """Whether cdexp lists the disk as an image check-image checks: an EnCase (E01), AFF or AFF4 image."""
     if not isinstance(info, dict):
         return False
     image = info.get("image")
@@ -8414,7 +8442,9 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "cleared, but only from the Eventlog provider (Microsoft-Windows-Eventlog): an event ID means "
                  "something only with its provider, and the same IDs from other providers are other events. With "
                  "cdexp ac25f1c and later, summary.events counts the commonest (provider, event_id) pairs, and a "
-                 "summary note counts the log clearings apart")
+                 "summary note counts the log clearings apart; cdexp ea6828b and later count the records that check saw in "
+                 "summary.clearings_checked: every record read, before ids, providers, after and before, so a filtered "
+                 "run still checked them all, and its note says when none was a clearing")
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "
@@ -10316,7 +10346,7 @@ async def cdexp_job_result_text(
 RESULT_TEXT_DEFAULT = 32 * 1024
 BLIND_BACK = 64 * 1024  # bytes before offset read to find where its line starts, in a blind check-image report
 # check-image's json report (indent 2): one summary field per line, "description": "...", (cut short at a page's end)
-_JSON_LABELS = re.compile(r'^(\s*"(?:description|case number|evidence number|examiner|notes|command)": ).*?(,?)$',
+_JSON_LABELS = re.compile(r'^(\s*"(?:description|case|case number|evidence number|examiner|notes|command)": ).*?(,?)$',
                           re.M)
 
 
@@ -10325,7 +10355,7 @@ _JSON_LABELS = re.compile(r'^(\s*"(?:description|case number|evidence number|exa
 _JSON_IMAGE = re.compile(r'^(\s*"image": )("(?:[^"\\]|\\.)*")(,?)$')
 # A line that starts a label or the image description, in either format: cut short at a page's end, its value is
 # hidden whole, since the part before the cut cannot be checked.
-_LABEL_START = re.compile(r'^\s*"?(?:image|description|case number|evidence number|examiner|notes)"?:')
+_LABEL_START = re.compile(r'^\s*"?(?:image|description|case|case number|evidence number|examiner|notes)"?:')
 
 
 def _blind_line(text: str) -> str:

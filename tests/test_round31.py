@@ -463,3 +463,64 @@ async def test_a_probed_pace_is_held_to_the_searchs_own(monkeypatch):
     assert f"(held to {srv.SEARCH_SCAN_RATE / 1e6:.0f} MB/s, about what the search itself scans)" in text
     srv._probed_pace.clear()
     assert await srv._search_too_costly("d", "0", 0, 4 << 30, 60) is None  # 107 s at 40 MB/s, within 2 x 60
+
+
+# -- item 5: cdexp main's round 31 adoptions ------------------------------------------------------------------------------
+
+AFF4_IMAGE = "AFF4 image (deflate/snappy, 2 files of a striped set, by Evimetry 3.0; serial 'S1'; acquired '2020-01-01')"
+AFF4_EVIDENCE = [{"key": "make", "value": "ATA"}, {"key": "serial number", "value": "S1"},
+                 {"key": "case", "value": EVIDENCE + " case"}, {"key": "case number", "value": EVIDENCE + "-7"},
+                 {"key": "evidence number", "value": EVIDENCE + "-E1"}, {"key": "examiner", "value": EVIDENCE + " X"},
+                 {"key": "made by", "value": "Evimetry 3.0"},
+                 {"key": "stream", "value": "aff4://s: 1024 bytes, 32768-byte chunks, deflate; SHA1 aa (of the stream)"}]
+
+
+@pytest.mark.parametrize("evidence", [None, AFF4_EVIDENCE])
+async def test_check_image_of_a_large_remote_aff4_is_refused(call, monkeypatch, evidence):
+    from test_round30 import _image_disk
+    started = _image_disk(monkeypatch, 50 << 30, "https://example.org/x.aff4", AFF4_IMAGE, evidence)
+    with pytest.raises(ToolFailed, match="not started: check-image"):
+        await call("cdexp_run_analysis", disk="w10", kind="check-image")
+    assert not started
+    assert srv._checked_image({"image": AFF4_IMAGE}) and not srv._checked_image({"image": "fixed VHD, 1 GiB"})
+
+
+def test_a_blind_aff4_hides_its_case_labels(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    info = srv._blind_info({"image": AFF4_IMAGE, "evidence": [dict(e) for e in AFF4_EVIDENCE]})
+    values = {e["key"]: e["value"] for e in info["evidence"]}
+    for key in ("case", "case number", "evidence number", "examiner"):
+        assert values[key] == srv.HIDDEN_LABEL, key
+    assert values["serial number"] == "S1" and values["made by"] == "Evimetry 3.0" and EVIDENCE not in json.dumps(info)
+    # A check-image report's case line, as text and as JSON.
+    assert EVIDENCE not in srv._TEXT_LABELS.sub(lambda m: m[1] + ": x", f"case: {EVIDENCE} case\n")
+    assert srv._JSON_LABELS.match(f'  "case": "{EVIDENCE}",') and srv._LABEL_START.match("case: x")
+
+
+def test_cdexps_round_31_columns_are_in_the_help():
+    h = srv.ANALYSIS_HELP
+    for kind, words in (
+            ("pcap", ("pcap-request-status", "request (METHOD path)", "status (the response's status line")),
+            ("journal", ("journal-replacements", "on the records too", "file_now")),
+            ("text-logs", ("kind continuation", "summary.continued")),
+            ("browser-history", ('"UTC-05:00 then"', "summary.local_offsets")),
+            ("exif", ("latitude_dms, longitude_dms", "evidence: untrusted text")),
+            ("ext-deleted", ("link_target", "untrusted")),
+            ("search-index", ("on_volume (feature search-index-on-volume", "yes", "deleted", "no longer holds"))):
+        for w in words:
+            assert w in h[kind], (kind, w)
+    assert "summary.clearings_checked" in srv.EVTX_IDS_NOTE and len(h["evtx"]) < 1300
+    assert "879340b" in srv.cdexp_system.__doc__ and "sam_user" in srv.cdexp_system.__doc__
+    assert "volume-metadata-local" in srv.cdexp_volume_info.__doc__ and "KEY_local" in srv.cdexp_volume_info.__doc__
+    assert srv.SUBSTANCE_COLUMNS["pcap"] == ("http", "request", "status")
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_the_search_index_offer_says_what_on_volume_adds_where_declared(monkeypatch, declared):
+    from test_round26 import OST, _mail
+    features = ["search-index"] + (["search-index-on-volume"] if declared else [])
+    _job(monkeypatch, [_mail(OST)], "mail", features, Volume(entries=[srv.SEARCH_DB_DEFAULT]))
+    _generation(monkeypatch)
+    why = (await srv._finished(_done("mail")))["next_calls"][0]["why"]
+    assert why.endswith(srv.SEARCH_ON_VOLUME_WHY) is declared
+    assert srv.SEARCH_ON_VOLUME_WHY == "; it also says which indexed files the volume no longer holds"

@@ -1007,6 +1007,23 @@ before relying on it. When it was created, it matched an independent `ast` count
     - `_journal_leaves_out_burn` reads `under` as cdexp does (only "/" stripped; a backslash stays part of a name),
       treats an empty name as no filter, and tests an exclude against each user folder the pattern names too
       (`/Users/informant/*` leaves that user's staging folder out).
+  - cdexp main's round-31 answers adopted (10 more mutants, all killed):
+    - Help text:
+      - pcap `request` and `status` (pcap-request-status); both join `http` in SUBSTANCE_COLUMNS.
+      - journal took_name_of/name_taken_by on records, and lifecycles' file_now (journal-replacements).
+      - evtx summary.clearings_checked, in EVTX_IDS_NOTE (evtx's help stays under 1,300 characters).
+      - text-logs kind continuation and summary.continued.
+      - browser-history's "UTC-05:00 then" and summary.local_offsets.
+      - exif latitude_dms/longitude_dms; ext-deleted link_target.
+      - search-index `on_volume` (search-index-on-volume).
+    - Tool descriptions: cdexp_system's XP last_logon sid and sam_user; cdexp_volume_info's KEY_local
+      (volume-metadata-local).
+    - Where search-index-on-volume is declared, every search-index next_call's why ends with SEARCH_ON_VOLUME_WHY.
+    - AFF4 (Standard v1.0, striped sets):
+      - check-image's gate treats "AFF4 image" like E01 and AFF (`_CHECKED_IMAGE`).
+      - Its evidence label "case" (aff4:caseName) is hidden in blind mode, beside case number, evidence number and
+        examiner (EVIDENCE_LABELS, _TEXT_LABELS, _JSON_LABELS, _LABEL_START).
+      - Its check-image summary carries only the image line (make, model, serial, acquired, tool), as an AFF's does.
   - Not done (scorer's items 4, 10, 11): a count for search-index's payoff (needs cdexp), a where_note on JSON cells,
     check-archive with path.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them

@@ -383,7 +383,7 @@ async def test_a_blind_examination_hides_image_part_names_and_acquirer_labels(ca
         assert info["image"].count(srv.HIDDEN_LABEL) == 3
     assert info["description"] == srv.HIDDEN_SOURCE  # the source's own placeholder, not an E01 label's
     values = {e["key"]: e["value"] for e in info["evidence"]}
-    assert {k for k, v in values.items() if v == srv.HIDDEN_LABEL} == srv.EVIDENCE_LABELS - {"command"}  # an AFF's (round 26)
+    assert {k for k, v in values.items() if v == srv.HIDDEN_LABEL} == srv.EVIDENCE_LABELS - {"command", "case"}  # an AFF's (round 26), an AFF4's (round 31)
     assert values["model"] == "WDC WD800" and values["stored MD5"] == "a" * 32
 
 
