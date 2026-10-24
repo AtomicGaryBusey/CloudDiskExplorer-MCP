@@ -723,12 +723,12 @@ def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | No
     group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
     hide = _hide_sources()
     key = (hide, tuple(sorted(secrets.items())),
-           (tuple(sorted((_saved_sources or {}).items())), tuple(sorted(_parent_names))) if hide else ())
+           tuple(sorted((_saved_sources or {}).items())) if hide else ())
     if key not in _scrub_memo:
         names = [*(_saved_sources or {}), *secrets]
         places: dict[str, str] = {}
         if hide:
-            for description in [*(_saved_sources or {}).values(), *sorted(_parent_names)]:
+            for description in (_saved_sources or {}).values():
                 for form in _description_forms(description):
                     places.setdefault(form, HIDDEN_SOURCE)
         for ref, url in secrets.values():  # a secret's own placeholder wins over the blind one
@@ -831,8 +831,10 @@ _ERROR_CANDIDATES = re.compile(r"(could not be opened \().*?(\)(?:; it(?:s locat
 # A quoted name after any of these; vhd's and vhdx's unquoted KEY=PATH list after "it names" up to its "; give".
 _ERROR_NAMED = re.compile(r"\b(it names|its locator names|backing file|a snapshot of) " + _QUOTED
                           + r"|\b(it names|its locator names) (?!['\"(])[^;]+?(?=; give a folder|$)")
-_parent_names: set[str] = set()  # parents' and backing files' names learned from image lines, for later errors
-PARENT_NAMES_MAX = 256
+# Parents' and backing files' names are not learned from image lines into the scrub: those names come from the image's
+# own header, which is evidence, so a crafted image could make the scrub erase any word it chose from every later
+# summary, or use up a learning cap (automated security review of 894ef4c). The errors that name them are blinded by
+# their shape instead (_blind_parent_errors), and the image line by _IMAGE_PARENT.
 
 
 def _blind_parent_errors(text: str) -> str:
@@ -841,20 +843,8 @@ def _blind_parent_errors(text: str) -> str:
     return _ERROR_NAMED.sub(lambda m: f"{m[1] or m[2]} {PARENT_HIDDEN}", text)
 
 
-def _learn_parents(text: str) -> None:
-    """The parent and backing-file names an image line quotes, kept so a later error naming them is scrubbed."""
-    for m in _IMAGE_PARENT.finditer(text):
-        try:
-            name = ast.literal_eval(m[2])
-        except (ValueError, SyntaxError):
-            continue
-        if isinstance(name, str) and name and len(_parent_names) < PARENT_NAMES_MAX:
-            _parent_names.add(name)
-
-
 def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
-    _learn_parents(text)
     text = _IMAGE_PARTS.sub(r"\1 (part names hidden by this server's configuration)", text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)

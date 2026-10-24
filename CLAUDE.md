@@ -714,8 +714,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     - A parent or backing file cdexp could not open is named in its error, not in an image line: under
       HIDE_SOURCES `_scrub` first hides, by their shape (`_blind_parent_errors`), the candidates inside "could not
       be opened (...)" and the name after "it names", "its locator names", "backing file" and "a snapshot of"
-      (vmdk._find_parent, qcow._open_backing, vhd, vhdx), and names learned from image lines (`_parent_names`, at
-      most 256) join the scrub's forms.
+      (vmdk._find_parent, qcow._open_backing, vhd, vhdx). Names in image lines are never learned into the scrub:
+      they come from the image's own header (evidence), so a crafted image could make the scrub erase any word it
+      chose from every later summary, or use up a learning cap (automated security review of 894ef4c; learning was
+      removed, and a test holds that a parent named 'Windows' leaves "/Windows/System32" alone elsewhere).
     - A VMware snapshot's base name gives only NAME- and NAME.vmdk (`_snapshot_forms`), never NAME alone
       (Windows-000001.vmdk hid /Windows/System32), for a URL's last segment too.
     - `recovered`: f2fs-deleted and reiserfs-deleted rows (`RUNS_ONLY_PART`), and any row whose runs total less

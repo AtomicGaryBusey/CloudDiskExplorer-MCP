@@ -1062,16 +1062,15 @@ def test_a_blind_error_hides_a_parents_names_by_their_shape(monkeypatch, message
     assert srv._scrub(message) == message
 
 
-def test_parent_names_learned_from_an_image_line_are_scrubbed_later(monkeypatch):
+def test_an_image_lines_parent_name_is_hidden_there_but_never_scrubs_other_text(monkeypatch):
+    # The name comes from the image's own header (evidence): a crafted image naming "Windows" as its backing file must
+    # not make the scrub erase that word from later summaries. Errors naming a parent are blinded by their shape.
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
     monkeypatch.setattr(srv, "_saved_sources", {"case": "/cases/overlay.qcow2"})
-    monkeypatch.setattr(srv, "_parent_names", set())
-    srv._blind_info({"image": "qcow2 version 3, 1.00 GiB; backing file '/srv/Golden-Image-Q.qcow2'"})
-    assert srv._parent_names == {"/srv/Golden-Image-Q.qcow2"}
-    assert "Golden-Image-Q" not in srv._scrub("reading Golden-Image-Q.qcow2 cluster 9 failed")
-    for i in range(srv.PARENT_NAMES_MAX + 3):
-        srv._learn_parents(f"backing file 'p{i}.img'")
-    assert len(srv._parent_names) == srv.PARENT_NAMES_MAX
+    shown = srv._blind_info({"image": "qcow2 version 3, 1.00 GiB; backing file 'Windows'"})
+    assert "Windows" not in json.dumps(shown)
+    assert srv._scrub("product Windows; /Windows/System32 read") == "product Windows; /Windows/System32 read"
+    assert "'Windows'" not in srv._scrub("its backing file 'Windows' is needed")
 
 
 def test_a_url_sources_snapshot_forms_name_its_extents():
