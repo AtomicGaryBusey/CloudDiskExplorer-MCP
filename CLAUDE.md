@@ -714,10 +714,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     - A parent or backing file cdexp could not open is named in its error, not in an image line: under
       HIDE_SOURCES `_scrub` first hides, by their shape (`_blind_parent_errors`), the candidates inside "could not
       be opened (...)" and the name after "it names", "its locator names", "backing file" and "a snapshot of"
-      (vmdk._find_parent, qcow._open_backing, vhd, vhdx). Names in image lines are never learned into the scrub:
-      they come from the image's own header (evidence), so a crafted image could make the scrub erase any word it
-      chose from every later summary, or use up a learning cap (automated security review of 894ef4c; learning was
-      removed, and a test holds that a parent named 'Windows' leaves "/Windows/System32" alone elsewhere).
+      (vmdk._find_parent, qcow._open_backing, vhd, vhdx). A name an image line quotes as a parent comes from the
+      image's own header (evidence): learned whole, a crafted image could make the scrub erase any word from later
+      summaries (automated review of 894ef4c); not learned, an error while reading an open parent shows it (review of
+      32c51ec). So only names ending in a disk image's extension (PARENT_EXTENSIONS) are learned, at most 256, and
+      only their full path and file name are scrubbed, never the stem (`_parent_forms`). Tests hold that parents
+      named 'Windows' or 'Program Files' change nothing elsewhere, and that Golden-Image-Q.qcow2 is hidden whole while
+      "the Golden-Image-Q project" stays.
     - A VMware snapshot's base name gives only NAME- and NAME.vmdk (`_snapshot_forms`), never NAME alone
       (Windows-000001.vmdk hid /Windows/System32), for a URL's last segment too.
     - `recovered`: f2fs-deleted and reiserfs-deleted rows (`RUNS_ONLY_PART`), and any row whose runs total less

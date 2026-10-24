@@ -1067,10 +1067,26 @@ def test_an_image_lines_parent_name_is_hidden_there_but_never_scrubs_other_text(
     # not make the scrub erase that word from later summaries. Errors naming a parent are blinded by their shape.
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
     monkeypatch.setattr(srv, "_saved_sources", {"case": "/cases/overlay.qcow2"})
-    shown = srv._blind_info({"image": "qcow2 version 3, 1.00 GiB; backing file 'Windows'"})
-    assert "Windows" not in json.dumps(shown)
-    assert srv._scrub("product Windows; /Windows/System32 read") == "product Windows; /Windows/System32 read"
-    assert "'Windows'" not in srv._scrub("its backing file 'Windows' is needed")
+    for name, text in (("Windows", "product Windows; /Windows/System32 read"),
+                       ("Program Files", "read /Program Files/app/a.dll")):
+        shown = srv._blind_info({"image": f"qcow2 version 3, 1.00 GiB; backing file '{name}'"})
+        assert name not in json.dumps(shown)
+        assert srv._scrub(text) == text
+        assert f"'{name}'" not in srv._scrub(f"its backing file '{name}' is needed")
+
+
+def test_an_image_file_named_as_a_parent_is_scrubbed_whole_from_later_errors(monkeypatch):
+    # An error raised while reading an open parent names it with no shape to blind, so a name ending in an image
+    # extension is learned, but only whole: its stem elsewhere stays, and the learning stops at its cap.
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"case": "/cases/overlay.qcow2"})
+    srv._blind_info({"image": "qcow2 version 3, 1.00 GiB; backing file '/srv/Golden-Image-Q.qcow2'"})
+    assert "Golden-Image-Q.qcow2" not in srv._scrub("reading /srv/Golden-Image-Q.qcow2 cluster 9 failed")
+    assert "Golden-Image-Q.qcow2" not in srv._scrub("reading Golden-Image-Q.qcow2 cluster 9 failed")
+    assert srv._scrub("the Golden-Image-Q project") == "the Golden-Image-Q project"
+    for i in range(srv.PARENT_NAMES_MAX + 3):
+        srv._learn_parents(f"backing file 'parent-{i:04}.img'")
+    assert len(srv._parent_names) == srv.PARENT_NAMES_MAX
 
 
 def test_a_url_sources_snapshot_forms_name_its_extents():

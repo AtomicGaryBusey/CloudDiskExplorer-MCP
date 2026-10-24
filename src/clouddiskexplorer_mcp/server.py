@@ -723,13 +723,16 @@ def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | No
     group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
     hide = _hide_sources()
     key = (hide, tuple(sorted(secrets.items())),
-           tuple(sorted((_saved_sources or {}).items())) if hide else ())
+           (tuple(sorted((_saved_sources or {}).items())), tuple(sorted(_parent_names))) if hide else ())
     if key not in _scrub_memo:
         names = [*(_saved_sources or {}), *secrets]
         places: dict[str, str] = {}
         if hide:
             for description in (_saved_sources or {}).values():
                 for form in _description_forms(description):
+                    places.setdefault(form, HIDDEN_SOURCE)
+            for name in sorted(_parent_names):
+                for form in _parent_forms(name):
                     places.setdefault(form, HIDDEN_SOURCE)
         for ref, url in secrets.values():  # a secret's own placeholder wins over the blind one
             for form in _url_forms(url, host_too=hide, secret=True):
@@ -831,10 +834,34 @@ _ERROR_CANDIDATES = re.compile(r"(could not be opened \().*?(\)(?:; it(?:s locat
 # A quoted name after any of these; vhd's and vhdx's unquoted KEY=PATH list after "it names" up to its "; give".
 _ERROR_NAMED = re.compile(r"\b(it names|its locator names|backing file|a snapshot of) " + _QUOTED
                           + r"|\b(it names|its locator names) (?!['\"(])[^;]+?(?=; give a folder|$)")
-# Parents' and backing files' names are not learned from image lines into the scrub: those names come from the image's
-# own header, which is evidence, so a crafted image could make the scrub erase any word it chose from every later
-# summary, or use up a learning cap (automated security review of 894ef4c). The errors that name them are blinded by
-# their shape instead (_blind_parent_errors), and the image line by _IMAGE_PARENT.
+# A parent's or backing file's name in an image line comes from the image's own header, which is evidence. Learned
+# whole into the scrub, a crafted image could make it erase any word it chose from every later summary (automated
+# security review of 894ef4c); not learned, an error raised while reading an open parent ("reading base.qcow2 ...")
+# would show it (the review of 32c51ec). So only a name ending in a disk image's extension is learned, and only its
+# full path and file name are scrubbed, never its stem: hiding "Windows.vhd" is harmless where "Windows" is not. Errors
+# for a parent cdexp could not open are blinded by their shape (_blind_parent_errors), the image line by _IMAGE_PARENT.
+PARENT_EXTENSIONS = (".vhd", ".vhdx", ".avhd", ".avhdx", ".vmdk", ".qcow2", ".qcow", ".img", ".raw", ".dd", ".vdi",
+                     ".bin", ".001", ".e01", ".aff")
+_parent_names: set[str] = set()
+PARENT_NAMES_MAX = 256  # past it nothing more is learned: under HIDE_SOURCES only, so a name shown is an eval hint
+
+
+def _learn_parents(text: str) -> None:
+    """The image-file names an image line quotes as a parent or backing file, for scrubbing later errors."""
+    for m in _IMAGE_PARENT.finditer(text):
+        try:
+            name = ast.literal_eval(m[2])
+        except (ValueError, SyntaxError):
+            continue
+        if (isinstance(name, str) and name.casefold().endswith(PARENT_EXTENSIONS)
+                and len(name.rstrip("/").rsplit("/", 1)[-1]) >= _SCRUB_SHORTEST + 4
+                and len(_parent_names) < PARENT_NAMES_MAX):
+            _parent_names.add(name)
+
+
+def _parent_forms(name: str) -> set[str]:
+    """A learned parent's full path and file name, never its stem (see above)."""
+    return {name, name.rstrip("/").rsplit("/", 1)[-1]}
 
 
 def _blind_parent_errors(text: str) -> str:
@@ -845,6 +872,7 @@ def _blind_parent_errors(text: str) -> str:
 
 def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
+    _learn_parents(text)
     text = _IMAGE_PARTS.sub(r"\1 (part names hidden by this server's configuration)", text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
