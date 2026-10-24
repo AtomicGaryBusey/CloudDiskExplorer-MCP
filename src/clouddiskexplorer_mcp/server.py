@@ -1553,13 +1553,29 @@ BURN_CDROM_NOTE_XP = ("these rows' targets are on a CD or DVD drive: that shows 
 
 # Round 28, item 3: the explorer kind's CD Burning row (DefaultToMastered, "burn like a USB flash drive (Live File
 # System)", its key written after the last burn) was read as the method of every burn before it.
-BURN_SETTING_NOTE = ("the CD Burning row's DefaultToMastered is the type Windows offers for the next disc unless "
-                     "asked: its key_written is when a value of that key was last written (the setting chosen, or the "
-                     "writer), so it dates that choice, not the type of burns made before it. An earlier burn's type "
-                     "shows in its own traces: a mastered burn makes DAT#####.tmp, FIL#####.tmp and POST#####.tmp in "
-                     "the user's temporary folder, AppData/Local/Temp (kind journal by those names), at the times of "
-                     "the System log's cdrom records (kind evtx, providers [\"cdrom\"]); a Live File System disc is "
-                     "timed by its own file system instead")
+# Round 33, item 4: with this note on two pages, the report still gave the setting's type (Live File System) as the
+# type of every burn, the mastered ones included. The verdict is said first, plainly.
+BURN_TYPE_VERDICT = ("the working files DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the user's temporary folder "
+                     "(AppData/Local/Temp) are made by a mastered burn, so a burn with those files was mastered, "
+                     "whatever the CD Burning setting says now")
+BURN_SETTING_NOTE = ("the CD Burning row's key_written dates only the last change of that choice (DefaultToMastered: "
+                     "the type Windows offers for the next disc unless asked), not the type of burns made before it; "
+                     + BURN_TYPE_VERDICT + ". An earlier burn's type shows in its own traces: those working files "
+                     "(kind journal by those names), at the times of the System log's cdrom records (kind evtx, "
+                     "providers [\"cdrom\"]); a Live File System disc is timed by its own file system instead")
+# Round 33, item 4: on a finished evtx job (or its page) holding the cdrom provider's records.
+CDROM_TYPE_NOTE = ("the cdrom provider's records here mark a disc drive taken for exclusive access, as burning programs "
+                   "do while they write. " + BURN_TYPE_VERDICT[0].upper() + BURN_TYPE_VERDICT[1:] + " (its "
+                   "key_written dates only the last change of that choice): kind journal by those names, with no "
+                   "under, finds them around these records' times")
+
+
+def _cdrom_type_note(rows: list[Any]) -> dict[str, str]:
+    """CDROM_TYPE_NOTE where an evtx row's provider is cdrom (matched only, never echoed)."""
+    if any(isinstance(r, dict) and isinstance(r.get("provider"), str) and r["provider"].casefold() == "cdrom"
+           for r in rows):
+        return {"cdrom_type_note": CDROM_TYPE_NOTE}
+    return {}
 
 
 def _burn_setting_note(rows: list[Any]) -> dict[str, str]:
@@ -1706,6 +1722,12 @@ NEXT_WHY = {
                  "XP's System log can name the machine's network configuration (DHCP leases with IP addresses) and "
                  "services; its Security log logons; each with its time, and logs cleared and shutdowns too; cost: "
                  "seconds to a few minutes, by the logs' size"),
+    # Round 33, item 5: on the XP laptop the agent followed cdexp_network's where_else (prose) and never ran evtx, the
+    # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
+    "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
+                  "/Windows/System32/config: the System log's DHCP entries can name the address this machine was "
+                  "given, and when; evtx reads them with no options (read its rows with where {\"provider\": "
+                  "\"dhcp\"}); cost: seconds to a few minutes, by the logs' size"),
     "browser-ie": ("this volume has no Vista-or-later event logs (an older Windows), and holds Internet Explorer's "
                    "History.IE5 index.dat files: browser-history reads them with no options: the sites each user "
                    "visited, with their times, and other browsers' history too; cost: seconds, by the files' size"),
@@ -1724,7 +1746,7 @@ NEXT_WHY = {
 }
 NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "search-index-path": "search-index",
              "search-index-indexed-only": "search-index", "search-index-indexed-rows": "search-index", "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
-             "pcap-content": "pcap", "evtx-evt": "evtx", "browser-ie": "browser-history",
+             "pcap-content": "pcap", "evtx-evt": "evtx", "evtx-dhcp": "evtx", "browser-ie": "browser-history",
              "clock-changes-zone": "clock-changes",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
@@ -1734,15 +1756,17 @@ NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
 # Whys whose call takes other options than their kind's NEXT_OPTIONS (round 30: evtx with none, for XP's .evt).
-WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "browser-ie": {}}
+WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "browser-ie": {}}
 NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "journal-names", "evtx-evt": "evtx-evt",
+                "evtx-dhcp": "evtx-evt",
                 "browser-ie": "browser-index-dat",
                 "pcap-content": PCAP_AGENTS_FEATURE}
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
              "evtx-read", "journal-burn", "sticky-notes", "sticky-notes-run", "google-drive", "doc-meta-recovered",
-             "packages", "pcap-content", "pcap", "evtx-evt", "browser-ie", "clock-changes-zone", "clock-changes")
+             "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
+             "clock-changes")
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -1954,7 +1978,7 @@ NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-d
          "search-index-recovered": ("search-db",), "search-index-path": ("search-db", "outlook"),
          "search-index-indexed-only": ("search-db",), "search-index-indexed-rows": ("search-db",),
          "sticky-notes-run": ("sticky-file",), "doc-meta-recovered": ("recovery-fs",), "packages": ("linux-packages",),
-         "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "browser-ie": ("xp-index-dat",),
+         "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
          "clock-changes-zone": ("vista",), "clock-changes": ("vista",)}
 XP_EVT_FOLDER = "/windows/system32/config/"  # casefolded: where XP keeps SysEvent.Evt and the others
 IE_HISTORY = "/history.ie5/"  # casefolded: a folder of IE 4-9's history index.dat files
@@ -4533,9 +4557,59 @@ async def _free_search_pointer(disk: str, volume: str, pattern: Any, regex: bool
             return ""
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return ""
-    call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "free-search",
-                                                        "options": {"text": texts, "ignore_case": not case_sensitive}}}
+    call: dict[str, Any] = {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": disk, "volume": volume, "kind": "free-search",
+        "options": {"text": texts, "ignore_case": not case_sensitive}}}
+    why = await _free_search_why(disk, volume)
+    if why:
+        call["why"] = why
     return FREE_SEARCH_POINTER + json.dumps(call)
+
+
+# Round 33, item 6: the free-search pointer came with no estimate of its own; it ran at about 4 MiB/s over 28.8 GB
+# (some 2 hours) and was cancelled. Its why sizes it: the volume's free space where cdexp's metadata gives it (free
+# blocks and block size), else the volume's size, at the pace measured or probed on the disk, or the typical one.
+FREE_SEARCH_LONG = 1800  # seconds: a run over twice this is said to be long
+
+
+async def _free_search_why(disk: str, volume: str) -> str:
+    """free-search's why with its time estimate, or "" when no size is known. Never the reason the refusal fails."""
+    try:
+        space, what = None, ""
+        try:
+            meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+        except CdexpApiError:
+            meta = None
+        fields = meta.get("fields") if isinstance(meta, dict) else None
+        if isinstance(fields, dict):
+            free, block = _number(fields.get("free_blocks")), _number(fields.get("block_size"))
+            if isinstance(free, int) and isinstance(block, int) and free >= 0 and block > 0:
+                space, what = free * block, "free space"
+        if space is None:
+            size = await _volume_size(disk, volume)
+            if isinstance(size, (int, float)) and size > 0:
+                space, what = int(size), "size (cdexp gives no free space for it here; the free space is at most that)"
+        if space is None:
+            return ""
+        measured, probed = _search_pace.get(disk), _probed_pace.get(disk)
+        if measured:
+            rate, how = measured, "the pace measured on this disk by an earlier search here"
+        elif probed:
+            rate, how = min(probed[0], SEARCH_SCAN_RATE), "the pace a probe of this disk read at"
+        elif await _disk_place(disk) == "local":
+            rate, how = SEARCH_LOCAL_RATE, "a local source's typical pace, none measured here"
+        else:
+            rate, how = SEARCH_NETWORK_RATE, "a typical pace over a network, none measured here"
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return ""
+    seconds = space / rate
+    why = (f"free-search reads the volume's free blocks: this volume's {what} is {space} bytes "
+           f"({space / (1 << 30):.1f} GiB); at about {rate / 1e6:.2f} MB/s ({how}) it takes about "
+           f"{max(1, round(seconds / 60))} minutes")
+    if seconds > 2 * FREE_SEARCH_LONG:
+        why += (f", over twice the {FREE_SEARCH_LONG // 60} minutes a run should take: start it only if the answer is "
+                "worth that wait (follow it with cdexp_job_status, stop it with cdexp_cancel_job)")
+    return why
 
 
 async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_seconds: int = 300,
@@ -5967,6 +6041,7 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
                               "and on Windows XP the wireless networks (profiles with source WZC, cdexp "
                               "a9fb3b4+; older builds: SOFTWARE\\Microsoft\\WZCSVC with cdexp_registry). XP keeps no "
                               "adapter MAC in the registry")
+        _merge_calls(data, await _offer_on(disk, volume, "evtx-dhcp"))  # round 33, item 5
     return data
 
 
@@ -6573,7 +6648,16 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
                 named += captures
     except (CdexpApiError, CdexpStartError):
         pass
+    # Round 33, item 3: sticky-notes was offered six times in one run and never run; triage is always read. Where the
+    # volume holds a StickyNotes.snt where sticky-notes reads it (the cached check), a line saying so, near the top.
+    sticky: dict[str, str] = {}
+    try:
+        if "sticky-notes" in (await _features() or []) and await _volume_has(disk, volume, "sticky-file"):
+            sticky["sticky_notes"] = TRIAGE_STICKY_PRESENT
+    except Exception:  # noqa: BLE001 - never the reason triage fails
+        pass
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type, **hint,
+                              **sticky,
                               "deleted": deleted, "anomalies": anomalies, "anomalies_checked": checked,
                               "suggested_analyses": suggestions,
                               # Round 27: packages was in suggested_analyses only, and never run (eggdrop missed).
@@ -6668,6 +6752,8 @@ async def _triage_windows(disk: str, volume: str) -> list[str]:
 TRIAGE_EXPLORER = ("explorer (each user's Explorer lists: words searched for, paths typed in the address bar, Run "
                    "commands, documents opened, files opened and saved by programs, and the disc burning setting)")
 TRIAGE_STICKY = "sticky-notes (Sticky Notes' StickyNotes.snt: the notes' text, deleted notes' traces too)"
+TRIAGE_STICKY_PRESENT = ("a Sticky Notes file is present (a StickyNotes.snt where sticky-notes reads it): kind "
+                         "sticky-notes reads its notes and times (seconds)")
 TRIAGE_GDRIVE = ("google-drive (Google Drive's desktop client before Drive for desktop: its sync log's events and its "
                  "databases' rows, uploads, downloads, shares and deletions, live and deleted)")
 
@@ -8086,7 +8172,7 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = await _finished(job)
-        top = {k: job[k] for k in STICKY_TOP if isinstance(job, dict) and k in job}  # round 32, item 2
+        top = {k: job[k] for k in STICKY_TOP + BURN_TOP if isinstance(job, dict) and k in job}  # round 32, item 2
         started = {"_untrusted": UNTRUSTED, **top, **started, "job": job, **_wait_report(job, waited)}
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
@@ -8797,6 +8883,82 @@ def _sticky_found(analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
     return {key: n, "sticky_found_note": STICKY_FOUND_NOTE}
 
 
+# Round 33, item 1: the agent folded DAT*.tmp, FIL*.tmp and POST*.tmp into its own journal of 23 name patterns, then
+# read it only through wheres that left .tmp out, and the burn working files (round 32: all four burns' sets) were
+# never seen. A finished journal whose rows hold such names says how many, first, with where to read them; a where
+# that drops every one of them says so.
+BURN_FILE_NAME = re.compile(r"(?:dat|fil|post)[0-9]{5}\.tmp", re.IGNORECASE)
+BURN_FILES_SECONDS = 20.0  # reading a long journal's rows for burn_files stops after this long (then *_at_least)
+BURN_FILES_CACHE_MAX = 256
+_burn_files_cache: dict[tuple[Any, str], tuple[int, bool]] = {}  # (generation, job) -> (count, every row read)
+BURN_FILES_WHERE = {"name": {"any": [".tmp"]}, "path": {"any": ["/DAT", "/FIL", "/POST"]}}
+BURN_FILES_NOTE = ("burn_files counts this journal's rows for files named as Windows' own burning names its working "
+                   "files (DAT#####.tmp, FIL#####.tmp, POST#####.tmp): a mastered burn makes them in the user's "
+                   "temporary folder (AppData/Local/Temp) while it writes a disc and removes them as it ends, so "
+                   "their times bracket each burn (other programs can use such names too). A where that leaves out "
+                   ".tmp names or paths drops them: cdexp_job_results with where "
+                   + json.dumps(BURN_FILES_WHERE) + " reads them")
+BURN_FILES_DROPPED_NOTE = ("this where left out every one of the rows read named as Windows' burning names its working "
+                           "files (burn_files_dropped counts them: DAT#####.tmp, FIL#####.tmp, POST#####.tmp, made by a "
+                           "mastered burn in the user's temporary folder, AppData/Local/Temp); their times bracket each "
+                           "burn: where " + json.dumps(BURN_FILES_WHERE) + " reads them")
+BURN_TOP = ("burn_files", "burn_files_at_least", "burn_files_note")
+
+
+def _is_burn_file(row: Any) -> bool:
+    """Whether a journal row names a file as Windows' burning names its working files (by name, or else path)."""
+    if not isinstance(row, dict):
+        return False
+    name = row.get("name")
+    if not isinstance(name, str):
+        path = row.get("path")
+        name = path.replace("\\", "/").rsplit("/", 1)[-1] if isinstance(path, str) else None
+    return isinstance(name, str) and BURN_FILE_NAME.fullmatch(name) is not None
+
+
+def _count_burn_files(rows: list[Any]) -> int:
+    return sum(1 for r in rows if _is_burn_file(r))
+
+
+async def _burn_files(job_id: str, analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
+    """burn_files (or burn_files_at_least, when not every row could be read) and BURN_FILES_NOTE for a finished
+    journal whose rows name burn working files; {} otherwise. rows are the job's first rows; the rest are read in
+    pages (up to JOB_ROWS_READ_MAX, within BURN_FILES_SECONDS), once per job. A count and fixed text only."""
+    if analysis != "journal" or not isinstance(rows, list):
+        return {}
+    try:
+        key = (await client.generation(), job_id)
+        held = _burn_files_cache.get(key)
+        if held is None:
+            count, read = _count_burn_files(rows), len(rows)
+            whole = not isinstance(total, int) or read >= total
+            deadline = time.monotonic() + BURN_FILES_SECONDS
+            number = None
+            while not whole and read < JOB_ROWS_READ_MAX and time.monotonic() < deadline:
+                number = number or await _job_in(job_id)
+                page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
+                more = page.get("rows") or [] if isinstance(page, dict) else []
+                if not more:
+                    break
+                count += await asyncio.to_thread(_count_burn_files, more)
+                read += len(more)
+                whole = read >= total
+            held = (count, whole)
+            _keep_burn_files(key, held)
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    count, whole = held
+    if not count:
+        return {}
+    return {"burn_files" if whole else "burn_files_at_least": count, "burn_files_note": BURN_FILES_NOTE}
+
+
+def _keep_burn_files(key: tuple[Any, str], held: tuple[int, bool]) -> None:
+    _burn_files_cache[key] = held
+    while len(_burn_files_cache) > BURN_FILES_CACHE_MAX:
+        del _burn_files_cache[next(iter(_burn_files_cache))]
+
+
 def _sticky_rows_note(analysis: Any, rows: list[Any]) -> dict[str, str]:
     """STICKY_ROWS_NOTE when sticky-notes rows with text are shown."""
     if analysis == "sticky-notes" and any(isinstance(r, dict) and r.get("text") not in (None, "") for r in rows):
@@ -8841,6 +9003,7 @@ async def _finished(job: Any) -> Any:
         out.update(await _drive_both_note(job, out.get("next_calls")))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
+        out.update(_cdrom_type_note(rows))
         out.update(await _clock_note())
         _merge_calls(out, await _offer_on(job.get("disk"), job.get("volume"), "clock-changes"))  # round 31, item 5
         if _job_options.get(str(job.get("id")), {}).get("sort") != "time":
@@ -8873,7 +9036,8 @@ async def _finished(job: Any) -> Any:
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
-    out = {**_sticky_found(analysis, rows, page.get("total")), **out}
+    out = {**_sticky_found(analysis, rows, page.get("total")),
+           **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")), **out}  # round 33, item 1
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
@@ -9176,11 +9340,19 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
     if test.not_prefix is not None and any(text.startswith(v.casefold()) for v in _listed(test.not_prefix)):
         return False
     if test.contains is not None or test.not_contains is not None:
-        # A list cell's elements; any other cell is read as a list of that one value.
+        # A list cell's elements; any other cell is read as a list of that one value. Round 33, item 2: on a text
+        # cell, a text value is looked for inside it, ignoring case ({"path": {"contains": ".tmp"}} matched no row,
+        # as it asked for the whole path to equal ".tmp"); true, false and numbers are still equality.
         elements = cell if isinstance(cell, list) else [cell]
-        if test.contains is not None and not all(any(_equal(e, v) for e in elements) for v in _listed(test.contains)):
+
+        def holds(v: Any) -> bool:
+            if isinstance(cell, str) and isinstance(v, str):
+                return v.casefold() in text
+            return any(_equal(e, v) for e in elements)
+
+        if test.contains is not None and not all(holds(v) for v in _listed(test.contains)):
             return False
-        if test.not_contains is not None and any(_equal(e, v) for v in _listed(test.not_contains) for e in elements):
+        if test.not_contains is not None and any(holds(v) for v in _listed(test.not_contains)):
             return False
     if test.any_ is not None:
         # Any of the texts inside the cell, ignoring case; in a list cell, inside any one element.
@@ -9258,8 +9430,9 @@ async def cdexp_job_results(
             "(UTC with Z: {\"time\": {\"gte\": \"2008-05-01T00:00:00Z\", \"lt\": \"2008-05-02T00:00:00Z\"}}); a "
             "{\"not\": \"text\"} does not contain it ({\"not\": [\"A\", \"B\"]}: contains none of them); "
             "{\"prefix\": \"/windows/\"} starts with it, {\"not_prefix\": \"/windows/\"} (or a list) does not "
-            "(ignoring case); for a list column (journal reasons) {\"contains\": V} has an element equal to V (a "
-            "list: each one), {\"not_contains\": V} none (a list: none of them); {\"any\": [\"A\", \"B\"]} contains "
+            "(ignoring case); {\"contains\": V}: on a list column (journal reasons) an element equal to V, on a text "
+            "column V inside the text, ignoring case (a list: each one), {\"not_contains\": V} neither (a list: none "
+            "of them); {\"any\": [\"A\", \"B\"]} contains "
             "any of these texts, ignoring case (a list column: an element containing one); {\"exists\": true} not null, "
             "{\"exists\": false} null or absent. A number or true/false alone is eq ({\"event_id\": 1}). A null cell "
             "passes only exists: false, never not, not_prefix, not_in or not_contains. Example: {\"event_id\": "
@@ -9321,7 +9494,8 @@ async def cdexp_job_results(
     if scan:
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
-                         time.monotonic() + JOB_WHERE_SECONDS, where, distinct)
+                         time.monotonic() + JOB_WHERE_SECONDS, where, distinct,
+                         burn=where is not None and page.get("analysis") == "journal")
         read = 0
         # Round 27: the rows read from the start for where are the ones next_calls reads (_job_wanted_of): what they
         # call for is taken here, so that they are not read twice.
@@ -9350,6 +9524,11 @@ async def cdexp_job_results(
         scan_left = max(0.0, found.deadline - time.monotonic())
         extra = {"matched": found.count, "rows_read": read, "capped": rows_from + read < total, **found.report(),
                  **epoch}
+        if found.burn_seen and not found.burn_passed:  # round 33, item 1: the where dropped every one of them
+            extra["burn_files_dropped"] = found.burn_seen
+            extra["burn_files_dropped_note"] = BURN_FILES_DROPPED_NOTE
+        if found.burn and not rows_from and not found.timed_out and read >= total:
+            _keep_burn_files((await client.generation(), job_id), (found.burn_seen, True))
         if rows_from:
             extra["rows_from"] = rows_from
         if found.timed_out:
@@ -9391,6 +9570,8 @@ async def cdexp_job_results(
     extra.update(_shadow_note(rows))
     if page.get("analysis") == "mail" and total == 0:
         extra.update(_mail_files_empty(_job_options.get(job_id, {})))
+    if page.get("analysis") == "evtx":
+        extra.update(_cdrom_type_note(rows))
     if page.get("analysis") == "evtx" and _out_of_time_order(rows):
         extra["evtx_sort_note"] = EVTX_SORT_NOTE
     if page.get("analysis") == "ext-deleted" and not offset:
@@ -9484,7 +9665,10 @@ async def cdexp_job_results(
     if isinstance(count, int) and count and offset >= count:
         extra["past_end_note"] = (f"offset {offset} is past the last {'matching ' if where else ''}row: there are "
                                   f"{count}, so the last is at offset {count - 1}")
-    out = {"_untrusted": UNTRUSTED, **page, "offset": offset, "rows": rows, **extra,
+    # Round 33, item 1: a journal's first page says first how many of its rows name burn working files.
+    burn = (await _burn_files(job_id, page.get("analysis"), [] if scan else whole, total)
+            if offset == 0 and page.get("analysis") == "journal" else {})
+    out = {"_untrusted": UNTRUSTED, **burn, **page, "offset": offset, "rows": rows, **extra,
            "next_offset": end if end < count else None}
     if extra.get("timed_out"):
         out["capped_note"] = _timed_out_note()
@@ -9949,21 +10133,12 @@ INSIDE_VALUES_SHOWN, INSIDE_VALUE_CHARS = 10, 64
 WHERE_ABSENT_NOTE = ("an eq or in test of where_absent_columns matched no row read, and none of its text values is in "
                      "any of that column's cells read, whole or inside, ignoring case: a plain string or an any test of "
                      "them would match nothing there either. The text may be in another column, or written otherwise")
-WHERE_CONTAINS_NOTE = ("no row matched, and the cells read of where_contains_text_columns are text, not lists: contains "
-                       "and not_contains compare a list cell's elements whole (journal reasons), so on a text cell "
-                       "{\"contains\": V} asks for the whole text to equal V (with a list, to equal every one of "
-                       "them). For text inside a cell give that column a plain string (one text, contained, ignoring "
-                       "case), {\"any\": [\"A\", \"B\"]} for any of several, or {\"not\": [\"A\", \"B\"]} for none "
-                       "of them; in is whole-value equality too")
-WHERE_NOT_CONTAINS_NOTE = ("the cells read of where_contains_text_columns are text, not lists: not_contains compares a "
-                           "list cell's elements whole (journal reasons), so on a text cell it leaves out only a cell "
-                           "whose whole text equals a value given, and a cell holding that text inside it still "
-                           "passes. For cells that do not contain a text, give {\"not\": \"text\"} (or {\"not\": [\"A\", "
-                           "\"B\"]} for none of them)")
-WHERE_CONTAINS_ALL_NOTE = ("no row matched, and where_contains_all_columns were given contains with several values on "
-                           "list cells: contains with a list asks for an element equal to each one, all of them in one "
-                           "row. For rows having any one of them, give {\"any\": [\"A\", \"B\"]} (an element "
-                           "containing any of the texts, ignoring case)")
+# Round 33, item 2: contains and not_contains on a text cell look for the text inside it (they compared the whole
+# text, and round 23's and round 25's notes explained that after the fact); the notes on it are gone with it.
+WHERE_CONTAINS_ALL_NOTE = ("no row matched, and where_contains_all_columns were given contains with several values: "
+                           "contains with a list asks for each one, all of them in one row (on a list cell an element "
+                           "equal to each, on a text cell each text inside it). For rows having any one of them, give "
+                           "{\"any\": [\"A\", \"B\"]} (containing any of the texts, ignoring case)")
 # Round 21 review: {"recovered": true} on a text column matched nothing, silently.
 WHERE_BOOL_NOTE = ("an eq test of true or false matched no row, and the cells read in where_bool_columns hold no "
                    "true or false: true and false match only true and false cells. For a cell that is set (not "
@@ -9992,23 +10167,20 @@ class _Matched:
     first-th to before the last-th (the page asked for). Fed in a worker thread; past the deadline it stops."""
 
     def __init__(self, first: int, last: int, deadline: float, where: dict[str, Any] | None = None,
-                 distinct: str | None = None):
+                 distinct: str | None = None, burn: bool = False):
         self.first, self.last, self.deadline = first, last, deadline
         self.count, self.kept, self.timed_out = 0, [], False
+        # Round 33, item 1: on a journal, the rows read that name burn working files, and how many of them passed.
+        self.burn, self.burn_seen, self.burn_passed = burn, 0, 0
         where = where or {}
         # Diagnostics. Columns tested with eq or in, and whether that test (alone) held in any row read, or else
         # whether one of its text values was found inside a cell (case ignored): eq and in compare whole values.
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
         self.whole_hit: set[str] = set()
         self.inside: dict[str, list[str]] = {}  # column -> the eq or in values found inside its cells, in order found
-        # Round 23: {"url": {"contains": ["mail", "proton"]}} on a text column matched nothing, silently: contains and
-        # not_contains compare a list cell's elements whole. Columns so tested, and those whose cells read were text.
-        self.contained = {k for k, t in where.items()
-                          if isinstance(t, WhereTest) and (t.contains is not None or t.not_contains is not None)}
-        self.contained_text: set[str] = set()
-        self.not_contained = {k for k, t in where.items() if isinstance(t, WhereTest) and t.not_contains is not None}
         # Round 24: {"reasons": {"contains": ["A", "B"]}} on a list column asks for both, and matched 0 with no word.
-        # Columns tested with contains of two or more values, and those whose cells read were lists.
+        # Columns tested with contains of two or more values, and those whose cells read were lists or text (round
+        # 33: contains looks inside text cells too).
         self.contained_all = {k for k, t in where.items()
                               if isinstance(t, WhereTest) and isinstance(t.contains, list) and len(t.contains) > 1}
         self.contained_lists: set[str] = set()
@@ -10057,12 +10229,8 @@ class _Matched:
                 if left:
                     text = _cell_text(cell)
                     found += [v for v in left if v.casefold() in text]
-        for key in self.contained - self.contained_text:
-            cell = _cell(row, key)
-            if isinstance(cell, str):
-                self.contained_text.add(key)
         for key in self.contained_all - self.contained_lists:
-            if isinstance(_cell(row, key), list):
+            if isinstance(_cell(row, key), (list, str)):
                 self.contained_lists.add(key)
         if passed or not self.null_dropped:
             return
@@ -10082,7 +10250,7 @@ class _Matched:
 
     def feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         """Match rows in order; the number of rows looked at (fewer than given once the deadline has passed)."""
-        diagnose = bool(self.whole or self.null_dropped or self.texted or self.contained)
+        diagnose = bool(self.whole or self.null_dropped or self.texted or self.contained_all)
         for i, row in enumerate(rows):
             if i % 256 == 0 and time.monotonic() > self.deadline:
                 self.timed_out = True
@@ -10090,6 +10258,9 @@ class _Matched:
             passed = all(_passes(_cell(row, key), test) for key, test in where.items())
             if diagnose:
                 self._diagnose(row, where, passed)
+            if self.burn and _is_burn_file(row):
+                self.burn_seen += 1
+                self.burn_passed += passed
             if passed:
                 if self.distinct is not None:
                     self._tally(row)
@@ -10116,13 +10287,6 @@ class _Matched:
         if absent:
             out["where_absent_columns"] = absent
             out["where_absent_note"] = WHERE_ABSENT_NOTE
-        # Round 25: {"file": {"not_contains": "btmp"}} on a text column matched all 1,316 rows, btmp's included, with no
-        # word: on text, not_contains leaves out only a cell equal to it whole. Said whatever the count.
-        contained = (sorted(self.contained_text) if self.count == 0
-                     else sorted(self.contained_text & self.not_contained))
-        if contained:
-            out["where_contains_text_columns"] = contained
-            out["where_contains_note"] = WHERE_CONTAINS_NOTE if self.count == 0 else WHERE_NOT_CONTAINS_NOTE
         every = sorted(self.contained_lists) if self.count == 0 else []
         if every:
             out["where_contains_all_columns"] = every

@@ -291,7 +291,6 @@ async def test_contains_of_several_values_on_a_list_cell_says_it_means_all(call,
     out = await call("cdexp_job_results", job_id="1-1", where={"reasons": {"contains": ["FILE_CREATE", "RENAME_NEW_NAME"]}})
     assert out["matched"] == 0 and out["where_contains_all_columns"] == ["reasons"]
     assert out["where_contains_all_note"] == srv.WHERE_CONTAINS_ALL_NOTE and '"any"' in srv.WHERE_CONTAINS_ALL_NOTE
-    assert '"any"' in srv.WHERE_CONTAINS_NOTE
     for where in ({"reasons": {"contains": ["FILE_CREATE", "CLOSE"]}}, {"reasons": {"contains": "FILE_DELETE"}}):
         assert "where_contains_all_note" not in await call("cdexp_job_results", job_id="1-1", where=where)
 

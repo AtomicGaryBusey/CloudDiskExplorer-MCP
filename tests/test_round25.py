@@ -299,20 +299,16 @@ async def test_notes_left_out_and_next_calls_count_only_the_rows_shown(call, mon
 
 # -- 3: not_contains on a text column ---------------------------------------------------------------------------------
 
-async def test_not_contains_on_text_warns_whatever_the_count(call, monkeypatch):
+async def test_not_contains_on_text_leaves_out_a_cell_holding_it(call, monkeypatch):
+    # Round 25 warned that not_contains on text left out only a cell equal to it whole; round 33 made it look inside.
     rows = [{"file": "/var/log/btmp", "n": 1}, {"file": "/var/log/wtmp", "n": 2}]
     _job(monkeypatch, rows, "logins")
     out = await call("cdexp_job_results", job_id="1-1", where={"file": {"not_contains": "btmp"}})
-    assert out["matched"] == 2  # the text cell holding btmp still passes
-    assert out["where_contains_text_columns"] == ["file"] and out["where_contains_note"] == srv.WHERE_NOT_CONTAINS_NOTE
-    for words in ("not_contains", "whole text", '{\\"not\\": \\"text\\"}'):
-        assert words in json.dumps(srv.WHERE_NOT_CONTAINS_NOTE)
-    # contains on text that matched some rows says nothing (it asked for a whole value, and found one).
+    assert [r["n"] for r in out["rows"]] == [2] and "where_contains_note" not in out
     out = await call("cdexp_job_results", job_id="1-1", where={"file": {"contains": "/var/log/btmp"}})
     assert out["matched"] == 1 and "where_contains_note" not in out
-    # contains with no match keeps round 23's note.
-    out = await call("cdexp_job_results", job_id="1-1", where={"file": {"contains": "btmp"}})
-    assert out["where_contains_note"] == srv.WHERE_CONTAINS_NOTE
+    out = await call("cdexp_job_results", job_id="1-1", where={"file": {"contains": "BTMP"}})
+    assert [r["n"] for r in out["rows"]] == [1] and "where_contains_note" not in out
     # not_contains on a list column is what it is for: no note.
     _job(monkeypatch, [{"reasons": ["RENAME"]}, {"reasons": ["CLOSE"]}], "journal")
     out = await call("cdexp_job_results", job_id="1-1", where={"reasons": {"not_contains": "close"}})
@@ -473,7 +469,7 @@ async def test_the_google_drive_kind_is_known_to_cdexp(call):
 
 def test_no_new_text_names_an_eval_case():
     words = json.dumps([srv.ANALYSIS_HELP["google-drive"], srv.TRIAGE_GDRIVE, srv.NEXT_CALLS_NOTE, srv.NEXT_WHY,
-                        srv.NEXT_OPTIONS, srv.NOTES_LEFT_OUT_NOTE, srv.WHERE_NOT_CONTAINS_NOTE,
+                        srv.NEXT_OPTIONS, srv.NOTES_LEFT_OUT_NOTE,
                         srv.MAIL_FILES_EMPTY_NOTE, srv.SOURCE_PLACE_NOTE, srv.ELSEWHERE_NOTE,
                         srv.ANALYSIS_HELP["free-search"], srv.FREE_SEARCH_POINTER, srv.ANALYSIS_HELP["ext-deleted"],
                         srv.ANALYSIS_HELP["diff"], srv.DIFF_NOISE_NOTE, srv.TIMEZONE_EARLIER_CAUTION]).casefold()

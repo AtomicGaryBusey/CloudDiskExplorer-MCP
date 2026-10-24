@@ -1088,6 +1088,38 @@ before relying on it. When it was created, it matched an independent `ast` count
       summary.created_after_last_save (836f279).
   - Not done: XP evtx from cdexp_network, packages from an IRC port, jump list order, journal rename chains, find
     pattern lists (scorer's items 6, 7, 9-11).
+- **Round 33 (2026-10-24, server 63eeb90):** next_calls 15 offered, 8 taken (6 exact, 2 adapted), 0 false positives,
+  none after the same call ran. The `_once` pointers ("the same note as PATH", "as burn_note said in full earlier")
+  confused no agent. Linux's logins failed_logins was used. The burn working files were lost to the agent's own filter:
+  it folded DAT/FIL/POST*.tmp into a 23-pattern journal of its own, then read it only through wheres that left `.tmp`
+  out, and a `{"path": {"contains": ".tmp"}}` that matched 0 (whole-cell equality). Sticky-notes was offered 6 times
+  and never run. From its friction (`tests/test_round33.py`; 45 mutants, all killed after one survivor got a test; the
+  script is in the session scratchpad):
+  - A finished journal whose rows name burn working files (`BURN_FILE_NAME`, `(dat|fil|post)` + 5 digits + `.tmp`, on
+    name or else the path's last part) carries `burn_files` (or `burn_files_at_least`), with `BURN_FILES_NOTE` and a
+    where (`BURN_FILES_WHERE`) that reads them. These come first in the status, at offset 0 of cdexp_job_results, and
+    at the top of the started result (`BURN_TOP`). Counted over the job's rows (up to JOB_ROWS_READ_MAX, within 20 s),
+    once per job (`_burn_files_cache`; a where scan of the whole journal fills it). A where on a journal that drops
+    every such row read gives `burn_files_dropped` and `BURN_FILES_DROPPED_NOTE`.
+  - `contains` and `not_contains` on a text cell (where the value given is text) look for that text inside the cell,
+    ignoring case, and a list asks for each one. On a list cell they still test elements whole; true, false and numbers
+    are still equality. WHERE_CONTAINS_NOTE and WHERE_NOT_CONTAINS_NOTE (rounds 23 and 25, which explained
+    the old reading after a miss) are gone. WHERE_CONTAINS_ALL_NOTE now also fires on text cells. The where help says so.
+  - Triage gives `sticky_notes` (TRIAGE_STICKY_PRESENT) near its top where cdexp declares sticky-notes and the volume
+    holds a StickyNotes.snt where sticky-notes reads it (the cached `sticky-file` check).
+  - BURN_SETTING_NOTE now leads with the verdict (`BURN_TYPE_VERDICT`): the CD Burning row's key_written dates only the
+    last change of that choice, and the working files in AppData/Local/Temp are made by a mastered burn, so a burn
+    with those files was mastered whatever the setting says now. A finished evtx job, or its page, holding cdrom
+    provider rows carries `cdrom_type_note` saying the same (CDROM_TYPE_NOTE). These are generic words with no event ID.
+  - cdexp_network, when no adapter has an address, offers why `evtx-dhcp` (evtx, no options; NEEDS xp-evt, feature
+    evtx-evt). Its why names the System log's DHCP entries.
+  - The free-search pointer of a search_bytes refusal carries its own `why`. It sizes the run from the volume's free
+    space where cdexp's metadata gives free_blocks and block_size, or else from the volume's size. The pace is the one
+    measured on the disk, or else the probed one (held to SEARCH_SCAN_RATE), or else the local or network default.
+    Over twice FREE_SEARCH_LONG (30 minutes), the why says so. cdexp gives no ext free space, so ext uses the size.
+  - Not done: scorer's items 6-15 (IE history first on XP, search-index and vss google-drive counts, a 4616 probe,
+    doc-meta by_content, journal exclude_name, jump list kinds, a prefetch names mode, auth.log repeats, the smaller
+    ones).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

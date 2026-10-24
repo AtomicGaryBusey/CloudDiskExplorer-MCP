@@ -309,17 +309,16 @@ URLS = [{"n": i, "url": u, "reasons": r} for i, (u, r) in enumerate([
     ("https://news.example.com/", None)])]
 
 
-async def test_contains_on_a_text_column_that_matches_nothing_says_why(call, monkeypatch):
+async def test_contains_on_a_text_column_looks_inside_it(call, monkeypatch):
+    # Round 23 explained, in a note, that contains compared a text cell whole; round 33 made it look inside the text.
     _job(monkeypatch, URLS, "browser-history")
+    out = await call("cdexp_job_results", job_id="1-1", where={"url": {"contains": "MAIL"}})
+    assert [r["n"] for r in out["rows"]] == [0] and "where_contains_note" not in out
     out = await call("cdexp_job_results", job_id="1-1", where={"url": {"contains": ["mail", "drive"]}})
-    assert out["matched"] == 0 and out["where_contains_text_columns"] == ["url"]
-    assert out["where_contains_note"] == srv.WHERE_CONTAINS_NOTE
-    for words in ("plain string", "list cell", "whole-value"):
-        assert words in srv.WHERE_CONTAINS_NOTE
+    assert out["matched"] == 0 and out["where_contains_all_columns"] == ["url"]  # each one, as on a list cell
     counted = await call("cdexp_job_results", job_id="1-1", where={"url": {"not_contains": "x"}, "n": 7},
                          count_only=True)
-    assert counted["matched"] == 0 and counted["where_contains_note"] == srv.WHERE_CONTAINS_NOTE
-    # On list cells, or when a row matched, there is nothing to explain.
+    assert counted["matched"] == 0 and "where_contains_note" not in counted
     for where in ({"reasons": {"contains": "FILE_DELETE"}}, {"url": {"contains": "https://news.example.com/"}}):
         assert "where_contains_note" not in await call("cdexp_job_results", job_id="1-1", where=where), where
 
