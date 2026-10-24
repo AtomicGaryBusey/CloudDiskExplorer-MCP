@@ -745,7 +745,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     on the feature) on cdexp_timezone when a finding is the Windows registry's, on cdexp_open_inner, and on finished
     evtx jobs. Mail help names `kind` (mail or news) and `newsgroups` (0f13878), and says a recovered message's to,
     cc, attachments and preview filled from its Windows Search item (b79b1d0) are the index's, not the store's.
-- **Round 27 (2026-10-23)** (server 32c51ec, cdexp up to eacb154; `tests/test_round27.py`, 43 mutants, all killed;
+- **Round 27 (2026-10-23)** (server 32c51ec, cdexp up to 7e61000; `tests/test_round27.py`, 87 mutants, all killed;
   the mutation script is in the session scratchpad). next_calls: 3 distinct offers, 1 taken (the DL PC's cdrom evtx, as
   in round 26), 0 false positives, 0 self-offers: the per-volume gating holds (Hacking Case's XP got none). Q59 (the
   e-mailed space_and_earth.mp4) was found for the first time, from cdexp's Windows.edb fill of a recovered message, not
@@ -790,6 +790,38 @@ before relying on it. When it was created, it matched an independent `ast` count
     and, past a page, leaves value_hex out longest first (`_fit_stat`, `ea_values_left_out`), every hash kept;
     timeline `fractions` (c000ae1, no feature: an older cdexp ignores it) and check-times' `records` check and
     nothing-independent note (efa0fce) are in the help.
+  - **Review of e385a6f:** a whole-job scan that timed out or failed is kept with where it got to
+    (`_job_wanted`: wanted and a resume offset, None once whole) and gone on from by the next call, within that call's
+    own time (`NEXT_CALLS_SECONDS`, 15 s; for cdexp_job_results with where, what is left of where's 60 s), never from
+    row 0 again; a where scan's partial wanted is kept too, never over a scan that got further. A running job's status
+    scans nothing (`_finished` reads only done analyses). Joined cells are cut by whole entries only when every part
+    has cdexp's own entry shape (`JOINED_SHAPES`: ext-deleted's names, ext-journal's entries; earlier_names and changes
+    are cut plain), times read from that shape's group only, the count's length within the cut, and never longer than
+    the plain cut. `DOCUMENT_TYPES` includes cdexp's generic "Office Open XML package" (not "ZIP archive").
+  - cdexp 8e55e98 declares the round's features, and they gate: a journal name list (`journal-names`), timeline
+    `fractions` (`timeline-fractions`), check-times `only` "records" (`check-times-records`) and evtx `free`
+    (`evtx-free`) are refused by `_require` without them; the slack header is asked for only with `slack-layout`. evtx
+    on XP: with `evtx-evt` (4883b8f) it reads .evt logs (help says so); the cdrom burn pointer and the clock-change
+    pointers stay Vista-only. evtx `free` (40facde: carving chunks from NTFS or ext free space) is refused on a volume
+    over 4 GiB, or of unknown size, until its confirm_cost token (`_evtx_free_refusal`: an estimate from the volume's
+    size, about 20 MB/s locally and the network pace, and where the source is read from), and is never a next_call.
+  - Kind `pcap` (0f7d065, feature pcap; path only; flows, then DNS, HTTP and TLS names; no reassembly): help, a triage
+    suggestion and call where the volume holds a live .pcap/.pcapng/.cap, and a next_call from ls/find/job rows naming
+    one (needs `pcap-file`: a live capture on the volume; never its own kind). A row that is a capture by cdexp's
+    file_type or this server's signature but not named so gets `pcap_note` (pcap's default goes by extension: run it
+    with path), on next_calls and on cdexp_file_types.
+  - check-volume on FAT12/16/32 (691f1ce, feature `check-volume-fat`, `_require`d on a FAT volume, where it takes no
+    options): its checks are in the help (fat-copies, boot, fsinfo, dirty, bad, chain, cross-link, lost; lost chains'
+    first bytes are evidence); FAT triage suggests it (`TRIAGE_FAT_CHECK`), and the FAT empty-root and few-names hints
+    add `FAT_LOST_SENTENCE` (lost chains: in use but unreachable, fat-orphans' free-cluster material's counterpart)
+    where it is declared. check-volume on UDF (f982965, feature `check-volume-udf`, gated the same way through
+    `CHECK_VOLUME_FS`): anchor (one alone is a note, as an unfinalized disc has), descriptor, integrity, in the help and
+    in UDF triage (`TRIAGE_UDF_CHECK`). The FAT help also names `lost-directory` (a lost chain holding a directory:
+    FOUND.000/DIR0000 material in allocated clusters; help only).
+  - cdexp_open_inner on a transient disk (c69779d, feature `open-inner-nested`, at most 4 levels; blinded at every
+    level) is refused with `NESTED_REFUSED` without the feature. cdexp_close_inner keeps its guard (only a name cdexp
+    lists as transient and no saved disk shares) and says (`CLOSED_CHILDREN_NOTE`) that disks opened from the closed
+    one stay open and working, listing those this server opened (`opened_from_this`, from `_inner_children`).
   - conftest also resets `_job_wanted` and `_server_filters` per test (the latter is decided once per cdexp process,
     and a test mocking features decided it for the tests after it).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them

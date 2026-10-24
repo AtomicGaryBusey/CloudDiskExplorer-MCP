@@ -312,7 +312,7 @@ async def test_index_of_few_names_on_fat_or_exfat_comes_with_the_hint(call, monk
     assert built["job"]["status"] == "done" and "hint" not in built  # the floppy has enough names
     monkeypatch.setattr(srv, "TRIAGE_FEW_NAMES", 10 ** 6)
     fat = await call("cdexp_index_volume", disk="fat", volume="0", rebuild=True, wait_seconds=60)
-    assert fat["hint"] == srv.TRIAGE_FAT_HINT
+    assert fat["hint"] == srv.TRIAGE_FAT_HINT + srv.FAT_LOST_SENTENCE  # cdexp declares check-volume-fat
     exfat = await call("cdexp_index_volume", disk="exfat", volume="0", rebuild=True, wait_seconds=60)
     assert exfat["job"]["status"] == "done" and exfat["hint"] == srv.TRIAGE_EXFAT_HINT
     # fat-orphans is FAT only: cdexp refuses it on exFAT, so the exFAT hint does not send the agent there.

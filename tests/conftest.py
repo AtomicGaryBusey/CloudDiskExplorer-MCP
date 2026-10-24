@@ -292,6 +292,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_burn_noted", {})
     monkeypatch.setattr(srv, "_has_cache", {})
     monkeypatch.setattr(srv, "_job_wanted", {})
+    monkeypatch.setattr(srv, "_inner_children", {})
     # Decided once per cdexp process: a test that mocks features must not decide it for the tests after it.
     monkeypatch.setattr(srv, "_server_filters", {})
     monkeypatch.setattr(srv, "_parent_names", set())

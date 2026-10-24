@@ -5,11 +5,13 @@ with a narrowed call; journal's name as one pattern; burn and clock notes withou
 cells cut by whole entries; doc-meta's recovered named where carved files are."""
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 
 import pytest
 from conftest import ToolFailed, _indexed
-from test_round26 import BURN, EVIDENCE, GONE, Volume, _done, _features, _job, _kinds
+from test_round26 import BURN, EVIDENCE, GONE, Volume, _done, _features, _job, _kinds, _post
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -290,7 +292,7 @@ async def test_journal_name_takes_a_pattern_or_a_list(call, monkeypatch, name, s
         return {"id": 1, "kind": "analysis", "status": "running", "analysis": "journal"}
 
     monkeypatch.setattr(srv.client, "post", post)
-    _features(monkeypatch, ["journal-under"])
+    _features(monkeypatch, ["journal-under", "journal-names"])
     await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal",
                options={"name": name, "under": "/Users"})
     assert posted[-1]["name"] == sent
@@ -303,14 +305,14 @@ def test_journal_name_refuses_what_is_not_patterns(name):
 
 
 def test_journal_help_names_the_list():
-    assert "name: glob, or a list of them (any one matching; cdexp a067ed9+)" in srv.ANALYSIS_HELP["journal"]
+    assert "name: glob, or a list of them (any one matching; journal-names)" in srv.ANALYSIS_HELP["journal"]
 
 
 # -- cdexp's clock-changes windows, timezone history and evtx decoded column -------------------------------------------
 
 def test_clock_changes_help_names_events_in_window():
     text = srv.ANALYSIS_HELP["clock-changes"]
-    for words in ("events_in_window (cdexp 37dd34f+", "summary.events_in_windows", "200,000",
+    for words in ("events_in_window (feature clock-changes-windows", "summary.events_in_windows", "200,000",
                   "process, user, log, record"):
         assert words in text, words
 
@@ -357,7 +359,8 @@ def test_burn_texts_name_the_decoded_column_and_keep_the_burn_an_inference():
     for text in (srv.BURN_NOTE, srv.NEXT_WHY["evtx"]):
         assert "decoded column" in text and "exclusive access" in text and "caller" in text
     assert "a burn is still an inference" in srv.BURN_NOTE
-    assert "decoded (cdexp eacb154+" in srv.ANALYSIS_HELP["evtx"]
+    assert "decoded (evtx-decoded" in srv.ANALYSIS_HELP["evtx"] and "also NT to XP's .evt" in srv.ANALYSIS_HELP["evtx"]
+    assert len(srv.ANALYSIS_HELP["evtx"]) < 1300
 
 
 # -- 8: burn and clock notes without evtx on Windows XP ---------------------------------------------------------------
@@ -387,6 +390,8 @@ async def test_clock_note_only_where_the_evtx_logs_are(call, monkeypatch, vista)
     async def get(*segments, params=None):
         if segments[-1] == "timezone":
             return {"found": json.loads(json.dumps(found))}, {}
+        if segments == ("disks",):
+            return [{"name": "case"}], {}
         return volume.answer(segments, params)
 
     monkeypatch.setattr(srv.client, "get", get)
@@ -412,22 +417,51 @@ LIKELY_FROM = "the only name first seen after this inode's file was made (2019-1
 def test_names_are_cut_by_whole_entries_nearest_the_rows_times():
     row = {"inode": 1, "created": "2019-10-05T11:11:29.000000000Z", "names": " | ".join([EARLY, LATE, EARLY2]),
            "likely_from": LIKELY_FROM, "recovery": "y" * 300}
-    (shown,), cut = srv._cut_cells([row], len(LATE) + 10)
+    (shown,), cut = srv._cut_cells([row], len(LATE) + 60)
     assert shown["names"] == LATE + " [2 of 3 entries left out" + srv.CELL_CUT_MARK + "]"
     assert shown["likely_from"] == LIKELY_FROM  # never cut
     assert shown["recovery"].endswith(srv.CELL_CUT_MARK) and cut == 2
     # Room for two: the two nearest, in their own order.
-    (shown,), _ = srv._cut_cells([row], len(EARLY2) + len(LATE) + 3)
+    (shown,), _ = srv._cut_cells([row], len(EARLY2) + len(LATE) + 40)
     assert shown["names"] == LATE + " | " + EARLY2 + " [1 of 3 entries left out" + srv.CELL_CUT_MARK + "]"
 
 
-def test_joined_cells_without_times_keep_their_last_entries():
-    row = {"earlier_names": " | ".join(f"name{i:02d}" for i in range(10))}
-    (shown,), _ = srv._cut_cells([row], 20)
-    assert shown["earlier_names"] == "name08 | name09 [8 of 10 entries left out" + srv.CELL_CUT_MARK + "]"
-    one = {"names": "a" * 50 + " | " + "b" * 50}  # one entry longer than the cut alone: cut, and counted
-    (shown,), _ = srv._cut_cells([one], 20)
-    assert shown["names"] == "b" * 20 + srv.CELL_CUT_MARK + " [1 of 2 entries left out" + srv.CELL_CUT_MARK + "]"
+def test_joined_cells_keep_their_last_entries_when_no_time_says_otherwise():
+    entries = " | ".join(f"name{i:02d} -> {100 + i} (live, still)" for i in range(10))
+    (shown,), _ = srv._cut_cells([{"entries": entries}], 100)
+    assert shown["entries"] == ("name08 -> 108 (live, still) | name09 -> 109 (live, still) [8 of 10 entries left out"
+                                + srv.CELL_CUT_MARK + "]")
+    deleted = " | ".join(["a" * 60 + " -> 1 (deleted (in slack))", "b -> 2 (live then, gone now)"])
+    (shown,), _ = srv._cut_cells([{"entries": deleted}], 70)
+    assert shown["entries"] == "b -> 2 (live then, gone now) [1 of 2 entries left out" + srv.CELL_CUT_MARK + "]"
+
+
+@pytest.mark.parametrize("key, value", [
+    ("earlier_names", " | ".join(f"name{i:02d}" for i in range(10))),  # no entry shape: names alone
+    ("changes", "inode 5: size 1 -> 2; mtime x | inode 6: links 1 -> 0"),
+    # Evidence names holding " | " split into parts that have not the shape: never fragments, never a wrong count.
+    ("names", "a | b (dir block 1, deleted, sequence 2, committed 2019-10-05T11:11:30Z) | " + "c" * 40),
+    ("names", "a | b (dir block 1, x, committed 2019-10-05T11:11:30Z) | " + "c" * 200),  # room for a fragment
+])
+def test_cells_without_cdexps_entry_shape_are_cut_plain(key, value):
+    most = 100 if len(value) > 200 else 20
+    (shown,), _ = srv._cut_cells([{key: value, "created": "2019-10-05T11:11:29Z"}], most)
+    assert shown[key] == value[:most] + srv.CELL_CUT_MARK
+
+
+def test_only_the_entrys_own_group_gives_its_time():
+    # A name holding an ISO time near the row's is no anchor: the group's commit time decides.
+    near_name = "2019-10-05T11:11:29Z (dir block 1, deleted, sequence 1, committed 2010-01-01T00:00:00Z)"
+    near_group = "x (dir block 2, deleted, sequence 2, committed 2019-10-05T11:11:31Z)"
+    row = {"created": "2019-10-05T11:11:29Z", "names": near_group + " | " + near_name}
+    (shown,), _ = srv._cut_cells([row], len(near_name) + 30)
+    assert shown["names"].startswith(near_group + " [1 of 2")
+
+
+def test_a_whole_entry_cut_is_never_longer_than_the_plain_cut():
+    value = "ab (dir block 1, x) | cd (dir block 2, y)"
+    (shown,), _ = srv._cut_cells([{"names": value}], 17)
+    assert shown["names"] == value[:17] + srv.CELL_CUT_MARK
 
 
 # -- item 10: slack layout, EA values in stat, timeline fractions, check-times records --------------------------------
@@ -477,7 +511,7 @@ async def test_stat_keeps_ea_values_and_hashes_within_a_page(call, monkeypatch):
     assert len(gone) == out["ea_values_left_out"] and 0 < len(gone) < 12
     assert gone == [f"EA{i}" for i in range(len(gone))]  # the longest first
     assert all(ea["sha256"] == f"{i:02x}" * 32 for i, ea in enumerate(eas))  # every hash kept
-    assert "value_hex whole up to 4 KiB" in srv.cdexp_stat.__doc__
+    assert "feature ea-values" in srv.cdexp_stat.__doc__ and "whole up to 4 KiB" in srv.cdexp_stat.__doc__
 
 
 def test_timeline_fractions_and_check_times_records():
@@ -485,6 +519,423 @@ def test_timeline_fractions_and_check_times_records():
     for options in ({"fractions": "yes"}, {"deleted": 1}):
         with pytest.raises(srv.ToolError, match="timeline .*: true or false"):
             srv._check_options("timeline", options, set())
-    assert "fractions: bool (cdexp c000ae1+" in srv.ANALYSIS_HELP["timeline"]
-    assert '"records" (cdexp efa0fce+' in srv.ANALYSIS_HELP["check-times"]
+    assert "fractions: bool (feature timeline-fractions" in srv.ANALYSIS_HELP["timeline"]
+    assert '"records" (feature check-times-records' in srv.ANALYSIS_HELP["check-times"]
     assert "nothing independent" in srv.ANALYSIS_HELP["check-times"]
+
+
+# -- review of e385a6f: partial scans kept and gone on from; options an older cdexp ignores, gated ------------------
+
+def _slow(monkeypatch, per_page: float) -> None:
+    inner = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[:1] == ("jobs",) and segments[-1] == "result":
+            await asyncio.sleep(per_page)
+        return await inner(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+def _scan_job(monkeypatch, rows: int = 3000, sticky_at: int = 2900):
+    monkeypatch.setattr(srv, "RESULT_MAX", 100)
+    _job(monkeypatch, _prefetch_rows(rows, sticky_at), "prefetch", ["sticky-notes"], Volume(files=[STICKY]))
+    _slow(monkeypatch, 0.05)
+    return _count_reads(monkeypatch)
+
+
+async def test_a_timed_out_scan_is_kept_and_gone_on_from(call, monkeypatch):
+    monkeypatch.setattr(srv, "NEXT_CALLS_SECONDS", 0.3)
+    reads = _scan_job(monkeypatch)
+    began = time.monotonic()
+    assert "next_calls" not in await srv._finished(_done("prefetch"))  # row 2900 not reached yet
+    assert time.monotonic() - began < 2  # within the call's own time
+    first = [at for at, limit in reads if limit != srv.FINISHED_ROWS]
+    assert first and first[0] == 0
+    polls = 0
+    while "next_calls" not in (out := await srv._finished(_done("prefetch"))):
+        polls += 1
+        assert polls < 40
+    assert _kinds(out) == ["sticky-notes"]
+    scanned = [at for at, limit in reads if limit != srv.FINISHED_ROWS]
+    assert scanned == sorted(set(scanned)) and scanned.count(0) == 1  # never from row 0 again
+    reads.clear()
+    assert _kinds(await srv._finished(_done("prefetch"))) == ["sticky-notes"]
+    assert all(limit == srv.FINISHED_ROWS for _, limit in reads)  # whole: no more scanning
+
+
+async def test_a_where_that_timed_out_keeps_its_scan_and_starts_no_other(call, monkeypatch):
+    monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", 0.3)
+    reads = _scan_job(monkeypatch)
+    out = await call("cdexp_job_results", job_id="1-1", where={"executable": "APP1.EXE"})
+    assert out["timed_out"] is True and "next_calls" not in out
+    assert [at for at, _ in reads].count(0) == 1  # where's own read of row 0, and no second scan from it
+    wanted, resume = srv._job_wanted[(await srv.client.generation(), "1-1")]
+    assert resume == out["rows_read"]  # kept with where it got to
+
+
+async def test_a_partial_where_scan_never_replaces_a_whole_one(call, monkeypatch):
+    reads = _scan_job(monkeypatch, rows=300, sticky_at=250)
+    assert _kinds(await srv._finished(_done("prefetch"))) == ["sticky-notes"]
+    key = (await srv.client.generation(), "1-1")
+    assert srv._job_wanted[key][1] is None
+    monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", 0.01)
+    await call("cdexp_job_results", job_id="1-1", where={"executable": "APP1.EXE"})
+    assert srv._job_wanted[key][1] is None
+    assert _kinds(await call("cdexp_job_results", job_id="1-1", columns=["run_count"])) == ["sticky-notes"]
+    del reads
+
+
+@pytest.mark.parametrize("kind, options, feature", [
+    ("journal", {"name": ["a*", "b*"], "under": "/Users"}, "journal-names"),
+    ("timeline", {"fractions": True}, "timeline-fractions"),
+    ("check-times", {"only": ["records"]}, "check-times-records"),
+])
+async def test_options_an_older_cdexp_ignores_need_their_feature(call, monkeypatch, kind, options, feature):
+    sent = _post(monkeypatch)
+    _features(monkeypatch, ["journal-under"])
+    with pytest.raises(ToolFailed, match=f"no {feature} support"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
+    assert not sent
+    _features(monkeypatch, ["journal-under", feature])
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
+    assert sent
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_the_slack_header_is_asked_for_only_where_declared(call, monkeypatch, declared):
+    asked: list = []
+
+    async def post(*segments, body=None):
+        return {"ticket": "t", "expires_in": 60}
+
+    async def download(segments, ticket, offset, max_bytes, params=None, headers=None):
+        asked.append(headers is not None)
+        if headers is not None:
+            headers["x-cdexp-slack"] = '{"file_end": 10, "slack_bytes": 3}'
+        return b"\x00\x01\x00", False
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "download", download)
+    _features(monkeypatch, ["slack-layout"] if declared else [])
+    out = await call("cdexp_read_file", disk="ntfs", volume="0", path="/a", variant="slack")
+    assert asked == [declared] and (out.get("slack") == {"file_end": 10, "slack_bytes": 3}) == declared
+
+
+async def test_a_generic_ooxml_package_calls_for_doc_meta_recovered(call, monkeypatch):
+    row = {"path": f"/D/{EVIDENCE}.amr", "file_type": "Office Open XML package"}
+    _job(monkeypatch, [row], "fat-orphans", DOC_FEATURES, FsVolume("fat"))
+    assert [c["arguments"] for c in (await srv._finished(_done("fat-orphans")))["next_calls"]] == [DOC_CALL]
+    _job(monkeypatch, [{"path": "/D/a.bin", "file_type": "ZIP archive"}], "fat-orphans", DOC_FEATURES, FsVolume("fat"))
+    monkeypatch.setattr(srv, "_job_wanted", {})
+    assert "next_calls" not in await srv._finished(_done("fat-orphans"))  # a plain zip is no document
+
+
+def test_xp_burn_note_names_no_cdrom_evtx_call():
+    assert "kind evtx" not in srv.BURN_NOTE_XP and "Vista-or-later" in srv.BURN_NOTE_XP
+
+
+# -- kind pcap (cdexp 0f7d065) ----------------------------------------------------------------------------------------
+
+async def test_pcap_runs_where_declared(call, monkeypatch):
+    sent = _post(monkeypatch)
+    _features(monkeypatch, ["pcap"])
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="pcap", options={"path": ["/caps"]})
+    assert sent[-1] == (("disks", "ntfs", "volumes", "0", "analysis", "pcap"), {"path": ["/caps"]})
+    with pytest.raises(ToolFailed, match="does not take"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="pcap", options={"reassemble": True})
+    _features(monkeypatch, [])
+    with pytest.raises(ToolFailed, match="pcap.*0f7d065"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="pcap")
+    assert srv.RESULT_FORMATS["pcap"] == ["csv", "json"] and "pcap" in srv.AnalysisKind.__args__
+    for words in ("flow", "dns query", "dns answer", "http request", "tls server name", "source_port",
+                  "destination_port", "No reassembly", ".pcapng", "untrusted"):
+        assert words in srv.ANALYSIS_HELP["pcap"], words
+
+
+@pytest.mark.parametrize("files, rows, analysis, offered", [
+    (["/caps/a.pcap"], [{"path": f"/caps/{EVIDENCE}.pcapng"}], None, True),
+    (["/caps/a.cap"], [{"target_path": "C:\\\\caps\\\\x.PCAP"}], "lnk", True),
+    ([], [{"path": "/caps/a.pcap"}], None, False),  # no live capture on the volume
+    (["/caps/a.pcap"], [{"path": "/caps/a.dmp"}], None, False),  # most .dmp are crash dumps
+    (["/caps/a.pcap"], [{"path": "/caps/a.pcap"}], "pcap", False),  # its own kind
+])
+async def test_rows_naming_a_capture_call_for_pcap(call, monkeypatch, files, rows, analysis, offered):
+    volume = Volume(files=files)
+    if analysis is None:
+        async def get(*segments, params=None):
+            return volume.answer(segments, params)
+
+        monkeypatch.setattr(srv.client, "get", get)
+        _features(monkeypatch, ["pcap"])
+        out = await srv._next_calls(rows, "pc", "2")
+    else:
+        _job(monkeypatch, rows, analysis, ["pcap"], volume)
+        out = await srv._finished(_done(analysis))
+    assert [c["arguments"] for c in out.get("next_calls", [])] == (
+        [{"disk": "pc", "volume": "2", "kind": "pcap"}] if offered else [])
+    if offered:
+        assert out["next_calls"][0]["why"] == srv.NEXT_WHY["pcap"] and EVIDENCE not in json.dumps(out["next_calls"])
+
+
+async def test_a_deleted_capture_alone_offers_no_pcap(call, monkeypatch):
+    async def get(*segments, params=None):
+        if segments[-1] == "find":
+            pattern = params["pattern"]
+            return ([{"path": "/caps/a.pcap", "kind": "file", "name": "a.pcap", "deleted": True}]
+                    if pattern == "*.pcap" else []), {}
+        return {"volumes": [{"label": "2"}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["pcap"])
+    assert "next_calls" not in await srv._next_calls([{"path": "/caps/a.pcap", "deleted": True}], "pc", "2")
+
+
+async def test_triage_offers_pcap_where_a_capture_is(call, monkeypatch):
+    await _indexed(call, "linux")
+    real_get = srv.client.get
+    captures = [{"path": "/root/" + EVIDENCE + ".pcap", "kind": "file", "name": EVIDENCE + ".pcap"}]
+
+    async def get(*segments, params=None):
+        if segments[-1] == "find" and (params or {}).get("pattern") == "*.pcap":
+            return json.loads(json.dumps(captures)), {}
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["pcap", "find-filters"])
+    out = await call("cdexp_triage", disk="linux", volume="0")
+    assert srv.TRIAGE_PCAP in out["suggested_analyses"]
+    assert [c["arguments"] for c in out["next_calls"]] == [{"disk": "linux", "volume": "0", "kind": "pcap"}]
+    captures[0]["deleted"] = True
+    monkeypatch.setattr(srv, "_has_cache", {})
+    out = await call("cdexp_triage", disk="linux", volume="0")
+    assert srv.TRIAGE_PCAP not in out["suggested_analyses"] and "next_calls" not in out
+
+
+@pytest.mark.parametrize("magic, kind", [(b"\xa1\xb2\xc3\xd4", "pcap"), (b"\xd4\xc3\xb2\xa1", "pcap"),
+                                         (b"\xa1\xb2\x3c\x4d", "pcap"), (b"\x4d\x3c\xb2\xa1", "pcap"),
+                                         (b"\x0a\x0d\x0d\x0a", "pcapng")])
+def test_capture_signatures_in_both_byte_orders_and_nanoseconds(magic, kind):
+    from clouddiskexplorer_mcp import filetypes
+    assert filetypes.identify(magic + bytes(28))["type"] == kind
+
+
+@pytest.mark.parametrize("row, noted", [
+    ({"path": f"/x/{EVIDENCE}", "file_type": "pcap capture"}, True),  # no extension
+    ({"path": "/x/a.bin", "file_type": "pcapng capture"}, True),
+    ({"path": "/x/a.PCAPNG", "file_type": "pcapng capture"}, False),  # pcap's default reads it
+    ({"path": "/x/a.bin", "file_type": "JPEG image"}, False),
+])
+async def test_a_capture_named_otherwise_gets_the_path_pointer(call, monkeypatch, row, noted):
+    volume = Volume(files=["/x/a.PCAPNG"])
+
+    async def get(*segments, params=None):
+        return volume.answer(segments, params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["pcap"])
+    out = await srv._next_calls([row], "pc", "2")
+    assert (out.get("pcap_note") == srv.PCAP_UNNAMED_NOTE) == noted
+    assert EVIDENCE not in json.dumps(out)
+    _features(monkeypatch, [])
+    assert "pcap_note" not in await srv._next_calls([row], "pc", "2")
+
+
+@pytest.mark.parametrize("path, noted", [("/x/capture", True), ("/x/capture.pcap", False)])
+async def test_file_types_points_a_capture_named_otherwise_at_pcaps_path(call, monkeypatch, path, noted):
+    async def post(*segments, body=None):
+        return {"ticket": "t", "expires_in": 60}
+
+    async def chunks(segments, ticket, params=None, headers=None):
+        yield b"\xd4\xc3\xb2\xa1\x02\x00\x04\x00" + bytes(24)
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
+    _features(monkeypatch, ["pcap"])
+    out = await call("cdexp_file_types", disk="ntfs", volume="0", items=[{"path": path}])
+    assert out["items"][0]["type"] == "pcap"
+    assert (out.get("pcap_note") == srv.PCAP_UNNAMED_NOTE) == noted
+
+
+# -- evtx free (cdexp 40facde): carving free space, behind confirm_cost ----------------------------------------------
+
+def _evtx_free(monkeypatch, size, features=("evtx", "evtx-free")):
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append(body)
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "pc"):
+            return {"volumes": [{"label": "2", "size": size, "fs_type": "ntfs"}]}, {}
+        if segments == ("disks",):
+            return [{"name": "pc", "description": "/images/pc.E01"}], {}
+        return {}, {}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, list(features))
+    return sent
+
+
+async def test_evtx_free_is_refused_on_a_large_volume_until_its_token(call, monkeypatch):
+    sent = _evtx_free(monkeypatch, 64 << 30)
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True})
+    text = str(refused.value)
+    assert not sent and "carves event log chunks from all of the volume's free space" in text
+    assert "68719476736 bytes (64.0 GiB)" in text and "minutes from a local image" in text
+    assert "This disk's source is a local file" in text  # where it is read from
+    token = text.split("confirm_cost: \"", 1)[1].split("\"", 1)[0]
+    with pytest.raises(ToolFailed):  # another option set is another call
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True, "ids": [1]},
+                   confirm_cost=token)
+    await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True}, confirm_cost=token)
+    assert sent == [{"free": True}]
+
+
+async def test_evtx_free_on_a_small_volume_starts_and_is_gated(call, monkeypatch):
+    sent = _evtx_free(monkeypatch, 1 << 30)
+    await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True})
+    assert sent == [{"free": True}]
+    with pytest.raises(ToolFailed, match="evtx free: true or false"):
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": "yes"})
+    _evtx_free(monkeypatch, 1 << 30, features=("evtx",))
+    with pytest.raises(ToolFailed, match="no evtx-free support.*40facde"):
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True})
+
+
+def test_evtx_free_is_never_a_next_call_and_is_in_the_help():
+    assert all("free" not in options for options in srv.NEXT_OPTIONS.values())
+    help_ = srv.ANALYSIS_HELP["evtx"]
+    assert "free: true (evtx-free)" in help_ and "confirm_cost" in help_ and len(help_) < 1300
+
+
+# -- check-volume on FAT (cdexp 691f1ce, feature check-volume-fat) ----------------------------------------------------
+
+@pytest.mark.parametrize("fs_type", ["fat", "udf", "ntfs"])
+async def test_check_volume_on_fat_needs_its_feature_and_takes_no_options(call, monkeypatch, fs_type):
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append(body)
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    async def get(*segments, params=None):
+        return {"volumes": [{"label": "0", "size": 1 << 20, "fs_type": fs_type}]}, {}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, [])
+    if fs_type != "ntfs":
+        feature, since = srv.CHECK_VOLUME_FS[fs_type]
+        with pytest.raises(ToolFailed, match=f"no {feature} support.*{since[:7]}"):
+            await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume")
+        assert not sent
+        _features(monkeypatch, [srv.CHECK_VOLUME_FAT_FEATURE if fs_type == "fat" else srv.CHECK_VOLUME_UDF_FEATURE])
+        with pytest.raises(ToolFailed, match="check-volume on FAT or UDF takes no options"):
+            await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume", options={"ram_slack": True})
+    await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume")
+    assert sent == [{}]
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_fat_notes_point_at_check_volumes_lost_chains_where_declared(call, monkeypatch, declared):
+    _features(monkeypatch, [srv.CHECK_VOLUME_FAT_FEATURE] if declared else [])
+    for note in (srv.EMPTY_ROOT_NOTE, srv.TRIAGE_FAT_HINT):
+        assert await srv._fat_lost(note) == (note + srv.FAT_LOST_SENTENCE if declared else note)
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=30)
+    out = await call("cdexp_triage", disk="fat", volume="0")
+    assert (srv.TRIAGE_FAT_CHECK in out["suggested_analyses"]) == declared
+
+
+def test_check_volume_help_lists_the_fat_checks():
+    text = srv.ANALYSIS_HELP["check-volume"]
+    for words in ("check-volume-fat", "fat-copies", "boot", "fsinfo", "dirty", "bad", "chain", "cross-link", "lost",
+                  "FOUND.000", "evidence", "repairs nothing", "no options", "lost-directory",
+                  "(lost directory at cluster N)", "DIR0000"):
+        assert words in text, words
+    assert "lost chains" in srv.FAT_LOST_SENTENCE and "FOUND.000" in srv.TRIAGE_FAT_CHECK
+
+
+def test_check_volume_help_lists_the_udf_checks():
+    text = srv.ANALYSIS_HELP["check-volume"]
+    for words in ("check-volume-udf", "anchor", "256, N-256 and N", "unfinalized", "descriptor", "reserve",
+                  "integrity", "space bitmap", "unique ID"):
+        assert words in text, words
+    assert srv.CHECK_VOLUME_FS["udf"] == (srv.CHECK_VOLUME_UDF_FEATURE, "f982965")
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_udf_triage_suggests_check_volume_where_declared(call, monkeypatch, declared):
+    async def get(*segments, params=None):
+        if segments == ("disks", "disc"):
+            return {"volumes": [{"label": "0", "size": 1 << 20, "fs_type": "udf"}]}, {}
+        if segments[-1] == "find":
+            return [{"path": "/a.jpg", "kind": "file", "name": "a.jpg"}] * 300, {}
+        return [], {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_server_filters", {})
+    _features(monkeypatch, ["find-filters", *([srv.CHECK_VOLUME_UDF_FEATURE] if declared else [])])
+    out = await call("cdexp_triage", disk="disc", volume="0")
+    assert (srv.TRIAGE_UDF_CHECK in out["suggested_analyses"]) == declared
+
+
+# -- open-inner on a transient disk (cdexp c69779d, feature open-inner-nested) ----------------------------------------
+
+def _nested(monkeypatch, features):
+    posted: list = []
+    deleted: list = []
+    disks = [{"name": "case", "description": "/cases/x.E01"},
+             {"name": "inner-aaa", "description": "inner:case#0:/vm.vmdk", "transient": True}]
+
+    async def get(*segments, params=None):
+        return json.loads(json.dumps(disks)), {}
+
+    async def post(*segments, body=None):
+        posted.append(segments)
+        name = "inner-bbb" if segments[1] == "inner-aaa" else "inner-aaa"
+        return {"name": name, "image": E01_LINE, "evidence": [{"key": "case number", "value": "Case-4471"}],
+                "volumes": [{"label": "1", "fs_type": "ntfs"}]}
+
+    async def request(method, *segments):
+        deleted.append(segments)
+        return {"removed": segments[-1]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "request", request)
+    _features(monkeypatch, features)
+    return posted, deleted
+
+
+E01_LINE = "EnCase image (EWF-E01, 1 segment file; case number 'Case-4471'; examiner 'Ann')"
+
+
+async def test_an_image_inside_a_transient_disk_opens_only_where_declared(call, monkeypatch):
+    posted, _ = _nested(monkeypatch, ["open-inner"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_open_inner", disk="inner-aaa", volume="1", path="/a.zip")
+    assert srv.NESTED_REFUSED in str(refused.value) and not posted
+    await call("cdexp_open_inner", disk="case", volume="0", path="/vm.vmdk")  # a saved disk: as before
+    posted, _ = _nested(monkeypatch, ["open-inner", srv.NESTED_FEATURE])
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    out = await call("cdexp_open_inner", disk="inner-aaa", volume="1", path="/a.zip")
+    assert posted == [("disks", "inner-aaa", "volumes", "1", "open-inner")] and out["name"] == "inner-bbb"
+    assert "Case-4471" not in json.dumps(out)  # blind at every level
+
+
+async def test_closing_a_disk_says_the_ones_opened_from_it_stay_open(call, monkeypatch):
+    _, deleted = _nested(monkeypatch, ["open-inner", srv.NESTED_FEATURE])
+    await call("cdexp_open_inner", disk="inner-aaa", volume="1", path="/a.zip")
+    out = await call("cdexp_close_inner", disk="inner-aaa")
+    assert deleted == [("disks", "inner-aaa")] and out["removed"] == "inner-aaa"
+    assert out["children_note"] == srv.CLOSED_CHILDREN_NOTE and out["opened_from_this"] == ["inner-bbb"]
+    assert "inner-aaa" not in srv._inner_children
+    again = await call("cdexp_close_inner", disk="inner-aaa")
+    assert "opened_from_this" not in again and again["children_note"]
+    with pytest.raises(ToolFailed, match="not a transient disk"):  # the guard still holds
+        await call("cdexp_close_inner", disk="case")
+    assert deleted == [("disks", "inner-aaa")] * 2

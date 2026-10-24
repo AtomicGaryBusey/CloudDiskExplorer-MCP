@@ -3179,7 +3179,7 @@ async def test_triage_on_a_fat_index_with_few_names_points_to_fat_orphans_first(
     assert "hint" not in await call("cdexp_triage", disk="fat", volume="0")  # the floppy has enough names
     monkeypatch.setattr(srv, "TRIAGE_FEW_NAMES", 10 ** 6)
     out = await call("cdexp_triage", disk="fat", volume="0")
-    assert out["hint"] == srv.TRIAGE_FAT_HINT and "fat-orphans" in out["hint"]
+    assert out["hint"] == srv.TRIAGE_FAT_HINT + srv.FAT_LOST_SENTENCE and "fat-orphans" in out["hint"]
     keys = [k for k in out if k != "_untrusted"]
     assert keys.index("hint") == keys.index("fs_type") + 1  # seen before the counts and the suggestions
     assert "hint" not in await call("cdexp_triage", disk="ntfs", volume="0")
@@ -4394,7 +4394,7 @@ async def test_ls_of_an_empty_fat_root_points_to_fat_orphans(call, indexed_ntfs,
 
     monkeypatch.setattr(srv.client, "get", emptied)
     out = await call("cdexp_ls", disk="fat", volume="0")
-    assert out["entries"] == [] and out["empty_root_note"] == srv.EMPTY_ROOT_NOTE
+    assert out["entries"] == [] and out["empty_root_note"] == srv.EMPTY_ROOT_NOTE + srv.FAT_LOST_SENTENCE
     assert "fat-orphans" in srv.EMPTY_ROOT_NOTE and "check-disk" in srv.EMPTY_ROOT_NOTE
     assert out["volume_notes"] == ["formatted again after it was used: try fat-orphans"]
     # fat-orphans is FAT only: cdexp refuses it on exFAT, so the exFAT note does not send the agent there.
@@ -4410,7 +4410,7 @@ async def test_ls_of_an_empty_fat_root_points_to_fat_orphans(call, indexed_ntfs,
 
     monkeypatch.setattr(srv, "_features", old)
     out = await call("cdexp_ls", disk="fat", volume="0")
-    assert out["empty_root_note"] == srv.EMPTY_ROOT_NOTE and "volume_notes" not in out
+    assert out["empty_root_note"] == srv.EMPTY_ROOT_NOTE + srv.FAT_LOST_SENTENCE and "volume_notes" not in out
 
 
 # -- cdexp a91f4c8: deleted ext inodes and the jbd2 journal --------------------------------------------------------
