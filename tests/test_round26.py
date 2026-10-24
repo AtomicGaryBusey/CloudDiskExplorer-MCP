@@ -51,12 +51,14 @@ class Volume:
             raise srv.CdexpApiError(500, "internal", "no")
         if label in self.unindexed:
             raise srv.CdexpApiError(409, "not_indexed", "not indexed")
-        if segments[-1] == "entry":
-            if params["path"] in self.entries or params["path"] == "/":
+        if segments[-1] == "entry":  # only the shadow copies' index check reads it
+            if params["path"] == "/":
                 return {"path": params["path"], "kind": "dir"}, {}
             raise srv.CdexpApiError(404, "not_found", "no such entry")
         pattern = re.compile(srv._name_pattern(params["pattern"]).pattern + r"\Z", re.IGNORECASE)
-        return [{"path": p, "kind": "file", "name": p.rsplit("/", 1)[-1]} for p in self.files
+        listed = [(p, "file") for p in self.files] + [(p, "file" if p.casefold().endswith(".edb") else "dir")
+                                                       for p in self.entries]
+        return [{"path": p, "kind": k, "name": p.rsplit("/", 1)[-1]} for p, k in listed
                 if pattern.match(p.rsplit("/", 1)[-1])], {}
 
 
@@ -105,7 +107,7 @@ async def test_the_cdrom_call_is_offered_only_where_the_evtx_logs_are(call, monk
     out = await call("cdexp_job_results", job_id="1-1")
     assert out["burn_note"]  # the note stays either way
     assert _kinds(out) == (["evtx"] if vista else [])
-    assert ("entry", "2", srv.VISTA_LOGS) in volume.asked
+    assert ("find", "2", "Logs") in volume.asked
     asked = len(volume.asked)
     assert _kinds(await srv._finished(_done("lnk"))) == (["evtx"] if vista else [])
     assert len(volume.asked) == asked  # cached: one lookup per volume
@@ -138,9 +140,13 @@ DBX = "/Documents and Settings/a/Local Settings/Application Data/Identities/{1}/
     # Outlook Express orphans on Windows XP: no Outlook store, no index.
     ([_mail(DBX, orphan=True, body_preview=None)], [DBX], False, False, None),
     ([_mail(DBX, orphan=True, body_preview=None)], [DBX], True, False, None),  # Windows.edb, but no Outlook store
-    ([_mail(DBX, orphan=True, body_preview=None)], [DBX, OST], True, True, "recovered"),  # an .ost elsewhere
+    # Review of aa01d02: an Outlook Express orphan is no message the index holds, whatever else the volume has.
+    ([_mail(DBX, orphan=True, body_preview=None)], [DBX, OST], True, False, None),
+    ([_mail(DBX, orphan=True, body_preview=None), _mail(OST, orphan=True, body_preview=None)], [], True, True,
+     "recovered"),
     ([_mail(OST)], [], True, True, "outlook"),  # the page's own store: no find needed
     ([_mail(OST)], [OST], False, False, None),  # no Windows.edb
+    ([_mail(OST, orphan=True, body_preview=None)], [OST], False, False, None),  # recovered, but no Windows.edb
     ([_mail(OST, folder="(unused space)", body_preview=None), _mail(OST, orphan=True, body_preview="")], [OST], True,
      True, "recovered"),
 ])
@@ -159,7 +165,7 @@ async def test_search_index_is_offered_where_outlook_and_the_index_are(call, mon
                                    else srv.NEXT_WHY["search-index"])
             assert EVIDENCE not in json.dumps(out["next_calls"])
     if why == "outlook":
-        assert not [a for a in volume.asked if a[0] == "find"]
+        assert not [a for a in volume.asked if a[2] in ("*.pst", "*.ost")]  # the page's own store
     if why == "recovered":
         assert out["next_calls"][0]["why"].startswith(f"{srv._recovered_without_text(rows)} message(s) recovered")
 
@@ -535,6 +541,7 @@ def test_no_new_text_names_an_eval_case_or_a_provisional_reader():
 
 async def test_reiserfs_lists_no_deleted_entries_and_is_triaged_as_linux(call, indexed_ntfs, monkeypatch):
     assert "reiserfs" in srv.NO_DELETED_FS and "ReiserFS 3.6" in srv.NO_DELETED_NOTE
+    _features(monkeypatch, ["find-filters"])  # a cdexp without reiserfs-deleted
 
     async def fs(disk, volume):
         return "reiserfs"
@@ -553,7 +560,10 @@ async def test_reiserfs_lists_no_deleted_entries_and_is_triaged_as_linux(call, i
     monkeypatch.setattr(srv.client, "get", get)
     out = await call("cdexp_triage", disk="ntfs", volume="0")
     assert out["fs_type"] == "reiserfs" and srv.TRIAGE_LINUX[0] in out["suggested_analyses"]
-    for help_, words in (("ext-deleted", "commit times, first and last"), ("udf-history", "inside")):
+    for help_, words in (("ext-deleted", "commit times, first and last"), ("udf-history", "inside"),
+                         ("ext-deleted", "before the inode's created time is an earlier"),
+                         ("ext-deleted", "times, size and deletion time are the later file's"),
+                         ("ext-deleted", "likely_from says so when likely_name is null")):
         assert words in srv.ANALYSIS_HELP[help_], help_
 
 
@@ -676,3 +686,319 @@ def test_new_text_of_items_11_to_13_names_no_case():
                         srv.CLOCK_NOTE, srv.TRIAGE_CLOCK, srv.ANALYSIS_HELP["mail"]]).casefold()
     for name in ("osdfcon", "eggdrop", "webserver", "round", "eval", "answer", "leakage", "msoobe", "nist"):
         assert name not in words, name
+
+
+# -- review of aa01d02 ------------------------------------------------------------------------------------------------
+
+THUNDERBIRD = "/Users/a/AppData/Roaming/Thunderbird/Profiles/p/Mail/Local Folders/Inbox"
+
+
+async def test_mbox_and_dbx_orphans_are_not_counted_for_the_index(call, monkeypatch):
+    rows = [_mail(THUNDERBIRD, orphan=True, body_preview=None), _mail(DBX, orphan=True, body_preview=None)]
+    _job(monkeypatch, rows, "mail", ["search-index"],
+         Volume(entries=[srv.SEARCH_DB_DEFAULT], files=["/Users/a/Documents/Outlook Files/old.pst"]))
+    assert "next_calls" not in await call("cdexp_job_results", job_id="1-1")
+    assert srv._recovered_without_text(rows) == 0
+    assert srv._recovered_without_text(rows + [_mail(OST, orphan=True, body_preview=None)]) == 1
+
+
+@pytest.mark.parametrize("logs, edb", [
+    ("/WINDOWS/system32/winevt/Logs", "/programdata/Microsoft/Search/Data/Applications/Windows/windows.EDB"),
+])
+async def test_the_default_paths_are_found_in_any_case(call, monkeypatch, logs, edb):
+    _job(monkeypatch, [{"path": BURN}], "journal", ["evtx"], Volume(entries=[logs]))
+    assert _kinds(await call("cdexp_job_results", job_id="1-1")) == ["evtx"]
+    _job(monkeypatch, [_mail(OST)], "mail", ["search-index"], Volume(entries=[edb]))
+    assert _kinds(await call("cdexp_job_results", job_id="1-1")) == ["search-index"]
+    # Elsewhere, or a file where a folder is due: no.
+    _job(monkeypatch, [{"path": BURN}], "journal", ["evtx"], Volume(files=["/Windows/System32/winevt/Logs"]))
+    srv._has_cache.clear()
+    assert "next_calls" not in await call("cdexp_job_results", job_id="1-1")
+    _job(monkeypatch, [_mail(OST)], "mail", ["search-index"], Volume(entries=["/Users/a" + srv.SEARCH_DB_DEFAULT]))
+    srv._has_cache.clear()
+    assert "next_calls" not in await call("cdexp_job_results", job_id="1-1")
+
+
+async def test_an_older_cdexps_capped_selection_names_only_name(call, monkeypatch):
+    async def old(disk, volume):
+        return False
+
+    async def get(*segments, params=None):
+        if segments[-1] == "find":
+            return [], {"X-Cdexp-Truncated": "1"}
+        return {"volumes": [{"label": "0", "fs_type": "ntfs"}]}, {}
+
+    monkeypatch.setattr(srv, "_find_filters_server_side", old)
+    monkeypatch.setattr(srv.client, "get", get)
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", name="*.txt", under="/Users/a")
+    assert srv.SEARCH_FILES_CAPPED_OLD in str(refused.value) and srv.SEARCH_FILES_CAPPED not in str(refused.value)
+    for words in ("Narrow name", "before c5b40e0", "cannot narrow"):
+        assert words in srv.SEARCH_FILES_CAPPED_OLD
+
+
+def test_the_epoch_note_names_the_timelines_time_base():
+    for words in ("time base cdexp's timeline used", "FAT and exFAT without a zone of record: the writer's clock"):
+        assert words in srv.WHERE_EPOCH_NOTE
+    assert "seconds since 1970-01-01 UTC" not in srv.WHERE_EPOCH_NOTE
+
+
+async def test_f2fs_lists_no_deleted_entries_and_is_triaged_as_linux(call, indexed_ntfs, monkeypatch):
+    assert "f2fs" in srv.NO_DELETED_FS and "F2FS" in srv.NO_DELETED_NOTE
+    _features(monkeypatch, ["find-filters"])  # a cdexp without f2fs-deleted
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "ntfs"):
+            info, headers = await real_get(*segments, params=params)
+            return {**info, "volumes": [{**v, "fs_type": "f2fs"} for v in info["volumes"]]}, headers
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    none = await call("cdexp_find", disk="ntfs", volume="0", pattern="no-such-name*", deleted="only")
+    assert none["deleted_note"] == srv.NO_DELETED_NOTE
+    out = await call("cdexp_triage", disk="ntfs", volume="0")
+    assert out["fs_type"] == "f2fs" and srv.TRIAGE_LINUX[0] in out["suggested_analyses"]
+
+
+# -- review items 6 and 8: kinds f2fs-deleted (cdexp c74e27b) and reiserfs-deleted (883bc43) ---------------------------
+
+@pytest.mark.parametrize("kind, since, options, flags", [
+    ("f2fs-deleted", "c74e27b", {"earlier": True, "hash": False}, ("earlier", "hash")),
+    ("reiserfs-deleted", "883bc43", {"hash": False}, ("hash",)),
+])
+async def test_the_deleted_file_kinds_run_where_declared(call, monkeypatch, kind, since, options, flags):
+    sent = _post(monkeypatch)
+    _features(monkeypatch, [kind])
+
+    async def start(disk, volume):
+        return 1 << 20
+
+    monkeypatch.setattr(srv, "_volume_start", start)
+    out = await call("cdexp_run_analysis", disk="phone", volume="0", kind=kind, options=options)
+    assert sent[-1] == (("disks", "phone", "volumes", "0", "analysis", kind), options)
+    assert out["volume_disk_offset"] == 1 << 20  # data_runs are volume offsets
+    assert (out.get("cost_note") == srv.COST_NOTES["f2fs-deleted"]) == (kind == "f2fs-deleted")
+    for flag in flags:
+        with pytest.raises(ToolFailed, match=f"{kind} {flag}: true or false"):
+            await call("cdexp_run_analysis", disk="phone", volume="0", kind=kind, options={flag: "yes"})
+    with pytest.raises(ToolFailed, match="does not take"):
+        await call("cdexp_run_analysis", disk="phone", volume="0", kind=kind, options={"path": "/"})
+    _features(monkeypatch, [])
+    with pytest.raises(ToolFailed, match=f"{kind}.*{since}"):
+        await call("cdexp_run_analysis", disk="phone", volume="0", kind=kind)
+    assert kind in srv.RECOVERED_ASSUMPTIONS and kind in srv.AnalysisKind.__args__
+    assert srv.RESULT_FORMATS[kind] == ["csv", "json"]
+    for words in ("data_runs", "live_overlap", "recovered", "untrusted"):
+        assert words in srv.ANALYSIS_HELP[kind], (kind, words)
+    if kind == "reiserfs-deleted":
+        for words in ("ReiserFS 3.6 only", "ring", "outside the journal", "object and parent_object"):
+            assert words in srv.ANALYSIS_HELP[kind], words
+
+
+@pytest.mark.parametrize("kind", ["f2fs-deleted", "reiserfs-deleted"])
+async def test_search_bytes_places_matches_in_a_deleted_file_kinds_rows(monkeypatch, kind):
+    async def job(job_id):
+        return {"id": job_id, "analysis": kind, "status": "done", "disk": "phone", "volume": "0"}
+
+    async def job_in(job_id):
+        return "1"
+
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    place = await srv._recovered_job("phone", "0", "1-1")
+    assert place["analysis"] == kind
+    assert srv._row_extents({"data_runs": "4096+512;8192+100", "size": 612}) == [(4096, 512), (8192, 100)]
+
+
+@pytest.mark.parametrize("fs_type, kind, note", [("f2fs", "f2fs-deleted", "NO_DELETED_F2FS_NOTE"),
+                                                 ("reiserfs", "reiserfs-deleted", "NO_DELETED_REISERFS_NOTE")])
+async def test_find_deleted_only_points_at_the_deleted_file_kind(call, indexed_ntfs, monkeypatch, fs_type, kind,
+                                                                 note):
+    async def fs(disk, volume):
+        return fs_type
+
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    for features, expected in (([kind, "find-filters"], getattr(srv, note)), (["find-filters"], srv.NO_DELETED_NOTE)):
+        _features(monkeypatch, features)
+        none = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
+        assert none["deleted_note"] == expected
+    assert kind in getattr(srv, note)
+    real_get = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "ntfs"):
+            info, headers = await real_get(*segments, params=params)
+            return {**info, "volumes": [{**v, "fs_type": fs_type} for v in info["volumes"]]}, headers
+        return await real_get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    for features in ([kind, "find-filters"], ["find-filters"]):
+        _features(monkeypatch, features)
+        out = await call("cdexp_triage", disk="ntfs", volume="0")
+        assert (srv.TRIAGE_DELETED[fs_type] in out["suggested_analyses"]) == (kind in features)
+
+
+# -- review item 7: AFF images' acquisition command line hidden in a blind examination ---------------------------------
+
+AFF_COMMAND = "aimage /dev/sdb /cases/case-4471/suspect.aff"
+AFF_IMAGE = (f"AFF image (40 pages of 16 MiB; device 'ST380011A'; serial '5JV5ABCD'; acquired '2008-07-08 10:15:20'; "
+             f"command {AFF_COMMAND!r})")
+AFF_EVIDENCE = [{"key": "device", "value": "ST380011A"}, {"key": "serial number", "value": "5JV5ABCD"},
+                {"key": "acquired", "value": "2008-07-08 10:15:20"}, {"key": "command", "value": AFF_COMMAND},
+                {"key": "made by", "value": "aimage 3.2"}, {"key": "case number", "value": "case-4471"},
+                {"key": "stored MD5", "value": "b" * 32}]
+
+
+async def test_a_blind_aff_hides_its_command_line_and_case_number(call, monkeypatch):
+    async def get(*segments, params=None):
+        if segments == ("disks",):
+            return [{"name": "aff", "description": "/cases/case-4471/suspect.aff"}], {}
+        return {"name": "aff", "description": "/cases/case-4471/suspect.aff", "size": 1 << 30, "image": AFF_IMAGE,
+                "evidence": [dict(e) for e in AFF_EVIDENCE],
+                "volumes": [{"label": "1", "fs_type": "ntfs", "offset": 0, "size": 1 << 30}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    info = await call("cdexp_disk_info", disk="aff")
+    text = json.dumps(info)
+    assert "case-4471" not in text and "suspect.aff" not in text and "/dev/sdb" not in text, text
+    values = {e["key"]: e["value"] for e in info["evidence"]}
+    assert values["command"] == values["case number"] == srv.HIDDEN_LABEL
+    assert values["device"] == "ST380011A" and values["serial number"] == "5JV5ABCD"  # kept, as an E01's model
+    assert values["stored MD5"] == "b" * 32 and values["made by"] == "aimage 3.2"
+    assert "device 'ST380011A'" in info["image"] and f"command {srv.HIDDEN_LABEL}" in info["image"]
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV)
+    assert (await call("cdexp_disk_info", disk="aff"))["image"] == AFF_IMAGE
+
+
+AFF_TXT = (f"image: {AFF_IMAGE}\npages checked: 40\ndamaged pages: 0\nmd5: {'b' * 32}\ncommand: {AFF_COMMAND}\n"
+           "md5 check: matches\nverified: True\n")
+AFF_JSON = json.dumps({"image": AFF_IMAGE, "pages checked": 40, "command": AFF_COMMAND, "md5 check": "matches",
+                       "findings": []}, indent=2) + "\n"
+
+
+@pytest.mark.parametrize("fmt, text", [("txt", AFF_TXT), ("json", AFF_JSON)])
+@pytest.mark.parametrize("step", [None, 41, 100])
+async def test_a_blind_aff_check_image_report_hides_the_command(call, monkeypatch, fmt, text, step):
+    from test_round23 import _report
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    _report(monkeypatch, text)
+    shown, offset = [], 0
+    while offset is not None:
+        out = await call("cdexp_job_result_text", job_id="1-1", format=fmt, offset=offset,
+                         **({"max_bytes": step} if step else {}))
+        shown.append(out["data"])
+        offset = out["next_offset"]
+    whole = "".join(shown)
+    assert "case-4471" not in whole and "/dev/sdb" not in whole, whole
+    assert "matches" in whole and srv.HIDDEN_LABEL in whole
+
+
+# -- review item 11: VMDK descriptors and snapshot chains (cdexp 2ea72b4) ----------------------------------------------
+
+VMDK_IMAGE = ("VMDK, monolithicSparse, 40.00 GiB, 64 KiB grains; a snapshot of 'Case-Laptop-000001.vmdk' (VMDK, "
+              "twoGbMaxExtentSparse, 40.00 GiB, 21 extent(s) (SPARSE); a snapshot of \"Case-Laptop's.vmdk\" (VMDK, "
+              "monolithicFlat, 40.00 GiB, 1 extent(s) (FLAT)))")
+
+
+def test_a_blind_snapshot_chain_hides_each_parents_name_and_keeps_the_chain(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    shown = srv._blind_info({"image": VMDK_IMAGE})["image"]
+    assert "Case-Laptop" not in shown
+    assert shown.count(f"a snapshot of {srv.PARENT_HIDDEN}") == 2 and "21 extent(s) (SPARSE)" in shown
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV)
+    assert srv._blind_info({"image": VMDK_IMAGE})["image"] == VMDK_IMAGE
+
+
+QCOW_IMAGE = ("qcow2 version 3, 20.00 GiB; 64 KiB clusters; 2 internal snapshot(s) ('before-Case-wipe', \"Case's "
+              "clean\"): the current state is read; backing file 'Case-base.qcow2' (qcow2 version 3, 20.00 GiB; 64 KiB "
+              "clusters; 9 internal snapshot(s) ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'Case-h', ...): the current state "
+              "is read; backing file '/vm/Case-raw.img')")
+
+
+def test_a_blind_qcow2_hides_backing_files_and_snapshot_names(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    shown = srv._blind_info({"image": QCOW_IMAGE})["image"]
+    assert "Case" not in shown, shown
+    assert shown.count(f"backing file {srv.PARENT_HIDDEN}") == 2
+    assert f"2 internal snapshot(s) {srv.SNAPSHOTS_HIDDEN}: the current state is read" in shown
+    assert f"9 internal snapshot(s) {srv.SNAPSHOTS_HIDDEN}" in shown and "64 KiB clusters" in shown
+
+
+async def test_open_inner_sends_only_the_path(call, monkeypatch):
+    # cdexp opens an inner image without a parent opener and refuses extents from inside evidence (6a77c37, 0cab78d):
+    # nothing here may ask it to look for parents, backing files or extents.
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append((segments, body))
+        return {"name": "inner-1", "volumes": [{"label": "0", "fs_type": "ntfs"}]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["open-inner"])
+    await call("cdexp_open_inner", disk="case", volume="0", path="/vm/VM-000001.vmdk")
+    assert sent == [(("disks", "case", "volumes", "0", "open-inner"), {"path": "/vm/VM-000001.vmdk"})]
+    with pytest.raises(ToolFailed, match="parents"):
+        await call("cdexp_open_inner", disk="case", volume="0", path="/vm/a.vmdk", parents=["/vm"])
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_open_inner")
+    assert set(tool.input_schema["properties"]) == {"disk", "volume", "path"}
+    text = tool.input_schema["properties"]["path"]["description"]
+    for words in ("read alone", "never looked for", "VDI dynamic or fixed", "7322186", "VDI differencing"):
+        assert words in text, words
+
+
+async def test_open_inner_names_qcow2():
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_open_inner")
+    text = tool.input_schema["properties"]["path"]["description"]
+    for words in ("qcow2 v2 and v3", "faab46c", "encrypted qcow2", "qcow v1", "backing file"):
+        assert words in text, words
+
+
+def test_a_vmware_snapshots_source_forms_name_its_base_disk():
+    forms = srv._description_forms("/cases/VM disks/Case-Laptop-000002.vmdk")
+    assert {"Case-Laptop-000002.vmdk", "Case-Laptop-000002", "Case-Laptop"} <= forms
+    assert "Case-Laptop" not in srv._description_forms("/cases/Case-Laptop-flat.vmdk") - {"Case-Laptop-flat"}
+    assert srv._description_forms("parents:/cases/base#/cases/VM-000001.vmdk") >= {"VM-000001.vmdk", "base"}
+
+
+async def test_a_blind_error_naming_a_snapshots_extent_is_scrubbed(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"laptop": "/cases/Case-Laptop-000001.vmdk"})
+    text = srv._scrub("cannot read extent Case-Laptop-s003.vmdk beside the descriptor")
+    assert "Case-Laptop" not in text and srv.HIDDEN_SOURCE in text
+
+
+async def test_open_inner_names_what_cdexp_now_reads():
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_open_inner")
+    text = tool.input_schema["properties"]["path"]["description"]
+    for words in ("2ea72b4", "flat or split extents", "snapshot over its parent", "AFF", "-delta and -sesparse"):
+        assert words in text, words
+    assert "VMDK snapshots" not in text and "split or flat VMDKs" not in text
+
+
+@pytest.mark.parametrize("fs_type, noted", [("erofs", True), ("ext", False)])
+async def test_an_erofs_volume_says_its_compact_inodes_show_the_build_time(call, monkeypatch, fs_type, noted):
+    async def get(*segments, params=None):
+        return {"name": "phone", "description": "x", "size": 1 << 30,
+                "volumes": [{"label": "0", "fs_type": fs_type, "offset": 0, "size": 1 << 30}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    info = await call("cdexp_disk_info", disk="phone")
+    assert (info.get("erofs_note") == srv.EROFS_NOTE) == noted
+    assert "erofs" in srv.NO_DELETED_FS and "EROFS" in srv.NO_DELETED_NOTE
+    for words in ("build time", "not when the file was", "no data_runs", "LZMA", "mkfs.erofs", "not yet on a phone",
+                  "no deleted files"):
+        assert words in srv.EROFS_NOTE, words
+
+
+@pytest.mark.parametrize("cut", [b"command: aimage /dev/sd", b'  "command": "aimage /dev/sd'])
+def test_a_command_line_cut_at_a_pages_end_is_hidden_whole(cut):
+    shown = srv._blind_lines(b"", b"md5 check: matches\n" + cut, True)
+    assert b"/dev/sd" not in shown and b"md5 check: matches" in shown
+
+
+@pytest.mark.parametrize("container, note", [("aff", "CONTAINER_AFF_NOTE"), ("e01", "CONTAINER_NOTE")])
+def test_a_raw_aff_says_cdexp_is_too_old_to_read_it(container, note):
+    assert srv._container_note(container) == getattr(srv, note)
+    assert "a3a9583" in srv.CONTAINER_AFF_NOTE and "not the disk inside" in srv.CONTAINER_AFF_NOTE

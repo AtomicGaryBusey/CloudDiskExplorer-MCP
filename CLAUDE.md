@@ -642,7 +642,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     twice and nothing that serves them changed. With one run per case, a finding lost in one round can be run-to-run
     variance (which calls an agent happens to make), not a regression: compare against several rounds, or run a case
     again, before changing code for it.
-- **Round 26 (2026-10-23)** (cdexp d2df79b; `tests/test_round26.py`, 76 mutants, all killed; the mutation script is in
+- **Round 26 (2026-10-23)** (cdexp faab46c; `tests/test_round26.py`, 110 mutants, all killed; the mutation script is in
   the session scratchpad, not in tests/). Of 6 distinct next_calls offers, agents took 1, the DL PC's evtx with providers
   ["cdrom"], which recovered all four burns; two offers were false positives on Windows XP (evtx where there is no
   .evtx, search-index for Outlook Express mail) and one was the google-drive job offering google-drive again.
@@ -673,6 +673,41 @@ before relying on it. When it was created, it matched an independent `ast` count
     in the help and the README. ReiserFS 3.6 (cdexp 511e61a, fs_type reiserfs, checked on a Linux-written image) is in NO_DELETED_FS (live tree
     only: no deleted items, no journal) and triaged as Linux; 3.5 (checked only on an empty volume) is never named
     (a test reads the source). Help: ext-deleted names' commit times (54caf75), udf-history folders' inside (3263a32).
+  - From the review of aa01d02 (with items 6-12 below, 34 more mutants, all killed; the probes stay in the session scratchpad): only an
+    Outlook store's recovered messages count for search-index (an mbox or .dbx orphan is no mapi15 item), and they meet
+    the Outlook need themselves; the Vista and Windows.edb checks find the base name and compare the whole path
+    casefolded (cdexp reads its defaults ignoring case; the entry route does not), a folder for Logs; a cdexp before
+    c5b40e0 gets SEARCH_FILES_CAPPED_OLD, naming only name (its limit runs before under, exclude and deleted);
+    WHERE_EPOCH_NOTE says the seconds are in the timeline's own time base (FAT and exFAT without a zone of record: the
+    writer's clock). F2FS (cdexp 33dd47b, fs_type f2fs: no deleted, compressed or fscrypt files read) joins ReiserFS
+    3.6 in NO_DELETED_FS and Linux triage.
+  - Kinds `f2fs-deleted` (c74e27b: `earlier`, `hash`; a cost_note, about a quarter of an hour for 5 GiB over a
+    network) and `reiserfs-deleted` (883bc43: `hash`; the journal is a ring, recent deletions only), each `_require`d
+    by its feature, in RECOVERED_ASSUMPTIONS (their data_runs: `recovered` in cdexp_search_bytes and cdexp_owner, and
+    `volume_disk_offset` on the start), and named by triage (`TRIAGE_DELETED`) and by find's deleted only
+    (NO_DELETED_F2FS_NOTE, NO_DELETED_REISERFS_NOTE) where declared; NO_DELETED_NOTE's live-only wording stays for a
+    cdexp without them. AFF (a3a9583): `command` (the acquisition command line, naming a device and the output file)
+    joins EVIDENCE_LABELS and the image, text and json label patterns, so a blind disk_info, check-image summary and
+    report hide it, with the case number; device, serial, manufacturer and stored hashes are kept, as an E01's model
+    and serial are. _LABEL_START does not take command: _TEXT_LABELS and _JSON_LABELS already hide a cut command
+    line (a mutant showed it changed nothing). A raw-opened AFF gets CONTAINER_AFF_NOTE (cdexp before a3a9583).
+  - EROFS (cdexp 45912b9, fs_type erofs, read-only) is in NO_DELETED_FS, and cdexp_disk_info gives `erofs_note`
+    (EROFS_NOTE) for a disk with such a volume: a compact inode shows the image's build time, not the file's;
+    compressed files have no data_runs; LZMA, big clusters, ztailpacking, fragments and extra devices are not read;
+    checked on mkfs.erofs images only. ext-deleted's help says a name committed before the inode's created time is
+    an earlier occupant's (the row's times are the later file's; likely_from says so).
+  - VMDK descriptors and snapshot chains (2ea72b4) and qcow2 with backing chains (faab46c): under HIDE_SOURCES
+    `_blind_image` hides each "a snapshot of 'NAME'" and "backing file 'NAME'" (`_IMAGE_PARENT`, the chain and
+    depth kept) and a qcow2's internal snapshot names (`_IMAGE_SNAPSHOTS`, the count kept); `_path_forms` adds a
+    VMware snapshot's base stem (NAME-000001.vmdk gives NAME, which its parent's and extents' names start with).
+    cdexp_open_inner's path text names what cdexp reads now (and refuses: ESXi -delta/-sesparse, encrypted qcow2,
+    qcow v1, VDI differencing; VDI dynamic and fixed open since 7322186). An AFF inside an archive opens (46a9c9f).
+    Checked against cdexp's qcow2 fix (6a77c37: a relative raw backing path had shown another local file): an
+    open-inner image never follows parents, backing files or extents. This server posts only `path`, the route
+    takes no other field, and cdexp's inner: open calls `_open_container` with no opener (qcow, vmdk, vhd and vhdx
+    then refuse a parent or backing file: "its parent is needed"), and since 0cab78d refuses a descriptor's extents
+    from inside other evidence (inner:, parts:), which it had looked for as a host path. A test holds the body this
+    server sends.
   - cdexp_find `changed_after`/`changed_before` (3bb37a7, feature find-changed, `_require`d: an older cdexp ignores
     them; the change time, ctime or NTFS's MFT entry modified time; strings as find's other times, which cdexp
     checks). search_files' selection takes no time filters, so it has none. Kind `packages` (1269539, feature
@@ -709,7 +744,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   - from the eval rounds (XP wireless profiles landed in a9fb3b4, diff's made-and-moved in 1c76709): round 11's
     items 3-6 (item 2, layout offsets and owner by cluster, landed in 1ffcf63/cda2cb9; item 4, fat-orphans vs FSInfo, in a94d12c; item 3, which file system came first, in fc6840f; still: check-image vs udf-history,
     exFAT local zones), FAT lost directories (FOUND.000);
-  - formats: VMDK split/flat extents and snapshot chains, AFF, F2FS, L01/Ex01, unlocking an encrypted volume at an
+  - formats (VMDK split/flat extents and snapshot chains, qcow2, VDI, AFF and F2FS have landed; cdexp still refuses
+    qcow v1, VDI differencing and ESXi -delta/-sesparse VMDKs): L01/Ex01, unlocking an encrypted volume at an
     offset.
 
 ## Test data

@@ -194,6 +194,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "sqlite": frozenset({"path", "table", "state"}),
     "packages": frozenset(),
     "clock-changes": frozenset(),
+    "f2fs-deleted": frozenset({"earlier", "hash"}),
+    "reiserfs-deleted": frozenset({"hash"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -214,7 +216,8 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8", "text-logs": "1781389", "doc-meta": "5c37dfc",
                "search-index": "dfab82f", "explorer": "92f3e86", "sticky-notes": "23b0a1d",
                "google-drive": "8ef887f", "free-search": "7c40051", "sqlite": "7012ae8",
-               "packages": "1269539", "clock-changes": "d2df79b"}
+               "packages": "1269539", "clock-changes": "d2df79b",
+               "f2fs-deleted": "c74e27b", "reiserfs-deleted": "883bc43"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -235,7 +238,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"], "text-logs": ["csv", "json"], "doc-meta": ["csv", "json"],
     "search-index": ["csv", "json"], "explorer": ["csv", "json"], "sticky-notes": ["csv", "json"],
     "google-drive": ["csv", "json"], "free-search": ["csv", "json"], "sqlite": ["csv", "json"],
-    "packages": ["csv", "json"], "clock-changes": ["csv", "json"],
+    "packages": ["csv", "json"], "clock-changes": ["csv", "json"], "f2fs-deleted": ["csv", "json"], "reiserfs-deleted": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -247,7 +250,7 @@ AnalysisKind = Literal[
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
-    "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes",
+    "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -666,10 +669,16 @@ def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
     return forms
 
 
+_VMDK_SNAPSHOT = re.compile(r"(?i)(.+)-[0-9]{6}\.vmdk")
+
+
 def _path_forms(path: str) -> set[str]:
-    """A local path's forms: whole, its file name and the name's stem."""
+    """A local path's forms: whole, its file name and the name's stem; for a VMware snapshot (NAME-000001.vmdk) also
+    NAME, its base disk's stem, which its parent's and the extents' names (NAME-flat.vmdk, NAME-s001.vmdk) start
+    with (cdexp 2ea72b4 opens descriptors and snapshot chains)."""
     name = path.rstrip("/").rsplit("/", 1)[-1]
-    return {path, name, name.rsplit(".", 1)[0]}
+    snapshot = _VMDK_SNAPSHOT.fullmatch(name)
+    return {path, name, name.rsplit(".", 1)[0], *([snapshot[1]] if snapshot else [])}
 
 
 def _description_forms(description: str) -> set[str]:
@@ -785,17 +794,31 @@ async def _learn_sources(force: bool = False) -> None:
 
 # An E01's header fields that are the acquirer's own labels (cdexp ewf.HEADER_FIELDS): in a public case they name the
 # case (round 21 review: "cfreds_2015_data_leakage_pc"), as do a split image's part names ("SCHARDT.001").
-EVIDENCE_LABELS = frozenset({"description", "case number", "evidence number", "examiner", "notes"})
+# An AFF's (cdexp a3a9583, cli.evidence_lines) acquisition command line names its device path and output file: hidden
+# too; its device, serial and manufacturer are kept, as an E01's model and serial number are.
+EVIDENCE_LABELS = frozenset({"description", "case number", "evidence number", "examiner", "notes", "command"})
 HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
 _IMAGE_PARTS = re.compile(r"(split into [0-9]+ parts) \(.*? \.\.\.\)")
-_IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
-_TEXT_LABELS = re.compile(r"^(description|case number|evidence number|examiner|notes): .*$", re.M)
+_IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+# cdexp 2ea72b4: a VMDK snapshot's image line names its parent ("a snapshot of 'base.vmdk' (VMDK, ...)"), and faab46c
+# a qcow2's its backing file ("backing file 'base.qcow2' (...)"), nested once per level of the chain: each name hidden,
+# the chain and its depth kept. A qcow2's internal snapshots are named by whoever took them: the names hidden, the
+# count kept.
+_QUOTED = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
+_IMAGE_PARENT = re.compile(r"\b(a snapshot of|backing file) (" + _QUOTED + ")")
+_IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED + r"(?:, " + _QUOTED
+                              + r")*(?:, \.\.\.)?\)")
+PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
+SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
+_TEXT_LABELS = re.compile(r"^(description|case number|evidence number|examiner|notes|command): .*$", re.M)
 
 
 def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
     text = _IMAGE_PARTS.sub(r"\1 (part names hidden by this server's configuration)", text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
+    text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
+    text = _IMAGE_SNAPSHOTS.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
     return _TEXT_LABELS.sub(lambda m: f"{m[1]}: {HIDDEN_LABEL}", text)
 
 
@@ -854,9 +877,11 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                             "lists it, and names an earlier file system's boot sector with the "
                                             "at:OFFSET:SIZE volume that opens it; cdexp_volume_info on at:OFFSET "
                                             "reads one)")
+    if any(isinstance(v, dict) and v.get("fs_type") == "erofs" for v in data.get("volumes") or []):
+        data["erofs_note"] = EROFS_NOTE
     container = await _raw_container(disk, data)
     if container:
-        data["container_type"], data["container_note"] = container, CONTAINER_NOTE
+        data["container_type"], data["container_note"] = container, _container_note(container)
     return {"_untrusted": UNTRUSTED, **data}
 
 
@@ -866,6 +891,26 @@ CONTAINER_NOTE = ("these bytes are a disk-image container (container_type), but 
                   "probably because a read failed while it was being opened: its volumes and contents here are the "
                   "container's own bytes, not the disk inside. refresh does not reopen it; restarting this server's "
                   "cdexp (restart the MCP server), or a person re-adding the disk with cdexp add, does")
+
+
+# cdexp 45912b9 reads EROFS (Android 10 and later system, vendor and product partitions), checked on images mkfs.erofs
+# built only.
+EROFS_NOTE = ("an EROFS volume (a read-only image, as Android's system, vendor and product partitions are): cdexp reads "
+              "its files, folders, modified times, owners and contents (plain, inline tails, chunk-based and LZ4), "
+              "checked on images mkfs.erofs built, not yet on a phone's. A compact inode has no times of its own: it "
+              "shows the image's build time, which is when the image was made, not when the file was. Compressed files "
+              "have no data_runs. Not read: LZMA, big physical clusters, ztailpacking, fragments and extra devices (a "
+              "file using them says so). Read-only, so it has no deleted files")
+
+
+# cdexp a3a9583 opens AFF images as the disk inside; an older cdexp read one as raw bytes, which is no failed read.
+CONTAINER_AFF_NOTE = ("these bytes are an AFF image (container_type), which cdexp opened as a raw disk: cdexp before "
+                      "a3a9583 does not read AFF, so its volumes and contents here are the image file's own bytes, not "
+                      "the disk inside. Update cdexp, then restart this server's cdexp (restart the MCP server)")
+
+
+def _container_note(container: str) -> str:
+    return CONTAINER_AFF_NOTE if container == "aff" else CONTAINER_NOTE
 
 
 async def _raw_container(disk: str, info: dict[str, Any] | None = None) -> str | None:
@@ -957,8 +1002,9 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
         if isinstance(job, dict) and job.get("status") == "running" and job.get("id") not in _index_followers:
             _index_followers[job["id"]] = asyncio.create_task(_follow_index(job["id"]))
         started = {"_untrusted": UNTRUSTED, **started, "job": job, **_wait_report(job, waited)}
-        if isinstance(job, dict) and job.get("status") == "error" and await _raw_container_or_none(disk):
-            started["container_note"] = CONTAINER_NOTE
+        container = await _raw_container_or_none(disk) if isinstance(job, dict) and job.get("status") == "error" else None
+        if container:
+            started["container_note"] = _container_note(container)
         if isinstance(job, dict) and job.get("status") == "done" and "(0 names)" in str(job.get("message")):
             # An empty index says nothing of why: the volume's own notes do (formatted again, a zeroed root).
             if "volume-metadata" in (await _features() or []):
@@ -1287,10 +1333,11 @@ ELSEWHERE_NOTE = ("these rows name a StickyNotes.snt or a Google Drive log or da
 
 
 def _recovered_without_text(rows: list[Any]) -> int:
-    """How many messages of a mail page were recovered from a store's unused space (or are orphans) with no text
-    read."""
+    """How many messages of a mail page were recovered from an Outlook store's unused space (or are orphans there)
+    with no text read. Review of aa01d02: only a .pst or .ost's, which Windows Search's mapi15 store indexes; an mbox
+    or .dbx orphan is no message the index holds."""
     return sum(1 for r in rows if isinstance(r, dict) and (r.get("folder") == "(unused space)" or r.get("orphan") is True)
-               and not r.get("body") and not r.get("body_preview"))
+               and not r.get("body") and not r.get("body_preview") and _outlook_rows([r]))
 
 
 # Round 26: rows naming Windows Search's own folder (its settings, its index) call for search-index; and rows of a
@@ -1354,8 +1401,10 @@ def _next_call(disk: str, volume: str, why: str, n: int | None = None) -> dict[s
 # where the volume's index shows what it reads: one entry lookup or find, cached per cdexp process.
 VISTA_LOGS = "/Windows/System32/winevt/Logs"  # Vista and later keep their .evtx logs here; XP's .evt are elsewhere
 SEARCH_DB_DEFAULT = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb"  # cdexp's winsearch.DEFAULT
-NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-db", "outlook"),
-         "search-index-recovered": ("search-db", "outlook"), "search-index-path": ("search-db", "outlook"),
+# The two mail whys come only from an Outlook store's rows (_outlook_rows, _recovered_without_text), which meet the
+# Outlook need themselves; rows naming Windows Search's folder do not, so that one looks for a store.
+NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-db",),
+         "search-index-recovered": ("search-db",), "search-index-path": ("search-db", "outlook"),
          "sticky-notes-run": ("sticky-file",)}
 HAS_CACHE_MAX = 1024
 _has_cache: dict[tuple[Any, ...], bool] = {}
@@ -1371,14 +1420,13 @@ async def _volume_has(disk: str, volume: str, need: str) -> bool:
         return _has_cache[key]
     try:
         if need in ("vista", "search-db"):
-            try:
-                await client.get("disks", disk, "volumes", volume, "entry",
-                                 params={"path": VISTA_LOGS if need == "vista" else SEARCH_DB_DEFAULT})
-                has = True
-            except CdexpApiError as exc:
-                if exc.code != "not_found":
-                    return False
-                has = False
+            # Review of aa01d02: cdexp reads these defaults ignoring case (lookup_all), the entry route does not: a
+            # find of the base name, compared with the default path casefolded.
+            default, kind = (VISTA_LOGS, "dir") if need == "vista" else (SEARCH_DB_DEFAULT, "file")
+            found, _ = await client.get("disks", disk, "volumes", volume, "find",
+                                        params={"pattern": default.rsplit("/", 1)[1], "deleted": True})
+            has = any(isinstance(r, dict) and r.get("kind") == kind and not r.get("stream")
+                      and str(r.get("path") or "").casefold() == default.casefold() for r in found)
         else:
             patterns = ("*.pst", "*.ost") if need == "outlook" else ("StickyNotes.snt",)
             has = False
@@ -1400,12 +1448,9 @@ async def _volume_has(disk: str, volume: str, need: str) -> bool:
     return has
 
 
-async def _fits(why: str, disk: str, volume: str, rows: list[Any]) -> bool:
-    """Whether the call for why fits the volume (NEEDS); outlook is known from the rows when they hold an Outlook
-    store."""
+async def _fits(why: str, disk: str, volume: str) -> bool:
+    """Whether the call for why fits the volume (NEEDS)."""
     for need in NEEDS.get(why, ()):
-        if need == "outlook" and _outlook_rows(rows):
-            continue
         if not await _volume_has(disk, volume, need):
             return False
     return True
@@ -1483,7 +1528,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             at_disk, at_volume = place if place is not None else (disk, volume)
             if isinstance(at_disk, str) and isinstance(at_volume, str) and at_volume:
                 for why in whys:
-                    if await _fits(why, at_disk, at_volume, group):
+                    if await _fits(why, at_disk, at_volume):
                         add(_next_call(at_disk, at_volume, why, _recovered_without_text(group)))
         if shadow and "google-drive" in features:
             if disk is None and job_id is not None:
@@ -1652,12 +1697,21 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
 
 # File systems whose index cdexp builds from the live directories only (cdexp/index.py's builders): deleted entries
 # are listed on NTFS (records not in use), FAT, exFAT, ReFS (node slack) and UDF (identifiers), and in some archives.
-# cdexp 511e61a reads ReiserFS 3.6 (its fs_type "reiserfs") live tree only: no deleted items, no journal.
-NO_DELETED_FS = frozenset({"ext", "xfs", "iso9660", "hfs", "apfs", "reiserfs"})
-NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+, APFS or ReiserFS 3.6) lists live "
-                   "entries only: "
+# cdexp 511e61a reads ReiserFS 3.6 (its fs_type "reiserfs") live tree only: no deleted items, no journal; 33dd47b
+# F2FS ("f2fs") too, and neither its compressed files nor fscrypt names and contents (listed as stored, with a note).
+# cdexp 45912b9: EROFS, read-only, so no deleted files at all.
+NO_DELETED_FS = frozenset({"ext", "xfs", "iso9660", "hfs", "apfs", "reiserfs", "f2fs", "erofs"})
+NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+, APFS, ReiserFS 3.6, F2FS or EROFS) "
+                   "lists live entries only: "
                    "deleted entries are not looked for here, so 0 matches says nothing about deleted files. Search "
                    "the raw bytes with cdexp_search_bytes")
+# F2FS has its own since cdexp c74e27b: the index lists live entries; kind f2fs-deleted reads the inode copies.
+NO_DELETED_F2FS_NOTE = ("cdexp's index of F2FS lists live entries only, so 0 matches says nothing about deleted files: "
+                        "cdexp_run_analysis kind f2fs-deleted lists deleted files from the inode copies F2FS leaves in "
+                        "its node segments, with their names, times and data_runs")
+NO_DELETED_REISERFS_NOTE = ("cdexp's index of ReiserFS 3.6 lists live entries only, so 0 matches says nothing about "
+                            "deleted files: cdexp_run_analysis kind reiserfs-deleted lists deleted files and folders "
+                            "from the leaves its journal logged (recent deletions only: the journal is a ring)")
 # ext has its own (cdexp a91f4c8): round 15's agent tried find first.
 NO_DELETED_EXT_NOTE = NO_DELETED_NOTE + ("; on ext, cdexp_run_analysis kind ext-deleted lists deleted inodes, with their "
                                          "names and earlier extents from the journal")
@@ -1782,8 +1836,12 @@ async def cdexp_find(
             if exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
     if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
-        result["deleted_note"] = (NO_DELETED_EXT_NOTE if await _fs_type(disk, volume) == "ext"
-                                  and "ext-deleted" in (await _features() or []) else NO_DELETED_NOTE)
+        fs_type = await _fs_type(disk, volume)
+        features = await _features() or []
+        result["deleted_note"] = (NO_DELETED_EXT_NOTE if fs_type == "ext" and "ext-deleted" in features else
+                                  NO_DELETED_F2FS_NOTE if fs_type == "f2fs" and "f2fs-deleted" in features else
+                                  NO_DELETED_REISERFS_NOTE if fs_type == "reiserfs" and "reiserfs-deleted" in features
+                                  else NO_DELETED_NOTE)
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
         result["deleted_note"] = NO_DELETED_NTFS_NOTE
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
@@ -2132,6 +2190,12 @@ RECOVERED_ASSUMPTIONS = {
     "udf-history": ("udf-history's data_runs are where each file entry says its data was recorded (contents "
                     "\"recorded\"). On rewritable media the blocks can have been written again since. data_runs can "
                     "total more than size: past_size marks a match beyond the file's size"),
+    "f2fs-deleted": ("f2fs-deleted's data_runs are the blocks a deleted file's newest inode copy (and the nodes still its "
+                     "own) name: live_overlap marks a file some of whose blocks a live file holds now, written over; "
+                     "a file held inline in its inode copy has no runs and is not placed"),
+    "reiserfs-deleted": ("reiserfs-deleted's data_runs are the blocks a deleted file's logged items name: an indirect "
+                         "item's blocks may have been reused since (live_overlap), and a direct item's bytes, held in "
+                         "the journal's copy of its leaf, have no runs and are not placed"),
 }
 RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first byte, with offset_in_file; a match "
                   "with none is outside the rows read, which is not proof that it is outside every file")
@@ -2150,7 +2214,8 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
     job = await _job(job_id)
     kind = job.get("analysis")
     if kind not in RECOVERED_ASSUMPTIONS:
-        raise ToolError("recovered: a fat-orphans or udf-history job (cdexp_run_analysis), not another kind")
+        raise ToolError("recovered: a fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job "
+                        "(cdexp_run_analysis), not another kind")
     if job.get("status") != "done":
         raise ToolError("recovered: that job has not finished with results (status done): wait with "
                         "cdexp_job_status, or run it again")
@@ -2172,7 +2237,8 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
 RECOVERED_REMEMBERED = 20  # fat-orphans and udf-history jobs this server started, newest kept, for _recovered_hint
 _recovered_started: list[str] = []
 # Round 22: an agent mapped 10 search_bytes offsets to recovered files by hand, with a finished fat-orphans job there.
-RECOVERED_HINT_NOTE = ("recovered_job is a finished fat-orphans or udf-history job of this disk (and volume) that this "
+RECOVERED_HINT_NOTE = ("recovered_job is a finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job "
+                       "of this disk (and volume) that this "
                        "server started: pass recovered: that job ID to this search to list, on each match, the "
                        "recovered file whose data holds it (path, offset_in_file), which owners cannot name")
 
@@ -2954,7 +3020,7 @@ async def cdexp_search_bytes(
         "volume empty (a disk search) the matches' disk offsets are placed in this volume, and each match placed "
         "there gets volume_offset (its offset in that volume); otherwise it must be the volume searched"))] = None,
     recovered: Annotated[JobId | None, Field(description=(
-        "A finished fat-orphans or udf-history job of this disk (of the volume searched, or any volume with volume "
+        "A finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job of this disk (of the volume searched, or any volume with volume "
         "empty): list on each match the job's rows whose data_runs (or data_offset and size) cover it, with path, "
         "offset_in_file and contents, which owners cannot name. Up to 50,000 rows"))] = None,
     confirm_cost: Annotated[CostConfirm, Field(description=(
@@ -3241,6 +3307,12 @@ SEARCH_FILES_CAPPED = ("not searched: the files selected (name, under, deleted a
                        "(a pattern such as *.txt or *.log), exclude (paths left out, such as */Cache/*) or deleted; "
                        "cdexp_find with the same pattern, under and exclude, kind [\"file\"] and count_only says how "
                        "many match, and its by_folder where they are")
+# Review of aa01d02: a cdexp before c5b40e0 applies its limit to the name pattern alone, before under, exclude and
+# deleted run here: only name narrows it.
+SEARCH_FILES_CAPPED_OLD = ("not searched: the files whose names match name reached cdexp's 5000-entry limit, which this "
+                           "cdexp (before c5b40e0) applies before under, exclude and deleted, so those cannot narrow "
+                           "it, and files past it would be left out unseen. Narrow name (a pattern such as *.txt or "
+                           "*.log), or update cdexp")
 REGEX_UTF16_FILES_NOTE = ("utf16_files_without_matches: files the regex found nothing in that look like UTF-16LE "
                           "text (or are registry hives or event logs, which keep their strings in it): a regex sees "
                           "the bytes as UTF-8 only, so search a literal (both encodings are searched), or put \\x00 "
@@ -3296,9 +3368,9 @@ async def cdexp_search_files(
     refused unsearched: narrow name, under or exclude. No match in a file says nothing about a part not read.
     pattern can be a list of literals, each in every encoding: a match's pattern_index says which."""
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
-    rows, incomplete, _ = await _select(disk, volume, name, deleted, under, ["file"], exclude)
+    rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude)
     if incomplete:  # round 26: a capped selection was scanned for the whole 300 s, 265 of 5,000 files, nothing found
-        raise ToolError(SEARCH_FILES_CAPPED)
+        raise ToolError(SEARCH_FILES_CAPPED if server_side else SEARCH_FILES_CAPPED_OLD)
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
@@ -4541,9 +4613,14 @@ async def cdexp_open_inner(
     disk: Disk,
     volume: Volume,
     path: Annotated[str, Field(description=(
-        "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later), "
-        "VHD/VHDX, raw image, E01, ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. cdexp refuses, naming "
-        "the format, what it cannot read yet: split or flat VMDKs, VMDK snapshots, QCOW, VDI, AFF"))],
+        "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later; a "
+        "descriptor with flat or split extents beside it, or a snapshot over its parent, with cdexp 2ea72b4 or later), "
+        "VHD/VHDX, qcow2 v2 and v3 (cdexp faab46c+), VirtualBox VDI dynamic or fixed (cdexp 7322186+), raw image, E01, "
+        "AFF (cdexp a3a9583+), ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. An image "
+        "opened this way is read alone: a snapshot's parent, a qcow2's backing file and a descriptor's extents are "
+        "never looked for, so such an image is refused. cdexp also refuses, naming the format: ESXi -delta and "
+        "-sesparse VMDKs, encrypted qcow2 or one with external data files or subclusters, qcow v1, VDI "
+        "differencing"))],
 ) -> dict[str, Any]:
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
     folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
@@ -4563,7 +4640,8 @@ async def cdexp_open_inner(
     volumes = opened.get("volumes") or []
     if volumes and not any(v.get("fs_type") for v in volumes):
         # cdexp 6e4f1ed and later refuse, with a named reason, the image formats they know they cannot read
-        # (some VMDK kinds, AFF, QCOW, VDI); anything else unknown is still read as a raw disk.
+        # (ESXi delta VMDKs, encrypted qcow2, qcow v1, VDI differencing); anything else unknown is still read as a raw
+        # disk.
         result["warning"] = ("no volume has a recognised filesystem: cdexp may have read this file as a raw disk "
                              "because it does not know its format, or the image holds no filesystem cdexp reads. "
                              "Its bytes can still be searched with cdexp_search_file on the original disk")
@@ -4810,7 +4888,13 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         "ext": ["ext-deleted (deleted inodes, with names and earlier extents from the jbd2 journal; minutes "
                 "over a network) and ext-journal (what each logged block held)"],
     }.get(fs_type or "", [])
-    if fs_type in ("ext", "xfs", "reiserfs") or await _has_linux_root(segments):
+    if fs_type in TRIAGE_DELETED:
+        try:
+            if fs_type + "-deleted" in (await _features() or []):
+                suggestions.append(TRIAGE_DELETED[fs_type])
+        except (CdexpApiError, CdexpStartError):
+            pass
+    if fs_type in ("ext", "xfs", "reiserfs", "f2fs") or await _has_linux_root(segments):
         suggestions += TRIAGE_LINUX
         try:
             if "packages" in (await _features() or []):
@@ -4914,6 +4998,12 @@ async def _triage_newer() -> list[str]:
             *([TRIAGE_STICKY] if "sticky-notes" in features else []),
             *([TRIAGE_GDRIVE] if "google-drive" in features else []),
             *([TRIAGE_CLOCK] if CLOCK_FEATURE in features else [])]
+TRIAGE_DELETED = {
+    "f2fs": ("f2fs-deleted (deleted files from the inode copies F2FS leaves in its node segments, with names, times and "
+             "data_runs; slow over a network)"),
+    "reiserfs": ("reiserfs-deleted (deleted files and folders from the leaves the journal logged: recent deletions "
+                 "only)"),
+}
 TRIAGE_PACKAGES = ("packages (dpkg, apt and rpm: what is installed, and when each package was installed, upgraded "
                    "or removed, with apt's command line and who asked)")
 TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
@@ -5177,7 +5267,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
             raise _option_error(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}", sources, _is_str)
     for flag_kind, key, default in (("prefetch", "files", False), ("mail", "bodies", False),
-                                    ("ext-deleted", "hash", True)):
+                                    ("ext-deleted", "hash", True), ("f2fs-deleted", "hash", True),
+                                    ("f2fs-deleted", "earlier", False),
+                                    ("reiserfs-deleted", "hash", True)):
         if kind == flag_kind and not isinstance(options.get(key, default), bool):
             raise _option_error(f"{kind} {key}: true or false", options[key])
     if kind == "search-index":
@@ -5455,6 +5547,34 @@ ANALYSIS_HELP: dict[str, str] = {
         'credentials and switches in are never shown. path: a sync_log.log or database, or a folder, or a list of '
         'them (empty: every user\'s Drive folders). Every field is evidence: untrusted text.'
     ),
+    "f2fs-deleted": (
+        'f2fs-deleted (F2FS only, cdexp c74e27b+, feature f2fs-deleted): F2FS writes each change of a node to a new '
+        'block and leaves the old one until its segment is cleaned, so a deleted file\'s inode copy, with its own name '
+        'and its folder\'s inode number, is often still there. One row per file whose inode copy is no longer the live '
+        'one, from its newest copy: path (the live folder its parent inode names, and its own name; "(folder inode '
+        'N)/name" when that folder is gone too), name, kind, size, state (deleted: its node ID is free, or another '
+        'file\'s now; with earlier, an earlier version of a live file), node_id, parent_inode, copies (how many were '
+        'found), inode_block, modified, changed, accessed, created (UTC), data (inline: held in the inode copy, or how '
+        'many bytes its addresses name), data_runs ("OFFSET+LENGTH;..." volume byte ranges: pass them as runs to '
+        'cdexp_hash_range or cdexp_export_range with the same volume, and the job as recovered to cdexp_search_bytes '
+        'and cdexp_owner), live_overlap (a live file holds some of those blocks now: written over), file_type, '
+        'type_mismatch, sha256. earlier: bool (default false; earlier versions of live files too); hash: bool (default '
+        'true; false skips sha256). Reads every node segment: slow, about a quarter of an hour for a 5 GiB volume '
+        'read over a network, so follow the job. Names and contents are evidence: untrusted text.'
+    ),
+    "reiserfs-deleted": (
+        'reiserfs-deleted (ReiserFS 3.6 only, cdexp 883bc43+, feature reiserfs-deleted): ReiserFS\'s journal logs whole '
+        'blocks, leaves of the tree among them, so a leaf as it was before a deletion is often still there. Reads the '
+        'journal\'s committed transactions and lists each file and folder whose stat data a logged leaf holds and the '
+        'live tree does not, from its newest copy. Columns as f2fs-deleted\'s (path, name, kind, size, state, times, '
+        'data, data_runs, live_overlap, file_type, type_mismatch, sha256), with object and parent_object (the '
+        'dir_id/objectid keys), transaction, journal_block (the copy used) and leaf_block (the block it was a copy '
+        'of). data_runs go to cdexp_hash_range and cdexp_export_range as runs (same volume), and the job to '
+        'cdexp_search_bytes and cdexp_owner as recovered; an indirect item\'s blocks may have been reused '
+        '(live_overlap). The journal is a ring, so only its latest transactions survive: an older deletion is not '
+        'listed, and deleted items in free blocks outside the journal are not read. hash: bool (default true; false '
+        'skips sha256). Names and contents are evidence: untrusted text.'
+    ),
     "clock-changes": (
         'clock-changes (Windows, cdexp d2df79b+, feature clock-changes): each change of the system clock Windows '
         'logged, from the System log\'s Kernel-General event 1 (old time, new time, reason) and the Security log\'s '
@@ -5520,7 +5640,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'one at deletion marked), likely_name (ext-likely-name: the name live in the last directory copy committed '
         'before deletion; with ext-likely-from, cdexp 8a0eb3b+, also a name heard only in deleted directory entries of '
         'copies committed after the deletion: a file made and removed between two commits), likely_from (which rule '
-        'gave likely_name), journal_copies, earlier_size, earlier_extents, '
+        'gave likely_name). A name whose commit times come before the inode\'s created time is an earlier '
+        'occupant\'s: a file existed under that name then, but the row\'s times, size and deletion time are the '
+        'later file\'s; likely_from says so when likely_name is null for that reason. journal_copies, earlier_size, '
+        'earlier_extents, '
         'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
         'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
         'free now (it may still have been overwritten while free); "partly reallocated" or "reallocated" means some '
@@ -5687,7 +5810,7 @@ async def cdexp_owner(
         "offsets (cdexp 1ffcf63+)"))] = False,
     wait_seconds: WaitSeconds = 30,
     recovered: Annotated[JobId | None, Field(description=(
-        "A finished fat-orphans or udf-history job of this volume: list on each offset the job's rows whose "
+        "A finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job of this volume: list on each offset the job's rows whose "
         "data_runs (or data_offset and size) cover it, as cdexp_search_bytes's recovered does, for the files "
         "the index no longer has. Up to 50,000 rows"))] = None,
     ctx: Context | None = None,
@@ -5804,6 +5927,10 @@ COST_NOTES = {
     "exif": ("exif over a whole large volume reads every image on it, which can take minutes over a network: follow "
              "the job with cdexp_job_status, and cancel it with cdexp_cancel_job if needed; a folder as path "
              "(a user's Pictures, DCIM) is quicker"),
+    # Measured by cdexp on a 5 GiB phone userdata volume read over HTTPS: 14.5 minutes.
+    "f2fs-deleted": ("f2fs-deleted reads every node segment of the volume, which can take some fifteen minutes on "
+                     "a 5 GiB volume read over a network: follow the job with cdexp_job_status, and cancel it with "
+                     "cdexp_cancel_job if needed"),
     "prefetch": ("prefetch reads every Prefetch file, which can take minutes over a network: follow the job with "
                  "cdexp_job_status (newer cdexp reports how many files it has read), and cancel it with "
                  "cdexp_cancel_job if needed (it stops between files). To read only some executables' "
@@ -5917,6 +6044,8 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
     /Users) of a large volume, prefetch over every Prefetch file."""
     if kind == "journal" and _whole_journal(options):
         return COST_NOTES["journal"]
+    if kind == "f2fs-deleted":
+        return COST_NOTES["f2fs-deleted"]
     if kind == "prefetch" and _no_path(options.get("path")) and not options.get("name"):
         return COST_NOTES["prefetch"]
     if kind == "doc-meta" and options.get("recovered") and volume:
@@ -5957,7 +6086,7 @@ async def cdexp_run_analysis(
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
-    directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
+    directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
     if kind in NEWER_KINDS:  # an older cdexp has no such kind
@@ -6058,7 +6187,7 @@ async def cdexp_run_analysis(
         if (isinstance(job, dict) and job.get("status") == "error" and "this source is not one" in str(job.get("message"))
                 and await _raw_container_or_none(disk) == "e01"):
             started = {**started, "container_note": CONTAINER_NOTE}
-    if kind in ("fat-orphans", "udf-history") and isinstance(started, dict) and volume:
+    if kind in RECOVERED_ASSUMPTIONS and isinstance(started, dict) and volume:
         base = await _volume_start(disk, volume)
         if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
             started = {**started, "volume_disk_offset": base}
@@ -7592,8 +7721,9 @@ class _Matched:
 # Round 26: timeline's times are seconds since 1970 (cdexp's ops.run_timeline, for its bodyfile); an ISO 8601 bound on
 # them matched nothing, as text never orders against a number.
 EPOCH_COLUMNS = {"timeline": frozenset({"atime", "mtime", "ctime", "crtime"})}
-WHERE_EPOCH_NOTE = ("the columns in where_epoch_columns hold times as seconds since 1970-01-01 UTC: their ISO 8601 "
-                    "bounds (gte, gt, lte, lt) were read as those times, one without an offset as UTC")
+WHERE_EPOCH_NOTE = ("the columns in where_epoch_columns hold times as seconds since 1970 in the time base cdexp's "
+                    "timeline used (see its notes; FAT and exFAT without a zone of record: the writer's clock): their "
+                    "ISO 8601 bounds (gte, gt, lte, lt) were read as such seconds, a bound without an offset as UTC")
 
 
 def _epoch_bounds(where: dict[str, Any], analysis: Any) -> tuple[dict[str, Any], list[str]]:
@@ -7855,7 +7985,8 @@ async def cdexp_job_result_text(
 RESULT_TEXT_DEFAULT = 32 * 1024
 BLIND_BACK = 64 * 1024  # bytes before offset read to find where its line starts, in a blind check-image report
 # check-image's json report (indent 2): one summary field per line, "description": "...", (cut short at a page's end)
-_JSON_LABELS = re.compile(r'^(\s*"(?:description|case number|evidence number|examiner|notes)": ).*?(,?)$', re.M)
+_JSON_LABELS = re.compile(r'^(\s*"(?:description|case number|evidence number|examiner|notes|command)": ).*?(,?)$',
+                          re.M)
 
 
 # The json report's image value is a JSON string, in which ewf.describe's !r quotes ("O'Brien") arrive escaped: it is

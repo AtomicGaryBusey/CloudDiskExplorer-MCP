@@ -74,8 +74,11 @@ def _mail(store: str, **row) -> dict:
 
 @pytest.mark.parametrize("row, wanted", [
     (_mail("/Users/a/AppData/Local/Microsoft/Outlook/a.ost"), True),  # Outlook: on any page
-    (_mail("/x/Inbox.dbx", folder="(unused space)", body_preview=None), True),  # recovered, no text
-    (_mail("/x/Inbox.dbx", orphan=True, body_preview=""), True),
+    (_mail("/x/a.ost", folder="(unused space)", body_preview=None), True),  # recovered, no text
+    (_mail("/x/a.pst", orphan=True, body_preview=""), True),
+    # Round 26's review: an Outlook Express orphan is no message Windows Search's mapi15 holds.
+    (_mail("/x/Inbox.dbx", folder="(unused space)", body_preview=None), False),
+    (_mail("/x/Inbox.dbx", orphan=True, body_preview=""), False),
     (_mail("/x/Inbox.dbx", orphan=True, body_preview="text kept"), False),  # recovered with its text
     (_mail("/home/a/.thunderbird/x/Mail/Inbox"), False),
 ])
@@ -88,8 +91,8 @@ async def test_a_mail_page_gives_the_search_index_call_ready_to_pass(call, monke
         assert "next_calls" not in out
         return
     # Round 26: a message recovered with no text gives the why in its own terms, with the count.
-    why = (srv.NEXT_WHY["search-index"] if row["store"].endswith(".ost")
-           else srv.NEXT_WHY["search-index-recovered"].format(n=1))
+    why = (srv.NEXT_WHY["search-index-recovered"].format(n=1) if srv._recovered_without_text([row])
+           else srv.NEXT_WHY["search-index"])
     assert out["next_calls"] == [{"tool": "cdexp_run_analysis", "why": why, "arguments": {
         "disk": "pc", "volume": "2", "kind": "search-index", "options": {"stores": ["mapi15"]}}}]
     assert out["next_calls_note"] == srv.NEXT_CALLS_NOTE and EVIDENCE not in json.dumps(out["next_calls"])
