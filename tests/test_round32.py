@@ -9,13 +9,17 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import ToolFailed
 from test_round26 import EVIDENCE, GONE, Volume, _done, _job
 from test_round27 import FsVolume
 from test_round28 import _real_features
 from test_round29 import LIFECYCLES_BURN
 from test_round31 import _cdrom_seen, _journal
+from test_vault import features_on, prefix  # noqa: F401 - fixtures
 
 import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp import vault
+from clouddiskexplorer_mcp.client import CdexpApiError
 
 
 @pytest.fixture(autouse=True)
@@ -312,3 +316,89 @@ async def test_no_summary_text_for_a_journal_of_records(monkeypatch):
          summary={"notes": [], "text": "x"})
     srv._remember_options("1-1", {"name": "a"})
     assert "summary_text" not in await srv._finished(_done("journal"))
+
+
+# -- 7: cdexp main's round-32 answers -----------------------------------------------------------------------------------
+
+PASSWORD = "qcow-Secret-Passw0rd"
+
+
+def _image_disk(monkeypatch, answer):
+    monkeypatch.setattr(vault, "approve", lambda *_: True)
+    monkeypatch.setattr(vault, "read", lambda _ref: PASSWORD.encode() + b"\n")
+    posted = []
+
+    async def get(*segments, params=None):
+        if segments == ("disks",):
+            return [{"name": "vm"}], {}
+        raise CdexpApiError(423, "image_locked", "vm is an encrypted qcow2 image (LUKS): enter its password to open it")
+
+    async def post(*segments, body=None):
+        posted.append((segments, body))
+        return answer(body)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    return posted
+
+
+async def test_a_qcow2_luks_image_unlocks_through_unlock_image(call, outputs, prefix, features_on, monkeypatch):
+    posted = _image_disk(monkeypatch, lambda body: {"unlocked": True, "encryption": "image", "saved": False})
+    start = len(outputs)
+    out = await call("cdexp_unlock", disk="vm", volume="image", method="image_password",
+                     secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+    assert posted == [(("disks", "vm", "unlock-image"), {"password": PASSWORD, "save": False})]
+    assert out["unlocked"] and "note" in out and "warning" not in out
+    assert all(PASSWORD not in text for text in outputs[start:])
+
+
+async def test_a_wrong_image_password_is_redacted(call, outputs, prefix, features_on, monkeypatch):
+    def wrong(body):
+        raise CdexpApiError(422, "bad_key", f"the password {body['password']} does not open this image")
+
+    _image_disk(monkeypatch, wrong)
+    start = len(outputs)
+    with pytest.raises(ToolFailed, match="bad_key"):
+        await call("cdexp_unlock", disk="vm", volume="image", method="image_password",
+                   secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+    assert outputs[start:] and all(PASSWORD not in text for text in outputs[start:])
+
+
+async def test_image_password_is_for_volume_image_only(call, prefix, features_on, monkeypatch):
+    _image_disk(monkeypatch, lambda body: pytest.fail("nothing may be posted"))
+    with pytest.raises(ToolFailed, match="LUKS"):
+        await call("cdexp_unlock", disk="vm", volume="0", method="image_password",
+                   secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+
+
+def test_a_locked_image_points_at_cdexp_unlock():
+    text = srv._describe(CdexpApiError(423, "image_locked", "vm is an encrypted qcow2 image (LUKS): enter its "
+                                       "password to open it", {"unlock": "cdexp unlock vm -v image"}))
+    assert text.endswith("; " + srv.IMAGE_LOCKED_NOTE)
+    assert 'cdexp_unlock, volume "image" and method image_password' in srv.IMAGE_LOCKED_NOTE
+    assert srv.IMAGE_LOCKED_NOTE not in srv._describe(CdexpApiError(404, "no_disk", "unknown disk 'x'"))
+
+
+def test_the_sams_last_logons_get_utc_times():
+    found = [{"last_logon": {"user": "u", "sam": {"user_last_logon": 1427208359000000000,
+                                                    "latest_last_logon": 1427208359000000000, "latest_user": "u"}}}]
+    srv._utc_times(found, srv.SYSTEM_TIMES)
+    sam = found[0]["last_logon"]["sam"]
+    assert sam["user_last_logon_utc"].startswith("2015-03-24T14:45:59") and "latest_last_logon_utc" in sam
+
+
+@pytest.mark.parametrize("where, words", [
+    (lambda: srv.ANALYSIS_HELP["pcap"], ("b9b2a9d", "left out, and a note counts them", "not reassembled")),
+    (lambda: srv.ANALYSIS_HELP["browser-history"], ("af0e322", "fragment first", "says so in state")),
+    (lambda: srv.ANALYSIS_HELP["recycle-bin"], ("4590ad8", "purged is inferred", "INFO2's purged is as recorded")),
+    (lambda: srv.ANALYSIS_HELP["logins"], ("edbae19", "summary.failed_logins")),
+    (lambda: srv.ANALYSIS_HELP["doc-meta"], ("836f279", "summary.created_after_last_save")),
+    (lambda: srv.cdexp_system.__doc__, ("24ad4e0", "last_logon.sam")),
+    (lambda: srv.cdexp_usb.__doc__, ("c604f63", "label_shared_with")),
+    (lambda: srv.cdexp_owner.__doc__, ("3761d95", "named by its tag", "earlier session")),
+    (lambda: srv.cdexp_stat.__doc__, ("bf303af", "MS-DOS time", "0x5855")),
+    (lambda: srv.cdexp_unlock.__doc__, ("LUKS qcow2",)),
+])
+def test_cdexps_round_32_answers_are_described(where, words):
+    for w in words:
+        assert w in where(), w

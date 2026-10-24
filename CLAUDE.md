@@ -1066,6 +1066,18 @@ before relying on it. When it was created, it matched an independent `ast` count
     (latin-1, case-sensitive; not with regex or other encodings; no free-search pointer).
   - A finished journal with summary carries cdexp's summary.text as `summary_text` (scrubbed; past 12,000 characters
     cut, with `summary_text_cut` pointing to cdexp_job_result_text).
+  - cdexp main's round-32 answers (up to a022885; 8 more mutants, all killed):
+    - A LUKS-encrypted qcow2 (cdexp 973eca6) unlocks as an encrypted Apple image does: cdexp_unlock, volume "image",
+      method image_password, through the same vault approval, POST /disks/{disk}/unlock-image with `save: false`, the
+      value redacted from results and errors (tested on mocked routes). cdexp's 423 `image_locked` now ends with
+      IMAGE_LOCKED_NOTE (that call, in this server's words). The 5-failure limit is cdexp's own (429, passed through
+      with retry_after); this server keeps no per-volume counter to extend.
+    - Help and descriptions: pcap's request row left out where an exchange covers it (b9b2a9d; SUBSTANCE_COLUMNS counts
+      each column on its own, so nothing assumed both rows); a zip member's time basis in cdexp_stat (bf303af);
+      browser-history's fragment-first decoding and keyword state (af0e322); usb label_shared_with (c604f63); system
+      last_logon.sam (24ad4e0; its two ns times get *_utc via SYSTEM_TIMES); recycle-bin's inferred $I purged (4590ad8);
+      logins summary.failed_logins (edbae19); owner's UDF descriptor tags and earlier sessions (3761d95); doc-meta
+      summary.created_after_last_save (836f279).
   - Not done: XP evtx from cdexp_network, packages from an IRC port, jump list order, journal rename chains, find
     pattern lists (scorer's items 6, 7, 9-11).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
