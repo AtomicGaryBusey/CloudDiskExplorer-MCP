@@ -293,6 +293,8 @@ BURN_FEATURES = [f for f in _real_features() if f != "journal-names"] if CDEXP_S
 async def test_staging_rows_offer_the_staging_journal(monkeypatch):
     real = _real_features()
     assert "journal" not in real and "journal-names" in real  # journal is a base kind: no feature of its own
+    # Round 29: with journal-lifecycles the offer gathers the records by file (test_round29); here the records.
+    real = [f for f in real if f != "journal-lifecycles"]
     _burn_rows(monkeypatch, real)
     out = await srv._finished(_done("lnk"))
     assert _kinds(out) == ["evtx", "journal"] and out["next_calls"][1]["arguments"] == JOURNAL_BURN
@@ -309,7 +311,8 @@ async def test_staging_rows_offer_the_staging_journal(monkeypatch):
 
 @pytest.mark.parametrize("provider, offered", [("cdrom", True), ("Cdrom", True), ("disk", False)])
 async def test_cdrom_records_offer_the_staging_journal(monkeypatch, provider, offered):
-    _job(monkeypatch, [{"provider": provider, "event_id": 1}], "evtx", _real_features(),
+    _job(monkeypatch, [{"provider": provider, "event_id": 1}], "evtx",
+         [f for f in _real_features() if f != "journal-lifecycles"],
          FsVolume("ntfs", entries=[srv.VISTA_LOGS]))
     _generation(monkeypatch)
     out = await srv._finished(_done("evtx"))

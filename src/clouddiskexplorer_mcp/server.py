@@ -159,7 +159,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}),
     "check-times": frozenset({"path", "only", "history", "also"}),
     "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "keep_unresolved", "exclude", "rules",
-                          "summary", "closes_only"}),
+                          "summary", "closes_only", "lifecycles"}),
     "logfile": frozenset({"record"}),
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
@@ -202,6 +202,11 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
+# cdexp 1b5213f (round 29): the journal's lifecycles, one row per file (its names, first and last, created, deleted,
+# records, closes, reasons; took_name_of and name_taken_by for a name given up and taken within 60 s). Rows of another
+# shape: a lifecycles run covers no records offer, nor a records run a lifecycles offer (_covered: options match).
+JOURNAL_LIFECYCLES_FEATURE = "journal-lifecycles"
+PCAP_HTTP_FEATURE = "pcap-http"  # cdexp 38100b7: http exchange rows and the http column
 # An older cdexp ignores exclude and keep_unresolved, and refuses a SEGMENT-SEQUENCE ref: refused unless declared.
 JOURNAL_FILTERS_FEATURE = "journal-filters"
 # An older cdexp ignores closes_only (every record listed) and evtx's sort (each file in record order).
@@ -1336,6 +1341,37 @@ SHADOW_NOTE = ("these items' contents are only in a shadow copy, which contents_
                "on their paths says what they are")
 
 
+# Round 29, item 3: once the shadow copy's google-drive job was read, the live job's rows (the sign-out and the
+# databases' deletion, after the copy) were never read again.
+DRIVE_BOTH_NOTE = ("google-drive on a shadow copy (LABEL@vssN) reads the client's databases as they were when the copy "
+                   "was made; on the live volume, what came after it (a later sign-out, deletions, in the sync log's "
+                   "rows). Each job holds what the other does not: read both jobs' rows")
+_VSS = re.compile(r"^(.+)@vss[0-9]{1,6}$")
+
+
+async def _drive_both_note(job: dict[str, Any], next_calls: Any) -> dict[str, str]:
+    """DRIVE_BOTH_NOTE for a finished google-drive job on a shadow copy, and for one on a live volume when a
+    google-drive call on a shadow copy of it is offered here or has run (or is running); {} otherwise."""
+    volume, disk = job.get("volume"), job.get("disk")
+    if not isinstance(volume, str):
+        return {}
+    if _VSS.match(volume):
+        return {"drive_both_note": DRIVE_BOTH_NOTE}
+    shadow = re.compile(re.escape(volume) + r"@vss[0-9]{1,6}")
+
+    def on_copy(d: Any, v: Any, kind: Any) -> bool:
+        return d == disk and kind == "google-drive" and isinstance(v, str) and bool(shadow.fullmatch(v))
+
+    if any(isinstance(c, dict) and on_copy(*(c.get("arguments", {}).get(k) for k in ("disk", "volume", "kind")))
+           for c in next_calls or []):
+        return {"drive_both_note": DRIVE_BOTH_NOTE}
+    try:
+        ran = await _analyses_run()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    return {"drive_both_note": DRIVE_BOTH_NOTE} if any(on_copy(d, v, k) for d, v, k, _ in ran) else {}
+
+
 def _shadow_note(rows: list[Any]) -> dict[str, str]:
     """A fixed pointer to a shadow copy's volume and to typing its files, when Recycle Bin rows' contents are there."""
     if any(isinstance(r, dict) and isinstance(r.get("contents_kind"), str) and SHADOW_MARK in r["contents_kind"]
@@ -1496,7 +1532,9 @@ NEXT_WHY = {
                             "written over on its volume, so its rows from them are only what could be read where "
                             "their data still is; this shadow copy of the volume may hold those databases live, as "
                             "they were when the copy was made: google-drive there reads the signed-in account, and "
-                            "every cloud and local entry, with its sync log"),
+                            "every cloud and local entry, with its sync log. The live volume's google-drive job "
+                            "keeps what came after the copy was made (a later sign-out, deletions, in its sync log's "
+                            "rows): read both jobs' rows, not only this one's"),
     # Round 27: a fat-orphans and udf-history run recovered 17 documents; doc-meta was never run, and the agent wrote
     # that doc-meta cannot read carved files.
     "doc-meta-recovered": ("these recovered rows include documents (Office or PDF, by their type or their name): "
@@ -1975,8 +2013,11 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         if call["tool"] == "cdexp_run_analysis":
             if ran is None:
                 ran = await _analyses_run()
-            if _covered(call["arguments"], ran):
+            if _covered(call["arguments"], ran) or _covered(_records_view(call["arguments"]), ran):
                 return  # round 28: already run (or running) in this cdexp gui
+            narrower = _narrower_note(call["arguments"], ran, call["why"])
+            if narrower:
+                call = {**call, "why": f"{call['why']}. {narrower}"}
         calls.append(call)
 
     try:
@@ -1998,7 +2039,11 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             if isinstance(at_disk, str) and isinstance(at_volume, str) and at_volume:
                 for why in whys:
                     if await _fits(why, at_disk, at_volume):
-                        await add(_next_call(at_disk, at_volume, why, counts.get(why)))
+                        call = _next_call(at_disk, at_volume, why, counts.get(why))
+                        if why == "journal-burn" and JOURNAL_LIFECYCLES_FEATURE in features:
+                            call["arguments"]["options"]["lifecycles"] = True
+                            call["why"] += BURN_LIFECYCLES_WHY
+                        await add(call)
         if shadow and "google-drive" in features:
             if disk is None and job_id is not None:
                 disk, volume = await _job_place(job_id)
@@ -2147,6 +2192,70 @@ def _covered(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str,
                 k in offered or k in COVERING_EXTRAS or v in (None, False, "", [], {}) for k, v in options.items()):
             return True
     return False
+
+
+# Round 29, item 7: the staging journal as one row per staging file (created and deleted), where cdexp declares
+# lifecycles. The same names' records, already run, cover it: their rows hold the same times.
+BURN_LIFECYCLES_WHY = "; lifecycles gives one row per staging file, with when it was created and deleted"
+
+
+def _records_view(arguments: dict[str, Any]) -> dict[str, Any]:
+    """The staging journal offer without lifecycles (the records it gathers), else the arguments as they are."""
+    options = arguments.get("options") or {}
+    if arguments.get("kind") != "journal" or not options.get("lifecycles"):
+        return arguments
+    return {**arguments, "options": {k: v for k, v in options.items() if k != "lifecycles"}}
+
+
+# Round 29, item 2: a narrower journal (under one user's Desktop) ran, and the staging-names offer stayed, as it should,
+# but its why did not say what that run left out, and it was not taken. What each option a run narrowed by did, in this
+# server's words: never its value, which can be an evidence path or name.
+NARROWED_BY = {
+    "under": "to one folder", "path": "to the files or folders it was given", "name": "to some names",
+    "since": "to a time window", "until": "to a time window", "after": "to a time window",
+    "before": "to a time window", "ref": "to one entry's records", "reason": "to some kinds of change",
+    "exclude": "by leaving some paths out", "summary": "to a summary of each file",
+    "closes_only": "to the records that close a change", "rules": "to some rules", "ids": "to some event IDs",
+    "providers": "to some providers", "stores": "to some stores", "grep": "to rows matching a text",
+    "text": "to some text", "kinds": "to some kinds of record", "only": "to some kinds of change",
+    "table": "to one table", "state": "to some states", "sources": "to some sources", "recovered": "to recovered files",
+    "by_content": "to files typed by their content", "targets": "to some targets",
+    "lifecycles": "to one row per file, not each record",
+}
+# What the offered call reads that such a run did not, for the whys that have their own words.
+NARROWER_TAIL = {
+    "journal-burn": "this call reads the staging files' names anywhere on the volume",
+}
+NARROWER_TAIL_DEFAULT = "this call has no such limit"
+
+
+def _narrower_note(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str, Any] | None]],
+                   why: str) -> str | None:
+    """For an analysis call that runs of the same kind on the same volume did not cover (_covered), what they were
+    limited by, from their options (NARROWED_BY, never a value), or None when no such run is known (a run started
+    elsewhere has no options to tell)."""
+    offered = arguments.get("options") or {}
+    limits: list[str] = []
+    for disk, volume, kind, options in ran:
+        if (disk, volume, kind) != (arguments.get("disk"), arguments.get("volume"), arguments.get("kind")) \
+                or options is None:
+            continue
+        for key, value in options.items():
+            if key in COVERING_EXTRAS or value in (None, False, "", [], {}):
+                continue
+            if key in offered:
+                if offered[key] == value:
+                    continue
+                words = f"by `{key}` (other than this call's)"
+            else:
+                words = f"by `{key}` ({NARROWED_BY.get(key, 'which narrows what it reads')})"
+            if words not in limits:
+                limits.append(words)
+    if not limits:
+        return None
+    kind = arguments.get("kind")
+    tail = next((t for w, t in NARROWER_TAIL.items() if why.startswith(NEXT_WHY[w])), NARROWER_TAIL_DEFAULT)
+    return f"An earlier {kind} run here was limited {', and '.join(limits)}; {tail}"
 
 
 async def _job_place(job_id: str) -> tuple[Any, Any]:
@@ -3361,10 +3470,23 @@ ESCAPE_NOTE = ("the pattern is literal, and holds backslash escapes (such as \\u
                "signature), or use regex: true, where \\xNN matches the byte NN")
 
 
+# Round 29, item 5: a regex [^\xcc3] counted half of a fill, and the agent wrote that \xcc had meant U+00CC's UTF-8.
+# It had not: a regex is compiled over bytes, so \xcc is the byte CC (the fill was the text "cc33", whose c's it
+# counted). Said where a regex holds an escape of a byte above 7F, as a range bound too ([\x80-\xff]).
+_HIGH_BYTE_ESCAPE = re.compile(r"(?<!\\)(?:\\\\)*\\x[89a-fA-F][0-9a-fA-F]")
+REGEX_BYTES_NOTE = ("a regex is matched against the raw bytes: \\xNN (in a class or a range too, such as [\\x80-\\xff]) "
+                    "matches the one byte NN, never a character's UTF-8, so \\xcc is the byte CC. A character above "
+                    "U+007F typed as itself (not as \\xNN) is matched as its UTF-8 bytes. encodings [\"latin-1\"] is "
+                    "for literals: with a literal, each character U+0000 to U+00FF is one byte. To check what bytes are "
+                    "there, read them with cdexp_read_bytes")
+
+
 def _escape_note(pattern: str | list[str], regex: bool) -> str | None:
-    """The fixed note for escape text in a literal pattern, or None."""
+    """The fixed note for escape text in a literal pattern, or for a regex's escapes of bytes above 7F; or None."""
     texts = [pattern] if isinstance(pattern, str) else pattern
-    return ESCAPE_NOTE if not regex and any(_ESCAPE_TEXT.search(t) for t in texts) else None
+    if regex:
+        return REGEX_BYTES_NOTE if any(_HIGH_BYTE_ESCAPE.search(t) for t in texts) else None
+    return ESCAPE_NOTE if any(_ESCAPE_TEXT.search(t) for t in texts) else None
 
 
 def _escape_pattern_note(pattern: str | list[str], regex: bool) -> dict[str, str]:
@@ -4143,6 +4265,10 @@ async def cdexp_search_files(
     max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
         "Start no new file after this many seconds (default 300)"))] = SEARCH_FILES_SECONDS_DEFAULT,
     noise: Noise = "include",
+    confirm_cost: Annotated[CostConfirm, Field(description=(
+        "A call estimated to take over twice max_seconds (the files it would read, by find's sizes, at this disk's "
+        "measured pace, or a network's) is refused with the estimate and a confirm_cost_token: pass that token here "
+        "to search anyway (true is not enough; it holds for the same selection, from any offset)"))] = False,
 ) -> dict[str, Any]:
     """Search the contents of many files at once: the files cdexp_find selects by name, under, deleted and
     exclude (files only, not streams), each read as a stream as cdexp_search_file reads one. `files` lists
@@ -4165,6 +4291,13 @@ async def cdexp_search_files(
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
+    selection = ("search-files", disk, volume, name, under, deleted, exclude, noise)
+    refused = await _search_files_too_costly(disk, rows, offset, max_files, scan_max_bytes, total_max_bytes,
+                                             max_seconds, confirm_cost, selection)
+    if refused:
+        raise ToolError(refused)
+    selection_bytes = sum(r["size"] for r in rows if isinstance(r.get("size"), int))
+    began = time.monotonic()
     name_note = "; ".join(filter(None, [_pattern_note("name", name, exclude), _escape_note(pattern, regex)])) or None
     logs_note = await _text_logs_note(r.get("path") for r in rows)
     files: list[dict[str, Any]] = []
@@ -4210,11 +4343,15 @@ async def cdexp_search_files(
         out.update(_latin1_note(pattern, encodings))
         if fatal:
             out["error"] = fatal
+        if stop == "max_seconds":  # round 29: how much of the selection the time covered, in numbers only
+            out["selection_bytes"] = selection_bytes
+            out["coverage"] = _files_coverage(scanned_files, scanned_bytes, len(rows), selection_bytes, offset)
         return {**out, "notes": notes} if notes else out
 
     def too_big() -> bool:
-        # Sized with the longest stop note and a next_offset, either of which the run may still add.
-        return _size({**result(LONGEST_STOP), "next_offset": len(rows)}) > PAGE_BUDGET
+        # Sized with the longest stop note, a next_offset and a coverage, any of which the run may still add.
+        return _size({**result(LONGEST_STOP), "next_offset": len(rows), "selection_bytes": 1 << 50,
+                      "coverage": _files_coverage(1 << 20, 1 << 50, 1 << 20, 1 << 50, 1 << 20)}) > PAGE_BUDGET
 
     for index in range(offset, len(rows)):
         if index >= offset + max_files:
@@ -4294,7 +4431,81 @@ async def cdexp_search_files(
         if cut_run:
             stopped, next_offset = cut_run, index + 1 if index + 1 < len(rows) else None
             break
+    spent = time.monotonic() - began
+    if scanned_files >= FILES_PACE_MIN and spent >= PACE_MIN_SECONDS:  # this disk's time a file, for the next estimate
+        _file_seconds[disk] = max(0.0, (spent - scanned_bytes / (_search_pace.get(disk) or SEARCH_NETWORK_RATE))
+                                  / scanned_files)
     return result(stopped)
+
+
+# Round 29, item 1: a search_files call over a browser profile's 2,398 files (500 at a time) stopped at max_seconds
+# after 210 files and 102 MB, over a network: 1.24 s a file beyond what 102 MB takes at SEARCH_NETWORK_RATE. The same
+# estimate as cdexp_search_bytes, by the files the call would read (find's sizes) and a cost per file.
+SEARCH_FILE_SECONDS = 1.2  # seconds a file over a network, besides its bytes (ticket, open, the first chunk)
+FILES_PACE_MIN = 5  # files a run must search before its time a file is kept for this disk
+_file_seconds: dict[str, float] = {}  # disk -> seconds a file, besides its bytes, measured by its last search_files
+
+
+def _files_plan(rows: list[dict[str, Any]], offset: int, max_files: int, scan_max: int,
+                total_max: int) -> list[int]:
+    """The sizes of the files a search_files call would read, in order, as find lists them: from offset, at most
+    max_files taken, those over scan_max skipped, stopping where total_max would be passed (a size not known: 0)."""
+    sizes, total = [], 0
+    for row in rows[offset:offset + max_files]:
+        size = row.get("size") if isinstance(row.get("size"), int) else 0
+        if size > scan_max:
+            continue
+        if total + size > total_max:
+            break
+        sizes.append(size)
+        total += size
+    return sizes
+
+
+def _files_coverage(files: int, scanned: int, selected: int, selection_bytes: int, offset: int) -> str:
+    return (f"searched {files} files ({scanned} bytes) of the selection's {selected} files ({selection_bytes} bytes "
+            f"by find's sizes), from offset {offset}, before max_seconds: files from next_offset on are not searched "
+            "yet, and finding no match says nothing about them")
+
+
+async def _search_files_too_costly(disk: str, rows: list[dict[str, Any]], offset: int, max_files: int, scan_max: int,
+                                   total_max: int, max_seconds: int, confirm: Any,
+                                   selection: tuple[Any, ...]) -> str | None:
+    """The fixed refusal, with the files and bytes the call would read, a time estimate and how many files max_seconds
+    would cover, and a confirm_cost_token, when the estimate exceeds SEARCH_TIME_MARGIN times max_seconds and no token
+    for this selection confirms it; None when the call may start."""
+    sizes = _files_plan(rows, offset, max_files, scan_max, total_max)
+    rate = _search_pace.get(disk) or SEARCH_NETWORK_RATE
+    each = _file_seconds.get(disk, SEARCH_FILE_SECONDS)
+    measured = disk in _search_pace or disk in _file_seconds
+    seconds = sum(sizes) / rate + len(sizes) * each
+    if seconds <= max_seconds * SEARCH_TIME_MARGIN:
+        return None
+    if not measured and await _disk_place(disk) == "local":
+        return None  # a local source with no pace measured: the network's pace says nothing of it
+    if isinstance(confirm, str) and _cost_tokens.get(confirm) == selection:
+        return None
+    covered, spent = 0, 0.0
+    for size in sizes:
+        spent += size / rate + each
+        if spent > max_seconds:
+            break
+        covered += 1
+    pace = (f"At {rate / 1e6:.2f} MB/s and {each:.1f} s a file, the pace measured on this disk by an earlier search "
+            "here" if measured else
+            f"Read over a network (an E01 or a cloud disk) at about 2.5 MB/s and {each:.1f} s a file, a typical pace "
+            "over a network")
+    token = _cost_token(selection)
+    return (_not_this_token(confirm) + f"not started: this call would read {len(sizes)} of the selection's {len(rows)} "
+            f"files from offset {offset} ({sum(sizes)} bytes by find's sizes), more than {SEARCH_TIME_MARGIN:g} times "
+            f"what max_seconds {max_seconds} allows at the pace below. {pace}, it takes about "
+            f"{max(1, round(seconds / 60))} minutes; a local image is quicker. At that pace this call would search "
+            f"about {covered} of those files before max_seconds. Narrow the selection (name, under, exclude, or noise "
+            "\"exclude\"), or lower max_files; for one program's records, the analysis kind that reads its files' "
+            "format (browser-history for a browser's profile, mail for mail stores) is quicker than reading every file "
+            f"there. To search it anyway, pass confirm_cost: \"{token}\" (confirm_cost_token: {token}; true is not "
+            "enough) with the same selection, and call again from next_offset with the same token"
+            + ("" if measured else await _source_place(disk)))
 
 
 @mcp.tool(annotations=READ)
@@ -6366,7 +6577,12 @@ ANALYSIS_HELP: dict[str, str] = {
         '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
         'a change still open when the disk was copied is not listed. A disc burned with Windows\' own burning stages its '
         'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder): DAT#####.tmp, '
-        'FIL#####.tmp and POST#####.tmp appear there at each mastered burn.'
+        'FIL#####.tmp and POST#####.tmp appear there at each mastered burn. lifecycles: bool (journal-lifecycles, '
+        'cdexp 1b5213f+): the records listed, after every filter, gathered into one row per file (MFT segment and '
+        'sequence): file, path, names (a JSON list, in order), first, last, created, deleted, records, closes, reasons '
+        '(all of them, "|"-joined), took_name_of and name_taken_by (a name given up, deleted or renamed away, and taken '
+        'by another file in the same folder within 60 s: a replacement, such as a download placeholder and the '
+        'partial file renamed onto its name, not a user\'s delete). Not with summary.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -6392,7 +6608,14 @@ ANALYSIS_HELP: dict[str, str] = {
         'across packets is not seen. path: a capture or a folder, or a list of them (default: every live .pcap, '
         '.pcapng, .cap and .dmp on the volume, .cap and .dmp only when their header is a capture\'s; with '
         'pcap-macs-agents also files with no extension whose first bytes are a capture\'s, the first 2,000 by path; '
-        'at most 1000). Every field, MACs and user agents included, is evidence: untrusted text.'
+        'at most 1000). With pcap-http (cdexp 38100b7+) the TCP conversations an HTTP request is seen in are '
+        'reassembled (4 MiB a direction, stopping at a gap), and each HTTP/1.x request with its response is a row of '
+        'kind http exchange: name its Host, detail "METHOD path -> status line", user_agents its User-Agent, and http '
+        'a JSON object {request, response}, each {size, sha256 (of the body, chunked and gzip or deflate undone), type, '
+        'encoding, complete (false where the capture lacks part of it), preview (up to 300 characters, text bodies '
+        'only)}, the response with its status, or {missing} where the conversation has a gap. With max_cell_chars an '
+        'http cell stays JSON: its previews are shortened first (preview_cut: true). Every field, MACs and user '
+        'agents included, and every preview, is evidence: untrusted text.'
     ),
     "browser-history": (
         'browser-history (any file system, cdexp 680e986+): one row per visit, search or download in Chromium (Chrome, '
@@ -7151,6 +7374,8 @@ async def cdexp_run_analysis(
         options["name"] = options["name"][0]  # one name as text: a cdexp before a067ed9 takes it
     if kind == "journal" and isinstance(options.get("name"), list):
         await _require("journal-names", "a067ed9")  # an older cdexp answers "name must be text"
+    if kind == "journal" and options.get("lifecycles"):
+        await _require(JOURNAL_LIFECYCLES_FEATURE, "1b5213f")  # an older cdexp ignores it: records, not files
     if kind == "timeline" and options.get("fractions"):
         await _require("timeline-fractions", "c000ae1")  # an older cdexp ignores it: whole seconds, as if exact
     if kind == "check-times" and isinstance(options.get("only"), list) and "records" in options["only"]:
@@ -7835,6 +8060,30 @@ async def _ext_deleted_note(job_id: str, disk: Any, volume: Any, total: Any) -> 
     return {"ext_deleted_note": EXT_DELETED_TIMES_NOTE}
 
 
+# Round 29, item 4: a sticky-notes job found one note, and the agent read it (a later page) and left it out of its
+# report, two rounds running. A finished job of at most FEW_ROWS rows carries them, so they are read with the job.
+FEW_ROWS = 5
+FEW_ROWS_NOTE = ("these are all of this job's rows (it has at most 5), given here so that none is missed: they are "
+                 "evidence, read like cdexp_job_results' rows, and each one is a finding to weigh")
+FEW_ROWS_CUT_NOTE = ("this job's rows are few, but not all of them fit here: rows_here holds those that do, and "
+                     "cdexp_job_results gives every one")
+FEW_ROWS_ROOM = 600  # bytes kept free for what the status result adds around the job
+
+
+def _few_rows(rows: list[Any], total: Any, job: dict[str, Any]) -> dict[str, Any]:
+    """rows_here (as many of a small job's rows as fit a page with the job around them) and its note, for a finished
+    job of 1 to FEW_ROWS rows whose rows were all read; {} otherwise."""
+    if not (isinstance(total, int) and 0 < total <= FEW_ROWS and isinstance(rows, list) and len(rows) == total):
+        return {}
+    kept = list(rows)
+    while kept and _size({"_untrusted": UNTRUSTED, **job, "rows_here": kept,
+                          "rows_here_note": FEW_ROWS_CUT_NOTE}) + FEW_ROWS_ROOM > PAGE_BUDGET:
+        kept.pop()
+    if not kept:
+        return {"rows_here_note": FEW_ROWS_CUT_NOTE}
+    return {"rows_here": kept, "rows_here_note": FEW_ROWS_NOTE if len(kept) == total else FEW_ROWS_CUT_NOTE}
+
+
 async def _finished(job: Any) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -7868,6 +8117,9 @@ async def _finished(job: Any) -> Any:
                                      page.get("summary")))
     out.update(_diff_unread(analysis, page.get("summary")))
     out.update(_diff_noise_counts(analysis, page.get("summary")))
+    if analysis == "google-drive":
+        out.update(await _drive_both_note(job, out.get("next_calls")))
+    out.update(_few_rows(rows, page.get("total"), out))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
         out.update(await _clock_note())
@@ -8378,6 +8630,9 @@ async def cdexp_job_results(
         extra["cells_cut"] = cut
         if cut:
             extra["cells_cut_note"] = CELLS_CUT_NOTE
+        if any(isinstance(r, dict) and isinstance(r.get("http"), str) and '"preview_cut":true' in r["http"]
+               for r in rows):
+            extra["http_cut_note"] = HTTP_CUT_NOTE
     elif page.get("analysis") == "sqlite":
         rows, cut = _cut_values(rows)
         if cut:
@@ -8733,6 +8988,41 @@ def _cut_list(row: dict[str, Any], column: str, most: int) -> tuple[str, int, in
     return "[" + ",".join(texts[i] for i in kept) + "]", len(kept), len(items)
 
 
+# Round 29, item 7 (cdexp 38100b7, pcap-http): an http exchange's http cell is a JSON object, {request, response},
+# each with size, sha256, type and a text preview of up to 300 characters. max_cell_chars cut it as text into broken
+# JSON, sha256 included. It is cut as JSON instead: the previews shortened (the longest first), then left out, each
+# marked preview_cut; the hashes and sizes always kept, so the cell can stay over max_cell_chars.
+HTTP_CUT_NOTE = ("an http cell over max_cell_chars is cut as JSON, still an object: its previews were shortened or left "
+                 "out (preview_cut: true on each), every size, sha256, type and status kept; read one whole with that "
+                 "row's offset, limit 1, columns [\"http\"] and no max_cell_chars")
+
+
+def _cut_http(value: str, most: int) -> str | None:
+    """A pcap http cell within `most` characters as far as its previews allow, still a JSON object; None where it is
+    not one (it is then cut as text)."""
+    try:
+        data = json.loads(value)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    sides = [v for v in data.values() if isinstance(v, dict) and isinstance(v.get("preview"), str)]
+
+    def text() -> str:
+        return json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+
+    while len(text()) > most and sides:
+        side = max(sides, key=lambda v: len(v["preview"]))
+        over = len(text()) - most + len(',"preview_cut":true') * (not side.get("preview_cut"))
+        side["preview_cut"] = True
+        if over >= len(side["preview"]):
+            del side["preview"]
+            sides.remove(side)
+        else:
+            side["preview"] = side["preview"][:len(side["preview"]) - over]
+    return text()
+
+
 ENTRIES_CUT_NOTE = ("entries_cut_rows lists the rows of this page (by position, 0 the first) whose joined cell was cut "
                     "to whole entries: entry boundaries come from text that file names can imitate; read the full cell "
                     "(without max_cell_chars) where it matters")
@@ -8765,6 +9055,8 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
                     lists.append({"row": at, "column": str(key), "kept": trimmed[1], "of": trimmed[2]})
                 elif trimmed is not None and lists is not None and len(trimmed[0]) <= most:
                     value = trimmed[0]  # every item kept: only written compactly, nothing cut
+                elif str(key) == "http" and (http := _cut_http(value, most)) is not None:
+                    value, cut = http, cut + 1
                 elif str(key) in JOINED_CELLS and JOINED_SEP in value:
                     plain = value[:most] + CELL_CUT_MARK
                     value, cut = _cut_joined(value, most, row, str(key)), cut + 1
@@ -8783,7 +9075,7 @@ JOB_WHERE_SECONDS = 60  # matching `where` stops after this long, saying where i
 NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "hash", "sort", "files", "dry_run",
                            "history", "also", "all", "old_pages", "integrity", "ram_slack", "deleted", "streams",
                            "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
-                           "max_size", "free", "fractions"})
+                           "max_size", "free", "fractions", "lifecycles"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
                   "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/*\", \"*/$*\"], "
@@ -9143,6 +9435,25 @@ MATCH_RUNS_SHOWN = 1024  # characters of data_runs in a row; longer ones are lef
 MATCH_ROWS_LEFT_OUT = ("more rows than fit a page: the first are listed, of rows_total; cdexp_job_results lists every "
                        "row of each job (its sha256 column), with offset and limit")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# Round 29, item 6: match_hashes set a FAT recovery's times (its writer's wall clock, no zone) beside a UDF one's (UTC)
+# with no word that they are on different clocks. A row's basis: utc where its times carry a zone (Z or an offset),
+# local where they carry none or cdexp marks them local_times (FAT); cdexp's own per-time basis passes through.
+_ZONED = re.compile(r"(?:Z|[+-][0-9]{2}:?[0-9]{2})$")
+TIME_BASIS_NOTE = ("in the groups time_basis_groups names, rows' times are on different bases (each group's time_bases "
+                   "gives each row's, in order): local is the writer's wall clock with no zone (FAT records its times "
+                   "so: no Z), utc is UTC (a Z or an offset). They compare only once put on one basis: the writer's "
+                   "UTC offset at the time (cdexp_zone, or the system's time zone from cdexp_timezone) turns local into "
+                   "UTC. Never compare them as written: the difference can be the offset, not an event")
+
+
+def _time_basis(row: dict[str, Any]) -> str | None:
+    """utc, local or None (no time) for an analysis row's created and modified."""
+    if row.get("local_times"):
+        return "local"
+    times = [row.get(k) for k in ("created", "modified") if isinstance(row.get(k), str) and row[k][:1].isdigit()]
+    if not times:
+        return None
+    return "utc" if all(_ZONED.search(t) for t in times) else "local"
 
 
 @mcp.tool(annotations=LOCAL_READ)
@@ -9182,6 +9493,15 @@ async def cdexp_match_hashes(
                                                                                          row.get("name")) if p)
                     item = {"job": job_id, "path": path, "size": row.get("size"),
                             **{k: row[k] for k in MATCH_TRACE if row.get(k) is not None}}
+                    if row.get("local_times"):
+                        item["local_times"] = True
+                    times = row.get("times")
+                    if isinstance(times, dict):  # cdexp's basis per time, where a row carries one
+                        bases = {k: t["basis"] for k, t in times.items() if isinstance(t, dict)
+                                 and isinstance(t.get("basis"), str)}
+                        if bases:
+                            item["time_basis"] = bases
+                    item["_basis"] = _time_basis(row)
                     runs = item.get("data_runs")
                     if isinstance(runs, str) and len(runs) > MATCH_RUNS_SHOWN:
                         del item["data_runs"]
@@ -9196,6 +9516,10 @@ async def cdexp_match_hashes(
     groups = [{"sha256": h, "jobs": len({r["job"] for r in where}), "rows": where,
                **({"given": True} if h in wanted else {})} for h, where in seen.items()
               if len(where) > 1 or h in wanted]
+    for group in groups:
+        bases = [r.pop("_basis") for r in group["rows"]]
+        if len({b for b in bases if b}) > 1:
+            group["time_bases"] = bases
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "hashed_rows": sum(len(v) for v in seen.values()),
                            "groups_total": len(groups), "groups_shown": 0,
@@ -9214,7 +9538,7 @@ async def cdexp_match_hashes(
     # The room left once the rest is in, less the notes below. Each group's rows are fitted first, to a share of it (a
     # quarter when there are four groups or more), so that a large group keeps its sha256 and leaves room for others.
     # Before a group is left for the next page, every row sheds its trace: data_runs first, then its times.
-    room = PAGE_BUDGET - _size(out) - 900
+    room = PAGE_BUDGET - _size(out) - 900 - _size(TIME_BASIS_NOTE) - 400  # and the basis note, with its indexes
     page = groups[group_offset:]
     share = room // max(1, min(len(page), 4)) - 600  # less the group's own fields
     shown: list[dict[str, Any]] = []
@@ -9238,6 +9562,9 @@ async def cdexp_match_hashes(
     if shed:
         out["trace_left_out"] = MATCH_SHED_NOTES[shed]
     out["groups"], out["groups_shown"] = shown, len(shown)
+    mixed = [group_offset + i for i, g in enumerate(shown) if "time_bases" in g]
+    if mixed:
+        out.update(time_basis_groups=mixed, time_basis_note=TIME_BASIS_NOTE)
     if group_offset + len(shown) < len(groups):
         out["next_group_offset"] = group_offset + len(shown)
     if len(shown) < len(groups):

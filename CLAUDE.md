@@ -881,6 +881,28 @@ before relying on it. When it was created, it matched an independent `ast` count
     source_mac, destination_mac and user_agents as evidence. fat-orphans' quick-format note passes through as cdexp's.
   55 mutants (47, then 13 more after the review, 5 earlier ones retired with the code they mutated), all killed
   (`tests/test_round28.py`).
+- **Round 29 (2026-10-24, server b2bee34):** next_calls 9 offered, 7 taken (all exact), 0 false positives, no repeats
+  after running (still repeated before taken, which is acceptable). "No problem" found via mail's index-only row, the first
+  time in nine rounds; burns stated correctly. From its friction (`tests/test_round29.py`, 35 mutants, all killed):
+  - `cdexp_search_files` has search_bytes' time gate: the files the call would read (find's sizes, from offset, at most
+    max_files, over-scan_max skipped, stopping at total_max) at the disk's pace plus `SEARCH_FILE_SECONDS` (1.2 s) a file,
+    or the measured `_file_seconds`; over 2x max_seconds it is refused with a confirm_cost token bound to the selection
+    (any offset), except a local source with nothing measured. Stopped by max_seconds, `coverage` and `selection_bytes`.
+  - An offer a narrower run of its kind did not cover says in its why what that run was limited by (`NARROWED_BY`,
+    option names in server words, never a value).
+  - google-drive on a shadow copy says the live job holds what came after (sign-out, deletions); `drive_both_note` on
+    the copy's job, and on the live job when a copy's call is offered or has run.
+  - A finished job of 1-5 rows carries them (`rows_here`, page-fitted, `rows_here_note`).
+  - The scorer's "raw regex is UTF-8 only" was wrong: a regex is compiled over bytes, so `\xcc` is the byte CC (the agent's
+    fill was the text "cc33"). A regex with an escape of a byte above 7F gets `REGEX_BYTES_NOTE` saying so (pattern_note).
+    The scorer's search-index why naming Windows Search messages' content was refused (round 21's rule).
+  - `cdexp_match_hashes` (coordinator): a group whose rows' times are on different bases (FAT local, no zone, or
+    `local_times`; UTC with a Z or offset) gets `time_bases`, and the result `time_basis_groups` and `time_basis_note`;
+    cdexp's per-time `basis` passes through as `time_basis`.
+  - cdexp main adopted: journal `lifecycles` (journal-lifecycles, 1b5213f; refused without it; not narrowing; _covered
+    matches it exactly; the burn staging offer uses it where declared, and a records run of the names covers it); pcap
+    `http exchange` rows (pcap-http, 38100b7) in help, and their `http` cell cut as JSON by max_cell_chars (previews
+    shortened, then left out, `preview_cut`; hashes kept; `http_cut_note`).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
