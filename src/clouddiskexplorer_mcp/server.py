@@ -2217,11 +2217,13 @@ NARROWED_BY = {
     "exclude": "by leaving some paths out", "summary": "to a summary of each file",
     "closes_only": "to the records that close a change", "rules": "to some rules", "ids": "to some event IDs",
     "providers": "to some providers", "stores": "to some stores", "grep": "to rows matching a text",
-    "text": "to some text", "kinds": "to some kinds of record", "only": "to some kinds of change",
+    "kinds": "to some kinds of record", "only": "to some kinds of change",
     "table": "to one table", "state": "to some states", "sources": "to some sources", "recovered": "to recovered files",
     "by_content": "to files typed by their content", "targets": "to some targets",
-    "lifecycles": "to one row per file, not each record",
 }
+# Review of 7298a72: search-index's text: true adds each item's text, and selects nothing away: never named as a limit
+# (NOT_NARROWING's options neither: summary, lifecycles and the rest change what a row says, not which are read).
+OUTPUT_ONLY = frozenset({"text"})
 # What the offered call reads that such a run did not, for the whys that have their own words.
 NARROWER_TAIL = {
     "journal-burn": "this call reads the staging files' names anywhere on the volume",
@@ -2241,7 +2243,8 @@ def _narrower_note(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dic
                 or options is None:
             continue
         for key, value in options.items():
-            if key in COVERING_EXTRAS or value in (None, False, "", [], {}):
+            # NOT_NARROWING holds every COVERING_EXTRAS option too.
+            if key in NOT_NARROWING or key in OUTPUT_ONLY or value in (None, False, "", [], {}):
                 continue
             if key in offered:
                 if offered[key] == value:
@@ -4432,9 +4435,8 @@ async def cdexp_search_files(
             stopped, next_offset = cut_run, index + 1 if index + 1 < len(rows) else None
             break
     spent = time.monotonic() - began
-    if scanned_files >= FILES_PACE_MIN and spent >= PACE_MIN_SECONDS:  # this disk's time a file, for the next estimate
-        _file_seconds[disk] = max(0.0, (spent - scanned_bytes / (_search_pace.get(disk) or SEARCH_NETWORK_RATE))
-                                  / scanned_files)
+    if scanned_files >= FILES_PACE_MIN and spent >= PACE_MIN_SECONDS:  # this disk's pace, for the next estimate
+        _keep_files_pace(disk, scanned_files, scanned_bytes, spent)
     return result(stopped)
 
 
@@ -4443,7 +4445,50 @@ async def cdexp_search_files(
 # estimate as cdexp_search_bytes, by the files the call would read (find's sizes) and a cost per file.
 SEARCH_FILE_SECONDS = 1.2  # seconds a file over a network, besides its bytes (ticket, open, the first chunk)
 FILES_PACE_MIN = 5  # files a run must search before its time a file is kept for this disk
-_file_seconds: dict[str, float] = {}  # disk -> seconds a file, besides its bytes, measured by its last search_files
+_file_seconds: dict[str, float] = {}  # disk -> seconds a file, besides its bytes at its measured raw pace
+# Review of 7298a72: with no raw pace measured, the time a file was the run's time less its bytes at the network's 2.5
+# MB/s: on a local disk that is below zero, so 0.0 was kept, the disk counted as measured, and a 4 s search was refused
+# as 4 minutes. Without a measured raw pace (_search_pace) a run is kept whole: its files, bytes and seconds.
+_files_run: dict[str, tuple[int, int, float]] = {}  # disk -> (files, bytes, seconds) of its last search_files
+
+
+def _keep_files_pace(disk: str, files: int, scanned: int, spent: float) -> None:
+    """What a search_files run says of this disk's pace: its time a file beside the measured raw pace, or with no raw
+    pace measured the run whole. The newest measurement replaces the other."""
+    rate = _search_pace.get(disk)
+    if rate:
+        _file_seconds[disk] = max(0.0, (spent - scanned / rate) / files)
+        _files_run.pop(disk, None)
+    else:
+        _files_run[disk] = (files, scanned, spent)
+        _file_seconds.pop(disk, None)
+
+
+def _files_cost(disk: str) -> tuple[Any, str, bool]:
+    """seconds(size) for one file of this disk, the words for that pace, and whether every part of it was measured
+    here (a part not measured is the network's)."""
+    run = _files_run.get(disk)
+    if run is not None:
+        files, scanned, spent = run
+        # A file costs what the run's average file did, by its count and by its bytes alike.
+        per_file, per_byte = spent / files, spent / scanned if scanned else None
+
+        def whole(size: int) -> float:
+            return per_file if per_byte is None else (per_file + size * per_byte) / 2
+
+        return whole, (f"At the pace an earlier search_files measured here ({files} files, {scanned} bytes in "
+                       f"{spent:.0f} s)"), True
+    rate, each = _search_pace.get(disk), _file_seconds.get(disk)
+    words = (f"At {(rate or SEARCH_NETWORK_RATE) / 1e6:.2f} MB/s ("
+             + ("measured on this disk by an earlier raw search here" if rate else "a typical pace over a network")
+             + f") and {SEARCH_FILE_SECONDS if each is None else each:.1f} s a file ("
+             + ("measured here" if each is not None else "a typical time over a network, an E01 or a cloud disk")
+             + ")")
+
+    def split(size: int) -> float:
+        return size / (rate or SEARCH_NETWORK_RATE) + (SEARCH_FILE_SECONDS if each is None else each)
+
+    return split, words, rate is not None and each is not None
 
 
 def _files_plan(rows: list[dict[str, Any]], offset: int, max_files: int, scan_max: int,
@@ -4475,26 +4520,20 @@ async def _search_files_too_costly(disk: str, rows: list[dict[str, Any]], offset
     would cover, and a confirm_cost_token, when the estimate exceeds SEARCH_TIME_MARGIN times max_seconds and no token
     for this selection confirms it; None when the call may start."""
     sizes = _files_plan(rows, offset, max_files, scan_max, total_max)
-    rate = _search_pace.get(disk) or SEARCH_NETWORK_RATE
-    each = _file_seconds.get(disk, SEARCH_FILE_SECONDS)
-    measured = disk in _search_pace or disk in _file_seconds
-    seconds = sum(sizes) / rate + len(sizes) * each
+    cost, pace, measured = _files_cost(disk)
+    seconds = sum(cost(size) for size in sizes)
     if seconds <= max_seconds * SEARCH_TIME_MARGIN:
         return None
     if not measured and await _disk_place(disk) == "local":
-        return None  # a local source with no pace measured: the network's pace says nothing of it
+        return None  # a local source with a part not measured: the network's figures say nothing of it
     if isinstance(confirm, str) and _cost_tokens.get(confirm) == selection:
         return None
     covered, spent = 0, 0.0
     for size in sizes:
-        spent += size / rate + each
+        spent += cost(size)
         if spent > max_seconds:
             break
         covered += 1
-    pace = (f"At {rate / 1e6:.2f} MB/s and {each:.1f} s a file, the pace measured on this disk by an earlier search "
-            "here" if measured else
-            f"Read over a network (an E01 or a cloud disk) at about 2.5 MB/s and {each:.1f} s a file, a typical pace "
-            "over a network")
     token = _cost_token(selection)
     return (_not_this_token(confirm) + f"not started: this call would read {len(sizes)} of the selection's {len(rows)} "
             f"files from offset {offset} ({sum(sizes)} bytes by find's sizes), more than {SEARCH_TIME_MARGIN:g} times "
@@ -6379,9 +6418,13 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise _option_error("journal exclude: a list of path patterns (* and ?, any case)", exclude, _is_str)
-        for key in ("keep_unresolved", "closes_only"):
+        for key in ("keep_unresolved", "closes_only", "lifecycles"):
             if not isinstance(options.get(key, False), bool):
                 raise _option_error(f"journal {key}: true or false", options[key])
+        if options.get("lifecycles") and options.get("summary"):
+            # Review of 7298a72: cdexp gives the summary then, not the lifecycles asked for.
+            raise ToolError("journal lifecycles gathers records into one row per file, and summary gives totals "
+                            "instead of rows: pass one or the other")
         if options.get("keep_unresolved") and not options.get("under"):
             raise ToolError("journal keep_unresolved keeps the records whose folder is unresolved within under: give under, "
                             "or leave keep_unresolved out (without under, every record is listed, unresolved ones too)")
@@ -8119,7 +8162,6 @@ async def _finished(job: Any) -> Any:
     out.update(_diff_noise_counts(analysis, page.get("summary")))
     if analysis == "google-drive":
         out.update(await _drive_both_note(job, out.get("next_calls")))
-    out.update(_few_rows(rows, page.get("total"), out))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
         out.update(await _clock_note())
@@ -8150,6 +8192,8 @@ async def _finished(job: Any) -> Any:
                 out["doc_meta_note"] = base
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
+    # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
+    out.update(_few_rows(rows, page.get("total"), out))
     return out
 
 
@@ -8997,6 +9041,30 @@ HTTP_CUT_NOTE = ("an http cell over max_cell_chars is cut as JSON, still an obje
                  "row's offset, limit 1, columns [\"http\"] and no max_cell_chars")
 
 
+def _cut_names_list(value: str, most: int) -> str | None:
+    """journal lifecycles' names, a JSON list of paths (review of 7298a72: cut as text it was broken JSON), cut to whole
+    names within `most` characters (_kept_entries: the later first, the last, its name now, always), still a JSON
+    list, its first item a count of the names left out; None where it is no list of text (ext-deleted's joined names
+    are cut as before)."""
+    if not value.startswith("["):
+        return None
+    try:
+        items = json.loads(value)
+    except ValueError:
+        return None
+    if not (isinstance(items, list) and items and all(isinstance(i, str) for i in items)):
+        return None
+    texts = [json.dumps(i, ensure_ascii=False) for i in items]
+    keep = _kept_entries([len(t) for t in texts], ["" for _ in items], most - 2 - len(LIST_LEFT_OUT) - 12, {}, 1)
+    shown = [items[i] for i in keep]
+    if len(keep) < len(items):
+        shown.insert(0, LIST_LEFT_OUT.format(n=len(items) - len(keep)))
+    return json.dumps(shown, ensure_ascii=False)
+
+
+LIST_LEFT_OUT = "[{n} more names left out" + CELL_CUT_MARK + "]"
+
+
 def _cut_http(value: str, most: int) -> str | None:
     """A pcap http cell within `most` characters as far as its previews allow, still a JSON object; None where it is
     not one (it is then cut as text)."""
@@ -9056,7 +9124,9 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
                 elif trimmed is not None and lists is not None and len(trimmed[0]) <= most:
                     value = trimmed[0]  # every item kept: only written compactly, nothing cut
                 elif str(key) == "http" and (http := _cut_http(value, most)) is not None:
-                    value, cut = http, cut + 1
+                    value, cut = http, cut + ('"preview_cut":true' in http)  # no preview: nothing cut
+                elif str(key) == "names" and (names := _cut_names_list(value, most)) is not None:
+                    value, cut = names, cut + 1
                 elif str(key) in JOINED_CELLS and JOINED_SEP in value:
                     plain = value[:most] + CELL_CUT_MARK
                     value, cut = _cut_joined(value, most, row, str(key)), cut + 1
@@ -9546,14 +9616,24 @@ async def cdexp_match_hashes(
         fitted = []
         for group in page:
             rows = [{k: v for k, v in row.items() if k not in shed} for row in group["rows"]]
+            bases = group.get("time_bases")
             used, kept = 0, 0
             for row in rows:
                 used += _size(row)
                 if used > share:
                     break
                 kept += 1
-            cut = {"rows_total": len(rows), "rows_left_out": MATCH_ROWS_LEFT_OUT} if kept < len(rows) else {}
-            fitted.append({**group, "rows": rows[:kept], **cut})
+            # Review of 7298a72: every row's basis made a large group one oversized entry, its sha256 lost. The bases
+            # are cut to the rows kept, and the group, as nested, is held to its share (rows sized alone undercount it).
+            def build(kept: int) -> dict[str, Any]:
+                cut = {"rows_total": len(rows), "rows_left_out": MATCH_ROWS_LEFT_OUT} if kept < len(rows) else {}
+                return {**group, "rows": rows[:kept], **cut, **({"time_bases": bases[:kept]} if bases else {})}
+
+            built = build(kept)
+            while bases and kept > 1 and _size(built) > share + 600:
+                kept = max(1, min(kept - 1, int(kept * (share + 600) / _size(built))))
+                built = build(kept)
+            fitted.append(built)
         shown = _fit(fitted, room)
         while len(shown) > 1 and _size({**out, "groups": shown}) > PAGE_BUDGET - 900:  # nested: indented deeper
             shown = shown[:-1]

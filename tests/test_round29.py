@@ -20,7 +20,7 @@ from clouddiskexplorer_mcp import textutil
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_job_wanted", "_burn_noted", "_cost_tokens", "_search_pace", "_job_options",
-                 "_file_seconds"):
+                 "_file_seconds", "_files_run"):
         monkeypatch.setattr(srv, name, {})
     monkeypatch.setattr(srv, "_saved_sources", None)
 
@@ -108,13 +108,82 @@ async def test_a_local_source_with_no_pace_is_not_refused(monkeypatch, place, re
 
 
 async def test_a_measured_time_a_file_sets_the_limit(monkeypatch):
+    # Both parts measured: a local disk can be slow too.
     _selection(monkeypatch, [1000] * 500, "local")
-    monkeypatch.setitem(srv._file_seconds, "d", 1.3)  # measured here: a local disk can be slow too
-    with pytest.raises(srv.ToolError, match=r"At 2\.50 MB/s and 1\.3 s a file, the pace measured on this disk"):
+    monkeypatch.setitem(srv._search_pace, "d", 300e6)
+    monkeypatch.setitem(srv._file_seconds, "d", 1.3)
+    with pytest.raises(srv.ToolError, match=r"At 300\.00 MB/s \(measured on this disk by an earlier raw search here\) "
+                                            r"and 1\.3 s a file \(measured here\)") as refused:
         await _files(max_files=500)
+    assert "typical" not in str(refused.value)
     monkeypatch.setitem(srv._file_seconds, "d", 0.01)
     _selection(monkeypatch, [1000] * 500, "remote")
     assert (await _files(max_files=500))["files_scanned"] == 500
+
+
+@pytest.mark.parametrize("pace, each", [(300e6, None), (None, 1.3)])
+async def test_a_local_disk_with_one_part_measured_keeps_its_exemption(monkeypatch, pace, each):
+    # Review of 7298a72: a raw pace measured on a local disk made the network's 1.2 s a file read as measured.
+    _selection(monkeypatch, [1000] * 500, "local")
+    if pace:
+        monkeypatch.setitem(srv._search_pace, "d", pace)
+    if each:
+        monkeypatch.setitem(srv._file_seconds, "d", each)
+    assert (await _files(max_files=500, max_seconds=200))["files_scanned"] == 500
+
+
+async def test_on_a_remote_disk_only_the_measured_part_is_called_measured(monkeypatch):
+    _selection(monkeypatch, [1000] * 500, "remote")
+    monkeypatch.setitem(srv._search_pace, "d", 300e6)
+    with pytest.raises(srv.ToolError) as refused:
+        await _files(max_files=500, max_seconds=200)
+    text = str(refused.value)
+    assert ("At 300.00 MB/s (measured on this disk by an earlier raw search here) and 1.2 s a file (a typical time "
+            "over a network, an E01 or a cloud disk)") in text
+
+
+class Clock:
+    def __init__(self, step: float):
+        self.now, self.step = 0.0, step
+
+    def monotonic(self):
+        self.now += self.step
+        return self.now
+
+
+async def test_a_local_run_with_no_raw_pace_is_kept_whole(monkeypatch):
+    # Review of 7298a72: 50 files of 10 MB at 200 MB/s and 20 ms a file, then 60 such files (3.2 s) refused as minutes.
+    class Manual:
+        now = 0.0
+
+        def monotonic(self):
+            return Manual.now
+
+    sizes = [10_000_000] * 60
+    _selection(monkeypatch, sizes, "local")
+    stream = srv._search_stream
+
+    async def timed(disk, volume, body, *args):
+        Manual.now += sizes[body["ref"]] / 200e6 + 0.02
+        return await stream(disk, volume, body, *args)
+
+    monkeypatch.setattr(srv, "_search_stream", timed)
+    monkeypatch.setattr(srv, "time", Manual())
+    assert (await _files(max_files=50))["files_scanned"] == 50
+    assert srv._files_run["d"] == (50, 500_000_000, pytest.approx(3.5)) and "d" not in srv._file_seconds
+    assert (await _files(max_files=60, max_seconds=100))["files_scanned"] == 60
+    # The same pace on a remote disk is measured whole, and sets the limit by itself.
+    _selection(monkeypatch, sizes, "remote")
+    monkeypatch.setattr(srv, "_search_stream", timed)
+    srv._files_run["d"] = (50, 500_000_000, 350.0)
+    with pytest.raises(srv.ToolError, match=r"At the pace an earlier search_files measured here \(50 files, "
+                                            r"500000000 bytes in 350 s\)") as refused:
+        await _files(max_files=60, max_seconds=100)
+    assert "typical" not in str(refused.value)
+    # With a raw pace measured, a run gives the time a file beside it, and the whole run is dropped.
+    srv._search_pace["d"] = 200e6
+    assert (await _files(max_files=50, max_seconds=3600))["files_scanned"] == 50
+    assert srv._file_seconds["d"] == pytest.approx(0.02) and "d" not in srv._files_run
 
 
 class Clock:
@@ -136,8 +205,9 @@ async def test_a_search_stopped_by_time_says_how_much_of_the_selection_it_covere
     assert out["coverage"].startswith(f"searched {n} files ({n * 1000} bytes) of the selection's 40 files "
                                       "(40000 bytes by find's sizes), from offset 0, before max_seconds")
     assert EVIDENCE not in out["coverage"]
-    # The time a file is kept for the next estimate: about 1 s each here (two clock reads a file).
-    assert srv._file_seconds["d"] > 0.5
+    # The run is kept whole for the next estimate (no raw pace here): about 1 s each (two clock reads a file).
+    files, scanned, spent = srv._files_run["d"]
+    assert files == n and scanned == n * 1000 and spent / files > 0.5
     out = await _files(max_files=40, max_seconds=3600)
     assert "coverage" not in out and "selection_bytes" not in out
 
@@ -450,3 +520,95 @@ def test_pcap_help_names_http_exchanges_and_their_previews_as_evidence():
     for words in ("pcap-http", "http exchange", "sha256", "preview", "complete", "preview_cut",
                   "every preview, is evidence"):
         assert words in text, words
+
+
+# -- Review of 7298a72 ----------------------------------------------------------------------------------------------
+
+EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+async def test_a_large_mixed_group_keeps_its_sha256_and_the_groups_after_it(monkeypatch):
+    # D2: 2,000 empty files on each side, FAT and UDF: time_bases listed every row and the group became "oversized".
+    fat = [{"path": f"orphan@3/f{i}.tmp", "size": 0, "sha256": EMPTY_SHA, "created": "2015-03-24 10:12:07"}
+           for i in range(2000)]
+    udf = [{"path": f"/u{i}.tmp", "size": 0, "sha256": EMPTY_SHA, "created": "2015-03-24T19:12:07Z"}
+           for i in range(2000)]
+    other = [{"path": f"/o{i}", "size": 5, "sha256": f"{i:064x}", "created": "2015-03-24T19:12:07Z"} for i in range(1, 6)]
+    _hash_jobs(monkeypatch, {"1": fat + other, "2": udf + other})
+    out = await srv.cdexp_match_hashes(job_ids=["1-1", "1-2"], hashes=None, group_offset=0)
+    first = out["groups"][0]
+    assert out["groups_shown"] == 6 and first["sha256"] == EMPTY_SHA and "oversized" not in first
+    assert 0 < len(first["rows"]) == len(first["time_bases"]) < 4000 and first["rows_total"] == 4000
+    assert srv._sent_bytes(out) <= srv.PAGE_BUDGET
+
+
+async def test_one_large_mixed_group_alone_is_fitted_with_its_bases(monkeypatch):
+    # A group alone has the whole room for its rows: their bases are counted in it, or the group overruns the page.
+    fat = [{"path": f"orphan@3/f{i}.tmp", "size": 0, "sha256": EMPTY_SHA, "created": "2015-03-24 10:12:07"}
+           for i in range(2000)]
+    udf = [{"path": f"/u{i}.tmp", "size": 0, "sha256": EMPTY_SHA, "created": "2015-03-24T19:12:07Z"}
+           for i in range(2000)]
+    _hash_jobs(monkeypatch, {"1": fat, "2": udf})
+    out = await srv.cdexp_match_hashes(job_ids=["1-1", "1-2"], hashes=None, group_offset=0)
+    group = out["groups"][0]
+    assert out["groups_shown"] == 1 and group["sha256"] == EMPTY_SHA and "oversized" not in group
+    assert 0 < len(group["rows"]) == len(group["time_bases"]) and out["time_basis_groups"] == [0]
+    assert srv._sent_bytes(out) <= srv.PAGE_BUDGET
+
+
+@pytest.mark.parametrize("options", [{"lifecycles": 1}, {"lifecycles": "true"}, {"lifecycles": True, "summary": True}])
+async def test_lifecycles_is_a_bool_and_not_with_summary(call, monkeypatch, options):
+    # D3: cdexp reads lifecycles `is True`: 1 or "true" gave records, and with summary the summary.
+    async def features():
+        return ["journal-lifecycles"]
+
+    monkeypatch.setattr(srv, "_features", features)
+    with pytest.raises(ToolFailed, match="true or false|pass one or the other"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="journal", options=options)
+
+
+async def test_an_output_only_option_is_no_limit(monkeypatch):
+    # D4: search-index's text: true adds each item's text; summary changes what a row says. Neither narrows.
+    run = ("pc", "2", "search-index", {"stores": ["mapi15"], "text": True, "grep": "x"})
+    note = srv._narrower_note(srv._next_call("pc", "2", "search-index")["arguments"], [run], "w")
+    assert note == ("An earlier search-index run here was limited by `grep` (to rows matching a text); this call has "
+                    "no such limit")
+    for options in ({"stores": ["mapi15"], "text": True}, {"stores": ["mapi15"], "summary": True}):
+        assert srv._narrower_note(srv._next_call("pc", "2", "search-index")["arguments"],
+                                  [("pc", "2", "search-index", options)], "w") is None
+
+
+@pytest.mark.parametrize("analysis, features", [("evtx", ["evtx", "clock-changes", "evtx-sort"]),
+                                                 ("sticky-notes", ["sticky-notes"])])
+async def test_few_rows_are_fitted_with_every_note(monkeypatch, analysis, features):
+    # D5: rows_here was fitted before evtx's notes were added: 1-row evtx pages reached 40,276 bytes.
+    shown = 0
+    for width in range(36000, 40000, 50):
+        _job(monkeypatch, [{"text": "x" * width}], analysis, features,
+             FsVolume("ntfs", present=[srv.VISTA_LOGS], dirs=[srv.VISTA_LOGS]))
+        job = await srv._finished(_done(analysis))
+        if "rows_here" in job:
+            shown += 1
+            assert srv._sent_bytes({"_untrusted": srv.UNTRUSTED, **job, **srv._wait_report(job, 0)}) <= srv.PAGE_BUDGET
+    assert shown
+
+
+def test_lifecycles_names_are_cut_to_whole_names_still_json():
+    # D6: lifecycles' names is a JSON list with no names_json beside it: a text cut broke it.
+    names = [f"/Users/a/{EVIDENCE}/step{i:02}/" + "n" * 40 for i in range(20)]
+    value = json.dumps(names)
+    rows, cut = srv._cut_cells([{"file": "5-1", "names": value}], 300)
+    kept = json.loads(rows[0]["names"])
+    assert cut == 1 and kept[0] == srv.LIST_LEFT_OUT.format(n=len(names) - len(kept) + 1)
+    assert kept[-1] == names[-1] and all(n in names for n in kept[1:]) and len(rows[0]["names"]) <= 300
+    # An ext-deleted names cell (joined text) is cut as before.
+    joined = " | ".join(names)
+    assert srv._cut_cells([{"names": joined}], 300)[0][0]["names"] != value
+    assert srv._cut_names_list(joined, 300) is None and srv._cut_names_list("[1, 2]", 3) is None
+
+
+def test_an_http_cell_with_no_preview_is_not_counted_as_cut():
+    bare = json.dumps({side: {k: v for k, v in HTTP[side].items() if k != "preview"} for side in HTTP},
+                      separators=(",", ":"))
+    rows, cut = srv._cut_cells([{"http": bare}], 16)
+    assert cut == 0 and json.loads(rows[0]["http"]) == json.loads(bare)

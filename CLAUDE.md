@@ -883,23 +883,31 @@ before relying on it. When it was created, it matched an independent `ast` count
   (`tests/test_round28.py`).
 - **Round 29 (2026-10-24, server b2bee34):** next_calls 9 offered, 7 taken (all exact), 0 false positives, no repeats
   after running (still repeated before taken, which is acceptable). "No problem" found via mail's index-only row, the first
-  time in nine rounds; burns stated correctly. From its friction (`tests/test_round29.py`, 35 mutants, all killed):
+  time in nine rounds; burns stated correctly. From its friction (`tests/test_round29.py`; 50 mutants with the review of 7298a72, all killed):
   - `cdexp_search_files` has search_bytes' time gate: the files the call would read (find's sizes, from offset, at most
-    max_files, over-scan_max skipped, stopping at total_max) at the disk's pace plus `SEARCH_FILE_SECONDS` (1.2 s) a file,
-    or the measured `_file_seconds`; over 2x max_seconds it is refused with a confirm_cost token bound to the selection
-    (any offset), except a local source with nothing measured. Stopped by max_seconds, `coverage` and `selection_bytes`.
+    max_files, over-scan_max skipped, stopping at total_max); over 2x max_seconds it is refused with a confirm_cost token
+    bound to the selection (any offset). Stopped by max_seconds, `coverage` and `selection_bytes`. Its pace
+    (`_files_cost`, after the review of 7298a72): an earlier search_files run kept whole (`_files_run`) where no raw pace
+    was measured, never its time less a guessed byte pace (that stored 0.0 s a file on a local disk and refused a 4 s
+    search as 4 minutes); else the raw pace (`_search_pace`) and the time a file beside it (`_file_seconds`), each part
+    not measured the network's (2.5 MB/s, `SEARCH_FILE_SECONDS` 1.2 s) and named so. A local source is exempt while
+    either part is not measured.
   - An offer a narrower run of its kind did not cover says in its why what that run was limited by (`NARROWED_BY`,
-    option names in server words, never a value).
+    option names in server words, never a value; NOT_NARROWING and output-only options such as search-index's text
+    are no limit).
   - google-drive on a shadow copy says the live job holds what came after (sign-out, deletions); `drive_both_note` on
     the copy's job, and on the live job when a copy's call is offered or has run.
-  - A finished job of 1-5 rows carries them (`rows_here`, page-fitted, `rows_here_note`).
+  - A finished job of 1-5 rows carries them (`rows_here`, `rows_here_note`), fitted last in `_finished`, after every note.
   - The scorer's "raw regex is UTF-8 only" was wrong: a regex is compiled over bytes, so `\xcc` is the byte CC (the agent's
     fill was the text "cc33"). A regex with an escape of a byte above 7F gets `REGEX_BYTES_NOTE` saying so (pattern_note).
     The scorer's search-index why naming Windows Search messages' content was refused (round 21's rule).
   - `cdexp_match_hashes` (coordinator): a group whose rows' times are on different bases (FAT local, no zone, or
     `local_times`; UTC with a Z or offset) gets `time_bases`, and the result `time_basis_groups` and `time_basis_note`;
-    cdexp's per-time `basis` passes through as `time_basis`.
-  - cdexp main adopted: journal `lifecycles` (journal-lifecycles, 1b5213f; refused without it; not narrowing; _covered
+    cdexp's per-time `basis` passes through as `time_basis`. `time_bases` is cut to the rows a group keeps, and a mixed
+    group is held to its share as nested (a 2,000-row group had become one oversized entry, its sha256 lost).
+  - cdexp main adopted: journal `lifecycles` (journal-lifecycles, 1b5213f; a bool; refused with summary, which cdexp would
+    answer instead; refused without the feature; not narrowing; its `names` JSON list cut to whole names, still JSON,
+    with a count first; _covered
     matches it exactly; the burn staging offer uses it where declared, and a records run of the names covers it); pcap
     `http exchange` rows (pcap-http, 38100b7) in help, and their `http` cell cut as JSON by max_cell_chars (previews
     shortened, then left out, `preview_cut`; hashes kept; `http_cut_note`).
