@@ -423,7 +423,7 @@ async def test_iso_bounds_are_read_as_times_only_on_epoch_columns(call, monkeypa
 
 async def test_burn_note_is_whole_once_per_job(call, monkeypatch):
     rows = [{"path": BURN}, {"path": BURN}]
-    _job(monkeypatch, rows, "journal", [])
+    _job(monkeypatch, rows, "journal", [], Volume(entries=[srv.VISTA_LOGS]))  # round 27: XP's note has no evtx
     first = await call("cdexp_job_results", job_id="1-1", limit=1)
     again = await call("cdexp_job_results", job_id="1-1", offset=1)
     assert first["burn_note"] == srv.BURN_NOTE and again["burn_note"] == srv.BURN_NOTE_AGAIN
@@ -650,7 +650,11 @@ async def test_time_notes_point_at_clock_changes_where_declared(call, monkeypatc
     assert "clock_note" not in await srv._finished(_done("lnk"))
     found = [{"source": "Windows registry", "location": "system", "name": "UTC", "standard_offset": 0}]
 
+    vista = Volume(entries=[srv.VISTA_LOGS])  # round 27: the note only where the .evtx logs are
+
     async def get(*segments, params=None):
+        if segments[-1] == "find":
+            return vista.answer(segments, params)
         return {"found": json.loads(json.dumps(found))}, {}
 
     monkeypatch.setattr(srv.client, "get", get)
@@ -663,7 +667,7 @@ async def test_time_notes_point_at_clock_changes_where_declared(call, monkeypatc
 
     monkeypatch.setattr(srv.client, "post", post)
     opened = await call("cdexp_open_inner", disk="case", volume="0", path="/a.vhd")
-    assert (opened.get("clock_note") == srv.CLOCK_NOTE) == noted and opened["times_note"]
+    assert (opened.get("clock_note") == srv.CLOCK_NOTE_WHERE) == noted and opened["times_note"]  # round 27
 
 
 def test_mail_help_says_which_fields_come_from_the_index():

@@ -745,6 +745,53 @@ before relying on it. When it was created, it matched an independent `ast` count
     on the feature) on cdexp_timezone when a finding is the Windows registry's, on cdexp_open_inner, and on finished
     evtx jobs. Mail help names `kind` (mail or news) and `newsgroups` (0f13878), and says a recovered message's to,
     cc, attachments and preview filled from its Windows Search item (b79b1d0) are the index's, not the store's.
+- **Round 27 (2026-10-23)** (server 32c51ec, cdexp up to eacb154; `tests/test_round27.py`, 43 mutants, all killed;
+  the mutation script is in the session scratchpad). next_calls: 3 distinct offers, 1 taken (the DL PC's cdrom evtx, as
+  in round 26), 0 false positives, 0 self-offers: the per-volume gating holds (Hacking Case's XP got none). Q59 (the
+  e-mailed space_and_earth.mp4) was found for the first time, from cdexp's Windows.edb fill of a recovered message, not
+  from search-index. Single-run regressions (DL titles 17/17 to 7/17, Q17 WordWheelQuery, Q26, Q37) are most likely
+  variance: the agents ran fewer analyses or did not read results; the DL drop was doc-meta not run, with the agent
+  writing that doc-meta cannot read carved files.
+  - **next_calls from the job's rows** (`_job_wanted_of`, `_job_next_calls`): a finished job's status and its results
+    at offset 0 (whatever where or columns show) offer what any of its first `JOB_ROWS_READ_MAX` rows call for, read
+    within `JOB_WHERE_SECONDS` and cached per job (the wanted list, not the calls, whose volume checks keep their own
+    cache); a where scan from row 0 fills that cache, so rows are not read twice. Pages past offset 0 offer only their
+    own rows' calls. Pages merge in `WHY_ORDER`, so of calls with the same arguments the most specific why is kept.
+  - search-index: a mail job's `summary.indexed_only` (cdexp edb68b4) gives `search-index-indexed-only` ("holds N
+    Outlook message(s) that match none of this job's rows"), whatever the page shows; 0 offers nothing; without the
+    field the generic why no longer claims recovered rows lack text (cdexp fills them from the index).
+  - `doc-meta-recovered`: documents (cdexp's file_type, or .doc/.docx/.xls/.xlsx/.ppt/.pptx/.pdf in path, name or
+    likely_name) among fat-orphans, udf-history, ext-deleted, f2fs-deleted or reiserfs-deleted rows offer doc-meta
+    `{recovered: true}` where cdexp declares doc-meta-recovered and the volume's file system is one it recovers
+    (`_recoverable`; so never on f2fs or reiserfs). RECOVERED_NOT_INDEXED, DOC_META_RECOVERED_FIRST and the
+    instructions now say doc-meta reads recovered (carved) files with recovered: true.
+  - `google-drive-shadow`'s why says what the copy adds (the databases live, the account, cloud and local entries).
+    `packages` is offered from triage on a Linux volume and from ls/find rows under /var/log or /var/lib, where the
+    file system is ext/xfs/btrfs/reiserfs/f2fs and packages' own files exist (dpkg status, rpmdb.sqlite, dpkg.log,
+    apt history.log; `linux-packages`).
+  - A capped `cdexp_search_files` refusal with deleted "include" adds `narrowed_call` (SEARCH_FILES_NARROWED): the
+    agent's own non-default arguments plus deleted "exclude", only when cdexp's find says that selection is under its
+    limit. Folder names are evidence, so `under` is never derived.
+  - `_volume_check` is three-valued (None: unanswered). burn_note on a volume known to lack winevt/Logs drops its evtx
+    pointers (BURN_*_XP); clock_note on cdexp_timezone appears only where the logs are; cdexp_open_inner, whose
+    volumes are not indexed yet, gives CLOCK_NOTE_WHERE ("where this image holds Windows Vista or later").
+  - `max_cell_chars` never cuts `likely_from`, and cuts " | "-joined cells (names, earlier_names, entries, changes)
+    by whole entries: those whose times are nearest the row's created/deleted/modified/changed, else the last ones,
+    with "[N of M entries left out[...cut]]".
+  - cdexp adoptions: journal `name` takes a list (a067ed9; a one-name list is sent as text, which older cdexp takes;
+    cdexp declares no feature for it, so a list to an older cdexp gets its "name must be text"); clock-changes'
+    `events_in_window` and summary.events_in_windows (37dd34f) in its help; timezone's `history` and
+    `earlier[j].changed` (0a94f1f) pass through under `_untrusted` with `*_utc` times, cautions pointing at them by
+    index only, and `history_note` (stamped by a clock that may have jumped); evtx's `decoded` column (eacb154) in its
+    help, BURN_NOTE and the cdrom why (exclusive access by a named caller; a burn still an inference).
+  - More cdexp adoptions: a slack download's `X-Cdexp-Slack` header (84ef539; `client.download(headers=)`) is
+    `slack` on cdexp_read_file, read strictly (`_slack_layout`: its keys only, non-negative integers, never booleans,
+    read_whole a boolean, a header over 4 KiB ignored); cdexp_stat passes ntfs.eas' sha256 and value_hex (63b2f70)
+    and, past a page, leaves value_hex out longest first (`_fit_stat`, `ea_values_left_out`), every hash kept;
+    timeline `fractions` (c000ae1, no feature: an older cdexp ignores it) and check-times' `records` check and
+    nothing-independent note (efa0fce) are in the help.
+  - conftest also resets `_job_wanted` and `_server_filters` per test (the latter is decided once per cdexp process,
+    and a test mocking features decided it for the tests after it).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

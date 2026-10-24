@@ -72,6 +72,8 @@ async def test_ls_and_find_point_burn_folder_rows_at_the_journal_and_evtx(call, 
     real_get = srv.client.get
 
     async def get(*segments, params=None):
+        if segments[-1] == "find" and (params or {}).get("pattern") == "Logs":  # round 27: a Vista-or-later volume
+            return [{"path": srv.VISTA_LOGS, "kind": "dir"}], {}
         if segments[-1] in ("find", "ls"):
             return rows, {"X-Cdexp-Truncated": "0"}
         return await real_get(*segments, params=params)

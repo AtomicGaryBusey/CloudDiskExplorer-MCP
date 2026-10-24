@@ -4844,7 +4844,7 @@ def _downloads(monkeypatch, files: dict[str, bytes]) -> None:
     async def post(*segments, body=None):
         return {"ticket": body["path"], "expires_in": 60}
 
-    async def download(segments, ticket, offset, max_bytes, params=None):
+    async def download(segments, ticket, offset, max_bytes, params=None, headers=None):
         data = files[ticket]
         if params:
             offset, max_bytes = int(params["offset"]), int(params["length"]) - 1

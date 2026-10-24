@@ -92,8 +92,8 @@ class CdexpClient:
         data, _ = await self.request("POST", *segments, body=body if body is not None else {})
         return data
 
-    async def chunks(self, segments: tuple[str, ...], ticket: str,
-                     params: dict[str, Any] | None = None) -> AsyncIterator[bytes]:
+    async def chunks(self, segments: tuple[str, ...], ticket: str, params: dict[str, Any] | None = None,
+                     headers: dict[str, str] | None = None) -> AsyncIterator[bytes]:
         """A ticketed download's bytes as they arrive (params: more query parameters, such as a range). Stopping early closes the connection, which ends the
         download server-side. The response has no Content-Length by design: the end is known only by
         reading to it, and a reset after the headers is an error, never a short file."""
@@ -105,6 +105,8 @@ class CdexpClient:
                     if response.status_code >= 400:
                         await response.aread()
                         raise _error(response)
+                    if headers is not None:  # the response's headers, for a caller that reads one (X-Cdexp-Slack)
+                        headers.update(response.headers.items())
                     async for chunk in response.aiter_bytes():
                         yield chunk
         except httpx.HTTPError as exc:
@@ -113,11 +115,12 @@ class CdexpClient:
             raise CdexpApiError(0, "read_failed", f"the download was cut off ({type(exc).__name__})") from None
 
     async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int,
-                       params: dict[str, Any] | None = None) -> tuple[bytes, bool]:
+                       params: dict[str, Any] | None = None,
+                       headers: dict[str, str] | None = None) -> tuple[bytes, bool]:
         """Bytes [offset, offset + max_bytes) of a ticketed download (offset counted from the first byte it
-        sends), and whether more followed."""
+        sends), and whether more followed; headers, if given, gets the response's headers."""
         skipped, kept = 0, bytearray()
-        stream = self.chunks(segments, ticket, params)
+        stream = self.chunks(segments, ticket, params, **({"headers": headers} if headers is not None else {}))
         try:
             async for chunk in stream:
                 if skipped < offset:

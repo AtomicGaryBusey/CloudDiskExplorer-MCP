@@ -286,7 +286,8 @@ async def test_notes_left_out_and_next_calls_count_only_the_rows_shown(call, mon
     _job(monkeypatch, rows, "mail", ["search-index"])
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject"], limit=400)
     shown = len(out["rows"])
-    assert shown < 399 and out["notes_left_out"] == shown and "next_calls" not in out
+    # Round 27: at offset 0, next_calls come from the job's rows, the Outlook row past the page's end too.
+    assert shown < 399 and out["notes_left_out"] == shown and _kinds(out) == ["search-index"]
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject"], where={"subject": "s"}, limit=400)
     assert out["notes_left_out"] == len(out["rows"]) < 399
     last = await call("cdexp_job_results", job_id="1-1", columns=["subject"], offset=399)
