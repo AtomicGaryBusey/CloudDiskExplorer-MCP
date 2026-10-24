@@ -125,7 +125,9 @@ async def test_a_job_list_that_cannot_be_read_falls_back_to_what_this_server_sta
         return await inner(*segments, params=params)
 
     monkeypatch.setattr(srv.client, "get", get)
-    assert "next_calls" not in await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")
+    # Review of 92e87d8 (D2): with no job list, a remembered run's status is unknown (it may have failed or been
+    # cancelled), so it covers nothing and the call is offered.
+    assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == ["evtx"]
     # A run in an earlier cdexp gui (its jobs gone with it) covers nothing.
     srv._runs.clear()
     srv._remember_run("0-5", "pc", "2", "evtx", {"providers": ["cdrom"]})

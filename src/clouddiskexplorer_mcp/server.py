@@ -1488,6 +1488,11 @@ async def _drive_both_note(job: dict[str, Any], next_calls: Any) -> dict[str, st
     return live if any(on_copy(d, v, k) for d, v, k, _ in ran) else {}
 
 
+def _has_rows(total: Any) -> bool:
+    """Whether a job's row count says it has rows (an int above 0, never a boolean)."""
+    return isinstance(total, int) and not isinstance(total, bool) and total > 0
+
+
 def _shadow_note(rows: list[Any]) -> dict[str, str]:
     """A fixed pointer to a shadow copy's volume and to typing its files, when Recycle Bin rows' contents are there."""
     if any(isinstance(r, dict) and isinstance(r.get("contents_kind"), str) and SHADOW_MARK in r["contents_kind"]
@@ -1654,7 +1659,8 @@ SEARCH_ON_VOLUME_WHY = ("; run again without stores, it also lists the index's f
 # may hold, not what any one image's do.
 XP_W32TIME_WHY = ("The time service's entries (provider W32Time) may name the time source it reached and the address "
                   "it reached it from. ")
-XP_ADDRESS_WHERE = '{"provider": {"any": ["dhcp", "w32time"]}}'
+XP_WHERE = {"provider": {"any": ["dhcp", "w32time"]}}
+XP_ADDRESS_WHERE = json.dumps(XP_WHERE)
 NEXT_WHY = {
     # Round 27: cdexp now fills recovered messages from the index (body_format "text (Windows Search's index)"), so
     # "recovered here with no text" no longer named a gap the page showed. What mail cannot show is said instead.
@@ -1736,8 +1742,9 @@ NEXT_WHY = {
                  "The System log's DHCP entries can name the address this machine was given. "
                  + XP_W32TIME_WHY +
                  "XP's System log can name the machine's network configuration (DHCP leases with IP addresses) and "
-                 "services; its Security log logons; each with its time, and logs cleared and shutdowns too; cost: "
-                 "seconds to a few minutes, by the logs' size"),
+                 "services; its Security log logons; each with its time, and logs cleared and shutdowns too. Read "
+                 "the addresses with where " + XP_ADDRESS_WHERE + " (it keeps both DHCP's and the time service's "
+                 "entries); cost: seconds to a few minutes, by the logs' size"),
     # Round 33, item 5: on the XP laptop the agent followed cdexp_network's where_else (prose) and never ran evtx, the
     # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
     "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
@@ -2319,15 +2326,21 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
     ran: list[tuple[Any, ...]] | None = None
     known: list[KnownRun] = []
 
-    async def add(call: dict[str, Any]) -> None:
+    async def add(call: dict[str, Any], why: str | None = None) -> None:
         nonlocal ran, known
         if call["arguments"] in [c["arguments"] for c in calls]:
             return
         if call["tool"] == "cdexp_run_analysis":
             if ran is None:
-                known = await _runs_known()
+                # Review of 92e87d8 (D2): where cdexp's job list cannot be read, a remembered run's status is None
+                # (it may have failed or been cancelled): it covers nothing, and the call is offered.
+                known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
                 ran = [run[1:5] for run in known]
             if _covered(call["arguments"], ran) or _covered(_records_view(call["arguments"]), ran):
+                if why in XP_EVTX_WHYS:  # round 36, item 3: the run's rows, read with the where that keeps W32Time
+                    read = _xp_read_instead(call["arguments"], known)
+                    if read is not None and read["arguments"] not in [r["arguments"] for r in instead]:
+                        instead.append(read)
                 return  # round 28: already run (or running) in this cdexp gui
             wider = _wider_run(call["arguments"], known)
             if wider is not None:  # round 35, item 1: a wider run's rows hold this call's
@@ -2368,7 +2381,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                         call["why"] += await _cost_words(why, at_disk, at_volume)
                         if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
                             call["why"] += SEARCH_ON_VOLUME_WHY
-                        await add(call)
+                        await add(call, why)
         if shadow and "google-drive" in features:
             if disk is None and job_id is not None:
                 disk, volume = await _job_place(job_id)
@@ -2562,8 +2575,9 @@ def _wider_run(arguments: dict[str, Any], runs: list[KnownRun]) -> tuple[KnownRu
     offered = arguments.get("options") or {}
     kind = arguments.get("kind")
     for run in sorted(runs, key=lambda r: r[5] != "done"):
-        _, disk, volume, ran_kind, options, _ = run
-        if (disk, volume, ran_kind) != (arguments.get("disk"), arguments.get("volume"), kind) or options is None:
+        _, disk, volume, ran_kind, options, status = run
+        if (disk, volume, ran_kind) != (arguments.get("disk"), arguments.get("volume"), kind) or options is None \
+                or status not in RUN_COVERS:  # review of 92e87d8 (D2): an unknown status is no run to read
             continue
         # search-index's text (OUTPUT_ONLY) adds each item's text to the same rows.
         if not all(offered.get(k) == v or k in COVERING_EXTRAS or k in OUTPUT_ONLY or _empty_option(v)
@@ -2594,6 +2608,26 @@ def _read_instead(arguments: dict[str, Any], run: KnownRun, where: dict[str, Any
     why = READ_INSTEAD_WHY.format(kind=kind, job_id=run[0], options=" and ".join(f"`{k}`" for k in left))
     return {"tool": "cdexp_job_results", "arguments": {"job_id": run[0], "where": where},
             "why": why + (READ_INSTEAD_RUNNING if run[5] == "running" else "")}
+
+
+XP_EVTX_WHYS = frozenset({"evtx-evt", "evtx-dhcp"})
+XP_READ_INSTEAD_WHY = ("an earlier evtx run here ({job_id}) read this volume's Windows XP .evt logs whole: its rows "
+                       "hold the System log's DHCP entries (the address this machine was given) and the time "
+                       "service's (W32Time: the time source and the address it was reached from); this where reads "
+                       "both, instead of running evtx again")
+
+
+def _xp_read_instead(arguments: dict[str, Any], runs: list[KnownRun]) -> dict[str, Any] | None:
+    """For the XP evtx offer (no options) that a run this server started covers: read_instead on that run's rows
+    with XP_WHERE (done runs first); None where the covering run's options are not known or narrow it."""
+    for run in sorted(runs, key=lambda r: r[5] != "done"):
+        job_id, disk, volume, kind, options, status = run
+        if (disk, volume, kind) != (arguments.get("disk"), arguments.get("volume"), arguments.get("kind")) \
+                or options is None or status not in RUN_COVERS or not _covered(arguments, [run[1:5]]):
+            continue
+        return {"tool": "cdexp_job_results", "arguments": {"job_id": job_id, "where": json.loads(json.dumps(XP_WHERE))},
+                "why": XP_READ_INSTEAD_WHY.format(job_id=job_id) + (READ_INSTEAD_RUNNING if status == "running" else "")}
+    return None
 
 
 # Round 29, item 7: the staging journal as one row per staging file (created and deleted), where cdexp declares
@@ -8342,8 +8376,9 @@ async def cdexp_run_analysis(
                 _remember_recovered(str(started["job"]["id"]))
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
-        job = await _finished(job)
-        top = {k: job[k] for k in STICKY_TOP + BURN_TOP if isinstance(job, dict) and k in job}  # round 32, item 2
+        job = _shown(await _finished(job))
+        top = {k: job[k] for k in STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP
+               if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         started = {"_untrusted": UNTRUSTED, **top, **started, "job": job, **_wait_report(job, waited)}
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
@@ -9196,7 +9231,7 @@ async def _finished(job: Any) -> Any:
                                      page.get("summary")))
     out.update(_diff_unread(analysis, page.get("summary")))
     out.update(_diff_noise_counts(analysis, page.get("summary")))
-    if analysis == "google-drive":
+    if analysis == "google-drive" and _has_rows(page.get("total")):  # review of 92e87d8 (D1): a job with rows
         out.update(await _drive_both_note(job, out.get("next_calls")))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
@@ -9205,8 +9240,10 @@ async def _finished(job: Any) -> Any:
         _merge_calls(out, await _offer_on(job.get("disk"), job.get("volume"), "clock-changes"))  # round 31, item 5
         if _job_options.get(str(job.get("id")), {}).get("sort") != "time":
             out["evtx_sort_note"] = EVTX_SORT_NOTE
+        out.update(await _xp_read_with(job))  # round 36, item 3
     elif analysis == "journal":
         await _journal_burn_again(str(job.get("id")), job.get("disk"), job.get("volume"), out)
+        out.update(_journal_listed(analysis, page.get("summary"), page.get("total")))  # round 36, item 5
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
     elif analysis == "ext-deleted":
@@ -9234,7 +9271,8 @@ async def _finished(job: Any) -> Any:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     out = {**_sticky_found(analysis, rows, page.get("total")),
-           **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")), **out}  # round 33, item 1
+           **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
+           **await _row_counts(str(job.get("id")), analysis, rows, page.get("total")), **out}  # round 36, items 1-2
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
@@ -9282,6 +9320,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
 
     counted("sticky_notes_with_text", "sticky_text_rows", "sticky_text_rows_at_least")
     counted("burn_working_files", "burn_files", "burn_files_at_least")
+    # Review of 92e87d8 (D1): drive_only_here is set only on a job with rows (_finished), so a job with none is no flag.
     if out.get("drive_only_here") == DRIVE_ONLY_SHADOW:
         flags.append({"flag": "drive_only_shadow"})
     elif out.get("drive_only_here") == DRIVE_ONLY_LIVE:
@@ -9291,6 +9330,12 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
         flags.append({"flag": "mail_indexed_only", "count": indexed_only})
     if out.get("cdrom_type_note") == CDROM_TYPE_NOTE:
         flags.append({"flag": "cdrom_records"})
+    # Round 36, items 1b and 2.
+    for key, flag in (("clock_jumps", "clock_large_jumps"), ("clock_jumps_at_least", "clock_large_jumps")):
+        if isinstance(out.get(key), dict):
+            flags.append({"flag": flag, **out[key], **({"partial": True} if key.endswith("_at_least") else {})})
+    counted("login_names", "login_names", "login_names_at_least")
+    counted("form_posts", "form_posts", "form_posts_at_least")
     return flags
 
 
@@ -9299,6 +9344,210 @@ def _note_flags(out: dict[str, Any], summary: Any) -> None:
     _flag_checked[str(out.get("id"))] = _flags_of(out, summary)
     while len(_flag_checked) > FLAGGED_MAX:
         del _flag_checked[next(iter(_flag_checked))]
+
+
+# Round 36, item 1a: a desktop's clock-changes job (19 rows, 8 jumps over 60 s) was run from its offer and never read,
+# and cdexp_flagged said nothing of it. Each job whose rows a cdexp_job_results or cdexp_job_result_text call read, or
+# whose rows rode on a result shown (rows_here), is remembered; cdexp_flagged lists the finished, non-empty jobs this
+# server started that none read. Job IDs, kinds, places and row counts only.
+_results_read: dict[str, bool] = {}  # tagged job ID -> True once its rows were read
+UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose rows no cdexp_job_results call (nor "
+               "rows_here on a result) has given yet: their status message is a summary, not the rows; read each "
+               "one's rows (cdexp_job_results) before writing")
+
+
+def _mark_read(job_id: str) -> None:
+    _results_read[job_id] = True
+    while len(_results_read) > FLAGGED_MAX:
+        del _results_read[next(iter(_results_read))]
+
+
+# Round 36, item 4: a shadow copy's google-drive rows_here (20 rows) rode on every status read of the job. They are
+# given once per job, on the first result shown; later ones carry a pointer (and cdexp_job_results' first page says
+# its first rows came there already).
+_rows_here_given: dict[str, int] = {}  # tagged job ID -> how many rows its drive rows_here gave
+DRIVE_ROWS_GIVEN_NOTE = ("this shadow copy job's first {n} rows were given already, in rows_here on an earlier result "
+                         "of this job (not repeated here): cdexp_job_results gives the rest from offset {n}")
+DRIVE_ROWS_REPEAT_NOTE = ("rows at offsets 0 to {last} of this job were given already in rows_here on its status: "
+                          "offset {n} goes on after them")
+
+
+def _shown(job: Any) -> Any:
+    """A finished job's result as it is about to be shown (run_analysis, job_status): its rows count as read when
+    rows_here gives them; a shadow copy's google-drive rows_here, given once already, is replaced by a pointer."""
+    if not isinstance(job, dict) or "rows_here" not in job:
+        return job
+    job_id = str(job.get("id"))
+    if job.get("analysis") == "google-drive" and _VSS.match(str(job.get("volume") or "")):
+        given = _rows_here_given.get(job_id)
+        if given is not None:
+            job = {k: v for k, v in job.items() if k != "rows_here"}
+            job["rows_here_note"] = DRIVE_ROWS_GIVEN_NOTE.format(n=given)
+            job["rows_here_given"] = given
+            return job
+        _rows_here_given[job_id] = len(job["rows_here"])
+        while len(_rows_here_given) > FLAGGED_MAX:
+            del _rows_here_given[next(iter(_rows_here_given))]
+    _mark_read(job_id)
+    return job
+
+
+# Round 36, items 1b and 2: counts of rows that hold a finding of a kind the report needs, read from a finished job's
+# rows (up to JOB_ROWS_READ_MAX, within ROW_COUNTS_SECONDS, once per job), by fixed rules on cdexp's own columns. A
+# count and fixed words only: never a row's text.
+ROW_COUNTS_SECONDS = 20.0
+_row_counts_cache: dict[tuple[Any, str], tuple[dict[str, int], bool]] = {}
+CLOCK_4616_SOURCE = "Security log, 4616"  # cdexp ops.run_clock_changes' source for Security 4616
+# Generic words of a sign-in or sign-up page's address, matched in the url ignoring case (the where below reads the
+# same rows: where's any is a case-insensitive substring test).
+LOGIN_WORDS = ("login", "logon", "signin", "sign-in", "sign_in", "signup", "sign-up", "sign_up", "register")
+LOGIN_WHERE = {"url": {"any": list(LOGIN_WORDS)}}
+FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
+FORM_POSTS_WHERE = {"kind": {"eq": "http exchange"}, "request": {"prefix": "POST "}, "http": {"any": list(FORM_TYPES)}}
+CLOCK_JUMPS_WHERE = {"large": True}
+CLOCK_JUMPS_NOTE = ("clock_jumps counts this job's clock changes of more than 60 s, forward (the clock set later) and "
+                    "back (set earlier), and security_4616 its Security log 4616 records (each names the process and "
+                    "account that set the clock). Times written near a large jump were stamped by the clock before or "
+                    "after it: read these rows (cdexp_job_results with where " + json.dumps(CLOCK_JUMPS_WHERE)
+                    + ") and say in the report which times they affect")
+LOGIN_NAMES_NOTE = ("login_names counts this job's rows whose url names a sign-in or sign-up page (one of "
+                    + ", ".join(LOGIN_WORDS) + " in it, ignoring case): such pages, and the visits just before and "
+                    "after them, can name an account used or made. cdexp_job_results with where "
+                    + json.dumps(LOGIN_WHERE) + " reads them; read the rows near them by time too")
+FORM_POSTS_NOTE = ("form_posts counts this capture's http exchange rows whose request is a POST with a form body ("
+                   + " or ".join(FORM_TYPES) + "): a form sent (a sign-in, a search, a message), its fields in the "
+                   "http column's request preview. cdexp_job_results with where " + json.dumps(FORM_POSTS_WHERE)
+                   + " reads them (it can also give an exchange whose response is a form)")
+FLAG_NOTES.update(clock_large_jumps=CLOCK_JUMPS_NOTE, login_names=LOGIN_NAMES_NOTE, form_posts=FORM_POSTS_NOTE)
+ROW_COUNTS_TOP = ("clock_jumps", "clock_jumps_at_least", "clock_jumps_note", "login_names", "login_names_at_least",
+                  "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note")
+
+
+def _login_row(row: Any) -> bool:
+    url = row.get("url") if isinstance(row, dict) else None
+    return isinstance(url, str) and any(w in url.casefold() for w in LOGIN_WORDS)
+
+
+def _form_post_row(row: Any) -> bool:
+    if not (isinstance(row, dict) and row.get("kind") == "http exchange" and isinstance(row.get("request"), str)
+            and row["request"].upper().startswith("POST ")):
+        return False
+    http = row.get("http")
+    try:
+        bodies = json.loads(http) if isinstance(http, str) else http
+    except ValueError:
+        return False
+    request = bodies.get("request") if isinstance(bodies, dict) else None
+    kind = request.get("type") if isinstance(request, dict) else None
+    return isinstance(kind, str) and kind.strip().lower() in FORM_TYPES and bool(request.get("size"))
+
+
+def _clock_counts(rows: list[Any]) -> dict[str, int]:
+    counts = {"forward": 0, "back": 0, "security_4616": 0}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        jump = row.get("jump_seconds")
+        if row.get("large") is True and isinstance(jump, (int, float)) and not isinstance(jump, bool):
+            counts["forward" if jump > 0 else "back"] += jump != 0
+        counts["security_4616"] += row.get("source") == CLOCK_4616_SOURCE
+    return counts
+
+
+ROW_COUNTERS = {
+    "clock-changes": _clock_counts,
+    "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
+    "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows))},
+}
+
+
+async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
+    """For a finished clock-changes, browser-history or pcap job: clock_jumps (large jumps forward and back, and
+    Security 4616 records), login_names or form_posts, with its note, where the count is not nothing (*_at_least
+    where not every row could be read); {} otherwise."""
+    counter = ROW_COUNTERS.get(analysis) if isinstance(analysis, str) else None
+    if counter is None or not isinstance(rows, list):
+        return {}
+    try:
+        key = (await client.generation(), job_id)
+        held = _row_counts_cache.get(key)
+        if held is None:
+            counts, read = counter(rows), len(rows)
+            whole = not isinstance(total, int) or read >= total
+            deadline = time.monotonic() + ROW_COUNTS_SECONDS
+            number = None
+            while not whole and read < JOB_ROWS_READ_MAX and time.monotonic() < deadline:
+                number = number or await _job_in(job_id)
+                page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
+                more = page.get("rows") or [] if isinstance(page, dict) else []
+                if not more:
+                    break
+                for k, v in (await asyncio.to_thread(counter, more)).items():
+                    counts[k] += v
+                read += len(more)
+                whole = read >= total
+            held = (counts, whole)
+            _row_counts_cache[key] = held
+            while len(_row_counts_cache) > FLAGGED_MAX:
+                del _row_counts_cache[next(iter(_row_counts_cache))]
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    counts, whole = held
+    suffix = "" if whole else "_at_least"
+    if analysis == "clock-changes":
+        if not any(counts.values()):
+            return {}
+        return {"clock_jumps" + suffix: dict(counts), "clock_jumps_note": CLOCK_JUMPS_NOTE}
+    name = next(iter(counts))
+    if not counts[name]:
+        return {}
+    return {name + suffix: counts[name], f"{name}_note": LOGIN_NAMES_NOTE if name == "login_names" else FORM_POSTS_NOTE}
+
+
+# Round 36, item 5: a journal's "200 of 326026 records listed" (cdexp's note and message) with exactly 200 rows was read
+# as a cap. It counts the records that passed the job's options out of every record in the journal; cdexp's journal
+# sets no row cap. Said where the note's first number is the job's row count.
+_JOURNAL_LISTED = re.compile(r"([0-9]+) of ([0-9]+) records listed(?: \([0-9]+ rules\))?")
+JOURNAL_LISTED_NOTE = ("cdexp's \"N of M records listed\" is no page and no cap: N is every record that passed this "
+                       "job's options (cdexp's journal lists all of them; they are this job's rows, its total), and M "
+                       "every record in the volume's change journal. cdexp_job_results pages the rows: offset and "
+                       "limit, then next_offset for the next page (a page also stops at about 40 KB); with where, "
+                       "rows_from as next_rows_from says when a call is capped")
+
+
+def _journal_listed(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    if analysis != "journal" or not isinstance(notes, list) or not isinstance(total, int):
+        return {}
+    for note in notes:
+        found = _JOURNAL_LISTED.fullmatch(note) if isinstance(note, str) else None
+        if found and int(found[1]) == total:
+            return {"listed_note": JOURNAL_LISTED_NOTE}
+    return {}
+
+
+# Round 36, item 3: the XP laptop's evtx was taken from its offer, and read with the agent's own where (Dhcp, Tcpip,
+# NetBT, EAPOL), which left the time service's records out; the finished job said nothing of them. A finished evtx job
+# that read XP's .evt logs without providers or ids carries the where that reads both.
+XP_READ_WITH_WHY = ("this volume's event logs are Windows XP's .evt: the System log's DHCP entries can name the address "
+                    "this machine was given, and the time service's (W32Time) the time source it reached and the "
+                    "address it reached it from; this where reads both")
+
+
+async def _xp_read_with(job: dict[str, Any]) -> dict[str, Any]:
+    disk, volume, job_id = job.get("disk"), job.get("volume"), str(job.get("id"))
+    options = _job_options.get(job_id) or {}
+    if options.get("providers") or options.get("ids") or options.get("path") \
+            or not (isinstance(disk, str) and isinstance(volume, str) and volume):
+        return {}
+    try:
+        if not await _volume_has(disk, volume, "xp-evt"):
+            return {}
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    return {"read_with": {"tool": "cdexp_job_results", "arguments": {"job_id": job_id,
+                                                                     "where": json.loads(json.dumps(XP_WHERE))},
+                          "why": XP_READ_WITH_WHY}}
 
 
 # Round 32, item 6: a journal with summary: true has no rows, and its totals were read only with another call
@@ -9372,14 +9621,16 @@ async def cdexp_flagged() -> dict[str, Any]:
     """Before writing a report: the findings this server flagged on the analyses it started in this cdexp gui, one
     item per flag, with the job's ID, kind, disk and volume and a count where it has one: sticky notes with text,
     Windows' burning working files in a journal, what only a shadow copy's or only the live volume's google-drive job
-    holds, Outlook messages only Windows Search's index holds, the System log's cdrom records. Fixed words and counts
-    only, no evidence text; each flag's words are in notes. A finished job not checked yet is checked here (its first
-    rows read, as cdexp_job_status does)."""
+    holds, Outlook messages only Windows Search's index holds, the System log's cdrom records, large clock jumps and
+    4616 records, sign-in or sign-up pages visited, form POSTs in a capture. unread lists the finished jobs with rows
+    that no cdexp_job_results call has read. Fixed words and counts only, no evidence text; each flag's words are in
+    notes. A finished job not checked yet is checked here (its first rows read, as cdexp_job_status does)."""
     generation = await client.generation()
     jobs, _ = await client.get("jobs")
     deadline = time.monotonic() + FLAGGED_SECONDS
     flagged: list[dict[str, Any]] = []
     not_checked: list[str] = []
+    unread: list[dict[str, Any]] = []
     checked = 0
     for job in jobs if isinstance(jobs, list) else []:
         if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "done"):
@@ -9387,13 +9638,19 @@ async def cdexp_flagged() -> dict[str, Any]:
         job_id = f"{generation}-{job.get('id')}"
         if job_id not in _runs:
             continue
+        rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
+        if isinstance(rows, int) and not isinstance(rows, bool) and rows > 0 and not _results_read.get(job_id):
+            unread.append({"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"),
+                           "volume": job.get("volume"), "rows": rows})  # round 36, item 1a
         if job_id not in _flag_checked:
             if time.monotonic() >= deadline:
                 not_checked.append(job_id)
                 continue
             try:
-                await _finished(_job_out(job, generation))
-            except Exception:  # noqa: BLE001 - one job's failure is not the call's
+                # Review of 92e87d8 (D3): the deadline bounds each check, not only the start of the next one.
+                async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
+                    await _finished(_job_out(job, generation))
+            except Exception:  # noqa: BLE001 - one job's failure (or its time running out) is not the call's
                 pass
             if job_id not in _flag_checked:
                 not_checked.append(job_id)
@@ -9403,8 +9660,51 @@ async def cdexp_flagged() -> dict[str, Any]:
         flagged += [{**place, **flag} for flag in _flag_checked[job_id]]
     out: dict[str, Any] = {"flagged": flagged, "jobs_checked": checked, "flagged_note": FLAGGED_NOTE,
                            "notes": {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in flagged)}}
+    if unread:
+        out.update(unread=unread, unread_note=UNREAD_NOTE)
     if not_checked:
         out.update(not_checked=not_checked, not_checked_note=FLAGGED_NOT_CHECKED_NOTE)
+    return _flagged_fitted(out)
+
+
+FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out and "
+                         "not_checked_left_out count those left out from the end of each list; read the jobs listed, "
+                         "then call again for the rest")
+
+
+def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
+    """Review of 92e87d8 (D4): cdexp_flagged's result within PAGE_BUDGET. The lists are cut from their ends, the
+    least needed first (not_checked, then unread, then flagged), each to the longest prefix that fits, with a count
+    of what was left out; notes then holds the words of the flags kept only."""
+    if _sent_bytes(out) <= PAGE_BUDGET:
+        return out
+    out = {**out, "left_out_note": FLAGGED_LEFT_OUT_NOTE}
+    for key in ("not_checked", "unread", "flagged"):
+        items = out.get(key)
+        if not items:
+            continue
+        left = f"{key}_left_out"
+
+        def fits(n: int) -> bool:
+            kept = items[:n]
+            trial = {**out, key: kept, left: len(items)}
+            if key == "flagged":
+                trial["notes"] = {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in kept)}
+            return _sent_bytes(trial) <= PAGE_BUDGET
+
+        low, high = 0, len(items)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if fits(mid):
+                low = mid
+            else:
+                high = mid - 1
+        if low < len(items):
+            out[key], out[left] = items[:low], len(items) - low
+            if key == "flagged":
+                out["notes"] = {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in items[:low])}
+        if _sent_bytes(out) <= PAGE_BUDGET:
+            break
     return out
 
 
@@ -9415,7 +9715,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     analysis its row count, result formats and column keys (columns), and for a finished export its
     provenance summary."""
     job, waited = await _waited(await _job(job_id), wait_seconds, ctx)
-    job = await _finished(job)
+    job = _shown(await _finished(job))
     result = {"_untrusted": UNTRUSTED, **job, **_wait_report(job, waited)}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
@@ -9964,7 +10264,7 @@ async def cdexp_job_results(
                                            scan_left if scan else None))
         if page.get("analysis") == "journal":  # round 31, item 3: the page read, as the job's status
             await _journal_burn_again(job_id, None, None, extra)
-        if page.get("analysis") == "google-drive":  # round 30, item 4: the page read, not only the job's status
+        if page.get("analysis") == "google-drive" and _has_rows(total):  # round 30, item 4; review of 92e87d8 (D1)
             try:
                 at_disk, at_volume = await _job_place(job_id)
             except Exception:  # noqa: BLE001 - never the reason a call fails
@@ -10007,6 +10307,13 @@ async def cdexp_job_results(
     # Round 33, item 1: a journal's first page says first how many of its rows name burn working files.
     burn = (await _burn_files(job_id, page.get("analysis"), [] if scan else whole, total)
             if offset == 0 and page.get("analysis") == "journal" else {})
+    tagged = f"{await client.generation()}-{number}"
+    _mark_read(tagged)  # round 36, item 1a: a page of rows (not columns_only, count_only or distinct)
+    given = _rows_here_given.get(tagged)
+    if given and where is None and offset < given and rows:  # round 36, item 4
+        extra["rows_here_given_note"] = DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given)
+    # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
+    extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
     out = {"_untrusted": UNTRUSTED, **burn, **page, "offset": offset, "rows": rows, **extra,
            "next_offset": end if end < count else None}
     if extra.get("timed_out"):
@@ -11035,6 +11342,7 @@ async def cdexp_job_result_text(
         ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": format}))
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
+    _mark_read(f"{await client.generation()}-{number}")  # round 36, item 1a
     # Round 23: a blind examination's check-image report, as text, printed the E01's labels that disk_info hides. Each
     # line is blinded as _blind_info blinds the summary; offsets stay cdexp's, and the line offset starts inside is
     # read from its start (the bytes before it are read and discarded anyway).

@@ -299,6 +299,10 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_parent_names", set())
     monkeypatch.setattr(srv, "_burn_seen", {})
     monkeypatch.setattr(srv, "_probed_pace", {})
+    # Round 36: which jobs' rows were read or given in rows_here, and the row counts behind the new flags.
+    monkeypatch.setattr(srv, "_results_read", {})
+    monkeypatch.setattr(srv, "_rows_here_given", {})
+    monkeypatch.setattr(srv, "_row_counts_cache", {})
 
     # Round 31: a search refusal with no pace measured reads the range's first bytes to estimate one. The older tests'
     # in-memory disks read at memory speed, so they keep the estimate they were written for; test_round31 probes.

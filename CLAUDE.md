@@ -1219,6 +1219,50 @@ before relying on it. When it was created, it matched an independent `ast` count
   - From the review of 8e7b84d: `_ext_free_bytes` reads 0 free bytes as no count (the volume's size then bounds the
     estimate). `columns_only` reports `offset`, `limit` (other than the default) and `max_cell_chars` in `ignored`,
     with `COLUMNS_IGNORED_NOTE`, as count_only does.
+- **Round 36 (2026-10-24, server 92e87d8):** every agent called cdexp_flagged once, at or just before writing. 5 of
+  DL PC's 6 flags reached the report. The sticky note was read twice and judged off-question: the task prompt asks
+  nothing about notes, and 3 of the 4 stable-missing items are not asked for (the prompts are an owner decision,
+  pending). next_calls 16 offered, 14 taken (88%, all exact), 0 false positives; read_instead never fired (no wider run
+  came first). W10's clock-changes was taken for the first time, and its rows were never fetched; cdexp_flagged
+  returned `[]`. HC took XP evtx and read it with its own where, which left W32Time out. From its friction
+  (`tests/test_round36.py`; 45 mutants, all killed after four survivors got stronger cases; one check was dead code
+  and removed; the script is `mut36.py` in the session scratchpad):
+  - `cdexp_flagged` lists `unread` (`{job_id, kind, disk, volume, rows}`, `UNREAD_NOTE`): finished jobs with rows that
+    this server started and whose rows nothing has read. A read is a cdexp_job_results page of rows (where included;
+    not columns_only, count_only or distinct), cdexp_job_result_text, or rows_here on a status or started result that
+    was shown (`_shown`). cdexp_flagged's own check of a job shows nothing, so it is no read.
+  - New flags, counted by `_row_counts` over up to 50,000 rows within 20 s, once per job. Each is a count with fixed
+    words, and its `*_at_least` or `partial` form when not every row was read. They ride on the job and on the started
+    result's top (`ROW_COUNTS_TOP`).
+    - `clock_large_jumps`: forward and back are `large` rows by the sign of `jump_seconds`; `security_4616` counts rows
+      whose source is "Security log, 4616". It fires on any large jump or any 4616. The note gives the where
+      `{"large": true}`.
+    - `login_names`: browser-history rows whose url contains login, logon, signin, sign-in, sign_in, signup, sign-up,
+      sign_up or register (ignoring case). The note's where (`any` on url) reads exactly those rows. The rule is
+      generic and is not tuned to HC: Yahoo's `id_check` row itself does not match, but the `eval_register` visit just
+      before it does, and the note says to read the visits near them.
+    - `form_posts`: pcap `http exchange` rows whose request starts `POST ` and whose `http` request type is
+      x-www-form-urlencoded or multipart/form-data, with a body. The where can also give an exchange whose response
+      is a form, and the note says so. The HC agent's choice not to read the message stays its own.
+  - XP evtx: the evtx-evt why now names `XP_ADDRESS_WHERE` (evtx-dhcp already did). A finished evtx job run without
+    providers, ids or path on an XP volume (`xp-evt`) carries `read_with`: cdexp_job_results with `XP_WHERE`. An XP
+    offer that a run of this server's covers gives `read_instead` with that where (`_xp_read_instead`), not silence.
+  - A shadow copy's google-drive `rows_here` is given once per job (`_rows_here_given`). Later results carry
+    `rows_here_given` and `DRIVE_ROWS_GIVEN_NOTE`, and a cdexp_job_results page that starts inside those rows gets
+    `rows_here_given_note`. A sticky-notes job's few rows are still given every time.
+  - Journal: cdexp's "N of M records listed" counts every record that passed the options, out of the whole journal;
+    cdexp sets no row cap. Where N equals the job's total, the job and the first page get `listed_note`, which says
+    so and how to page.
+  - Review of 92e87d8:
+    - (D1) drive_only_here and drive_both_note come only on a google-drive job with rows, so an empty job is no flag.
+      The second gate the review asked for, in `_flags_of`, would have duplicated that one, and was not added.
+    - (D2) A run whose status is not done or running covers nothing, and `_wider_run` and `_xp_read_instead` skip it.
+      This includes cdexp's job list not answering, which gives status None. test_round28's fallback case now
+      expects the offer.
+    - (D3) `asyncio.timeout` bounds each check that cdexp_flagged makes. A job that runs out of time is listed in
+      `not_checked`.
+    - (D4) `_flagged_fitted` keeps the result within PAGE_BUDGET. It cuts not_checked first, then unread, then flagged,
+      each to its longest prefix, with `*_left_out` counts and `left_out_note`. `notes` then covers only the flags kept.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
