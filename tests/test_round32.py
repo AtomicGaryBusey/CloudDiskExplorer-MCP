@@ -176,6 +176,42 @@ def test_no_time_without_cdexps_note_for_that_copy(notes):
     assert srv._shadow_made({"notes": notes}, "2@vss1") is None
 
 
+REAL_HINT = "; the volume's shadow copies may hold them live: run google-drive on 2@vss1 (made 2015-03-25T10:00:00Z)"
+GONE_TAIL = ": deleted, read where their data still is: snapshot.db, sync_config.db"
+DRIVE = "/Users/u/AppData/Local/Google/Drive/"
+
+
+@pytest.mark.parametrize("notes", [
+    # Review of c89a992: an account folder's name (evidence) forging the label and a time.
+    [DRIVE + "x 2@vss1 (made 2001-01-01T00:00:00Z)" + GONE_TAIL + REAL_HINT],
+    [DRIVE + "q,2@vss1 (made 1999-09-09T09:09:09Z)" + GONE_TAIL + REAL_HINT, DRIVE + "u" + GONE_TAIL + REAL_HINT],
+    [DRIVE + "x" + GONE_TAIL + REAL_HINT, DRIVE + "y" + GONE_TAIL + REAL_HINT],
+    # A folder name holding cdexp's whole tail with a forged time, then cdexp's own.
+    [DRIVE + "x" + GONE_TAIL + REAL_HINT.replace("2015-03-25T10", "2001-01-01T00") + "/u" + GONE_TAIL + REAL_HINT],
+])
+def test_a_forged_folder_name_never_gives_the_time(notes):
+    assert srv._shadow_made({"notes": notes}, "2@vss1") == "2015-03-25T10:00:00Z"
+
+
+@pytest.mark.parametrize("notes", [
+    # The whole hint inside the folder's name, with cdexp's own hint absent (no shadow copy listed there).
+    [DRIVE + "x" + GONE_TAIL + REAL_HINT + "/z" + GONE_TAIL],
+    [DRIVE + "x" + GONE_TAIL + REAL_HINT + " and then some"],
+    [DRIVE + "x: deleted, read where their data still is: evil.db" + REAL_HINT],
+    # Two notes that disagree give none.
+    [DRIVE + "x" + GONE_TAIL + REAL_HINT, DRIVE + "y" + GONE_TAIL + REAL_HINT.replace("10:00:00", "11:00:00")],
+    [DRIVE + "x" + GONE_TAIL + REAL_HINT.replace("(made 2015-03-25T10:00:00Z)", "(made -)")],
+])
+def test_only_cdexps_whole_tail_gives_a_time(notes):
+    assert srv._shadow_made({"notes": notes}, "2@vss1") is None
+
+
+def test_the_hints_grammar_takes_several_copies_and_more():
+    hint = REAL_HINT + ", 2@vss2 (made 2015-03-26T01:02:03Z) and 7 more"
+    for label, made in (("2@vss1", "2015-03-25T10:00:00Z"), ("2@vss2", "2015-03-26T01:02:03Z"), ("2@vss3", None)):
+        assert srv._shadow_made({"notes": [DRIVE + "x" + GONE_TAIL + hint]}, label) == made
+
+
 # -- 5: concrete gains -------------------------------------------------------------------------------------------------
 
 def test_the_clock_changes_zone_why_names_4616():
@@ -267,12 +303,15 @@ async def test_hex_finds_those_exact_bytes(monkeypatch):
     _disk(monkeypatch, data)
     out = await _search(pattern="D0 CF 11 e0", hex=True)
     assert [(m["offset"], m["encoding"]) for m in out["matches"]] == [(7, "latin-1")]
+    assert [m["offset"] for m in (await _search(pattern=" d0\tcf 11e0 ", hex=True))["matches"]] == [7]
     out = await _search(pattern=["504b0304", "d0cf11e0"], hex=True)
     assert [(m["offset"], m["pattern_index"]) for m in out["matches"]] == [(7, 1), (11, 0)]  # not pk: exact bytes
 
 
 @pytest.mark.parametrize("kw, words", [
     ({"pattern": "D0 C"}, "pairs of hex digits"), ({"pattern": "zz"}, "pairs of hex digits"),
+    ({"pattern": "D 0CF"}, "hex: is not pairs"),  # review of c89a992: whitespace between pairs only
+    ({"pattern": ["d0cf", "1 1"]}, "hex: pattern[1] is not pairs"),
     ({"pattern": "d0", "regex": True}, "not with regex"),
     ({"pattern": "d0", "encodings": ["utf-16le"]}, "leave encodings out"),
 ])
@@ -297,11 +336,42 @@ async def test_a_summary_journal_carries_its_text(monkeypatch):
     srv._remember_options("1-1", {"summary": True})
     out = await srv._finished(_done("journal"))
     assert out["summary_text"] == text and "summary_text_cut" not in out
-    _job(monkeypatch, [], "journal", _real_features(), FsVolume("ntfs"),
-         summary={"notes": [], "text": "x" * (srv.JOURNAL_SUMMARY_TEXT_MAX + 5)})
+    long = "x" * (2 * srv.PAGE_BUDGET)
+    _job(monkeypatch, [], "journal", _real_features(), FsVolume("ntfs"), summary={"notes": [], "text": long})
     out = await srv._finished(_done("journal"))
-    assert len(out["summary_text"]) == srv.JOURNAL_SUMMARY_TEXT_MAX
+    assert long.startswith(out["summary_text"]) and len(out["summary_text"]) > srv.PAGE_BUDGET // 2
     assert out["summary_text_cut"] == srv.JOURNAL_SUMMARY_CUT_NOTE
+
+
+@pytest.mark.parametrize("piece, each, message", [("\U0001F600", 1500, ""), ("日本語フォルダ", 200, ""), ("xx", 1500, ""),
+                                                  ("\U0001F600", 500, ""),  # under 12,000 characters, over the budget
+                                                  ("x", 500, "m" * 32_000)],  # the job's own message takes room
+                         ids=["emoji", "cjk", "ascii", "emoji-short", "message"])
+async def test_a_summary_text_is_cut_by_the_bytes_sent(call, monkeypatch, piece, each, message):
+    # Review of c89a992: cut at 12,000 characters, emoji paths made a 47,490-byte page.
+    text = "".join(f"  {9:>9}  /Users/u/{piece * each}/{i}\n" for i in range(20))
+    _job(monkeypatch, [], "journal", _real_features(), FsVolume("ntfs"), summary={"notes": [], "text": text})
+    srv._remember_options("1-1", {"summary": True})
+
+    async def job(_job_id):
+        return {**_done("journal"), "message": message}
+
+    monkeypatch.setattr(srv, "_job", job)
+    status = await call("cdexp_job_status", job_id="1-1")
+    assert srv._sent_bytes(status) <= srv.PAGE_BUDGET and status["summary_text_cut"] == srv.JOURNAL_SUMMARY_CUT_NOTE
+    assert text.startswith(status["summary_text"]) and len(status["summary_text"]) > 500
+
+    async def post(*segments, body=None):
+        return {"job": {**_done("journal"), "message": message}}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_too_costly", lambda *a: _nothing())
+    started = await call("cdexp_run_analysis", disk="pc", kind="journal", volume="2", options={"summary": True})
+    assert srv._sent_bytes(started) <= srv.PAGE_BUDGET and "summary_text" in started["job"]
+
+
+async def _nothing():
+    return None
 
 
 async def test_a_summary_text_is_scrubbed(monkeypatch):

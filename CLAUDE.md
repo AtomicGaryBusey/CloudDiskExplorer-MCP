@@ -1053,8 +1053,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     Citing a search-index job's on_volume counts on mail results was skipped: no offer is made once search-index ran,
     and those counts are in that job's own notes (the scorer's count of index items not in the store is cdexp's item).
   - The shadow copy's google-drive why adds when the copy was made (`SHADOW_MADE_WHY`), read from cdexp's own note on
-    the deleted databases ("LABEL@vssN (made TIME)", `_shadow_made`: only that note, only that label, only a UTC
-    timestamp).
+    the deleted databases ("LABEL@vssN (made TIME)", `_shadow_made`). Review of c89a992: that note begins with the
+    account folder's path (evidence), and a folder named "x 1@vss1 (made 2001-...Z)" set the time. Now only cdexp's
+    own tail counts: from the last GDRIVE_GONE_MARKS[0], the fixed file names (ops.GDRIVE_FILES), SHADOW_HINT's words
+    and items of the hint's grammar (`LABEL@vssN (made TS|-)`, ", "-joined, optional " and N more") to the note's end
+    (`_HINT_TAIL` fullmatch); the label's item from that parse; notes that disagree give no time. Residual: a cdexp
+    note whose evidence text ends in exactly that grammar (none does today; each quotes evidence before fixed text).
   - clock-changes-zone's why says a zone change does not set the clock and that Security 4616 records the clock itself
     being set (old and new times, the process); the XP evtx why leads with the System log's DHCP entries naming the
     address the machine was given (generic, hedged "can": no XP evtx run in any transcript checked it on an image).
@@ -1062,10 +1066,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     gave whole is given as "the same note as PATH"; rows and rows_here are never touched.
   - cdexp_find and cdexp_ls with types (or type_mismatch) and fields add file_type and type_mismatch to the fields
     (`_typed_fields`; round 32's find with fields returned no type, silently).
-  - cdexp_search_bytes `hex: true`: each pattern is pairs of hex digits, spaces allowed, searched as those bytes
-    (latin-1, case-sensitive; not with regex or other encodings; no free-search pointer).
-  - A finished journal with summary carries cdexp's summary.text as `summary_text` (scrubbed; past 12,000 characters
-    cut, with `summary_text_cut` pointing to cdexp_job_result_text).
+  - cdexp_search_bytes `hex: true`: each pattern is pairs of hex digits, whitespace only between pairs (review of
+    c89a992: "D 0CF" was taken), searched as those bytes (latin-1, case-sensitive; not with regex or other encodings; no
+    free-search pointer); a bad list item is named by index (`pattern[1]`).
+  - A finished journal with summary carries cdexp's summary.text as `summary_text` (scrubbed). Review of c89a992: cut
+    at 12,000 characters, emoji paths made a 47,490-byte page; now it is added after every other note and cut by the
+    bytes sent to the room the job leaves, less SUMMARY_TEXT_ROOM (2,000) for what the tool adds around it, with
+    `summary_text_cut` pointing to cdexp_job_result_text.
+  - Review of c89a992 (2 defects and a nit above; 13 more mutants, all killed).
   - cdexp main's round-32 answers (up to a022885; 8 more mutants, all killed):
     - A LUKS-encrypted qcow2 (cdexp 973eca6) unlocks as an encrypted Apple image does: cdexp_unlock, volume "image",
       method image_password, through the same vault approval, POST /disks/{disk}/unlock-image with `save: false`, the

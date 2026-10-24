@@ -2155,19 +2155,32 @@ def _drive_gone(summary: Any) -> bool:
 # shadows_hint): that time, a UTC timestamp and nothing else, goes into the copy's why. Matched as data, never a path.
 SHADOW_MADE_WHY = ("; cdexp's note on the deleted databases gives this copy as made {time} (UTC): compare that with "
                    "their deletion in this job's rows")
-_MADE = r" \(made ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\)"
+# Review of c89a992: the note begins with the account folder's path, which is evidence: a folder named
+# "x 1@vss1 (made 2001-01-01T00:00:00Z)" was read as the copy's time. Only cdexp's own tail is read: from the last
+# GDRIVE_GONE_MARKS[0], the deleted files' fixed names (ops.GDRIVE_FILES), the hint's fixed words, and its items in
+# their grammar to the note's end; anything else gives no time, and notes that disagree give none.
+SHADOW_HINT = "; the volume's shadow copies may hold them live: run google-drive on "
+_GDRIVE_NAME = r"(?:snapshot\.db|sync_config\.db|sync_log\.log)(?:-wal)?"
+_HINT_ITEM = r"([^\s,()]+@vss[0-9]{1,6}) \(made ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z|-)\)"
+_HINT_TAIL = re.compile(re.escape(GDRIVE_GONE_MARKS[0]) + f"{_GDRIVE_NAME}(?:, {_GDRIVE_NAME})*"
+                        + re.escape(SHADOW_HINT) + f"(?:{_HINT_ITEM})(?:, (?:{_HINT_ITEM}))*(?: and [0-9]+ more)?")
+_HINT_ITEMS = re.compile(_HINT_ITEM)
 
 
 def _shadow_made(summary: Any, label: str) -> str | None:
-    """When cdexp's google-drive notes on deleted databases say the shadow copy `label` was made, else None."""
+    """When cdexp's google-drive notes on deleted databases say the shadow copy `label` was made (from cdexp's own
+    appended hint only), else None; None too when two notes disagree."""
     notes = summary.get("notes") if isinstance(summary, dict) else None
-    rx = re.compile(r"(?:^|[\s,])" + re.escape(label) + _MADE)
+    times: set[str] = set()
     for note in notes if isinstance(notes, list) else []:
-        if isinstance(note, str) and GDRIVE_GONE_MARKS[0] in note:
-            found = rx.search(note)
-            if found:
-                return found[1]
-    return None
+        if not isinstance(note, str):
+            continue
+        at = note.rfind(GDRIVE_GONE_MARKS[0])
+        if at < 0 or not _HINT_TAIL.fullmatch(note, at):
+            continue
+        hint = note[note.rindex(SHADOW_HINT) + len(SHADOW_HINT):]
+        times |= {made for found, made in _HINT_ITEMS.findall(hint) if found == label and made != "-"}
+    return times.pop() if len(times) == 1 else None
 
 
 async def _shadow_calls(disk: str, volume: str, summary: Any = None) -> list[dict[str, Any]]:
@@ -3838,7 +3851,7 @@ def _escape_pattern_note(pattern: str | list[str], regex: bool) -> dict[str, str
 
 
 # Round 32, item 6: an agent wrote a byte signature as latin-1 escapes by hand. hex: true takes it as hex digits.
-_HEX_BYTES = re.compile(r"(?:[0-9A-Fa-f]{2})+")
+_HEX_BYTES = re.compile(r"\s*(?:[0-9A-Fa-f]{2}\s*)+")  # review of c89a992: whitespace between pairs only
 
 
 def _hex_pattern(pattern: str | list[str], regex: bool,
@@ -3849,13 +3862,15 @@ def _hex_pattern(pattern: str | list[str], regex: bool,
     if encodings not in (None, ["latin-1"]):
         raise ToolError("hex searches the bytes as written: leave encodings out (it is latin-1, one byte each)")
 
-    def one(text: str) -> str:
-        digits = "".join(text.split())
-        if not _HEX_BYTES.fullmatch(digits):
-            raise ToolError("hex: each pattern is pairs of hex digits, spaces allowed (\"D0 CF 11 E0\")")
-        return bytes.fromhex(digits).decode("latin-1")
+    def one(text: str, at: str) -> str:
+        if not _HEX_BYTES.fullmatch(text):
+            raise ToolError(f"hex: {at}is not pairs of hex digits, with spaces allowed between pairs "
+                            "(\"D0 CF 11 E0\")")
+        return bytes.fromhex("".join(text.split())).decode("latin-1")
 
-    return (one(pattern) if isinstance(pattern, str) else [one(t) for t in pattern]), ["latin-1"], True
+    if isinstance(pattern, str):
+        return one(pattern, ""), ["latin-1"], True
+    return [one(t, f"pattern[{i}] ") for i, t in enumerate(pattern)], ["latin-1"], True
 
 
 def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensitive: bool, regex: bool,
@@ -8857,10 +8872,10 @@ async def _finished(job: Any) -> Any:
                 out["doc_meta_note"] = base
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
-    if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
-        out.update(_journal_summary_text(page.get("summary")))
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     out = {**_sticky_found(analysis, rows, page.get("total")), **out}
+    if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
+        out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
     out.update(_few_rows(rows, page.get("total"), out))
     return out
@@ -8868,19 +8883,32 @@ async def _finished(job: Any) -> Any:
 
 # Round 32, item 6: a journal with summary: true has no rows, and its totals were read only with another call
 # (cdexp_job_result_text). cdexp's summary.text (the CLI's report) rides on the finished job, scrubbed, cut to fit.
-JOURNAL_SUMMARY_TEXT_MAX = 12_000
+# Review of c89a992: cut by characters, non-ASCII paths took the page past PAGE_BUDGET. Cut by the bytes sent, to the
+# room the job and its notes leave, less SUMMARY_TEXT_ROOM for what the calling tool adds around the job.
+SUMMARY_TEXT_ROOM = 2000
 JOURNAL_SUMMARY_CUT_NOTE = ("summary_text was cut to fit this page: cdexp_job_result_text with format txt gives it "
                             "whole")
 
 
-def _journal_summary_text(summary: Any) -> dict[str, Any]:
+def _journal_summary_text(summary: Any, job: dict[str, Any]) -> dict[str, Any]:
     text = summary.get("text") if isinstance(summary, dict) else None
     if not isinstance(text, str) or not text.strip():
         return {}
     text = _scrub(text)
-    if len(text) <= JOURNAL_SUMMARY_TEXT_MAX:
+
+    def fits(part: dict[str, Any]) -> bool:
+        return _sent_bytes({"_untrusted": UNTRUSTED, "job": {**job, **part}}) + SUMMARY_TEXT_ROOM <= PAGE_BUDGET
+
+    if fits({"summary_text": text}):
         return {"summary_text": text}
-    return {"summary_text": text[:JOURNAL_SUMMARY_TEXT_MAX], "summary_text_cut": JOURNAL_SUMMARY_CUT_NOTE}
+    low, high = 0, len(text)  # the longest prefix that fits, with the cut note
+    while low < high:
+        mid = (low + high + 1) // 2
+        if fits({"summary_text": text[:mid], "summary_text_cut": JOURNAL_SUMMARY_CUT_NOTE}):
+            low = mid
+        else:
+            high = mid - 1
+    return {"summary_text": text[:low], "summary_text_cut": JOURNAL_SUMMARY_CUT_NOTE}
 
 
 async def _job(job_id: str) -> dict[str, Any]:
