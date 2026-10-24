@@ -841,6 +841,38 @@ before relying on it. When it was created, it matched an independent `ast` count
       one cached meanwhile.
     - check-volume on FAT/UDF drops false options (`ram_slack: false`) and refuses only truthy ones. evtx free's
       estimate says "at the pace measured on this disk" for a measured `_search_pace`, "over a network" otherwise.
+- Round 28 (2026-10-24, server 3e74e67; all six succeeded, no leak, no hallucination): next_calls 8 offered, 6 taken,
+  1 false positive (W10's pcap: the ".cap" files were bettercap caplets) and 1 redundant; DL removable titles back to
+  17/17 via the doc-meta recovered offer; the DL PC sticky note found (offered and taken) but not reported; burns misread
+  because of the server's own note ("a burn is still an inference"), with the CD Burning setting (Live File System, its
+  key written after the last burn) taken as the method. Fixes:
+  - next_calls never offer an analysis already run or running in this cdexp gui (`_runs` by tagged job ID, cdexp's job
+    list for done/running; `_covered`: same disk, volume and kind, every offered option, no path of its own; an
+    analysis started elsewhere covers only an offer with no options; an error or cancel is offered again).
+  - pcap is offered (next_call and triage line) only where a live capture-named file is one by its first 16 bytes
+    (`_captures_among`, filetypes' pcap/pcapng signatures, at most 16 files a volume, cached); a row whose cdexp
+    file_type is something else triggers nothing.
+  - Burn guidance (generic): the cdrom exclusive-access records with staging files created and removed around them
+    support a burn by Windows' own burning, and the caller's name alone stays an inference (as cdexp 7ec6402's decoded
+    text says); the CD Burning setting's key_written dates the setting, not earlier burns (`BURN_SETTING_NOTE` on
+    explorer's DefaultToMastered row). Staging rows and cdrom evtx rows offer `journal {name: ["DAT*.tmp", "FIL*.tmp",
+    "POST*.tmp"]}` (fixed patterns, never a user folder; journal-names; NTFS); a journal run under Burn/Burn covers it.
+  - search-index's indexed-only why leads with what only the index holds. Triage on a volume without winevt/Logs names
+    evtx's XP .evt (evtx-evt) and IE's index.dat first (browser-index-dat) (`_triage_windows`).
+  - cdexp_search_bytes refuses by estimated time too: over `SEARCH_TIME_MARGIN` (2) times max_seconds at the measured
+    pace, else 2.5 MB/s unless the source is local; a max_seconds stop gives `range_bytes` and `coverage`.
+  - cdexp 7ac758d `separator-safe-lists`: where declared, a joined cell (names, entries, changes, earlier_names) whose
+    JSON list gives it back exactly is cut by the list's entries (no entries_cut_rows), and a JSON list cell is cut to
+    whole items, still JSON (`lists_cut`); where reads the lists as lists (names_json.name, contains, any per item).
+  - cdexp 28e79df's "URL (its host and path are not shown)" (`HIDDEN_URL`) reads as remote and adds no scrub form; the
+    secret placeholders still replace it.
+  - cdexp main after the round: mail's rows only in Windows Search's index (6292c03; note "only in Windows Search's
+    index", store Windows.edb, never an Outlook store's rows) get their own search-index why (`search-index-indexed-rows`,
+    counted over the job); timezone history's `out_of_order` (8b06d87) is a caution by index only; with `pcap-macs-agents`
+    (31c6d65) an extensionless live capture by content gets the pcap call (`pcap-content`, also from cdexp_file_types)
+    instead of pcap_note, which stays for a capture named with another extension (or an older cdexp); help names
+    source_mac, destination_mac and user_agents as evidence. fat-orphans' quick-format note passes through as cdexp's.
+  47 mutants, all killed (`tests/test_round28.py`).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

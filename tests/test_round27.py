@@ -120,7 +120,7 @@ async def test_search_index_why_states_cdexps_indexed_only_count(call, monkeypat
         why = out["next_calls"][0]["why"]
         if indexed_only:
             assert why == srv.NEXT_WHY["search-index-indexed-only"].format(n=3)
-            assert "holds 3 Outlook message(s) that match none" in why
+            assert "3 Outlook message(s) in Windows Search's index match none" in why  # round 28's wording
         else:
             assert why == srv.NEXT_WHY["search-index"]
 
@@ -358,7 +358,7 @@ async def test_timezone_passes_history_through_and_points_at_it_by_index(call, m
 def test_burn_texts_name_the_decoded_column_and_keep_the_burn_an_inference():
     for text in (srv.BURN_NOTE, srv.NEXT_WHY["evtx"]):
         assert "decoded column" in text and "exclusive access" in text and "caller" in text
-    assert "a burn is still an inference" in srv.BURN_NOTE
+    assert "a burn is still an inference" not in srv.BURN_NOTE and "support a burn" in srv.BURN_NOTE  # round 28
     assert "decoded (evtx-decoded" in srv.ANALYSIS_HELP["evtx"] and "also NT to XP's .evt" in srv.ANALYSIS_HELP["evtx"]
     assert len(srv.ANALYSIS_HELP["evtx"]) < 1300
 
@@ -653,6 +653,14 @@ async def test_pcap_runs_where_declared(call, monkeypatch):
         assert words in srv.ANALYSIS_HELP["pcap"], words
 
 
+def _captures_by_name(monkeypatch):
+    """Round 28 reads a capture's first bytes before offering pcap (test_round28): here every file named one is one."""
+    async def by_name(_disk, _volume, paths):
+        return paths[:1]
+
+    monkeypatch.setattr(srv, "_captures_among", by_name)
+
+
 @pytest.mark.parametrize("files, rows, analysis, offered", [
     (["/caps/a.pcap"], [{"path": f"/caps/{EVIDENCE}.pcapng"}], None, True),
     (["/caps/a.cap"], [{"target_path": "C:\\\\caps\\\\x.PCAP"}], "lnk", True),
@@ -661,6 +669,7 @@ async def test_pcap_runs_where_declared(call, monkeypatch):
     (["/caps/a.pcap"], [{"path": "/caps/a.pcap"}], "pcap", False),  # its own kind
 ])
 async def test_rows_naming_a_capture_call_for_pcap(call, monkeypatch, files, rows, analysis, offered):
+    _captures_by_name(monkeypatch)
     volume = Volume(files=files)
     if analysis is None:
         async def get(*segments, params=None):
@@ -692,6 +701,7 @@ async def test_a_deleted_capture_alone_offers_no_pcap(call, monkeypatch):
 
 
 async def test_triage_offers_pcap_where_a_capture_is(call, monkeypatch):
+    _captures_by_name(monkeypatch)
     await _indexed(call, "linux")
     real_get = srv.client.get
     captures = [{"path": "/root/" + EVIDENCE + ".pcap", "kind": "file", "name": EVIDENCE + ".pcap"}]

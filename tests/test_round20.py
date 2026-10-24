@@ -96,12 +96,13 @@ async def test_search_bytes_over_4_gib_is_refused_with_an_estimate(monkeypatch):
         await _search(count_only=True)
     out = await _search(confirm_cost=re.search(r"cost-[0-9a-f]{12}", str(refused.value))[0])
     assert [m["offset"] for m in out["matches"]] == [3]
-    # The range is what start and length leave of the disk: past 4 GiB from start, or a length within it, passes.
-    assert (await _search(start=1_000_000_000))["bytes_scanned"] == 0
-    assert (await _search(length=4 << 30))["matches"]
-    # The whole 4.0 GB Data Leakage disk was searched in one call in rounds 19 and 20: it still is.
+    # The range is what start and length leave of the disk: past 4 GiB from start, or a length within it, passes
+    # (round 28: with a max_seconds its estimate fits, test_round28 has the refusal by time).
+    assert (await _search(start=1_000_000_000, max_seconds=3600))["bytes_scanned"] == 0
+    assert (await _search(length=4 << 30, max_seconds=3600))["matches"]
+    # The whole 4.0 GB Data Leakage disk was searched in one call in rounds 19 and 20: it still is, given the time.
     _sized_disk(monkeypatch, 4_004_511_744)
-    assert (await _search())["matches"]
+    assert (await _search(max_seconds=3600))["matches"]
 
 
 async def test_search_bytes_preflight_is_skipped_when_the_size_is_not_known(monkeypatch):

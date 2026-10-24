@@ -603,6 +603,9 @@ SECRET_SOURCE = "(a secret held in memory, from {ref}: its URL is not shown)"
 # was opened in (a transient disk ends with its cdexp gui), until cdexp_close_inner closes it.
 _secret_children: dict[str, tuple[Any, str]] = {}
 SECRET_CHILD_SOURCE = "(an image opened inside a disk held in memory from {ref}: its source is not shown)"
+# Round 28, item 8: cdexp 28e79df describes a transient disk's URL, and an image opened inside one at any depth, as
+# this (no host): the placeholders above still replace it, and it marks a source read over a network (_place_of).
+HIDDEN_URL = "URL (its host and path are not shown)"
 
 
 def _secret_ref(name: Any) -> str | None:
@@ -729,6 +732,8 @@ def _description_forms(description: str) -> set[str]:
             return set().union(*(_description_forms(p) for p in text[len(prefix):].split("+") if p))
     if text.startswith("URL in "):
         return _path_forms(text[len("URL in "):])
+    if text == HIDDEN_URL:  # cdexp 28e79df: nothing of the URL is named, so nothing to scrub
+        return set()
     host = re.fullmatch(r"URL on (\S+) \(.*\)", text)
     if host:
         return {host[1]}
@@ -1299,15 +1304,22 @@ BURN_FOLDER = "/microsoft/windows/burn/burn"
 # Q33's times; Q32 prints 113, which the image does not hold. So the provider is the reliable filter, not one id.
 # Agent-visible text names no case, image, answer key or question (round 21: these notes, citing that key, told the
 # eval's agents its answer): the sourcing stays in comments like this one. test_round21 walks every string for it.
+# Round 28, item 3: "a burn is still an inference" was copied into a report as "the burn itself is an inference", and
+# Explorer's CD Burning setting (Live File System, its key written after the last burn) was read as the earlier burns'
+# method. What establishes a burn, and what the setting's time dates, are said instead.
 BURN_NOTE = ("these rows point to a CD or DVD written with Windows' own burning (a staging folder under a user's "
-             "AppData/Local/Microsoft/Windows/Burn/Burn). The mastered type (a CD/DVD player "
-             "disc) stages each burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp: time "
-             "the burns with cdexp_run_analysis kind journal under that folder, and kind evtx with providers "
+             "AppData/Local/Microsoft/Windows/Burn/Burn). The mastered type (a CD/DVD player disc) stages each "
+             "burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp, created before the burn "
+             "and removed as it ends: list them with cdexp_run_analysis kind journal under that folder (or name "
+             "[\"DAT*.tmp\", \"FIL*.tmp\", \"POST*.tmp\"]), and the disc records with kind evtx, providers "
              "[\"cdrom\"] (System log; filter by the provider, not by one event ID; its decoded column, where cdexp "
-             "gives it, says what each record's driver packet holds, such as the drive taken for exclusive access "
-             "by a named caller, as burning programs take it while they write: a burn is still an inference, to "
-             "pair with the journal's staging files); the other type (like a USB flash drive) leaves neither, and "
-             "is timed by the disc's own file system")
+             "gives it, names the drive taken for exclusive access and its caller). The cdrom provider's "
+             "exclusive-access records, with staging files created and removed around their times, support a burn "
+             "by Windows' own burning, mastered type; the caller's name alone is an inference (the locking program "
+             "chooses it). Explorer's CD Burning setting (kind explorer, "
+             "DefaultToMastered) is the type offered for the next disc: its key_written dates when that key was last "
+             "written, not the type of burns made before it. The other type (like a USB flash drive, Live File "
+             "System) stages no files and is timed by the disc's own file system")
 
 
 # cdexp 8f833bf's recycle-bin contents_kind for contents only in a shadow copy: "not on the volume; in shadow copy
@@ -1334,14 +1346,15 @@ BURN_CDROM_NOTE = ("these rows' targets are on a CD or DVD drive: that shows a d
                    "written. A disc burned with Windows' own burning (mastered type) leaves a staging folder under a "
                    "user's AppData/Local/Microsoft/Windows/Burn/Burn (DAT#####.tmp, FIL#####.tmp and POST#####.tmp: "
                    "cdexp_run_analysis kind journal under that folder) and System log records of kind evtx with "
-                   "providers [\"cdrom\"]; look for those before calling the disc burned here")
+                   "providers [\"cdrom\"]; the two together at the same times support a burn here")
 
 
 # Round 26: burn_note came whole on every page of one job (some 600 characters each time). It is given whole once per
 # job (its first page or status that calls for it), and after that as this short reference.
 BURN_NOTE_AGAIN = ("as burn_note said in full earlier for this job: these rows are under Windows' own burning staging "
                    "folder (Burn/Burn); time the burns with kind journal under that folder and kind evtx with "
-                   "providers [\"cdrom\"]")
+                   "providers [\"cdrom\"]: the two together support each burn; the CD Burning setting's time dates "
+                   "the setting, not earlier burns")
 BURN_CDROM_NOTE_AGAIN = ("as burn_note said in full earlier for this job: a CD or DVD target shows a disc was read, "
                          "not that one was written here")
 BURN_NOTED_MAX = 1000
@@ -1374,13 +1387,34 @@ def _burn_note(rows: list[Any], job_id: str | None = None) -> dict[str, str]:
 # Vista-and-later ones: where the volume's check says it has no winevt/Logs, the burn notes leave that pointer out.
 BURN_NOTE_XP = ("these rows point to a CD or DVD written with Windows' own burning (a staging folder under a user's "
                 "AppData/Local/Microsoft/Windows/Burn/Burn). The mastered type (a CD/DVD player disc) stages each "
-                "burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp: time the burns with "
-                "cdexp_run_analysis kind journal under that folder; this volume has no Vista-or-later event logs "
-                "(/Windows/System32/winevt/Logs), where the cdrom provider's records of burns are kept")
+                "burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp, created before the burn "
+                "and removed as it ends: time the burns with cdexp_run_analysis kind journal under that folder (or "
+                "name [\"DAT*.tmp\", \"FIL*.tmp\", \"POST*.tmp\"]); this volume has no Vista-or-later event logs "
+                "(/Windows/System32/winevt/Logs), where the cdrom provider's records of burns are kept. Explorer's CD "
+                "Burning setting's key_written dates when that setting was last written, not the type of earlier "
+                "burns")
 BURN_NOTE_AGAIN_XP = ("as burn_note said in full earlier for this job: these rows are under Windows' own burning "
                       "staging folder (Burn/Burn); time the burns with kind journal under that folder")
 BURN_CDROM_NOTE_XP = ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
                       "written")
+
+
+# Round 28, item 3: the explorer kind's CD Burning row (DefaultToMastered, "burn like a USB flash drive (Live File
+# System)", its key written after the last burn) was read as the method of every burn before it.
+BURN_SETTING_NOTE = ("the CD Burning row's DefaultToMastered is the type Windows offers for the next disc unless "
+                     "asked: its key_written is when a value of that key was last written (the setting chosen, or the "
+                     "writer), so it dates that choice, not the type of burns made before it. An earlier burn's type "
+                     "shows in its own traces: a mastered burn stages DAT#####.tmp, FIL#####.tmp and POST#####.tmp in "
+                     "a user's AppData/Local/Microsoft/Windows/Burn/Burn (kind journal) at the times of the System "
+                     "log's cdrom records (kind evtx, providers [\"cdrom\"]); a Live File System disc stages none")
+
+
+def _burn_setting_note(rows: list[Any]) -> dict[str, str]:
+    """BURN_SETTING_NOTE where an explorer row is CD Burning's DefaultToMastered (matched only, never echoed)."""
+    if any(isinstance(r, dict) and r.get("list") == "CD Burning" and r.get("value") == "DefaultToMastered"
+           for r in rows):
+        return {"burn_setting_note": BURN_SETTING_NOTE}
+    return {}
 
 
 def _burn_note_xp(note: dict[str, str]) -> dict[str, str]:
@@ -1418,14 +1452,26 @@ NEXT_WHY = {
     "search-index": ("Windows Search's index can hold mail and files deleted from the store and the volume; cdexp's "
                      "mail rows fill only the recovered messages they match from it: search-index lists every "
                      "indexed message, with its text, recipients and attachments"),
+    # cdexp 6292c03 lists those messages as rows: the call is less needed, and says what else the index holds.
+    "search-index-indexed-rows": ("{n} row(s) here are marked only in Windows Search's index (their fields are the "
+                                  "index's): search-index lists the index's other items too (files, browser history "
+                                  "and notes it recorded), and each message's recipients and attachments"),
     # cdexp edb68b4: a mail job's summary.indexed_only counts the index's Outlook messages that match no row.
-    "search-index-indexed-only": ("Windows Search's index holds {n} Outlook message(s) that match none of this job's "
-                                  "rows (by subject and sent or received time): search-index lists them, with their "
-                                  "senders, recipients, text and attachments"),
+    # Round 28, item 4: the count was read and declined "for budget": what only the index holds is said first.
+    "search-index-indexed-only": ("{n} Outlook message(s) in Windows Search's index match none of this job's rows "
+                                  "(by subject and sent or received time): their senders, recipients, times and text "
+                                  "are only there. search-index lists them, with their attachments; it reads the "
+                                  "index file alone"),
     "evtx": ("the System log's disc records (provider cdrom), which time each disc burned with Windows' own burning; "
              "their decoded column, where cdexp gives it, names the drive's exclusive access and its caller (burning "
-             "programs take it while they write: pair it with the staging folder's journal); no time window is "
-             "needed"),
+             "programs take it while they write; the name alone is an inference): with the staging folder's files "
+             "in the journal at the same times, they support each burn; no time window is needed"),
+    # Round 28, item 3: the journal under Burn\Burn was prose in burn_note and never run. Fixed name patterns, never a
+    # path from the rows (a user folder's name is evidence).
+    "journal-burn": ("the journal's records of Windows' own burning staging files (DAT#####.tmp, FIL#####.tmp and "
+                     "POST#####.tmp, created in a user's AppData/Local/Microsoft/Windows/Burn/Burn before each "
+                     "mastered burn and removed as it ends; the same names elsewhere are other programs' files): with "
+                     "the System log's cdrom records at the same times, they support each burn and date its files"),
     # Review of 6695436: a CD-ROM target alone says a disc was read (BURN_CDROM_NOTE), not burned.
     "evtx-read": ("the System log's disc records (provider cdrom): these rows show a disc was read here, and the "
                   "provider logs a burn if one was made; no time window is needed"),
@@ -1452,9 +1498,15 @@ NEXT_WHY = {
     "doc-meta-recovered": ("these recovered rows include documents (Office or PDF, by their type or their name): "
                            "doc-meta with recovered: true runs this volume's own recovery again and reads each "
                            "recovered document's metadata (title, author, times) from its bytes; no path is needed"),
-    "pcap": ("these rows name a packet capture (.pcap, .pcapng or .cap), and the volume holds live ones: pcap lists "
+    "pcap": ("these rows name a packet capture (.pcap, .pcapng or .cap), and the volume holds a live one by its "
+             "content (a capture's first bytes, not only its name): pcap lists "
              "each capture's conversations and the names in them (DNS queries and answers, HTTP hosts, TLS server "
              "names), with their times, addresses and ports; no path is needed"),
+    # Round 28 (cdexp pcap-macs-agents): pcap's default also checks files with no extension by their first bytes.
+    "pcap-content": ("a file here is a packet capture by its content, with no extension: pcap's default reads such "
+                     "files too (it checks their first bytes), and lists each capture's conversations, with the "
+                     "Ethernet addresses and user agents in them, and the names in them (DNS, HTTP hosts, TLS server "
+                     "names); no path is needed"),
     "packages": ("this Linux volume holds dpkg's or rpm's package records (or dpkg's and apt's logs): packages lists "
                  "what is installed, and when each package was installed, upgraded or removed, with apt's command "
                  "line and who asked"),
@@ -1462,17 +1514,22 @@ NEXT_WHY = {
                      "first (follow the job with cdexp_job_status), then run the call after this one"),
 }
 NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "search-index-path": "search-index",
-             "search-index-indexed-only": "search-index", "sticky-notes-run": "sticky-notes",
+             "search-index-indexed-only": "search-index", "search-index-indexed-rows": "search-index", "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
+             "pcap-content": "pcap",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
-                                           "packages": {}, "pcap": {}}
+                                           "packages": {}, "pcap": {},
+                                           "journal": {"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}}
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
-NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered"}
+PCAP_AGENTS_FEATURE = "pcap-macs-agents"
+NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "journal-names",
+                "pcap-content": PCAP_AGENTS_FEATURE}
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
-WHY_ORDER = ("search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
-             "evtx-read", "sticky-notes", "sticky-notes-run", "google-drive", "doc-meta-recovered", "packages", "pcap")
+WHY_ORDER = ("search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
+             "evtx-read", "journal-burn", "sticky-notes", "sticky-notes-run", "google-drive", "doc-meta-recovered",
+             "packages", "pcap-content", "pcap")
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -1508,6 +1565,15 @@ def _names_sticky_exe(rows: list[Any]) -> bool:
     """Whether a row has a text cell naming Sticky Notes' executable (a target path, an executable, a .pf name)."""
     return any(isinstance(r, dict) and any(isinstance(v, str) and STICKY_EXE in v.casefold() for v in r.values())
                for r in rows)
+
+
+# cdexp 6292c03: a mail job lists the messages only Windows Search's index holds as rows (store: the Windows.edb path;
+# note starting so). Matched only. They are no Outlook store's rows, and no recovered message without text.
+INDEXED_ROW_MARK = "only in Windows Search's index"
+
+
+def _indexed_rows(rows: list[Any]) -> int:
+    return sum(1 for r in rows if isinstance(r, dict) and str(r.get("note") or "").startswith(INDEXED_ROW_MARK))
 
 
 def _indexed_only(summary: Any) -> int | None:
@@ -1548,14 +1614,34 @@ def _is_capture(row: Any) -> bool:
             or row.get("type") in CAPTURE_SIGNATURES or signature.get("type") in CAPTURE_SIGNATURES)
 
 
-def _unnamed_capture(rows: list[Any]) -> bool:
-    """Whether a row is a capture by content (_is_capture) whose path or name lacks a capture's extension."""
+def _capture_named(row: Any) -> bool:
+    """Whether a row names a file with a capture's extension, and does not say it is something else (round 28: a
+    row whose cdexp file_type is not a capture's, such as a caplet script's text, calls for no pcap)."""
+    if not isinstance(row, dict):
+        return False
+    if not any(p.rstrip("/").endswith(PCAP_SUFFIXES) for p in _row_paths([row])):
+        return False
+    known = row.get("file_type")
+    return not (isinstance(known, str) and known.strip() and not known.casefold().startswith(CAPTURE_FILE_TYPES))
+
+
+def _unnamed_capture(rows: list[Any], extensionless_read: bool = False) -> bool:
+    """Whether a row is a capture by content (_is_capture) whose path or name lacks a capture's extension; with
+    `extensionless_read` (cdexp's pcap-macs-agents, whose default reads such files by their first bytes), only one
+    named with some other extension."""
     for row in rows:
         if _is_capture(row):
             name = row.get("path") or row.get("name")
             if isinstance(name, str) and not name.replace("\\", "/").casefold().rstrip().endswith(PCAP_READ_SUFFIXES):
-                return True
+                if not (extensionless_read and filetypes.extension(name.rstrip()) is None):
+                    return True
     return False
+
+
+def _extensionless_capture(rows: list[Any]) -> bool:
+    """Whether a row is a live capture by content (_is_capture) whose name has no extension at all."""
+    return any(_is_capture(r) and not r.get("deleted") and isinstance(r.get("path") or r.get("name"), str)
+               and filetypes.extension(str(r.get("path") or r.get("name")).rstrip()) is None for r in rows)
 
 
 def _names_documents(rows: list[Any]) -> bool:
@@ -1583,7 +1669,9 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
     wanted: list[str] = []
     elsewhere: set[str] = set()
     indexed_only = _indexed_only(summary) if analysis == "mail" else None
-    if indexed_only:
+    if analysis == "mail" and _indexed_rows(rows):
+        wanted.append("search-index-indexed-rows")  # round 28: cdexp lists them; the index holds more
+    elif indexed_only:
         wanted.append("search-index-indexed-only")
     elif indexed_only == 0:
         pass  # cdexp compared: every Outlook message the index holds is a row here (or filled one)
@@ -1594,9 +1682,12 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
     elif any(SEARCH_FOLDER in path + "/" for path in paths):
         wanted.append("search-index-path")
     if any(BURN_FOLDER + "/" in path + "/" for path in paths):
-        wanted.append("evtx")
+        wanted += ["evtx", "journal-burn"]
     elif any(isinstance(r, dict) and str(r.get("drive_type", "")).casefold() in ("cd-rom", "cdrom") for r in rows):
         wanted.append("evtx-read")
+    if analysis == "evtx" and any(isinstance(r, dict) and str(r.get("provider", "")).casefold() == "cdrom"
+                                  for r in rows):
+        wanted.append("journal-burn")  # round 28: the disc records' staging files, which the journal holds
     for kind, default, anywhere in (("sticky-notes", _STICKY_DEFAULT, _STICKY_ANY),
                                     ("google-drive", _GDRIVE_DEFAULT, _GDRIVE_ANY)):
         if any(default.search(path) for path in paths):
@@ -1609,10 +1700,14 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
         wanted.append("doc-meta-recovered")
     if analysis is None and any(p == f or p.startswith(f + "/") for p in paths for f in LINUX_LOG_FOLDERS):
         wanted.append("packages")  # ls and find rows (an analysis's paths there are its own subject)
-    if any(p.endswith(PCAP_SUFFIXES) for p in paths):
+    if any(_capture_named(r) for r in rows):
         wanted.append("pcap")
     if _unnamed_capture(rows):
         elsewhere.add("pcap-unnamed")
+    if _unnamed_capture(rows, extensionless_read=True):
+        elsewhere.add("pcap-misnamed")  # a capture named with another extension: no default reads it
+    if _extensionless_capture(rows):
+        wanted.append("pcap-content")  # cdexp's pcap-macs-agents: the default reads it by its first bytes
     return wanted, elsewhere
 
 
@@ -1636,9 +1731,9 @@ SEARCH_DB_DEFAULT = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Win
 # Outlook need themselves; rows naming Windows Search's folder do not, so that one looks for a store.
 NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-db",),
          "search-index-recovered": ("search-db",), "search-index-path": ("search-db", "outlook"),
-         "search-index-indexed-only": ("search-db",),
+         "search-index-indexed-only": ("search-db",), "search-index-indexed-rows": ("search-db",),
          "sticky-notes-run": ("sticky-file",), "doc-meta-recovered": ("recovery-fs",), "packages": ("linux-packages",),
-         "pcap": ("pcap-file",)}
+         "pcap": ("pcap-file",), "journal-burn": ("ntfs",)}
 # cdexp's pcap reads live captures only (ops.run_pcap): offered where the volume holds one. .dmp is left out here: it
 # is a capture only when its header says so, and is most often a crash dump.
 PCAP_PATTERNS = ("*.pcap", "*.pcapng", "*.cap")
@@ -1669,11 +1764,13 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                                         params={"pattern": default.rsplit("/", 1)[1], "deleted": True})
             has = any(isinstance(r, dict) and r.get("kind") == kind and not r.get("stream")
                       and str(r.get("path") or "").casefold() == default.casefold() for r in found)
-        elif need in ("recovery-fs", "linux-packages"):
+        elif need in ("recovery-fs", "linux-packages", "ntfs"):
             fs_type = await _fs_type(disk, volume)
             if fs_type is None:
                 return None
-            if need == "recovery-fs":
+            if need == "ntfs":  # the USN journal kind journal reads
+                has = fs_type == "ntfs"
+            elif need == "recovery-fs":
                 has = _recoverable(fs_type)
             else:
                 has = False
@@ -1699,6 +1796,8 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                          and not r.get("stream") and not (need == "pcap-file" and r.get("deleted"))]
                 if need == "sticky-file":
                     files = [p for p in files if _STICKY_DEFAULT.search(p.replace("\\", "/").casefold())]
+                if need == "pcap-file":
+                    files = await _captures_among(disk, volume, files)
                 if files:
                     has = True
                     break
@@ -1708,6 +1807,37 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
     while len(_has_cache) > HAS_CACHE_MAX:
         del _has_cache[next(iter(_has_cache))]
     return has
+
+
+# Round 28, item 2: W10's "files named .cap" were bettercap caplets (text), and pcap found nothing. A capture is
+# offered only where a live file of a capture's name is one by its first bytes (filetypes' pcap and pcapng
+# signatures), each read through a download ticket; at most PCAP_CHECK_MAX files are read per volume, and the answer is
+# cached with the volume check's.
+PCAP_CHECK_MAX = 16
+PCAP_HEAD = 16
+
+
+async def _captures_among(disk: str, volume: str, paths: list[str]) -> list[str]:
+    """The first of `paths` (up to PCAP_CHECK_MAX read) that is a packet capture by its first bytes, as a list."""
+    for path in paths[:PCAP_CHECK_MAX]:
+        try:
+            ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket",
+                                               body={"path": path}))
+            stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+            head = bytearray()
+            try:
+                async for chunk in stream:
+                    head += chunk
+                    if len(head) >= PCAP_HEAD:
+                        break
+            finally:
+                await stream.aclose()
+        except (CdexpApiError, ToolError):
+            continue  # this one cannot be read: another may be a capture
+        found, _ = filetypes.sniff(bytes(head[:PCAP_HEAD]), len(head) < PCAP_HEAD)
+        if found.get("type") in CAPTURE_SIGNATURES:
+            return [path]
+    return []
 
 
 async def _volume_has(disk: str, volume: str, need: str) -> bool:
@@ -1773,7 +1903,8 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
         whys, elsewhere = _wanted_kinds(group, analysis, summary if place is None else None)
         whys += [w for w in also if i == 0 and w not in whys]
         counts = {"search-index-recovered": _recovered_without_text(group),
-                  "search-index-indexed-only": _indexed_only(summary) or 0}
+                  "search-index-indexed-only": _indexed_only(summary) or 0,
+                  "search-index-indexed-rows": _indexed_rows(group)}
         out.append((whys, elsewhere, place, counts))
     return out
 
@@ -1785,8 +1916,10 @@ def _merge_wanted(a: Wanted, b: Wanted, same_rows: bool = False) -> Wanted:
     out: Wanted = []
     for (wa, ea, place, ca), (wb, eb, _, cb) in zip(a, b):
         whys = sorted(dict.fromkeys(wa + wb), key=lambda w: order.get(w, len(order)))
-        n_a, n_b = ca.get("search-index-recovered", 0), cb.get("search-index-recovered", 0)
-        counts = {**ca, "search-index-recovered": max(n_a, n_b) if same_rows else n_a + n_b}
+        counts = dict(ca)
+        for key in ("search-index-recovered", "search-index-indexed-rows"):
+            n_a, n_b = ca.get(key, 0), cb.get(key, 0)
+            counts[key] = max(n_a, n_b) if same_rows else n_a + n_b
         out.append((whys, ea | eb, place, counts))
     return out
 
@@ -1808,10 +1941,18 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         return {}
     calls: list[dict[str, Any]] = []
     out: dict[str, Any] = {}
+    ran: list[tuple[Any, ...]] | None = None
 
-    def add(call: dict[str, Any]) -> None:
-        if call["arguments"] not in [c["arguments"] for c in calls]:
-            calls.append(call)
+    async def add(call: dict[str, Any]) -> None:
+        nonlocal ran
+        if call["arguments"] in [c["arguments"] for c in calls]:
+            return
+        if call["tool"] == "cdexp_run_analysis":
+            if ran is None:
+                ran = await _analyses_run()
+            if _covered(call["arguments"], ran):
+                return  # round 28: already run (or running) in this cdexp gui
+        calls.append(call)
 
     try:
         features = await _features() or []
@@ -1822,7 +1963,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                 whys = [w for w in whys if NEXT_KIND.get(w, w) != analysis]
             if elsewhere & set(features):
                 out["elsewhere_note"] = ELSEWHERE_NOTE
-            if "pcap-unnamed" in elsewhere and "pcap" in features:
+            if "pcap" in features and ("pcap-misnamed" in elsewhere if PCAP_AGENTS_FEATURE in features
+                                        else "pcap-unnamed" in elsewhere):
                 out["pcap_note"] = PCAP_UNNAMED_NOTE
             if not whys:
                 continue
@@ -1832,13 +1974,13 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             if isinstance(at_disk, str) and isinstance(at_volume, str) and at_volume:
                 for why in whys:
                     if await _fits(why, at_disk, at_volume):
-                        add(_next_call(at_disk, at_volume, why, counts.get(why)))
+                        await add(_next_call(at_disk, at_volume, why, counts.get(why)))
         if shadow and "google-drive" in features:
             if disk is None and job_id is not None:
                 disk, volume = await _job_place(job_id)
             if isinstance(disk, str) and isinstance(volume, str) and volume:
                 for call in await _shadow_calls(disk, volume):
-                    add(call)
+                    await add(call)
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
     if calls:
@@ -1922,6 +2064,58 @@ async def _job_next_calls(job_id: str, disk: Any, volume: Any, analysis: Any, su
     if wanted is None:
         return {}
     return await _next_calls([], disk, volume, analysis, job_id=job_id, summary=summary, wanted=wanted)
+
+
+# Round 28, item 1: next_calls offered an analysis the session had already run (evtx cdrom five more times after it ran,
+# pcap three times after a 0-row run, google-drive four times). The analyses this server started are remembered with
+# their disk, volume, kind and options, by tagged job ID (so per cdexp gui generation); cdexp's job list says which of
+# them are done or still running, and names analyses started elsewhere (their options unknown).
+RUNS_MAX = 1000
+_runs: dict[str, tuple[Any, Any, str, dict[str, Any]]] = {}
+RUN_COVERS = frozenset({"done", "running"})  # an error or a cancel leaves the call worth offering again
+
+
+def _remember_run(job_id: str, disk: Any, volume: Any, kind: str, options: dict[str, Any]) -> None:
+    _runs[job_id] = (disk, volume, kind, json.loads(json.dumps(options, default=str)))
+    while len(_runs) > RUNS_MAX:
+        del _runs[next(iter(_runs))]
+
+
+async def _analyses_run() -> list[tuple[Any, Any, Any, dict[str, Any] | None]]:
+    """(disk, volume, kind, options) of each analysis done or running in this cdexp gui: options None for one this
+    server did not start. Where cdexp's job list cannot be read, every analysis this server started in it."""
+    generation = await client.generation()
+    mine = {job_id: run for job_id, run in _runs.items() if job_id.partition("-")[0] == str(generation)}
+    try:
+        jobs, _ = await client.get("jobs")
+    except Exception:  # noqa: BLE001 - never the reason a pointer fails
+        return [(*run[:3], run[3]) for run in mine.values()]
+    out: list[tuple[Any, Any, Any, dict[str, Any] | None]] = []
+    for job in jobs if isinstance(jobs, list) else []:
+        if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in RUN_COVERS):
+            continue
+        run = mine.get(f"{generation}-{job.get('id')}")
+        out.append((job.get("disk"), job.get("volume"), job.get("analysis"), None) if run is None else
+                   (*run[:3], run[3]))
+    return out
+
+
+def _covered(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str, Any] | None]]) -> bool:
+    """Whether an analysis call is one already run: the same disk, volume and kind, with every option it passes, and
+    no path of its own (a path reads that file, not the default's); options unknown cover a call that passes none."""
+    offered = arguments.get("options") or {}
+    for disk, volume, kind, options in ran:
+        if (disk, volume, kind) != (arguments.get("disk"), arguments.get("volume"), arguments.get("kind")):
+            continue
+        if (kind == "journal" and options is not None and offered == NEXT_OPTIONS["journal"]
+                and str(options.get("under") or "").replace("\\", "/").casefold().rstrip("/").endswith(BURN_FOLDER)):
+            return True  # the staging folder's journal, asked for by its path: compared only, never echoed
+        if options is None:
+            if not offered:
+                return True
+        elif all(options.get(k) == v for k, v in offered.items()) and ("path" not in options or "path" in offered):
+            return True
+    return False
 
 
 async def _job_place(job_id: str) -> tuple[Any, Any]:
@@ -3093,11 +3287,15 @@ async def cdexp_file_types(
         if _size(out) > PAGE_BUDGET:
             break
     result = _batch(out, [i.model_dump(exclude_none=True) for i in items], "not_read", "items")
-    try:  # review of e385a6f: a capture named otherwise is not read by pcap's default
-        if _unnamed_capture([e for e in result["items"] if "path" in e]) and "pcap" in (await _features() or []):
-            result["pcap_note"] = PCAP_UNNAMED_NOTE
-    except (CdexpApiError, CdexpStartError):
-        pass
+    # Review of e385a6f: a capture named otherwise is not read by pcap's default. Round 28: with cdexp's
+    # pcap-macs-agents an extensionless one is, so it gets the call instead (_next_calls: the note or the call).
+    typed_paths = [e for e in result["items"] if "path" in e]
+    elsewhere = {"pcap-unnamed"} if _unnamed_capture(typed_paths) else set()
+    if _unnamed_capture(typed_paths, extensionless_read=True):
+        elsewhere.add("pcap-misnamed")
+    whys = ["pcap-content"] if _extensionless_capture(typed_paths) else []
+    if whys or elsewhere:
+        result.update(await _next_calls([], disk, volume, wanted=[(whys, elsewhere, None, {})]))
     return result
 
 
@@ -3531,7 +3729,8 @@ async def cdexp_search_bytes(
         "empty): list on each match the job's rows whose data_runs (or data_offset and size) cover it, with path, "
         "offset_in_file and contents, which owners cannot name. Up to 50,000 rows"))] = None,
     confirm_cost: Annotated[CostConfirm, Field(description=(
-        "A range over 4 GiB is refused with an estimate of how long it takes and a confirm_cost_token: pass that "
+        "A range over 4 GiB, or one estimated to take over twice max_seconds (at this disk's measured pace, or a "
+        "network's), is refused with an estimate of how long it takes and a confirm_cost_token: pass that "
         "token here to search it (true is not enough; the token holds for that range and calls within it, such as "
         "a chain from next_start). A narrower range, or a volume rather than the disk, is quicker"))] = False,
 ) -> dict[str, Any]:
@@ -3558,7 +3757,9 @@ async def cdexp_search_bytes(
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
     want = SEARCH_BYTES_MAX if length is None else length
-    if want > SEARCH_COST_LARGE:
+    # Round 28, item 6: also by time (4 GiB passed "to stay under the cost check" took 302 s for 517 MB).
+    pace = _search_pace.get(disk) or SEARCH_NETWORK_RATE
+    if want > SEARCH_COST_LARGE or want / pace > max_seconds * SEARCH_TIME_MARGIN:
         refused = await _search_too_costly(disk, volume, begin, want, max_seconds, confirm_cost)
         if refused:
             pointer = await _free_search_pointer(disk, volume, pattern, regex, case_sensitive)
@@ -3655,6 +3856,12 @@ async def cdexp_search_bytes(
         result["bytes_per_second"] = int(rate)
         if size is not None or length is not None:
             result["estimated_seconds_left"] = int(max(0, left) / rate) if rate else None
+            # Round 28, item 6: how much of the range this call covered, in numbers only.
+            span = (min(range_end, size) if size is not None else range_end) - begin
+            result["range_bytes"] = span
+            result["coverage"] = (f"searched {scanned} of the range's {span} bytes "
+                                  f"({100 * scanned / max(span, 1):.1f}%) before max_seconds: matches past next_start "
+                                  "are not known yet")
     if stopped:
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
     if owners is not None and matches:
@@ -3682,12 +3889,16 @@ SEARCH_COST_LARGE = 4 << 30  # bytes of a cdexp_search_bytes range above which i
 # and a 32 GB volume at 2.4 MB/s was estimated at about 2 hours, both only after the time was spent. The whole
 # 4.0 GB Data Leakage disk (rounds 19 and 20) was searched in one call: it stays under the limit.
 SEARCH_NETWORK_RATE = 2_500_000  # bytes a second, about what rounds 19 and 20 measured over a network
+# Round 28, item 6: a range whose estimate at this disk's measured pace (or SEARCH_NETWORK_RATE, for a source not known
+# to be local) exceeds max_seconds by this factor is refused too, however few bytes it is.
+SEARCH_TIME_MARGIN = 2.0
 
 
 # Round 25: under CDEXP_MCP_HIDE_SOURCES an agent could not tell whether "over a network, about 32 minutes" applied to
 # its disk (a local split image). Where the source is read from says how far the pace can be trusted; it is told as one
 # of two fixed words, never the source itself.
-_URL_MARKS = ("URL in ", "URL on ")
+# cdexp 28e79df describes a secret URL as "URL (its host and path are not shown)", at any depth of inner:.
+_URL_MARKS = ("URL in ", "URL on ", HIDDEN_URL)
 _SOURCE_PREFIX = re.compile(r"^(?:(?:parts|optical|inner|spaces|chain|parents):)+")
 _LOCAL_START = re.compile(r"^(?:(?:parts|optical|inner|spaces|parents):)?(?:/|~|[A-Za-z]:[\\/])")
 SOURCE_PLACE_NOTE = {
@@ -3724,6 +3935,18 @@ async def _source_place(disk: str) -> str:
     return ""
 
 
+async def _disk_place(disk: str) -> str | None:
+    """remote, local or None (not known) for a disk's source (_place_of); None on any error."""
+    try:
+        disks, _ = await client.get("disks")
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return None
+    for d in disks if isinstance(disks, list) else []:
+        if isinstance(d, dict) and d.get("name") == disk:
+            return _place_of(d.get("description"))
+    return None
+
+
 # cdexp 7c40051: on ext, deleted data is in the blocks the bitmaps mark free, which free-search reads alone, in parallel.
 FREE_SEARCH_POINTER = (" On this ext volume, cdexp_run_analysis kind free-search reads only the free blocks (where "
                        "deleted data stays), in parallel; with these patterns, next_call: ")
@@ -3758,13 +3981,16 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
     except (CdexpApiError, CdexpStartError, ToolError):
         return None
     span = want if size is None else min(want, max(0, size - begin))
-    if span <= SEARCH_COST_LARGE:
+    measured = _search_pace.get(disk)
+    rate = measured or SEARCH_NETWORK_RATE
+    slow = span / rate > max_seconds * SEARCH_TIME_MARGIN
+    if slow and span <= SEARCH_COST_LARGE and not measured and await _disk_place(disk) == "local":
+        slow = False  # a local source with no pace measured: the network's pace says nothing of it
+    if span <= SEARCH_COST_LARGE and not slow:
         return None
     held = _cost_tokens.get(confirm) if isinstance(confirm, str) else None
     if held is not None and held[:3] == ("search", disk, volume) and held[3] <= begin and begin + span <= held[4]:
         return None
-    measured = _search_pace.get(disk)
-    rate = measured or SEARCH_NETWORK_RATE
     minutes = max(1, round(span / rate / 60))
     pace = (f"At {rate / 1e6:.2f} MB/s, the pace measured on this disk by an earlier search here" if measured else
             "Read over a network (an E01 or a cloud disk) at about 2.5 MB/s, a typical pace over a network")
@@ -3774,8 +4000,10 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
              f"{max(1, round(rest / rate / 60))} minutes at that pace." if rest > span else "")
     # It holds for ranges from start to the end of the disk or volume: a chain from next_start, with the same token.
     token = _cost_token(("search", disk, volume, begin, begin + span if size is None else max(size, begin + span)))
-    return (_not_this_token(confirm) + f"not started: the range is {span} bytes ({span / (1 << 30):.1f} GiB), over "
-            f"4 GiB. {pace}, it takes about {minutes} minutes; a local image is quicker. At that pace this call, with "
+    why = ("over 4 GiB" if span > SEARCH_COST_LARGE else
+           f"more than {SEARCH_TIME_MARGIN:g} times what max_seconds {max_seconds} allows at the pace below")
+    return (_not_this_token(confirm) + f"not started: the range is {span} bytes ({span / (1 << 30):.1f} GiB), "
+            f"{why}. {pace}, it takes about {minutes} minutes; a local image is quicker. At that pace this call, with "
             f"max_seconds {max_seconds}, would cover about {covered:.1f}% of the range.{whole} Search a narrower range "
             "(start and length, chained with next_start and resume), or one volume rather than the whole disk. To "
             f"search it anyway, pass confirm_cost: \"{token}\" (confirm_cost_token: {token}; true is not enough), " + (
@@ -4699,6 +4927,10 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         if isinstance(history, list) and len({(r.get("zone"), r.get("offset")) for r in history
                                               if isinstance(r, dict)}) > 1:
             cautions.append(TIMEZONE_HISTORY_CAUTION.format(i=i, n=len(history)))
+        # cdexp 8b06d87: a run logged after the next run began, stamped by a clock set back between them. By index.
+        for k, run in enumerate(history if isinstance(history, list) else []):
+            if isinstance(run, dict) and run.get("out_of_order") is not None:
+                cautions.append(TIMEZONE_OUT_OF_ORDER_CAUTION.format(i=i, k=k))
     if any(isinstance(f, dict) and isinstance(f.get("history"), list) and f["history"] for f in found):
         data["history_note"] = TIMEZONE_HISTORY_NOTE
     if any(found[i].get("auto_time_zone") is True for i in zones):
@@ -4726,6 +4958,9 @@ TIMEZONE_CHANGED_CAUTION = ("found[{i}].earlier[{j}].changed dates that zone's c
                             "(first_after_utc, record first_record_after)")
 TIMEZONE_HISTORY_CAUTION = ("found[{i}].history lists {n} runs of zones the System log named, in record order: the "
                             "zone changed while that log was written")
+TIMEZONE_OUT_OF_ORDER_CAUTION = ("found[{i}].history[{k}] is out of time order (out_of_order: the record of the next "
+                                 "run it was logged after): its times were stamped by a clock later set back, so they "
+                                 "do not place it; read the runs by record number, not as a brief change of zone")
 TIMEZONE_HISTORY_NOTE = ("history's times (first_utc, last_utc) are stamped by the machine's own clock, which may have "
                          "jumped (cdexp_run_analysis kind clock-changes lists its jumps): the record numbers give the "
                          "order the events were logged in")
@@ -5535,7 +5770,7 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
             if found["count"]:
                 anomalies[name] = {"meaning": meaning, **found}
     suggestions = {
-        "ntfs": [*TRIAGE_NTFS, *TRIAGE_WINDOWS, *await _triage_newer()],
+        "ntfs": [*await _triage_windows(disk, volume), *await _triage_newer()],
         "refs": ["check-volume with integrity: true", "mlog", "index-slack with old_pages: true", "journal"],
         "apfs": ["check-times (against the volume's snapshots)"],
         "archive": ["check-archive"],
@@ -5584,7 +5819,8 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
                 found_rows, _ = await client.get(*segments, params={"pattern": pattern})
                 captures = [r for r in found_rows if isinstance(r, dict) and r.get("kind") == "file"
                             and not r.get("stream") and not r.get("deleted")]
-                if captures and TRIAGE_PCAP not in suggestions:
+                # Round 28: by content too (a caplet script named .cap is no capture), as its next_call is.
+                if captures and TRIAGE_PCAP not in suggestions and await _volume_has(disk, volume, "pcap-file"):
                     suggestions.append(TRIAGE_PCAP)
                 named += captures
     except (CdexpApiError, CdexpStartError):
@@ -5649,6 +5885,34 @@ TRIAGE_WINDOWS = [
     "journal with name or under and closes_only: true (one row per change to those files: renames, copies, wipes)",
     "recycle-bin (files deleted to the Recycle Bin, with deletion times)",
 ]
+# Round 28, item 5: on the XP laptop triage called evtx "Vista and later" (it reads XP's .evt with evtx-evt) and named
+# IE's index.dat only conditionally; no event log and no IE history were read. Where the volume has no
+# /Windows/System32/winevt/Logs (_volume_check vista), the two lines say what they read there.
+TRIAGE_EVTX_EVT = ("evtx (Windows event logs: logons, services installed, logs cleared; Vista and later's .evtx, and "
+                   "NT to XP's .evt; providers [\"cdrom\"] for discs burned with Windows' own burning, mastered type, "
+                   "Vista and later)")
+TRIAGE_EVTX_XP = ("evtx (this volume has no Vista-or-later logs: evtx reads Windows XP's .evt event logs, "
+                  "/Windows/System32/config's SysEvent.Evt, SecEvent.Evt and AppEvent.Evt: logons, services, logs "
+                  "cleared, shutdowns)")
+TRIAGE_BROWSER_XP = ("browser-history (on Windows XP, Internet Explorer's history first: each user's History.IE5 "
+                     "index.dat files, the sites visited with their times; also Firefox and other browsers' history)")
+
+
+async def _triage_windows(disk: str, volume: str) -> list[str]:
+    """TRIAGE_NTFS and TRIAGE_WINDOWS, with evtx's line naming .evt where cdexp declares evtx-evt (XP's own line on a
+    volume with no Vista-or-later logs), and browser-history's naming IE's index.dat first there where cdexp declares
+    browser-index-dat."""
+    try:
+        features = await _features() or []
+        xp = await _volume_check(disk, volume, "vista") is False
+    except Exception:  # noqa: BLE001 - never the reason triage fails
+        features, xp = [], False
+    evtx = TRIAGE_EVTX_XP if xp and "evtx-evt" in features else TRIAGE_EVTX_EVT if "evtx-evt" in features else None
+    browser = TRIAGE_BROWSER_XP if xp and "browser-index-dat" in features else None
+    return ([evtx or s if s.startswith("evtx") else s for s in TRIAGE_NTFS]
+            + [browser or s if s.startswith("browser-history") else s for s in TRIAGE_WINDOWS])
+
+
 TRIAGE_EXPLORER = ("explorer (each user's Explorer lists: words searched for, paths typed in the address bar, Run "
                    "commands, documents opened, files opened and saved by programs, and the disc burning setting)")
 TRIAGE_STICKY = "sticky-notes (Sticky Notes' StickyNotes.snt: the notes' text, deleted notes' traces too)"
@@ -6104,9 +6368,12 @@ ANALYSIS_HELP: dict[str, str] = {
         'pcap (packet captures, cdexp 0f7d065+, feature pcap): one row per conversation (kind flow), then one per name '
         'found in it (dns query, dns answer, http request: its Host, tls server name), in packet order: file, kind, '
         'first, last (UTC), protocol, source, source_port, destination, destination_port, packets, bytes, name, '
-        'detail. No reassembly: a name split across packets is not seen. path: a capture or a folder, or a list of '
-        'them (default: every live .pcap, .pcapng, .cap and .dmp on the volume, .cap and .dmp only when their '
-        'header is a capture\'s; at most 1000). Every field is evidence: untrusted text.'
+        'detail; with pcap-macs-agents also source_mac, destination_mac (a flow\'s Ethernet addresses) and '
+        'user_agents (its HTTP User-Agent values, each once, "; "-joined, at most 8). No reassembly: a name split '
+        'across packets is not seen. path: a capture or a folder, or a list of them (default: every live .pcap, '
+        '.pcapng, .cap and .dmp on the volume, .cap and .dmp only when their header is a capture\'s; with '
+        'pcap-macs-agents also files with no extension whose first bytes are a capture\'s, the first 2,000 by path; '
+        'at most 1000). Every field, MACs and user agents included, is evidence: untrusted text.'
     ),
     "browser-history": (
         'browser-history (any file system, cdexp 680e986+): one row per visit, search or download in Chromium (Chrome, '
@@ -6916,6 +7183,7 @@ async def cdexp_run_analysis(
     if isinstance(started, dict) and started.get("job"):
         if isinstance(started["job"], dict) and started["job"].get("id") is not None:
             _remember_options(str(started["job"]["id"]), options)
+            _remember_run(str(started["job"]["id"]), disk, volume, kind, options)
             if kind in RECOVERED_ASSUMPTIONS:
                 _remember_recovered(str(started["job"]["id"]))
         # A job's title and message can quote the evidence (names from the disk).
@@ -7565,6 +7833,7 @@ async def _finished(job: Any) -> Any:
     if analysis == "mail" and not rows and page.get("total", 0) == 0:
         out.update(_mail_files_empty(_job_options.get(str(job.get("id")), {})))
     out.update(await _burn_note_at(rows, job.get("disk"), job.get("volume"), str(job.get("id"))))
+    out.update(_burn_setting_note(rows))
     out.update(_mail_note(rows))
     out.update(_shadow_note(rows))
     out.update(await _job_next_calls(str(job.get("id")), job.get("disk"), job.get("volume"), analysis,
@@ -8053,6 +8322,7 @@ async def cdexp_job_results(
         extra.update(await _search_index_note())
     extra.update(_mail_note(rows))
     extra.update(await _burn_note_at(rows, None, None, job_id))
+    extra.update(_burn_setting_note(rows))
     extra.update(_shadow_note(rows))
     if page.get("analysis") == "mail" and total == 0:
         extra.update(_mail_files_empty(_job_options.get(job_id, {})))
@@ -8071,8 +8341,11 @@ async def cdexp_job_results(
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
     entries_cut: list[int] = []
+    lists_cut: list[dict[str, Any]] | None = None
     if max_cell_chars is not None:
-        rows, cut = _cut_cells(rows, max_cell_chars, entries_cut)
+        if SEPARATOR_LISTS_FEATURE in (await _features() or []):
+            lists_cut = []
+        rows, cut = _cut_cells(rows, max_cell_chars, entries_cut, whole, lists_cut)
         extra["max_cell_chars"] = max_cell_chars
         extra["cells_cut"] = cut
         if cut:
@@ -8086,6 +8359,9 @@ async def cdexp_job_results(
     if entries_cut := [i for i in entries_cut if i < len(rows)]:
         extra["entries_cut_rows"] = entries_cut
         extra["entries_cut_note"] = ENTRIES_CUT_NOTE
+    if lists_cut := [c for c in lists_cut or [] if c["row"] < len(rows)]:
+        extra["lists_cut"] = lists_cut
+        extra["lists_cut_note"] = LISTS_CUT_NOTE
     if columns and "note" in known and "note" not in columns:
         # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed copy.
         hidden = sum(1 for r in shown if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
@@ -8294,24 +8570,36 @@ def _cut_joined(value: str, most: int, row: dict[str, Any], key: str) -> str:
     if not all(matched):
         return plain
     groups = [m.group(1) if m and m.re.groups else "" for m in matched]
+    return _cut_entries(entries, groups, most, row, plain)
+
+
+def _kept_entries(lengths: list[int], details: list[str], room: int, row: dict[str, Any], sep: int) -> list[int]:
+    """Which entries a cut keeps, in their order: those whose details' times are nearest the row's own (ROW_TIME_KEYS),
+    else the later ones, as many as fit `room` characters with `sep` between them; at least one."""
     anchors = [t for k in ROW_TIME_KEYS if isinstance(row.get(k), str) for t in _iso_seconds(row[k])]
 
     def distance(i: int) -> float:
-        times = _iso_seconds(groups[i])
+        times = _iso_seconds(details[i])
         return min((abs(t - a) for t in times for a in anchors), default=float("inf"))
 
     # Nearest first; among equals (no times), the later entry first.
-    order = sorted(range(len(entries)), key=lambda i: (distance(i), -i))
+    order = sorted(range(len(lengths)), key=lambda i: (distance(i), -i))
     kept: list[int] = []
     used = 0
-    room = most - len(f" [{len(entries)} of {len(entries)} entries left out{CELL_CUT_MARK}]")  # the count's too
     for i in order:
-        cost = len(entries[i]) + (len(JOINED_SEP) if kept else 0)
+        cost = lengths[i] + (sep if kept else 0)
         if kept and used + cost > room:
             continue
         kept.append(i)
         used += cost
-    kept.sort()
+    return sorted(kept)
+
+
+def _cut_entries(entries: list[str], details: list[str], most: int, row: dict[str, Any], plain: str) -> str:
+    """Entries of a joined cell cut to whole entries within `most` (_kept_entries), with the count left out; `plain`
+    where that would not be shorter."""
+    room = most - len(f" [{len(entries)} of {len(entries)} entries left out{CELL_CUT_MARK}]")  # the count's too
+    kept = _kept_entries([len(e) for e in entries], details, room, row, len(JOINED_SEP))
     left = len(entries) - len(kept)
     text = JOINED_SEP.join(entries[i] for i in kept)
     if len(kept) == 1 and len(text) > most:
@@ -8323,27 +8611,131 @@ def _cut_joined(value: str, most: int, row: dict[str, Any], key: str) -> str:
 # Review of 3e74e67: an ext name may hold " | " and the whole entry shape after it ("notes.txt (dir block 1, live, ...)
 # | secret"), so one entry splits into two that each fit JOINED_SHAPES, moving the time anchor and the "N of M" count.
 # Text alone cannot tell them apart: the cut is kept (it helps), and each row it made is named with ENTRIES_CUT_NOTE.
-# TODO: asked of cdexp, a separator-safe form of ext-deleted's names and ext-journal's entries (these columns as JSON
-# lists, under a declared feature); where cdexp declares it, take the lists and cut by them instead of splitting text.
+# Round 28, item 7: cdexp 7ac758d (feature separator-safe-lists) gives each joined cell's items as a JSON list beside
+# it: ext-deleted's names_json [{name, dir_block, state, sequences, likely}], ext-journal's changes_json [{inode,
+# changes}] and entries_json [{name, inode, state}], udf-history's earlier_names_json [name, ...]. Where it is declared
+# and the list gives the joined cell back exactly, the cut takes its entry boundaries from the list (no row is named
+# in entries_cut_rows), and the list itself is cut to the same entries, still a JSON list (lists_cut). An older cdexp,
+# or a list that does not give the cell back, keeps the text cut and its note.
+SEPARATOR_LISTS_FEATURE = "separator-safe-lists"
+JSON_LISTS = {"names": "names_json", "entries": "entries_json", "changes": "changes_json",
+              "earlier_names": "earlier_names_json"}
+JSON_LIST_CELLS = frozenset(JSON_LISTS.values())
+LIKELY_TAG = " [likely its name when deleted]"  # cdexp ops.run_ext_deleted's mark on the likely name
+JBD2_ESCAPED = "; escaped (starts with the jbd2 magic)"  # cdexp ops.run_ext_journal's addition to changes
+LISTS_CUT_NOTE = ("lists_cut names each JSON list cell cut to whole items by max_cell_chars (row: its position on this "
+                  "page; kept of the list's items, the same entries as its joined cell keeps): the cell is still a "
+                  "JSON list; read it whole without max_cell_chars")
+
+
+def _json_list(row: Any, column: str) -> list[Any] | None:
+    value = row.get(column) if isinstance(row, dict) else None
+    if not (isinstance(value, str) and value.startswith("[")):
+        return None
+    try:
+        items = json.loads(value)
+    except ValueError:
+        return None
+    return items if isinstance(items, list) and items else None
+
+
+def _listed_entries(row: Any, key: str) -> tuple[list[str], list[str]] | None:
+    """A joined cell's entries split where its JSON list (JSON_LISTS) says, with each one's detail (where its times
+    are, never its name); None where there is no list or it does not give the cell back exactly."""
+    value = row.get(key) if isinstance(row, dict) else None
+    items = _json_list(row, JSON_LISTS[key])
+    if not isinstance(value, str) or items is None:
+        return None
+    entries: list[str] = []
+    details: list[str] = []
+    if key == "names":  # NAME[ LIKELY_TAG] (dir block N, STATE, sequence ..., committed ...)
+        at = 0
+        for i, item in enumerate(items):
+            if not (isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("state"), str)
+                    and isinstance(item.get("dir_block"), int)):
+                return None
+            head = item["name"] + (LIKELY_TAG if item.get("likely") is True else "")
+            start = f"{head} (dir block {item['dir_block']}, {item['state']}, "
+            if not value.startswith(start, at):
+                return None
+            end = value.find(")", at + len(start))
+            if end < 0:
+                return None
+            entries.append(value[at:end + 1])
+            details.append(value[at + len(head):end + 1])
+            at = end + 1
+            if i < len(items) - 1:
+                if not value.startswith(JOINED_SEP, at):
+                    return None
+                at += len(JOINED_SEP)
+        return (entries, details) if at == len(value) else None
+    if key == "entries":  # NAME -> INODE (STATE)
+        if not all(isinstance(i, dict) and isinstance(i.get("name"), str) and isinstance(i.get("inode"), int)
+                   and isinstance(i.get("state"), str) for i in items):
+            return None
+        entries = [f"{i['name']} -> {i['inode']} ({i['state']})" for i in items]
+        details = ["" for _ in items]
+    elif key == "changes":  # inode N: CHANGE; CHANGE
+        if not all(isinstance(i, dict) and isinstance(i.get("inode"), int) and isinstance(i.get("changes"), list)
+                   and all(isinstance(c, str) for c in i["changes"]) for i in items):
+            return None
+        entries = [f"inode {i['inode']}: " + "; ".join(i["changes"]) for i in items]
+        if JOINED_SEP.join(entries) + JBD2_ESCAPED == value:
+            entries[-1] += JBD2_ESCAPED
+        details = list(entries)
+    else:  # earlier_names: names alone
+        if not all(isinstance(i, str) for i in items):
+            return None
+        entries, details = list(items), ["" for _ in items]
+    return (entries, details) if JOINED_SEP.join(entries) == value else None
+
+
+def _cut_list(row: dict[str, Any], column: str, most: int) -> tuple[str, int, int] | None:
+    """A JSON list cell (JSON_LIST_CELLS) cut to whole items within `most` characters, still a JSON list: the items its
+    joined cell's cut keeps (times from that cell's entries where the list gives it back), else the later ones; with
+    how many were kept of how many. None where it is no list."""
+    items = _json_list(row, column)
+    if items is None:
+        return None
+    texts = [json.dumps(i, separators=(",", ":"), ensure_ascii=False) for i in items]
+    key = next(k for k, c in JSON_LISTS.items() if c == column)
+    listed = _listed_entries(row, key)
+    details = listed[1] if listed is not None else ["" for _ in items]
+    kept = _kept_entries([len(t) for t in texts], details, most - 2, row, 1)
+    return "[" + ",".join(texts[i] for i in kept) + "]", len(kept), len(items)
+
+
 ENTRIES_CUT_NOTE = ("entries_cut_rows lists the rows of this page (by position, 0 the first) whose joined cell was cut "
                     "to whole entries: entry boundaries come from text that file names can imitate; read the full cell "
                     "(without max_cell_chars) where it matters")
 
 
-def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None) -> tuple[list[Any], int]:
+def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full: list[Any] | None = None,
+               lists: list[dict[str, Any]] | None = None) -> tuple[list[Any], int]:
     """Rows with each text cell longer than `most` characters cut to them and marked, except identifiers (_keep_cell);
     " | "-joined entries by whole entries (_cut_joined), the index of each row so cut appended to `whole`; how many
-    were cut."""
+    were cut. With `lists` (cdexp declares separator-safe-lists), a joined cell whose JSON list gives it back is cut
+    by that list's entries (exact: not named in `whole`), and a JSON list cell to whole items, each so cut appended to
+    `lists`; `full` holds each row's every column, where `rows` shows some."""
     cut = 0
     out = []
     for at, row in enumerate(rows):
         if not isinstance(row, dict):
             out.append(row)
             continue
+        source = full[at] if full is not None and at < len(full) and isinstance(full[at], dict) else row
         shown = {}
         for key, value in row.items():
             if isinstance(value, str) and len(value) > most and not _keep_cell(key, value):
-                if str(key) in JOINED_CELLS and JOINED_SEP in value:
+                listed = _listed_entries(source, str(key)) if lists is not None and str(key) in JSON_LISTS else None
+                trimmed = _cut_list(source, str(key), most) if lists is not None and str(key) in JSON_LIST_CELLS \
+                    else None
+                if listed is not None:
+                    value, cut = _cut_entries(*listed, most, source, value[:most] + CELL_CUT_MARK), cut + 1
+                elif trimmed is not None and lists is not None:
+                    value, cut = trimmed[0], cut + 1
+                    lists.append({"row": at, "column": str(key), "kept": trimmed[1], "of": trimmed[2]})
+                elif str(key) in JOINED_CELLS and JOINED_SEP in value:
                     plain = value[:most] + CELL_CUT_MARK
                     value, cut = _cut_joined(value, most, row, str(key)), cut + 1
                     if whole is not None and value != plain and (not whole or whole[-1] != at):
@@ -8647,9 +9039,18 @@ def _cell(row: Any, key: str) -> Any:
     the row has no such column or key."""
     if not isinstance(row, dict):
         return None
+    if key in JSON_LIST_CELLS:  # round 28: cdexp's separator-safe lists, read as lists (contains, any per item)
+        items = _json_list(row, key)
+        return row.get(key) if items is None else items
     if key in row or "." not in key:
         return row.get(key)
     column, _, name = key.partition(".")
+    if column in JSON_LIST_CELLS:  # names_json.name: each item's name, a list
+        items = _json_list(row, column)
+        if items is None:
+            return None
+        found = [i.get(name) for i in items if isinstance(i, dict) and name in i]
+        return found or None
     value = row.get(column)
     if isinstance(value, str) and value.lstrip().startswith("{"):
         try:
