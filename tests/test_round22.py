@@ -511,7 +511,7 @@ async def test_cut_literals_chained_report_finditers_matches(monkeypatch, seed):
 @pytest.mark.parametrize("key, value, kept", [
     ("ref", "123456789012345678901234", True), ("data_runs", "4096+512;" * 10, True), ("sha256", "ab" * 32, True),
     ("first_offset", "1" * 30, True), ("target_path", "C:/" + "x" * 40, True), ("note", "9" * 40, True),
-    ("note", "deadbeef" * 5, True), ("url", "data:" + "A" * 40, False), ("note", "words " * 10, False),
+    ("note", "deadbeef" * 5, True), ("url", "data:" + "A" * 40, False), ("subject", "words " * 10, False),  # round 26: a note is never cut
 ])
 async def test_max_cell_chars_never_cuts_identifiers(call, monkeypatch, key, value, kept):
     _job(monkeypatch, [{"n": 1, key: value}], "mail")

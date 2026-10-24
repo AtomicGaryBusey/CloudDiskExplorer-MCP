@@ -18,6 +18,12 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(srv, "_cost_tokens", {})
     monkeypatch.setattr(srv, "_search_pace", {})
     monkeypatch.setattr(srv, "_job_options", {})
+    monkeypatch.setattr(srv, "_burn_noted", {})
+
+    async def has(_disk, _volume, _need):  # round 26's checks of the volume (tests/test_round26.py) all pass here
+        return True
+
+    monkeypatch.setattr(srv, "_volume_has", has)
 
 
 def _features(monkeypatch, features: list[str]) -> None:
@@ -81,7 +87,10 @@ async def test_a_mail_page_gives_the_search_index_call_ready_to_pass(call, monke
     if not wanted:
         assert "next_calls" not in out
         return
-    assert out["next_calls"] == [{"tool": "cdexp_run_analysis", "why": srv.NEXT_WHY["search-index"], "arguments": {
+    # Round 26: a message recovered with no text gives the why in its own terms, with the count.
+    why = (srv.NEXT_WHY["search-index"] if row["store"].endswith(".ost")
+           else srv.NEXT_WHY["search-index-recovered"].format(n=1))
+    assert out["next_calls"] == [{"tool": "cdexp_run_analysis", "why": why, "arguments": {
         "disk": "pc", "volume": "2", "kind": "search-index", "options": {"stores": ["mapi15"]}}}]
     assert out["next_calls_note"] == srv.NEXT_CALLS_NOTE and EVIDENCE not in json.dumps(out["next_calls"])
     # The same with columns that leave out every column the test reads, and on the finished job.

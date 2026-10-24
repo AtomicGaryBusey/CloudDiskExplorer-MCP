@@ -642,6 +642,49 @@ before relying on it. When it was created, it matched an independent `ast` count
     twice and nothing that serves them changed. With one run per case, a finding lost in one round can be run-to-run
     variance (which calls an agent happens to make), not a regression: compare against several rounds, or run a case
     again, before changing code for it.
+- **Round 26 (2026-10-23)** (cdexp d2df79b; `tests/test_round26.py`, 76 mutants, all killed; the mutation script is in
+  the session scratchpad, not in tests/). Of 6 distinct next_calls offers, agents took 1, the DL PC's evtx with providers
+  ["cdrom"], which recovered all four burns; two offers were false positives on Windows XP (evtx where there is no
+  .evtx, search-index for Outlook Express mail) and one was the google-drive job offering google-drive again.
+  - **Offers fit the volume** (`NEEDS`, `_fits`, `_volume_has`: one entry lookup or find of the index, cached per cdexp
+    generation, an error never cached and never an offer): evtx and evtx-read need `/Windows/System32/winevt/Logs`
+    (`VISTA_LOGS`); every search-index offer needs Windows.edb at cdexp's default path (`SEARCH_DB_DEFAULT`) and an
+    Outlook store (.pst/.ost: the page's own rows, else a find); `sticky-notes-run` needs a StickyNotes.snt at cdexp's
+    default path. A call of the job's own kind on its own volume is never offered (a diff's B side is another place).
+    A google-drive job whose summary notes say its databases were deleted or are not SQLite (`GDRIVE_GONE_MARKS`,
+    matched, never echoed) offers google-drive on the volume's shadow copies from cdexp's volume listing (LABEL@vssN,
+    oldest first, at most 3), each after a `cdexp_index_volume` call when its index is not built (`index-shadow`).
+  - More offers: a mail page with messages recovered with no text gets `search-index-recovered` (the count in why);
+    rows under ProgramData/Microsoft/Search get `search-index-path`; jumplists, prefetch and execution rows naming
+    StikyNot.exe get `sticky-notes-run`. Calls are deduplicated by arguments.
+  - `max_cell_chars` never cuts `note`, `notes` or `*_note(s)` columns. `cdexp_search_files` refuses a selection cdexp's
+    find capped (X-Cdexp-Truncated, `SEARCH_FILES_CAPPED`) before reading any file. An ext-deleted job this server
+    started without after/before, over 2,000 rows or on a volume over 4 GiB, with ext-deleted-times declared, gets
+    `ext_deleted_note` (finished job, and its results at offset 0). `where` and `distinct` take `COLUMN.KEY`, a key
+    inside a JSON object cell (evtx `data`, a JSON text; `_cell`); timeline's atime/mtime/ctime/crtime (epoch seconds,
+    `EPOCH_COLUMNS`) take ISO 8601 bounds, read as UTC without an offset (`where_epoch_columns`); a decimal text stays
+    a number. burn_note is whole once per job (`_burn_noted`), then BURN_NOTE_AGAIN or BURN_CDROM_NOTE_AGAIN; conftest
+    resets that memory and `_has_cache` per test.
+  - Kind `sqlite` (cdexp 7012ae8, feature sqlite): path required (files; `under` is not read as path), table and state
+    (one string or a list; state live, older copy or deleted in any case, sent as cdexp spells it); its `values` are cut
+    to 2,000 characters unless max_cell_chars is given (`values_cut`): one row of a megabyte filled a page, and `_fit`
+    would have put a file entry's summary in its place; about 30,000 characters is what one row of a page holds.
+    shellbags `device` (3a8b89d, feature shellbags-device) and exif `gps_edit_signs` (650f6a3, signs, not findings) are
+    in the help and the README. ReiserFS 3.6 (cdexp 511e61a, fs_type reiserfs, checked on a Linux-written image) is in NO_DELETED_FS (live tree
+    only: no deleted items, no journal) and triaged as Linux; 3.5 (checked only on an empty volume) is never named
+    (a test reads the source). Help: ext-deleted names' commit times (54caf75), udf-history folders' inside (3263a32).
+  - cdexp_find `changed_after`/`changed_before` (3bb37a7, feature find-changed, `_require`d: an older cdexp ignores
+    them; the change time, ctime or NTFS's MFT entry modified time; strings as find's other times, which cdexp
+    checks). search_files' selection takes no time filters, so it has none. Kind `packages` (1269539, feature
+    packages, no options: dpkg status and log, apt history with command line and Requested-By, rpmdb.sqlite), named in
+    Linux triage where declared (`TRIAGE_PACKAGES`). cdexp b085890's google-drive note now names the shadow copies
+    too; the shadow next_calls still key on the deleted mark and take labels from cdexp's volume listing, never from
+    the note.
+  - Kind `clock-changes` (d2df79b, feature clock-changes, no options: System Kernel-General 1 and Security 4616, each
+    jump, large over 60 s), in Windows triage where declared (`TRIAGE_CLOCK`); `clock_note` (CLOCK_NOTE, fixed, gated
+    on the feature) on cdexp_timezone when a finding is the Windows registry's, on cdexp_open_inner, and on finished
+    evtx jobs. Mail help names `kind` (mail or news) and `newsgroups` (0f13878), and says a recovered message's to,
+    cc, attachments and preview filled from its Windows Search item (b79b1d0) are the index's, not the store's.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

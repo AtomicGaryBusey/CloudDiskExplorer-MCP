@@ -1231,8 +1231,9 @@ async def test_search_files_says_when_the_selection_was_cut_off(call, monkeypatc
         return rows, True, server_side
 
     monkeypatch.setattr(srv, "_select", truncated)
-    found = await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt")
-    assert found["incomplete"] and any("5000" in n for n in found["notes"])
+    # Round 26: a capped selection is refused unsearched (tests/test_round26.py), not scanned with a note.
+    with pytest.raises(ToolFailed, match="5000-entry limit"):
+        await call("cdexp_search_files", **BIG, pattern="file", name="file-10?.txt")
 
 
 
@@ -3416,8 +3417,8 @@ async def test_noise_exclude_says_when_the_limit_was_hit_before_it(call, monkeyp
     out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", noise="exclude")
     assert out["noise_limit_note"] == srv.NOISE_LIMIT_NOTE and [e["path"] for e in out["entries"]] == ["/a"]
     assert "noise_limit_note" not in await call("cdexp_find", disk="ntfs", volume="0", pattern="*")
-    searched = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", noise="exclude", max_files=1)
-    assert srv.NOISE_LIMIT_NOTE in searched["notes"]
+    with pytest.raises(ToolFailed, match="5000-entry limit"):  # round 26: refused, not searched with the note
+        await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", noise="exclude", max_files=1)
     # Included, the noise note names the option.
     assert 'noise="exclude"' in (await call("cdexp_find", disk="ntfs", volume="0", pattern="*"))["noise_note"]
 

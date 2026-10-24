@@ -54,7 +54,8 @@ async def test_job_results_point_burn_folder_rows_at_the_journal_and_evtx(call, 
     out = await call("cdexp_job_results", job_id="1-1")
     assert out.get("burn_note") == (srv.BURN_NOTE if burned else None)
     finished = await srv._finished(_done("recycle-bin"))
-    assert finished.get("burn_note") == (srv.BURN_NOTE if burned else None)
+    # Round 26: whole once per job, then the short reference (this job's page gave it whole).
+    assert finished.get("burn_note") == (srv.BURN_NOTE_AGAIN if burned else None)
     # Sourced from NIST's Data Leakage answers, Q32-Q33 (a round-19 "correction" misread the key and removed them).
     # The image's burns are cdrom 133 (checked by cdexp's developer); NIST's Q32 prints 113: point at the provider,
     # and name no event ID (round 21: the note's case-specific ID told the eval's agents the answer).

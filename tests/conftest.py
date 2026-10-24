@@ -285,6 +285,14 @@ class _OwnedBySession:
         pass
 
 
+@pytest.fixture(autouse=True)
+def _per_test_memory(monkeypatch):
+    """What the server remembers per job or volume (round 26: burn_note whole once per job; the volume checks behind
+    next_calls) starts empty in each test, since tests reuse job IDs and mocked volumes."""
+    monkeypatch.setattr(srv, "_burn_noted", {})
+    monkeypatch.setattr(srv, "_has_cache", {})
+
+
 @pytest.fixture(scope="session")
 def cdexp_server(cdexp_env):
     server = CdexpServer(executable=str(CDEXP), env=cdexp_env)
