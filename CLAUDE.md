@@ -994,6 +994,19 @@ before relying on it. When it was created, it matched an independent `ast` count
     pattern (`SEARCH_TOKEN_BINDS`). conftest stubs the probe for the older tests' in-memory disks.
   - An unknown column in columns, where or distinct gets "nearest columns" (`_nearest_columns`: Unix time words read as
     cdexp's, then difflib over the job's columns; names only, no evidence).
+  - Review of bed4218 (4 low defects; 16 more mutants, all killed):
+    - The probe ran on every refused call, was never kept, ran for ranges refused anyway, and read 16 MiB for 3 s
+      whatever the span or max_seconds. Now it runs only for a range of 4 GiB or less, reads min(16 MiB, span) for at
+      most min(3 s, max_seconds), and its pace is kept per disk (`_probed_pace`, named "an earlier probe here", never
+      `_search_pace`).
+    - A probe measures reading, not searching (the Searcher alone scans about 70-120 MB/s), so a probed pace is held
+      to `SEARCH_SCAN_RATE` (40 MB/s), and the refusal says so.
+    - diff's suggestion is one list (`WINDOWS_DIFF_EXCLUDE`: NTFS metadata, System Volume Information, browser caches).
+      "*/AppData/*" is no longer suggested anywhere: AppData holds burn staging files, Sticky Notes and Google Drive's
+      databases (`APPDATA_EVIDENCE` says so); a test matches each suggested pattern against those paths.
+    - `_journal_leaves_out_burn` reads `under` as cdexp does (only "/" stripped; a backslash stays part of a name),
+      treats an empty name as no filter, and tests an exclude against each user folder the pattern names too
+      (`/Users/informant/*` leaves that user's staging folder out).
   - Not done (scorer's items 4, 10, 11): a count for search-index's payoff (needs cdexp), a where_note on JSON cells,
     check-archive with path.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them

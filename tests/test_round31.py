@@ -24,7 +24,7 @@ REAL_PROBE = srv._probe_pace  # conftest stubs it in every test; the tests of it
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_has_facts", "_job_wanted", "_burn_noted", "_cost_tokens", "_search_pace",
-                 "_job_options", "_burn_seen"):
+                 "_job_options", "_burn_seen", "_probed_pace"):
         monkeypatch.setattr(srv, name, {})
     monkeypatch.setattr(srv, "_saved_sources", None)
 
@@ -37,9 +37,14 @@ METADATA = ("/$MFT", "/$MFTMirr", "/$LogFile", "/$Volume", "/$AttrDef", "/$Bitma
             "/$Secure:$SDS", "/$UpCase", "/$UpCase:$Info", "/$Extend", "/$Extend/$UsnJrnl:$J", "/$Extend/$RmMetadata")
 
 
+APPDATA_EVIDENCE = ("/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/DAT00001.tmp",
+                    "/Users/u/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt",
+                    "/Users/u/AppData/Local/Google/Drive/user_default/snapshot.db")
+
+
 def _suggested(text: str) -> list[str]:
-    """The quoted path patterns a help text suggests (its warning against "/$*" taken out)."""
-    return re.findall(r'"([/*][^"]*)"', text.replace('not "/$*"', ""))
+    """The quoted path patterns a help text suggests (its warnings against "/$*" and "*/AppData/*" taken out)."""
+    return re.findall(r'"([/*][^"]*)"', text.replace(srv.APPDATA_EVIDENCE, ""))
 
 
 @pytest.mark.parametrize("text", [srv.ANALYSIS_HELP["diff"], srv.DIFF_NARROW_NOTE, srv.CAPPED_JOURNAL])
@@ -49,6 +54,8 @@ def test_no_suggested_exclude_pattern_drops_the_recycle_bin(text):
     for pattern in patterns:
         rx = srv._name_pattern(pattern, ascii_case=False)  # as cdexp matches exclude: the whole path, any case
         assert not any(rx.fullmatch(path) for path in RECYCLED), pattern
+        # Review of bed4218: nor AppData's evidence ("*/AppData/*" had been suggested).
+        assert not any(rx.fullmatch(path) for path in APPDATA_EVIDENCE), pattern
 
 
 def test_the_metadata_patterns_leave_out_ntfs_metadata_only():
@@ -57,7 +64,11 @@ def test_the_metadata_patterns_leave_out_ntfs_metadata_only():
     for path in METADATA:
         assert any(srv._name_pattern(p, ascii_case=False).fullmatch(path) for p in srv.NTFS_METADATA_EXCLUDE), path
     for text in (srv.ANALYSIS_HELP["diff"], srv.DIFF_NARROW_NOTE):
-        assert srv.NTFS_METADATA_EXCLUDE_TEXT in text and 'not "/$*", which drops /$Recycle.Bin too' in text
+        assert srv.WINDOWS_DIFF_EXCLUDE_TEXT in text and srv.APPDATA_EVIDENCE in text
+        assert '"], "/' not in text  # one list (review of bed4218: the metadata list, then more patterns after it)
+    assert json.loads(srv.WINDOWS_DIFF_EXCLUDE_TEXT)[:len(srv.NTFS_METADATA_EXCLUDE)] == list(srv.NTFS_METADATA_EXCLUDE)
+    assert ('not "/$*", which drops /$Recycle.Bin too, nor "*/AppData/*": AppData holds evidence'
+            in srv.APPDATA_EVIDENCE)
 
 
 # -- 2: a shadow copy's google-drive job carries its first rows ---------------------------------------------------------
@@ -174,7 +185,7 @@ async def test_the_burn_seen_is_per_volume(monkeypatch):
     (DESKTOP, True),
     ({"under": "/Windows"}, True),
     ({"under": "/"}, False), ({}, False), ({"under": "/Users"}, False), ({"under": "Users/x"}, False),
-    ({"under": "\\Users\\x\\AppData\\Local"}, False),
+    ({"under": "\\Users\\x\\AppData\\Local"}, True),  # review of bed4218: cdexp keeps a backslash in a name
     ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn"}, False),
     ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn/sub"}, False),
     ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burnt"}, True),
@@ -182,6 +193,8 @@ async def test_the_burn_seen_is_per_volume(monkeypatch):
     ({"name": "DAT*.tmp"}, True), ({"name": ["*.TMP"]}, False), ({"name": ["dat*.tmp", "fil*", "POST?????.tmp"]}, False),
     ({"name": ["DAT*.tmp", "FIL*.tmp"]}, True), ({"name": "*.docx"}, True),
     ({"exclude": ["*/AppData/*"]}, True), ({"exclude": ["*/Desktop/*"]}, False), ({"exclude": ["*.TMP"]}, True),
+    ({"exclude": ["/Users/informant/*"]}, True), ({"exclude": ["/USERS/Informant/AppData/Local/*"]}, True),
+    ({"exclude": ["/Users/informant/Desktop/*"]}, False), ({"name": ""}, False), ({"name": ["", "*.tmp"]}, False),
     ({"ref": "5-1"}, True), ({"since": "2015-03-24T00:00:00Z", "reason": ["FILE_DELETE"]}, False),
 ])
 def test_which_journal_options_leave_the_staging_files_out(options, leaves_out):
@@ -359,12 +372,14 @@ async def test_a_slow_probe_gives_its_pace_as_an_estimate(monkeypatch):
 
 @pytest.mark.parametrize("chunks", [[srv.CdexpApiError(500, "internal", "no")], [b"x" * 1000]])
 async def test_without_a_probe_the_pace_is_by_the_sources_place(monkeypatch, chunks):
-    _disk(monkeypatch, REMOTE, chunks)
-    text = await srv._search_too_costly("d", "0", 0, 5 << 30, 300)
+    probes = _disk(monkeypatch, REMOTE, chunks)
+    text = await srv._search_too_costly("d", "0", 0, 4 << 30, 300)
+    assert probes and "d" not in srv._probed_pace  # a failed probe is not kept
     assert "about 2.5 MB/s, a typical pace over a network" in text and "a local image is quicker" in text
     assert text.endswith(srv.SEARCH_TOKEN_BINDS + ". " + srv.SOURCE_PLACE_NOTE["remote"])
-    _disk(monkeypatch, LOCAL, chunks)
+    probes = _disk(monkeypatch, LOCAL, chunks)
     text = await srv._search_too_costly("d", "0", 0, 5 << 30, 300)
+    assert not probes  # over 4 GiB: refused whatever the pace, so not probed
     assert "At about 40 MB/s, estimated for a local source with no pace measured here, it takes about 2 minutes" in text
     assert "a local image is quicker" not in text and text.endswith(srv.SEARCH_TOKEN_BINDS)
     assert srv.SEARCH_LOCAL_RATE == 40_000_000  # round 31: 2,930,704,384 bytes in 71 s
@@ -407,3 +422,44 @@ async def test_unknown_columns_name_the_nearest(call, monkeypatch):
 
 def test_nearest_reads_a_json_keys_column():
     assert srv._nearest_columns(["dta.Name"], {"data", "time"}) == "; nearest columns: 'dta.Name': data"
+
+
+# -- review of bed4218: the probe is bounded, kept, and held to the search's own pace -----------------------------------
+
+async def test_a_probe_reads_no_more_than_the_span_or_max_seconds(monkeypatch):
+    monkeypatch.setattr(srv, "PROBE_SECONDS", 30.0)
+    probes = _disk(monkeypatch, REMOTE, [b"x" * (1 << 20)] * 16, pause=0.3)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    text = await srv._search_too_costly("d", "0", 0, 3 << 30, 1)  # max_seconds 1: the probe stops after 1 s
+    assert loop.time() - began < 3 and "estimated from reading" in text
+    assert probes == [(0, srv.PROBE_BYTES)]
+    seen = []
+
+    async def raw(_d, _v, offset, length):
+        seen.append(length)
+        yield b"x" * length
+
+    monkeypatch.setattr(srv, "_raw_chunks", raw)
+    assert (await srv._probe_pace("d", "0", 0, 500_000))[1] == 500_000 and seen == [500_000]  # a span under 16 MiB
+
+
+async def test_a_probed_pace_is_kept_for_the_disk(monkeypatch):
+    monkeypatch.setattr(srv, "PROBE_SECONDS", 1.0)
+    probes = _disk(monkeypatch, REMOTE, [b"x" * (1 << 20)] * 16, pause=0.25)
+    first = await srv._search_too_costly("d", "0", 0, 2_930_704_384, 300)
+    assert "of the range just now" in first and len(probes) == 1 and srv._probed_pace["d"][1] >= 3 << 20
+    again = await srv._search_too_costly("d", "0", 1 << 20, 2_930_704_384, 300)
+    assert len(probes) == 1 and "this disk in an earlier probe here" in again
+    assert "d" not in srv._search_pace  # a probe is not a search's measured pace
+
+
+async def test_a_probed_pace_is_held_to_the_searchs_own(monkeypatch):
+    # Review of bed4218: 16 MiB read in 0.08 s (200 MB/s) let 4 GiB start with max_seconds 60; the Searcher alone
+    # scans at about 70-120 MB/s.
+    _disk(monkeypatch, REMOTE, [b"\0" * (1 << 20)] * 16)
+    text = await srv._search_too_costly("d", "0", 0, 4 << 30, 30)
+    assert text and f"At about {srv.SEARCH_SCAN_RATE / 1e6:.2f} MB/s" in text
+    assert f"(held to {srv.SEARCH_SCAN_RATE / 1e6:.0f} MB/s, about what the search itself scans)" in text
+    srv._probed_pace.clear()
+    assert await srv._search_too_costly("d", "0", 0, 4 << 30, 60) is None  # 107 s at 40 MB/s, within 2 x 60

@@ -2371,6 +2371,9 @@ _UNDER_HOLDS_BURN = re.compile(r"(?:/(?:users|documents and settings)(?:/[^/]+(?
                                r"(?:/windows(?:/burn(?:/burn(?:/.*)?)?)?)?)?)?)?)?)?")
 
 
+_PATTERN_USER = re.compile(r"(?i)/users/([^/]+)/")
+
+
 def _note_burn(disk: str, volume: str) -> None:
     _burn_seen[(disk, volume)] = True
     while len(_burn_seen) > BURN_SEEN_MAX:
@@ -2382,20 +2385,24 @@ def _journal_leaves_out_burn(options: dict[str, Any]) -> bool:
     does not hold a Burn/Burn folder, names that miss a staging name (as cdexp's journal matches names: fnmatch,
     ignoring case), an exclude matching a staging path, or one entry's records (ref)."""
     under = options.get("under")
-    if isinstance(under, str) and under.strip("/\\"):
-        folded = "/" + under.replace("\\", "/").strip("/").casefold()
-        if not _UNDER_HOLDS_BURN.fullmatch(folded):
+    # As cdexp's journal reads it (review of bed4218): only "/" is stripped, a backslash is part of a name.
+    if isinstance(under, str) and under.strip("/"):
+        if not _UNDER_HOLDS_BURN.fullmatch("/" + under.strip("/").casefold()):
             return True
     names = options.get("name")
-    names = [names] if isinstance(names, str) else [n for n in names if isinstance(n, str) and n] \
-        if isinstance(names, list) else []
+    names = [names] if isinstance(names, str) and names else [n for n in names if isinstance(n, str) and n] \
+        if isinstance(names, list) else []  # an empty name is no filter, as cdexp drops it
     if names and not all(any(fnmatch.fnmatch(s.lower(), n.lower()) for n in names) for s in BURN_STAGING_NAMES):
         return True
-    excludes = options.get("exclude")
-    if isinstance(excludes, list) and any(
-            isinstance(x, str) and _name_pattern(x, ascii_case=False).fullmatch(BURN_STAGING_PATH + s)
-            for x in excludes for s in BURN_STAGING_NAMES):
-        return True
+    excludes = [x for x in options.get("exclude") or [] if isinstance(x, str)] \
+        if isinstance(options.get("exclude"), list) else []
+    for x in excludes:
+        rx = _name_pattern(x, ascii_case=False)
+        # Any user's staging folder: the sample user, and each user folder the pattern itself names.
+        users = ["user", *(m[1] for m in _PATTERN_USER.finditer(x))]
+        if any(rx.fullmatch(BURN_STAGING_PATH.replace("/user/", f"/{u}/") + s) for u in users
+               for s in BURN_STAGING_NAMES):
+            return True
     return options.get("ref") not in (None, "")
 
 
@@ -4267,18 +4274,27 @@ SEARCH_TIME_MARGIN = 2.0
 # cheap (a local image of real data is not slower to read than that, and the search itself does not go faster).
 PROBE_BYTES, PROBE_SECONDS, PROBE_MIN_BYTES = 16 << 20, 3.0, 1 << 20
 SEARCH_LOCAL_RATE = 40_000_000
+# Review of bed4218: a probe measures reading, not searching, which the Searcher does at about 70-120 MB/s here; a
+# probed pace is held to this, so a fast read never promises a search quicker than the search itself.
+SEARCH_SCAN_RATE = SEARCH_LOCAL_RATE
+# disk -> (bytes a second, bytes read) of its last probe: used where no search has measured the disk, and named as a
+# probe's, so a refused call does not read again (each probe costs up to PROBE_SECONDS).
+_probed_pace: dict[str, tuple[float, int]] = {}
 SEARCH_TOKEN_BINDS = ("The token binds this disk, volume and range (from start to the end of the disk or volume), "
                       "not the pattern: it confirms any search of that range")
 
 
-async def _probe_pace(disk: str, volume: str, begin: int) -> tuple[float, int] | None:
-    """(bytes a second, bytes read) from reading up to PROBE_BYTES of the range from begin for at most
-    PROBE_SECONDS, or None when under PROBE_MIN_BYTES came (or the read failed). Never the reason a refusal fails."""
+async def _probe_pace(disk: str, volume: str, begin: int, span: int = PROBE_BYTES,
+                      seconds: float = PROBE_SECONDS) -> tuple[float, int] | None:
+    """(bytes a second, bytes read) from reading up to min(PROBE_BYTES, span) of the range from begin for at most
+    min(PROBE_SECONDS, seconds), or None when less than PROBE_MIN_BYTES (or the whole span, if smaller) came, or the
+    read failed. Never the reason a refusal fails."""
     got = 0
     began = time.monotonic()
-    stream = _raw_chunks(disk, volume, begin, PROBE_BYTES)
+    length = max(1, min(PROBE_BYTES, span))
+    stream = _raw_chunks(disk, volume, begin, length)
     try:
-        async with asyncio.timeout(PROBE_SECONDS):
+        async with asyncio.timeout(min(PROBE_SECONDS, seconds)):
             async for chunk in stream:
                 got += len(chunk)
     except TimeoutError:
@@ -4291,7 +4307,7 @@ async def _probe_pace(disk: str, volume: str, begin: int) -> tuple[float, int] |
         except Exception:  # noqa: BLE001
             pass
     spent = time.monotonic() - began
-    return (got / spent, got) if got >= PROBE_MIN_BYTES and spent > 0 else None
+    return (got / spent, got) if got >= min(PROBE_MIN_BYTES, length) and spent > 0 else None
 
 
 # Round 25: under CDEXP_MCP_HIDE_SOURCES an agent could not tell whether "over a network, about 32 minutes" applied to
@@ -4392,17 +4408,28 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
     held = _cost_tokens.get(confirm) if isinstance(confirm, str) else None
     if held is not None and held[:3] == ("search", disk, volume) and held[3] <= begin and begin + span <= held[4]:
         return None
-    probed = None if measured else await _probe_pace(disk, volume, begin)
-    if probed is not None:  # round 31, item 7: the range's own first bytes, read just now
-        rate = probed[0]
+    # Round 31, item 7: the range's own first bytes, read just now (once a disk: kept in _probed_pace), and only where
+    # the estimate decides (review of bed4218: a range over 4 GiB is refused whatever the pace).
+    probed, fresh = (None if measured else _probed_pace.get(disk)), False
+    if probed is None and not measured and span <= SEARCH_COST_LARGE:
+        probed, fresh = await _probe_pace(disk, volume, begin, span, max_seconds), True
+        if probed is not None:
+            _probed_pace[disk] = probed
+            while len(_probed_pace) > RUNS_MAX:
+                del _probed_pace[next(iter(_probed_pace))]
+    if probed is not None:
+        rate = min(probed[0], SEARCH_SCAN_RATE)
         if span <= SEARCH_COST_LARGE and span / rate <= max_seconds * SEARCH_TIME_MARGIN:
             return None
     elif not measured and place == "local":
         rate = SEARCH_LOCAL_RATE
     minutes = max(1, round(span / rate / 60))
     pace = (f"At {rate / 1e6:.2f} MB/s, the pace measured on this disk by an earlier search here" if measured else
-            f"At about {rate / 1e6:.2f} MB/s, estimated from reading {probed[1] / (1 << 20):.1f} MiB of the range "
-            "just now (the pace can differ across a range: an E01's zero-filled or compressible areas read faster "
+            f"At about {rate / 1e6:.2f} MB/s, estimated from reading {probed[1] / (1 << 20):.1f} MiB of "
+            + ("the range just now" if fresh else "this disk in an earlier probe here")
+            + (f" (held to {SEARCH_SCAN_RATE / 1e6:.0f} MB/s, about what the search itself scans)"
+               if probed[0] > SEARCH_SCAN_RATE else "")
+            + " (the pace can differ across a range: an E01's zero-filled or compressible areas read faster "
             "than its data)" if probed is not None else
             f"At about {rate / 1e6:.0f} MB/s, estimated for a local source with no pace measured here"
             if place == "local" else
@@ -6849,7 +6876,14 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
 # the whole path, * across folders, ignoring case): /$MFT* covers $MFTMirr, /$Extend* its tree ($UsnJrnl, $RmMetadata).
 NTFS_METADATA_EXCLUDE = ("/$MFT*", "/$LogFile", "/$Volume", "/$AttrDef", "/$Bitmap", "/$Boot", "/$BadClus*",
                          "/$Secure*", "/$UpCase*", "/$Extend*")
-NTFS_METADATA_EXCLUDE_TEXT = json.dumps(list(NTFS_METADATA_EXCLUDE))
+# Review of bed4218: "*/AppData/*" was suggested too, which leaves out evidence there (Burn/Burn's staging files, Sticky
+# Notes, Google Drive's databases): only the browsers' caches under it are suggested, and the help says so.
+WINDOWS_CACHE_EXCLUDE = ("*/AppData/Local/Microsoft/Windows/INetCache/*", "*/AppData/Local/*/User Data/*/Cache/*",
+                         "*/AppData/Local/Mozilla/Firefox/Profiles/*/cache2/*")
+WINDOWS_DIFF_EXCLUDE = (*NTFS_METADATA_EXCLUDE, "/System Volume Information*", *WINDOWS_CACHE_EXCLUDE)
+WINDOWS_DIFF_EXCLUDE_TEXT = json.dumps(list(WINDOWS_DIFF_EXCLUDE))
+APPDATA_EVIDENCE = ("not \"/$*\", which drops /$Recycle.Bin too, nor \"*/AppData/*\": AppData holds evidence (Windows' "
+                    "burning staging files, Sticky Notes, Google Drive's databases), so leave out only its caches")
 ANALYSIS_HELP: dict[str, str] = {
     "recycle-bin": (
         "recycle-bin (any file system, cdexp 6eef35f+): every item the Recycle Bin's records name, from each INFO2 "
@@ -7324,8 +7358,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot. other_disk: '
         'saved disk name (required); other_volume: label (required); only: list of "added", "removed", "modified", '
         '"moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
-        'whole-path patterns (for a Windows VM: ' + NTFS_METADATA_EXCLUDE_TEXT + ', "/System Volume Information*", '
-        '"*/AppData/*"; not "/$*", which drops /$Recycle.Bin too); deleted: bool (also '
+        'whole-path patterns (for a Windows VM, NTFS\'s metadata files, System Volume Information and browser '
+        'caches: ' + WINDOWS_DIFF_EXCLUDE_TEXT + '; ' + APPDATA_EVIDENCE + '); deleted: bool (also '
         'entries deleted in B, or made and deleted between A and B); hash: bool (compare contents by SHA-256: slower, '
         'reads both; also matches copy-then-delete moves; with feature diff-move-hash, cdexp 5903f87+, a moved file\'s '
         'contents are compared too: hash same, differs or unreadable); label_a, label_b: str (names for the sides in '
@@ -9630,7 +9664,7 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "max_size", "free", "fractions", "lifecycles"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
-                  "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/*\", \"/$Extend*\"], "
+                  "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/*\", \"/$Extend*\"], "
                   "where a where would test not), ref (one file's MFT segment) or closes_only: true (one row per "
                   "change), then match where on its fewer rows; cdexp_analysis_help journal gives each")
 
@@ -9945,9 +9979,8 @@ def _cell_text(value: Any) -> str:
 
 DIFF_NARROW_ROWS = 1000  # a diff this long is mostly an OS's own churn: worth narrowing before reading it
 DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with under (one folder, relative to both "
-                    "roots), exclude (whole-path patterns, for a Windows volume NTFS's metadata files "
-                    + NTFS_METADATA_EXCLUDE_TEXT + " with \"/System Volume Information*\" and \"*/AppData/*\"; not "
-                    "\"/$*\", which drops /$Recycle.Bin too), noise \"exclude\" (Spotlight, fseventsd, System Volume "
+                    "roots), exclude (whole-path patterns, for a Windows volume NTFS's metadata files, System Volume "
+                    "Information and browser caches " + WINDOWS_DIFF_EXCLUDE_TEXT + "; " + APPDATA_EVIDENCE + "), noise \"exclude\" (Spotlight, fseventsd, System Volume "
                     "Information, $Extend) or only (for example [\"added\", \"removed\"]); "
                     "cdexp_analysis_help diff gives each")
 
