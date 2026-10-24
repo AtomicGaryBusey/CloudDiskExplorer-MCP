@@ -2323,18 +2323,6 @@ NO_DELETED_NTFS_NOTE = ("no MFT record not in use matches: a deleted file's reco
                         "index slack) still name them")
 
 
-async def _fs_type(disk: str, volume: str) -> str | None:
-    """The volume's file system, from the disk's layout, or for an at:OFFSET volume from its metadata."""
-    info, _ = await client.get("disks", disk)
-    fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
-    if fs_type is None and "volume-metadata" in (await _features() or []):
-        try:
-            fs_type = (await client.get("disks", disk, "volumes", volume, "metadata"))[0].get("fs_type")
-        except CdexpApiError:
-            return None
-    return fs_type
-
-
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_find(
@@ -7043,7 +7031,9 @@ async def _prefetch_files(disk: str, volume: str) -> int | None:
 
 
 async def _fs_type(disk: Any, volume: Any) -> str | None:
-    """A volume's fs_type as cdexp lists it, or None when that is not known."""
+    """A volume's fs_type as cdexp lists it, or for an at:OFFSET volume from its metadata; None when that is not
+    known. (Two definitions of this helper existed until round 28, the later silently replacing the earlier and its
+    metadata fallback; this one is both.)"""
     if not isinstance(disk, str) or not isinstance(volume, str) or not volume:
         return None
     try:
@@ -7051,6 +7041,11 @@ async def _fs_type(disk: Any, volume: Any) -> str | None:
     except (CdexpApiError, CdexpStartError):
         return None
     fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    if fs_type is None and "volume-metadata" in (await _features() or []):
+        try:
+            fs_type = (await client.get("disks", disk, "volumes", volume, "metadata"))[0].get("fs_type")
+        except (CdexpApiError, CdexpStartError, IndexError, AttributeError, TypeError):
+            return None
     return fs_type if isinstance(fs_type, str) else None
 
 

@@ -627,3 +627,23 @@ def test_pcap_help_names_the_new_columns_as_evidence():
     text = srv.ANALYSIS_HELP["pcap"]
     for words in ("source_mac", "destination_mac", "user_agents", "no extension", "MACs and user agents included"):
         assert words in text, words
+
+
+async def test_fs_type_reads_an_at_volumes_metadata_and_never_raises(monkeypatch):
+    # Two _fs_type definitions existed until round 28; the later replaced the earlier and lost its fallback for an
+    # at:OFFSET volume, which the disk's layout does not list. One helper now does both, and returns None on errors.
+    async def features():
+        return ["volume-metadata"]
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "usb"):
+            return {"volumes": [{"label": "0", "fs_type": "exfat"}]}, {}
+        if segments == ("disks", "usb", "volumes", "at:1048576", "metadata"):
+            return {"fs_type": "fat32"}, {}
+        raise srv.CdexpApiError(404, "not_found", "no such volume")
+
+    monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv.client, "get", get)
+    assert await srv._fs_type("usb", "0") == "exfat"
+    assert await srv._fs_type("usb", "at:1048576") == "fat32"
+    assert await srv._fs_type("other", "0") is None
