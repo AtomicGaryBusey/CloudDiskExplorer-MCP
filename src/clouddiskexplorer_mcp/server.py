@@ -1555,19 +1555,22 @@ BURN_CDROM_NOTE_XP = ("these rows' targets are on a CD or DVD drive: that shows 
 # System)", its key written after the last burn) was read as the method of every burn before it.
 # Round 33, item 4: with this note on two pages, the report still gave the setting's type (Live File System) as the
 # type of every burn, the mastered ones included. The verdict is said first, plainly.
-BURN_TYPE_VERDICT = ("the working files DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the user's temporary folder "
-                     "(AppData/Local/Temp) are made by a mastered burn, so a burn with those files was mastered, "
-                     "whatever the CD Burning setting says now")
+# Review of d976d20: the first wording said a burn with those files "was mastered, whatever the setting says": the
+# converse of what the source (Q32: a mastered burn makes them) supports. Only what the source supports is said.
+BURN_TYPE_VERDICT = ("a mastered burn makes the working files DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the "
+                     "user's temporary folder (AppData/Local/Temp); whether a Live File System disc ever makes them is "
+                     "not established here")
 BURN_SETTING_NOTE = ("the CD Burning row's key_written dates only the last change of that choice (DefaultToMastered: "
-                     "the type Windows offers for the next disc unless asked), not the type of burns made before it; "
-                     + BURN_TYPE_VERDICT + ". An earlier burn's type shows in its own traces: those working files "
-                     "(kind journal by those names), at the times of the System log's cdrom records (kind evtx, "
-                     "providers [\"cdrom\"]); a Live File System disc is timed by its own file system instead")
+                     "the type Windows offers for the next disc unless asked), not the type of burns made before it. "
+                     + BURN_TYPE_VERDICT[0].upper() + BURN_TYPE_VERDICT[1:] + ". An earlier burn leaves its own "
+                     "traces: those working files (kind journal by those names), at the times of the System log's "
+                     "cdrom records (kind evtx, providers [\"cdrom\"]); a Live File System disc is timed by its own "
+                     "file system")
 # Round 33, item 4: on a finished evtx job (or its page) holding the cdrom provider's records.
 CDROM_TYPE_NOTE = ("the cdrom provider's records here mark a disc drive taken for exclusive access, as burning programs "
-                   "do while they write. " + BURN_TYPE_VERDICT[0].upper() + BURN_TYPE_VERDICT[1:] + " (its "
-                   "key_written dates only the last change of that choice): kind journal by those names, with no "
-                   "under, finds them around these records' times")
+                   "do while they write. " + BURN_TYPE_VERDICT[0].upper() + BURN_TYPE_VERDICT[1:] + ": kind "
+                   "journal by those names, with no under, finds them around these records' times. Explorer's CD "
+                   "Burning setting's key_written dates only the last change of that choice")
 
 
 def _cdrom_type_note(rows: list[Any]) -> dict[str, str]:
@@ -1725,8 +1728,8 @@ NEXT_WHY = {
     # Round 33, item 5: on the XP laptop the agent followed cdexp_network's where_else (prose) and never ran evtx, the
     # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
     "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
-                  "/Windows/System32/config: the System log's DHCP entries can name the address this machine was "
-                  "given, and when; evtx reads them with no options (read its rows with where {\"provider\": "
+                  "/Windows/System32/config: the System log's DHCP entries may name addresses or lease problems, "
+                  "with their times; evtx reads them with no options (read its rows with where {\"provider\": "
                   "\"dhcp\"}); cost: seconds to a few minutes, by the logs' size"),
     "browser-ie": ("this volume has no Vista-or-later event logs (an older Windows), and holds Internet Explorer's "
                    "History.IE5 index.dat files: browser-history reads them with no options: the sites each user "
@@ -4567,30 +4570,21 @@ async def _free_search_pointer(disk: str, volume: str, pattern: Any, regex: bool
 
 
 # Round 33, item 6: the free-search pointer came with no estimate of its own; it ran at about 4 MiB/s over 28.8 GB
-# (some 2 hours) and was cancelled. Its why sizes it: the volume's free space where cdexp's metadata gives it (free
-# blocks and block size), else the volume's size, at the pace measured or probed on the disk, or the typical one.
+# (some 2 hours) and was cancelled. Its why sizes it by the volume's size (an upper bound on its free space: cdexp's
+# ext metadata has no free block count; review of d976d20 dropped a branch that read one and never ran), at the pace
+# measured or probed on the disk, or the typical one.
 FREE_SEARCH_LONG = 1800  # seconds: a run over twice this is said to be long
 
 
 async def _free_search_why(disk: str, volume: str) -> str:
     """free-search's why with its time estimate, or "" when no size is known. Never the reason the refusal fails."""
     try:
-        space, what = None, ""
-        try:
-            meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
-        except CdexpApiError:
-            meta = None
-        fields = meta.get("fields") if isinstance(meta, dict) else None
-        if isinstance(fields, dict):
-            free, block = _number(fields.get("free_blocks")), _number(fields.get("block_size"))
-            if isinstance(free, int) and isinstance(block, int) and free >= 0 and block > 0:
-                space, what = free * block, "free space"
-        if space is None:
-            size = await _volume_size(disk, volume)
-            if isinstance(size, (int, float)) and size > 0:
-                space, what = int(size), "size (cdexp gives no free space for it here; the free space is at most that)"
-        if space is None:
+        # TODO: the volume's free space once cdexp's ext volume metadata gives the superblock's s_free_blocks_count
+        # (asked of CDE, review of d976d20); today it gives none, so the size bounds the run.
+        size = await _volume_size(disk, volume)
+        if not (isinstance(size, (int, float)) and size > 0):
             return ""
+        space = int(size)
         measured, probed = _search_pace.get(disk), _probed_pace.get(disk)
         if measured:
             rate, how = measured, "the pace measured on this disk by an earlier search here"
@@ -4603,8 +4597,8 @@ async def _free_search_why(disk: str, volume: str) -> str:
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return ""
     seconds = space / rate
-    why = (f"free-search reads the volume's free blocks: this volume's {what} is {space} bytes "
-           f"({space / (1 << 30):.1f} GiB); at about {rate / 1e6:.2f} MB/s ({how}) it takes about "
+    why = (f"free-search reads the volume's free blocks: the volume's size (an upper bound: free space is less) is "
+           f"{space} bytes ({space / (1 << 30):.1f} GiB); at about {rate / 1e6:.2f} MB/s ({how}) it takes about "
            f"{max(1, round(seconds / 60))} minutes")
     if seconds > 2 * FREE_SEARCH_LONG:
         why += (f", over twice the {FREE_SEARCH_LONG // 60} minutes a run should take: start it only if the answer is "
@@ -8887,11 +8881,13 @@ def _sticky_found(analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
 # read it only through wheres that left .tmp out, and the burn working files (round 32: all four burns' sets) were
 # never seen. A finished journal whose rows hold such names says how many, first, with where to read them; a where
 # that drops every one of them says so.
-BURN_FILE_NAME = re.compile(r"(?:dat|fil|post)[0-9]{5}\.tmp", re.IGNORECASE)
+BURN_FILE_NAME = re.compile(r"(?:dat|fil|post)[0-9]{5}\.tmp", re.IGNORECASE | re.ASCII)
 BURN_FILES_SECONDS = 20.0  # reading a long journal's rows for burn_files stops after this long (then *_at_least)
 BURN_FILES_CACHE_MAX = 256
 _burn_files_cache: dict[tuple[Any, str], tuple[int, bool]] = {}  # (generation, job) -> (count, every row read)
-BURN_FILES_WHERE = {"name": {"any": [".tmp"]}, "path": {"any": ["/DAT", "/FIL", "/POST"]}}
+# Review of d976d20: "/DAT" and "/FIL" also matched Firefox's datareporting, DriverStore's FileRepository, Temp/Postman.
+BURN_FILES_WHERE = {"name": {"any": [".tmp"]},
+                    "path": {"any": [f"/{p}{d}" for p in ("DAT", "FIL", "POST") for d in range(10)]}}
 BURN_FILES_NOTE = ("burn_files counts this journal's rows for files named as Windows' own burning names its working "
                    "files (DAT#####.tmp, FIL#####.tmp, POST#####.tmp): a mastered burn makes them in the user's "
                    "temporary folder (AppData/Local/Temp) while it writes a disc and removes them as it ends, so "
@@ -9275,6 +9271,11 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
                     f"text of 1 to 1024 characters, or a list of 1 to {WHERE_IN_MAX} of them" if texts else
                     f"a number, text (at most 1024 characters), true or false, or a list of 1 to {WHERE_IN_MAX} of "
                     "them"), values)
+        # Review of d976d20: contains "" now looks inside text, so it would match (or not_contains exclude) every text
+        # cell. An empty text is refused in contains and not_contains (any takes texts of 1 or more already).
+        for listed in ("contains", "not_contains"):
+            if any(v == "" for v in _listed(test.get(listed))):
+                raise ToolError(f"where {column}: `{listed}` takes no empty text (given an empty string)")
         for key, (ok, message) in WHERE_CHECKS.items():
             if test.get(key) is not None and not ok(test[key]):
                 raise _option_error(f"where {column}: {message}", test[key])
@@ -9495,7 +9496,7 @@ async def cdexp_job_results(
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
                          time.monotonic() + JOB_WHERE_SECONDS, where, distinct,
-                         burn=where is not None and page.get("analysis") == "journal")
+                         burn=bool(where) and page.get("analysis") == "journal")
         read = 0
         # Round 27: the rows read from the start for where are the ones next_calls reads (_job_wanted_of): what they
         # call for is taken here, so that they are not read twice.
@@ -9524,11 +9525,13 @@ async def cdexp_job_results(
         scan_left = max(0.0, found.deadline - time.monotonic())
         extra = {"matched": found.count, "rows_read": read, "capped": rows_from + read < total, **found.report(),
                  **epoch}
-        if found.burn_seen and not found.burn_passed:  # round 33, item 1: the where dropped every one of them
+        # Round 33, item 1: the where dropped every one of them. Review of d976d20: only a where that tests name or
+        # path (one narrowed to other rows by time or reason says nothing of these names).
+        if found.burn_seen and not found.burn_passed and {"name", "path"} & set(where or {}):
             extra["burn_files_dropped"] = found.burn_seen
             extra["burn_files_dropped_note"] = BURN_FILES_DROPPED_NOTE
-        if found.burn and not rows_from and not found.timed_out and read >= total:
-            _keep_burn_files((await client.generation(), job_id), (found.burn_seen, True))
+        if found.burn and not rows_from and not found.timed_out:  # capped too: those read (review of d976d20)
+            _keep_burn_files((await client.generation(), job_id), (found.burn_seen, read >= total))
         if rows_from:
             extra["rows_from"] = rows_from
         if found.timed_out:

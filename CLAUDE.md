@@ -462,6 +462,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   working files are made in the user's temporary folder while a disc is written; search the journal by those names with
   no `under` (under Burn\Burn leaves them out). `_journal_leaves_out_burn` follows: an `under` of Burn\Burn leaves them
   out, one of AppData\Local\Temp or an ancestor keeps them.
+  **A third correction (review of d976d20):** round 33's BURN_TYPE_VERDICT said a burn with those working files "was
+  mastered, whatever the setting says now". That is the converse of what Q32 supports: a mastered burn makes them.
+  Nothing establishes that a Live File System disc never does. The claim came from the coordinator's instruction, and
+  review caught it unsourced. The text now says that a mastered burn makes them, that whether a Live File System disc
+  ever makes them is not established here, and that the setting's key time dates only its last change. The rule: state
+  only what a cited source or the image itself shows, and never its converse.
 - Round 19 (2026-10-23, the best round: no inventions, DL PC burns reconstructed against the key's real timeline):
   cdexp_job_results `distinct` (value counts, paged; with where); MAIL_NOTE names the folder to pass (files passed by
   name are the only ones read: the Hacking Case agent passed two .dbx and got 1 message); `waited_seconds`;
@@ -1108,15 +1114,29 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Triage gives `sticky_notes` (TRIAGE_STICKY_PRESENT) near its top where cdexp declares sticky-notes and the volume
     holds a StickyNotes.snt where sticky-notes reads it (the cached `sticky-file` check).
   - BURN_SETTING_NOTE now leads with the verdict (`BURN_TYPE_VERDICT`): the CD Burning row's key_written dates only the
-    last change of that choice, and the working files in AppData/Local/Temp are made by a mastered burn, so a burn
-    with those files was mastered whatever the setting says now. A finished evtx job, or its page, holding cdrom
-    provider rows carries `cdrom_type_note` saying the same (CDROM_TYPE_NOTE). These are generic words with no event ID.
+    last change of that choice, and a mastered burn makes the working files in AppData/Local/Temp (as hedged after
+    review: whether a Live File System disc ever makes them is not established here). A finished evtx job, or its page,
+    holding cdrom provider rows carries `cdrom_type_note` saying the same (CDROM_TYPE_NOTE). These are generic words
+    with no event ID.
   - cdexp_network, when no adapter has an address, offers why `evtx-dhcp` (evtx, no options; NEEDS xp-evt, feature
     evtx-evt). Its why names the System log's DHCP entries.
-  - The free-search pointer of a search_bytes refusal carries its own `why`. It sizes the run from the volume's free
-    space where cdexp's metadata gives free_blocks and block_size, or else from the volume's size. The pace is the one
-    measured on the disk, or else the probed one (held to SEARCH_SCAN_RATE), or else the local or network default.
-    Over twice FREE_SEARCH_LONG (30 minutes), the why says so. cdexp gives no ext free space, so ext uses the size.
+  - The free-search pointer of a search_bytes refusal carries its own `why`. It sizes the run by the volume's size,
+    an upper bound on its free space. The pace is the one measured on the disk, or else the probed one (held to
+    SEARCH_SCAN_RATE), or else the local or network default. Over twice FREE_SEARCH_LONG (30 minutes), the why says
+    so.
+  - Review of d976d20 (55 mutants in all, all killed):
+    - The burn verdict was hedged to its source (the burn bullet above).
+    - The XP DHCP why says the System log's DHCP entries "may name addresses or lease problems": XP logs mostly
+      failures and autoconfiguration.
+    - `contains`/`not_contains` refuse an empty text, which would now match or exclude every text cell. `any` already
+      refused one.
+    - BURN_FILES_WHERE is path any of /DAT0../DAT9, /FIL0../FIL9, /POST0../POST9. "/DAT" had matched Firefox's
+      datareporting, DriverStore's FileRepository and Temp/Postman.
+    - A capped where scan caches the rows it read (as at_least) instead of reading them again.
+    - `burn_files_dropped` fires only when the where tests name or path.
+    - BURN_FILE_NAME has re.ASCII, because Unicode case folding took ſ, ı and İ as letters.
+    - free-search's free_blocks branch never ran (cdexp's ext volmeta has none) and is gone. The why gives the volume's
+      size as an upper bound. A TODO names s_free_blocks_count, asked of CDE.
   - Not done: scorer's items 6-15 (IE history first on XP, search-index and vss google-drive counts, a 4616 probe,
     doc-meta by_content, journal exclude_name, jump list kinds, a prefetch names mode, auth.log repeats, the smaller
     ones).
