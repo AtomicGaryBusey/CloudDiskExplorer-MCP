@@ -2863,7 +2863,7 @@ async def test_search_bytes_names_the_file_each_hit_falls_in(call):
 RECOVERED_ROWS = [
     {"directory": "orphan@5", "name": "", "kind": "directory", "contents": "directory"},  # no data to place
     {"path": "/lost/A.TXT", "kind": "file", "size": 100, "data_offset": 43000, "contents": "contiguous and free"},
-    {"path": "/lost/B.DOC", "kind": "file", "size": 5000, "data_runs": "1000+512;42496+4096", "contents": "recorded"},
+    {"path": "/lost/B.DOC", "kind": "file", "size": 4608, "data_runs": "1000+512;42496+4096", "contents": "recorded"},
     {"path": "/lost/after", "kind": "file", "size": 10, "data_offset": 43009},
     {"path": "/lost/before", "kind": "file", "size": 3008, "data_offset": 40000},  # ends just before the match
     {"path": "/lost/short", "kind": "file", "size": 4, "data_runs": "43000+4096"},
@@ -2956,7 +2956,7 @@ async def test_search_bytes_recovered_refuses_another_disk_volume_or_an_unfinish
 
 async def test_search_bytes_recovered_gives_no_offset_in_a_udf_file_not_recorded(call, monkeypatch):
     rows = [{"path": "/old/A.DOC", "kind": "file", "size": 9000, "data_runs": "42496+4096", "contents": "not recorded"},
-            {"path": "/old/B.DOC", "kind": "file", "size": 9000, "data_runs": "42496+4096",
+            {"path": "/old/B.DOC", "kind": "file", "size": 4096, "data_runs": "42496+4096",
              "contents": "recorded; a live file's data is in the same place: it may have been overwritten"}]
     label, job = await _recovered_job(call, monkeypatch, rows)
     real_job = srv._job
@@ -2979,7 +2979,8 @@ async def test_search_bytes_recovered_counts_folders_and_rows_of_too_many_runs_a
     folder = {"directory": "orphan@5", "name": "", "path": "/orphan@5", "kind": "dir", "size": None,
               "data_offset": 43000, "data_runs": None, "contents": "directory"}
     many = {"path": "/lost/many", "kind": "file", "size": 4097, "contents": "recorded",
-            "data_runs": ";".join(f"{43000 + i}+1" for i in range(srv.RECOVERED_RUNS_MAX + 1))}
+            "data_runs": ";".join(f"{43000 - 2 * srv.RECOVERED_RUNS_MAX + 2 * i}+1"  # apart: round 26 joins touching
+                                  for i in range(srv.RECOVERED_RUNS_MAX + 1))}
     empty = {"path": "/lost/empty", "kind": "file", "size": 0, "contents": "readable"}
     label, job = await _recovered_job(call, monkeypatch, [folder, many, empty, RECOVERED_ROWS[1]])
     out = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="hello from a floppy",

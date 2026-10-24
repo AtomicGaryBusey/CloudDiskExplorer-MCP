@@ -11,6 +11,7 @@ CDEXP_CONFIG/gui/results (removed when the cdexp gui exits cleanly, else when th
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 import binascii
@@ -653,7 +654,8 @@ def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
         forms.add(parts.path)
     if segments:
         name = segments[-1]
-        forms |= {f"{parts.scheme}://{host}/…/{name}", f"/…/{name}", name, name.rsplit(".", 1)[0]}
+        forms |= {f"{parts.scheme}://{host}/…/{name}", f"/…/{name}", name, name.rsplit(".", 1)[0],
+                  *_snapshot_forms(unquote(name))}
     if secret:
         forms |= {s for s in segments if len(s) >= 8}
         # The query split by hand, so each value is kept as written (parse_qsl would turn "+" into a space and decode
@@ -672,13 +674,18 @@ def _url_forms(url: str, host_too: bool, secret: bool) -> set[str]:
 _VMDK_SNAPSHOT = re.compile(r"(?i)(.+)-[0-9]{6}\.vmdk")
 
 
-def _path_forms(path: str) -> set[str]:
-    """A local path's forms: whole, its file name and the name's stem; for a VMware snapshot (NAME-000001.vmdk) also
-    NAME, its base disk's stem, which its parent's and the extents' names (NAME-flat.vmdk, NAME-s001.vmdk) start
-    with (cdexp 2ea72b4 opens descriptors and snapshot chains)."""
-    name = path.rstrip("/").rsplit("/", 1)[-1]
+def _snapshot_forms(name: str) -> set[str]:
+    """For a VMware snapshot's file name (NAME-000001.vmdk): NAME- and NAME.vmdk, the starts of its parent's and its
+    extents' names (NAME.vmdk, NAME-000001.vmdk, NAME-flat.vmdk, NAME-s001.vmdk, NAME-f001.vmdk), never NAME alone
+    (review of 9be56b7: Windows-000001.vmdk hid /Windows/System32)."""
     snapshot = _VMDK_SNAPSHOT.fullmatch(name)
-    return {path, name, name.rsplit(".", 1)[0], *([snapshot[1]] if snapshot else [])}
+    return {snapshot[1] + "-", snapshot[1] + ".vmdk"} if snapshot else set()
+
+
+def _path_forms(path: str) -> set[str]:
+    """A local path's forms: whole, its file name and the name's stem, and a VMware snapshot's _snapshot_forms."""
+    name = path.rstrip("/").rsplit("/", 1)[-1]
+    return {path, name, name.rsplit(".", 1)[0], *_snapshot_forms(name)}
 
 
 def _description_forms(description: str) -> set[str]:
@@ -715,12 +722,13 @@ def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | No
     """One pattern for every form to scrub, longest first and in any case, each alternative its own group, and each
     group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
     hide = _hide_sources()
-    key = (hide, tuple(sorted(secrets.items())), tuple(sorted((_saved_sources or {}).items())) if hide else ())
+    key = (hide, tuple(sorted(secrets.items())),
+           (tuple(sorted((_saved_sources or {}).items())), tuple(sorted(_parent_names))) if hide else ())
     if key not in _scrub_memo:
         names = [*(_saved_sources or {}), *secrets]
         places: dict[str, str] = {}
         if hide:
-            for description in (_saved_sources or {}).values():
+            for description in [*(_saved_sources or {}).values(), *sorted(_parent_names)]:
                 for form in _description_forms(description):
                     places.setdefault(form, HIDDEN_SOURCE)
         for ref, url in secrets.values():  # a secret's own placeholder wins over the blind one
@@ -753,6 +761,8 @@ def _scrub(text: str) -> str:
         secrets = _secrets_now()
         if not (secrets or _hide_sources()):
             return text
+        if _hide_sources():
+            text = _blind_parent_errors(text)
         pattern, places = _scrubber(secrets)
         if pattern is None:
             return text
@@ -799,7 +809,7 @@ async def _learn_sources(force: bool = False) -> None:
 EVIDENCE_LABELS = frozenset({"description", "case number", "evidence number", "examiner", "notes", "command"})
 HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
 _IMAGE_PARTS = re.compile(r"(split into [0-9]+ parts) \(.*? \.\.\.\)")
-_IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+_IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command|description) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 # cdexp 2ea72b4: a VMDK snapshot's image line names its parent ("a snapshot of 'base.vmdk' (VMDK, ...)"), and faab46c
 # a qcow2's its backing file ("backing file 'base.qcow2' (...)"), nested once per level of the chain: each name hidden,
 # the chain and its depth kept. A qcow2's internal snapshots are named by whoever took them: the names hidden, the
@@ -813,8 +823,38 @@ SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
 _TEXT_LABELS = re.compile(r"^(description|case number|evidence number|examiner|notes|command): .*$", re.M)
 
 
+# cdexp's errors for a parent or backing file it could not open (vmdk._find_parent, qcow._open_backing, vhd, vhdx):
+# "... could not be opened (CANDIDATE: WHY; ...); it names 'NAME'" (vhd: "it names KEY=PATH, ...", vhdx: "its locator
+# names ..."), and "its backing file 'NAME' is needed". Review of 9be56b7: a failed open names no image line to learn
+# from, so these forms are hidden by their shape.
+_ERROR_CANDIDATES = re.compile(r"(could not be opened \().*?(\)(?:; it(?:s locator)? names |$))")
+# A quoted name after any of these; vhd's and vhdx's unquoted KEY=PATH list after "it names" up to its "; give".
+_ERROR_NAMED = re.compile(r"\b(it names|its locator names|backing file|a snapshot of) " + _QUOTED
+                          + r"|\b(it names|its locator names) (?!['\"(])[^;]+?(?=; give a folder|$)")
+_parent_names: set[str] = set()  # parents' and backing files' names learned from image lines, for later errors
+PARENT_NAMES_MAX = 256
+
+
+def _blind_parent_errors(text: str) -> str:
+    """cdexp's text with the candidates and names of a parent or backing file it could not open hidden."""
+    text = _ERROR_CANDIDATES.sub(lambda m: f"{m[1]}{PARENT_HIDDEN}{m[2]}", text)
+    return _ERROR_NAMED.sub(lambda m: f"{m[1] or m[2]} {PARENT_HIDDEN}", text)
+
+
+def _learn_parents(text: str) -> None:
+    """The parent and backing-file names an image line quotes, kept so a later error naming them is scrubbed."""
+    for m in _IMAGE_PARENT.finditer(text):
+        try:
+            name = ast.literal_eval(m[2])
+        except (ValueError, SyntaxError):
+            continue
+        if isinstance(name, str) and name and len(_parent_names) < PARENT_NAMES_MAX:
+            _parent_names.add(name)
+
+
 def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
+    _learn_parents(text)
     text = _IMAGE_PARTS.sub(r"\1 (part names hidden by this server's configuration)", text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
@@ -2204,8 +2244,19 @@ RECOVERED_DIRS_NOTE = ("folders' own records (rows of kind dir) are not placed, 
                        "match in one lists none of these rows")
 RECOVERED_RUNS_NOTE = ("rows with more than 4096 data_runs are not placed: a match in one lists none of these rows "
                        "(cdexp_job_results gives their runs)")
-RECOVERED_OFFSET_NOTE = ("offset_in_file is null for a row whose contents are not \"recorded\": its data_runs leave "
-                         "out the extents with no recorded place, so where the match is in the file is not known")
+RECOVERED_OFFSET_NOTE = ("offset_in_file is null where a row's data_runs can leave pieces of the file out and say "
+                         "nothing of where the rest sits: udf-history contents not \"recorded\", f2fs-deleted and "
+                         "reiserfs-deleted rows with no data_map (cdexp before 6b8556f), and any row whose runs total "
+                         "less than its size. The match is in that file, but where in it is not known")
+RECOVERED_PARTIAL_NOTE = ("partial marks a row whose runs, cdexp says (runs_complete false), leave part of the file out "
+                          "(holes, freed nodes, unlogged items): offset_in_file is exact, from its data_map, but the "
+                          "file cannot be read whole from its runs")
+# Review of 9be56b7: kinds whose rows can have data and no runs (F2FS inline data, a ReiserFS direct item's bytes) and
+# whose runs can skip pieces.
+RUNS_ONLY_PART = frozenset({"f2fs-deleted", "reiserfs-deleted"})
+RECOVERED_NO_RUNS_NOTE = ("rows_without_runs counts rows with no data_runs, which are not placed: a file with no "
+                          "data, or one held inline (in an F2FS inode copy, or a ReiserFS direct item in the journal's "
+                          "copy of its leaf), whose bytes are not at a place of their own on the volume")
 
 
 async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = False) -> dict[str, Any]:
@@ -2282,22 +2333,68 @@ def _row_extents(row: dict[str, Any]) -> list[tuple[int, int]] | None:
     return [(start, size)] if start >= 0 and size > 0 else None
 
 
+_MAP_PIECE = re.compile(r"([0-9]{1,20})@([0-9]{1,20})\+([0-9]{1,20})")
+
+
+def _data_map(row: dict[str, Any]) -> list[tuple[int, int, int]] | None:
+    """cdexp 6b8556f's data_map (f2fs-deleted, reiserfs-deleted): each run as (file offset, volume offset, length),
+    FILEOFF@VOLOFF+LEN joined by ";", holes and unknown parts absent. None when the row has none, or it is not well
+    formed or longer than RECOVERED_RUNS_MAX pieces (never repaired, never echoed)."""
+    text = row.get("data_map")
+    if not isinstance(text, str) or not text or text.count(";") >= RECOVERED_RUNS_MAX:
+        return None
+    out = []
+    for part in text.split(";"):
+        match = _MAP_PIECE.fullmatch(part)
+        if not match:
+            return None
+        out.append((int(match[1]), int(match[2]), int(match[3])))
+    return out
+
+
+def _merged(runs: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Runs with each one that starts where the one before it ends joined to it (the file's order kept)."""
+    out: list[tuple[int, int]] = []
+    for start, length in runs:
+        if out and out[-1][0] + out[-1][1] == start:
+            out[-1] = (out[-1][0], out[-1][1] + length)
+        else:
+            out.append((start, length))
+    return out
+
+
 def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches: list[dict[str, Any]],
                      room: int) -> dict[str, int]:
     """Put `recovered` (and recovered_more) on each match, in offset order, until one does not fit `room`; the rest
     are counted in `left`. Run in a thread: up to 50,000 rows of up to 4096 runs each."""
-    extents, counts = [], {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "left": 0}
+    extents, counts = [], {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0,
+                           "left": 0}
+    whole: set[int] = set()  # rows whose place in the file is known: a data_map, or runs that are the whole file
+    partial: set[int] = set()  # rows whose runs, cdexp says, leave part of the file out (runs_complete false)
     for index, row in enumerate(rows):
-        data_runs = row.get("data_runs")
-        if isinstance(data_runs, str) and data_runs.count(";") >= RECOVERED_RUNS_MAX:
-            counts["too_many_runs"] += 1
+        mapped = _data_map(row)
+        if mapped is not None:
+            # Review of 9be56b7 (cdexp 6b8556f): each run's own place in the file, exact after a gap.
+            whole.add(index)
+            if row.get("runs_complete") is False:
+                partial.add(index)
+            for at, start, length in mapped:
+                if length > 0:
+                    extents.append((start, start + length, at, index))
             continue
         runs = _row_extents(row)
         if runs is None:
             # A folder's own records (fat-orphans gives an orphaned folder's first cluster as data_offset, with no
-            # size), or a file with no data.
+            # size), or a file with no data (or none of its own place).
             counts["directories" if row.get("kind") == "dir" else "unplaced"] += 1
             continue
+        runs = _merged(runs)  # review of 9be56b7: reiserfs-deleted gives one run per block
+        if len(runs) > RECOVERED_RUNS_MAX:
+            counts["too_many_runs"] += 1
+            continue
+        size = _number(row.get("size"))
+        if place["analysis"] not in RUNS_ONLY_PART and (size is None or sum(n for _, n in runs) >= size):
+            whole.add(index)
         at = 0
         for start, length in runs:
             if length > 0:
@@ -2323,7 +2420,8 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                                                      if p)
             # udf-history's data_runs leave out the extents it found no place for (contents "not recorded"): where a
             # match is in such a file is not known.
-            known = place["analysis"] != "udf-history" or str(row.get("contents") or "").startswith("recorded")
+            known = index in whole and (place["analysis"] != "udf-history"
+                                        or str(row.get("contents") or "").startswith("recorded"))
             item = {"row": index, "path": path, "kind": row.get("kind"), "offset_in_file": in_file if known else None,
                     "contents": row.get("contents")}
             try:
@@ -2331,8 +2429,11 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                     item["past_size"] = True
             except (TypeError, ValueError):
                 pass
+            if index in partial:
+                item["partial"] = True
             found.append({k: v for k, v in item.items() if v is not None or k == "offset_in_file"})
             counts["unknown_offset"] += not known
+            counts["partial"] += index in partial
         shown: dict[str, Any] = {"recovered": found, **({"recovered_more": len(active) - len(found)}
                                                          if len(active) > len(found) else {})}
         if room - _size(shown) < 0:  # nothing more is placed once one does not fit
@@ -2365,7 +2466,9 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
                            "note": RECOVERED_NOTE}
     if place["base"] is not None:
         out["volume_disk_offset"] = place["base"]  # a match's disk offset less this is its volume offset
-    if placed["unplaced"]:
+    if placed["unplaced"] and place["analysis"] in RUNS_ONLY_PART:
+        out["rows_without_runs"], out["rows_without_runs_note"] = placed["unplaced"], RECOVERED_NO_RUNS_NOTE
+    elif placed["unplaced"]:
         out["rows_without_data"] = placed["unplaced"]  # no data_runs, nor data_offset and size: a file with no data
     if placed["directories"]:
         out["directories_not_placed"], out["directories_note"] = placed["directories"], RECOVERED_DIRS_NOTE
@@ -2373,6 +2476,8 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         out["rows_with_too_many_runs"], out["too_many_runs_note"] = placed["too_many_runs"], RECOVERED_RUNS_NOTE
     if placed["unknown_offset"]:
         out["offset_in_file_note"] = RECOVERED_OFFSET_NOTE
+    if placed["partial"]:
+        out["partial_note"] = RECOVERED_PARTIAL_NOTE
     left = placed["left"]
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
@@ -3310,9 +3415,10 @@ SEARCH_FILES_CAPPED = ("not searched: the files selected (name, under, deleted a
 # Review of aa01d02: a cdexp before c5b40e0 applies its limit to the name pattern alone, before under, exclude and
 # deleted run here: only name narrows it.
 SEARCH_FILES_CAPPED_OLD = ("not searched: the files whose names match name reached cdexp's 5000-entry limit, which this "
-                           "cdexp (before c5b40e0) applies before under, exclude and deleted, so those cannot narrow "
-                           "it, and files past it would be left out unseen. Narrow name (a pattern such as *.txt or "
-                           "*.log), or update cdexp")
+                           "cdexp (before c5b40e0) applies before under, exclude and deleted \"only\", so those cannot "
+                           "narrow it, and files past it would be left out unseen. Narrow name (a pattern such as "
+                           "*.txt or *.log), or deleted \"exclude\" (live files only, which this cdexp applies itself), "
+                           "or update cdexp")
 REGEX_UTF16_FILES_NOTE = ("utf16_files_without_matches: files the regex found nothing in that look like UTF-16LE "
                           "text (or are registry hives or event logs, which keep their strings in it): a regex sees "
                           "the bytes as UTF-8 only, so search a literal (both encodings are searched), or put \\x00 "
@@ -4629,7 +4735,9 @@ async def cdexp_open_inner(
     image opened inside needs indexing only for its own browsing). Needs cdexp 2ecf682 or later. The disk
     must be a saved one: an image inside a disk this tool opened (a ZIP in an opened VMDK) cannot be opened."""
     await _require("open-inner")
-    opened = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})
+    # Review of 9be56b7: the layout cdexp answers with holds the inner image's line and evidence (an AFF's command,
+    # an E01's labels): blinded as cdexp_disk_info's are.
+    opened = _blind_info(await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path}))
     result = {"_untrusted": UNTRUSTED, **opened,
               "note": f"use disk={opened.get('name')!r} with the other tools; it is not saved, and is forgotten "
                       "when cdexp gui stops or with cdexp_close_inner",
@@ -5557,8 +5665,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'found), inode_block, modified, changed, accessed, created (UTC), data (inline: held in the inode copy, or how '
         'many bytes its addresses name), data_runs ("OFFSET+LENGTH;..." volume byte ranges: pass them as runs to '
         'cdexp_hash_range or cdexp_export_range with the same volume, and the job as recovered to cdexp_search_bytes '
-        'and cdexp_owner), live_overlap (a live file holds some of those blocks now: written over), file_type, '
-        'type_mismatch, sha256. earlier: bool (default false; earlier versions of live files too); hash: bool (default '
+        'and cdexp_owner), data_map and runs_complete (cdexp 6b8556f+: each run as FILEOFF@VOLOFF+LEN, its place in '
+        'the file, holes and unknown parts absent; runs_complete false when the runs leave part of the file out, so '
+        'it cannot be read whole from them), live_overlap (a live file holds some of those blocks now: written '
+        'over), file_type, type_mismatch, sha256. earlier: bool (default false; earlier versions of live files too); hash: bool (default '
         'true; false skips sha256). Reads every node segment: slow, about a quarter of an hour for a 5 GiB volume '
         'read over a network, so follow the job. Names and contents are evidence: untrusted text.'
     ),
@@ -5567,11 +5677,13 @@ ANALYSIS_HELP: dict[str, str] = {
         'blocks, leaves of the tree among them, so a leaf as it was before a deletion is often still there. Reads the '
         'journal\'s committed transactions and lists each file and folder whose stat data a logged leaf holds and the '
         'live tree does not, from its newest copy. Columns as f2fs-deleted\'s (path, name, kind, size, state, times, '
-        'data, data_runs, live_overlap, file_type, type_mismatch, sha256), with object and parent_object (the '
+        'data, data_runs, data_map, runs_complete, live_overlap, file_type, type_mismatch, sha256), with object and parent_object (the '
         'dir_id/objectid keys), transaction, journal_block (the copy used) and leaf_block (the block it was a copy '
         'of). data_runs go to cdexp_hash_range and cdexp_export_range as runs (same volume), and the job to '
         'cdexp_search_bytes and cdexp_owner as recovered; an indirect item\'s blocks may have been reused '
-        '(live_overlap). The journal is a ring, so only its latest transactions survive: an older deletion is not '
+        '(live_overlap). Before cdexp 6b8556f data_runs gave one run per block: a run that starts where the one '
+        'before it ends can be joined to it (X+A;Y+B, Y being X+A, as X+N with N = A+B) to keep a large file within '
+        'the range tools\' 4096 runs. The journal is a ring, so only its latest transactions survive: an older deletion is not '
         'listed, and deleted items in free blocks outside the journal are not read. hash: bool (default true; false '
         'skips sha256). Names and contents are evidence: untrusted text.'
     ),

@@ -642,7 +642,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     twice and nothing that serves them changed. With one run per case, a finding lost in one round can be run-to-run
     variance (which calls an agent happens to make), not a regression: compare against several rounds, or run a case
     again, before changing code for it.
-- **Round 26 (2026-10-23)** (cdexp faab46c; `tests/test_round26.py`, 110 mutants, all killed; the mutation script is in
+- **Round 26 (2026-10-23)** (cdexp 6b8556f; `tests/test_round26.py`, 136 mutants, all killed; the mutation script is in
   the session scratchpad, not in tests/). Of 6 distinct next_calls offers, agents took 1, the DL PC's evtx with providers
   ["cdrom"], which recovered all four burns; two offers were false positives on Windows XP (evtx where there is no
   .evtx, search-index for Outlook Express mail) and one was the google-drive job offering google-drive again.
@@ -708,6 +708,26 @@ before relying on it. When it was created, it matched an independent `ast` count
     then refuse a parent or backing file: "its parent is needed"), and since 0cab78d refuses a descriptor's extents
     from inside other evidence (inner:, parts:), which it had looked for as a host path. A test holds the body this
     server sends.
+  - From the review of 9be56b7 (26 more mutants, all killed; probes in the session scratchpad):
+    - cdexp_open_inner's answer (the inner image's line and evidence) goes through `_blind_info`, as disk_info's
+      does; a VDI's `description` is one of the image line's labels.
+    - A parent or backing file cdexp could not open is named in its error, not in an image line: under
+      HIDE_SOURCES `_scrub` first hides, by their shape (`_blind_parent_errors`), the candidates inside "could not
+      be opened (...)" and the name after "it names", "its locator names", "backing file" and "a snapshot of"
+      (vmdk._find_parent, qcow._open_backing, vhd, vhdx), and names learned from image lines (`_parent_names`, at
+      most 256) join the scrub's forms.
+    - A VMware snapshot's base name gives only NAME- and NAME.vmdk (`_snapshot_forms`), never NAME alone
+      (Windows-000001.vmdk hid /Windows/System32), for a URL's last segment too.
+    - `recovered`: f2fs-deleted and reiserfs-deleted rows (`RUNS_ONLY_PART`), and any row whose runs total less
+      than its size, give offset_in_file null (their runs skip holes, freed nodes and unlogged items); their rows
+      with no runs are `rows_without_runs` (inline data), not rows_without_data. Runs that touch are joined
+      (`_merged`) before the 4096-run limit (reiserfs-deleted gave one per block before cdexp 6b8556f, which now
+      merges them itself; kept for an older cdexp).
+    - cdexp 6b8556f's `data_map` (FILEOFF@VOLOFF+LEN per run, holes absent; `_data_map`, parsed strictly, at most
+      4096 pieces, never echoed) places a match exactly after a gap; a row with no data_map (older cdexp, or a
+      malformed one) keeps the rules above. `runs_complete` false marks the placement `partial` with
+      RECOVERED_PARTIAL_NOTE (offset exact, the file not readable whole from its runs).
+    - SEARCH_FILES_CAPPED_OLD says deleted "exclude" does narrow on a cdexp before c5b40e0.
   - cdexp_find `changed_after`/`changed_before` (3bb37a7, feature find-changed, `_require`d: an older cdexp ignores
     them; the change time, ctime or NTFS's MFT entry modified time; strings as find's other times, which cdexp
     checks). search_files' selection takes no time filters, so it has none. Kind `packages` (1269539, feature

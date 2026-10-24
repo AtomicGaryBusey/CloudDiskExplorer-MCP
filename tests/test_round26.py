@@ -957,8 +957,9 @@ async def test_open_inner_names_qcow2():
 
 def test_a_vmware_snapshots_source_forms_name_its_base_disk():
     forms = srv._description_forms("/cases/VM disks/Case-Laptop-000002.vmdk")
-    assert {"Case-Laptop-000002.vmdk", "Case-Laptop-000002", "Case-Laptop"} <= forms
-    assert "Case-Laptop" not in srv._description_forms("/cases/Case-Laptop-flat.vmdk") - {"Case-Laptop-flat"}
+    assert {"Case-Laptop-000002.vmdk", "Case-Laptop-000002", "Case-Laptop-", "Case-Laptop.vmdk"} <= forms
+    assert "Case-Laptop" not in forms  # review of 9be56b7: never the bare name
+    assert "Case-Laptop-" not in srv._description_forms("/cases/Case-Laptop-flat.vmdk")
     assert srv._description_forms("parents:/cases/base#/cases/VM-000001.vmdk") >= {"VM-000001.vmdk", "base"}
 
 
@@ -1002,3 +1003,171 @@ def test_a_command_line_cut_at_a_pages_end_is_hidden_whole(cut):
 def test_a_raw_aff_says_cdexp_is_too_old_to_read_it(container, note):
     assert srv._container_note(container) == getattr(srv, note)
     assert "a3a9583" in srv.CONTAINER_AFF_NOTE and "not the disk inside" in srv.CONTAINER_AFF_NOTE
+
+
+# -- review of 9be56b7 ------------------------------------------------------------------------------------------------
+
+E01_LINE = "EnCase image (EWF-E01, 1 segment file; case number 'Case-4471'; examiner 'Ann'; acquired 2019-03-14)"
+
+
+@pytest.mark.parametrize("image, evidence", [
+    ("AFF image (4 pages of 16 MiB; command 'aimage /dev/sdb /cases/Case-4471/suspect.aff')",
+     [{"key": "case number", "value": "Case-4471"}, {"key": "command", "value": "aimage /dev/sdb /cases/Case-4471"}]),
+    (E01_LINE, [{"key": "case number", "value": "Case-4471"}, {"key": "examiner", "value": "Ann"}]),
+])
+async def test_open_inner_blinds_the_inner_images_line_and_evidence(call, monkeypatch, image, evidence):
+    async def post(*segments, body=None):
+        return {"name": "inner-1", "image": image, "evidence": [dict(e) for e in evidence],
+                "volumes": [{"label": "1", "fs_type": "ntfs"}]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["open-inner"])
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    out = await call("cdexp_open_inner", disk="case", volume="0", path="/x.img")
+    assert "Case-4471" not in json.dumps(out) and srv.HIDDEN_LABEL in out["image"]
+    assert all(e["value"] == srv.HIDDEN_LABEL for e in out["evidence"])
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV)
+    assert (await call("cdexp_open_inner", disk="case", volume="0", path="/x.img"))["image"] == image
+
+
+def test_a_blind_vdi_hides_its_description(monkeypatch):
+    line = "VirtualBox VDI, dynamic, 20.00 GiB, 1 MiB blocks, UUID 1234; description 'Case-4471 suspect laptop'"
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    shown = srv._blind_info({"image": line})["image"]
+    assert "Case-4471" not in shown and shown.endswith(f"description {srv.HIDDEN_LABEL}") and "UUID 1234" in shown
+
+
+@pytest.mark.parametrize("message, kept", [
+    ("cannot open disk 'case': its backing file could not be opened (/cases/Case-77/Case_base.qcow2: No such file); "
+     "it names 'Case_base.qcow2': unwritten clusters are its, so the image is not read without it",
+     "unwritten clusters are its"),
+    ("its backing file '/cases/Case-77/base.img' is needed", "is needed"),
+    ("a VMware snapshot (delta) disk whose parent could not be opened (/cases/Case-77/VM.vmdk: no such file; "
+     "/other/VM.vmdk: not a VMDK (x)); it names 'Case-77.vmdk'; give a folder to look in as parents:DIR#CHILD",
+     "give a folder to look in"),
+    ("a differencing VHD whose parent could not be opened (/cases/Case-77/p.vhd: missing); it names "
+     "relative=..\\Case-77\\p.vhd, absolute=C:\\Case-77\\p.vhd; give a folder to look in as parents:DIR#CHILD",
+     "give a folder to look in"),
+    ("a differencing VHDX whose parent could not be opened (no relative path); its locator names "
+     "relative_path=Case-77.vhdx; give a folder to look in as parents:DIR#CHILD", "give a folder"),
+    ("a VMware snapshot (delta) disk whose parent could not be opened (/cases/Case-77/VM.vmdk: gone)", "VMware"),
+])
+def test_a_blind_error_hides_a_parents_names_by_their_shape(monkeypatch, message, kept):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"case": "/cases/overlay.qcow2"})
+    shown = srv._scrub(message)
+    assert "Case" not in shown and "base.img" not in shown and kept in shown, shown
+    assert srv.PARENT_HIDDEN in shown
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV)
+    assert srv._scrub(message) == message
+
+
+def test_parent_names_learned_from_an_image_line_are_scrubbed_later(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"case": "/cases/overlay.qcow2"})
+    monkeypatch.setattr(srv, "_parent_names", set())
+    srv._blind_info({"image": "qcow2 version 3, 1.00 GiB; backing file '/srv/Golden-Image-Q.qcow2'"})
+    assert srv._parent_names == {"/srv/Golden-Image-Q.qcow2"}
+    assert "Golden-Image-Q" not in srv._scrub("reading Golden-Image-Q.qcow2 cluster 9 failed")
+    for i in range(srv.PARENT_NAMES_MAX + 3):
+        srv._learn_parents(f"backing file 'p{i}.img'")
+    assert len(srv._parent_names) == srv.PARENT_NAMES_MAX
+
+
+def test_a_url_sources_snapshot_forms_name_its_extents():
+    forms = srv._url_forms("https://example.org/cases/Case-Laptop-000001.vmdk", host_too=True, secret=False)
+    assert {"Case-Laptop-", "Case-Laptop.vmdk"} <= forms and "Case-Laptop" not in forms
+
+
+@pytest.mark.parametrize("source", ["/cases/Windows-000001.vmdk", "/cases/Windows 7-000001.vmdk"])
+def test_a_snapshots_base_name_does_not_hide_ordinary_words(monkeypatch, source):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"vm": source})
+    text = "product Windows 7 Professional; read /Windows/System32/config/SOFTWARE"
+    assert srv._scrub(text) == text
+    name = source.rsplit("/", 1)[1].rsplit("-", 1)[0]
+    assert name not in srv._scrub(f"cannot read {name}-s003.vmdk and {name}.vmdk")
+
+
+def _f2fs_rows():
+    return [{"path": "/data/a.jpg", "kind": "file", "size": 12288, "data_runs": "40960+4096;81920+4096"},
+            {"path": "/data/inline.txt", "kind": "file", "size": 100, "data_runs": None},
+            {"path": "/data/b.bin", "kind": "file", "size": 8192, "data_runs": "163840+4096;167936+4096"}]
+
+
+@pytest.mark.parametrize("analysis, known", [("f2fs-deleted", False), ("reiserfs-deleted", False),
+                                             ("fat-orphans", True)])
+def test_a_place_in_a_file_whose_runs_can_skip_pieces_is_not_known(analysis, known):
+    matches = [{"offset": 81930}, {"offset": 167946}]
+    counts = srv._place_recovered({"base": None, "analysis": analysis}, _f2fs_rows(), matches, 10 ** 6)
+    first, second = matches[0]["recovered"][0], matches[1]["recovered"][0]
+    assert first["offset_in_file"] is None  # 8192 of 12288 bytes have runs: the gap's place is not known
+    assert second["offset_in_file"] == (4106 if known else None)  # runs as long as the file
+    assert counts["unknown_offset"] == (1 if known else 2) and counts["unplaced"] == 1
+
+
+@pytest.mark.parametrize("analysis, key", [("f2fs-deleted", "rows_without_runs"), ("fat-orphans", "rows_without_data")])
+async def test_rows_held_inline_are_not_called_rows_without_data(monkeypatch, analysis, key):
+    async def get(*segments, params=None):
+        return {"total": 3, "rows": _f2fs_rows()}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await srv._recovered_in({"id": "1-1", "number": "1", "analysis": analysis, "volume": "0", "base": None},
+                                  [{"offset": 81930}], 10 ** 6)
+    assert out[key] == 1 and ("rows_without_data" in out) == (key == "rows_without_data")
+    assert (out.get("rows_without_runs_note") == srv.RECOVERED_NO_RUNS_NOTE) == (key == "rows_without_runs")
+    assert out["offset_in_file_note"] == srv.RECOVERED_OFFSET_NOTE and "f2fs-deleted" in srv.RECOVERED_OFFSET_NOTE
+
+
+def test_runs_one_per_block_are_joined_before_the_runs_limit():
+    blocks = ";".join(f"{4096 * (100 + i)}+4096" for i in range(5000))  # a 20 MB file, one run per block
+    rows = [{"path": "/big", "kind": "file", "size": 5000 * 4096, "data_runs": blocks}]
+    matches = [{"offset": 4096 * 100 + 4096 * 4000 + 7}]
+    counts = srv._place_recovered({"base": None, "analysis": "fat-orphans"}, rows, matches, 10 ** 6)
+    assert counts["too_many_runs"] == 0 and matches[0]["recovered"][0]["offset_in_file"] == 4096 * 4000 + 7
+    gaps = ";".join(f"{8192 * (100 + i)}+4096" for i in range(srv.RECOVERED_RUNS_MAX + 1))
+    counts = srv._place_recovered({"base": None, "analysis": "fat-orphans"},
+                                  [{"path": "/g", "kind": "file", "data_runs": gaps}], [{"offset": 1}], 10 ** 6)
+    assert counts["too_many_runs"] == 1
+    assert srv._merged([(0, 4), (4, 4), (10, 2), (12, 1), (0, 1)]) == [(0, 8), (10, 3), (0, 1)]
+    assert "joined" in srv.ANALYSIS_HELP["reiserfs-deleted"]
+
+
+def test_an_older_cdexps_capped_selection_says_deleted_exclude_narrows():
+    for words in ('deleted \\"exclude\\"', "applies itself", 'deleted \\"only\\"'):
+        assert words in json.dumps(srv.SEARCH_FILES_CAPPED_OLD), words
+
+
+# -- cdexp 6b8556f: data_map places a match exactly after a gap; runs_complete false is partial ------------------------
+
+def test_a_data_map_places_a_match_exactly_after_a_gap():
+    rows = [{"path": "/data/a.jpg", "kind": "file", "size": 12288, "data_runs": "40960+4096;81920+4096",
+             "data_map": "0@40960+4096;8192@81920+4096", "runs_complete": False},
+            {"path": "/data/b.bin", "kind": "file", "size": 8192, "data_runs": "163840+8192",
+             "data_map": "0@163840+8192", "runs_complete": True},
+            {"path": "/data/c.bin", "kind": "file", "size": 4096, "data_runs": "200704+4096",
+             "data_map": "0@200704+4096;x", "runs_complete": True}]  # a malformed map: the runs, unknown place
+    matches = [{"offset": 81930}, {"offset": 167946}, {"offset": 200710}]
+    counts = srv._place_recovered({"base": None, "analysis": "f2fs-deleted"}, rows, matches, 10 ** 6)
+    first, second, third = (m["recovered"][0] for m in matches)
+    assert first["offset_in_file"] == 8202 and first["partial"] is True  # the hole before it is not counted in
+    assert second["offset_in_file"] == 4106 and "partial" not in second
+    assert third["offset_in_file"] is None
+    assert counts["partial"] == 1 and counts["unknown_offset"] == 1
+    assert srv._data_map({"data_map": ";".join(["0@0+1"] * (srv.RECOVERED_RUNS_MAX + 1))}) is None
+    assert srv._data_map({"data_map": "1@2+3"}) == [(1, 2, 3)] and srv._data_map({"data_map": "-1@2+3"}) is None
+
+
+async def test_partial_rows_get_their_note(monkeypatch):
+    rows = [{"path": "/a", "kind": "file", "size": 12288, "data_map": "8192@81920+4096", "runs_complete": False}]
+
+    async def get(*segments, params=None):
+        return {"total": 1, "rows": rows}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await srv._recovered_in({"id": "1-1", "number": "1", "analysis": "reiserfs-deleted", "volume": "0",
+                                   "base": None}, [{"offset": 81921}], 10 ** 6)
+    assert out["partial_note"] == srv.RECOVERED_PARTIAL_NOTE and "offset_in_file_note" not in out
+    for kind in ("f2fs-deleted", "reiserfs-deleted"):
+        assert "data_map" in srv.ANALYSIS_HELP[kind] and "runs_complete" in srv.ANALYSIS_HELP[kind]
+    assert "81920" not in json.dumps(out)  # the map is never echoed
