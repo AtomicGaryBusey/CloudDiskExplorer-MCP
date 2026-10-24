@@ -453,6 +453,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   doc-meta note named NIST, the Data Leakage PC, Q32 and event 133 there, which told the eval's agents the answer (the
   burn scores of rounds 20-21 are not blind). Agent-visible text is generic guidance and names no case, image, answer
   key, question number or count from a case; `test_no_agent_visible_text_names_an_evaluation_case` enforces it.
+  **And a second correction (round 32):** the notes, whys and journal help said the mastered type makes the
+  DAT/FIL/POST#####.tmp files *in* Burn\Burn ("journal under that folder"). Round 32's agent ran the journal by name
+  and found all twelve in the user's AppData\Local\Temp (confirmed in that transcript's journal rows), and said a
+  server note had placed them wrongly. Q32 names Burn\Burn only as the burning folder; the folder for the working files
+  was this server's own reading, never checked against the image, which is the lesson above applied to ourselves.
+  Agent-visible text now says: Burn\Burn ("Temporary Burn Folder") holds copies of the files waiting to be written; the
+  working files are made in the user's temporary folder while a disc is written; search the journal by those names with
+  no `under` (under Burn\Burn leaves them out). `_journal_leaves_out_burn` follows: an `under` of Burn\Burn leaves them
+  out, one of AppData\Local\Temp or an ancestor keeps them.
 - Round 19 (2026-10-23, the best round: no inventions, DL PC burns reconstructed against the key's real timeline):
   cdexp_job_results `distinct` (value counts, paged; with where); MAIL_NOTE names the folder to pass (files passed by
   name are the only ones read: the Hacking Case agent passed two .dbx and got 1 message); `waited_seconds`;
@@ -976,7 +985,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     fitted to the page, beside drive_only_here (`_drive_rows`, from `_few_rows`).
   - The volumes where the staging journal was offered are remembered (`_burn_seen`, set in `_next_calls`). A journal job
     this server started there whose options leave the staging files out (`_journal_leaves_out_burn`: an under not on the
-    way to or inside a Burn/Burn, names missing a staging name by fnmatch, an exclude matching a staging path, a ref)
+    way to or inside a Burn/Burn (wrong: round 32 made it the user's AppData/Local/Temp), names missing a staging name by fnmatch, an exclude matching a staging path, a ref)
     offers it again on its status and its results at offset 0 (`_journal_burn_again`), with the narrower-run why. The
     coverage logic never treated the Desktop journal as covering it; the gap was that a journal's own pages offer no journal.
   - sticky-notes rows shown (rows_here, cdexp_job_results) carry `sticky_note` (STICKY_ROWS_NOTE: the note's own words,
@@ -1026,6 +1035,39 @@ before relying on it. When it was created, it matched an independent `ast` count
       - Its check-image summary carries only the image line (make, model, serial, acquired, tool), as an AFF's does.
   - Not done (scorer's items 4, 10, 11): a count for search-index's payoff (needs cdexp), a where_note on JSON cells,
     check-archive with path.
+- **Round 32 (2026-10-24, server b9ddb76):** next_calls 14 offered, 9 taken (all exact), 0 false positives, none after
+  the same call ran. The burn journal ran on its first offer and found all four burns' DAT/FIL/POST sets, with the key's
+  names; the mastered type was named. The sticky note was run and dropped again. From its friction
+  (`tests/test_round32.py`; 30 mutants, all killed; the script is in the session scratchpad):
+  - The Burn\Burn misplacement corrected (the burn bullet above): BURN_NOTE (and its XP, again and CD-ROM forms),
+    BURN_SETTING_NOTE, the journal-burn and evtx whys, JOURNAL_BURN_COST, the narrower-run tail, the journal help and
+    APPDATA_EVIDENCE. `BURN_STAGING_PATH` is `/Users/user/AppData/Local/Temp/`; `_UNDER_HOLDS_BURN` holds the root, a
+    users' folder, a user's folder, AppData, AppData/Local and AppData/Local/Temp (not below it: the files are made in it).
+  - A finished sticky-notes job with notes that have text starts with `sticky_text_rows` (or `sticky_text_rows_at_least`
+    when not every row was read) and `sticky_found_note` (STICKY_FOUND_NOTE), before the job's id and status; the
+    started result hoists them right after `_untrusted` (`STICKY_TOP`). A count and fixed text only; the note stays in
+    rows_here.
+  - SEARCH_ON_VOLUME_WHY said the offered search-index call names the files the volume no longer holds; that call
+    passes stores ["mapi15"], and cdexp sets on_volume on file items only. It now says a run without stores lists the
+    index's files with on_volume, and that the index can give files and mail the volume or the store no longer holds.
+    Citing a search-index job's on_volume counts on mail results was skipped: no offer is made once search-index ran,
+    and those counts are in that job's own notes (the scorer's count of index items not in the store is cdexp's item).
+  - The shadow copy's google-drive why adds when the copy was made (`SHADOW_MADE_WHY`), read from cdexp's own note on
+    the deleted databases ("LABEL@vssN (made TIME)", `_shadow_made`: only that note, only that label, only a UTC
+    timestamp).
+  - clock-changes-zone's why says a zone change does not set the clock and that Security 4616 records the clock itself
+    being set (old and new times, the process); the XP evtx why leads with the System log's DHCP entries naming the
+    address the machine was given (generic, hedged "can": no XP evtx run in any transcript checked it on an image).
+  - `_once` (in `cdexp_errors`): a server note (a key ending in _note) of at least 150 characters that a page already
+    gave whole is given as "the same note as PATH"; rows and rows_here are never touched.
+  - cdexp_find and cdexp_ls with types (or type_mismatch) and fields add file_type and type_mismatch to the fields
+    (`_typed_fields`; round 32's find with fields returned no type, silently).
+  - cdexp_search_bytes `hex: true`: each pattern is pairs of hex digits, spaces allowed, searched as those bytes
+    (latin-1, case-sensitive; not with regex or other encodings; no free-search pointer).
+  - A finished journal with summary carries cdexp's summary.text as `summary_text` (scrubbed; past 12,000 characters
+    cut, with `summary_text_cut` pointing to cdexp_job_result_text).
+  - Not done: XP evtx from cdexp_network, packages from an IRC port, jump list order, journal rename chains, find
+    pattern lists (scorer's items 6, 7, 9-11).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

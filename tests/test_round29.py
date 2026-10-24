@@ -226,7 +226,7 @@ async def test_a_narrower_journal_is_named_in_the_staging_offers_why(monkeypatch
     offer = next(c for c in out["next_calls"] if c["arguments"]["kind"] == "journal")
     assert offer["arguments"] == LIFECYCLES_BURN  # a real cdexp declares journal-lifecycles (item 7)
     assert offer["why"] == (srv.NEXT_WHY["journal-burn"] + srv.BURN_LIFECYCLES_WHY + ". An earlier journal run here was limited by `under` "
-                            "(to one folder); this call reads the staging files' names anywhere on the volume")
+                            "(to one folder); " + srv.NARROWER_TAIL["journal-burn"])
     assert EVIDENCE not in json.dumps(out)
 
 

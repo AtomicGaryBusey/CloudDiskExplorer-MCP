@@ -113,8 +113,9 @@ async def test_the_case_check_fails_when_a_name_is_put_back(monkeypatch):
 
 
 def test_burn_guidance_is_generic_and_still_says_how():
-    for words in ("DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp", "journal under that folder", 'providers ["cdrom"]',
-                  "not by one event ID"):
+    # Round 32, item 1: "journal under that folder" (Burn/Burn) was wrong: the working files are in the user's Temp.
+    for words in ("DAT#####.tmp", "FIL#####.tmp", "POST#####.tmp", "AppData/Local/Temp", "no under",
+                  'providers ["cdrom"]', "not by one event ID"):
         assert words in srv.BURN_NOTE
     assert not re.search(r"\b1[13]3\b", srv.BURN_NOTE + srv.ANALYSIS_HELP["evtx"] + srv.EVTX_IDS_NOTE
                          + " ".join(srv.TRIAGE_NTFS))

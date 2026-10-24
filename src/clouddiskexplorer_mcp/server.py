@@ -309,7 +309,7 @@ def cdexp_errors(fn):
             await _learn_sources(force=_saved_sources is not None and any(
                 isinstance(n, str) and n not in _saved_sources for n in named))
         try:
-            return await fn(*args, **kwargs)
+            return _once(await fn(*args, **kwargs))
         except CdexpApiError as exc:
             if exc.code not in LEARN_SKIPPED:
                 await _learn_sources(force=True)
@@ -320,6 +320,37 @@ def cdexp_errors(fn):
             raise ToolError(_scrub(str(exc))) from None
 
     return wrapper
+
+
+# Round 32, item 6: a page gave one long note per item (an agree_note on five file_types items, a utf16_note on each
+# value of a key). This server's notes are the keys ending in _note; one of at least ONCE_MIN characters that a page
+# already gave whole is given as a pointer to the first. cdexp's rows (rows, rows_here) are evidence, never touched.
+ONCE_MIN = 150
+ONCE_SKIP = frozenset({"rows", "rows_here"})
+
+
+def _once(result: Any) -> Any:
+    seen: dict[str, str] = {}
+
+    def walk(value: Any, at: str) -> Any:
+        if isinstance(value, dict):
+            out = {}
+            for k, v in value.items():
+                here = f"{at}.{k}" if at else str(k)
+                if isinstance(k, str) and k.endswith("_note") and isinstance(v, str) and len(v) >= ONCE_MIN:
+                    if v in seen:
+                        v = f"the same note as {seen[v]}"
+                    else:
+                        seen[v] = here
+                elif k not in ONCE_SKIP:
+                    v = walk(v, here)
+                out[k] = v
+            return out
+        if isinstance(value, list):
+            return [walk(v, f"{at}[{i}]") for i, v in enumerate(value)]
+        return value
+
+    return walk(result, "") if isinstance(result, dict) else result
 
 
 def _visible(text: str) -> str:
@@ -1164,6 +1195,15 @@ def _fit(entries: list[dict[str, Any]], budget: int = PAGE_BUDGET) -> list[dict[
     return entries
 
 
+# Round 32, item 6: find with types: true and fields that left out file_type returned no type, silently.
+TYPE_FIELDS = ("file_type", "type_mismatch")
+
+
+def _typed_fields(fields: list[str] | None) -> list[str] | None:
+    """fields with the type fields added, when fields are chosen and types were asked for."""
+    return [*fields, *(f for f in TYPE_FIELDS if f not in fields)] if fields else fields
+
+
 def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[str, Any]:
     """An entry as asked for: just `fields` (path always), else every field, else the summary."""
     if fields:
@@ -1208,6 +1248,7 @@ async def cdexp_ls(
     typed = {"types": 1} if types else {}
     if types:
         await _require("file-types", "a21ac27")
+        fields = _typed_fields(fields)
     if deleted == "only":
         rows: list[dict[str, Any]] = []
         scanned = 0
@@ -1360,19 +1401,27 @@ BURN_FOLDER = "/microsoft/windows/burn/burn"
 # Round 28, item 3: "a burn is still an inference" was copied into a report as "the burn itself is an inference", and
 # Explorer's CD Burning setting (Live File System, its key written after the last burn) was read as the earlier burns'
 # method. What establishes a burn, and what the setting's time dates, are said instead.
-BURN_NOTE = ("these rows point to a CD or DVD written with Windows' own burning (a staging folder under a user's "
-             "AppData/Local/Microsoft/Windows/Burn/Burn). The mastered type (a CD/DVD player disc) stages each "
-             "burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp, created before the burn "
-             "and removed as it ends: list them with cdexp_run_analysis kind journal under that folder (or name "
-             "[\"DAT*.tmp\", \"FIL*.tmp\", \"POST*.tmp\"]), and the disc records with kind evtx, providers "
+# Round 32, item 1: these notes said the DAT/FIL/POST#####.tmp files are made in Burn\Burn. On that image the journal
+# puts all twelve in the user's AppData/Local/Temp (round 32's agent found them there by name, and said so in its
+# friction); Q32 names Burn\Burn only as the burning folder. Burn\Burn (the Temporary Burn Folder) holds copies of the
+# files waiting to be written; the working files are made in the user's temporary folder while a disc is written.
+BURN_WORKING = ("While a disc of the mastered type (a CD/DVD player disc) is written, Windows' burning makes working "
+                "files named DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the user's temporary folder (by default "
+                "AppData/Local/Temp), not in Burn/Burn, and removes them as it ends")
+BURN_JOURNAL_CALL = ("list them with cdexp_run_analysis kind journal, name [\"DAT*.tmp\", \"FIL*.tmp\", "
+                     "\"POST*.tmp\"] and no under (under Burn/Burn leaves them out)")
+BURN_NOTE = ("these rows point to a CD or DVD prepared with Windows' own burning: a user's "
+             "AppData/Local/Microsoft/Windows/Burn/Burn (its Temporary Burn Folder) holds copies of the files "
+             "waiting to be written to a disc. " + BURN_WORKING + ": " + BURN_JOURNAL_CALL
+             + "; and the disc records with kind evtx, providers "
              "[\"cdrom\"] (System log; filter by the provider, not by one event ID; its decoded column, where cdexp "
              "gives it, names the drive taken for exclusive access and its caller). The cdrom provider's "
-             "exclusive-access records, with staging files created and removed around their times, support a burn "
+             "exclusive-access records, with those working files created and removed around their times, support a burn "
              "by Windows' own burning, mastered type; the caller's name alone is an inference (the locking program "
              "chooses it). Explorer's CD Burning setting (kind explorer, "
              "DefaultToMastered) is the type offered for the next disc: its key_written dates when that key was last "
              "written, not the type of burns made before it. The other type (like a USB flash drive, Live File "
-             "System) stages no files and is timed by the disc's own file system")
+             "System) writes each file to the disc as it is added, and is timed by the disc's own file system")
 
 
 # cdexp 8f833bf's recycle-bin contents_kind for contents only in a shadow copy: "not on the volume; in shadow copy
@@ -1435,18 +1484,20 @@ def _shadow_note(rows: list[Any]) -> dict[str, str]:
 # Round 22: shortcuts to a disc that was only read (an installer CD on an older Windows) got BURN_NOTE, which says
 # the rows point to a disc written. A CD-ROM target alone says a disc was read; the staging folder says one was burned.
 BURN_CDROM_NOTE = ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
-                   "written. A disc burned with Windows' own burning (mastered type) leaves a staging folder under a "
-                   "user's AppData/Local/Microsoft/Windows/Burn/Burn (DAT#####.tmp, FIL#####.tmp and POST#####.tmp: "
-                   "cdexp_run_analysis kind journal under that folder) and System log records of kind evtx with "
-                   "providers [\"cdrom\"]; the two together at the same times support a burn here")
+                   "written. Windows' own burning keeps copies of the files waiting to be written in a user's "
+                   "AppData/Local/Microsoft/Windows/Burn/Burn; a mastered burn makes working files DAT#####.tmp, "
+                   "FIL#####.tmp and POST#####.tmp in the user's temporary folder (AppData/Local/Temp) as it writes "
+                   "(cdexp_run_analysis kind journal with those names and no under), and System log records of kind "
+                   "evtx with providers [\"cdrom\"]; the two together at the same times support a burn here")
 
 
 # Round 26: burn_note came whole on every page of one job (some 600 characters each time). It is given whole once per
 # job (its first page or status that calls for it), and after that as this short reference.
-BURN_NOTE_AGAIN = ("as burn_note said in full earlier for this job: these rows are under Windows' own burning staging "
-                   "folder (Burn/Burn); time the burns with kind journal under that folder and kind evtx with "
-                   "providers [\"cdrom\"]: the two together support each burn; the CD Burning setting's time dates "
-                   "the setting, not earlier burns")
+BURN_NOTE_AGAIN = ("as burn_note said in full earlier for this job: Burn/Burn holds files waiting to be burned; a "
+                   "mastered burn's working files (DAT, FIL and POST#####.tmp) are made in the user's temporary "
+                   "folder (AppData/Local/Temp): time the burns with kind journal by those names, with no under, and "
+                   "kind evtx with providers [\"cdrom\"]: the two together support each burn; the CD Burning "
+                   "setting's time dates the setting, not earlier burns")
 BURN_CDROM_NOTE_AGAIN = ("as burn_note said in full earlier for this job: a CD or DVD target shows a disc was read, "
                          "not that one was written here")
 BURN_NOTED_MAX = 1000
@@ -1477,16 +1528,16 @@ def _burn_note(rows: list[Any], job_id: str | None = None) -> dict[str, str]:
 # Round 27: on Windows XP (no /Windows/System32/winevt/Logs) the CD-ROM note still named evtx with providers cdrom.
 # evtx reads XP's .evt logs too where cdexp declares evtx-evt (4883b8f), but the cdrom provider's burn records are
 # Vista-and-later ones: where the volume's check says it has no winevt/Logs, the burn notes leave that pointer out.
-BURN_NOTE_XP = ("these rows point to a CD or DVD written with Windows' own burning (a staging folder under a user's "
-                "AppData/Local/Microsoft/Windows/Burn/Burn). The mastered type (a CD/DVD player disc) stages each "
-                "burn's files in that folder as DAT#####.tmp, FIL#####.tmp and POST#####.tmp, created before the burn "
-                "and removed as it ends: time the burns with cdexp_run_analysis kind journal under that folder (or "
-                "name [\"DAT*.tmp\", \"FIL*.tmp\", \"POST*.tmp\"]); this volume has no Vista-or-later event logs "
+BURN_NOTE_XP = ("these rows point to a CD or DVD prepared with Windows' own burning: a user's "
+                "AppData/Local/Microsoft/Windows/Burn/Burn (its Temporary Burn Folder) holds copies of the files "
+                "waiting to be written to a disc. " + BURN_WORKING + ": " + BURN_JOURNAL_CALL
+                + "; this volume has no Vista-or-later event logs "
                 "(/Windows/System32/winevt/Logs), where the cdrom provider's records of burns are kept. Explorer's CD "
                 "Burning setting's key_written dates when that setting was last written, not the type of earlier "
                 "burns")
-BURN_NOTE_AGAIN_XP = ("as burn_note said in full earlier for this job: these rows are under Windows' own burning "
-                      "staging folder (Burn/Burn); time the burns with kind journal under that folder")
+BURN_NOTE_AGAIN_XP = ("as burn_note said in full earlier for this job: Burn/Burn holds files waiting to be burned; a "
+                      "mastered burn's working files (DAT, FIL and POST#####.tmp) are made in the user's temporary "
+                      "folder (AppData/Local/Temp): time the burns with kind journal by those names, with no under")
 BURN_CDROM_NOTE_XP = ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
                       "written")
 
@@ -1496,9 +1547,10 @@ BURN_CDROM_NOTE_XP = ("these rows' targets are on a CD or DVD drive: that shows 
 BURN_SETTING_NOTE = ("the CD Burning row's DefaultToMastered is the type Windows offers for the next disc unless "
                      "asked: its key_written is when a value of that key was last written (the setting chosen, or the "
                      "writer), so it dates that choice, not the type of burns made before it. An earlier burn's type "
-                     "shows in its own traces: a mastered burn stages DAT#####.tmp, FIL#####.tmp and POST#####.tmp in "
-                     "a user's AppData/Local/Microsoft/Windows/Burn/Burn (kind journal) at the times of the System "
-                     "log's cdrom records (kind evtx, providers [\"cdrom\"]); a Live File System disc stages none")
+                     "shows in its own traces: a mastered burn makes DAT#####.tmp, FIL#####.tmp and POST#####.tmp in "
+                     "the user's temporary folder, AppData/Local/Temp (kind journal by those names), at the times of "
+                     "the System log's cdrom records (kind evtx, providers [\"cdrom\"]); a Live File System disc is "
+                     "timed by its own file system instead")
 
 
 def _burn_setting_note(rows: list[Any]) -> dict[str, str]:
@@ -1547,8 +1599,9 @@ SEARCH_INDEX_COST = ("; cost: it reads one file, the index (Windows.edb), once; 
 STICKY_COST = ("; cost: seconds, since it reads only each user's StickyNotes.snt (small files); it gives each note's "
                "text with its times as rows, and a job of 1 to 5 rows carries them in its own result")
 JOURNAL_BURN_COST = ("; cost: one pass over the volume's change journal, keeping only those three name patterns, so it "
-                     "gives few rows: each staging file's creation and removal times, which bracket a burn (a journal "
-                     "run filtered by other names, or by a time window, leaves these files out)")
+                     "gives few rows: each working file's creation and removal times, which bracket a burn (a journal "
+                     "run filtered by other names, by a time window, or under a folder that does not hold the user's "
+                     "temporary folder, Burn/Burn included, leaves these files out)")
 CLOCK_CHANGES_WHAT = ("Windows logs each change of its own clock (System Kernel-General 1, Security 4616): "
                       "clock-changes lists every one, with the jump's size and, from 4616, the process and account "
                       "that made it, so that times written before a clock was set right are read in the clock they "
@@ -1556,7 +1609,12 @@ CLOCK_CHANGES_WHAT = ("Windows logs each change of its own clock (System Kernel-
 CLOCK_CHANGES_COST = "; cost: one pass over the System and Security logs; it gives one row per change, large ones (over 60 s) marked"
 # cdexp 21c1194 (round 31): search-index's on_volume says, for each indexed file, whether the volume still holds it.
 SEARCH_ON_VOLUME_FEATURE = "search-index-on-volume"
-SEARCH_ON_VOLUME_WHY = "; it also says which indexed files the volume no longer holds"
+# Round 32, item 3: that why said the offered call itself names the files the volume no longer holds; it passes
+# stores ["mapi15"], which keeps mail items only, and on_volume is set on file items (cdexp ops._OnVolume). What the
+# index gives beyond the store is said instead, in generic words.
+SEARCH_ON_VOLUME_WHY = ("; run again without stores, it also lists the index's files, and on_volume marks those the "
+                        "volume no longer holds: the index can give files and mail the volume or the store no longer "
+                        "holds")
 NEXT_WHY = {
     # Round 27: cdexp now fills recovered messages from the index (body_format "text (Windows Search's index)"), so
     # "recovered here with no text" no longer named a gap the page showed. What mail cannot show is said instead.
@@ -1576,14 +1634,15 @@ NEXT_WHY = {
                                   "index file alone" + SEARCH_INDEX_COST),
     "evtx": ("the System log's disc records (provider cdrom), which time each disc burned with Windows' own burning; "
              "their decoded column, where cdexp gives it, names the drive's exclusive access and its caller (burning "
-             "programs take it while they write; the name alone is an inference): with the staging folder's files "
+             "programs take it while they write; the name alone is an inference): with the burn's working files "
              "in the journal at the same times, they support each burn; no time window is needed"),
     # Round 28, item 3: the journal under Burn\Burn was prose in burn_note and never run. Fixed name patterns, never a
     # path from the rows (a user folder's name is evidence).
-    "journal-burn": ("the journal's records of Windows' own burning staging files (DAT#####.tmp, FIL#####.tmp and "
-                     "POST#####.tmp, created in a user's AppData/Local/Microsoft/Windows/Burn/Burn before each "
-                     "mastered burn and removed as it ends; the same names elsewhere are other programs' files): with "
-                     "the System log's cdrom records at the same times, they support each burn and date its files"
+    "journal-burn": ("the journal's records of the working files Windows' own burning makes while it writes a "
+                     "mastered disc (DAT#####.tmp, FIL#####.tmp and POST#####.tmp, made in the user's temporary "
+                     "folder, AppData/Local/Temp, not in Burn/Burn, which holds the copies waiting to be written; "
+                     "removed as the burn ends; other programs can use such names too): with the System log's cdrom "
+                     "records at the same times, they support each burn and date it"
                      + JOURNAL_BURN_COST),
     # Review of 6695436: a CD-ROM target alone says a disc was read (BURN_CDROM_NOTE), not burned.
     "evtx-read": ("the System log's disc records (provider cdrom): these rows show a disc was read here, and the "
@@ -1632,7 +1691,9 @@ NEXT_WHY = {
     "evtx-evt": ("this volume has no Vista-or-later event logs, and holds Windows XP's .evt logs in "
                  "/Windows/System32/config (SysEvent.Evt, SecEvent.Evt, AppEvent.Evt): evtx reads them with no options. "
                  # Round 31, item 6: offered on the XP laptop and declined, while the agent's open question was the
-                 # adapter's address. The payoff in generic words.
+                 # adapter's address. The payoff in generic words. Round 32, item 5: declined again (5th round), the
+                 # report calling that address not determinable: the gain is named first, as an address.
+                 "The System log's DHCP entries can name the address this machine was given. "
                  "XP's System log can name the machine's network configuration (DHCP leases with IP addresses) and "
                  "services; its Security log logons; each with its time, and logs cleared and shutdowns too; cost: "
                  "seconds to a few minutes, by the logs' size"),
@@ -1641,8 +1702,12 @@ NEXT_WHY = {
                    "visited, with their times, and other browsers' history too; cost: seconds, by the files' size"),
     # Round 31, item 5: a desktop's clock set forward (Security 4616) was missed three rounds running; clock_note on the
     # time-zone result is prose, and agents act on calls.
+    # Round 32, item 5: declined where the zone history seemed to answer it (a desktop's clock set forward, 4th
+    # round): a zone change is not the clock being set, and 4616 is what records that.
     "clock-changes-zone": ("this volume's time-zone history shows the zone changed, or a run logged out of time order; "
-                           + CLOCK_CHANGES_WHAT + CLOCK_CHANGES_COST),
+                           "a zone change does not set the clock: Security 4616 records the system clock itself "
+                           "being set, with old and new times and the process; " + CLOCK_CHANGES_WHAT
+                           + CLOCK_CHANGES_COST),
     "clock-changes": ("these rows' times were stamped by the machine's own clock; " + CLOCK_CHANGES_WHAT
                       + CLOCK_CHANGES_COST),
     "index-shadow": ("this shadow copy is not indexed yet, and every analysis needs its volume's index: index it "
@@ -2076,9 +2141,30 @@ def _drive_gone(summary: Any) -> bool:
     return isinstance(notes, list) and any(isinstance(n, str) and any(m in n for m in GDRIVE_GONE_MARKS) for n in notes)
 
 
-async def _shadow_calls(disk: str, volume: str) -> list[dict[str, Any]]:
+# Round 32, item 4: the shadow copy's google-drive was declined three rounds running. cdexp's note on the deleted
+# databases names each copy with when it was made ("LABEL@vssN (made 2015-01-01T00:00:00Z)", ops.run_google_drive's
+# shadows_hint): that time, a UTC timestamp and nothing else, goes into the copy's why. Matched as data, never a path.
+SHADOW_MADE_WHY = ("; cdexp's note on the deleted databases gives this copy as made {time} (UTC): compare that with "
+                   "their deletion in this job's rows")
+_MADE = r" \(made ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\)"
+
+
+def _shadow_made(summary: Any, label: str) -> str | None:
+    """When cdexp's google-drive notes on deleted databases say the shadow copy `label` was made, else None."""
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    rx = re.compile(r"(?:^|[\s,])" + re.escape(label) + _MADE)
+    for note in notes if isinstance(notes, list) else []:
+        if isinstance(note, str) and GDRIVE_GONE_MARKS[0] in note:
+            found = rx.search(note)
+            if found:
+                return found[1]
+    return None
+
+
+async def _shadow_calls(disk: str, volume: str, summary: Any = None) -> list[dict[str, Any]]:
     """google-drive on each shadow copy of the volume cdexp lists (LABEL@vssN, oldest first, at most
-    SHADOW_CALLS_MAX), each after the call indexing it when its index is not built yet."""
+    SHADOW_CALLS_MAX), each after the call indexing it when its index is not built yet; with the copy's creation
+    time where cdexp's notes in `summary` give it."""
     info, _ = await client.get("disks", disk)
     shadow = re.compile(re.escape(volume) + r"@vss([0-9]{1,6})")
     labels = sorted((v["label"] for v in info.get("volumes", []) if isinstance(v, dict)
@@ -2092,7 +2178,11 @@ async def _shadow_calls(disk: str, volume: str) -> list[dict[str, Any]]:
             if exc.code != "not_indexed":
                 continue
             calls.append(_next_call(disk, label, "index-shadow"))
-        calls.append(_next_call(disk, label, "google-drive-shadow"))
+        call = _next_call(disk, label, "google-drive-shadow")
+        made = _shadow_made(summary, label)
+        if made:
+            call["why"] += SHADOW_MADE_WHY.format(time=made)
+        calls.append(call)
     return calls
 
 
@@ -2202,7 +2292,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             if disk is None and job_id is not None:
                 disk, volume = await _job_place(job_id)
             if isinstance(disk, str) and isinstance(volume, str) and volume:
-                for call in await _shadow_calls(disk, volume):
+                for call in await _shadow_calls(disk, volume, summary):
                     await add(call)
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
@@ -2350,7 +2440,7 @@ def _covered(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str,
 
 # Round 29, item 7: the staging journal as one row per staging file (created and deleted), where cdexp declares
 # lifecycles. The same names' records, already run, cover it: their rows hold the same times.
-BURN_LIFECYCLES_WHY = "; lifecycles gives one row per staging file, with when it was created and deleted"
+BURN_LIFECYCLES_WHY = "; lifecycles gives one row per working file, with when it was created and deleted"
 
 
 def _records_view(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -2368,13 +2458,13 @@ def _records_view(arguments: dict[str, Any]) -> dict[str, Any]:
 # started there whose options leave the staging files out offers it again, with what that run was limited by.
 BURN_SEEN_MAX = 256
 _burn_seen: dict[tuple[str, str], bool] = {}
-# What the staging files' names and folder look like, for testing a journal's options against them (any user).
+# What the working files' names and folder look like, for testing a journal's options against them (any user).
+# Round 32, item 1: they are made in the user's temporary folder, not in Burn/Burn (which holds the copies to burn).
 BURN_STAGING_NAMES = ("DAT00001.tmp", "FIL00001.tmp", "POST00001.tmp")
-BURN_STAGING_PATH = "/Users/user/AppData/Local/Microsoft/Windows/Burn/Burn/"
-# A journal's under that holds the staging folder of some user: the volume's root, a users' folder, or a folder on
-# the way to (or inside) Burn/Burn.
-_UNDER_HOLDS_BURN = re.compile(r"(?:/(?:users|documents and settings)(?:/[^/]+(?:/appdata(?:/local(?:/microsoft"
-                               r"(?:/windows(?:/burn(?:/burn(?:/.*)?)?)?)?)?)?)?)?)?")
+BURN_STAGING_PATH = "/Users/user/AppData/Local/Temp/"
+# A journal's under that holds the temporary folder of some user: the volume's root, a users' folder, or a folder on
+# the way to AppData/Local/Temp (the files are made in it, not below it; under Burn/Burn leaves them out).
+_UNDER_HOLDS_BURN = re.compile(r"(?:/(?:users|documents and settings)(?:/[^/]+(?:/appdata(?:/local(?:/temp)?)?)?)?)?")
 
 
 _PATTERN_USER = re.compile(r"(?i)/users/([^/]+)/")
@@ -2387,9 +2477,10 @@ def _note_burn(disk: str, volume: str) -> None:
 
 
 def _journal_leaves_out_burn(options: dict[str, Any]) -> bool:
-    """Whether a journal run with these options leaves out some of Windows' burning staging files: an under that
-    does not hold a Burn/Burn folder, names that miss a staging name (as cdexp's journal matches names: fnmatch,
-    ignoring case), an exclude matching a staging path, or one entry's records (ref)."""
+    """Whether a journal run with these options leaves out some of Windows' burning working files: an under that
+    does not hold a user's AppData/Local/Temp (Burn/Burn does not), names that miss a working file's name (as
+    cdexp's journal matches names: fnmatch, ignoring case), an exclude matching one's path, or one entry's records
+    (ref)."""
     under = options.get("under")
     # As cdexp's journal reads it (review of bed4218): only "/" is stripped, a backslash is part of a name.
     if isinstance(under, str) and under.strip("/"):
@@ -2463,7 +2554,8 @@ NARROWED_BY = {
 OUTPUT_ONLY = frozenset({"text"})
 # What the offered call reads that such a run did not, for the whys that have their own words.
 NARROWER_TAIL = {
-    "journal-burn": "this call reads the staging files' names anywhere on the volume",
+    "journal-burn": ("this call reads those working files' names anywhere on the volume, the user's temporary "
+                     "folder (AppData/Local/Temp) included, where they are made"),
 }
 NARROWER_TAIL_DEFAULT = "this call has no such limit"
 
@@ -2767,6 +2859,7 @@ async def cdexp_find(
     if types or type_mismatch:
         await _require("file-types", "a21ac27")  # an older cdexp ignores them: no types, or every file, unfiltered
         extra = {"types": 1, **({"type_mismatch": 1} if type_mismatch else {})}
+        fields = _typed_fields(fields)
     times = {k: v for k, v in (("created_after", created_after), ("created_before", created_before),
                                ("modified_after", modified_after), ("modified_before", modified_before)) if v}
     if times:
@@ -3734,6 +3827,27 @@ def _escape_pattern_note(pattern: str | list[str], regex: bool) -> dict[str, str
     return {"pattern_note": note} if note else {}
 
 
+# Round 32, item 6: an agent wrote a byte signature as latin-1 escapes by hand. hex: true takes it as hex digits.
+_HEX_BYTES = re.compile(r"(?:[0-9A-Fa-f]{2})+")
+
+
+def _hex_pattern(pattern: str | list[str], regex: bool,
+                 encodings: list[str] | None) -> tuple[str | list[str], list[str], bool]:
+    """A hex pattern (or list) as the latin-1 literal(s) of its bytes, searched as latin-1 only, case-sensitive."""
+    if regex:
+        raise ToolError("hex takes literal bytes: not with regex (a regex can write a byte as \\xNN)")
+    if encodings not in (None, ["latin-1"]):
+        raise ToolError("hex searches the bytes as written: leave encodings out (it is latin-1, one byte each)")
+
+    def one(text: str) -> str:
+        digits = "".join(text.split())
+        if not _HEX_BYTES.fullmatch(digits):
+            raise ToolError("hex: each pattern is pairs of hex digits, spaces allowed (\"D0 CF 11 E0\")")
+        return bytes.fromhex(digits).decode("latin-1")
+
+    return (one(pattern) if isinstance(pattern, str) else [one(t) for t in pattern]), ["latin-1"], True
+
+
 def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensitive: bool, regex: bool,
              multiline: bool, dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
     """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns: for a
@@ -4095,6 +4209,9 @@ async def cdexp_search_bytes(
         "byte) is a multiple of this: 512 or 4096 for sectors, the cluster size for clusters of a volume whose data "
         "area is cluster-aligned (NTFS, from the volume's first byte), any positive integer up to 1 MiB for a "
         "record stride. The others are still matched, as re.finditer matches them, and left out"))] = 1,
+    hex: Annotated[bool, Field(description=(
+        "pattern (or each one of a list) is bytes written as pairs of hex digits, spaces allowed (\"D0 CF 11 E0\"): "
+        "searched as those exact bytes (encoding latin-1, case-sensitive); not with regex"))] = False,
     count_only: Annotated[bool, Field(description=(
         "Return `count` and `counts` (per encoding) of the matches in the range in place of the matches, without "
         "max_matches or the page budget: the search goes on to the range's end or max_seconds. When it stops "
@@ -4129,6 +4246,9 @@ async def cdexp_search_bytes(
     chain of count_only calls, they are re.finditer's count over the whole range. pattern can be a list of literals,
     each in every encoding, with pattern_index on each match: all of the above holds of it, as re.finditer over
     their alternation (at one offset, the first in the list wins). For text inside one file, cdexp_search_file."""
+    given = pattern
+    if hex:
+        pattern, encodings, case_sensitive = _hex_pattern(pattern, regex, encodings)
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
     if recovered is not None and count_only:
         raise ToolError("recovered places matches in files, and count_only keeps no match: pass one or the other")
@@ -4143,7 +4263,7 @@ async def cdexp_search_bytes(
     if want > SEARCH_COST_LARGE or want / pace > max_seconds * SEARCH_TIME_MARGIN:
         refused = await _search_too_costly(disk, volume, begin, want, max_seconds, confirm_cost)
         if refused:
-            pointer = await _free_search_pointer(disk, volume, pattern, regex, case_sensitive)
+            pointer = await _free_search_pointer(disk, volume, pattern, regex or hex, case_sensitive)
             raise ToolError(refused + ("" if not pointer or refused.endswith(".") else ".") + pointer)
     range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
@@ -4155,7 +4275,7 @@ async def cdexp_search_bytes(
     # Read past the range by what a match starting inside it needs to be decided: its length and the context after.
     requested = history + want + searcher.hold + context
     head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings,
-                            **_latin1_note(pattern, encodings), **_escape_pattern_note(pattern, regex)}
+                            **_latin1_note(pattern, encodings), **_escape_pattern_note(given, regex)}
     room = PAGE_BUDGET - _size({**head, "bytes_scanned": 1 << 50, "nonzero_bytes": 1 << 50, "reached_end": False,
                                 "stopped": "page_budget", "next_start": 1 << 50,
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
@@ -6886,14 +7006,15 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
 # the whole path, * across folders, ignoring case): /$MFT* covers $MFTMirr, /$Extend* its tree ($UsnJrnl, $RmMetadata).
 NTFS_METADATA_EXCLUDE = ("/$MFT*", "/$LogFile", "/$Volume", "/$AttrDef", "/$Bitmap", "/$Boot", "/$BadClus*",
                          "/$Secure*", "/$UpCase*", "/$Extend*")
-# Review of bed4218: "*/AppData/*" was suggested too, which leaves out evidence there (Burn/Burn's staging files, Sticky
+# Review of bed4218: "*/AppData/*" was suggested too, which leaves out evidence there (Burn/Burn's files to burn, Sticky
 # Notes, Google Drive's databases): only the browsers' caches under it are suggested, and the help says so.
 WINDOWS_CACHE_EXCLUDE = ("*/AppData/Local/Microsoft/Windows/INetCache/*", "*/AppData/Local/*/User Data/*/Cache/*",
                          "*/AppData/Local/Mozilla/Firefox/Profiles/*/cache2/*")
 WINDOWS_DIFF_EXCLUDE = (*NTFS_METADATA_EXCLUDE, "/System Volume Information*", *WINDOWS_CACHE_EXCLUDE)
 WINDOWS_DIFF_EXCLUDE_TEXT = json.dumps(list(WINDOWS_DIFF_EXCLUDE))
-APPDATA_EVIDENCE = ("not \"/$*\", which drops /$Recycle.Bin too, nor \"*/AppData/*\": AppData holds evidence (Windows' "
-                    "burning staging files, Sticky Notes, Google Drive's databases), so leave out only its caches")
+APPDATA_EVIDENCE = ("not \"/$*\", which drops /$Recycle.Bin too, nor \"*/AppData/*\": AppData holds evidence (files "
+                    "waiting to be burned and a burn's working files, Sticky Notes, Google Drive's databases), so "
+                    "leave out only its caches")
 ANALYSIS_HELP: dict[str, str] = {
     "recycle-bin": (
         "recycle-bin (any file system, cdexp 6eef35f+): every item the Recycle Bin's records name, from each INFO2 "
@@ -6963,9 +7084,11 @@ ANALYSIS_HELP: dict[str, str] = {
         'RENAME_NEW_NAME row\'s renamed_from is the path its RENAME_OLD_NAME gave the file. A SEGMENT-SEQUENCE '
         'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters). closes_only: bool '
         '(journal-closes): only the CLOSE record that ends each change, holding all its reasons: one row per change; '
-        'a change still open when the disk was copied is not listed. A disc burned with Windows\' own burning stages its '
-        'files under the user\'s AppData/Local/Microsoft/Windows/Burn/Burn (under: that folder): DAT#####.tmp, '
-        'FIL#####.tmp and POST#####.tmp appear there at each mastered burn. lifecycles: bool (journal-lifecycles, '
+        'a change still open when the disk was copied is not listed. Windows\' own burning keeps copies of the '
+        'files waiting to be written in the user\'s AppData/Local/Microsoft/Windows/Burn/Burn; while a mastered disc '
+        'is written, DAT#####.tmp, FIL#####.tmp and POST#####.tmp are made in the user\'s temporary folder '
+        '(AppData/Local/Temp) and removed: find them with name ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"] and no under '
+        '(under Burn/Burn leaves them out). lifecycles: bool (journal-lifecycles, '
         'cdexp 1b5213f+): the records listed, after every filter, gathered into one row per file (MFT segment and '
         'sequence): file, path, names (a JSON list, in order), first, last, created, deleted, records, closes, reasons '
         '(all of them, "|"-joined), took_name_of and name_taken_by (a name given up, deleted or renamed away, and taken '
@@ -7921,7 +8044,8 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = await _finished(job)
-        started = {"_untrusted": UNTRUSTED, **started, "job": job, **_wait_report(job, waited)}
+        top = {k: job[k] for k in STICKY_TOP if isinstance(job, dict) and k in job}  # round 32, item 2
+        started = {"_untrusted": UNTRUSTED, **top, **started, "job": job, **_wait_report(job, waited)}
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
             started["cost_note"] = cost
@@ -8435,6 +8559,7 @@ def _bodies_left_out(rows: list[Any]) -> bool:
 
 
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
+STICKY_TOP = ("sticky_text_rows", "sticky_text_rows_at_least", "sticky_found_note")
 EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event_id): Security 4624 and 4625 logons "
                  "and failed logons, 4634 logoffs; System 7045 a service installed, 6005 and 6006 the event log "
                  "started and stopped (boots and shutdowns), 6008 an unexpected shutdown, provider cdrom a disc burned, "
@@ -8611,6 +8736,25 @@ STICKY_ROWS_NOTE = ("each sticky-notes row's text is the note's own content, as 
                     "finding to report, with its times")
 
 
+# Round 32, item 2: rows_here and sticky_note fired with the note's row, and the note was left out of the report again
+# (rounds 28, 31, 32). The count of notes with text and a one-line pointer go first in the finished job (and in the
+# started result's top), where the job's status and message are read; the note's text stays in rows_here.
+STICKY_FOUND_NOTE = ("this job found sticky notes with text (sticky_text_rows): each is a note in its writer's own "
+                     "words, a finding to report with its times; their text is in rows_here or cdexp_job_results")
+
+
+def _sticky_found(analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
+    """sticky_text_rows (or sticky_text_rows_at_least, when not every row was read) and STICKY_FOUND_NOTE, for a
+    finished sticky-notes job with notes that have text; {} otherwise. A count only: never a note's text."""
+    if analysis != "sticky-notes" or not isinstance(rows, list):
+        return {}
+    n = sum(1 for r in rows if isinstance(r, dict) and r.get("text") not in (None, ""))
+    if not n:
+        return {}
+    key = "sticky_text_rows" if isinstance(total, int) and total == len(rows) else "sticky_text_rows_at_least"
+    return {key: n, "sticky_found_note": STICKY_FOUND_NOTE}
+
+
 def _sticky_rows_note(analysis: Any, rows: list[Any]) -> dict[str, str]:
     """STICKY_ROWS_NOTE when sticky-notes rows with text are shown."""
     if analysis == "sticky-notes" and any(isinstance(r, dict) and r.get("text") not in (None, "") for r in rows):
@@ -8686,9 +8830,30 @@ async def _finished(job: Any) -> Any:
                 out["doc_meta_note"] = base
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
+    if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
+        out.update(_journal_summary_text(page.get("summary")))
+    # Before the job's own fields (round 32, item 2), so that the count is read with the status.
+    out = {**_sticky_found(analysis, rows, page.get("total")), **out}
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
     out.update(_few_rows(rows, page.get("total"), out))
     return out
+
+
+# Round 32, item 6: a journal with summary: true has no rows, and its totals were read only with another call
+# (cdexp_job_result_text). cdexp's summary.text (the CLI's report) rides on the finished job, scrubbed, cut to fit.
+JOURNAL_SUMMARY_TEXT_MAX = 12_000
+JOURNAL_SUMMARY_CUT_NOTE = ("summary_text was cut to fit this page: cdexp_job_result_text with format txt gives it "
+                            "whole")
+
+
+def _journal_summary_text(summary: Any) -> dict[str, Any]:
+    text = summary.get("text") if isinstance(summary, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return {}
+    text = _scrub(text)
+    if len(text) <= JOURNAL_SUMMARY_TEXT_MAX:
+        return {"summary_text": text}
+    return {"summary_text": text[:JOURNAL_SUMMARY_TEXT_MAX], "summary_text_cut": JOURNAL_SUMMARY_CUT_NOTE}
 
 
 async def _job(job_id: str) -> dict[str, Any]:

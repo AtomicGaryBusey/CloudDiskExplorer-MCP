@@ -147,8 +147,8 @@ async def test_a_journal_under_another_folder_offers_the_staging_journal_again(c
         offer = next(c for c in out["next_calls"] if c["arguments"]["kind"] == "journal")
         assert offer["arguments"] == LIFECYCLES_BURN
         assert offer["why"].startswith(srv.NEXT_WHY["journal-burn"] + srv.BURN_LIFECYCLES_WHY)
-        assert offer["why"].endswith(". An earlier journal run here was limited by `under` (to one folder); this "
-                                     "call reads the staging files' names anywhere on the volume")
+        assert offer["why"].endswith(". An earlier journal run here was limited by `under` (to one folder); "
+                                     + srv.NARROWER_TAIL["journal-burn"])
         assert out["next_calls_note"] == srv.NEXT_CALLS_NOTE and EVIDENCE not in json.dumps(out["next_calls"])
     later = await call("cdexp_job_results", job_id="1-1", offset=1)
     assert "next_calls" not in later
@@ -186,8 +186,10 @@ async def test_the_burn_seen_is_per_volume(monkeypatch):
     ({"under": "/Windows"}, True),
     ({"under": "/"}, False), ({}, False), ({"under": "/Users"}, False), ({"under": "Users/x"}, False),
     ({"under": "\\Users\\x\\AppData\\Local"}, True),  # review of bed4218: cdexp keeps a backslash in a name
-    ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn"}, False),
-    ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn/sub"}, False),
+    # Round 32, item 1: the working files are made in the user's AppData/Local/Temp, not in Burn/Burn.
+    ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn"}, True),
+    ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burn/Burn/sub"}, True),
+    ({"under": "/Users/x/AppData/Local/Temp"}, False), ({"under": "/Users/x/AppData/Local"}, False),
     ({"under": "/Users/x/AppData/Local/Microsoft/Windows/Burnt"}, True),
     ({"under": "/Documents and Settings/x"}, False),
     ({"name": "DAT*.tmp"}, True), ({"name": ["*.TMP"]}, False), ({"name": ["dat*.tmp", "fil*", "POST?????.tmp"]}, False),
@@ -523,4 +525,5 @@ async def test_the_search_index_offer_says_what_on_volume_adds_where_declared(mo
     _generation(monkeypatch)
     why = (await srv._finished(_done("mail")))["next_calls"][0]["why"]
     assert why.endswith(srv.SEARCH_ON_VOLUME_WHY) is declared
-    assert srv.SEARCH_ON_VOLUME_WHY == "; it also says which indexed files the volume no longer holds"
+    # Round 32, item 3: the offered call passes stores ["mapi15"], whose rows carry no on_volume (file items only).
+    assert "without stores" in srv.SEARCH_ON_VOLUME_WHY and "no longer holds" in srv.SEARCH_ON_VOLUME_WHY
