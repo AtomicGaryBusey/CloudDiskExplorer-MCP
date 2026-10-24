@@ -87,7 +87,7 @@ async def test_a_call_already_run_is_not_offered_again(monkeypatch, status, offe
     ({"providers": ["cdrom"], "after": "2015-03-25T00:00:00Z", "before": "2015-03-25T00:01:00Z"}, False),
     ({"providers": ["cdrom"], "path": "/x/System.evtx"}, False),  # a path reads that file, not the default
     ({"ids": [6005]}, False),  # not the offered provider
-    ({}, False),
+    ({}, True),  # round 35, item 1: a whole run covers it, through read_instead (tests/test_round35.py)
 ])
 async def test_only_a_run_with_the_offered_options_covers_it(monkeypatch, options, covered):
     _burn_rows(monkeypatch)

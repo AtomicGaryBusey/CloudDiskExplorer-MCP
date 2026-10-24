@@ -1189,6 +1189,36 @@ before relying on it. When it was created, it matched an independent `ast` count
     design, renamed_from the .crdownload name; c908395).
   - Not done: scorer's items 5-11 (find exclude_name, journal under following renames, the stray-key where error,
     pcap kind values, search_files' selected count, diff side order, the smaller ones).
+- **Round 35 (2026-10-24, server 8e7b84d):** the first round without the `--max-budget-usd 5` cap. next_calls 14
+  offered, 11 taken (10 exact, 1 adapted: 79%, against 58% in round 34), 0 false positives. DL PC ran sticky-notes,
+  clock-changes and google-drive on 1@vss1, three of the declines that round 34 had blamed on the cap. DL PC's
+  search-index (four offers, ninth round) and W10's clock-changes (three offers) were still declined, with no reason
+  given, so those declines were not about the budget. HC's XP evtx, taken in round 34, was declined. None of the four
+  stable-missing items closed. The sticky note (Q41) and the shadow copy's Drive rows (Q49) were in results but left
+  out of the report. Removing the cap changed which calls ran more than it changed which answers landed. No report gave
+  a budget reason. The only cost words were this server's own time gates. From its friction (`tests/test_round35.py`;
+  24 mutants, all killed after two survivors got stronger cases; the script is in the session scratchpad):
+  - Superset suppression (`_wider_run`, `_runs_known`): evtx `providers: ["cdrom"]` was offered 4 more times after a
+    whole evtx run. A run this server started (done, or running) covers an offer when it has the same disk, volume and
+    kind, and each option it set is one of three: the offer's own, one that selects nothing away (COVERING_EXTRAS,
+    OUTPUT_ONLY), or one left at nothing. Each extra option of the offer must also be one that `where` applies exactly
+    (`WHERE_FOR_OPTION`: evtx providers to `provider`, evtx ids to `event_id`, search-index stores to `store`, each as
+    `{"in": [...]}`, which ignores case as cdexp's lowercased filters do). Such an offer leaves next_calls. In its place,
+    `read_instead` (with `READ_INSTEAD_NOTE`) gives cdexp_job_results on that job with the where, built from the offer's
+    fixed options. A done run is pointed at before a running one, which adds `READ_INSTEAD_RUNNING`. `_merge_calls`
+    carries read_instead too. A journal without names does **not** cover the staging-names offer: cdexp matches names
+    with fnmatch (and keeps renames from a matching name), and where has no such test. Runs started elsewhere (options
+    unknown) still cover only an offer with no options. test_round28's `({}, False)` case is now covered.
+  - `cdexp_flagged` (read-only): for each done analysis this server started in this cdexp gui, it lists the one-line
+    findings attached to the job's result. `_note_flags` at the end of `_finished` collects them:
+    sticky_notes_with_text, burn_working_files (counts, or count_at_least), drive_only_shadow and drive_only_live,
+    mail_indexed_only (count) and cdrom_records. Each item has the job ID, kind, disk and volume, and `notes` holds
+    each flag's fixed words once. No evidence text appears. A done job not yet checked is checked there (`_finished`,
+    at most 60 s for all of them). Jobs left over are listed in `not_checked`. INSTRUCTIONS now say "Before writing a
+    report, call cdexp_flagged." (3,883 characters; the evidence line was shortened to make room).
+  - From the review of 8e7b84d: `_ext_free_bytes` reads 0 free bytes as no count (the volume's size then bounds the
+    estimate). `columns_only` reports `offset`, `limit` (other than the default) and `max_cell_chars` in `ignored`,
+    with `COLUMNS_IGNORED_NOTE`, as count_only does.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -26,7 +26,7 @@ EXPECTED_TOOLS = {
     "cdexp_cancel_job", "cdexp_job_results", "cdexp_job_result_text", "cdexp_triage", "cdexp_read_files",
     "cdexp_search_file", "cdexp_search_files", "cdexp_search_bytes", "cdexp_hash_files", "cdexp_read_bytes", "cdexp_volume_info", "cdexp_zone", "cdexp_decode_time", "cdexp_timezone", "cdexp_registry",
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
-    "cdexp_file_types", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb", "cdexp_decode_text",
+    "cdexp_file_types", "cdexp_flagged", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb", "cdexp_decode_text",
 }
 
 
