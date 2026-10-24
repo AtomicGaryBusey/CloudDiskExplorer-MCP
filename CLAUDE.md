@@ -1304,6 +1304,48 @@ before relying on it. When it was created, it matched an independent `ast` count
     - (6) cdexp_flagged takes `offset` over the flagged list. A cut page gives `next_offset`, and with an offset it
       gives `flagged_total`.
     - (7) `JOURNAL_LISTED_NOTE` says M counts version 2 and 3 records only, with version 4 counted apart.
+- **Round 38 (2026-10-24, server 349f274):** asked-only coverage was 85% (22 of 26), exactly the mean of rounds 33-38:
+  round 37's 96% was a good draw, not a new level. 8 of the 26 asked findings flip between rounds (the HC XP logs, W10
+  4616, Q23, Q26, Q59, the HC IE history and Hotmail message, throne1966), and everything that fell back this round was
+  in hand or offered: evtx offered on the XP laptop, announced and never sent; the mp4 mail and the sticky note read and
+  left out. The new flags fired as designed and changed no coverage; eggdrop went undated for an eighth round though
+  its date was given three times (status, rows, flag). The scorer's recommendation, adopted for the next rounds:
+  repeated runs per case on one fixed build, to tell a change from noise. From its friction and the review of 349f274
+  (`tests/test_round38.py`; 60 mutants, 59 killed after four survivors got stronger cases, one equivalent: the
+  hint's starting `sized` only matters disk-wide, where it is recomputed; the script is `r38/mutate.py` in the
+  session scratchpad):
+  - Review: (D1) `ext-deleted` is in `TYPE_MISMATCH_KINDS` (ext's directories, kind `directory`, are not counted).
+    (D2) `sudo_accounts` counts accounts other than root (by name or uid 0): a stock sudoers gives root its own rule.
+    (D3) cdexp_flagged gives no `next_offset` while `not_checked` lists jobs (`paging_note`: page from 0 once every job
+    is checked), since a job checked between pages adds flags among those listed; `not_checked` is never cut to
+    nothing. (D4) `PROTECTED_NOTE` only on REG_BINARY values. installs_by_hand's note says it counts distinct install
+    command lines typed by hand.
+  - (1) Every analysis offered in next_calls is remembered (`_offers`, by generation; `_job_offers` by job), and
+    cdexp_flagged's `offered_not_run` lists each one no run covers (`_run_covers`: the same rules as next_calls, a wider
+    run's read_instead and a burns run included): kind, disk, volume, options and why, fixed text only.
+  - (2) The sticky-notes and installs_by_hand flag notes say "report it with its time". New flag `mail_attachments`
+    (also on the job, `ROW_COUNTS_TOP`): mail rows with attachments that were sent (a folder with the word Sent) or
+    recovered (unused space, orphan, a deleted store); a count only.
+  - (3) `unread_jobs_listed` names the first 5 unread jobs (job ID and kind) beside the count.
+  - (4) `offset_where_note`: with where, offset counts matching rows.
+  - (5) columns_only with where, columns, distinct, count_only or rows_from leaves them aside in `ignored`; a column to
+    show that the job lacks is left out (`columns_unknown`, with the nearest names) when others remain. A where or
+    distinct on a missing column, and columns none of which exist, are still refused.
+  - (6) search_bytes' `recovered_job` skips jobs with no rows and, disk-wide, names the job whose volume holds the most
+    matches (a volume of known size first, `_volume_extent`), the newest on a tie.
+  - (7) A page past offset 0 repeats no call the job already offered (`next_calls_given` counts them) and no short
+    burn_note.
+  - cdexp's work adopted: kind `burns` (2d109bb, a47e116; feature burns): in cdexp's hedged sense, disc burns that left
+    staging files, the burn type not inferred, no event IDs or case named. Where declared it is offered in place of the
+    staging journal and cdrom evtx (`_burn_whys`; `burns-read` for a disc read), a burns run covers those two offers,
+    and both run cover a burns offer (`_burns_cover`). check-archive takes `path` (ea9f681), gated on `burns` as a proxy:
+    cdexp declares no feature for it, and burns landed 28 minutes later. cdexp_registry's `out_of_sequence` (658b962) is
+    gated on the answer: a reply without `replay.out_of_sequence` is an older cdexp, refused; `REG_UNORDERED_NOTE` when
+    entries were applied, and subkey_values passes it on. Help: journal-name-lifecycles and lifecycles' hard_links,
+    text-logs' continuation note, ReFS's /$LogOnly (in mlog's help), AFF4's block-hash checks (check-image), and Dhcp
+    1007's decoded MAC and APIPA address in `EVTX_IDS_NOTE` and the XP DHCP whys (evtx's help stays under 1,300).
+  - Test helper: test_round28's `_real_features()` leaves `burns` out unless asked (`burns=True`): the older burn tests
+    are of a cdexp before it.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

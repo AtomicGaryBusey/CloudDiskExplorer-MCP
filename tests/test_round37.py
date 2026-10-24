@@ -173,7 +173,7 @@ ORPHANS = [{"name": EVIDENCE + ".amr", "kind": "file", "file_type": "doc", "type
            {"name": "e", "kind": "file", "file_type": None, "type_mismatch": " "}]
 
 
-@pytest.mark.parametrize("analysis", ["fat-orphans", "udf-history"])
+@pytest.mark.parametrize("analysis", ["fat-orphans", "udf-history", "ext-deleted"])  # review of 349f274 (D1)
 async def test_recovered_type_mismatches_are_flagged(call, monkeypatch, analysis):
     _flag_job(monkeypatch, ORPHANS, analysis)
     status = await call("cdexp_job_status", job_id="1-1")
@@ -208,7 +208,7 @@ async def test_linux_accounts_with_sudo_are_flagged(call, monkeypatch):
     await call("cdexp_accounts", disk="srv", volume="1")
     out = await call("cdexp_flagged")
     assert out["flagged"] == [{"tool": "cdexp_accounts", "disk": "srv", "volume": "1", "flag": "sudo_accounts",
-                               "count": 2}]
+                               "count": 1}]  # review of 349f274 (D2): root is not counted
     assert out["notes"] == {"sudo_accounts": srv.FLAG_NOTES["sudo_accounts"]} and EVIDENCE not in json.dumps(out)
     found["found"] = [{**LINUX, "users": LINUX["users"][2:]}]  # the place read again, with none: the flag goes
     await call("cdexp_accounts", disk="srv", volume="1")

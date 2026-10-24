@@ -23,13 +23,15 @@ import clouddiskexplorer_mcp.server as srv
 CDEXP_SERVER = Path("/Users/aharmon/AzureVhdExplorer/cdexp/gui/server.py")
 
 
-def _real_features() -> list[str]:
+def _real_features(burns: bool = False) -> list[str]:
     """cdexp's own FEATURES list (GET /api/info), read from its source: review of be20d87, a made-up "journal"
-    feature hid that journal-burn never fired against a real cdexp."""
+    feature hid that journal-burn never fired against a real cdexp. Round 38: where cdexp declares burns, burns is
+    offered in place of the staging journal and the cdrom evtx; these tests are of the two (a cdexp before 2d109bb),
+    so burns is left out unless asked for (test_round38 tests it on the whole list)."""
     if not CDEXP_SERVER.exists():
         pytest.skip("cdexp's source is not here")
     found = re.search(r"^FEATURES = (\[.*?\])", CDEXP_SERVER.read_text(), re.M | re.S)
-    return ast.literal_eval(found.group(1))
+    return [f for f in ast.literal_eval(found.group(1)) if burns or f != "burns"]
 
 
 @pytest.fixture(autouse=True)
@@ -349,7 +351,7 @@ def test_search_index_with_grep_does_not_cover_the_offer():
 
 
 def test_every_next_call_kind_is_declared_by_a_real_cdexp():
-    real = _real_features()
+    real = _real_features(burns=True)  # this one is of every why, burns too
     for why in srv.NEXT_WHY:
         if why != "index-shadow":
             assert srv._why_declared(why, real), why

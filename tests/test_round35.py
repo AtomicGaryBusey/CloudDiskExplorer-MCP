@@ -155,7 +155,7 @@ async def test_flagged_lists_a_sticky_note_finding_without_its_text(call, monkey
     out = await call("cdexp_flagged")
     assert out["flagged"] == [{"job_id": "1-1", "kind": "sticky-notes", "disk": "pc", "volume": "2",
                                "flag": "sticky_notes_with_text", "count": 1}]
-    assert out["notes"] == {"sticky_notes_with_text": srv.STICKY_FOUND_NOTE}
+    assert out["notes"] == {"sticky_notes_with_text": srv.STICKY_FLAG_NOTE}  # round 38, item 2
     assert out["jobs_checked"] == 1 and out["flagged_note"] == srv.FLAGGED_NOTE and "not_checked" not in out
     assert EVIDENCE not in json.dumps(out)
 

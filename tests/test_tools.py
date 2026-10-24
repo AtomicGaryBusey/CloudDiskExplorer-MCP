@@ -4298,7 +4298,7 @@ async def test_job_results_columns_keep_only_those(call, monkeypatch):
     assert sent[-1] == {"offset": 200, "limit": 100}  # without where, cdexp pages
     picked = await call("cdexp_job_results", job_id="1-1", columns=["url"], where={"kind": "search"}, limit=2)
     assert picked["rows"] == [{"url": "https://www.Bing.com/search?q=7"}, {"url": "https://www.Bing.com/search?q=1007"}]
-    for bad in ({"columns": ["n", "title"]}, {"where": {"title": "x"}}):
+    for bad in ({"columns": ["title"]}, {"where": {"title": "x"}}):  # round 38: ["n", "title"] shows n, with a note
         with pytest.raises(ToolFailed, match="no column 'title'"):
             await call("cdexp_job_results", job_id="1-1", **bad)
 

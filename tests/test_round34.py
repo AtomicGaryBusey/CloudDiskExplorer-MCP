@@ -138,8 +138,9 @@ async def test_a_columns_own_name_and_other_kinds_are_not_read_as(call, monkeypa
     _job(monkeypatch, [JUMP_ROW], "jumplists", [])
     out = await call("cdexp_job_results", job_id="1-1", columns=["application", "target_path"])
     assert "columns_read_as" not in out and "columns_read_as_note" not in out
-    with pytest.raises(ToolFailed, match="no column 'time'"):  # its column asked for by name too
-        await call("cdexp_job_results", job_id="1-1", columns=["last_access", "time"])
+    # its column asked for by name too: round 38, item 5, left out with a note (the other column is shown)
+    out = await call("cdexp_job_results", job_id="1-1", columns=["last_access", "time"])
+    assert out["columns_unknown"] == ["time"] and list(out["rows"][0]) == ["last_access"]
     with pytest.raises(ToolFailed, match="names one column twice"):
         await call("cdexp_job_results", job_id="1-1", where={"time": {"exists": True},
                                                             "lnk_modified": {"exists": True}})
@@ -179,9 +180,10 @@ async def test_columns_only_gives_the_columns_and_the_count(call, monkeypatch):
 @pytest.mark.parametrize("given", [{"columns": ["user"]}, {"where": {"user": "a"}}, {"distinct": "user"},
                                    {"count_only": True}, {"rows_from": 3}])
 async def test_columns_only_takes_nothing_that_shapes_rows(call, monkeypatch, given):
+    # Round 38, item 5: left aside and named (ignored), no longer refused.
     _job(monkeypatch, [JUMP_ROW], "jumplists", [])
-    with pytest.raises(ToolFailed, match=f"columns_only gives .* leave out {next(iter(given))}"):
-        await call("cdexp_job_results", job_id="1-1", columns_only=True, **given)
+    out = await call("cdexp_job_results", job_id="1-1", columns_only=True, **given)
+    assert out["ignored"] == [next(iter(given))] and out["columns"] == list(JUMP_ROW) and "rows" not in out
 
 
 # -- 4: the XP evtx whys name the time service --------------------------------------------------------------------------

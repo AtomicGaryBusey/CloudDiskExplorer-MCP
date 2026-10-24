@@ -342,12 +342,20 @@ async def test_search_file_counts_by_pattern(call):
 
 # -- 8: search_bytes points at a recovered job it could use ------------------------------------------------------
 
-async def test_search_bytes_names_a_finished_recovery_job_of_that_volume(call):
+async def test_search_bytes_names_a_finished_recovery_job_of_that_volume(call, monkeypatch):
     label = "at:1048576"
     await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
     job = (await call("cdexp_run_analysis", disk="hidden", volume=label, kind="fat-orphans", wait_seconds=30))["job"]
-    assert job["status"] == "done"
+    assert job["status"] == "done" and job["result"]["rows"] == 0
     args = {"pattern": "hello from a floppy", "encodings": ["utf-8"], "case_sensitive": True}
+    # Round 38, item 6: a job with no rows places nothing, and is not named.
+    assert "recovered_job" not in await call("cdexp_search_bytes", disk="hidden", volume=label, **args)
+    real = srv._recovered_job
+
+    async def with_rows(*a, **k):  # the same job, as if it had found files
+        return {**await real(*a, **k), "rows": 3}
+
+    monkeypatch.setattr(srv, "_recovered_job", with_rows)
     on_volume = await call("cdexp_search_bytes", disk="hidden", volume=label, **args)
     assert on_volume["matches"][0]["offset"] == HELLO - FAT
     assert on_volume["recovered_job"] == job["id"] and on_volume["recovered_note"] == srv.RECOVERED_HINT_NOTE
@@ -377,10 +385,17 @@ async def test_evtx_out_of_time_order_points_at_sort(call, monkeypatch):
     assert 'sort: "time"' in srv.EVTX_SORT_NOTE
 
 
-async def test_check_archive_with_options_names_zipscan(call):
+async def test_check_archive_with_options_names_zipscan(call, monkeypatch):
+    # Round 38: cdexp ea9f681 takes path; a cdexp without it (no burns declared, the proxy) is refused, naming zipscan.
+    features = await srv._features()
+
+    async def older():
+        return [f for f in features if f != srv.CHECK_ARCHIVE_PATH_FEATURE]
+
+    monkeypatch.setattr(srv, "_features", older)
     with pytest.raises(ToolFailed) as failed:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind="check-archive", options={"path": "/x.zip"})
-    assert srv.CHECK_ARCHIVE_NO_OPTIONS in str(failed.value) and "kind zipscan with path" in str(failed.value)
+    assert srv.CHECK_ARCHIVE_NO_PATH in str(failed.value) and "kind zipscan with path" in str(failed.value)
 
 
 # -- 10: the harness's working directories name no case ---------------------------------------------------------

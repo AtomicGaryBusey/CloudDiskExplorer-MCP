@@ -294,7 +294,8 @@ async def test_notes_left_out_and_next_calls_count_only_the_rows_shown(call, mon
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject"], where={"subject": "s"}, limit=400)
     assert out["notes_left_out"] == len(out["rows"]) < 399
     last = await call("cdexp_job_results", job_id="1-1", columns=["subject"], offset=399)
-    assert last["notes_left_out"] == 1 and _kinds(last) == ["search-index"]
+    # Round 38, item 7: the call the job's first page offered is not repeated on a later page; it is counted.
+    assert last["notes_left_out"] == 1 and _kinds(last) == [] and last["next_calls_given"] == 1
 
 
 # -- 3: not_contains on a text column ---------------------------------------------------------------------------------

@@ -429,7 +429,8 @@ async def test_burn_note_is_whole_once_per_job(call, monkeypatch):
     _job(monkeypatch, rows, "journal", [], Volume(entries=[srv.VISTA_LOGS]))  # round 27: XP's note has no evtx
     first = await call("cdexp_job_results", job_id="1-1", limit=1)
     again = await call("cdexp_job_results", job_id="1-1", offset=1)
-    assert first["burn_note"] == srv.BURN_NOTE and again["burn_note"] == srv.BURN_NOTE_AGAIN
+    # Round 38, item 7: a later page of the job leaves even the short note out; a status or page 0 again has it.
+    assert first["burn_note"] == srv.BURN_NOTE and "burn_note" not in again
     assert len(srv.BURN_NOTE_AGAIN) < len(srv.BURN_NOTE) / 2
     assert (await srv._finished(_done("journal")))["burn_note"] == srv.BURN_NOTE_AGAIN
     other = await call("cdexp_job_results", job_id="2-1")

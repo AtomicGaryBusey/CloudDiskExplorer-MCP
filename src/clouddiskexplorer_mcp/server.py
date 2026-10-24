@@ -170,7 +170,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "collect": frozenset({"targets", "deleted", "streams", "dry_run"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
                        "label_b", "noise"}),
-    "check-archive": frozenset(),
+    "check-archive": frozenset({"path"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
@@ -201,6 +201,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "clock-changes": frozenset(),
     "f2fs-deleted": frozenset({"earlier", "hash"}),
     "reiserfs-deleted": frozenset({"hash"}),
+    "burns": frozenset(),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -227,7 +228,7 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "search-index": "dfab82f", "explorer": "92f3e86", "sticky-notes": "23b0a1d",
                "google-drive": "8ef887f", "free-search": "7c40051", "sqlite": "7012ae8",
                "packages": "1269539", "clock-changes": "d2df79b",
-               "f2fs-deleted": "c74e27b", "reiserfs-deleted": "883bc43", "pcap": "0f7d065"}
+               "f2fs-deleted": "c74e27b", "reiserfs-deleted": "883bc43", "pcap": "0f7d065", "burns": "2d109bb"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -249,6 +250,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "search-index": ["csv", "json"], "explorer": ["csv", "json"], "sticky-notes": ["csv", "json"],
     "google-drive": ["csv", "json"], "free-search": ["csv", "json"], "sqlite": ["csv", "json"],
     "packages": ["csv", "json"], "pcap": ["csv", "json"], "clock-changes": ["csv", "json"], "f2fs-deleted": ["csv", "json"], "reiserfs-deleted": ["csv", "json"],
+    "burns": ["csv", "json"],
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -264,6 +266,7 @@ AnalysisKind = Literal[
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
+    "burns",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -1605,6 +1608,12 @@ def _burn_note_xp(note: dict[str, str]) -> dict[str, str]:
     return {"burn_note": xp.get(note["burn_note"], note["burn_note"])}
 
 
+# Round 38, item 7: the short burn_note came again on every later page of a job; it is left off pages past offset 0.
+BURN_NOTES_AGAIN = (BURN_NOTE_AGAIN, BURN_CDROM_NOTE_AGAIN, BURN_NOTE_AGAIN_XP)
+NEXT_CALLS_GIVEN_NOTE = ("next_calls_given: calls these rows call for that this job's first page or status offered "
+                         "already, not repeated here (cdexp_flagged's offered_not_run lists those no run covers)")
+
+
 async def _burn_note_at(rows: list[Any], disk: Any, volume: Any, job_id: str | None = None) -> dict[str, str]:
     """_burn_note, without its evtx pointers where the volume (or job_id's) is known to have no .evtx folder; a check
     that cannot be answered keeps them."""
@@ -1641,6 +1650,8 @@ JOURNAL_BURN_COST = ("; cost: one pass over the volume's change journal, keeping
                      "gives few rows: each working file's creation and removal times, which bracket a burn (a journal "
                      "run filtered by other names, by a time window, or under a folder that does not hold the user's "
                      "temporary folder, Burn/Burn included, leaves these files out)")
+BURNS_COST = ("; cost: one pass over the change journal, keeping only those names, and one read of the System log; it "
+              "gives one row per burn, with times in UTC")
 CLOCK_CHANGES_WHAT = ("Windows logs each change of its own clock (System Kernel-General 1, Security 4616): "
                       "clock-changes lists every one, with the jump's size and, from 4616, the process and account "
                       "that made it, so that times written before a clock was set right are read in the clock they "
@@ -1659,6 +1670,9 @@ SEARCH_ON_VOLUME_WHY = ("; run again without stores, it also lists the index's f
 # may hold, not what any one image's do.
 XP_W32TIME_WHY = ("The time service's entries (provider W32Time) may name the time source it reached and the address "
                   "it reached it from. ")
+# cdexp 03bdf7e: XP's Dhcp 1007 holds its MAC in its strings, not its binary data; decoded now gives it.
+XP_DHCP_1007_WHY = ("Where cdexp decodes it (03bdf7e+), a DHCP 1007 entry's decoded column gives the network card's "
+                    "MAC and the address it gave itself (169.254: APIPA, when no DHCP server answered). ")
 XP_WHERE = {"provider": {"any": ["dhcp", "w32time"]}}
 XP_ADDRESS_WHERE = json.dumps(XP_WHERE)
 NEXT_WHY = {
@@ -1740,7 +1754,7 @@ NEXT_WHY = {
                  # adapter's address. The payoff in generic words. Round 32, item 5: declined again (5th round), the
                  # report calling that address not determinable: the gain is named first, as an address.
                  "The System log's DHCP entries can name the address this machine was given. "
-                 + XP_W32TIME_WHY +
+                 + XP_DHCP_1007_WHY + XP_W32TIME_WHY +
                  "XP's System log can name the machine's network configuration (DHCP leases with IP addresses) and "
                  "services; its Security log logons; each with its time, and logs cleared and shutdowns too. Read "
                  "the addresses with where " + XP_ADDRESS_WHERE + " (it keeps both DHCP's and the time service's "
@@ -1749,7 +1763,7 @@ NEXT_WHY = {
     # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
     "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
                   "/Windows/System32/config: the System log's DHCP entries may name addresses or lease problems, "
-                  "with their times. " + XP_W32TIME_WHY + "evtx reads them with no options (read its rows with "
+                  "with their times. " + XP_DHCP_1007_WHY + XP_W32TIME_WHY + "evtx reads them with no options (read its rows with "
                   "where " + XP_ADDRESS_WHERE + "); cost: seconds to a few minutes, by the logs' size"),
     "browser-ie": ("this volume has no Vista-or-later event logs (an older Windows), and holds Internet Explorer's "
                    "History.IE5 index.dat files: browser-history reads them with no options: the sites each user "
@@ -1773,16 +1787,29 @@ NEXT_WHY = {
                              "their times, and deleted notes' traces" + STICKY_COST),
     "index-shadow": ("this shadow copy is not indexed yet, and every analysis needs its volume's index: index it "
                      "first (follow the job with cdexp_job_status), then run the call after this one"),
+    # cdexp 2d109bb, a47e116 (feature burns): the staging journal and the cdrom records in one job. Offered in their
+    # place where cdexp declares it (_burn_whys). cdexp's own words: the burn type is not inferred.
+    "burns": ("kind burns lists disc burns that left staging files: the working files DAT#####.tmp, FIL#####.tmp and "
+              "POST#####.tmp a burn writes and deletes, from the change journal, grouped into burns by time, each "
+              "with the cdrom driver's System log events at the same times (a cdrom event with no staging files "
+              "near it is a row of its own). It does not infer the burn type. One call in place of the journal by "
+              "those names and evtx with providers [\"cdrom\"]" + BURNS_COST),
+    "burns-read": ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
+                   "written. Kind burns lists disc burns that left staging files (DAT#####.tmp, FIL#####.tmp and "
+                   "POST#####.tmp, from the change journal), each with the cdrom driver's System log events at the "
+                   "same times, and a row for a cdrom event with no staging files near it; it does not infer the "
+                   "burn type; no time window is needed" + BURNS_COST),
 }
 NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "search-index-path": "search-index",
              "search-index-indexed-only": "search-index", "search-index-indexed-rows": "search-index", "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
              "pcap-content": "pcap", "evtx-evt": "evtx", "evtx-dhcp": "evtx", "browser-ie": "browser-history",
              "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
              "sticky-notes-present": "sticky-notes",
-             "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta"}  # a why not its kind's name
+             "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
+             "burns-read": "burns"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
-                                           "packages": {}, "pcap": {}, "clock-changes": {},
+                                           "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
                                            "journal": {"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}}
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
@@ -1795,7 +1822,7 @@ NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "jou
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
-             "evtx-read", "journal-burn", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
+             "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
              "clock-changes", "clock-changes-system")
@@ -2012,7 +2039,7 @@ NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-d
          "sticky-notes-run": ("sticky-file",), "doc-meta-recovered": ("recovery-fs",), "packages": ("linux-packages",),
          "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
          "clock-changes-zone": ("vista",), "clock-changes": ("vista",), "clock-changes-system": ("vista",),
-         "sticky-notes-present": ("sticky-file",)}
+         "sticky-notes-present": ("sticky-file",), "burns": ("ntfs",), "burns-read": ("ntfs", "vista")}
 XP_EVT_FOLDER = "/windows/system32/config/"  # casefolded: where XP keeps SysEvent.Evt and the others
 IE_HISTORY = "/history.ie5/"  # casefolded: a folder of IE 4-9's history index.dat files
 # cdexp's pcap reads live captures only (ops.run_pcap): offered where the volume holds one. .dmp is left out here: it
@@ -2336,7 +2363,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                 # (it may have failed or been cancelled): it covers nothing, and the call is offered.
                 known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
                 ran = [run[1:5] for run in known]
-            if _covered(call["arguments"], ran) or _covered(_records_view(call["arguments"]), ran):
+            if _covered(call["arguments"], ran) or _covered(_records_view(call["arguments"]), ran) \
+                    or _burns_cover(call["arguments"], known):  # round 38: a burns run, or the two it replaces
                 if why in XP_EVTX_WHYS:  # round 36, item 3: the run's rows, read with the where that keeps W32Time
                     read = _xp_read_instead(call["arguments"], known)
                     if read is not None and read["arguments"] not in [r["arguments"] for r in instead]:
@@ -2356,7 +2384,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
     try:
         features = await _features() or []
         for whys, elsewhere, place, counts in wanted:
-            whys = [w for w in whys if _why_declared(w, features)]
+            whys = _burn_whys([w for w in whys if _why_declared(w, features)], features)
             if place is None and analysis is not None:  # round 26: the google-drive job offered google-drive
                 whys = [w for w in whys if NEXT_KIND.get(w, w) != analysis]
             if elsewhere & set(features):
@@ -2372,7 +2400,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             if isinstance(at_disk, str) and isinstance(at_volume, str) and at_volume:
                 for why in whys:
                     if await _fits(why, at_disk, at_volume):
-                        if why == "journal-burn":
+                        if why in ("journal-burn", "burns"):
                             _note_burn(at_disk, at_volume)
                         call = _next_call(at_disk, at_volume, why, counts.get(why))
                         if why == "journal-burn" and JOURNAL_LIFECYCLES_FEATURE in features:
@@ -2392,9 +2420,72 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         return {}
     if calls:
         out.update(next_calls=calls, next_calls_note=NEXT_CALLS_NOTE)
+        await _remember_offers(calls, job_id)
     if instead:
         out.update(read_instead=instead, read_instead_note=READ_INSTEAD_NOTE)
     return out
+
+
+# Round 38, item 1: evtx was offered on the XP laptop's network result, announced in the agent's plan and then left
+# out of the batch it sent; nothing listed it again, and the XP logs' findings were lost. Every analysis this server
+# offers in next_calls is remembered (by cdexp gui generation, with the job whose result offered it), and
+# cdexp_flagged lists those no run here covers (offered_not_run).
+OFFERS_MAX = 1000
+_offers: dict[tuple[str, str], dict[str, Any]] = {}  # (generation, the arguments as JSON) -> the offer
+_job_offers: dict[tuple[str, str], set[str]] = {}  # (generation, tagged job ID) -> the arguments it offered, as JSON
+
+
+def _offer_key(arguments: dict[str, Any]) -> str:
+    return json.dumps(arguments, sort_keys=True, default=str)
+
+
+async def _remember_offers(calls: list[dict[str, Any]], job_id: str | None) -> None:
+    try:
+        generation = str(await client.generation())
+    except Exception:  # noqa: BLE001 - a pointer only
+        return
+    for call in calls:
+        if call.get("tool") != "cdexp_run_analysis":
+            continue
+        arguments = call["arguments"]
+        key = _offer_key(arguments)
+        _offers.setdefault((generation, key), {
+            "kind": arguments.get("kind"), "disk": arguments.get("disk"), "volume": arguments.get("volume"),
+            **({"options": json.loads(json.dumps(arguments["options"]))} if arguments.get("options") else {}),
+            "why": call.get("why")})
+        if job_id is not None:
+            _job_offers.setdefault((generation, str(job_id)), set()).add(key)
+    for held in (_offers, _job_offers):
+        while len(held) > OFFERS_MAX:
+            del held[next(iter(held))]
+
+
+def _run_covers(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
+    """Whether an analysis call is one a run done or running here covers, as next_calls decides it: the same call
+    (or the staging journal's records for its lifecycles), a wider run whose rows a where reads (read_instead), or a
+    burns run for the burn offers it replaces (_burns_cover)."""
+    ran = [run[1:5] for run in known]
+    return _covered(arguments, ran) or _covered(_records_view(arguments), ran) \
+        or _wider_run(arguments, known) is not None or _burns_cover(arguments, known)
+
+
+OFFERED_NOT_RUN_NOTE = ("offered_not_run: analyses this server offered in next_calls in this cdexp gui that no "
+                        "analysis run here (done or running) covers yet, each with its kind, disk, volume, options "
+                        "and why as offered: run each with cdexp_run_analysis and those arguments, or say in the "
+                        "report why it was left")
+
+
+async def _offered_not_run() -> list[dict[str, Any]]:
+    """The offers of this cdexp gui that no run covers (_run_covers), oldest first; [] when none, or on an error."""
+    try:
+        generation = str(await client.generation())
+        mine = [(key, offer) for (g, key), offer in _offers.items() if g == generation]
+        if not mine:
+            return []
+        known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
+        return [dict(offer) for key, offer in mine if not _run_covers(json.loads(key), known)]
+    except Exception:  # noqa: BLE001 - a pointer only
+        return []
 
 
 # Round 27, item 1: a finished job's next_calls come from its rows, not only the page shown. Read once per job (its
@@ -2633,6 +2724,47 @@ def _xp_read_instead(arguments: dict[str, Any], runs: list[KnownRun]) -> dict[st
 # Round 29, item 7: the staging journal as one row per staging file (created and deleted), where cdexp declares
 # lifecycles. The same names' records, already run, cover it: their rows hold the same times.
 BURN_LIFECYCLES_WHY = "; lifecycles gives one row per working file, with when it was created and deleted"
+
+
+# cdexp 2d109bb (feature burns): one job reads the staging journal and the cdrom records together. Where cdexp declares
+# it, it is offered in place of those two (a disc read, evtx-read, gets burns-read); a burns run covers both of them,
+# and both run cover a burns offer (their rows hold what it gathers).
+BURNS_FEATURE = "burns"
+BURN_REPLACED = {"evtx": "burns", "journal-burn": "burns", "evtx-read": "burns-read"}
+
+
+def _burn_whys(whys: list[str], features: list[str]) -> list[str]:
+    """whys with the staging journal and cdrom evtx whys replaced by burns where cdexp declares it, once each."""
+    if BURNS_FEATURE not in features:
+        return whys
+    return list(dict.fromkeys(BURN_REPLACED.get(w, w) for w in whys))
+
+
+def _burn_offer(arguments: dict[str, Any]) -> str | None:
+    """Which of the offers burns replaces an analysis call is: "evtx" (providers cdrom alone), "journal" (the staging
+    names, lifecycles or not), or None."""
+    options = arguments.get("options") or {}
+    if arguments.get("kind") == "evtx" and options == NEXT_OPTIONS["evtx"]:
+        return "evtx"
+    if arguments.get("kind") == "journal" and _records_view(arguments).get("options") == NEXT_OPTIONS["journal"]:
+        return "journal"
+    return None
+
+
+def _burns_cover(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
+    """A burns run (done or running) on the call's disk and volume covers the staging journal and cdrom evtx offers;
+    those two, both run, cover a burns offer."""
+    place = (arguments.get("disk"), arguments.get("volume"))
+    if _burn_offer(arguments) is not None:
+        return any(run[1:4] == (*place, "burns") and run[5] in RUN_COVERS for run in known)
+    if arguments.get("kind") == "burns":
+        ran = [run[1:5] for run in known if run[5] in RUN_COVERS]
+        evtx = {"disk": place[0], "volume": place[1], "kind": "evtx", "options": NEXT_OPTIONS["evtx"]}
+        journal = {"disk": place[0], "volume": place[1], "kind": "journal", "options": NEXT_OPTIONS["journal"]}
+        lifecycles = {**journal, "options": {**NEXT_OPTIONS["journal"], "lifecycles": True}}
+        return (_covered(evtx, ran) or _wider_run(evtx, known) is not None) \
+            and (_covered(journal, ran) or _covered(lifecycles, ran))
+    return False
 
 
 def _records_view(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -3527,7 +3659,9 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
     if not volume and base is None:
         raise ToolError("recovered: where that job's volume starts on the disk is not known: search the volume "
                         "itself")
-    return {"id": job_id, "number": await _job_in(job_id), "analysis": kind, "volume": label, "base": base}
+    rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
+    return {"id": job_id, "number": await _job_in(job_id), "analysis": kind, "volume": label, "base": base,
+            "rows": rows if isinstance(rows, int) and not isinstance(rows, bool) else None}
 
 
 RECOVERED_REMEMBERED = 20  # fat-orphans and udf-history jobs this server started, newest kept, for _recovered_hint
@@ -3546,17 +3680,46 @@ def _remember_recovered(job_id: str) -> None:
     del _recovered_started[:-RECOVERED_REMEMBERED]
 
 
-async def _recovered_hint(disk: str, volume: str) -> dict[str, str]:
-    """The newest fat-orphans or udf-history job this server started that `recovered` could take for this search
-    (finished, of this disk and volume, or of a volume of it whose start is known when the search is disk-wide):
-    recovered_job and a fixed note; nothing when there is none. A few local job reads, never the rows."""
+async def _recovered_hint(disk: str, volume: str, matches: list[dict[str, Any]] | None = None) -> dict[str, str]:
+    """The fat-orphans or udf-history job this server started that `recovered` could take for this search (finished,
+    with rows, of this disk and volume, or of a volume of it whose start is known when the search is disk-wide):
+    recovered_job and a fixed note; nothing when there is none. Round 38, item 6: a disk-wide search named the newest,
+    an empty job on another volume; the job whose volume holds the most matches is named, a volume of known size
+    before one without, the newest first. A few local job reads, never the rows."""
+    best: tuple[int, int] | None = None
+    chosen = None
     for job_id in reversed(_recovered_started):
         try:
-            await _recovered_job(disk, volume, job_id)
+            place = await _recovered_job(disk, volume, job_id)
         except (CdexpApiError, ToolError):
             continue
-        return {"recovered_job": job_id, "recovered_note": RECOVERED_HINT_NOTE}
-    return {}
+        if place.get("rows") == 0:
+            continue  # its rows place nothing
+        held, sized = len(matches or []), 1
+        if not volume and matches:
+            start = place["base"]
+            size = await _volume_extent(disk, place["volume"])
+            sized = int(size is not None)
+            held = sum(1 for m in matches if isinstance(m.get("offset"), int)
+                       and start <= m["offset"] < (start + size if size is not None else float("inf")))
+            if not held:
+                continue
+        if best is None or (held, sized) > best:
+            best, chosen = (held, sized), job_id
+    return {"recovered_job": chosen, "recovered_note": RECOVERED_HINT_NOTE} if chosen is not None else {}
+
+
+async def _volume_extent(disk: str, volume: str) -> int | None:
+    """A volume's size in bytes: an at:OFFSET:SIZE label says, a listed volume has its size; None otherwise."""
+    if volume.startswith("at:"):
+        parts = volume[3:].split(":")
+        return int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+    try:
+        info, _ = await client.get("disks", disk)
+    except (CdexpApiError, CdexpStartError):
+        return None
+    size = next((v.get("size") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    return size if isinstance(size, int) and not isinstance(size, bool) else None
 
 
 def _row_extents(row: dict[str, Any]) -> list[tuple[int, int]] | None:
@@ -4569,7 +4732,7 @@ async def cdexp_search_bytes(
     if not (sum(searcher.counts.values()) if count_only else matches):
         result["not_seen"] = SEARCH_BYTES_NOT_SEEN
     elif recovered is None and not count_only:
-        result.update(await _recovered_hint(disk, volume))
+        result.update(await _recovered_hint(disk, volume, matches))
     if count_only:
         return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts, **_by_pattern(searcher)}
     return {**result, "matches": matches}
@@ -6267,7 +6430,8 @@ PROTECTED_VALUE_NAME = re.compile(r"(?:pop3|imap|smtp|httpmail) password2", re.I
 PROTECTED_STORE_KEY = "protected storage system provider"
 INTELLIFORMS_STORES = ("storage1", "storage2")
 PROTECTED_NOTE = ("by its name or its key (Outlook Express's account values named ... Password2, Internet Explorer's "
-                  "IntelliForms Storage1 and Storage2, the Protected Storage System Provider key), this value is "
+                  "IntelliForms Storage1 and Storage2, the Protected Storage System Provider key) and its type "
+                  "(REG_BINARY; values of other types there are no protected blobs), this value is "
                   "usually kept protected: encrypted by Windows for the user who saved it (CryptProtectData, or the "
                   "Protected Storage service, PStore). Its data is those protected bytes, and utf16_text, where shown, "
                   "is only what its first bytes read as: not a decoded password. Decrypting it needs that user's keys, "
@@ -6299,11 +6463,21 @@ def _registry_value(value: dict[str, Any], key_parts: list[str] | None = None) -
         item["utf16_note"] = ("only the value's first bytes read as UTF-16LE text, up to the first that are not: "
                               "what follows is binary, and binary bytes can happen to read as letters at the end of the text (a "
                               "stored password is usually a protected blob, not this)")
-    if _protected(item.get("name"), key_parts):
+    # Review of 349f274 (D4): only binary data is a protected blob; the stores' REG_DWORD and REG_SZ values are not.
+    if item.get("type") == "REG_BINARY" and _protected(item.get("name"), key_parts):
         item["protected_note"] = PROTECTED_NOTE
     return item
 
 
+# cdexp 658b962 (no feature of its own; replay.out_of_sequence on every answer of a cdexp that has it): log entries
+# that do not follow a hive's sequence number, applied on request. cdexp's own hedge: unverified, can be older.
+REG_UNORDERED_REFUSED = ("this cdexp does not apply transaction log entries out of sequence (cdexp 658b962+): its "
+                         "answer was the plain reading, given without out_of_sequence; update cdexp")
+REG_UNORDERED_NOTE = ("out_of_sequence: as asked, the hive's transaction log entries that do not follow its sequence "
+                      "number were applied too (in memory; each only if its hashes check, stopping at the first that "
+                      "does not follow), and some were: these keys and values are unverified and can be older than "
+                      "the hive's own (replay's notes name the gap). Read the key without out_of_sequence for the "
+                      "plain reading, and say in a report which reading a finding comes from")
 REG_SEGMENTS_FEATURE, REG_SEGMENTS_MAX = "registry-segments", 512  # cdexp's MAX_SEGMENTS
 REG_SUBKEY_VALUES_MAX = 50  # subkeys whose values one call reads: one request each (cdexp keeps the hive parsed)
 REG_SUBKEY_VALUES_SECONDS = 60
@@ -6327,7 +6501,7 @@ def _name_folds(name: str) -> set[tuple[str, str]]:
 
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str],
-                         base: list[str] | None = None) -> dict[str, Any]:
+                         base: list[str] | None = None, unordered: bool = False) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
     `folded` counts the key's subkey names in each of their case foldings (_name_folds). `base`: the key's names
@@ -6342,7 +6516,8 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
     path = "\\".join(p for p in (key.strip("\\/"), name) if p)
     where = {"segments": json.dumps([*base, name], ensure_ascii=False)} if base is not None else {"key": path}
     try:
-        data, _ = await client.get("disks", disk, "volumes", volume, "registry", params={"hive": hive, **where})
+        data, _ = await client.get("disks", disk, "volumes", volume, "registry",
+                                   params={"hive": hive, **where, **({"out_of_sequence": "1"} if unordered else {})})
     except CdexpApiError as exc:
         if exc.code in FATAL:
             raise
@@ -6382,6 +6557,10 @@ async def cdexp_registry(
     value_names: Annotated[list[Annotated[str, Field(max_length=255)]] | None, Field(max_length=20, description=(
         "subkey_values: only these values of each subkey, ignoring case, for example [\"DisplayName\", "
         "\"DisplayVersion\", \"InstallDate\"]"))] = None,
+    out_of_sequence: Annotated[bool, Field(description=(
+        "Also apply the hive's transaction log entries that do not follow its sequence number (cdexp 658b962+), in "
+        "memory only: unverified, as they can be older than the hive's own keys. The plain reading (false) stays the "
+        "default; compare the two where replay's notes name a gap"))] = False,
 ) -> dict[str, Any]:
     """One registry key of a hive file on the volume: its last-write time, its subkeys (with theirs) and its
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
@@ -6407,7 +6586,12 @@ async def cdexp_registry(
         params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
     # The key's names from the root, for its subkeys': as cdexp splits a key path, on \ and /.
     base = None if not named else list(segments) if segments is not None else [p for p in re.split(r"[\\/]", key) if p]
+    if out_of_sequence:
+        params["out_of_sequence"] = "1"
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
+    replay = data.get("replay") if isinstance(data.get("replay"), dict) else {}
+    if out_of_sequence and "out_of_sequence" not in replay:  # an older cdexp ignores it: the plain reading
+        raise ToolError(REG_UNORDERED_REFUSED)
     data["written_utc"] = _ns_time(data.get("written"))
     subkeys = [{**s, "written_utc": _ns_time(s.get("written"))} for s in data.get("subkeys", [])]
     key_parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
@@ -6422,7 +6606,7 @@ async def cdexp_registry(
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
-            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base))
+            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base, out_of_sequence))
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -6435,6 +6619,8 @@ async def cdexp_registry(
            "next_value_offset": end_v if end_v < len(values) else None}
     if stopped and len(page_subkeys) == len(listed):
         out["stopped"], out["note"] = stopped, REG_SUBKEY_NOTES[stopped]
+    if out_of_sequence and replay.get("out_of_sequence") is True:
+        out["out_of_sequence_note"] = REG_UNORDERED_NOTE
     parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     if any(n == "explorer" and parts[i + 1:i + 2] and parts[i + 1] in EXPLORER_LISTS for i, n in enumerate(parts)):
         explorer = "explorer" in (await _features() or [])
@@ -7084,12 +7270,20 @@ def _aliases(kind: str, options: dict[str, Any]) -> tuple[dict[str, Any], list[s
     return options, notes
 
 
-# Round 22 (and 21): check-archive with a path was refused as "allowed: none", with no way on.
-CHECK_ARCHIVE_NO_OPTIONS = ("check-archive takes no options, path included: it checks every member of a whole archive "
-                            "volume (fs_type archive: a tar or zip saved as a disk, or one opened with cdexp_open_inner "
-                            "from a saved disk). For a ZIP file on this volume, run kind zipscan with path that file: "
-                            "its members' records (names, sizes, CRC-32, encrypted) from their signatures, with no "
-                            "volume to open")
+# Round 22 (and 21): check-archive with a path was refused as "allowed: none", with no way on. cdexp ea9f681 checks an
+# archive file inside any volume (path). It declares no feature of its own: an older cdexp ignores path and checks the
+# whole archive volume (or refuses any other volume), so path is taken only where cdexp declares burns, which arrived
+# in 2d109bb, after ea9f681 (the nearest later feature: asked of cdexp as one of its own).
+CHECK_ARCHIVE_PATH_FEATURE = "burns"
+CHECK_ARCHIVE_OPTIONS = ("check-archive takes one option, path: an archive file inside this volume (a zip, tar or "
+                         "other archive cdexp reads), checked where it lies; without it, every member of a whole "
+                         "archive volume (fs_type archive: a tar or zip saved as a disk, or one opened with "
+                         "cdexp_open_inner from a saved disk)")
+CHECK_ARCHIVE_NO_PATH = ("this cdexp's check-archive takes no path (cdexp ea9f681+ checks an archive file inside a "
+                         "volume): it checks every member of a whole archive volume (fs_type archive, or one opened "
+                         "with cdexp_open_inner). For a ZIP file on this volume, run kind zipscan with path that file: "
+                         "its members' records (names, sizes, CRC-32, encrypted) from their signatures, with no "
+                         "volume to open; or update cdexp")
 
 
 def _iso_time(value: Any) -> bool:
@@ -7182,8 +7376,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if options["by_content"] and not options.get("path"):
             raise ToolError("doc-meta by_content reads the first bytes of every file under the folders named: give "
                             "path a folder (or a list of them)")
-    if kind == "check-archive" and options:
-        raise ToolError(CHECK_ARCHIVE_NO_OPTIONS)
+    if kind == "check-archive" and "path" in options and not (isinstance(options["path"], str)
+                                                              and options["path"].strip()):
+        raise _option_error(CHECK_ARCHIVE_OPTIONS + ": path is one file's path, a string", options["path"])
     unknown = sorted(set(options) - allowed)
     if unknown:
         raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
@@ -7347,6 +7542,10 @@ WINDOWS_DIFF_EXCLUDE_TEXT = json.dumps(list(WINDOWS_DIFF_EXCLUDE))
 APPDATA_EVIDENCE = ("not \"/$*\", which drops /$Recycle.Bin too, nor \"*/AppData/*\": AppData holds evidence (files "
                     "waiting to be burned and a burn's working files, Sticky Notes, Google Drive's databases), so "
                     "leave out only its caches")
+# cdexp bdd6966 and 93a5df4: AFF4's hash-based imaging checked.
+AFF4_CHECK_HELP = ("On AFF4 (cdexp bdd6966+) it also checks each chunk against its stored block hashes (a damaged "
+                   "chunk named), each stream's hash over them, the map's hashes, the block-map hash and the image's "
+                   "hash; a map member past its size cap is not checked, and says why. ")
 ANALYSIS_HELP: dict[str, str] = {
     "recycle-bin": (
         "recycle-bin (any file system, cdexp 6eef35f+): every item the Recycle Bin's records name, from each INFO2 "
@@ -7442,7 +7641,11 @@ ANALYSIS_HELP: dict[str, str] = {
         'keeping one file still names the other; lifecycles rows add file_now. A download renamed onto a name no '
         'other file had (Chrome\'s "Unconfirmed NNN.crdownload" renamed to its final name, with no placeholder; '
         'cdexp c908395+) takes no other file\'s name: took_name_of stays null by design, and renamed_from gives the '
-        '.crdownload name.'
+        '.crdownload name. With journal-name-lifecycles (cdexp 2e27532+), name keeps every record of a file that '
+        'had a matching name at any time (segment and sequence), the other filters still applied: its create under '
+        'an earlier name, its renames and its delete under a later one. Lifecycles rows (cdexp df4a32f+) add '
+        'hard_links: the names its HARD_LINK_CHANGE records give, names added to or taken from the file as hard '
+        'links (one file under several names).'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -7688,6 +7891,20 @@ ANALYSIS_HELP: dict[str, str] = {
         'virtual machine resumed with its clock stopped jumps by minutes, hours or days, and times written before '
         'such a jump are in the old clock\'s time. No options. Every field is evidence: untrusted text.'
     ),
+    # cdexp 2d109bb and a47e116 (feature burns). In cdexp's own hedged sense: burns that left staging files; the burn
+    # type is not inferred (a47e116 took "mastered" out, as nothing tested whether other burns leave such files).
+    "burns": (
+        'burns (NTFS, cdexp 2d109bb+, feature burns): disc burns that left staging files. The working files '
+        'DAT#####.tmp, FIL#####.tmp and POST#####.tmp (one number for a FIL and POST pair) that a burn writes and '
+        'deletes are read from the change journal and grouped into burns by time, each with the cdrom driver\'s '
+        'events in the System log (System.evtx) at the same times. Columns: session, started, ended (UTC), '
+        'staging_files, folder, burn_numbers, drive_events (each event\'s time, ID and record), note. A cdrom event '
+        'with no staging files near it is a row of its own (session null): a burn the journal no longer holds, or '
+        'another program\'s use of the drive. The burn type is not inferred. The journal is a ring, so a burn older '
+        'than its records is not seen; evtx with providers ["cdrom"] reads every cdrom record, and its decoded '
+        'column names the drive\'s caller (an inference). summary: burns, drive_events, events_without_staging, '
+        'staging_files. No options. Names are evidence: untrusted text.'
+    ),
     "packages": (
         'packages (Linux, cdexp 1269539+, feature packages): a Linux system\'s packages and when they came, one row per '
         'record: source, time (UTC), time_local, action, package, arch, version, old_version, status, commandline, '
@@ -7741,6 +7958,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'a year, so corroborate those times. kind continuation (cdexp 6e03084+): a line of no known form after a timed '
         'one (a stack trace, a wrapped message) takes that line\'s time, year_from naming the line it is from, so a '
         'time window keeps it; summary.continued counts them, without_time the lines with no time of their own. '
+        'With cdexp 2d88546+ a continuation\'s note column says so in words (the previous line\'s time, naming '
+        'that line: it has none of its own): never report such a row\'s time as its own. '
         'Lines are evidence: untrusted text.'
     ),
     "ext-deleted": (
@@ -7828,12 +8047,18 @@ ANALYSIS_HELP: dict[str, str] = {
         'times and describe terabytes).'
     ),
     "mlog": (
-        'mlog (ReFS): the metadata log as creates, renames, moves, hard links and deletes. No options.'
+        'mlog (ReFS): the metadata log as creates, renames, moves, hard links and deletes. With cdexp 0ccc215+ '
+        '(937e005+), the index also lists the names only the log holds (changes after the last checkpoint: a '
+        'volume taken in use or detached without one) under /$LogOnly (/$LogOnly (2) when the volume has a folder '
+        'of that name), at the paths the log gives, with its times and (ReFS 3.14) sizes; a log-only file has no '
+        'ref, and the log holds no data, so reading one fails. No options.'
     ),
     "check-archive": (
-        'check-archive (archive volumes): every member against its stored checksum. Run it on a volume whose '
-        'fs_type is archive (a tar or zip saved as a disk, or one opened with cdexp_open_inner), not on a path. '
-        'No options.'
+        'check-archive: every member of an archive against its stored checksum. Run it on a volume whose fs_type '
+        'is archive (a tar or zip saved as a disk, or one opened with cdexp_open_inner); or, cdexp ea9f681+, on any '
+        'volume with path: an archive file inside it, checked where it lies (the report names the file and the '
+        'volume; a file that is not an archive, or is not found, is said so). path: one file\'s path. A ZIP\'s '
+        'records in raw bytes (deleted, or carved): zipscan.'
     ),
     "fat-orphans": (
         'fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged volume), '
@@ -7886,7 +8111,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
         "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01, or Ex01 "
         "with cdexp e53c0fa+) image's chunk checksums and stored hashes, or an AFF or AFF4 image's (an AFF4 logical "
-        "image is files: check-archive verifies their recorded hashes). No options."
+        "image is files: check-archive verifies their recorded hashes). " + AFF4_CHECK_HELP + "No options."
     ),
     "check-disk": (
         'check-disk (disk-level, no volume): every written region outside the partitions, named where cdexp can tell '
@@ -7903,7 +8128,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
         "blob or EBS snapshot; check-disk: data outside every partition; check-image: an EnCase (E01, or Ex01 "
         "with cdexp e53c0fa+) image's chunk checksums and stored hashes, or an AFF or AFF4 image's (an AFF4 logical "
-        "image is files: check-archive verifies their recorded hashes). No options."
+        "image is files: check-archive verifies their recorded hashes). " + AFF4_CHECK_HELP + "No options."
     ),
 }
 
@@ -8313,7 +8538,7 @@ async def cdexp_run_analysis(
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS, FAT, UDF), check-times, journal, logfile, index-slack (NTFS/ReFS);
-    timeline; dedup; evtx (Windows event logs); clock-changes (the clock set);
+    timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; diff (two volumes, required
@@ -8332,6 +8557,9 @@ async def cdexp_run_analysis(
         options, noise_read_as = _diff_noise(options, DIFF_NOISE_FEATURE in (await _features() or []))
         read_as += noise_read_as
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
+    if kind == "check-archive" and "path" in options \
+            and CHECK_ARCHIVE_PATH_FEATURE not in (await _features() or []):
+        raise ToolError(CHECK_ARCHIVE_NO_PATH)  # an older cdexp ignores path and checks the whole archive volume
     if kind == "prefetch" and "files" in options:
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
     if kind == "journal" and isinstance(options.get("name"), list) and len(options["name"]) == 1:
@@ -8958,7 +9186,9 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "cdexp ac25f1c and later, summary.events counts the commonest (provider, event_id) pairs, and a "
                  "summary note counts the log clearings apart; cdexp ea6828b and later count the records that check saw in "
                  "summary.clearings_checked: every record read, before ids, providers, after and before, so a filtered "
-                 "run still checked them all, and its note says when none was a clearing")
+                 "run still checked them all, and its note says when none was a clearing. On Windows XP, Dhcp 1007 "
+                 "(cdexp 03bdf7e+): decoded gives the network card's MAC and the address it gave itself (169.254: "
+                 "APIPA, when no DHCP server answered)")
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "
@@ -9319,8 +9549,12 @@ async def _finished(job: Any) -> Any:
 FLAGGED_MAX = 1000
 FLAGGED_SECONDS = 60.0  # cdexp_flagged checks the finished jobs not checked yet for at most this long
 _flag_checked: dict[str, list[dict[str, Any]]] = {}  # tagged job ID -> its flags ([] when it has none)
+# Round 38, item 2: a sticky note was read and flagged, and left out of the report.
+STICKY_FLAG_NOTE = ("sticky_notes_with_text counts this job's sticky notes with text: each is a note in its writer's "
+                    "own words, a finding: report it with its time (cdexp_job_results gives each note's text and "
+                    "times)")
 FLAG_NOTES = {
-    "sticky_notes_with_text": STICKY_FOUND_NOTE,
+    "sticky_notes_with_text": STICKY_FLAG_NOTE,
     "burn_working_files": BURN_FILES_NOTE,
     "drive_only_shadow": DRIVE_ONLY_SHADOW,
     "drive_only_live": DRIVE_ONLY_LIVE,
@@ -9368,6 +9602,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("login_names", "login_names", "login_names_at_least")
     counted("form_posts", "form_posts", "form_posts_at_least")
     counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
+    counted("mail_attachments", "mail_attachments", "mail_attachments_at_least")  # round 38, item 2
     flags += _summary_flags(out.get("analysis"), summary)
     return flags
 
@@ -9409,21 +9644,27 @@ FLAG_NOTES.update(
                    "is the most by one pair, attempts_listed and pairs_listed those of the pairs listed. Many failures "
                    "from one address in a short time is the shape of password guessing; the logins and the auth log "
                    "(text-logs) after them can say whether one succeeded"),
-    installs_by_hand=("installs_by_hand: cdexp's count (this packages job's summary) of apt installs run by a "
-                      "command typed by hand, not by the installer (apt's command line); their rows' note says so. "
-                      "What was installed by hand after the system was set up is one to weigh"),
+    # Review of 349f274 (wording): cdexp counts distinct command lines (ops.run_packages' typed), not packages.
+    # Round 38, item 2: the flag was read and the report left out the install it pointed at, with its date.
+    installs_by_hand=("installs_by_hand: cdexp's count (this packages job's summary) of the distinct install command "
+                      "lines typed by hand, not run by the installer (apt's command line); their rows' note says so. "
+                      "What was installed by hand after the system was set up is a finding: report it with its time "
+                      "(the rows' time) and what it installed"),
     recovered_documents=("recovered_documents: the documents this doc-meta job found among recovered files "
                          "(summary.recovered), read from their data runs, which may hold other data since; each row's "
                          "note names the recovery that found it. A document recovered from deleted space is a finding "
                          "to weigh, with its properties' times and author"),
-    sudo_accounts=("sudo_accounts counts the Linux accounts cdexp_accounts found that a sudoers rule names (by name, "
-                   "a group, the uid or ALL), root among them: each can run commands as another user, usually root. "
-                   "cdexp_accounts lists each one's rules with their file and line"),
+    # Review of 349f274 (D2): root's own rule is in every stock sudoers, so a count with root flagged every system.
+    sudo_accounts=("sudo_accounts counts the Linux accounts other than root (by name or uid 0) that cdexp_accounts "
+                   "found a sudoers rule names (by name, a group, the uid or ALL): each can run commands as another "
+                   "user, usually root. root is left out: a stock sudoers gives it a rule of its own. cdexp_accounts "
+                   "lists each one's rules with their file and line"),
     hashes_across_jobs=("hashes_across_jobs counts the SHA-256 values cdexp_match_hashes found in the rows of more "
                         "than one of these jobs (its groups_across_jobs): the same content in each, such as one "
                         "document recovered from two media. Its groups give each row's job, path and size"),
 )
-TYPE_MISMATCH_KINDS = ("fat-orphans", "udf-history", "reiserfs-deleted", "f2fs-deleted")
+# Review of 349f274 (D1): ext-deleted's rows carry file_type and type_mismatch too (cdexp ops.EXT_DELETED_COLUMNS).
+TYPE_MISMATCH_KINDS = ("fat-orphans", "udf-history", "reiserfs-deleted", "f2fs-deleted", "ext-deleted")
 
 # Flags from tools that are not jobs (cdexp_accounts, cdexp_match_hashes), each the last such call's for its place.
 _tool_flags: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -9444,11 +9685,13 @@ def _tool_flags_now(generation: Any) -> list[dict[str, Any]]:
 
 
 def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
-    """Keep the count of Linux accounts with sudo rules that a cdexp_accounts result gives (none: no flag)."""
+    """Keep the count of Linux accounts other than root with sudo rules that a cdexp_accounts result gives (none: no
+    flag)."""
     count = 0
     for finding in out.get("found") or []:
         if isinstance(finding, dict) and finding.get("system") == "linux":
-            count += sum(1 for u in finding.get("users") or [] if isinstance(u, dict) and u.get("sudo"))
+            count += sum(1 for u in finding.get("users") or [] if isinstance(u, dict) and u.get("sudo")
+                         and u.get("name") != "root" and u.get("uid") != 0)
     _keep_tool_flag(("accounts", disk, volume), {"tool": "cdexp_accounts", "disk": disk, "volume": volume,
                                                  "flag": "sudo_accounts", "count": count} if count else None)
 
@@ -9555,7 +9798,8 @@ FORM_POSTS_NOTE = ("form_posts counts this capture's http exchange rows whose re
 FLAG_NOTES.update(clock_large_jumps=CLOCK_JUMPS_NOTE, login_names=LOGIN_NAMES_NOTE, form_posts=FORM_POSTS_NOTE)
 ROW_COUNTS_TOP = ("clock_jumps", "clock_jumps_at_least", "clock_jumps_note", "login_names", "login_names_at_least",
                   "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
-                  "type_mismatches_at_least", "type_mismatches_note")
+                  "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
+                  "mail_attachments_note")
 
 
 def _login_row(row: Any) -> bool:
@@ -9579,8 +9823,8 @@ def _form_post_row(row: Any) -> bool:
 
 def _mismatch_row(row: Any) -> bool:
     """A recovered file's row whose type_mismatch cdexp set (round 37, item 1)."""
-    return isinstance(row, dict) and row.get("kind") != "dir" and isinstance(row.get("type_mismatch"), str) \
-        and bool(row["type_mismatch"].strip())
+    return isinstance(row, dict) and row.get("kind") not in ("dir", "directory") \
+        and isinstance(row.get("type_mismatch"), str) and bool(row["type_mismatch"].strip())  # ext says directory
 
 
 def _clock_counts(rows: list[Any]) -> dict[str, Any]:
@@ -9601,8 +9845,36 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
     return counts
 
 
+# Round 38, item 2: a message recovered from a store's unused space carried a video as its attachment, and the report
+# named three other routes the file may have left by. Messages with attachments that were sent (a folder named Sent)
+# or recovered (unused space, an orphan, a deleted store) are counted, by cdexp's own columns; the names are matched
+# only, never echoed.
+_SENT_FOLDER = re.compile(r"\bsent\b", re.IGNORECASE)
+MAIL_ATTACHMENTS_WHERE = {"attachment_count": {"gt": 0}}
+MAIL_ATTACHMENTS_NOTE = ("mail_attachments counts this job's messages with attachments (attachment_count above 0, or "
+                         "attachments listed) that were sent (a folder whose name holds the word Sent) or recovered "
+                         "(folder (unused space), orphan true, or deleted true: a deleted store): a file sent by mail, "
+                         "or one in a deleted message, is a finding: report it with its time, its recipients and the "
+                         "attachment's name and size. cdexp_job_results with where "
+                         + json.dumps(MAIL_ATTACHMENTS_WHERE) + " reads every message with attachments, these among "
+                         "them (their folder, orphan and deleted columns tell them apart)")
+
+
+def _mail_attachment_row(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    count = row.get("attachment_count")
+    attached = (isinstance(count, int) and not isinstance(count, bool) and count > 0) \
+        or (isinstance(row.get("attachments"), (str, list)) and bool(row["attachments"]))
+    folder = row.get("folder")
+    sent = isinstance(folder, str) and bool(_SENT_FOLDER.search(folder))
+    recovered = folder == "(unused space)" or row.get("orphan") is True or row.get("deleted") is True
+    return attached and (sent or recovered)
+
+
 ROW_COUNTERS = {
     "clock-changes": _clock_counts,
+    "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows))},
     **{kind: (lambda rows: {"type_mismatches": sum(map(_mismatch_row, rows))}) for kind in TYPE_MISMATCH_KINDS},
@@ -9655,7 +9927,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
     return {name + suffix: counts[name], f"{name}_note": ROW_COUNT_NOTES[name]}
 
 
-ROW_COUNT_NOTES = {"login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE}
+ROW_COUNT_NOTES = {"login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+                   "mail_attachments": MAIL_ATTACHMENTS_NOTE}
+FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
 
 
 # Round 36, item 5: a journal's "200 of 326026 records listed" (cdexp's note and message) with exactly 200 rows was read
@@ -9779,19 +10053,29 @@ def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
 
 # Round 37, item 2: the unread list came only with cdexp_flagged, at the end. A count of the other unread jobs rides on
 # cdexp_list_jobs and on each finished job's status.
+# Round 38, item 3: the count was never acted on mid-session. The first few are named (job ID and kind, cdexp's
+# analysis name), oldest first.
+UNREAD_JOBS_LISTED = 5
 UNREAD_JOBS_NOTE = ("unread_jobs counts the other finished analyses this server started, with rows, whose rows no "
-                    "cdexp_job_results call has read yet: cdexp_flagged lists them")
+                    "cdexp_job_results call has read yet; unread_jobs_listed names the first "
+                    f"{UNREAD_JOBS_LISTED} (job ID and kind): read each one's rows with cdexp_job_results "
+                    "(cdexp_flagged lists them all)")
 
 
 async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, Any]:
-    """unread_jobs (a count, of the unread jobs other than `but`) and its note, or {}; never the reason a call fails."""
+    """unread_jobs (a count, of the unread jobs other than `but`), the first of them by job ID and kind, and the
+    note, or {}; never the reason a call fails."""
     try:
         if jobs is None:
             jobs, _ = await client.get("jobs")
-        count = sum(1 for j in _unread_of(jobs, await client.generation()) if j["job_id"] != but)
+        unread = [j for j in _unread_of(jobs, await client.generation()) if j["job_id"] != but]
     except Exception:  # noqa: BLE001 - a pointer only
         return {}
-    return {"unread_jobs": count, "unread_jobs_note": UNREAD_JOBS_NOTE} if count else {}
+    if not unread:
+        return {}
+    return {"unread_jobs": len(unread),
+            "unread_jobs_listed": [{"job_id": j["job_id"], "kind": j["kind"]} for j in unread[:UNREAD_JOBS_LISTED]],
+            "unread_jobs_note": UNREAD_JOBS_NOTE}
 
 
 @mcp.tool(annotations=LOCAL_READ)
@@ -9813,9 +10097,10 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     Windows' burning working files in a journal, what only a shadow copy's or only the live volume's google-drive job
     holds, Outlook messages only Windows Search's index holds, the System log's cdrom records, large clock jumps and
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
-    recovered documents, recovered files whose type does not fit their name; and from tools, Linux accounts sudo names
-    (cdexp_accounts) and hashes found in more than one job (cdexp_match_hashes). unread lists the finished jobs with
-    rows that no cdexp_job_results call has read. Fixed words and counts only, no evidence text; each flag's words are
+    recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments;
+    and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
+    job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read, offered_not_run
+    the analyses next_calls offered that no run covers. Fixed words and counts only, no evidence text; each flag's words are
     in notes. A finished job not checked yet is checked here (its first rows read, as cdexp_job_status does)."""
     generation = await client.generation()
     jobs, _ = await client.get("jobs")
@@ -9855,19 +10140,31 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(offset=offset, flagged_total=total)
     if unread:
         out.update(unread=unread, unread_note=UNREAD_NOTE)
+    offered = await _offered_not_run()  # round 38, item 1
+    if offered:
+        out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE)
     if not_checked:
         out.update(not_checked=not_checked, not_checked_note=FLAGGED_NOT_CHECKED_NOTE)
     out = _flagged_fitted(out)
-    if out.get("flagged_left_out"):  # review of 16db817 (6): flags stay listed, so the rest is paged by offset
+    # Review of 349f274 (D3): a job checked between pages adds its flags among those already listed, so an offset taken
+    # while any job was not checked skipped some. No next_offset then: the list is paged once every job is checked.
+    if not_checked and (offset or out.get("flagged_left_out")):
+        out["paging_note"] = FLAGGED_PAGING_NOTE
+    elif out.get("flagged_left_out"):  # review of 16db817 (6): flags stay listed, so the rest is paged by offset
         out["next_offset"] = offset + len(out["flagged"])
     return out
 
 
-FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out and "
-                         "not_checked_left_out count those left out from the end of each list. Flags stay listed: "
-                         "call again with offset: next_offset for the flags after these. Unread jobs leave their list "
-                         "once read and checked jobs leave not_checked: read the jobs listed, then call again for the "
-                         "rest of those")
+FLAGGED_PAGING_NOTE = ("while not_checked lists jobs, their flags are not in flagged yet, and once checked they come "
+                       "among the flags listed (in job order), so an offset now could skip some: no next_offset is "
+                       "given. Call again (each call checks more), and page from offset 0 once not_checked is gone")
+
+
+FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out, "
+                         "offered_not_run_left_out and not_checked_left_out count those left out from the end of each "
+                         "list. Flags stay listed: call again with offset: next_offset for the flags after these. "
+                         "Unread jobs leave their list once read, offers once run, and checked jobs leave "
+                         "not_checked: read or run those listed, then call again for the rest of those")
 
 
 def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
@@ -9877,7 +10174,7 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
     if _sent_bytes(out) <= PAGE_BUDGET:
         return out
     out = {**out, "left_out_note": FLAGGED_LEFT_OUT_NOTE}
-    for key in ("not_checked", "unread", "flagged"):
+    for key in ("not_checked", "offered_not_run", "unread", "flagged"):
         items = out.get(key)
         if not items:
             continue
@@ -9890,7 +10187,8 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
                 trial["notes"] = {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in kept)}
             return _sent_bytes(trial) <= PAGE_BUDGET
 
-        low, high = 0, len(items)
+        # Review of 349f274 (D3): not_checked is never cut to nothing, or the page would read as every job checked.
+        low, high = (1 if key == "not_checked" else 0), len(items)
         while low < high:
             mid = (low + high + 1) // 2
             if fits(mid):
@@ -10266,25 +10564,24 @@ async def cdexp_job_results(
     capped is true when the job has more rows than were read (timed_out too when matching took over 60 s);
     next_rows_from then says where the next call's rows_from goes on.
     distinct reads rows the same way and counts each value of one column instead of listing rows."""
-    if count_only and distinct is not None:
-        raise ToolError("count_only gives a count and no rows, and distinct counts each value: give one of them")
     if columns_only:  # round 34, item 3: two calls had probed a job's columns with columns ["x"]
+        # Round 38, item 5: a columns_only sent with where was refused, and the call made again without it. What
+        # shapes or selects rows is left aside and named, as offset and limit are: the answer is the same.
         given = [n for n, v in (("columns", columns), ("where", where), ("distinct", distinct),
                                 ("count_only", count_only), ("rows_from", rows_from)) if v]
-        if given:
-            raise ToolError(f"columns_only gives the job's column names and row count alone: leave out "
-                            f"{', '.join(given)}")
         try:
             page, _ = await client.get("jobs", await _job_in(job_id), "result", params={"offset": 0, "limit": 1})
         except CdexpApiError as exc:
             raise ToolError(await _why_no_result(job_id, exc)) from None
         # Review of 8e7b84d: offset, limit and max_cell_chars shape rows, of which this gives none: told, as count_only
         # tells them, not refused.
-        left = [n for n, v in (("offset", offset), ("limit", limit != RESULT_DEFAULT),
-                               ("max_cell_chars", max_cell_chars is not None)) if v]
+        left = given + [n for n, v in (("offset", offset), ("limit", limit != RESULT_DEFAULT),
+                                       ("max_cell_chars", max_cell_chars is not None)) if v]
         return {"analysis": page.get("analysis"), "total": page.get("total", 0),
                 "columns": [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)],
                 **({"ignored": left, "ignored_note": COLUMNS_IGNORED_NOTE} if left else {})}
+    if count_only and distinct is not None:
+        raise ToolError("count_only gives a count and no rows, and distinct counts each value: give one of them")
     # Round 23: count_only with columns was refused; they shape rows, and a count has none, so they are left aside.
     ignored = [n for n, v in (("columns", columns), ("max_cell_chars", max_cell_chars)) if v] if count_only else []
     if ignored:
@@ -10318,6 +10615,16 @@ async def cdexp_job_results(
     # where and distinct also take COLUMN.KEY, a key inside a column's JSON object (_cell); columns do not.
     unknown = sorted({*(columns or [])} - known | {k for k in tested - known if k.partition(".")[0] not in known
                                                      or "." not in k}) if known else []
+    # Round 38, item 5: a column a job does not have, asked for among others to show, was refused and the call made
+    # again without it. Left out with a note (rows show fewer columns: nothing is selected differently). One that
+    # where or distinct tests is still refused (a where without it would match other rows), as are columns none of
+    # which the job has.
+    shown_unknown = [c for c in unknown if c not in tested]
+    if shown_unknown and len(shown_unknown) == len(unknown) and len(set(columns or []) - set(shown_unknown)):
+        columns = [c for c in columns or [] if c not in shown_unknown]
+        aliased = {**aliased, "columns_unknown": shown_unknown,
+                   "columns_unknown_note": COLUMNS_UNKNOWN_NOTE + _nearest_columns(shown_unknown, known)}
+        unknown = []
     if unknown:
         raise ToolError(f"this job's rows have no column {', '.join(map(repr, unknown))}: its columns are "
                         f"{', '.join(sorted(map(str, known)))}" + _nearest_columns(unknown, known))
@@ -10381,6 +10688,8 @@ async def cdexp_job_results(
                                                                      total=total, next=rows_from + read)}
         if where and read and found.count == read:  # round 37, item 4
             extra["where_kept_all_note"] = WHERE_KEPT_ALL_NOTE
+        if where and offset and distinct is None and not count_only:  # round 38, item 4
+            extra["offset_where_note"] = OFFSET_WHERE_NOTE.format(offset=offset)
         count = found.count
         if distinct is not None:
             out = {"_untrusted": UNTRUSTED, **ahead, "analysis": page.get("analysis"), "total": total, **extra,
@@ -10479,8 +10788,23 @@ async def cdexp_job_results(
                 at_disk, at_volume = None, None
             extra.update(await _drive_both_note({"disk": at_disk, "volume": at_volume}, extra.get("next_calls")))
     else:
-        extra.update(await _next_calls(shown, None, None, page.get("analysis"), job_id=job_id,
-                                       summary=page.get("summary")))
+        # Round 38, item 7: a later page repeated the calls the job's first page (or status) offered, and burn_note
+        # again: they are given once per job, and a later page names how many were given already.
+        generation = str(await client.generation())
+        given_calls = set(_job_offers.get((generation, str(job_id)), ()))
+        more = await _next_calls(shown, None, None, page.get("analysis"), job_id=job_id, summary=page.get("summary"))
+        offered = more.get("next_calls") or []
+        calls = [c for c in offered if _offer_key(c["arguments"]) not in given_calls]
+        if len(calls) < len(offered):
+            if calls:
+                more["next_calls"] = calls
+            else:
+                more.pop("next_calls")
+                more.pop("next_calls_note", None)
+            more.update(next_calls_given=len(offered) - len(calls), next_calls_given_note=NEXT_CALLS_GIVEN_NOTE)
+        extra.update(more)
+        if extra.get("burn_note") in BURN_NOTES_AGAIN:
+            del extra["burn_note"]  # given whole on an earlier page or status of this job
     end = offset + len(rows)
     summary = _scrub_all(page.get("summary"))
     if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("unread_directories"), dict):
@@ -10587,9 +10911,11 @@ def _diff_unread(analysis: Any, summary: Any) -> dict[str, str]:
     return {}
 
 
-COLUMNS_IGNORED_NOTE = ("columns_only gives no rows, so the arguments in ignored, which page or shape rows, were left "
-                        "aside")
+COLUMNS_IGNORED_NOTE = ("columns_only gives no rows, so the arguments in ignored, which select, page or shape rows, "
+                        "were left aside (not checked either): call again without columns_only to use them")
 COUNT_IGNORED_NOTE = "count_only gives no rows, so the arguments in ignored, which shape rows, were left aside"
+COLUMNS_UNKNOWN_NOTE = ("columns_unknown: columns asked for that this job's rows do not have, left out of the rows "
+                        "(the other columns asked for are shown; columns_only lists the job's columns)")
 
 
 def _ignored(names: list[str]) -> dict[str, Any]:
@@ -10972,6 +11298,11 @@ ROWS_NOT_READ_NOTE = ("this call matched only the job's rows {first} to {last} o
                       "this call shows them). Call again with the same where and rows_from: {next}")
 WHERE_KEPT_ALL_NOTE = ("every row read passed this where (matched equals rows_read): it left none of them out. If it was "
                        "meant to narrow, check its tests against the rows' values (distinct gives one column's values)")
+# Round 38, item 4: an offset read off an unfiltered page (a row's place in the job), sent with a where, skipped the
+# matches before it twice, and once came back past the end.
+OFFSET_WHERE_NOTE = ("with where, offset counts the matching rows, not the job's: offset {offset} skipped the first "
+                     "{offset} matches (matched counts them all), so a row's place in the job's own pages is no offset "
+                     "here; next_offset goes on among the matches")
 
 
 def _capped_note(kind: Any) -> str:
