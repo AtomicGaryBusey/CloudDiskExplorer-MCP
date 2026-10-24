@@ -600,6 +600,31 @@ before relying on it. When it was created, it matched an independent `ast` count
     call is due) and finished jobs; Windows triage on NTFS finds StickyNotes.snt and sync_log.log (deleted too) in the
     index and gives their calls. A pointer never fails a call (any error leaves it out). Not done: leaving out a call
     already run (the options of a job this server did not start are not known).
+    From the review of 6695436 (35 more mutants, all killed): a diff's "-" rows are A's and the rest B's, so B's calls
+    go to the other_disk and other_volume this server started it with (none when not known); notes_left_out and
+    next_calls read only the rows the page shows (after `_fit`: 400 notes had been counted on a page of 38); sticky-notes
+    and google-drive are offered only for cdexp's own default paths (`_STICKY_DEFAULT`, `_GDRIVE_DEFAULT`, anchored as
+    ops.STICKY_FILES and ops.GDRIVE_FILES, a drive letter allowed), and their files elsewhere (/Windows.old, AppData/Local)
+    get ELSEWHERE_NOTE (run the kind with path) and no call, since a call without path would read nothing there and the
+    path is evidence text; a CD-ROM target alone gets the hedged why `evtx-read`; `_place_of` reads each +/# part.
+  - Kind `free-search` (cdexp 7c40051, feature free-search, ext2/3/4 only): text and hex lists (1-64 patterns, each
+    1-4096 characters or bytes, hex in pairs of digits, spaces allowed), ignore_case, max_bytes, checked here as cdexp
+    checks them (`_check_free_search`); help says a hit only places bytes in free space (ext-deleted names files). A
+    cdexp_search_bytes cost refusal on an ext volume, for literals, ends with FREE_SEARCH_POINTER and a next_call to it
+    as ASCII JSON: the patterns are the caller's own, not evidence.
+  - ext-deleted `after` and `before` (cdexp 8a0eb3b, feature ext-deleted-times, `_require`d: an older cdexp lists every
+    inode), `since`/`until` read so, each an ISO 8601 time (`_iso_time`: Python 3.13's fromisoformat takes a Z and 9
+    fractional digits, so no rewrite as cdexp's _when does for 3.10); help names likely_from (ext-likely-from) and
+    outside_times.
+  - diff `noise`: with feature diff-noise (cdexp 6312403) passed to cdexp as given ("include", "exclude", "only"),
+    applied to cdexp's set, which keeps the Trash, the Recycle Bin, Prefetch and event logs out (OS_NOISE never had
+    .Trashes; a test now holds that); without it, this server's exclude patterns as before and "only" refused.
+    summary.noise rides on results and finished jobs as `noise_counts` with DIFF_NOISE_NOTE; CLI_WORDS maps
+    "--noise". Help names diff-move-hash (5903f87: moved files' contents compared with hash).
+  - cdexp_timezone passes cdexp 7d4e0a8's `earlier` through (zone names are evidence, under _untrusted), and a finding
+    whose earlier has candidates adds TIMEZONE_EARLIER_CAUTION to `caution`, by index, never a name.
+  - The follow-up's mutation set (52, all killed after two dead guards in `_iso_time` were removed: each was an
+    equivalent mutant on Python 3.13) is in the session scratchpad, not in tests/.
   - `notes_left_out` and NOTES_LEFT_OUT_NOTE when columns (asked for or default) leave out a result's `note` column and
     rows on the page have one set (cdexp 1e8d2e7 names a recovered message's indexed copy there).
   - `not_contains` on a column whose cells read were text gives `where_contains_text_columns` with

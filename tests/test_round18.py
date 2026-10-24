@@ -295,7 +295,11 @@ async def test_diff_noise_exclude_becomes_cdexps_exclude_patterns(call, monkeypa
 
     monkeypatch.setattr(srv.client, "post", post)
     monkeypatch.setattr(srv, "_saved_names", saved)
+    async def older():  # a cdexp before 6312403 (diff-noise), whose diff takes no noise: round 25's test has the newer
+        return ["diff-filters"]
+
     monkeypatch.setattr(srv, "_require", require)
+    monkeypatch.setattr(srv, "_features", older)
     out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="diff",
                      options={"other_disk": "other", "other_volume": "0", **options})
     assert "noise" not in sent[0] and sent[0].get("exclude") == exclude

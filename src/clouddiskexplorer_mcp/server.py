@@ -182,7 +182,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies"}),
-    "ext-deleted": frozenset({"hash"}),
+    "ext-deleted": frozenset({"hash", "after", "before"}),
     "ext-journal": frozenset(),
     "text-logs": frozenset({"path", "grep", "after", "before"}),
     "doc-meta": frozenset({"path", "by_content", "recovered"}),
@@ -190,6 +190,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "explorer": frozenset({"path"}),
     "sticky-notes": frozenset({"path"}),
     "google-drive": frozenset({"path"}),
+    "free-search": frozenset({"text", "hex", "ignore_case", "max_bytes"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -209,7 +210,7 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "execution": "ab27b9e", "zipscan": "f4d8fc2", "mail": "fe31f69",
                "ext-deleted": "a91f4c8", "ext-journal": "a91f4c8", "text-logs": "1781389", "doc-meta": "5c37dfc",
                "search-index": "dfab82f", "explorer": "92f3e86", "sticky-notes": "23b0a1d",
-               "google-drive": "8ef887f"}
+               "google-drive": "8ef887f", "free-search": "7c40051"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -229,7 +230,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "logins": ["csv", "json"], "zipscan": ["csv", "json"], "mail": ["csv", "json"],
     "ext-deleted": ["csv", "json"], "ext-journal": ["csv", "json"], "text-logs": ["csv", "json"], "doc-meta": ["csv", "json"],
     "search-index": ["csv", "json"], "explorer": ["csv", "json"], "sticky-notes": ["csv", "json"],
-    "google-drive": ["csv", "json"],
+    "google-drive": ["csv", "json"], "free-search": ["csv", "json"],
 }
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
@@ -241,7 +242,7 @@ AnalysisKind = Literal[
     "collect", "diff", "check-archive", "pageranges", "check-disk", "check-image", "fat-orphans",
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
-    "search-index", "explorer", "sticky-notes", "google-drive",
+    "search-index", "explorer", "sticky-notes", "google-drive", "free-search",
 ]
 
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
@@ -1218,17 +1219,29 @@ NEXT_WHY = {
                      "too, including messages recovered here with no text or no recipients"),
     "evtx": ("the System log's disc records (provider cdrom), which time each disc burned with Windows' own burning; "
              "no time window is needed"),
+    # Review of 6695436: a CD-ROM target alone says a disc was read (BURN_CDROM_NOTE), not burned.
+    "evtx-read": ("the System log's disc records (provider cdrom): these rows show a disc was read here, and the "
+                  "provider logs a burn if one was made; no time window is needed"),
     "sticky-notes": "Sticky Notes' notes, with their times, and deleted notes' traces (every user's StickyNotes.snt)",
     "google-drive": ("Google Drive's desktop client: its sync log's events and its databases' rows, live and deleted "
                      "(every user's Drive folders)"),
 }
+NEXT_KIND = {"evtx-read": "evtx"}  # a why that is not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}}
-STICKY_FILE = "/microsoft/sticky notes/stickynotes.snt"
-# Google Drive 1.x and Backup and Sync keep each account's folder here (cdexp ops.GDRIVE_FILES): the folder, or its log
-# and databases, in a row.
-_GDRIVE_PATH = re.compile(r"/(?:appdata/local|local settings/application data|library/application support)"
-                          r"/google/drive(?:/[^/]+(?:/(?:sync_log\.log|snapshot\.db|sync_config\.db)(?:-wal)?)?)?$")
+# What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
+# and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
+# folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
+# /Windows.old or in AppData/Local.
+_USER = r"^(?:[a-z]:)?/(?:users|documents and settings)/[^/]+/"
+_STICKY_DEFAULT = re.compile(_USER + r"(?:appdata/roaming|application data)/microsoft/sticky notes/stickynotes\.snt$")
+_GDRIVE_DEFAULT = re.compile(_USER + r"(?:appdata/local|local settings/application data|library/application support)"
+                             r"/google/drive(?:/[^/]+(?:/(?:sync_log\.log|snapshot\.db|sync_config\.db)(?:-wal)?)?)?$")
+_STICKY_ANY = re.compile(r"/stickynotes\.snt$")
+_GDRIVE_ANY = re.compile(r"/google/drive/[^/]+/(?:sync_log\.log|snapshot\.db|sync_config\.db)(?:-wal)?$")
+ELSEWHERE_NOTE = ("these rows name a StickyNotes.snt or a Google Drive log or database outside each user's standard "
+                  "folders, the only ones sticky-notes and google-drive read when path is left out: to read one, run "
+                  "that kind with path set to the file or its folder")
 
 
 def _recovered_without_text(rows: list[Any]) -> bool:
@@ -1237,49 +1250,73 @@ def _recovered_without_text(rows: list[Any]) -> bool:
                and not r.get("body") and not r.get("body_preview") for r in rows)
 
 
-def _wanted_kinds(rows: list[Any], analysis: Any = None) -> list[str]:
-    """The analyses these rows call for, in a fixed order: search-index for Outlook mail or a recovered message with
-    no text; evtx (provider cdrom) for the burning staging folder or a CD-ROM target; sticky-notes for a
-    StickyNotes.snt; google-drive for a Google Drive account folder, its log or its databases."""
-    paths = list(_row_paths(rows))
-    wanted = []
+def _wanted_kinds(rows: list[Any], analysis: Any = None) -> tuple[list[str], set[str]]:
+    """The analyses these rows call for, as NEXT_WHY keys in a fixed order: search-index for Outlook mail or a
+    recovered message with no text; evtx (provider cdrom) for the burning staging folder, evtx-read for a CD-ROM
+    target alone; sticky-notes and google-drive for their files where they read them by default. And the kinds whose
+    files are found only elsewhere (ELSEWHERE_NOTE), which a call without path would not read."""
+    paths = [path.rstrip("/") for path in _row_paths(rows)]
+    wanted: list[str] = []
+    elsewhere: set[str] = set()
     if analysis == "mail" and (_outlook_rows(rows) or _recovered_without_text(rows)):
         wanted.append("search-index")
-    if any(BURN_FOLDER + "/" in path + "/" for path in paths) or any(
-            isinstance(r, dict) and str(r.get("drive_type", "")).casefold() in ("cd-rom", "cdrom") for r in rows):
+    if any(BURN_FOLDER + "/" in path + "/" for path in paths):
         wanted.append("evtx")
-    if any(path.endswith(STICKY_FILE) for path in paths):
-        wanted.append("sticky-notes")
-    if any(_GDRIVE_PATH.search(path.rstrip("/")) for path in paths):
-        wanted.append("google-drive")
-    return wanted
+    elif any(isinstance(r, dict) and str(r.get("drive_type", "")).casefold() in ("cd-rom", "cdrom") for r in rows):
+        wanted.append("evtx-read")
+    for kind, default, anywhere in (("sticky-notes", _STICKY_DEFAULT, _STICKY_ANY),
+                                    ("google-drive", _GDRIVE_DEFAULT, _GDRIVE_ANY)):
+        if any(default.search(path) for path in paths):
+            wanted.append(kind)
+        elif any(anywhere.search(path) for path in paths):
+            elsewhere.add(kind)
+    return wanted, elsewhere
 
 
-def _next_call(disk: str, volume: str, kind: str) -> dict[str, Any]:
+def _next_call(disk: str, volume: str, why: str) -> dict[str, Any]:
+    kind = NEXT_KIND.get(why, why)
     arguments: dict[str, Any] = {"disk": disk, "volume": volume, "kind": kind}
     if NEXT_OPTIONS[kind]:
         arguments["options"] = json.loads(json.dumps(NEXT_OPTIONS[kind]))  # a copy: never the shared constant
-    return {"tool": "cdexp_run_analysis", "arguments": arguments, "why": NEXT_WHY[kind]}
+    return {"tool": "cdexp_run_analysis", "arguments": arguments, "why": NEXT_WHY[why]}
 
 
 async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = None,
                       job_id: str | None = None) -> dict[str, Any]:
     """next_calls for the analyses these rows call for (_wanted_kinds) that cdexp declares, on that disk and volume
-    (with job_id, the job's own, looked up only when a call is due); nothing where either is not known. A pointer is
-    never the reason a call fails: any error leaves it out."""
-    wanted = _wanted_kinds(rows, analysis)
-    if not wanted:
+    (with no disk, job_id's own, looked up only when a call is due); nothing where either is not known. A diff's rows
+    other than "-" are B's (review of 6695436): their calls go to the job's other_disk and other_volume as this server
+    started it, and are left out when those are not known. A pointer is never the reason a call fails: any error
+    leaves it out."""
+    groups: list[tuple[list[Any], Any]] = [(rows, None)]
+    if analysis == "diff":
+        options = _job_options.get(job_id or "", {})
+        side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "-"]
+        side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "-")]
+        groups = [(side_a, None), (side_b, (options.get("other_disk"), options.get("other_volume")))]
+    wanted = [(_wanted_kinds(group, analysis), place) for group, place in groups]
+    if not any(whys or elsewhere for (whys, elsewhere), _ in wanted):
         return {}
+    calls: list[dict[str, Any]] = []
+    out: dict[str, Any] = {}
     try:
         features = await _features() or []
-        wanted = [kind for kind in wanted if kind in features]
-        if wanted and job_id is not None:
-            disk, volume = await _job_place(job_id)
+        for (whys, elsewhere), place in wanted:
+            whys = [w for w in whys if NEXT_KIND.get(w, w) in features]
+            if elsewhere & set(features):
+                out["elsewhere_note"] = ELSEWHERE_NOTE
+            if not whys:
+                continue
+            if place is None and disk is None and job_id is not None:
+                disk, volume = await _job_place(job_id)
+            at_disk, at_volume = place if place is not None else (disk, volume)
+            if isinstance(at_disk, str) and isinstance(at_volume, str) and at_volume:
+                calls += [c for c in (_next_call(at_disk, at_volume, w) for w in whys) if c not in calls]
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
-    if not wanted or not isinstance(disk, str) or not isinstance(volume, str) or not volume:
-        return {}
-    return {"next_calls": [_next_call(disk, volume, kind) for kind in wanted], "next_calls_note": NEXT_CALLS_NOTE}
+    if calls:
+        out.update(next_calls=calls, next_calls_note=NEXT_CALLS_NOTE)
+    return out
 
 
 async def _job_place(job_id: str) -> tuple[Any, Any]:
@@ -2759,7 +2796,8 @@ async def cdexp_search_bytes(
     if want > SEARCH_COST_LARGE:
         refused = await _search_too_costly(disk, volume, begin, want, max_seconds, confirm_cost)
         if refused:
-            raise ToolError(refused)
+            pointer = await _free_search_pointer(disk, volume, pattern, regex, case_sensitive)
+            raise ToolError(refused + ("" if not pointer or refused.endswith(".") else ".") + pointer)
     range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
     history = min(begin, max(context, textutil.REGEX_SPAN if regex else 0))
@@ -2884,8 +2922,9 @@ SEARCH_NETWORK_RATE = 2_500_000  # bytes a second, about what rounds 19 and 20 m
 # Round 25: under CDEXP_MCP_HIDE_SOURCES an agent could not tell whether "over a network, about 32 minutes" applied to
 # its disk (a local split image). Where the source is read from says how far the pace can be trusted; it is told as one
 # of two fixed words, never the source itself.
-_URL_MARKS = ("://", "URL in ", "URL on ")
-_LOCAL_START = re.compile(r"^(?:(?:parts|optical|inner|spaces):)?(?:/|~|[A-Za-z]:[\\/])")
+_URL_MARKS = ("URL in ", "URL on ")
+_SOURCE_PREFIX = re.compile(r"^(?:(?:parts|optical|inner|spaces|chain|parents):)+")
+_LOCAL_START = re.compile(r"^(?:(?:parts|optical|inner|spaces|parents):)?(?:/|~|[A-Za-z]:[\\/])")
 SOURCE_PLACE_NOTE = {
     "remote": "This disk's source is read over a network, as the estimate assumes.",
     "local": ("This disk's source is a local file or device, so expect it to be quicker than an estimate over a "
@@ -2898,7 +2937,10 @@ def _place_of(description: Any) -> str | None:
     that is not known (a chain of saved names)."""
     if not isinstance(description, str) or not description:
         return None
-    if any(mark in description for mark in _URL_MARKS):
+    # cdexp's composite sources join their parts with + (and inner: its selector with #): each part is a URL, a
+    # "URL in FILE" or "URL on HOST", or a path.
+    parts = re.split(r"[+#]", _SOURCE_PREFIX.sub("", description))
+    if any("://" in part or _SOURCE_PREFIX.sub("", part).startswith(_URL_MARKS) for part in parts):
         return "remote"
     return "local" if _LOCAL_START.match(description) else None
 
@@ -2915,6 +2957,30 @@ async def _source_place(disk: str) -> str:
             place = _place_of(d.get("description"))
             return ". " + SOURCE_PLACE_NOTE[place] if place else ""
     return ""
+
+
+# cdexp 7c40051: on ext, deleted data is in the blocks the bitmaps mark free, which free-search reads alone, in parallel.
+FREE_SEARCH_POINTER = (" On this ext volume, cdexp_run_analysis kind free-search reads only the free blocks (where "
+                       "deleted data stays), in parallel; with these patterns, next_call: ")
+
+
+async def _free_search_pointer(disk: str, volume: str, pattern: Any, regex: bool, case_sensitive: bool) -> str:
+    """For a raw search refused as too costly on an ext volume, FREE_SEARCH_POINTER and the call, as JSON (ASCII
+    only), with the caller's own literals (free-search takes no regex); "" otherwise. Never the reason the refusal
+    fails."""
+    texts = [pattern] if isinstance(pattern, str) else list(pattern) if isinstance(pattern, list) else []
+    if regex or not volume or not 0 < len(texts) <= FREE_PATTERNS_MAX or not all(
+            isinstance(t, str) and 0 < len(t) <= FREE_PATTERN_MAX for t in texts):
+        return ""
+    try:
+        if "free-search" not in (await _features() or []) or not str(await _fs_type(disk, volume) or "").startswith(
+                "ext"):
+            return ""
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return ""
+    call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "free-search",
+                                                        "options": {"text": texts, "ignore_case": not case_sensitive}}}
+    return FREE_SEARCH_POINTER + json.dumps(call)
 
 
 async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_seconds: int = 300,
@@ -3806,6 +3872,12 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         cautions.append("findings with location \"older installation\" are an earlier Windows' setting, and "
                         "\"elsewhere\" (a collection, an archive, or a copy anyone could put in any folder) is "
                         "a claim to corroborate, not the system's setting")
+    # cdexp 7d4e0a8: what is left of an earlier zone name in a rewritten value's cell, matched to that installation's
+    # zones. The names are evidence: pointed at by index only.
+    for i, finding in enumerate(found):
+        earlier = finding.get("earlier") if isinstance(finding, dict) else None
+        if isinstance(earlier, list) and any(isinstance(e, dict) and e.get("candidates") for e in earlier):
+            cautions.append(TIMEZONE_EARLIER_CAUTION.format(i=i))
     if any(found[i].get("auto_time_zone") is True for i in zones):
         cautions.append("the device took its zone from the network (auto_time_zone): the zone found is the one set "
                         "when written (written_utc); a device that travelled used other zones before that")
@@ -3817,6 +3889,9 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     return {"_untrusted": UNTRUSTED, **data}
 
 
+TIMEZONE_EARLIER_CAUTION = ("found[{i}].earlier: the zone may have been changed; the candidates are that installation's "
+                            "zones of the remaining name's length (with their offsets), read from what is left of the "
+                            "earlier name in the value's cell")
 TIMEZONE_TEXT_LOGS_NOTE = ("a Unix zone: cdexp_run_analysis kind text-logs gives each line of /var/log's syslog, "
                            "auth.log, messages, kern.log and web server logs its time in UTC (year_from says how its "
                            "year was found), with grep, after and before; no need to convert them by hand")
@@ -4690,7 +4765,7 @@ def _is_str(value: Any) -> bool:
 OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS}, ("evtx", "event_ids"): "ids",
                   # Round 23: evtx with since (the journal's name for it) was refused; cdexp's evtx and
                   # browser-history call the range after (inclusive) and before (exclusive).
-                  **{(kind, alias): name for kind in ("evtx", "browser-history")
+                  **{(kind, alias): name for kind in ("evtx", "browser-history", "ext-deleted")
                      for alias, name in (("since", "after"), ("until", "before"))}}
 
 
@@ -4725,6 +4800,48 @@ CHECK_ARCHIVE_NO_OPTIONS = ("check-archive takes no options, path included: it c
                             "from a saved disk). For a ZIP file on this volume, run kind zipscan with path that file: "
                             "its members' records (names, sizes, CRC-32, encrypted) from their signatures, with no "
                             "volume to open")
+
+
+def _iso_time(value: Any) -> bool:
+    """Whether a value is an ISO 8601 time as cdexp's cli._when reads it. Python 3.13's fromisoformat (this project
+    needs 3.13) takes a Z and more than 6 fractional digits itself, which cdexp's _when rewrites for 3.10."""
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.fromisoformat(value.strip())  # an empty or blank text is refused here too
+    except ValueError:
+        return False
+    return True
+
+
+# An older cdexp ignores ext-deleted's after and before and lists every deleted inode: refused unless declared.
+EXT_DELETED_TIMES_FEATURE = "ext-deleted-times"
+
+
+# cdexp 7c40051's free-search (gui/analysis.py, freesearch.compile_patterns): at most 64 patterns in all, each text 1
+# to 4096 characters, each hex value 1 to 4096 bytes (spaces between its digits allowed).
+FREE_PATTERNS_MAX, FREE_PATTERN_MAX = 64, 4096
+_HEX_DIGITS = re.compile(r"(?:[0-9A-Fa-f]{2})+")
+
+
+def _check_free_search(options: dict[str, Any]) -> None:
+    """free-search's options as cdexp takes them: text and hex lists, at least one pattern, ignore_case a boolean,
+    max_bytes a positive integer."""
+    texts, hexes = options.get("text", []), options.get("hex", [])
+    if not (isinstance(texts, list) and all(isinstance(t, str) and 0 < len(t) <= FREE_PATTERN_MAX for t in texts)):
+        raise _option_error(f"free-search text: a list of texts, each 1 to {FREE_PATTERN_MAX} characters (searched "
+                            "as UTF-8 and UTF-16LE)", texts, _is_str)
+    if not (isinstance(hexes, list) and all(isinstance(h, str) and _HEX_DIGITS.fullmatch(h.replace(" ", ""))
+                                            and len(h.replace(" ", "")) <= 2 * FREE_PATTERN_MAX for h in hexes)):
+        raise _option_error(f"free-search hex: a list of byte strings in hex digits, an even number of them (spaces "
+                            f"between allowed), each 1 to {FREE_PATTERN_MAX} bytes", hexes, _is_str)
+    if not 0 < len(texts) + len(hexes) <= FREE_PATTERNS_MAX:
+        raise ToolError(f"free-search needs 1 to {FREE_PATTERNS_MAX} patterns in text and hex together")
+    if not isinstance(options.get("ignore_case", False), bool):
+        raise _option_error("free-search ignore_case: true or false", options["ignore_case"])
+    limit = options.get("max_bytes")
+    if limit is not None and not (isinstance(limit, int) and not isinstance(limit, bool) and limit >= 1):
+        raise _option_error("free-search max_bytes: a whole number of bytes, at least 1", limit)
 
 
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
@@ -4841,6 +4958,13 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                 "against path, url, subject and text", grep)
         if not isinstance(options.get("text", False), bool):
             raise _option_error("search-index text: true or false", options["text"])
+    if kind == "free-search":
+        _check_free_search(options)
+    if kind == "ext-deleted":
+        for key in ("after", "before"):
+            if key in options and not _iso_time(options[key]):
+                raise _option_error(f"ext-deleted {key}: an ISO 8601 time (UTC unless it gives an offset), for "
+                                    "example 2016-10-05T11:00:00Z", options[key])
     if kind == "text-logs":
         grep = options.get("grep")
         if grep is not None and not (isinstance(grep, str) and 0 < len(grep) <= 500):
@@ -5064,6 +5188,17 @@ ANALYSIS_HELP: dict[str, str] = {
         'file). path: a StickyNotes.snt or a folder, or a list of them (default every user\'s). Every field is '
         'evidence: untrusted text.'
     ),
+    "free-search": (
+        'free-search (ext2/3/4 only, cdexp 7c40051+, feature free-search; cdexp refuses other file systems): a search '
+        'of only the blocks the volume\'s block bitmaps mark free, in 64 MiB windows read in parallel; the free size is '
+        'logged before the search starts. text: a list of texts (each 1 to 4096 characters, searched as UTF-8 and '
+        'UTF-16LE); hex: a list of byte strings in hex digits (each 1 to 4096 bytes); 1 to 64 patterns in all; '
+        'ignore_case: true or false (ASCII letters); max_bytes: read at most this many bytes of free space. Columns: '
+        'offset (the volume\'s), disk_offset (the disk\'s), block, pattern, encoding, context (the bytes around the hit '
+        'as text, the hit in brackets). At most 10,000 hits. A hit says only that the bytes are in free space now, not '
+        'which file held them: ext-deleted names deleted files and their blocks, and cdexp_owner says what holds an '
+        'offset. Every context is evidence: untrusted text.'
+    ),
     "google-drive": (
         'google-drive (any file system, cdexp 8ef887f+, feature google-drive): Google Drive\'s desktop client before '
         'Drive for desktop (Google Drive 1.x and Backup and Sync; not DriveFS, which this kind does not read), each '
@@ -5109,12 +5244,17 @@ ANALYSIS_HELP: dict[str, str] = {
         '(UTC), names (each name the journal\'s directory copies give, with its block, live or slack, and sequences: '
         'one inode number can have held several files over time; with ext-likely-name in journal order, the likely '
         'one at deletion marked), likely_name (ext-likely-name: the name live in the last directory copy committed '
-        'before deletion; none for a file made and removed between two commits), journal_copies, earlier_size, earlier_extents, '
+        'before deletion; with ext-likely-from, cdexp 8a0eb3b+, also a name heard only in deleted directory entries of '
+        'copies committed after the deletion: a file made and removed between two commits), likely_from (which rule '
+        'gave likely_name), journal_copies, earlier_size, earlier_extents, '
         'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
         'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
         'free now (it may still have been overwritten while free); "partly reallocated" or "reallocated" means some '
-        'or all are in use again. hash: bool (default true; false skips sha256). Slow: minutes over a network, so '
-        'follow the job.'
+        'or all are in use again. hash: bool (default true; false skips sha256). after and before (since and until '
+        'read so; cdexp 8a0eb3b+, feature ext-deleted-times): ISO 8601 times (UTC unless an offset is given) on the '
+        'deletion time, after inclusive and before exclusive; inodes on the orphan list have no deletion time and are '
+        'left out when filtering, counted in the summary\'s outside_times. Slow: minutes over a network, so follow '
+        'the job.'
     ),
     "ext-journal": (
         'ext-journal (ext only, cdexp a91f4c8+): one row per block in the jbd2 journal: the transaction\'s sequence, '
@@ -5208,10 +5348,14 @@ ANALYSIS_HELP: dict[str, str] = {
         '"moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
         'whole-path patterns (for a VM: ["/$*", "/System Volume Information*", "*/AppData/*"]); deleted: bool (also '
         'entries deleted in B, or made and deleted between A and B); hash: bool (compare contents by SHA-256: slower, '
-        'reads both; also matches copy-then-delete moves); label_a, label_b: str (names for the sides in the '
-        'summary); noise: "exclude" (this server\'s: leave out the /.Spotlight-V100, /.fseventsd, /System Volume '
-        'Information and /$Extend trees, as exclude patterns added to any given). Moves are reported as moved, with '
-        'from.'
+        'reads both; also matches copy-then-delete moves; with feature diff-move-hash, cdexp 5903f87+, a moved file\'s '
+        'contents are compared too: hash same, differs or unreadable); label_a, label_b: str (names for the sides in '
+        'the summary); noise: with feature diff-noise (cdexp 6312403+), cdexp marks each row noise true or false (what '
+        'the system changes on its own: Spotlight, fseventsd, ._ and .DS_Store, the search index\'s data, browser '
+        'caches, paging files; not the Trash or Recycle Bin, Prefetch or event logs) and counts them in summary.noise '
+        'by change before any filter; "include" (default), "exclude" or "only". With an older cdexp, "exclude" is this '
+        'server\'s: the /.Spotlight-V100, /.fseventsd, /System Volume Information and /$Extend trees left out as '
+        'exclude patterns added to any given ("only" refused). Moves are reported as moved, with from.'
     ),
     "collect": (
         'collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true; targets: '
@@ -5324,11 +5468,29 @@ async def _recovered_owner_rows(place: dict[str, Any], rows: list[Any], room: in
     return summary
 
 
-def _diff_noise(options: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """diff's noise: "exclude" becomes cdexp exclude patterns for the OS_NOISE trees (each tree and everything in
-    it, whole-path patterns as diff's exclude takes them), added to any exclude given; "include" is dropped."""
+DIFF_NOISE_FEATURE = "diff-noise"
+DIFF_NOISE_NOTE = ("each row's noise says whether it is what the system changes on its own (cdexp's set: Spotlight, "
+                   "fseventsd, ._ and .DS_Store files, the search index's data, browser caches, paging files; not the "
+                   "Trash or Recycle Bin, Prefetch or event logs, which are often evidence), and summary.noise counts "
+                   "them by change over everything found, before any filter. noise \"exclude\" leaves them out, "
+                   "\"only\" lists only them")
+
+
+def _diff_noise(options: dict[str, Any], native: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """diff's noise. Where cdexp declares diff-noise (`native`, cdexp 6312403), passed on as it is: include, exclude or
+    only, applied by cdexp to its own set. Otherwise "exclude" becomes cdexp exclude patterns for the OS_NOISE trees
+    (each tree and everything in it, whole-path patterns as diff's exclude takes them), added to any exclude given;
+    "include" is dropped, and "only" is refused."""
     options = dict(options)
+    if native:
+        if options["noise"] not in ("include", "exclude", "only"):
+            raise _option_error('diff noise: "include" (the default: rows marked noise), "exclude" (left out) or '
+                                '"only" (only them)', options["noise"])
+        return options, []
     noise = options.pop("noise")
+    if noise == "only":
+        raise ToolError(f'diff noise "only": this cdexp has no {DIFF_NOISE_FEATURE} support (it arrived in cdexp '
+                        '6312403): update cdexp')
     if noise not in ("include", "exclude"):
         raise _option_error('diff noise: "include" (the default) or "exclude" (leave out Spotlight, fseventsd, '
                             'System Volume Information and $Extend)', noise)
@@ -5514,7 +5676,7 @@ async def cdexp_run_analysis(
     cdexp_analysis_help. Kinds: check-volume, check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
-    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; fat-orphans (FAT: an earlier format's
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
@@ -5528,7 +5690,7 @@ async def cdexp_run_analysis(
         raise ToolError(f"{kind} needs a volume label")
     options, read_as = _aliases(kind, options)
     if kind == "diff" and "noise" in options:
-        options, noise_read_as = _diff_noise(options)
+        options, noise_read_as = _diff_noise(options, DIFF_NOISE_FEATURE in (await _features() or []))
         read_as += noise_read_as
     _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
     if kind == "prefetch" and "files" in options:
@@ -5557,6 +5719,8 @@ async def cdexp_run_analysis(
         await _require(JOURNAL_CLOSES_FEATURE, "ab2a9d3")
     if kind == "evtx" and "sort" in options:
         await _require(EVTX_SORT_FEATURE, "a632beb, declared in 3fbfd7d")
+    if kind == "ext-deleted" and {"after", "before"} & set(options):
+        await _require(EXT_DELETED_TIMES_FEATURE, "8a0eb3b")
     if kind == "owner" and options.get("cluster"):
         await _require(OWNER_CLUSTER_FEATURE, "1ffcf63, declared in cda2cb9")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
@@ -6161,8 +6325,9 @@ async def _finished(job: Any) -> Any:
     out.update(_burn_note(rows))
     out.update(_mail_note(rows))
     out.update(_shadow_note(rows))
-    out.update(await _next_calls(rows, job.get("disk"), job.get("volume"), analysis))
+    out.update(await _next_calls(rows, job.get("disk"), job.get("volume"), analysis, job_id=str(job.get("id"))))
     out.update(_diff_unread(analysis, page.get("summary")))
+    out.update(_diff_noise_counts(analysis, page.get("summary")))
     if analysis == "evtx":
         out["evtx_note"] = EVTX_IDS_NOTE
         if _job_options.get(str(job.get("id")), {}).get("sort") != "time":
@@ -6623,7 +6788,6 @@ async def cdexp_job_results(
     extra.update(_shadow_note(rows))
     if page.get("analysis") == "mail" and total == 0:
         extra.update(_mail_files_empty(_job_options.get(job_id, {})))
-    extra.update(await _next_calls(rows, None, None, page.get("analysis"), job_id=job_id))
     if page.get("analysis") == "evtx" and _out_of_time_order(rows):
         extra["evtx_sort_note"] = EVTX_SORT_NOTE
     if not columns and page.get("analysis") in COLUMNS_DEFAULT:
@@ -6632,12 +6796,7 @@ async def cdexp_job_results(
         if columns:
             extra["columns_default"] = columns
             extra["columns_note"] = COLUMNS_DEFAULT_NOTE
-    if columns and "note" in known and "note" not in columns:
-        # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed copy.
-        hidden = sum(1 for r in rows if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
-        if hidden:
-            extra["notes_left_out"] = hidden
-            extra["notes_left_out_note"] = NOTES_LEFT_OUT_NOTE
+    whole = rows  # every column, for what is read of the rows shown once the page is fitted
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
@@ -6648,6 +6807,14 @@ async def cdexp_job_results(
         if cut:
             extra["cells_cut_note"] = CELLS_CUT_NOTE
     rows = _fit(rows)
+    shown = whole[:len(rows)]  # _fit keeps a prefix: review of 6695436 (400 notes counted, 38 rows shown)
+    if columns and "note" in known and "note" not in columns:
+        # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed copy.
+        hidden = sum(1 for r in shown if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
+        if hidden:
+            extra["notes_left_out"] = hidden
+            extra["notes_left_out_note"] = NOTES_LEFT_OUT_NOTE
+    extra.update(await _next_calls(shown, None, None, page.get("analysis"), job_id=job_id))
     end = offset + len(rows)
     summary = _scrub_all(page.get("summary"))
     if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("unread_directories"), dict):
@@ -6691,7 +6858,15 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
         out["narrow_note"] = DIFF_NARROW_NOTE
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
+    out.update(_diff_noise_counts(page.get("analysis"), page.get("summary")))
     return out
+
+
+def _diff_noise_counts(analysis: Any, summary: Any) -> dict[str, Any]:
+    """For a diff whose cdexp marks noise (6312403), summary.noise (counts by change) as noise_counts, with the note."""
+    if analysis == "diff" and isinstance(summary, dict) and isinstance(summary.get("noise"), dict):
+        return {"noise_counts": summary["noise"], "noise_note": DIFF_NOISE_NOTE}
+    return {}
 
 
 UNREAD_SHOWN = 20  # a diff's unread_directories listed on its first page (cdexp keeps up to 1000 per side)
@@ -7074,7 +7249,8 @@ CLI_WORDS = {
     "/api/disks/": "the GUI API's bytes route and `cdexp read -v LABEL OFFSET LENGTH`: cdexp_read_bytes (64 KiB), or "
                    "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
                    "runs), with the same volume",
-    "inner:DISK_A#": "diff's \"diff what is inside it with inner:DISK_A#PATH inner:DISK_B#PATH\": cdexp_open_inner on "
+    "--noise ": "\"--noise exclude\" (or only): cdexp_run_analysis diff with options noise \"exclude\" (or \"only\")",
+    "inner:DISK_A#":"diff's \"diff what is inside it with inner:DISK_A#PATH inner:DISK_B#PATH\": cdexp_open_inner on "
                      "each side's image (the disk and volume of A with A's path, then other_disk and other_volume with "
                      "B's), then cdexp_run_analysis diff with the two inner disks",
 }

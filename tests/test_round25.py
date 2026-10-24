@@ -4,6 +4,7 @@ file, whether a costly disk's source is local, and kind google-drive."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from conftest import ToolFailed
@@ -127,6 +128,9 @@ async def test_burn_rows_give_the_evtx_cdrom_call(call, monkeypatch, analysis, r
         return
     assert out["next_calls"][0]["arguments"] == {"disk": "pc", "volume": "2", "kind": "evtx",
                                                  "options": {"providers": ["cdrom"]}}
+    # A CD-ROM target alone says a disc was read: the why is hedged as BURN_CDROM_NOTE is.
+    assert out["next_calls"][0]["why"] == srv.NEXT_WHY["evtx-read" if "drive_type" in row else "evtx"]
+    assert "was read here" in srv.NEXT_WHY["evtx-read"] and "if one was made" in srv.NEXT_WHY["evtx-read"]
     assert EVIDENCE not in json.dumps(out["next_calls"])
     assert _kinds(await srv._finished(_done(analysis))) == ["evtx"]
     _job(monkeypatch, [row], analysis, [])
@@ -154,6 +158,8 @@ GDRIVE = "/Users/a/AppData/Local/Google/Drive/user_default/sync_log.log"
 @pytest.mark.parametrize("path, kind", [
     (STICKY, "sticky-notes"),
     (STICKY.upper(), "sticky-notes"),
+    ("C:\\Users\\a\\AppData\\Roaming\\Microsoft\\Sticky Notes\\StickyNotes.snt", "sticky-notes"),  # lnk, recycle-bin
+    ("/Documents and Settings/a/Application Data/Microsoft/Sticky Notes/StickyNotes.snt", "sticky-notes"),
     (STICKY + ".bak", None),
     (GDRIVE, "google-drive"),
     ("/Users/a/AppData/Local/Google/Drive/user_default/snapshot.db-wal", "google-drive"),
@@ -162,7 +168,6 @@ GDRIVE = "/Users/a/AppData/Local/Google/Drive/user_default/sync_log.log"
     ("/Users/a/Library/Application Support/Google/Drive/user_default/sync_config.db", "google-drive"),
     ("/Users/a/AppData/Local/Google/Drive/user_default/cache/x.db", None),
     ("/Users/a/Google Drive/sync_log.log", None),  # the synced files' folder, not the client's
-    ("/Users/a/Documents/Google/Drive/user_default/sync_log.log", None),  # a copy elsewhere
     ("/Users/a/AppData/Local/Microsoft/Windows/Burn/Burn/a.jpg", "evtx"),
 ])
 async def test_ls_and_find_give_the_call_for_the_file_a_kind_reads(call, monkeypatch, path, kind):
@@ -175,8 +180,51 @@ async def test_ls_and_find_give_the_call_for_the_file_a_kind_reads(call, monkeyp
             assert out["next_calls"][0]["arguments"]["disk"] == "meta"
             assert out["next_calls"][0]["arguments"]["volume"] == "0"
             assert ("options" in out["next_calls"][0]["arguments"]) == (kind == "evtx")
+        assert "elsewhere_note" not in out
     _listing(monkeypatch, rows, [])
     assert "next_calls" not in await call("cdexp_ls", disk="meta", volume="0", path="/x")
+
+
+@pytest.mark.parametrize("path, kind", [
+    # Review of 6695436: files cdexp's default (ops.STICKY_FILES, ops.GDRIVE_FILES) never reads; the call passes no path.
+    ("/Windows.old/Users/a/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt", "sticky-notes"),
+    ("/Users/a/AppData/Local/Microsoft/Sticky Notes/StickyNotes.snt", "sticky-notes"),
+    ("/Windows.old/Users/a/AppData/Local/Google/Drive/user_default/sync_log.log", "google-drive"),
+    ("/Users/a/Documents/Google/Drive/user_default/snapshot.db", "google-drive"),
+])
+async def test_a_kinds_file_elsewhere_gets_a_note_and_no_call(call, monkeypatch, path, kind):
+    rows = [{"path": path, "kind": "file", "name": path.rsplit("/", 1)[-1]}]
+    _listing(monkeypatch, rows, [kind])
+    for out in (await call("cdexp_ls", disk="meta", volume="0", path="/x"),
+                await call("cdexp_find", disk="meta", volume="0", pattern="*")):
+        assert "next_calls" not in out and out["elsewhere_note"] == srv.ELSEWHERE_NOTE
+        assert "Windows.old" not in json.dumps(out["elsewhere_note"])
+    _listing(monkeypatch, rows + [{"path": STICKY, "kind": "file"}], ["sticky-notes", "google-drive"])
+    out = await call("cdexp_ls", disk="meta", volume="0", path="/x")
+    assert "sticky-notes" in _kinds(out)  # a default file beside it still gives the call
+    _listing(monkeypatch, rows, [])
+    assert "elsewhere_note" not in await call("cdexp_ls", disk="meta", volume="0", path="/x")
+
+
+# -- review of 6695436: a diff's rows are A's ("-") or B's (the rest) ----------------------------------------------
+
+DIFF_ROWS = [{"change": "+", "path": "/Users/a/AppData/Local/Microsoft/Windows/Burn/Burn/DAT1.tmp"},
+             {"change": "+", "path": STICKY}]
+
+
+@pytest.mark.parametrize("started", [True, False])
+async def test_a_diffs_next_calls_go_to_the_side_its_rows_are_on(call, monkeypatch, started):
+    _job(monkeypatch, DIFF_ROWS + [{"change": "-", "path": GDRIVE}], "diff", ["evtx", "sticky-notes", "google-drive"],
+         place=("old", "2"))
+    if started:
+        srv._job_options["1-1"] = {"other_disk": "new", "other_volume": "1"}
+    for out in (await call("cdexp_job_results", job_id="1-1"), await srv._finished(_done("diff", "old", "2"))):
+        places = [(c["arguments"]["disk"], c["arguments"]["volume"], c["arguments"]["kind"]) for c in out["next_calls"]]
+        assert places == [("old", "2", "google-drive")] + (
+            [("new", "1", "evtx"), ("new", "1", "sticky-notes")] if started else [])
+    _job(monkeypatch, DIFF_ROWS, "diff", ["evtx", "sticky-notes"], place=("old", "2"))
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert ("next_calls" in out) == started
 
 
 async def test_triage_gives_the_call_where_the_index_has_the_file(call, monkeypatch, indexed_meta):
@@ -217,6 +265,20 @@ async def test_columns_without_note_count_the_notes_left_out(call, monkeypatch):
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject"], where={"subject": "a"})
     assert out["notes_left_out"] == 1  # counted on the page shown
     assert "notes_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["subject"], offset=1, limit=2)
+
+
+async def test_notes_left_out_and_next_calls_count_only_the_rows_shown(call, monkeypatch):
+    # Review of 6695436: 400 notes counted on a page of 38 rows, and again on the next page.
+    rows = [{"subject": "s" * 1000, "store": "/x/Inbox", "note": f"n{i}"} for i in range(400)]
+    rows[-1]["store"] = "/a.pst"  # an Outlook row past the page's end
+    _job(monkeypatch, rows, "mail", ["search-index"])
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject"], limit=400)
+    shown = len(out["rows"])
+    assert shown < 399 and out["notes_left_out"] == shown and "next_calls" not in out
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject"], where={"subject": "s"}, limit=400)
+    assert out["notes_left_out"] == len(out["rows"]) < 399
+    last = await call("cdexp_job_results", job_id="1-1", columns=["subject"], offset=399)
+    assert last["notes_left_out"] == 1 and _kinds(last) == ["search-index"]
 
 
 # -- 3: not_contains on a text column ---------------------------------------------------------------------------------
@@ -299,6 +361,9 @@ async def test_a_mail_job_of_a_store_file_with_messages_says_nothing(call, monke
     ("URL on host.example (its path is not shown)", "remote"), ("ebs://snap-1", "remote"),
     ("inner:https://host.example/x.E01#/VM.vmdk", "remote"), ("inner:/cases/x.E01#/VM.vmdk", "local"),
     ("chain:a+b", None), ("", None),
+    ("parts:/cases/x.001+https://host.example/x.002", "remote"), ("chain:a+URL in /home/me/sas/b", "remote"),
+    ("/cases/URL in a name.E01", "local"),  # "URL in" counts only at a part's start
+    ("parents:/cases/base.vhdx#/cases/child.avhdx", "local"),
 ])
 def test_where_a_source_is_read_from(description, place):
     assert srv._place_of(description) == place
@@ -381,15 +446,243 @@ async def test_the_google_drive_kind_is_known_to_cdexp(call):
     # The feature and kind names are cdexp's (gui/server.py's features, gui/analysis.py's kinds), checked live.
     await call("cdexp_server_info")
     features = await srv._features() or []
-    if "google-drive" not in features:
-        pytest.skip("this cdexp is older than 8ef887f")
-    assert "google-drive" in features
+    for kind, since in (("google-drive", "8ef887f"), ("free-search", "7c40051")):
+        if kind not in features:
+            pytest.skip(f"this cdexp is older than {since}")
+        assert srv.NEWER_KINDS[kind] == since
 
 
 def test_no_new_text_names_an_eval_case():
     words = json.dumps([srv.ANALYSIS_HELP["google-drive"], srv.TRIAGE_GDRIVE, srv.NEXT_CALLS_NOTE, srv.NEXT_WHY,
                         srv.NEXT_OPTIONS, srv.NOTES_LEFT_OUT_NOTE, srv.WHERE_NOT_CONTAINS_NOTE,
-                        srv.MAIL_FILES_EMPTY_NOTE, srv.SOURCE_PLACE_NOTE]).casefold()
+                        srv.MAIL_FILES_EMPTY_NOTE, srv.SOURCE_PLACE_NOTE, srv.ELSEWHERE_NOTE,
+                        srv.ANALYSIS_HELP["free-search"], srv.FREE_SEARCH_POINTER, srv.ANALYSIS_HELP["ext-deleted"],
+                        srv.ANALYSIS_HELP["diff"], srv.DIFF_NOISE_NOTE, srv.TIMEZONE_EARLIER_CAUTION]).casefold()
     for name in ("leakage", "hacking", "schardt", "cfreds", "nist", "ngdc", "informant", "iaman", "m57", "corpora",
                  "eval", "round", "answer"):
-        assert name not in words, name
+        assert not re.search(rf"\b{name}\b", words), name
+
+
+# -- 8: kind free-search (cdexp 7c40051) ------------------------------------------------------------------------------
+
+async def test_free_search_runs_where_declared_with_cdexps_options(call, monkeypatch):
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append((segments, body))
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["free-search"])
+    options = {"text": ["password"], "hex": ["50 4b 03 04"], "ignore_case": True, "max_bytes": 1 << 30}
+    await call("cdexp_run_analysis", disk="ext", volume="0", kind="free-search", options=options)
+    assert sent[-1] == (("disks", "ext", "volumes", "0", "analysis", "free-search"), options)
+    for bad, words in (({}, "1 to 64 patterns"), ({"text": []}, "1 to 64 patterns"),
+                       ({"text": "x"}, "given a string"), ({"text": [""]}, "free-search text"),
+                       ({"text": ["x" * 4097]}, "free-search text"), ({"hex": ["abc"]}, "free-search hex"),
+                       ({"hex": ["zz"]}, "free-search hex"), ({"hex": [""]}, "free-search hex"),
+                       ({"hex": ["00" * 4097]}, "free-search hex"),
+                       ({"text": ["x"] * 33, "hex": ["00"] * 32}, "1 to 64 patterns"),
+                       ({"text": ["x"], "ignore_case": "yes"}, "ignore_case"),
+                       ({"text": ["x"], "max_bytes": 0}, "max_bytes"),
+                       ({"text": ["x"], "max_bytes": True}, "max_bytes"),
+                       ({"text": ["x"], "path": "/"}, "does not take")):
+        with pytest.raises(ToolFailed, match=words):
+            await call("cdexp_run_analysis", disk="ext", volume="0", kind="free-search", options=bad)
+    await call("cdexp_run_analysis", disk="ext", volume="0", kind="free-search",
+               options={"text": ["x" * 4096] * 32, "hex": ["00" * 4096] * 32})  # the limits themselves pass
+    _features(monkeypatch, [])
+    with pytest.raises(ToolFailed, match="7c40051"):
+        await call("cdexp_run_analysis", disk="ext", volume="0", kind="free-search", options={"text": ["x"]})
+    assert srv.RESULT_FORMATS["free-search"] == ["csv", "json"] and "free-search" in srv.AnalysisKind.__args__
+
+
+def test_free_search_help_says_what_a_hit_means():
+    text = srv.ANALYSIS_HELP["free-search"]
+    for words in ("ext2/3/4 only", "refuses other", "UTF-8 and UTF-16LE", "hex", "ignore_case", "max_bytes",
+                  "10,000", "free size is", "only that the bytes are in free space", "ext-deleted", "disk_offset",
+                  "untrusted"):
+        assert words in text, words
+
+
+@pytest.mark.parametrize("fs_type, declared, regex, pointed", [
+    ("ext4", True, False, True), ("ext", True, False, True), ("ntfs", True, False, False),
+    ("ext4", False, False, False), ("ext4", True, True, False)])
+async def test_a_costly_search_on_ext_points_at_free_search(monkeypatch, fs_type, declared, regex, pointed):
+    from test_round20 import _search
+
+    async def range_size(_disk, _volume, _offset):
+        return 5 << 30
+
+    async def fs(_disk, _volume):
+        return fs_type
+
+    async def get(*segments, params=None):
+        raise srv.CdexpApiError(404, "not_found", "no")
+
+    monkeypatch.setattr(srv, "_range_size", range_size)
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["free-search"] if declared else [])
+    pattern = "pass" if regex else ["secreté", "other"]
+    with pytest.raises(srv.ToolError) as refused:
+        await _search(disk="d", volume="1", pattern=pattern, regex=regex, encodings=["utf-8"] if regex else None,
+                      length=5 << 30)
+    text = str(refused.value)
+    assert (srv.FREE_SEARCH_POINTER in text) == pointed
+    if pointed:
+        assert text.split(srv.FREE_SEARCH_POINTER)[0].endswith(".")
+        made = json.loads(text.split("next_call: ", 1)[1])
+        assert made == {"tool": "cdexp_run_analysis", "arguments": {
+            "disk": "d", "volume": "1", "kind": "free-search",
+            "options": {"text": ["secreté", "other"], "ignore_case": True}}}
+        assert text.isascii()  # the agent's own text, as JSON escapes
+
+
+# -- 9: ext-deleted after and before (cdexp 8a0eb3b) -----------------------------------------------------------------
+
+async def test_ext_deleted_takes_a_deletion_time_range_where_declared(call, monkeypatch):
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append(body)
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["ext-deleted", "ext-deleted-times"])
+    await call("cdexp_run_analysis", disk="ext", volume="0", kind="ext-deleted",
+               options={"after": "2016-10-05T11:00:00Z", "before": "2016-10-06T00:00:00.123456789+02:00"})
+    assert sent[-1] == {"after": "2016-10-05T11:00:00Z", "before": "2016-10-06T00:00:00.123456789+02:00"}
+    out = await call("cdexp_run_analysis", disk="ext", volume="0", kind="ext-deleted",
+                     options={"since": "2016-10-05", "until": "2016-10-06", "hash": False})
+    assert sent[-1] == {"after": "2016-10-05", "before": "2016-10-06", "hash": False}
+    assert "since was read as after" in json.dumps(out) and "until was read as before" in json.dumps(out)
+    for bad in ({"after": "yesterday"}, {"before": 20161005}, {"after": ""}, {"before": "2016-13-01T00:00:00Z"}):
+        with pytest.raises(ToolFailed, match="ext-deleted (after|before): an ISO 8601 time"):
+            await call("cdexp_run_analysis", disk="ext", volume="0", kind="ext-deleted", options=bad)
+    with pytest.raises(ToolFailed, match="another name for after"):
+        await call("cdexp_run_analysis", disk="ext", volume="0", kind="ext-deleted",
+                   options={"since": "2016-10-05", "after": "2016-10-05"})
+    _features(monkeypatch, ["ext-deleted"])  # an older cdexp would list every deleted inode as if filtered
+    with pytest.raises(ToolFailed, match="ext-deleted-times.*8a0eb3b"):
+        await call("cdexp_run_analysis", disk="ext", volume="0", kind="ext-deleted", options={"before": "2016-10-06"})
+    await call("cdexp_run_analysis", disk="ext", volume="0", kind="ext-deleted", options={"hash": False})
+    assert sent[-1] == {"hash": False}
+    text = srv.ANALYSIS_HELP["ext-deleted"]
+    for words in ("after and before", "since and until", "ext-deleted-times", "before exclusive", "orphan list",
+                  "outside_times", "likely_from", "ext-likely-from"):
+        assert words in text, words
+
+
+# -- 10: diff's noise and moved files' hashes (cdexp 6312403, 5903f87) ------------------------------------------------
+
+def _diff_post(monkeypatch, features: list[str]) -> list:
+    sent: list = []
+
+    async def post(*segments, body=None):
+        sent.append(body)
+        return {"job": {"id": "998", "kind": "analysis", "status": "running", "analysis": "diff"}}
+
+    async def saved():
+        return {"meta", "other"}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_saved_names", saved)
+    _features(monkeypatch, features)
+    return sent
+
+
+@pytest.mark.parametrize("noise", ["include", "exclude", "only"])
+async def test_diff_noise_goes_to_cdexp_where_declared(call, monkeypatch, noise):
+    sent = _diff_post(monkeypatch, ["diff-filters", "diff-noise"])
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="diff",
+                     options={"other_disk": "other", "other_volume": "0", "noise": noise})
+    assert sent[-1] == {"other_disk": "other", "other_volume": "0", "noise": noise}  # no exclude patterns added
+    assert not any("noise" in n for n in out.get("options_read_as", []))
+    with pytest.raises(ToolFailed, match='"include".*"exclude".*"only"'):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind="diff",
+                   options={"other_disk": "other", "other_volume": "0", "noise": "all"})
+
+
+async def test_diff_noise_only_needs_cdexps_marks(call, monkeypatch):
+    sent = _diff_post(monkeypatch, ["diff-filters"])
+    with pytest.raises(ToolFailed, match="diff-noise.*6312403"):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind="diff",
+                   options={"other_disk": "other", "other_volume": "0", "noise": "only"})
+    await call("cdexp_run_analysis", disk="meta", volume="0", kind="diff",
+               options={"other_disk": "other", "other_volume": "0", "noise": "exclude"})
+    assert "noise" not in sent[-1] and "/.fseventsd/*" in sent[-1]["exclude"]  # this server's filter, as before
+
+
+async def test_a_diffs_noise_counts_are_surfaced(call, monkeypatch):
+    rows = [{"change": "+", "path": "/.fseventsd/x", "noise": True}, {"change": "-", "path": "/a", "noise": False}]
+
+    async def job_in(job_id):
+        return "1"
+
+    summary = {"noise": {"added": 1, "removed": 0}, "notes": [
+        "noise (...), of the changes found: 1 of 1 added; marked noise, --noise exclude leaves them out"]}
+
+    async def get(*segments, params=None):
+        return {"analysis": "diff", "total": 2, "offset": 0, "columns": [{"key": k} for k in rows[0]], "rows": rows,
+                "summary": summary}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, [])
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["noise_counts"] == {"added": 1, "removed": 0} and out["noise_note"] == srv.DIFF_NOISE_NOTE
+    assert srv.CLI_WORDS["--noise "] in out["notes_here"]
+    finished = await srv._finished(_done("diff"))
+    assert finished["noise_counts"] == {"added": 1, "removed": 0}
+    summary.pop("noise")
+    assert "noise_counts" not in await call("cdexp_job_results", job_id="1-1")
+    for words in ("not the Trash or Recycle Bin, Prefetch or event logs", "summary.noise", "\"only\""):
+        assert words in srv.DIFF_NOISE_NOTE or words in srv.ANALYSIS_HELP["diff"], words
+    assert "diff-move-hash" in srv.ANALYSIS_HELP["diff"] and "same, differs or unreadable" in srv.ANALYSIS_HELP["diff"]
+
+
+def test_deleted_file_folders_are_not_noise():
+    # cdexp 6312403 keeps the Trash and the Recycle Bin out of its noise: a deleted file's folder is evidence.
+    for path in ("/.Trashes", "/.Trashes/501/a.doc", "/$Recycle.Bin/S-1-5-21/$RA.doc", "/Windows/Prefetch/A.pf",
+                 "/Windows/System32/winevt/Logs/System.evtx", "/Users/a/.Trash/x"):
+        assert not srv._is_noise(path), path
+    assert srv._is_noise("/.fseventsd/0001")
+
+
+# -- 11: an earlier Windows zone (cdexp 7d4e0a8) ------------------------------------------------------------------------
+
+ZONE_WORD = "Plutonic Standard Time"  # evidence: a zone name that must not reach use or caution
+
+
+@pytest.mark.parametrize("earlier, cautioned", [
+    ([{"value": "TimeZoneKeyName", "remains": "fic " + ZONE_WORD, "covered": 4, "zones_read": 140,
+       "candidates": [{"name": ZONE_WORD, "standard_offset": -480, "daylight_offset": -420}]}], True),
+    ([{"value": "TimeZoneKeyName", "remains": "xx", "covered": 4, "zones_read": 140, "candidates": []}], False),
+    ([], False), (None, False)])
+async def test_an_earlier_zone_is_passed_on_and_pointed_at_by_index(call, monkeypatch, earlier, cautioned):
+    finding = {"source": "Windows registry", "location": "system", "name": "UTC", "standard_offset": 0,
+               "active_offset": 0, **({"earlier": earlier} if earlier is not None else {})}
+    other = {"source": "Windows registry", "location": "older installation", "name": "x", "standard_offset": 0}
+
+    async def get(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"found": [other, json.loads(json.dumps(finding))]}, {}
+        raise AssertionError(segments)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["timezone"])
+    out = await call("cdexp_timezone", disk="pc", volume="2")
+    assert "_untrusted" in out and out["found"][1].get("earlier") == earlier  # passed on as cdexp gave it
+    assert (srv.TIMEZONE_EARLIER_CAUTION.format(i=1) in out.get("caution", "")) == cautioned
+    assert srv.TIMEZONE_EARLIER_CAUTION.format(i=0) not in out.get("caution", "")
+    assert ZONE_WORD not in out.get("caution", "") + out.get("use", "")
+    assert "found[1].earlier" in srv.TIMEZONE_EARLIER_CAUTION.format(i=1)
+
+
+async def test_ext_deleted_times_is_cdexps_feature(call):
+    await call("cdexp_server_info")
+    features = await srv._features() or []
+    if "ext-deleted" not in features or "ext-likely-from" not in features:
+        pytest.skip("this cdexp is older than 8a0eb3b")
+    assert srv.EXT_DELETED_TIMES_FEATURE in features
