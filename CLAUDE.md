@@ -1155,6 +1155,40 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: scorer's items 6-15 (IE history first on XP, search-index and vss google-drive counts, a 4616 probe,
     doc-meta by_content, journal exclude_name, jump list kinds, a prefetch names mode, auth.log repeats, the smaller
     ones).
+- **Round 34 (2026-10-24, server 91a71af):** next_calls 12 offered, 7 taken (all exact), 0 false positives, none after
+  the same call ran, and every one taken led to a reported finding. `burn_files: 16` was exactly the key's four sets of
+  working files. The XP evtx offer from cdexp_network was taken for the first time (its payoff was W32Time and Dhcp
+  records, not a lease). The declines (DL PC's sticky-notes, clock-changes, search-index, vss google-drive; W10's
+  clock-changes) were attributed by the agent to the harness's `--max-budget-usd 5`; the owner removed that cap
+  (fa61b34), so rounds 3-34 ran under it and round 35 on do not. Coverage has been flat since round 31: of 27 key
+  findings, 17 stable right, 5 stable missing, 5 flipping. The Hacking Case's public IP is in no tool result at all
+  (the XP System log holds only the LAN address and an APIPA fallback), so its trend row is retired. From its friction
+  (`tests/test_round34.py`; 36 mutants, all killed after one survivor got a case and an equivalent one was removed
+  with the dedupe it mutated; the script is in the session scratchpad):
+  - Every Windows agent calls cdexp_system first, in every round checked (31-34); DL PC never called triage, so its
+    Sticky Notes line was never shown. cdexp_system, when an installation was read, now gives triage's
+    `sticky_notes` line right after `_untrusted` (`_sticky_present`, shared with triage) and offers `sticky-notes`
+    (why `sticky-notes-present`, needs sticky-file, with the file count) and `clock-changes` (why
+    `clock-changes-system`, needs the Vista logs), each by the usual rules (declared, fitting, not already run).
+    Nothing runs unasked. cdexp_timezone is unchanged: cdexp gives no 4616 count short of the clock-changes run
+    (neither timezone's history nor system has one), so its clock-changes-zone offer stays as it was.
+  - cdexp_job_results reads lnk's and jumplists' names as each other's (`COLUMN_ALIASES`, from cdexp's LNK_COLUMNS and
+    JUMPLIST_COLUMNS: lnk/jumplist, app to application, time, entry_time, entry_modified, lnk_modified and lnk_accessed
+    to last_access, and back to lnk_modified) in columns, where and distinct, only where the job lacks the name and has
+    the target, and the target is not asked for by its own name. The page gives `columns_read_as` and
+    `COLUMNS_READ_AS_NOTE` (they are not the same fields). Two where keys read as one column are refused.
+  - `columns_only: true` gives the job's column names and total, no rows (refused with columns, where, distinct,
+    count_only or rows_from).
+  - The XP evtx whys (evtx-dhcp, evtx-evt) add `XP_W32TIME_WHY` (the time service's entries may name the time source
+    and the address it was reached from: hedged, generic), and evtx-dhcp's where is
+    `{"provider": {"any": ["dhcp", "w32time"]}}`.
+  - cdexp main adopted: ext metadata's `free_bytes` (35f1036) sizes the free-search estimate (`_ext_free_bytes`), with
+    `FREE_LAG_WORDS` where cdexp's not-unmounted-cleanly note is there (matched by `EXT_FREE_LAG_MARK`, never echoed),
+    else the volume's size as before; the round-33 TODO is gone. Help: owner's "in a range not read (read error)"
+    notes (4fb7e91), text-logs `time_from` (7c13ac8), and the journal's plain Chrome download (took_name_of null by
+    design, renamed_from the .crdownload name; c908395).
+  - Not done: scorer's items 5-11 (find exclude_name, journal under following renames, the stray-key where error,
+    pcap kind values, search_files' selected count, diff side order, the smaller ones).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

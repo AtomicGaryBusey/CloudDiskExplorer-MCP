@@ -358,8 +358,8 @@ def _ext(monkeypatch, size: int, description: str = "https://example.com/x.E01")
             return [{"name": "lin", "description": description}], {}
         if segments == ("disks", "lin"):
             return {"size": size, "volumes": [{"label": "1", "size": size, "fs_type": "ext"}]}, {}
-        if segments[-1] == "metadata":
-            raise AssertionError("free-search's estimate reads no metadata")
+        if segments[-1] == "metadata":  # round 34: an older cdexp's ext metadata, with no free_bytes
+            return {"volume": "1", "fs_type": "ext", "fields": {"block_size": 4096}, "notes": []}, {}
         raise AssertionError(segments)
 
     async def fs_type(*_args):

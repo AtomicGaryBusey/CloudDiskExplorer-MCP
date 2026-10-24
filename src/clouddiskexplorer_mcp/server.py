@@ -1649,6 +1649,12 @@ SEARCH_ON_VOLUME_FEATURE = "search-index-on-volume"
 SEARCH_ON_VOLUME_WHY = ("; run again without stores, it also lists the index's files, and on_volume marks those the "
                         "volume no longer holds: the index can give files and mail the volume or the store no longer "
                         "holds")
+# Round 34, item 4: on the XP laptop the DHCP offer was taken, and the address came from the time service's records
+# (W32Time), which the suggested where {"provider": "dhcp"} would have left out. Generic and hedged: what such records
+# may hold, not what any one image's do.
+XP_W32TIME_WHY = ("The time service's entries (provider W32Time) may name the time source it reached and the address "
+                  "it reached it from. ")
+XP_ADDRESS_WHERE = '{"provider": {"any": ["dhcp", "w32time"]}}'
 NEXT_WHY = {
     # Round 27: cdexp now fills recovered messages from the index (body_format "text (Windows Search's index)"), so
     # "recovered here with no text" no longer named a gap the page showed. What mail cannot show is said instead.
@@ -1728,6 +1734,7 @@ NEXT_WHY = {
                  # adapter's address. The payoff in generic words. Round 32, item 5: declined again (5th round), the
                  # report calling that address not determinable: the gain is named first, as an address.
                  "The System log's DHCP entries can name the address this machine was given. "
+                 + XP_W32TIME_WHY +
                  "XP's System log can name the machine's network configuration (DHCP leases with IP addresses) and "
                  "services; its Security log logons; each with its time, and logs cleared and shutdowns too; cost: "
                  "seconds to a few minutes, by the logs' size"),
@@ -1735,8 +1742,8 @@ NEXT_WHY = {
     # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
     "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
                   "/Windows/System32/config: the System log's DHCP entries may name addresses or lease problems, "
-                  "with their times; evtx reads them with no options (read its rows with where {\"provider\": "
-                  "\"dhcp\"}); cost: seconds to a few minutes, by the logs' size"),
+                  "with their times. " + XP_W32TIME_WHY + "evtx reads them with no options (read its rows with "
+                  "where " + XP_ADDRESS_WHERE + "); cost: seconds to a few minutes, by the logs' size"),
     "browser-ie": ("this volume has no Vista-or-later event logs (an older Windows), and holds Internet Explorer's "
                    "History.IE5 index.dat files: browser-history reads them with no options: the sites each user "
                    "visited, with their times, and other browsers' history too; cost: seconds, by the files' size"),
@@ -1750,13 +1757,21 @@ NEXT_WHY = {
                            + CLOCK_CHANGES_COST),
     "clock-changes": ("these rows' times were stamped by the machine's own clock; " + CLOCK_CHANGES_WHAT
                       + CLOCK_CHANGES_COST),
+    # Round 34, item 1: every Windows agent calls cdexp_system first (rounds 31-34), and the offers on the time-zone
+    # result and on prefetch rows were declined. cdexp gives no count of clock changes short of the run itself, so the
+    # call rides on the result the agent always reads; nothing runs until the agent asks.
+    "clock-changes-system": ("this installation's event logs (Vista or later) are on this volume; "
+                             + CLOCK_CHANGES_WHAT + CLOCK_CHANGES_COST),
+    "sticky-notes-present": ("this volume holds a StickyNotes.snt where sticky-notes reads it: the notes' text with "
+                             "their times, and deleted notes' traces" + STICKY_COST),
     "index-shadow": ("this shadow copy is not indexed yet, and every analysis needs its volume's index: index it "
                      "first (follow the job with cdexp_job_status), then run the call after this one"),
 }
 NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "search-index-path": "search-index",
              "search-index-indexed-only": "search-index", "search-index-indexed-rows": "search-index", "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
              "pcap-content": "pcap", "evtx-evt": "evtx", "evtx-dhcp": "evtx", "browser-ie": "browser-history",
-             "clock-changes-zone": "clock-changes",
+             "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
+             "sticky-notes-present": "sticky-notes",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
@@ -1773,9 +1788,10 @@ NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "jou
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
-             "evtx-read", "journal-burn", "sticky-notes", "sticky-notes-run", "google-drive", "doc-meta-recovered",
+             "evtx-read", "journal-burn", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
+             "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes")
+             "clock-changes", "clock-changes-system")
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -1988,7 +2004,8 @@ NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-d
          "search-index-indexed-only": ("search-db",), "search-index-indexed-rows": ("search-db",),
          "sticky-notes-run": ("sticky-file",), "doc-meta-recovered": ("recovery-fs",), "packages": ("linux-packages",),
          "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
-         "clock-changes-zone": ("vista",), "clock-changes": ("vista",)}
+         "clock-changes-zone": ("vista",), "clock-changes": ("vista",), "clock-changes-system": ("vista",),
+         "sticky-notes-present": ("sticky-file",)}
 XP_EVT_FOLDER = "/windows/system32/config/"  # casefolded: where XP keeps SysEvent.Evt and the others
 IE_HISTORY = "/history.ie5/"  # casefolded: a folder of IE 4-9's history index.dat files
 # cdexp's pcap reads live captures only (ops.run_pcap): offered where the volume holds one. .dmp is left out here: it
@@ -4576,21 +4593,39 @@ async def _free_search_pointer(disk: str, volume: str, pattern: Any, regex: bool
 
 
 # Round 33, item 6: the free-search pointer came with no estimate of its own; it ran at about 4 MiB/s over 28.8 GB
-# (some 2 hours) and was cancelled. Its why sizes it by the volume's size (an upper bound on its free space: cdexp's
-# ext metadata has no free block count; review of d976d20 dropped a branch that read one and never ran), at the pace
-# measured or probed on the disk, or the typical one.
+# (some 2 hours) and was cancelled. Its why sizes it by the volume's free space where cdexp's ext metadata gives it
+# (cdexp 35f1036: free_bytes, the superblock's free block count times the block size), else by the volume's size (an
+# upper bound), at the pace measured or probed on the disk, or the typical one.
 FREE_SEARCH_LONG = 1800  # seconds: a run over twice this is said to be long
+# cdexp 35f1036's note when the volume was not unmounted cleanly (volmeta.read_ext): matched only, never echoed.
+EXT_FREE_LAG_MARK = "free_blocks and free_inodes are the superblock's, which Linux writes at unmount"
+FREE_LAG_WORDS = ("; cdexp's metadata says this volume was not unmounted cleanly, so that count may lag the volume's "
+                  "own (Linux writes it at unmount)")
+
+
+async def _ext_free_bytes(disk: str, volume: str) -> tuple[int, bool] | None:
+    """The ext volume's free bytes from cdexp's metadata (free_bytes, cdexp 35f1036+), with whether cdexp's note says
+    the count may lag; None where it gives none."""
+    try:
+        meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+    except Exception:  # noqa: BLE001 - the size then bounds the run
+        return None
+    fields = meta.get("fields") if isinstance(meta, dict) else None
+    free = fields.get("free_bytes") if isinstance(fields, dict) else None
+    if isinstance(free, bool) or not isinstance(free, int) or free < 0:
+        return None
+    notes = meta.get("notes") if isinstance(meta.get("notes"), list) else []
+    return free, any(isinstance(n, str) and EXT_FREE_LAG_MARK in n for n in notes)
 
 
 async def _free_search_why(disk: str, volume: str) -> str:
     """free-search's why with its time estimate, or "" when no size is known. Never the reason the refusal fails."""
     try:
-        # TODO: the volume's free space once cdexp's ext volume metadata gives the superblock's s_free_blocks_count
-        # (asked of CDE, review of d976d20); today it gives none, so the size bounds the run.
-        size = await _volume_size(disk, volume)
-        if not (isinstance(size, (int, float)) and size > 0):
+        free = await _ext_free_bytes(disk, volume)
+        size = None if free is not None else await _volume_size(disk, volume)
+        if free is None and not (isinstance(size, (int, float)) and size > 0):
             return ""
-        space = int(size)
+        space = free[0] if free is not None else int(size)
         measured, probed = _search_pace.get(disk), _probed_pace.get(disk)
         if measured:
             rate, how = measured, "the pace measured on this disk by an earlier search here"
@@ -4603,9 +4638,12 @@ async def _free_search_why(disk: str, volume: str) -> str:
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return ""
     seconds = space / rate
-    why = (f"free-search reads the volume's free blocks: the volume's size (an upper bound: free space is less) is "
-           f"{space} bytes ({space / (1 << 30):.1f} GiB); at about {rate / 1e6:.2f} MB/s ({how}) it takes about "
-           f"{max(1, round(seconds / 60))} minutes")
+    sized = (f"the volume's free space, from its superblock's free block count, is {space} bytes "
+             f"({space / (1 << 30):.1f} GiB)" + (FREE_LAG_WORDS if free[1] else "") if free is not None
+             else f"the volume's size (an upper bound: free space is less) is {space} bytes "
+                  f"({space / (1 << 30):.1f} GiB)")
+    why = (f"free-search reads the volume's free blocks: {sized}; at about {rate / 1e6:.2f} MB/s ({how}) it takes "
+           f"about {max(1, round(seconds / 60))} minutes")
     if seconds > 2 * FREE_SEARCH_LONG:
         why += (f", over twice the {FREE_SEARCH_LONG // 60} minutes a run should take: start it only if the answer is "
                 "worth that wait (follow it with cdexp_job_status, stop it with cdexp_cancel_job)")
@@ -5987,8 +6025,16 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     1970 UTC, also as
     RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
     read gives system_error, the SOFTWARE findings still shown."""
-    return await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27",
+    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27",
                                    within=PROGRAM_TIMES)
+    if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
+        # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
+        sticky = await _sticky_present(disk, volume)
+        if sticky:
+            data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **sticky, **data}
+        for why in ("sticky-notes-present", "clock-changes-system"):
+            _merge_calls(data, await _offer_on(disk, volume, why))
+    return data
 
 
 # The ns times of a usb finding, by list (cdexp/usb.py: the device properties' times and each key's last write).
@@ -6660,12 +6706,7 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         pass
     # Round 33, item 3: sticky-notes was offered six times in one run and never run; triage is always read. Where the
     # volume holds a StickyNotes.snt where sticky-notes reads it (the cached check), a line saying so, near the top.
-    sticky: dict[str, str] = {}
-    try:
-        if "sticky-notes" in (await _features() or []) and await _volume_has(disk, volume, "sticky-file"):
-            sticky["sticky_notes"] = TRIAGE_STICKY_PRESENT
-    except Exception:  # noqa: BLE001 - never the reason triage fails
-        pass
+    sticky = await _sticky_present(disk, volume)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume, "fs_type": fs_type, **hint,
                               **sticky,
                               "deleted": deleted, "anomalies": anomalies, "anomalies_checked": checked,
@@ -6764,6 +6805,19 @@ TRIAGE_EXPLORER = ("explorer (each user's Explorer lists: words searched for, pa
 TRIAGE_STICKY = "sticky-notes (Sticky Notes' StickyNotes.snt: the notes' text, deleted notes' traces too)"
 TRIAGE_STICKY_PRESENT = ("a Sticky Notes file is present (a StickyNotes.snt where sticky-notes reads it): kind "
                          "sticky-notes reads its notes and times (seconds)")
+
+
+async def _sticky_present(disk: str, volume: str) -> dict[str, str]:
+    """`sticky_notes` (TRIAGE_STICKY_PRESENT) where cdexp declares sticky-notes and the volume holds a StickyNotes.snt
+    where it reads it (the cached sticky-file check); nothing otherwise. Never the reason a call fails."""
+    try:
+        if "sticky-notes" in (await _features() or []) and await _volume_has(disk, volume, "sticky-file"):
+            return {"sticky_notes": TRIAGE_STICKY_PRESENT}
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        pass
+    return {}
+
+
 TRIAGE_GDRIVE = ("google-drive (Google Drive's desktop client before Drive for desktop: its sync log's events and its "
                  "databases' rows, uploads, downloads, shares and deletions, live and deleted)")
 
@@ -7165,7 +7219,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'use; on a write-once disc a recorded block no entry has is an earlier version: see udf-history. offsets: 1 to 1000 (numbers, or decimal/0x strings), volume offsets unless disk_offset: true, or with cluster: '
         'true (FAT/exFAT, cdexp 1ffcf63+) cluster numbers as exfat_recovery and fat-orphans give them (rows then '
         'carry cluster). The '
-        'first call builds a location table, cached beside the index. cdexp_owner runs it and returns the rows.'
+        'first call builds a location table, cached beside the index. cdexp_owner runs it and returns the rows. A '
+        'note beginning "in a range not read (read error)" (cdexp 4fb7e91+) says the disk image records that its '
+        'acquisition could not read those sectors (an E01\'s error ranges, an AFF\'s missing pages, an AFF4 map\'s '
+        'unreadable data): the image\'s bytes there are not the disk\'s, whether or not a file\'s data is there.'
     ),
     "check-volume": (
         'check-volume (NTFS, ReFS): $MFTMirr against $MFT, boot sector against its backup, bad clusters, clusters '
@@ -7231,7 +7288,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'partial file renamed onto its name, not a user\'s delete). Not with summary. With journal-replacements (cdexp '
         '34d28c7+) took_name_of and name_taken_by are on the records too (the taking file\'s FILE_CREATE or '
         'RENAME_NEW_NAME records, the other\'s FILE_DELETE or RENAME_OLD_NAME), found over every record, so a filter '
-        'keeping one file still names the other; lifecycles rows add file_now.'
+        'keeping one file still names the other; lifecycles rows add file_now. A download renamed onto a name no '
+        'other file had (Chrome\'s "Unconfirmed NNN.crdownload" renamed to its final name, with no placeholder; '
+        'cdexp c908395+) takes no other file\'s name: took_name_of stays null by design, and renamed_from gives the '
+        '.crdownload name.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -7519,7 +7579,9 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "text-logs": (
         'text-logs (any file system, cdexp 1781389+): one row per line of Linux text logs: file, line, time (UTC), '
-        'time_local, year_from, kind (syslog, iso, apache-access, apache-error), host, program, pid, address, user, '
+        'time_local, time_from (cdexp 7c13ac8+: whose time the row has, "this line", or "previous line" for a '
+        'continuation; null with no time), year_from, kind (syslog, iso, apache-access, apache-error), host, '
+        'program, pid, address, user, '
         'request, status, size, referrer, agent, message. path: a path or a list (default /var/log\'s usual files, '
         'apache2, httpd and nginx, rotated and .gz copies too); grep: a regex, any case, up to 500 characters; after '
         '(inclusive), before (exclusive): UTC. A classic syslog line has no year and no zone: the zone is the '
@@ -8662,6 +8724,30 @@ COLUMNS_DEFAULT = {
     "lnk": ("lnk", "user", "deleted", "target_path", "lnk_modified", "target_modified", "arguments", "drive_type",
             "volume_label", "volume_serial", "network_share"),
 }
+# Round 34, item 2: two agents asked a jumplists job for lnk's names (lnk_modified, app, time, entry_time) and lost a
+# call to the error each. cdexp's two kinds share their link columns (ops.LINK_COLUMNS: target_*, volume_*, drive_type,
+# network_share, ...) and name the rest differently (ops.LNK_COLUMNS, ops.JUMPLIST_COLUMNS). A name the job lacks is
+# read as the other kind's nearest column, where the job has that one, and the page says so (columns_read_as).
+COLUMN_ALIASES: dict[str, dict[str, str]] = {
+    "jumplists": {"lnk": "jumplist", "app": "application", "time": "last_access", "entry_time": "last_access",
+                  "entry_modified": "last_access", "lnk_modified": "last_access", "lnk_accessed": "last_access"},
+    "lnk": {"jumplist": "lnk", "last_access": "lnk_modified", "time": "lnk_modified", "entry_time": "lnk_modified"},
+}
+COLUMNS_READ_AS_NOTE = ("lnk and jumplists name some columns differently: the names in columns_read_as were read as "
+                        "this job's columns beside them. They are not the same fields: jumplists' last_access is the "
+                        "entry's last access as its DestList records it, and lnk's lnk_modified is the .lnk file's "
+                        "own modified time (from the index); jumplist and lnk are the file each row was read from; "
+                        "application and app_id are jumplists' only")
+
+
+def _read_as(analysis: Any, known: set[Any], names: list[str]) -> dict[str, str]:
+    """For a lnk or jumplists job, each of names the job has no column of, read as the other kind's column beside it
+    that the job has (COLUMN_ALIASES); a name whose column is also asked for by its own name is not read so."""
+    aliases = COLUMN_ALIASES.get(analysis) or {}
+    return {n: aliases[n] for n in names
+            if n not in known and aliases.get(n) in known and aliases[n] not in names}
+
+
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
                         "...), which columns gives")
@@ -9481,6 +9567,9 @@ async def cdexp_job_results(
         "Cut each text cell longer than this to this many characters, ending it with \"" + "[...cut]" + "\" "
         "(cells_cut counts them): for long URLs or data fields. Never cut: notes, refs, offsets, data runs, hashes, ids and "
         "paths (by column name), and decimal numbers or hex digits (by value), which other tools take back"))] = None,
+    columns_only: Annotated[bool, Field(description=(
+        "Only the job's column names and its row count (total), no rows: what columns, where and distinct "
+        "take"))] = False,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
@@ -9490,6 +9579,18 @@ async def cdexp_job_results(
     distinct reads rows the same way and counts each value of one column instead of listing rows."""
     if count_only and distinct is not None:
         raise ToolError("count_only gives a count and no rows, and distinct counts each value: give one of them")
+    if columns_only:  # round 34, item 3: two calls had probed a job's columns with columns ["x"]
+        given = [n for n, v in (("columns", columns), ("where", where), ("distinct", distinct),
+                                ("count_only", count_only), ("rows_from", rows_from)) if v]
+        if given:
+            raise ToolError(f"columns_only gives the job's column names and row count alone: leave out "
+                            f"{', '.join(given)}")
+        try:
+            page, _ = await client.get("jobs", await _job_in(job_id), "result", params={"offset": 0, "limit": 1})
+        except CdexpApiError as exc:
+            raise ToolError(await _why_no_result(job_id, exc)) from None
+        return {"analysis": page.get("analysis"), "total": page.get("total", 0),
+                "columns": [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)]}
     # Round 23: count_only with columns was refused; they shape rows, and a count has none, so they are left aside.
     ignored = [n for n, v in (("columns", columns), ("max_cell_chars", max_cell_chars)) if v] if count_only else []
     if ignored:
@@ -9506,6 +9607,19 @@ async def cdexp_job_results(
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
+    read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),
+                                                     *([distinct] if distinct is not None else [])]) if known else {}
+    if read_as:
+        columns = [read_as.get(c, c) for c in columns] if columns else columns  # rows are built by dict.fromkeys
+        if where:
+            targets = [read_as.get(k, k) for k in where]
+            twice = sorted({k for k in where if targets.count(read_as.get(k, k)) > 1})
+            if twice:
+                raise ToolError(f"where names one column twice, as {', '.join(map(repr, twice))}: give one test "
+                                "object for it")
+            where = dict(zip(targets, where.values()))
+        distinct = read_as.get(distinct, distinct) if distinct is not None else None
+    aliased = {"columns_read_as": read_as, "columns_read_as_note": COLUMNS_READ_AS_NOTE} if read_as else {}
     tested = {*(where or {}), *([distinct] if distinct is not None else [])}
     # where and distinct also take COLUMN.KEY, a key inside a column's JSON object (_cell); columns do not.
     unknown = sorted({*(columns or [])} - known | {k for k in tested - known if k.partition(".")[0] not in known
@@ -9551,7 +9665,7 @@ async def cdexp_job_results(
                 _keep_wanted(key, scan_wanted, None if whole else read)
         scan_left = max(0.0, found.deadline - time.monotonic())
         extra = {"matched": found.count, "rows_read": read, "capped": rows_from + read < total, **found.report(),
-                 **epoch}
+                 **epoch, **aliased}
         # Round 33, item 1: the where dropped every one of them. Review of d976d20: only a where that tests name or
         # path (one narrowed to other rows by time or reason says nothing of these names).
         if found.burn_seen and not found.burn_passed and {"name", "path"} & set(where or {}):
@@ -9582,6 +9696,7 @@ async def cdexp_job_results(
         return {"analysis": page.get("analysis"), "total": total, "matched": total, **_ignored(ignored)}
     else:
         rows, count = page.get("rows", []), total
+        extra.update(aliased)
     if count_only:
         out = {"analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
         if extra.get("timed_out"):
