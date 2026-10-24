@@ -911,6 +911,46 @@ before relying on it. When it was created, it matched an independent `ast` count
     matches it exactly; the burn staging offer uses it where declared, and a records run of the names covers it); pcap
     `http exchange` rows (pcap-http, 38100b7) in help, and their `http` cell cut as JSON by max_cell_chars (previews
     shortened, then left out, `preview_cut`; hashes kept; `http_cut_note`).
+- **Round 30 (2026-10-24, server ff9a079):** next_calls 9 offered, 6 taken (all exact), 0 false positives, none after
+  the same call ran. 0 hallucinations in every round from 21 to 30. The misses are now of two kinds: payoffs the agent
+  cannot see (sticky-notes, search-index and the burn-names journal declined), and data hidden by its own column choices
+  (pcap's `http`, a shellbags `note`, a shadow copy's google-drive job never read). From its friction
+  (`tests/test_round30.py`; 40 mutants, all killed, three of them after tests were added; a 41st was equivalent, and the dead code it mutated was removed):
+  - check-image on a disk read over a network (`_disk_place` remote) over 4 GiB is refused with a confirm_cost token
+    (`_check_image_refusal`): the disk's size, minutes at the pace measured here or 2.5 MB/s, that cdexp_disk_info
+    already has the stored hashes, and that cdexp c524b37+ reports every 5 s, where a cancel takes effect. W10's sat at
+    chunk 0 for 9.6 minutes. A local or unknown source, or 4 GiB or less, starts.
+  - journal lifecycles' `names` cut (`_cut_names_list`) keeps the first name (the original) and the last (its name
+    now), then the later middle ones that fit; `LIST_LEFT_OUT` stands where names were left out and says this server's
+    max_cell_chars cut them. Two names are never cut, so such a cell can stay over max_cell_chars.
+  - `substance_left_out` and its note: when `columns` leave out a kind's `SUBSTANCE_COLUMNS` (pcap http, mail
+    body_preview and body, sticky-notes text, search-index text_preview) that hold data on rows shown, the page names
+    each column and its count (server words only). pcap's note points to cdexp 0e82da9's note of requests with bodies.
+    `notes_left_out` stays as it was for `note`.
+  - google-drive: `drive_only_here` says what only that job holds (`DRIVE_ONLY_SHADOW`: the databases' entries and the
+    account; `DRIVE_ONLY_LIVE`: the later sign-out and deletions). It is beside `drive_both_note` on the status, and on
+    cdexp_job_results at offset 0 (it was on the status only).
+  - The whys of search-index (all five), sticky-notes (both) and journal-burn end with what the call costs and gives
+    (`SEARCH_INDEX_COST`, `STICKY_COST`, `JOURNAL_BURN_COST`). `_cost_words` adds the volume check's own findings, kept in
+    `_has_facts`: the number of StickyNotes.snt files, and Windows.edb's size where find lists it.
+  - prefetch's refusal gives the .pf count (the index's find) at the time a file measured by search_files here, or 1.2 s
+    (`_prefetch_estimate`). `COST_REFUSED["prefetch"]` no longer ends in "To read them all anyway"
+    (`PREFETCH_ANYWAY` does).
+  - XP: triage on NTFS also passes `XP_WHYS`. `evtx-evt` (evtx with no options; feature evtx-evt; need `xp-evt`: no
+    winevt/Logs and a live *.evt directly in /Windows/System32/config) and `browser-ie` (browser-history with no options;
+    browser-index-dat; need `xp-index-dat`: a live index.dat under a History.IE5). `WHY_OPTIONS` overrides a kind's
+    NEXT_OPTIONS. A run of the kind covers them as for any offer.
+  - Coordinator's item 8: cdexp_match_hashes `time_offset` ({a, b, minutes, files, of}), `time_offset_minutes` and
+    `time_offset_note`. They are given when, for a pair of jobs, 3 or more groups' first rows differ in modified time
+    (2 s or more) and at least 80% differ by one nonzero amount to the minute (`_time_offset`; zoned times are put in
+    UTC, unzoned ones read as written). The note is called an inference, and adds a sentence when time_basis_note applies too.
+  - cdexp main adopted in help and notes: evtx (provider, event_id) pairs and log clearings only from the Eventlog
+    provider (ac25f1c, in `EVTX_IDS_NOTE` only, since evtx's help is held under 1,300 characters), diff's `time_offset_minutes` (066e5e3), system's `last_logon` (2644023;
+    `written_utc` comes from SYSTEM_TIMES at any depth), usb's `unpaired` (c14179e).
+  - **Refused: hiding /etc/shadow hashes, or other evidence, in search or read results** (the scorer's item 9). Evidence
+    is shown to the examiner as it is. cdexp_accounts never reads the hash because accounts is a summary, not because
+    the hash is secret from the examiner. A redacted search would hide what the file holds, and the agent could not
+    tell that from an absent value.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

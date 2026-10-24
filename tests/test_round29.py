@@ -599,8 +599,9 @@ def test_lifecycles_names_are_cut_to_whole_names_still_json():
     value = json.dumps(names)
     rows, cut = srv._cut_cells([{"file": "5-1", "names": value}], 300)
     kept = json.loads(rows[0]["names"])
-    assert cut == 1 and kept[0] == srv.LIST_LEFT_OUT.format(n=len(names) - len(kept) + 1)
-    assert kept[-1] == names[-1] and all(n in names for n in kept[1:]) and len(rows[0]["names"]) <= 300
+    # Round 30, item 2: the first name too, the marker in the place of those left out (tests/test_round30.py).
+    assert cut == 1 and kept[0] == names[0] and kept[1] == srv.LIST_LEFT_OUT.format(n=len(names) - len(kept) + 1)
+    assert kept[-1] == names[-1] and all(n in names for n in kept[2:]) and len(rows[0]["names"]) <= 300
     # An ext-deleted names cell (joined text) is cut as before.
     joined = " | ".join(names)
     assert srv._cut_cells([{"names": joined}], 300)[0][0]["names"] != value

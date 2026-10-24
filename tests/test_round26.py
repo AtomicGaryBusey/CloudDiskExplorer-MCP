@@ -260,7 +260,10 @@ async def test_a_program_run_naming_sticky_notes_gives_the_call(call, monkeypatc
     out = await call("cdexp_job_results", job_id="1-1")
     assert _kinds(out) == (["sticky-notes"] if wanted else [])
     if wanted:
-        assert out["next_calls"][0] == {"tool": "cdexp_run_analysis", "why": srv.NEXT_WHY["sticky-notes-run"],
+        # Round 30: the why adds how many StickyNotes.snt files the volume's check found (tests/test_round30.py).
+        assert out["next_calls"][0] == {"tool": "cdexp_run_analysis",
+                                        "why": srv.NEXT_WHY["sticky-notes-run"]
+                                        + ". This volume holds 1 such file(s) where it reads them",
                                         "arguments": {"disk": "pc", "volume": "2", "kind": "sticky-notes"}}
     _job(monkeypatch, [row], analysis, [], Volume(files=files))
     assert "next_calls" not in await call("cdexp_job_results", job_id="1-1")

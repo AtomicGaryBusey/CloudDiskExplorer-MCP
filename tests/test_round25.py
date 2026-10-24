@@ -249,6 +249,9 @@ async def test_triage_gives_the_call_where_the_index_has_the_file(call, monkeypa
         return await real_get(*segments, params=params)
 
     monkeypatch.setattr(srv.client, "get", get)
+    # Round 30: triage also offers XP's evtx and browser-history where the volume checks pass, which here all do
+    # (_fresh); those offers are tested in tests/test_round30.py.
+    monkeypatch.setattr(srv, "XP_WHYS", ())
     out = await call("cdexp_triage", disk=indexed_meta, volume="0")
     if out["fs_type"] != "ntfs":
         pytest.skip("the fixture's volume is not NTFS")
