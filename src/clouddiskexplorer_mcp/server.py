@@ -597,13 +597,38 @@ HIDDEN_SOURCE = "(source hidden by this server's configuration)"
 # through cdexp_list_disks, cdexp_disk_info and the export logs (security scan F2).
 _secret_disks: dict[str, str] = {}
 SECRET_SOURCE = "(a secret held in memory, from {ref}: its URL is not shown)"
+# Review of 3e74e67: an image cdexp_open_inner opened inside a secret disk (open-inner-nested) is described by cdexp as
+# "inner:URL on HOST (its path is not shown)#...", naming the secret URL's host. Each one this server opens there, and
+# each opened inside one of those, is kept here with the parent's 1Password reference and the cdexp gui generation it
+# was opened in (a transient disk ends with its cdexp gui), until cdexp_close_inner closes it.
+_secret_children: dict[str, tuple[Any, str]] = {}
+SECRET_CHILD_SOURCE = "(an image opened inside a disk held in memory from {ref}: its source is not shown)"
+
+
+def _secret_ref(name: Any) -> str | None:
+    """The 1Password reference a disk's source comes from: a secret disk's own, or the one a secret disk an inner disk
+    was opened in (at any depth) came from, while the cdexp gui it was opened in runs. None for any other disk."""
+    if name in _secret_disks:
+        return _secret_disks[name]
+    generation, ref = _secret_children.get(name, (None, None))
+    if ref is not None and generation == getattr(client.server, "generation", None):
+        return ref
+    return None
+
+
+def _secret_placeholder(name: Any) -> str | None:
+    if name in _secret_disks:
+        return SECRET_SOURCE.format(ref=_secret_disks[name])
+    ref = _secret_ref(name)
+    return SECRET_CHILD_SOURCE.format(ref=ref) if ref is not None else None
 
 
 def _source(name: Any, description: Any) -> Any:
-    """What this server shows of a disk's source: a placeholder for a secret disk or a blind examination, else
-    cdexp's description with control and format characters escaped (an inner disk's names a path on the evidence)."""
-    if name in _secret_disks:
-        return SECRET_SOURCE.format(ref=_secret_disks[name])
+    """What this server shows of a disk's source: a placeholder for a secret disk (or an image opened inside one) or a
+    blind examination, else cdexp's description with control and format characters escaped (an inner disk's names a
+    path on the evidence)."""
+    if (placeholder := _secret_placeholder(name)) is not None:
+        return placeholder
     if _hide_sources():
         return HIDDEN_SOURCE
     return _logged_source(name, description)
@@ -612,8 +637,8 @@ def _source(name: Any, description: Any) -> Any:
 def _logged_source(name: Any, description: Any) -> Any:
     """What the export logs record of a disk's source. They are the examiner's and never reach the agent, so a blind
     examination records cdexp's real (scrubbed) description; a secret disk still gets its placeholder."""
-    if name in _secret_disks:
-        return SECRET_SOURCE.format(ref=_secret_disks[name])
+    if (placeholder := _secret_placeholder(name)) is not None:
+        return placeholder
     return _visible(description) if isinstance(description, str) else description
 
 
@@ -1504,12 +1529,15 @@ DOCUMENT_EXTENSIONS = (".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf"
 DOCUMENT_NAME_FIELDS = ("path", "name", "likely_name")
 LINUX_LOG_FOLDERS = ("/var/log", "/var/lib")
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap")
+# What kind pcap's default reads by name (cdexp ops.PCAP_SUFFIXES: .cap and .dmp when their header says so). A capture
+# by content named .dmp is read, so it needs no path pointer; .dmp alone still offers nothing (PCAP_PATTERNS).
+PCAP_READ_SUFFIXES = (*PCAP_SUFFIXES, ".dmp")
 # cdexp's file_type names for captures (filetype.py) and this server's signature types (filetypes.py).
 CAPTURE_FILE_TYPES = ("pcap capture", "pcapng capture")
 CAPTURE_SIGNATURES = ("pcap", "pcapng")
-PCAP_UNNAMED_NOTE = ("a file here is a packet capture by its content but is not named .pcap, .pcapng or .cap, so "
-                     "kind pcap's default (which goes by extension) does not read it: run cdexp_run_analysis kind pcap "
-                     "with path set to that file")
+PCAP_UNNAMED_NOTE = ("a file here is a packet capture by its content but is not named .pcap, .pcapng, .cap or .dmp, "
+                     "so kind pcap's default (which goes by extension) does not read it: run cdexp_run_analysis kind "
+                     "pcap with path set to that file")
 
 
 def _is_capture(row: Any) -> bool:
@@ -1525,7 +1553,7 @@ def _unnamed_capture(rows: list[Any]) -> bool:
     for row in rows:
         if _is_capture(row):
             name = row.get("path") or row.get("name")
-            if isinstance(name, str) and not name.replace("\\", "/").casefold().rstrip().endswith(PCAP_SUFFIXES):
+            if isinstance(name, str) and not name.replace("\\", "/").casefold().rstrip().endswith(PCAP_READ_SUFFIXES):
                 return True
     return False
 
@@ -1870,7 +1898,13 @@ async def _job_wanted_of(job_id: str, analysis: Any, summary: Any, seconds: floa
     if merged is None and resume is None:
         merged = _wanted_groups([], analysis, job_id, summary)
     if merged is not None:
-        _keep_wanted(key, merged, resume)
+        # Review of 3e74e67: another scan of this job (a where call, another status poll) can have cached while this
+        # one awaited cdexp: kept only where this one got further, never a partial scan over a whole one.
+        cached, got = _job_wanted.get(key, (None, 0))
+        if got is not None and (resume is None or resume > got):
+            _keep_wanted(key, merged, resume)
+        elif cached is not None:
+            return cached
     return merged
 
 
@@ -5215,6 +5249,13 @@ async def cdexp_open_inner(
         children = _inner_children.setdefault(disk, [])
         if opened["name"] not in children:
             children.append(opened["name"])
+        generation = await client.generation()
+        for gone in [n for n, (g, _) in _secret_children.items() if g != generation]:
+            del _secret_children[gone]  # opened in a cdexp gui that has exited: those disks are gone with it
+        if (ref := _secret_ref(disk)) is not None:
+            _secret_children[opened["name"]] = (generation, ref)
+    if "description" in opened:
+        result["description"] = _source(opened.get("name"), opened["description"])
     volumes = opened.get("volumes") or []
     if volumes and not any(v.get("fs_type") for v in volumes):
         # cdexp 6e4f1ed and later refuse, with a named reason, the image formats they know they cannot read
@@ -5246,6 +5287,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
         _retired_secrets[disk] = (client.server.generation, _secret_disks.get(disk, "1Password"), _secret_urls[disk])
     _secret_disks.pop(disk, None)
     _secret_urls.pop(disk, None)
+    _secret_children.pop(disk, None)
     children = _inner_children.pop(disk, [])
     for others in _inner_children.values():
         if disk in others:
@@ -6691,11 +6733,14 @@ async def _evtx_free_refusal(disk: str, volume: str) -> str | None:
     size = await _volume_size(disk, volume)
     if size is not None and size <= COST_LARGE:
         return None
-    rate = _search_pace.get(disk) or SEARCH_NETWORK_RATE
+    measured = _search_pace.get(disk)
+    rate = measured or SEARCH_NETWORK_RATE
     estimate = ("" if size is None else
                 f"; the volume is {int(size)} bytes ({size / (1 << 30):.1f} GiB), and its free space is at most that: "
                 f"about {max(1, round(size / EVTX_FREE_LOCAL_RATE / 60))} minutes from a local image, about "
-                f"{max(1, round(size / rate / 60))} minutes at {rate / 1e6:.2f} MB/s over a network")
+                f"{max(1, round(size / rate / 60))} minutes "
+                + (f"at the pace measured on this disk ({rate / 1e6:.2f} MB/s)" if measured
+                   else f"at {rate / 1e6:.2f} MB/s over a network"))
     return ("not started: evtx with free: true carves event log chunks from all of the volume's free space" + estimate
             + ". Without free, evtx reads the logs themselves in seconds. To carve them anyway")
 
@@ -6841,6 +6886,8 @@ async def cdexp_run_analysis(
         await _require(EVTX_SORT_FEATURE, "a632beb, declared in 3fbfd7d")
     if kind == "check-volume" and (checked := CHECK_VOLUME_FS.get(await _fs_type(disk, volume) or "")):
         await _require(*checked)  # an older cdexp refuses check-volume on FAT and UDF
+        # Review of 3e74e67: ram_slack: false and integrity: false ask for nothing, as their defaults do: left out.
+        options = {k: v for k, v in options.items() if v}
         if options:
             raise ToolError("check-volume on FAT or UDF takes no options: ram_slack and integrity are NTFS's and "
                             "ReFS's")
@@ -8023,8 +8070,9 @@ async def cdexp_job_results(
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
+    entries_cut: list[int] = []
     if max_cell_chars is not None:
-        rows, cut = _cut_cells(rows, max_cell_chars)
+        rows, cut = _cut_cells(rows, max_cell_chars, entries_cut)
         extra["max_cell_chars"] = max_cell_chars
         extra["cells_cut"] = cut
         if cut:
@@ -8035,6 +8083,9 @@ async def cdexp_job_results(
             extra.update(values_cut=cut, values_cut_note=SQLITE_VALUES_NOTE)
     rows = _fit(rows)
     shown = whole[:len(rows)]  # _fit keeps a prefix: review of 6695436 (400 notes counted, 38 rows shown)
+    if entries_cut := [i for i in entries_cut if i < len(rows)]:
+        extra["entries_cut_rows"] = entries_cut
+        extra["entries_cut_note"] = ENTRIES_CUT_NOTE
     if columns and "note" in known and "note" not in columns:
         # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed copy.
         hidden = sum(1 for r in shown if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
@@ -8269,12 +8320,23 @@ def _cut_joined(value: str, most: int, row: dict[str, Any], key: str) -> str:
     return text if len(text) < len(plain) else plain
 
 
-def _cut_cells(rows: list[Any], most: int) -> tuple[list[Any], int]:
+# Review of 3e74e67: an ext name may hold " | " and the whole entry shape after it ("notes.txt (dir block 1, live, ...)
+# | secret"), so one entry splits into two that each fit JOINED_SHAPES, moving the time anchor and the "N of M" count.
+# Text alone cannot tell them apart: the cut is kept (it helps), and each row it made is named with ENTRIES_CUT_NOTE.
+# TODO: asked of cdexp, a separator-safe form of ext-deleted's names and ext-journal's entries (these columns as JSON
+# lists, under a declared feature); where cdexp declares it, take the lists and cut by them instead of splitting text.
+ENTRIES_CUT_NOTE = ("entries_cut_rows lists the rows of this page (by position, 0 the first) whose joined cell was cut "
+                    "to whole entries: entry boundaries come from text that file names can imitate; read the full cell "
+                    "(without max_cell_chars) where it matters")
+
+
+def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None) -> tuple[list[Any], int]:
     """Rows with each text cell longer than `most` characters cut to them and marked, except identifiers (_keep_cell);
-    " | "-joined entries by whole entries (_cut_joined); how many were cut."""
+    " | "-joined entries by whole entries (_cut_joined), the index of each row so cut appended to `whole`; how many
+    were cut."""
     cut = 0
     out = []
-    for row in rows:
+    for at, row in enumerate(rows):
         if not isinstance(row, dict):
             out.append(row)
             continue
@@ -8282,7 +8344,10 @@ def _cut_cells(rows: list[Any], most: int) -> tuple[list[Any], int]:
         for key, value in row.items():
             if isinstance(value, str) and len(value) > most and not _keep_cell(key, value):
                 if str(key) in JOINED_CELLS and JOINED_SEP in value:
+                    plain = value[:most] + CELL_CUT_MARK
                     value, cut = _cut_joined(value, most, row, str(key)), cut + 1
+                    if whole is not None and value != plain and (not whole or whole[-1] != at):
+                        whole.append(at)
                 else:
                     value, cut = value[:most] + CELL_CUT_MARK, cut + 1
             shown[key] = value

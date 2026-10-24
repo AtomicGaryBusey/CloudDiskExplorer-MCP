@@ -824,6 +824,23 @@ before relying on it. When it was created, it matched an independent `ast` count
     one stay open and working, listing those this server opened (`opened_from_this`, from `_inner_children`).
   - conftest also resets `_job_wanted` and `_server_filters` per test (the latter is decided once per cdexp process,
     and a test mocking features decided it for the tests after it).
+  - **Review of 3e74e67** (`tests/test_round27b.py`, 11 mutants, all killed):
+    - An ext name may hold " | " plus cdexp's whole entry shape, so one entry splits into two that both fit
+      `JOINED_SHAPES` (a moved anchor, a wrong "N of M"); text cannot tell. The whole-entry cut stays, and
+      cdexp_job_results names the rows it cut so (`entries_cut_rows`, positions on the page) with `ENTRIES_CUT_NOTE`
+      (read the full cell where it matters). A TODO asks cdexp for these columns as lists under a feature.
+    - pcap's default reads .dmp too (cdexp `ops.PCAP_SUFFIXES`, header-checked), so `_unnamed_capture` treats .dmp as
+      named (`PCAP_READ_SUFFIXES`); `PCAP_PATTERNS` (volume check, next_call) still leaves .dmp out (crash dumps).
+    - Secret (F2): an image opened inside a secret disk, at any depth, is described by cdexp with the secret URL's
+      host. `_secret_children` records each one this server opens there (the parent's 1Password reference and the
+      cdexp gui generation), and `_source`/`_logged_source` give it `SECRET_CHILD_SOURCE`; cdexp_open_inner's
+      `description` passes through `_source`. Forgotten on cdexp_close_inner of it, and on a new generation. Not
+      covered: a child cdexp made while the open-inner answer was lost (its name is known only from the answer).
+    - `_job_wanted_of` re-reads the cache before writing and writes only where it got further (a cached resume not
+      None, and its own None or greater), else returns the cached wanted: a slow partial scan never replaces a whole
+      one cached meanwhile.
+    - check-volume on FAT/UDF drops false options (`ram_slack: false`) and refuses only truthy ones. evtx free's
+      estimate says "at the pace measured on this disk" for a measured `_search_pace`, "over a network" otherwise.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
