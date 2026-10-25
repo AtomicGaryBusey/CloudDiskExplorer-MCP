@@ -1338,14 +1338,40 @@ before relying on it. When it was created, it matched an independent `ast` count
   - cdexp's work adopted: kind `burns` (2d109bb, a47e116; feature burns): in cdexp's hedged sense, disc burns that left
     staging files, the burn type not inferred, no event IDs or case named. Where declared it is offered in place of the
     staging journal and cdrom evtx (`_burn_whys`; `burns-read` for a disc read), a burns run covers those two offers,
-    and both run cover a burns offer (`_burns_cover`). check-archive takes `path` (ea9f681), gated on `burns` as a proxy:
-    cdexp declares no feature for it, and burns landed 28 minutes later. cdexp_registry's `out_of_sequence` (658b962) is
-    gated on the answer: a reply without `replay.out_of_sequence` is an older cdexp, refused; `REG_UNORDERED_NOTE` when
+    and both run cover a burns offer (`_burns_cover`); corrected by the review of c035a91 below (D1). check-archive
+    takes `path` (ea9f681), gated on `burns` as a proxy until cdexp declared `check-archive-path` (below).
+    cdexp_registry's `out_of_sequence` (658b962) is gated on the answer: a reply without `replay.out_of_sequence` is an
+    older cdexp, refused (and now on its feature first, below); `REG_UNORDERED_NOTE` when
     entries were applied, and subkey_values passes it on. Help: journal-name-lifecycles and lifecycles' hard_links,
     text-logs' continuation note, ReFS's /$LogOnly (in mlog's help), AFF4's block-hash checks (check-image), and Dhcp
     1007's decoded MAC and APIPA address in `EVTX_IDS_NOTE` and the XP DHCP whys (evtx's help stays under 1,300).
   - Test helper: test_round28's `_real_features()` leaves `burns` out unless asked (`burns=True`): the older burn tests
     are of a cdexp before it.
+  - **Review of c035a91** (`tests/test_round38b.py`; 61 mutants, 60 killed after two survivors got stronger cases, one
+    equivalent: `_volume_starts` reading `info["volumes"]`, whose KeyError its except turns into []; the script is
+    `r38b/mutate.py` in the session scratchpad):
+    (D1) cdexp's run_burns reads only the live System.evtx, ids 133 and 113 of provider cdrom, with no decoded column:
+    burns replaces only the staging journal (`BURN_REPLACED`: journal-burn, and evtx-read as burns-read), evtx with
+    providers cdrom stays offered beside it, and a burns run covers the staging journal offer only (`_burns_cover`);
+    evtx and the journal both run still cover a burns offer. The whys and help say `BURNS_EVENTS` ("cdrom events 133
+    and 113 in the live System.evtx") and that burns has no decoded column. (D2) flag `disc_burns` (summary.burns, with
+    `events_without_staging` when cdexp gives it; also raised by such events alone, count 0), fixed hedged words: the
+    burn type not inferred. (D3) a job whose flag check fails or times out is listed once as `unreadable` (not
+    `not_checked`, never cut to nothing by the page fit) and is not tried again by cdexp_flagged (`_flag_failed`;
+    cdexp_job_status reads it again); next_offset is given when not_checked is empty. (D4) `_recovered_hint`: a volume of
+    unknown size ends at the next listed volume start (`_volume_starts`) or recovery job base above it; a match past
+    every known extent names no job. Wording: where burns is declared (and the volume has Vista-or-later logs),
+    burn_note, its short form and the CD-ROM note name kind burns, with evtx's cdrom records for the decoded caller
+    (`BURN_NOTES_BURNS`), and triage adds `TRIAGE_BURNS` and rewords evtx's cdrom pointer.
+  - Gates replaced: check-archive's `path` on `check-archive-path`, the registry's `out_of_sequence` on
+    `registry-out-of-sequence` (refused before any read; the reply check stays as a second guard), both cdexp 5c385bd.
+  - Kind `hashset` (cdexp 95a06b2, 5c385bd, c165541; features hashset, hashsets-list): options sets (registered names,
+    `HASHSET_NAME`, 1 to 64; one name read as a list), path, show (matches, known-bad, not-known-good, all), deleted,
+    max_size; `set_files` is not offered (the API never takes a path). Registered sets come from GET /api/hashsets on
+    each use (`_hashsets_listed`, never cached; only names and kinds as cdexp registers them): cdexp_analysis_help
+    kind=hashset gives `registered_sets`. Offered in triage's next_calls only where a set is registered (every set; show
+    not-known-good where one is known-good), with a cost why; `HASHSET_COST_NOTE` with no path and no max_size (and
+    `HASHSET_REMOTE` over a network). Flag `known_bad` (summary.known_bad).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
@@ -1365,8 +1391,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     browser history, .evt, pcap (the Recycle Bin landed in 6eef35f as `recycle-bin`; check-disk's earlier file
     systems in 438705b and owner on UDF in be4abec, both adopted here);
   - then an unallocated-space view and keyword search as a job (this server's `cdexp_search_bytes` already searches
-    raw ranges); signature carving stays backlogged by the owner; hash-set lookup (NSRL, known-bad) and case notes
-    are backlog with no urgency;
+    raw ranges); signature carving stays backlogged by the owner; hash-set lookup landed as `hashset` (95a06b2) and is
+    adopted; case notes are backlog with no urgency;
   - from the eval rounds (XP wireless profiles landed in a9fb3b4, diff's made-and-moved in 1c76709): round 11's
     items 3-6 (item 2, layout offsets and owner by cluster, landed in 1ffcf63/cda2cb9; item 4, fat-orphans vs FSInfo, in a94d12c; item 3, which file system came first, in fc6840f; still: check-image vs udf-history,
     exFAT local zones), FAT lost directories (FOUND.000);

@@ -144,14 +144,19 @@ BURNS_FEATURES = [f for f in _real_features(burns=True) if f != "journal-lifecyc
 async def test_an_offer_never_run_is_listed_until_a_run_covers_it(call, monkeypatch):
     _job(monkeypatch, [{"path": BURN}], "lnk", BURNS_FEATURES, FsVolume("ntfs", entries=[srv.VISTA_LOGS]))
     _generation(monkeypatch)
-    assert _kinds(await srv._finished(_done("lnk"))) == ["burns"]
+    # Review of c035a91 (D1): evtx with providers cdrom is offered beside burns, and a burns run does not cover it.
+    assert _kinds(await srv._finished(_done("lnk"))) == ["evtx", "burns"]
     out = await call("cdexp_flagged")
-    assert out["offered_not_run"] == [{"kind": "burns", "disk": "pc", "volume": "2", "why": srv.NEXT_WHY["burns"]}]
+    assert out["offered_not_run"][1:] == [{"kind": "burns", "disk": "pc", "volume": "2",
+                                           "why": srv.NEXT_WHY["burns"]}]
     assert out["offered_not_run_note"] == srv.OFFERED_NOT_RUN_NOTE and EVIDENCE not in json.dumps(out)
     srv._remember_run("1-5", "pc", "2", "burns", {})
     _jobs_listed(monkeypatch, [_analysis(5, "burns", "error")])  # a failed run covers nothing
-    assert len((await call("cdexp_flagged"))["offered_not_run"]) == 1
+    assert len((await call("cdexp_flagged"))["offered_not_run"]) == 2
     _jobs_listed(monkeypatch, [_analysis(5, "burns", "running")])
+    assert [o["kind"] for o in (await call("cdexp_flagged"))["offered_not_run"]] == ["evtx"]
+    srv._remember_run("1-6", "pc", "2", "evtx", {"providers": ["cdrom"]})
+    _jobs_listed(monkeypatch, [_analysis(5, "burns", "running"), _analysis(6, "evtx")])
     assert "offered_not_run" not in await call("cdexp_flagged")
     _generation(monkeypatch, 2)  # another cdexp gui: the offer was of the one before
     _jobs_listed(monkeypatch, [])
@@ -171,7 +176,7 @@ async def test_a_remembered_run_of_unknown_status_covers_no_offer(call, monkeypa
         return await inner(*segments, params=params)
 
     monkeypatch.setattr(srv.client, "get", get)  # no job list: the run may have failed (review of 92e87d8, D2)
-    assert [o["kind"] for o in await srv._offered_not_run()] == ["burns"]
+    assert [o["kind"] for o in await srv._offered_not_run()] == ["evtx", "burns"]
 
 
 async def test_an_offer_with_options_keeps_them_and_a_wider_run_covers_it(call, monkeypatch):
@@ -273,6 +278,11 @@ def _recoveries(monkeypatch, jobs: dict, sizes: dict):
     monkeypatch.setattr(srv, "_volume_extent", volume_size)
     monkeypatch.setattr(srv, "_recovered_started", list(jobs))
 
+    async def no_listed_starts(disk):
+        return []
+
+    monkeypatch.setattr(srv, "_volume_starts", no_listed_starts)
+
 
 async def test_a_disk_wide_search_names_the_job_with_rows_whose_volume_holds_the_matches(monkeypatch):
     jobs = {"1-5": {"volume": "0", "base": 65536, "rows": 17}, "1-6": {"volume": "at:16384", "base": 16384, "rows": 0}}
@@ -284,7 +294,8 @@ async def test_a_disk_wide_search_names_the_job_with_rows_whose_volume_holds_the
     _recoveries(monkeypatch, jobs, {"0": 1 << 30})
     assert (await srv._recovered_hint("rm2", "", [{"offset": 70000}]))["recovered_job"] == "1-5"  # sized first
     assert (await srv._recovered_hint("rm2", "", [{"offset": 20000}]))["recovered_job"] == "1-6"  # before 0's start
-    assert (await srv._recovered_hint("rm2", "", [{"offset": 2 << 30}]))["recovered_job"] == "1-6"  # past 0's end
+    # Review of c035a91 (D4): an unknown size ends at the next start above it (0's, 65536): past 0's end, neither
+    assert await srv._recovered_hint("rm2", "", [{"offset": 2 << 30}]) == {}
     assert (await srv._recovered_hint("rm2", "0", [{"offset": 5}]))["recovered_job"] == "1-5"  # that volume's own
     jobs["1-5"]["rows"] = 0
     _recoveries(monkeypatch, jobs, {"0": 1 << 30})
@@ -328,9 +339,11 @@ async def test_burns_is_offered_in_place_of_the_staging_journal_and_cdrom_evtx(m
     _job(monkeypatch, [{"path": BURN}], "lnk", BURNS_FEATURES, FsVolume("ntfs", entries=[srv.VISTA_LOGS]))
     _generation(monkeypatch)
     out = await srv._finished(_done("lnk"))
-    assert out["next_calls"] == [{"tool": "cdexp_run_analysis", "arguments": {"disk": "pc", "volume": "2",
-                                                                             "kind": "burns"},
-                                  "why": srv.NEXT_WHY["burns"]}]
+    # Review of c035a91 (D1): in the staging journal's place only; evtx (its decoded caller) stays offered.
+    assert out["next_calls"][1:] == [{"tool": "cdexp_run_analysis", "arguments": {"disk": "pc", "volume": "2",
+                                                                                 "kind": "burns"},
+                                      "why": srv.NEXT_WHY["burns"]}]
+    assert out["next_calls"][0]["arguments"]["kind"] == "evtx"
     cdrom = [{"provider": "cdrom", "event_id": 1, "time_created": "x"}]
     _job(monkeypatch, cdrom, "evtx", BURNS_FEATURES, FsVolume("ntfs", entries=[srv.VISTA_LOGS]))
     assert _kinds(await srv._next_calls(cdrom, "pc", "2", "evtx")) == ["burns"]
@@ -345,7 +358,8 @@ async def test_a_burns_run_covers_the_offers_it_replaces_and_they_cover_it(monke
     _generation(monkeypatch)
     srv._remember_run("1-5", "pc", "2", "burns", {})
     _jobs_listed(monkeypatch, [_analysis(5, "burns")])
-    assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == []  # a cdexp offering the two
+    # a cdexp offering the two; review of c035a91 (D1): burns covers the staging journal, not evtx
+    assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == ["evtx"]
     srv._runs.clear()
     srv._remember_run("1-5", "pc", "3", "burns", {})  # another volume's covers nothing here
     _jobs_listed(monkeypatch, [_analysis(5, "burns", volume="3")])
@@ -354,7 +368,8 @@ async def test_a_burns_run_covers_the_offers_it_replaces_and_they_cover_it(monke
     srv._runs.clear()
     srv._remember_run("1-6", "pc", "2", "evtx", {"providers": ["cdrom"]})
     _jobs_listed(monkeypatch, [_analysis(6, "evtx")])
-    assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == ["burns"]  # one of the two only
+    assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == ["burns"]  # one of the two only (and
+    # evtx itself is run)
     srv._remember_run("1-7", "pc", "2", "journal", {**JOURNAL_BURN["options"], "lifecycles": True})
     _jobs_listed(monkeypatch, [_analysis(6, "evtx"), _analysis(7, "journal")])
     assert _kinds(await srv._next_calls([{"path": BURN}], "pc", "2", "lnk")) == []

@@ -198,6 +198,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "sqlite": frozenset({"path", "table", "state"}),
     "packages": frozenset(),
     "pcap": frozenset({"path"}),
+    "hashset": frozenset({"sets", "path", "show", "deleted", "max_size"}),
     "clock-changes": frozenset(),
     "f2fs-deleted": frozenset({"earlier", "hash"}),
     "reiserfs-deleted": frozenset({"hash"}),
@@ -228,9 +229,10 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "search-index": "dfab82f", "explorer": "92f3e86", "sticky-notes": "23b0a1d",
                "google-drive": "8ef887f", "free-search": "7c40051", "sqlite": "7012ae8",
                "packages": "1269539", "clock-changes": "d2df79b",
-               "f2fs-deleted": "c74e27b", "reiserfs-deleted": "883bc43", "pcap": "0f7d065", "burns": "2d109bb"}
+               "f2fs-deleted": "c74e27b", "reiserfs-deleted": "883bc43", "pcap": "0f7d065", "burns": "2d109bb",
+               "hashset": "95a06b2, in the API since 5c385bd"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"hashset", "pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
@@ -250,7 +252,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "search-index": ["csv", "json"], "explorer": ["csv", "json"], "sticky-notes": ["csv", "json"],
     "google-drive": ["csv", "json"], "free-search": ["csv", "json"], "sqlite": ["csv", "json"],
     "packages": ["csv", "json"], "pcap": ["csv", "json"], "clock-changes": ["csv", "json"], "f2fs-deleted": ["csv", "json"], "reiserfs-deleted": ["csv", "json"],
-    "burns": ["csv", "json"],
+    "burns": ["csv", "json"], "hashset": ["csv", "json"],
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -266,7 +268,7 @@ AnalysisKind = Literal[
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
-    "burns",
+    "burns", "hashset",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -1426,6 +1428,8 @@ BURN_FOLDER = "/microsoft/windows/burn/burn"
 BURN_WORKING = ("While a disc of the mastered type (a CD/DVD player disc) is written, Windows' burning makes working "
                 "files named DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the user's temporary folder (by default "
                 "AppData/Local/Temp), not in Burn/Burn, and removes them as it ends")
+# Review of c035a91 (D1): what cdexp's run_burns reads of the System log (ops.run_burns: one path, ids and provider).
+BURNS_EVENTS = "cdrom events 133 and 113 in the live System.evtx"
 BURN_JOURNAL_CALL = ("list them with cdexp_run_analysis kind journal, name [\"DAT*.tmp\", \"FIL*.tmp\", "
                      "\"POST*.tmp\"] and no under (under Burn/Burn leaves them out)")
 BURN_NOTE = ("these rows point to a CD or DVD prepared with Windows' own burning: a user's "
@@ -1609,7 +1613,36 @@ def _burn_note_xp(note: dict[str, str]) -> dict[str, str]:
 
 
 # Round 38, item 7: the short burn_note came again on every later page of a job; it is left off pages past offset 0.
-BURN_NOTES_AGAIN = (BURN_NOTE_AGAIN, BURN_CDROM_NOTE_AGAIN, BURN_NOTE_AGAIN_XP)
+# Review of c035a91 (wording): where cdexp declares burns, the notes name it for the staging files, with evtx's cdrom
+# records for their decoded caller (burns has no decoded column), in place of the journal by names and evtx.
+BURN_NOTE_BURNS = ("these rows point to a CD or DVD prepared with Windows' own burning: a user's "
+                   "AppData/Local/Microsoft/Windows/Burn/Burn (its Temporary Burn Folder) holds copies of the files "
+                   "waiting to be written to a disc. " + BURN_WORKING + ": cdexp_run_analysis kind burns lists the "
+                   "burns that left them, from the change journal, grouped by time, each with the " + BURNS_EVENTS
+                   + " at the same times (it does not infer the burn type); kind evtx with providers [\"cdrom\"] "
+                   "gives those records with their decoded column, where cdexp gives it, naming the drive taken for "
+                   "exclusive access and its caller. The cdrom provider's exclusive-access records, with those "
+                   "working files created and removed around their times, support a burn by Windows' own burning, "
+                   "mastered type; the caller's name alone is an inference (the locking program chooses it). "
+                   "Explorer's CD Burning setting (kind explorer, DefaultToMastered) is the type offered for the "
+                   "next disc: its key_written dates when that key was last written, not the type of burns made "
+                   "before it. The other type (like a USB flash drive, Live File System) writes each file to the "
+                   "disc as it is added, and is timed by the disc's own file system")
+BURN_NOTE_AGAIN_BURNS = ("as burn_note said in full earlier for this job: Burn/Burn holds files waiting to be burned; "
+                         "a mastered burn's working files (DAT, FIL and POST#####.tmp) are made in the user's "
+                         "temporary folder (AppData/Local/Temp): kind burns times the burns from them, with the "
+                         + BURNS_EVENTS + ", and kind evtx with providers [\"cdrom\"] names each record's caller "
+                         "(decoded); the CD Burning setting's time dates the setting, not earlier burns")
+BURN_CDROM_NOTE_BURNS = ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one "
+                         "was written. Windows' own burning keeps copies of the files waiting to be written in a "
+                         "user's AppData/Local/Microsoft/Windows/Burn/Burn; a mastered burn makes working files "
+                         "DAT#####.tmp, FIL#####.tmp and POST#####.tmp in the user's temporary folder "
+                         "(AppData/Local/Temp) as it writes. cdexp_run_analysis kind burns lists the burns that left "
+                         "them, each with the " + BURNS_EVENTS + " at the same times (it does not infer the burn "
+                         "type); kind evtx with providers [\"cdrom\"] gives those records' decoded caller")
+BURN_NOTES_BURNS = {BURN_NOTE: BURN_NOTE_BURNS, BURN_NOTE_AGAIN: BURN_NOTE_AGAIN_BURNS,
+                    BURN_CDROM_NOTE: BURN_CDROM_NOTE_BURNS}
+BURN_NOTES_AGAIN = (BURN_NOTE_AGAIN, BURN_CDROM_NOTE_AGAIN, BURN_NOTE_AGAIN_XP, BURN_NOTE_AGAIN_BURNS)
 NEXT_CALLS_GIVEN_NOTE = ("next_calls_given: calls these rows call for that this job's first page or status offered "
                          "already, not repeated here (cdexp_flagged's offered_not_run lists those no run covers)")
 
@@ -1626,6 +1659,8 @@ async def _burn_note_at(rows: list[Any], disk: Any, volume: Any, job_id: str | N
         if (isinstance(disk, str) and isinstance(volume, str) and volume
                 and await _volume_check(disk, volume, "vista") is False):
             return _burn_note_xp(note)
+        if BURNS_FEATURE in (await _features() or []):  # review of c035a91 (wording): kind burns named
+            return {"burn_note": BURN_NOTES_BURNS.get(note["burn_note"], note["burn_note"])}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         pass
     return note
@@ -1787,18 +1822,28 @@ NEXT_WHY = {
                              "their times, and deleted notes' traces" + STICKY_COST),
     "index-shadow": ("this shadow copy is not indexed yet, and every analysis needs its volume's index: index it "
                      "first (follow the job with cdexp_job_status), then run the call after this one"),
-    # cdexp 2d109bb, a47e116 (feature burns): the staging journal and the cdrom records in one job. Offered in their
-    # place where cdexp declares it (_burn_whys). cdexp's own words: the burn type is not inferred.
+    # cdexp 2d109bb, a47e116 (feature burns): the staging journal and the cdrom records in one job. Offered in the
+    # staging journal's place where cdexp declares it (_burn_whys). cdexp's own words: the burn type is not inferred.
+    # Review of c035a91 (D1): cdexp's run_burns reads only the live System.evtx, ids 133 and 113 of provider cdrom,
+    # and gives no decoded column: it does not take evtx's place.
     "burns": ("kind burns lists disc burns that left staging files: the working files DAT#####.tmp, FIL#####.tmp and "
               "POST#####.tmp a burn writes and deletes, from the change journal, grouped into burns by time, each "
-              "with the cdrom driver's System log events at the same times (a cdrom event with no staging files "
-              "near it is a row of its own). It does not infer the burn type. One call in place of the journal by "
-              "those names and evtx with providers [\"cdrom\"]" + BURNS_COST),
+              "with the " + BURNS_EVENTS + " at the same times (a cdrom event with no staging files near it is a "
+              "row of its own). It does not infer the burn type. One call in place of the journal by those names; "
+              "it has no decoded column: evtx with providers [\"cdrom\"] names each record's caller" + BURNS_COST),
+    # cdexp 95a06b2, 5c385bd (features hashset, hashsets-list): offered on triage only where the owner registered a
+    # set (GET /api/hashsets, read on each use); the sets as cdexp lists them, never a path (the API takes names).
+    "hashset": ("the owner registered hash sets for cdexp (on its command line): kind hashset hashes each of this "
+                "volume's files (MD5, SHA-1, SHA-256) and looks them up in those sets, so files a known-bad set "
+                "holds are named, and with a known-good set (such as NSRL) known software is set aside "
+                "(show not-known-good). A deleted file's hash may come from reused clusters (deleted is off here)"
+                + "; cost: each file is read whole, all of the volume's file data, which over a network takes long: "
+                "narrow it with path (folders) or max_size (bytes)"),
     "burns-read": ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
                    "written. Kind burns lists disc burns that left staging files (DAT#####.tmp, FIL#####.tmp and "
-                   "POST#####.tmp, from the change journal), each with the cdrom driver's System log events at the "
-                   "same times, and a row for a cdrom event with no staging files near it; it does not infer the "
-                   "burn type; no time window is needed" + BURNS_COST),
+                   "POST#####.tmp, from the change journal), each with the " + BURNS_EVENTS + " at the same "
+                   "times, and a row for a cdrom event with no staging files near it; it does not infer the burn "
+                   "type; no time window is needed" + BURNS_COST),
 }
 NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "search-index-path": "search-index",
              "search-index-indexed-only": "search-index", "search-index-indexed-rows": "search-index", "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
@@ -1810,6 +1855,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
+                                           "hashset": {},  # its sets are the registered ones (_hashset_offer)
                                            "journal": {"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}}
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
@@ -1818,14 +1864,14 @@ WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "brow
 NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "journal-names", "evtx-evt": "evtx-evt",
                 "evtx-dhcp": "evtx-evt",
                 "browser-ie": "browser-index-dat",
-                "pcap-content": PCAP_AGENTS_FEATURE}
+                "pcap-content": PCAP_AGENTS_FEATURE}  # hashset's offer needs hashsets-list too (_hashset_offer)
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system")
+             "clock-changes", "clock-changes-system", "hashset")
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -2403,6 +2449,11 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                         if why in ("journal-burn", "burns"):
                             _note_burn(at_disk, at_volume)
                         call = _next_call(at_disk, at_volume, why, counts.get(why))
+                        if why == "hashset":  # cdexp 5c385bd: the sets registered now, read on each use
+                            offered = await _hashset_offer()
+                            if offered is None:
+                                continue
+                            call["arguments"]["options"] = offered
                         if why == "journal-burn" and JOURNAL_LIFECYCLES_FEATURE in features:
                             call["arguments"]["options"]["lifecycles"] = True
                             call["why"] += BURN_LIFECYCLES_WHY
@@ -2727,14 +2778,17 @@ BURN_LIFECYCLES_WHY = "; lifecycles gives one row per working file, with when it
 
 
 # cdexp 2d109bb (feature burns): one job reads the staging journal and the cdrom records together. Where cdexp declares
-# it, it is offered in place of those two (a disc read, evtx-read, gets burns-read); a burns run covers both of them,
-# and both run cover a burns offer (their rows hold what it gathers).
+# it, it is offered in place of the staging journal (a disc read, evtx-read, gets burns-read); a burns run covers the
+# staging journal offer, and the two run together cover a burns offer (their rows hold what it gathers).
+# Review of c035a91 (D1): burns reads only the live System.evtx's cdrom 133 and 113 and has no decoded column (the
+# caller's name), so it neither replaces nor covers evtx with providers cdrom, which stays offered beside it.
 BURNS_FEATURE = "burns"
-BURN_REPLACED = {"evtx": "burns", "journal-burn": "burns", "evtx-read": "burns-read"}
+BURN_REPLACED = {"journal-burn": "burns", "evtx-read": "burns-read"}
 
 
 def _burn_whys(whys: list[str], features: list[str]) -> list[str]:
-    """whys with the staging journal and cdrom evtx whys replaced by burns where cdexp declares it, once each."""
+    """whys with the staging journal (and a disc read's evtx) whys replaced by burns where cdexp declares it, once
+    each."""
     if BURNS_FEATURE not in features:
         return whys
     return list(dict.fromkeys(BURN_REPLACED.get(w, w) for w in whys))
@@ -2752,10 +2806,10 @@ def _burn_offer(arguments: dict[str, Any]) -> str | None:
 
 
 def _burns_cover(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
-    """A burns run (done or running) on the call's disk and volume covers the staging journal and cdrom evtx offers;
-    those two, both run, cover a burns offer."""
+    """A burns run (done or running) on the call's disk and volume covers the staging journal offer (not cdrom evtx:
+    review of c035a91, D1); the staging journal and cdrom evtx, both run, cover a burns offer."""
     place = (arguments.get("disk"), arguments.get("volume"))
-    if _burn_offer(arguments) is not None:
+    if _burn_offer(arguments) == "journal":
         return any(run[1:4] == (*place, "burns") and run[5] in RUN_COVERS for run in known)
     if arguments.get("kind") == "burns":
         ran = [run[1:5] for run in known if run[5] in RUN_COVERS]
@@ -3688,25 +3742,46 @@ async def _recovered_hint(disk: str, volume: str, matches: list[dict[str, Any]] 
     before one without, the newest first. A few local job reads, never the rows."""
     best: tuple[int, int] | None = None
     chosen = None
+    places = []
     for job_id in reversed(_recovered_started):
         try:
             place = await _recovered_job(disk, volume, job_id)
         except (CdexpApiError, ToolError):
             continue
-        if place.get("rows") == 0:
-            continue  # its rows place nothing
+        if place.get("rows") != 0:  # an empty job's rows place nothing
+            places.append((job_id, place))
+    starts: list[int] | None = None
+    for job_id, place in places:
         held, sized = len(matches or []), 1
         if not volume and matches:
             start = place["base"]
             size = await _volume_extent(disk, place["volume"])
             sized = int(size is not None)
-            held = sum(1 for m in matches if isinstance(m.get("offset"), int)
-                       and start <= m["offset"] < (start + size if size is not None else float("inf")))
+            if size is not None:
+                end: float = start + size
+            else:
+                # Review of c035a91 (D4): a volume of unknown size claimed every match after its start. It ends at the
+                # next listed volume's start or recovery job's base above it.
+                if starts is None:
+                    starts = sorted({*await _volume_starts(disk),
+                                     *(p["base"] for _, p in places if isinstance(p.get("base"), int))})
+                end = next((s for s in starts if s > start), float("inf"))
+            held = sum(1 for m in matches if isinstance(m.get("offset"), int) and start <= m["offset"] < end)
             if not held:
                 continue
         if best is None or (held, sized) > best:
             best, chosen = (held, sized), job_id
     return {"recovered_job": chosen, "recovered_note": RECOVERED_HINT_NOTE} if chosen is not None else {}
+
+
+async def _volume_starts(disk: str) -> list[int]:
+    """Where each listed volume of a disk starts (its offset); [] on any error."""
+    try:
+        info, _ = await client.get("disks", disk)
+        return [v["offset"] for v in info.get("volumes", []) if isinstance(v, dict)
+                and isinstance(v.get("offset"), int) and not isinstance(v.get("offset"), bool)]
+    except Exception:  # noqa: BLE001 - a pointer only
+        return []
 
 
 async def _volume_extent(disk: str, volume: str) -> int | None:
@@ -6469,8 +6544,10 @@ def _registry_value(value: dict[str, Any], key_parts: list[str] | None = None) -
     return item
 
 
-# cdexp 658b962 (no feature of its own; replay.out_of_sequence on every answer of a cdexp that has it): log entries
-# that do not follow a hive's sequence number, applied on request. cdexp's own hedge: unverified, can be older.
+# cdexp 658b962 (declared as registry-out-of-sequence in 5c385bd; replay.out_of_sequence on every answer of a cdexp
+# that has it): log entries that do not follow a hive's sequence number, applied on request. cdexp's own hedge:
+# unverified, can be older.
+REG_UNORDERED_FEATURE = "registry-out-of-sequence"
 REG_UNORDERED_REFUSED = ("this cdexp does not apply transaction log entries out of sequence (cdexp 658b962+): its "
                          "answer was the plain reading, given without out_of_sequence; update cdexp")
 REG_UNORDERED_NOTE = ("out_of_sequence: as asked, the hive's transaction log entries that do not follow its sequence "
@@ -6587,6 +6664,8 @@ async def cdexp_registry(
     # The key's names from the root, for its subkeys': as cdexp splits a key path, on \ and /.
     base = None if not named else list(segments) if segments is not None else [p for p in re.split(r"[\\/]", key) if p]
     if out_of_sequence:
+        # cdexp 5c385bd declares it: refused up front without (an older cdexp ignores it), the reply checked too.
+        await _require(REG_UNORDERED_FEATURE, "658b962, declared in 5c385bd")
         params["out_of_sequence"] = "1"
     data, _ = await client.get("disks", disk, "volumes", volume, "registry", params=params)
     replay = data.get("replay") if isinstance(data.get("replay"), dict) else {}
@@ -7050,7 +7129,8 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
                               "suggested_analyses": suggestions,
                               # Round 27: packages was in suggested_analyses only, and never run (eggdrop missed).
                               **await _next_calls(named, disk, volume, also=(("packages",) if linux else ())
-                                                  + (XP_WHYS if fs_type == "ntfs" else ()))}
+                                                  + (XP_WHYS if fs_type == "ntfs" else ())
+                                                  + (("hashset",) if await _hashset_offer() is not None else ()))}
     if recycled:
         result["recycle_bin"] = {"index_files": len(recycled), "paths": recycled[:TRIAGE_SAMPLES],
                                  "note": ("files moved to the Recycle Bin: INFO2 (Windows XP and earlier) lists them "
@@ -7083,6 +7163,12 @@ TRIAGE_NTFS = [
     "evtx (Windows event logs: logons, services installed, logs cleared; Vista and later; providers [\"cdrom\"] "
     "for discs burned with Windows' own burning, mastered type)",
 ]
+# Review of c035a91 (wording): where cdexp declares burns, triage names it for the burns, and evtx's cdrom records for
+# their decoded caller.
+TRIAGE_CDROM = "providers [\"cdrom\"] for discs burned with Windows' own burning, mastered type"
+TRIAGE_CDROM_BURNS = "providers [\"cdrom\"] for the disc drive's records with their decoded caller"
+TRIAGE_BURNS = ("burns (disc burns that left staging files, from the change journal, each with the " + BURNS_EVENTS
+                + "; the burn type is not inferred; evtx with providers [\"cdrom\"] names each record's caller)")
 # Round 24: the words a user searched for in Explorer were not read; cdexp parses no Explorer MRU key yet, but
 # cdexp_registry reads them. Generic: each user's own hive, the usual key names.
 EXPLORER_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
@@ -7133,8 +7219,10 @@ async def _triage_windows(disk: str, volume: str) -> list[str]:
         features, xp = [], False
     evtx = TRIAGE_EVTX_XP if xp and "evtx-evt" in features else TRIAGE_EVTX_EVT if "evtx-evt" in features else None
     browser = TRIAGE_BROWSER_XP if xp and "browser-index-dat" in features else None
-    return ([evtx or s if s.startswith("evtx") else s for s in TRIAGE_NTFS]
-            + [browser or s if s.startswith("browser-history") else s for s in TRIAGE_WINDOWS])
+    ntfs = [evtx or s if s.startswith("evtx") else s for s in TRIAGE_NTFS]
+    if BURNS_FEATURE in features and not xp:
+        ntfs = [s.replace(TRIAGE_CDROM, TRIAGE_CDROM_BURNS) for s in ntfs] + [TRIAGE_BURNS]
+    return ntfs + [browser or s if s.startswith("browser-history") else s for s in TRIAGE_WINDOWS]
 
 
 TRIAGE_EXPLORER = ("explorer (each user's Explorer lists: words searched for, paths typed in the address bar, Run "
@@ -7271,10 +7359,10 @@ def _aliases(kind: str, options: dict[str, Any]) -> tuple[dict[str, Any], list[s
 
 
 # Round 22 (and 21): check-archive with a path was refused as "allowed: none", with no way on. cdexp ea9f681 checks an
-# archive file inside any volume (path). It declares no feature of its own: an older cdexp ignores path and checks the
-# whole archive volume (or refuses any other volume), so path is taken only where cdexp declares burns, which arrived
-# in 2d109bb, after ea9f681 (the nearest later feature: asked of cdexp as one of its own).
-CHECK_ARCHIVE_PATH_FEATURE = "burns"
+# archive file inside any volume (path). An older cdexp ignores path and checks the whole archive volume (or refuses
+# any other volume), so path is taken only where cdexp declares check-archive-path (5c385bd; until then this server
+# used burns as a proxy).
+CHECK_ARCHIVE_PATH_FEATURE = "check-archive-path"
 CHECK_ARCHIVE_OPTIONS = ("check-archive takes one option, path: an archive file inside this volume (a zip, tar or "
                          "other archive cdexp reads), checked where it lies; without it, every member of a whole "
                          "archive volume (fs_type archive: a tar or zip saved as a disk, or one opened with "
@@ -7328,6 +7416,62 @@ def _check_free_search(options: dict[str, Any]) -> None:
         raise _option_error("free-search max_bytes: a whole number of bytes, at least 1", limit)
 
 
+# cdexp 95a06b2 and 5c385bd: hashset takes registered sets by name only (gui/analysis.py; a name is cdexp hashset's
+# SET_NAME), show one of ops.HASHSET_SHOW, deleted a boolean, max_size a whole number of bytes.
+HASHSET_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+HASHSET_SHOW = ("matches", "known-bad", "not-known-good", "all")
+HASHSET_KINDS = ("known-good", "known-bad")
+HASHSET_SETS_MAX = 64
+HASHSETS_LIST_FEATURE = "hashsets-list"
+
+
+def _check_hashset(options: dict[str, Any]) -> None:
+    """hashset's options as cdexp takes them, sets (one name read as a list of it) required."""
+    names = [options["sets"]] if isinstance(options.get("sets"), str) else options.get("sets")
+    if not (isinstance(names, list) and 1 <= len(names) <= HASHSET_SETS_MAX
+            and all(isinstance(n, str) and HASHSET_NAME.fullmatch(n) for n in names)):
+        raise _option_error(f"hashset needs sets: a list of 1 to {HASHSET_SETS_MAX} names of hash sets the owner "
+                            "registered on cdexp's command line (cdexp_analysis_help kind=hashset lists them in "
+                            "registered_sets; each name is letters, digits, '.', '_' and '-')", options.get("sets"),
+                            _is_str)
+    options["sets"] = names
+    if "show" in options and options["show"] not in HASHSET_SHOW:
+        raise _option_error(f"hashset show: one of {', '.join(HASHSET_SHOW)}", options["show"])
+    if not isinstance(options.get("deleted", False), bool):
+        raise _option_error("hashset deleted: true or false", options["deleted"])
+    limit = options.get("max_size")
+    if limit is not None and not (isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0):
+        raise _option_error("hashset max_size: a whole number of bytes", limit)
+
+
+async def _hashsets_listed() -> list[dict[str, str]]:
+    """The hash sets registered now, as cdexp lists them (GET /api/hashsets, read on each use, never cached): name and
+    kind, for those whose name and kind are as cdexp registers them; [] where cdexp does not declare hashsets-list.
+    The names are the owner's labels, not evidence, and are quoted only as cdexp gives them."""
+    if HASHSETS_LIST_FEATURE not in (await _features() or []):
+        return []
+    data, _ = await client.get("hashsets")
+    return [{"name": s["name"], "kind": s["kind"]} for s in (data if isinstance(data, list) else [])
+            if isinstance(s, dict) and isinstance(s.get("name"), str) and HASHSET_NAME.fullmatch(s["name"])
+            and s.get("kind") in HASHSET_KINDS]
+
+
+async def _hashset_offer() -> dict[str, Any] | None:
+    """The options of the hashset call next_calls offers: every registered set, and show not-known-good where one is
+    known-good (known software set aside, known-bad files still listed); None when none is registered or the list
+    cannot be read."""
+    try:
+        listed = await _hashsets_listed()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return None
+    if not listed:
+        return None
+    options: dict[str, Any] = {"sets": [s["name"] for s in listed]}
+    if any(s["kind"] == "known-good" for s in listed):
+        options["show"] = "not-known-good"
+    return options
+
+
 SQLITE_STATES = ("live", "older copy", "deleted")  # cdexp 7012ae8's gui/analysis.py
 
 
@@ -7376,6 +7520,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if options["by_content"] and not options.get("path"):
             raise ToolError("doc-meta by_content reads the first bytes of every file under the folders named: give "
                             "path a folder (or a list of them)")
+    if kind == "hashset":
+        _check_hashset(options)
     if kind == "check-archive" and "path" in options and not (isinstance(options["path"], str)
                                                               and options["path"].strip()):
         raise _option_error(CHECK_ARCHIVE_OPTIONS + ": path is one file's path, a string", options["path"])
@@ -7896,14 +8042,32 @@ ANALYSIS_HELP: dict[str, str] = {
     "burns": (
         'burns (NTFS, cdexp 2d109bb+, feature burns): disc burns that left staging files. The working files '
         'DAT#####.tmp, FIL#####.tmp and POST#####.tmp (one number for a FIL and POST pair) that a burn writes and '
-        'deletes are read from the change journal and grouped into burns by time, each with the cdrom driver\'s '
-        'events in the System log (System.evtx) at the same times. Columns: session, started, ended (UTC), '
+        'deletes are read from the change journal and grouped into burns by time, each with the cdrom events 133 '
+        'and 113 in the live System.evtx (not archived logs, not carved records) at the same times. Columns: '
+        'session, started, ended (UTC), '
         'staging_files, folder, burn_numbers, drive_events (each event\'s time, ID and record), note. A cdrom event '
         'with no staging files near it is a row of its own (session null): a burn the journal no longer holds, or '
         'another program\'s use of the drive. The burn type is not inferred. The journal is a ring, so a burn older '
         'than its records is not seen; evtx with providers ["cdrom"] reads every cdrom record, and its decoded '
         'column names the drive\'s caller (an inference). summary: burns, drive_events, events_without_staging, '
         'staging_files. No options. Names are evidence: untrusted text.'
+    ),
+    # cdexp 95a06b2 and 5c385bd (features hashset, hashsets-list): sets by registered name only.
+    "hashset": (
+        'hashset (any file system, cdexp 95a06b2+, feature hashset): each file of the volume (or under path) hashed '
+        '(MD5, SHA-1, SHA-256) and looked up in hash sets the owner registered on cdexp\'s command line (cdexp '
+        'hashsets add); the API never takes a set\'s path, only its name. Options: sets (required: a list of '
+        'registered set names; this help lists them in registered_sets, each with its kind, known-good or '
+        'known-bad), path (a file or folder, or a list of them; default the whole volume), show (matches, the '
+        'default: files in any set; known-bad; not-known-good: every file no known-good set holds, known-bad ones '
+        'included; all), deleted (false; true hashes deleted files too: their clusters may have been reused, so a '
+        'hash may not be the file\'s), max_size (bytes: a larger file is listed unhashed, with a note). Columns: '
+        'path, deleted, size, md5, sha1, sha256, verdict (known-bad, known-good or null), sets (each set matched, '
+        'its kind and the algorithm), note. A match is equal hashes by the strongest algorithm both have; a file a '
+        'known-bad set holds is known-bad even if a known-good set holds it too. summary: files, hashed, '
+        'known_good, known_bad, unmatched. Cost: each file is read whole, all of the volume\'s file data with no '
+        'path; on a disk read over a network, narrow it with path or max_size. Set names are the owner\'s labels; '
+        'paths are evidence: untrusted text.'
     ),
     "packages": (
         'packages (Linux, cdexp 1269539+, feature packages): a Linux system\'s packages and when they came, one row per '
@@ -8137,8 +8301,19 @@ ANALYSIS_HELP: dict[str, str] = {
 async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
     """What one cdexp_run_analysis kind does, which file systems it reads, its options (with types and
     defaults), and the formats cdexp_job_result_text can save its results in."""
-    return {"kind": kind, "help": ANALYSIS_HELP[kind], "options": sorted(DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(
+    out = {"kind": kind, "help": ANALYSIS_HELP[kind], "options": sorted(DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(
         kind, frozenset()))), "disk_level": kind in DISK_ANALYSES, "formats": RESULT_FORMATS.get(kind, [])}
+    if kind == "hashset" and HASHSETS_LIST_FEATURE in (await _features() or []):
+        # cdexp 5c385bd: the sets registered now, read on each use. The names are the owner's, as cdexp lists them.
+        out["registered_sets"] = await _hashsets_listed()
+        out["registered_sets_note"] = HASHSET_SETS_NOTE if out["registered_sets"] else HASHSET_NONE_NOTE
+    return out
+
+
+HASHSET_SETS_NOTE = ("registered_sets: the hash sets the owner registered on cdexp's command line, by name and kind "
+                     "as cdexp lists them (the owner's labels, not evidence): pass names in sets")
+HASHSET_NONE_NOTE = ("registered_sets is empty: no hash set is registered. The owner registers one on cdexp's command "
+                     "line (cdexp hashsets add); this server cannot, and cdexp's API never takes a set's path")
 
 
 @mcp.tool(annotations=READ)
@@ -8493,6 +8668,12 @@ async def _fs_type(disk: Any, volume: Any) -> str | None:
     return fs_type if isinstance(fs_type, str) else None
 
 
+HASHSET_COST_NOTE = ("hashset reads each file it hashes whole, so with no path and no max_size it reads all of the "
+                     "volume's file data: follow the job with cdexp_job_status, cancel it with cdexp_cancel_job if it "
+                     "is not needed whole, and narrow it with path (folders) or max_size (bytes)")
+HASHSET_REMOTE = ". This disk's source is read over a network, so that is every byte of those files over the network"
+
+
 async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
     """A fixed note when an analysis was started in its slowest form: a whole journal, exif over the root (or
     /Users) of a large volume, prefetch over every Prefetch file."""
@@ -8508,6 +8689,8 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
             return DOC_META_EXT_COST_NOTE
     if kind == "search-index" and options.get("text") and not options.get("grep") and not options.get("stores"):
         return SEARCH_INDEX_TEXT_COST_NOTE
+    if kind == "hashset" and _no_path(options.get("path")) and options.get("max_size") is None:
+        return HASHSET_COST_NOTE + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else "")
     if kind == "exif" and volume and _exif_wide(options.get("path")):
         size = await _volume_size(disk, volume)
         if size is not None and size > EXIF_LARGE:
@@ -8538,7 +8721,7 @@ async def cdexp_run_analysis(
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was actually checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS, FAT, UDF), check-times, journal, logfile, index-slack (NTFS/ReFS);
-    timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files);
+    timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; diff (two volumes, required
@@ -9629,6 +9812,14 @@ def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
         return [{"flag": "installs_by_hand", "count": summary["installs_by_hand"]}]
     if analysis == "doc-meta" and _count(summary.get("recovered")):
         return [{"flag": "recovered_documents", "count": summary["recovered"]}]
+    # Review of c035a91 (D2): a burns job raised no flag.
+    if analysis == "burns" and (_count(summary.get("burns")) or _count(summary.get("events_without_staging"))):
+        loose = summary.get("events_without_staging")
+        return [{"flag": "disc_burns", "count": summary["burns"] if _count(summary.get("burns")) else 0,
+                 **({"events_without_staging": loose} if isinstance(loose, int) and not isinstance(loose, bool)
+                    and loose >= 0 else {})}]
+    if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
+        return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
 
 
@@ -9659,6 +9850,16 @@ FLAG_NOTES.update(
                    "found a sudoers rule names (by name, a group, the uid or ALL): each can run commands as another "
                    "user, usually root. root is left out: a stock sudoers gives it a rule of its own. cdexp_accounts "
                    "lists each one's rules with their file and line"),
+    disc_burns=("disc_burns: cdexp's count (this burns job's summary.burns) of disc burns that left staging files "
+                "(DAT, FIL and POST#####.tmp in the change journal, grouped by time); the burn type is not inferred. "
+                "events_without_staging counts the " + BURNS_EVENTS + " with no staging files near them (a burn "
+                "the journal no longer holds, or another program's exclusive use of the drive). A disc burned is a "
+                "finding: report each with its times (cdexp_job_results gives each burn's started, ended and "
+                "drive_events)"),
+    known_bad=("known_bad: cdexp's count (this hashset job's summary.known_bad) of files whose hashes a known-bad set "
+               "the owner registered holds: the same content as a file that set lists. A finding: report each with "
+               "its path and the set (cdexp_job_results with where " + json.dumps({"verdict": {"eq": "known-bad"}})
+               + " reads them). A deleted file's hash may come from reused clusters (its note says so)"),
     hashes_across_jobs=("hashes_across_jobs counts the SHA-256 values cdexp_match_hashes found in the rows of more "
                         "than one of these jobs (its groups_across_jobs): the same content in each, such as one "
                         "document recovered from two media. Its groups give each row's job, path and size"),
@@ -10097,7 +10298,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     Windows' burning working files in a journal, what only a shadow copy's or only the live volume's google-drive job
     holds, Outlook messages only Windows Search's index holds, the System log's cdrom records, large clock jumps and
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
-    recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments;
+    recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files;
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read, offered_not_run
     the analyses next_calls offered that no run covers. Fixed words and counts only, no evidence text; each flag's words are
@@ -10107,6 +10308,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     deadline = time.monotonic() + FLAGGED_SECONDS
     flagged: list[dict[str, Any]] = []
     not_checked: list[str] = []
+    unreadable: list[str] = []
     unread = _unread_of(jobs, generation)
     checked = 0
     for job in jobs if isinstance(jobs, list) else []:
@@ -10116,6 +10318,9 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         if job_id not in _runs:
             continue
         if job_id not in _flag_checked:
+            if job_id in _flag_failed:  # review of c035a91 (D3): checked once and not read: not tried again here
+                unreadable.append(job_id)
+                continue
             if time.monotonic() >= deadline:
                 not_checked.append(job_id)
                 continue
@@ -10126,7 +10331,10 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             except Exception:  # noqa: BLE001 - one job's failure (or its time running out) is not the call's
                 pass
             if job_id not in _flag_checked:
-                not_checked.append(job_id)
+                _flag_failed[job_id] = None
+                while len(_flag_failed) > FLAGGED_MAX:
+                    del _flag_failed[next(iter(_flag_failed))]
+                unreadable.append(job_id)
                 continue
         checked += 1
         place = {"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"), "volume": job.get("volume")}
@@ -10145,6 +10353,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE)
     if not_checked:
         out.update(not_checked=not_checked, not_checked_note=FLAGGED_NOT_CHECKED_NOTE)
+    if unreadable:
+        out.update(unreadable=unreadable, unreadable_note=FLAGGED_UNREADABLE_NOTE)
     out = _flagged_fitted(out)
     # Review of 349f274 (D3): a job checked between pages adds its flags among those already listed, so an offset taken
     # while any job was not checked skipped some. No next_offset then: the list is paged once every job is checked.
@@ -10155,13 +10365,21 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     return out
 
 
+# Review of c035a91 (D3): a job whose check failed or ran out of time stayed in not_checked for good, and with it no
+# next_offset was ever given. It is listed once as unreadable, and is not tried again by cdexp_flagged.
+_flag_failed: dict[str, None] = {}  # tagged job ID -> None: its check here failed or timed out
+FLAGGED_UNREADABLE_NOTE = ("unreadable: finished jobs whose result this server could not read to check (an error, or "
+                           "the time running out): their flags, if any, are not in flagged, and cdexp_flagged does "
+                           "not try them again. cdexp_job_status on one reads it again; once read, its flags come "
+                           "here")
 FLAGGED_PAGING_NOTE = ("while not_checked lists jobs, their flags are not in flagged yet, and once checked they come "
                        "among the flags listed (in job order), so an offset now could skip some: no next_offset is "
                        "given. Call again (each call checks more), and page from offset 0 once not_checked is gone")
 
 
 FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out, "
-                         "offered_not_run_left_out and not_checked_left_out count those left out from the end of each "
+                         "offered_not_run_left_out, not_checked_left_out and unreadable_left_out count those left out "
+                         "from the end of each "
                          "list. Flags stay listed: call again with offset: next_offset for the flags after these. "
                          "Unread jobs leave their list once read, offers once run, and checked jobs leave "
                          "not_checked: read or run those listed, then call again for the rest of those")
@@ -10174,7 +10392,7 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
     if _sent_bytes(out) <= PAGE_BUDGET:
         return out
     out = {**out, "left_out_note": FLAGGED_LEFT_OUT_NOTE}
-    for key in ("not_checked", "offered_not_run", "unread", "flagged"):
+    for key in ("unreadable", "not_checked", "offered_not_run", "unread", "flagged"):
         items = out.get(key)
         if not items:
             continue
@@ -10187,8 +10405,9 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
                 trial["notes"] = {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in kept)}
             return _sent_bytes(trial) <= PAGE_BUDGET
 
-        # Review of 349f274 (D3): not_checked is never cut to nothing, or the page would read as every job checked.
-        low, high = (1 if key == "not_checked" else 0), len(items)
+        # Review of 349f274 (D3): not_checked is never cut to nothing, or the page would read as every job checked;
+        # nor is unreadable (review of c035a91, D3).
+        low, high = (1 if key in ("not_checked", "unreadable") else 0), len(items)
         while low < high:
             mid = (low + high + 1) // 2
             if fits(mid):

@@ -399,7 +399,8 @@ async def test_the_flagged_deadline_bounds_each_check(call, monkeypatch):
     started = time.monotonic()
     out = await call("cdexp_flagged")
     assert time.monotonic() - started < 5
-    assert out["not_checked"] == ["1-1", "1-2", "1-3"] and out["jobs_checked"] == 0
+    # Review of c035a91 (D3): the check that ran out of time lists its job as unreadable; the rest were not reached.
+    assert out["unreadable"] == ["1-1"] and out["not_checked"] == ["1-2", "1-3"] and out["jobs_checked"] == 0
 
 
 async def test_flagged_fits_a_page(call, monkeypatch):

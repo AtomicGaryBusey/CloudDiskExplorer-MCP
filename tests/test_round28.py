@@ -26,7 +26,8 @@ CDEXP_SERVER = Path("/Users/aharmon/AzureVhdExplorer/cdexp/gui/server.py")
 def _real_features(burns: bool = False) -> list[str]:
     """cdexp's own FEATURES list (GET /api/info), read from its source: review of be20d87, a made-up "journal"
     feature hid that journal-burn never fired against a real cdexp. Round 38: where cdexp declares burns, burns is
-    offered in place of the staging journal and the cdrom evtx; these tests are of the two (a cdexp before 2d109bb),
+    offered in place of the staging journal (review of c035a91: not of the cdrom evtx); these tests are of the two (a
+    cdexp before 2d109bb),
     so burns is left out unless asked for (test_round38 tests it on the whole list)."""
     if not CDEXP_SERVER.exists():
         pytest.skip("cdexp's source is not here")

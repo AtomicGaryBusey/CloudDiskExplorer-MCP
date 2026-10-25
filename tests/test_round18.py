@@ -81,7 +81,9 @@ async def test_ls_and_find_point_burn_folder_rows_at_the_journal_and_evtx(call, 
     monkeypatch.setattr(srv.client, "get", get)
     for out in (await call("cdexp_ls", disk="meta", volume="0", path="/x"),
                 await call("cdexp_find", disk="meta", volume="0", pattern="*")):
-        assert out["burn_note"] == srv.BURN_NOTE
+        # review of c035a91: a cdexp declaring burns gets the note naming it
+        assert out["burn_note"] == (srv.BURN_NOTE_BURNS if "burns" in (await srv._features() or [])
+                                    else srv.BURN_NOTE)
     rows = [{"path": "/Users/x/Desert.jpg", "kind": "file", "name": "Desert.jpg"}]
     assert "burn_note" not in await call("cdexp_ls", disk="meta", volume="0", path="/x")
 
