@@ -1372,6 +1372,37 @@ before relying on it. When it was created, it matched an independent `ast` count
     kind=hashset gives `registered_sets`. Offered in triage's next_calls only where a set is registered (every set; show
     not-known-good where one is known-good), with a cost why; `HASHSET_COST_NOTE` with no path and no max_size (and
     `HASHSET_REMOTE` over a network). Flag `known_bad` (summary.known_bad).
+- **Parity with cdexp REST (2026-11-03)** (cdexp 16f2f91; `tests/test_parity.py`; mutation script
+  `parity/mutate.py` in the session scratchpad):
+  - Fifteen kinds, each `_require`d by its own feature (NEWER_KINDS: the commit that added it): srum, tasks (Windows);
+    tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS);
+    xfs-deleted, xfs-log (XFS); yara. ANALYSIS_OPTIONS equals cdexp's KINDS option names less format and output (a
+    test reads cdexp's analysis.py by ast), checked in `_check_parity` as cdexp's `_options` checks them, with `_given`
+    errors; one string is read as a list where cdexp takes a list, and unified-log's levels and kinds in any case.
+    srum is in PATH_KINDS; fsevents and unified-log take one folder (`FOLDER_PATH_KINDS`, under read as path).
+    installs `files`/`check` need `installs-files` (1245cf3), and check needs files. xfs-deleted and xfs-log are
+    refused here on a known non-XFS fs_type (`XFS_ONLY`; cdexp's own refusal raises a KeyError: its names table has no
+    xfs, ext, f2fs, reiserfs or exfat: to be reported to CDE). yara: `rules` is the text (cdexp's API body key; `rules_text` read as it), refused when
+    blank, holding an `include "...` line, or with the other options over 1 MiB as httpx sends them (cdexp's
+    MAX_BODY); max_size 1 to 4 GiB, timeout 1 to 3600, deleted include/exclude/only; always a `cost_note`
+    (YARA_COST_NOTE, plus YARA_WIDE with no name, under or max_bytes, plus the network sentence). Matches are evidence.
+    Triage (`TRIAGE_PARITY`, each line only where declared): srum and tasks in Windows triage; the ten macOS kinds on
+    APFS and HFS+; the two XFS kinds on XFS. persistence, installs and recent read macOS's records (launchd,
+    InstallHistory.plist, shared file lists), so they are macOS's lines, not Windows' as the request had them.
+  - collect (dry run only, still): `cdexp_analysis_help` kind collect gives `collect_targets` from GET
+    /api/collect-targets (cdexp's own table: name, description, patterns, default_for; patterns, then descriptions,
+    dropped to fit, `collect_targets_cut`); `max_size` (bytes, 0 no limit, default 16 GiB: what the dry run lists).
+  - `cdexp_clear_jobs` (DELETE /api/jobs, destructive): safe because the cdexp gui is this server's child and its
+    token never leaves this process, so every job in it was started here. Running jobs stay (cdexp keeps them).
+    Refused while an export's provenance follower or an index follower runs (its next poll would get no_job), and
+    while finished jobs have unread rows unless `even_unread`. `_forget_jobs` drops each cleared job from every per-job
+    memory (runs, options, flags, read marks, rows_here, failed checks, index messages, burn notes, wanted, burn and
+    row-count caches, offers by job, recovered jobs, match_hashes flags naming it, finished export tasks).
+  - `cdexp_export` `streams` (sent only when given: false is cp --no-streams; recorded in the log's requested); diff
+    `root_a`/`root_b` (f44b238: a folder of each side, non-blank, at most 4096 characters, no NUL); check-archive `all`
+    (a boolean: the rows always hold every member, false only shortens the txt report).
+  - Skipped: unlocking with a detached LUKS header (a header file is a new local-file path and a new kind of secret:
+    owner decision).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

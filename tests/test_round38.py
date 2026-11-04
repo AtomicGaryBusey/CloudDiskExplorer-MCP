@@ -401,10 +401,11 @@ async def test_check_archive_takes_a_path_where_cdexp_has_it(call, monkeypatch):
     await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="check-archive", options={"path": "/a/b.zip"})
     assert sent[-1] == (("disks", "ntfs", "volumes", "0", "analysis", "check-archive"), {"path": "/a/b.zip"})
     for bad in ({"path": 5}, {"path": "  "}):
-        with pytest.raises(ToolFailed, match="check-archive takes one option, path"):
+        with pytest.raises(ToolFailed, match=r"check-archive takes path \(and all\)"):
             await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="check-archive", options=bad)
-    with pytest.raises(ToolFailed, match="does not take all"):
-        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="check-archive", options={"all": False})
+    # Parity (2026-11-03): all is taken now (tests/test_parity.py).
+    with pytest.raises(ToolFailed, match="check-archive all: true or false"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="check-archive", options={"all": "no"})
     _features(monkeypatch, [])
     with pytest.raises(ToolFailed, match="kind zipscan with path"):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="check-archive", options={"path": "/a/b.zip"})

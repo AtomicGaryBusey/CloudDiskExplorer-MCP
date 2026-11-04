@@ -167,10 +167,10 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "mlog": frozenset(),
     "index-slack": frozenset({"path", "all", "old_pages"}),
     "timeline": frozenset({"deleted", "fractions"}),
-    "collect": frozenset({"targets", "deleted", "streams", "dry_run"}),
+    "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
-                       "label_b", "noise"}),
-    "check-archive": frozenset({"path"}),  # cdexp ea9f681: an archive file inside the volume
+                       "label_b", "noise", "root_a", "root_b"}),
+    "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
@@ -203,6 +203,22 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "f2fs-deleted": frozenset({"earlier", "hash"}),
     "reiserfs-deleted": frozenset({"hash"}),
     "burns": frozenset(),
+    # Parity with cdexp REST (2026-11-03): cdexp's gui/analysis.py KINDS and _options, the read-only options.
+    "srum": frozenset({"path", "tables"}),
+    "tasks": frozenset(),
+    "tcc": frozenset(),
+    "biome": frozenset({"streams"}),
+    "quarantine": frozenset({"all"}),
+    "fsevents": frozenset({"path", "grep", "flags"}),
+    "persistence": frozenset({"all"}),
+    "installs": frozenset({"files", "check"}),
+    "recent": frozenset(),
+    "ds-store": frozenset({"under", "records"}),
+    "spotlight": frozenset({"deleted_only", "grep", "attributes"}),
+    "unified-log": frozenset({"path", "after", "before", "grep", "process", "subsystem", "kinds", "levels", "fast"}),
+    "xfs-deleted": frozenset({"no_hash"}),
+    "xfs-log": frozenset({"no_hash"}),
+    "yara": frozenset({"rules", "name", "under", "exclude", "deleted", "max_size", "max_bytes", "timeout"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -230,9 +246,16 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "google-drive": "8ef887f", "free-search": "7c40051", "sqlite": "7012ae8",
                "packages": "1269539", "clock-changes": "d2df79b",
                "f2fs-deleted": "c74e27b", "reiserfs-deleted": "883bc43", "pcap": "0f7d065", "burns": "2d109bb",
-               "hashset": "95a06b2, in the API since 5c385bd"}
+               "hashset": "95a06b2, in the API since 5c385bd",
+               # Parity with cdexp REST (2026-11-03): each declared as a feature of its own name.
+               "srum": "266f902", "tasks": "f309005", "tcc": "092b70e", "biome": "4a1d6bd", "quarantine": "3af6fff",
+               "fsevents": "e2139f7", "persistence": "2f486ad", "installs": "8c37a46", "recent": "10c912a",
+               "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
+               "xfs-log": "4b65132", "yara": "39ebedc"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"hashset", "pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+# The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
+FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
@@ -253,6 +276,9 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "google-drive": ["csv", "json"], "free-search": ["csv", "json"], "sqlite": ["csv", "json"],
     "packages": ["csv", "json"], "pcap": ["csv", "json"], "clock-changes": ["csv", "json"], "f2fs-deleted": ["csv", "json"], "reiserfs-deleted": ["csv", "json"],
     "burns": ["csv", "json"], "hashset": ["csv", "json"],
+    **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
+                                          "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
+                                          "xfs-log", "yara")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -268,7 +294,8 @@ AnalysisKind = Literal[
     "udf-history", "owner", "recycle-bin", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif",
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
-    "burns", "hashset",
+    "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
+    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -7076,6 +7103,13 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         "ext": ["ext-deleted (deleted inodes, with names and earlier extents from the jbd2 journal; minutes "
                 "over a network) and ext-journal (what each logged block held)"],
     }.get(fs_type or "", [])
+    parity = {"apfs": "macos", "hfs": "macos", "xfs": "xfs"}.get(fs_type or "")
+    if parity:
+        try:
+            declared = await _features() or []
+        except (CdexpApiError, CdexpStartError):
+            declared = []
+        suggestions = [*suggestions, *[line for kind, line in TRIAGE_PARITY[parity] if kind in declared]]
     if fs_type in TRIAGE_DELETED:
         try:
             if fs_type + "-deleted" in (await _features() or []):
@@ -7261,7 +7295,40 @@ async def _triage_newer() -> list[str]:
     return [TRIAGE_EXPLORER if "explorer" in features else EXPLORER_KEYS_TRIAGE,
             *([TRIAGE_STICKY] if "sticky-notes" in features else []),
             *([TRIAGE_GDRIVE] if "google-drive" in features else []),
-            *([TRIAGE_CLOCK] if CLOCK_FEATURE in features else [])]
+            *([TRIAGE_CLOCK] if CLOCK_FEATURE in features else []),
+            *[line for kind, line in TRIAGE_PARITY["windows"] if kind in features]]
+
+
+# Parity (2026-11-03): the newer kinds' triage lines, each only where cdexp declares the kind. cdexp's persistence,
+# installs and recent read macOS's own records (launchd, InstallHistory.plist, the shared file lists), so they are
+# macOS's lines, not Windows'.
+TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
+    "windows": [
+        ("srum", "srum (SRUM's SRUDB.dat: per program and user, about hourly, bytes sent and received, CPU and disk "
+                 "use, network connections)"),
+        ("tasks", "tasks (scheduled tasks: their files and the registry's copy compared, hidden and removed ones)"),
+    ],
+    "macos": [
+        ("persistence", "persistence (launchd jobs, background items, login hooks: what starts by itself)"),
+        ("quarantine", "quarantine (where downloaded files came from: URLs, the app that downloaded them)"),
+        ("unified-log", "unified-log (macOS's unified logs; narrow by after and before: a volume holds millions of "
+                        "events)"),
+        ("fsevents", "fsevents (/.fseventsd: files created, removed, renamed and modified, dated by page)"),
+        ("spotlight", "spotlight (Spotlight's stores: files' metadata, last use and download source, files gone "
+                      "too)"),
+        ("tcc", "tcc (privacy grants: which apps were allowed the camera, microphone, full disk access, ...)"),
+        ("biome", "biome (Biome streams: app focus, web usage, Safari visits)"),
+        ("recent", "recent (each user's recent items and the Finder's recent folders)"),
+        ("ds-store", "ds-store (the Finder's .DS_Store records: items a folder held, Trash put-back names)"),
+        ("installs", "installs (install history and package receipts)"),
+    ],
+    "xfs": [
+        ("xfs-deleted", "xfs-deleted (deleted files from free inodes that still hold their extents, with names left "
+                        "in directory blocks)"),
+        ("xfs-log", "xfs-log (the XFS log: inode copies and directory entries, files made and deleted before their "
+                    "inodes were written)"),
+    ],
+}
 TRIAGE_DELETED = {
     "f2fs": ("f2fs-deleted (deleted files from the inode copies F2FS leaves in its node segments, with names, times and "
              "data_runs; slow over a network)"),
@@ -7326,7 +7393,9 @@ def _is_str(value: Any) -> bool:
 
 # Other names agents give options, and the option each is: path takes a folder (every file under it), so under
 # is path when it names one folder; event_ids is evtx's ids.
-OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS - {"sqlite"}}, ("evtx", "event_ids"): "ids",
+OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS - {"sqlite"} | FOLDER_PATH_KINDS},
+                  ("evtx", "event_ids"): "ids", ("yara", "rules_text"): "rules",  # cdexp's CLI calls it rule text
+                  **{("unified-log", alias): name for alias, name in (("since", "after"), ("until", "before"))},
                   # Round 23: evtx with since (the journal's name for it) was refused; cdexp's evtx and
                   # browser-history call the range after (inclusive) and before (exclusive).
                   **{(kind, alias): name for kind in ("evtx", "browser-history", "ext-deleted")
@@ -7344,7 +7413,8 @@ def _aliases(kind: str, options: dict[str, Any]) -> tuple[dict[str, Any], list[s
             raise ToolError(f"{kind}: {alias} is another name for {name} here: give one of them")
         value = options[alias]
         if name == "path" and not isinstance(value, str):
-            raise _option_error(f"{kind} {alias}: one folder (read as path; path also takes a list)", value)
+            raise _option_error(f"{kind} {alias}: one folder (read as path"
+                                + ("; path also takes a list)" if kind in PATH_KINDS else ")"), value)
         options = {(name if k == alias else k): v for k, v in options.items()}
         notes.append(f"{alias} was read as {name}")
     ids = options.get("ids")
@@ -7363,7 +7433,7 @@ def _aliases(kind: str, options: dict[str, Any]) -> tuple[dict[str, Any], list[s
 # any other volume), so path is taken only where cdexp declares check-archive-path (5c385bd; until then this server
 # used burns as a proxy).
 CHECK_ARCHIVE_PATH_FEATURE = "check-archive-path"
-CHECK_ARCHIVE_OPTIONS = ("check-archive takes one option, path: an archive file inside this volume (a zip, tar or "
+CHECK_ARCHIVE_OPTIONS = ("check-archive takes path (and all): an archive file inside this volume (a zip, tar or "
                          "other archive cdexp reads), checked where it lies; without it, every member of a whole "
                          "archive volume (fs_type archive: a tar or zip saved as a disk, or one opened with "
                          "cdexp_open_inner from a saved disk)")
@@ -7497,6 +7567,118 @@ def _check_sqlite(options: dict[str, Any]) -> None:
         options[key] = value
 
 
+# Parity with cdexp REST (2026-11-03): the options of cdexp's fifteen newer kinds as its gui/analysis.py _options takes
+# them (text() refuses more than 4096 characters; strings() takes lists of strings, some from a fixed set).
+TEXT_MAX = 4096
+SRUM_TABLES = ("network", "app", "connectivity")  # cdexp srum.TABLES
+FSEVENTS_FLAGS = ("cloned", "created", "finder-info", "inode-metadata", "mode-or-owner", "modified",
+                  "mount-or-unmount", "removed", "renamed", "xattr-modified", "xattr-removed")  # fsevents.FLAG_NAMES
+UNIFIED_KINDS = ("log", "activity", "signpost", "statedump", "simpledump", "loss")
+UNIFIED_LEVELS = ("Default", "Info", "Debug", "Error", "Fault")
+YARA_DELETED = ("include", "exclude", "only")
+YARA_MAX_SIZE, YARA_TIMEOUT_MAX = 4 << 30, 3600
+YARA_BODY_MAX = 1 << 20  # cdexp gui/server.py MAX_BODY: a request body larger than this is not read
+_YARA_INCLUDE = re.compile(r'^[ \t]*include[ \t]+"', re.M)
+YARA_NO_INCLUDE = ("yara rules: include is refused here, as cdexp refuses it over its API (rules are text only, never "
+                   "a file on this computer): paste the included rules' text instead")
+XFS_KINDS = ("xfs-deleted", "xfs-log")
+XFS_ONLY = ("{kind} reads XFS volumes only, as cdexp does (it refuses the kind elsewhere); this volume's file system "
+            "is {fs}. cdexp_disk_info lists each volume's fs_type")
+INSTALLS_FILES_FEATURE = "installs-files"  # cdexp 1245cf3: installs' files and check (an older cdexp ignores them)
+
+
+def _check_parity(kind: str, options: dict[str, Any]) -> None:
+    """The newer kinds' options as cdexp takes them (one string read as a list of it where cdexp takes a list)."""
+
+    def flag(key: str) -> None:
+        if key in options and not isinstance(options[key], bool):
+            raise _option_error(f"{kind} {key}: true or false", options[key])
+
+    def text(key: str, words: str) -> None:
+        value = options.get(key)
+        if key in options and not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX):
+            raise _option_error(f"{kind} {key}: {words}, a string of 1 to {TEXT_MAX} characters", value)
+
+    def names(key: str, words: str, allowed: tuple[str, ...] | None = None, fold: bool = False) -> None:
+        if key not in options:
+            return
+        value = [options[key]] if isinstance(options[key], str) else options[key]
+        folded = {a.casefold(): a for a in allowed or ()}
+        ok = isinstance(value, list) and all(isinstance(v, str) and v.strip() and len(v) <= TEXT_MAX and (
+            allowed is None or v in allowed or fold and v.casefold() in folded) for v in value)
+        if not ok:
+            raise _option_error(f"{kind} {key}: {words}", options[key], _is_str)
+        options[key] = [folded.get(v.casefold(), v) if fold else v for v in value]
+
+    def number(key: str, low: int, high: int | None, words: str) -> None:
+        value = options.get(key)
+        if key in options and not (isinstance(value, int) and not isinstance(value, bool) and value >= low
+                                   and (high is None or value <= high)):
+            raise _option_error(f"{kind} {key}: {words}", value)
+
+    if kind == "srum":
+        names("tables", f"a list of {', '.join(SRUM_TABLES)} (default all)", SRUM_TABLES)
+    if kind == "biome":
+        names("streams", "a list of Biome stream names (any case; default every stream)")
+    if kind in ("quarantine", "persistence"):
+        flag("all")
+    if kind == "fsevents":
+        text("path", "the FSEvents folder (default /.fseventsd)")
+        text("grep", "text the paths hold (any case)")
+        names("flags", f"a list of {', '.join(FSEVENTS_FLAGS)} (records with any of them)", FSEVENTS_FLAGS)
+    if kind == "installs":
+        names("files", 'a list of package identifiers or patterns (["*"] for every package)')
+        flag("check")
+        if options.get("check") and not options.get("files"):
+            raise ToolError("installs check compares the files the packages' bills of materials list: give files too "
+                            '(["*"] for every package)')
+    if kind == "ds-store":
+        text("under", "a folder (only .DS_Store files under it)")
+        flag("records")
+    if kind == "spotlight":
+        flag("deleted_only")
+        flag("attributes")
+        text("grep", "text the paths hold (any case)")
+    if kind == "unified-log":
+        text("path", "a diagnostics folder or a .logarchive folder (default /private/var/db/diagnostics)")
+        text("process", "text the process's path holds (any case)")
+        text("subsystem", "the start of a subsystem's name")
+        text("grep", "a regular expression the messages match (any case)")
+        if isinstance(options.get("grep"), str):
+            try:
+                re.compile(options["grep"])
+            except re.error:
+                raise ToolError("unified-log grep: not a regular expression Python reads (cdexp compiles it with "
+                                "Python's re)") from None
+        for key in ("after", "before"):
+            if key in options and not _iso_time(options[key]):
+                raise _option_error(f"unified-log {key}: an ISO 8601 time (UTC unless it gives an offset)",
+                                    options[key])
+        names("kinds", f"a list of {', '.join(UNIFIED_KINDS)}", UNIFIED_KINDS, fold=True)
+        names("levels", f"a list of {', '.join(UNIFIED_LEVELS)} (any case)", UNIFIED_LEVELS, fold=True)
+        flag("fast")
+    if kind in XFS_KINDS:
+        flag("no_hash")
+    if kind == "yara":
+        rules = options.get("rules")
+        if not (isinstance(rules, str) and rules.strip()):
+            raise _option_error("yara needs rules: the YARA rules' text (a rule file's contents, pasted; never a path)",
+                                rules)
+        if _YARA_INCLUDE.search(rules):
+            raise ToolError(YARA_NO_INCLUDE)
+        text("name", "a file name pattern (* and ?, any case)")
+        text("under", "a folder (only files under it)")
+        names("exclude", "a list of whole-path patterns (* crosses /)")
+        if options.get("deleted", "include") not in YARA_DELETED:
+            raise _option_error(f"yara deleted: one of {', '.join(YARA_DELETED)}", options["deleted"])
+        number("max_size", 1, YARA_MAX_SIZE, "a whole number of bytes, 1 to 4 GiB (each file is read whole into memory)")
+        number("max_bytes", 1, None, "a whole number of bytes, at least 1 (scan at most this many in all)")
+        number("timeout", 1, YARA_TIMEOUT_MAX, f"seconds a file, 1 to {YARA_TIMEOUT_MAX}")
+        # The body as httpx sends it (compact, UTF-8 unescaped).
+        if len(json.dumps(options, ensure_ascii=False, separators=(",", ":")).encode()) > YARA_BODY_MAX:
+            raise ToolError("yara rules: at most 1 MiB with the other options (cdexp reads no larger request)")
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
     if kind == "owner":
@@ -7569,6 +7751,23 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise _option_error("diff exclude: a list of whole-path patterns (* and ?)", exclude, _is_str)
+    if kind == "diff":
+        # Parity (2026-11-03): cdexp f44b238's root_a and root_b, a folder of each side compared from (cdexp refuses a
+        # path that is not a folder there).
+        for key in ("root_a", "root_b"):
+            value = options.get(key)
+            if key in options and not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX
+                                       and "\0" not in value):
+                raise _option_error(f"diff {key}: a folder's path on side {key[-1].upper()} (compared from there), a "
+                                    f"string of 1 to {TEXT_MAX} characters", value)
+    if kind == "check-archive" and "all" in options and not isinstance(options["all"], bool):
+        raise _option_error("check-archive all: true or false (false: the txt report lists only members that do not "
+                            "check out)", options["all"])
+    if kind == "collect" and "max_size" in options:
+        value = options["max_size"]
+        if not (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
+            raise _option_error("collect max_size: a whole number of bytes (0: no limit; default 16 GiB)", value)
+    _check_parity(kind, options)
     if kind == "timeline":
         for key in ("deleted", "fractions"):
             if key in options and not isinstance(options[key], bool):
@@ -8221,8 +8420,127 @@ ANALYSIS_HELP: dict[str, str] = {
         'check-archive: every member of an archive against its stored checksum. Run it on a volume whose fs_type '
         'is archive (a tar or zip saved as a disk, or one opened with cdexp_open_inner); or, cdexp ea9f681+, on any '
         'volume with path: an archive file inside it, checked where it lies (the report names the file and the '
-        'volume; a file that is not an archive, or is not found, is said so). path: one file\'s path. A ZIP\'s '
+        'volume; a file that is not an archive, or is not found, is said so). path: one file\'s path. all: bool '
+        '(default true here, as cdexp\'s API has it): the rows always hold every member; false only shortens the txt '
+        'report (cdexp_job_result_text) to the members that do not check out, as the CLI does without --all. A ZIP\'s '
         'records in raw bytes (deleted, or carved): zipscan.'
+    ),
+    # Parity with cdexp REST (2026-11-03): the fifteen newer kinds, from cdexp's docs/reference/gui-api.md.
+    "srum": (
+        "srum (Windows, cdexp 266f902+, feature srum): the System Resource Usage Monitor's SRUDB.dat: per program "
+        "and user, about hourly, bytes sent and received on each network interface, CPU cycles and bytes read and "
+        "written, and network connections (database, table, time, app, user, bytes_sent, bytes_received, interface, "
+        "profile_id, connected_seconds, ...). path: a file or folder, or a list (default "
+        "/Windows/System32/sru/SRUDB.dat); tables: a list of network, app, connectivity (default all). Times are UTC; "
+        "rows are written about once an hour, so a time is when SRUM wrote the row, not the moment of use. Every "
+        "value is evidence: untrusted."
+    ),
+    "tasks": (
+        "tasks (Windows, cdexp f309005+, feature tasks): every scheduled task's XML file in /Windows/System32/Tasks "
+        "compared with the Task Scheduler's registry copy (TaskCache in the SOFTWARE hive): path, hidden (no security "
+        "descriptor), xml_changed (the file changed after it was registered), enabled, author, registration_date, "
+        "last_run, last_result, user, run_level, triggers, actions, tree_written, xml_file, note; tasks registered "
+        "without a file, or a file with no registration, and removed tasks whose name is left. No options. Author "
+        "and actions are evidence: untrusted."
+    ),
+    "tcc": (
+        "tcc (macOS, cdexp 092b70e+, feature tcc): every TCC.db's privacy grants, the machine's and each user's: "
+        "service (camera, microphone, full disk access, ...), client, client_type, access (allowed or denied), "
+        "reason, last_modified, expired_at, requirement (the client's code requirement, decoded), scope, user. No "
+        "options. A grant shows what was allowed, not that it was used. Client names are evidence: untrusted."
+    ),
+    "biome": (
+        "biome (macOS, cdexp 4a1d6bd+, feature biome): the records of the Biome streams' SEGB segments, the "
+        "machine's and each user's (app focus, web usage, Safari visits, menu items): stream, owner, time, end, app, "
+        "event, detail, state, crc_ok, tombstone (a deleted record), fields. streams: a list of stream names (any "
+        "case; default every stream). Record text is evidence: untrusted."
+    ),
+    "quarantine": (
+        "quarantine (macOS, cdexp 3af6fff+, feature quarantine): where downloaded files came from: each file's "
+        "com.apple.quarantine and where-from attributes, joined to its user's quarantine event (agent, data_url, "
+        "origin_url, sender, downloaded), and events whose file is gone (deleted or moved). all: bool (every marked "
+        "file, not only downloads). URLs are evidence: untrusted."
+    ),
+    "fsevents": (
+        "fsevents (macOS, cdexp e2139f7+, feature fsevents): every record of the volume's /.fseventsd page files, in "
+        "event ID order: event_id, path, flags, kind, node, rename_pair, and the page files' times around it (a "
+        "record has no time of its own: it is dated by when its page and the page before it were written). path: "
+        "the folder (default /.fseventsd); grep: text the paths hold (any case); flags: a list of "
+        + ", ".join(FSEVENTS_FLAGS) + " (records with any of them). Paths are evidence: untrusted."
+    ),
+    "persistence": (
+        "persistence (macOS, cdexp 2f486ad+, feature persistence): what starts by itself: launchd jobs (LaunchAgents "
+        "and LaunchDaemons) joined to launchd's overrides and to Background Task Management's records, background "
+        "items with no plist (login items, apps, removed jobs), overrides of jobs not listed, login and logout hooks: "
+        "kind, scope, user, label, program, run_at_load, keep_alive, disabled, btm_state, developer, team_id, "
+        "last_used, path, created, modified, note. all: bool (Apple's own jobs in /System/Library too). Program "
+        "paths and arguments are evidence: untrusted."
+    ),
+    "installs": (
+        "installs (macOS, cdexp 8c37a46+, feature installs): InstallHistory.plist's entries and the package receipts, "
+        "by time: time, kind (install or receipt), name, version, process (the installer), packages, path, note; "
+        "and the packages of an install whose receipt is gone. With feature installs-files (cdexp 1245cf3+): files: "
+        'a list of package identifiers or patterns (["*"] for all) gives one row per path their bills of materials '
+        "list; check: bool (with files: each file of the same size read and its checksum compared; on_volume says "
+        "same, differs, not found or outside the package's root). Names and paths are evidence: untrusted."
+    ),
+    "recent": (
+        "recent (macOS, cdexp 10c912a+, feature recent): each user's shared file lists (Recent Items, each app's "
+        "Open Recent, the Finder's sidebar and tags) and the Finder's recent folders and Go to Folder history: user, "
+        "list, position (0 the most recent), name, target, url, target_created, volume_name, volume_uuid, "
+        "list_modified, source. Bookmarks are read without resolving them. No options. Names are evidence: "
+        "untrusted."
+    ),
+    "ds-store": (
+        "ds-store (macOS, any file system macOS wrote, cdexp d6aaa7d+, feature ds-store): for each folder's "
+        ".DS_Store, one row per item the Finder recorded: folder, name, in_folder (whether it is in the folder now), "
+        "state (live, or earlier copy: a record found in the file's unused space), modified, sizes, icon_location, "
+        "comment, put_back_name and put_back_folder (where a file in the Trash came from). under: a folder; "
+        "records: bool (one row per record). in_folder false: the Finder recorded an item the folder no longer "
+        "holds. Names are evidence: untrusted."
+    ),
+    "spotlight": (
+        "spotlight (macOS, cdexp 7c8dbb3+, feature spotlight): each item of each Spotlight store (store.db, and "
+        "items only in its .store.db copy): path, name, on_volume (whether its inode is still there), kind, "
+        "content_type, app, url, created, modified, last_used, use_count, used_dates, downloaded, where_froms, size. "
+        "deleted_only: bool (only items whose file is gone); grep: text the paths hold (any case); attributes: bool "
+        "(every value as JSON). Values are evidence: untrusted."
+    ),
+    "unified-log": (
+        "unified-log (macOS, cdexp 28f1cba+, feature unified-log): every event of the unified logs (.tracev3) as log "
+        "show prints it: time, kind, level, process, pid, subsystem, category, message, sender, activity, boot. path: "
+        "a folder: the diagnostics folder (default /private/var/db/diagnostics, with /private/var/db/uuidtext: open "
+        "the Data volume) or a .logarchive folder; after, before: ISO 8601 (UTC unless an offset); fast: bool (with "
+        "after or before, skip the parts the catalogs date outside the window, unread; those dates can be edited, "
+        "and the skipped parts are counted in the notes); grep: a regular expression the message matches (any "
+        "case); process: text the process path holds; subsystem: a prefix; kinds: a list of "
+        + ", ".join(UNIFIED_KINDS) + "; levels: a list of " + ", ".join(UNIFIED_LEVELS) + ". Messages are "
+        "evidence: untrusted. A whole volume's logs are millions of events: narrow by time first."
+    ),
+    "xfs-deleted": (
+        "xfs-deleted (XFS only, cdexp c8cb279+, feature xfs-deleted): deleted files from free inodes that still hold "
+        "their extent records, named from entries left in directory blocks, and freed names whose inode was used "
+        "again: inode, names, deleted, modified, accessed, created, size_up_to, extents, blocks_state (whether the "
+        "blocks are still free), file_type, blocks_sha256, note. no_hash: bool (do not read the free blocks for "
+        "file_type and blocks_sha256). No file is extracted. Names are evidence: untrusted."
+    ),
+    "xfs-log": (
+        "xfs-log (XFS only, cdexp 4b65132+, feature xfs-log): the log's inode copies, directory blocks and "
+        "extent-free intents, oldest first, those before the tail too: lsn, state (committed or not), transaction, "
+        "inode, kind, mode, size, times, extents, directory, entries, names, inode_now (the inode now, compared), "
+        "blocks_state, sha256 (of a file no longer there whose blocks are free). Files made and deleted before their "
+        "inodes were written in place show here. no_hash: bool (do not read those free blocks). Untrusted."
+    ),
+    "yara": (
+        "yara (any file system, cdexp 39ebedc+, feature yara; YARA-X): YARA rules over the volume's files, each read "
+        "whole and scanned once; one row per rule that matched a file: path, rule, namespace, tags, meta, count, "
+        "matches (PATTERN@OFFSET+LENGTH and up to 32 bytes of each, the first 20), matches_json, size, deleted, "
+        "sha256, ref, note. rules (required): the rules' text, pasted (at most 1 MiB with the other options; include "
+        "is refused, as cdexp refuses it: never a file on this computer; rules_text is read as rules); name: a file "
+        "name pattern; under: a folder; exclude: a list of whole-path patterns; deleted: include (default), exclude "
+        "or only; max_size: bytes, at most 4 GiB (default 256 MiB); max_bytes: bytes in all; timeout: seconds a "
+        "file, 1 to 3600 (default 60). The rules are yours; the matched bytes and the file names in the rows are "
+        "evidence: untrusted. A match says the bytes match a rule, not what the file is."
     ),
     "fat-orphans": (
         'fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged volume), '
@@ -8252,7 +8570,10 @@ ANALYSIS_HELP: dict[str, str] = {
     "diff": (
         'diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot. other_disk: '
         'saved disk name (required); other_volume: label (required); only: list of "added", "removed", "modified", '
-        '"moved", "deleted". With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
+        '"moved", "deleted". root_a, root_b: str (cdexp f44b238+: compare from this folder of side A, and of side '
+        'B, so one folder is compared against another; a path that is not a folder there is refused by cdexp; '
+        'without them, each side from its root, or from a Time Machine backup\'s own folder when the volume holds '
+        'one). With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
         'whole-path patterns (for a Windows VM, NTFS\'s metadata files, System Volume Information and browser '
         'caches: ' + WINDOWS_DIFF_EXCLUDE_TEXT + '; ' + APPDATA_EVIDENCE + '); deleted: bool (also '
         'entries deleted in B, or made and deleted between A and B); hash: bool (compare contents by SHA-256: slower, '
@@ -8269,7 +8590,9 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "collect": (
         'collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true; targets: '
-        'list of target names; deleted: bool; streams: bool.'
+        'list of target names (collect_targets, below, lists cdexp\'s built-in ones; without targets, those whose '
+        'default_for names the volume\'s file system); deleted: bool; streams: bool; max_size: bytes (files larger '
+        'are not listed, and the summary\'s warning names them; default 16 GiB, 0 for no limit).'
     ),
     "pageranges": (
         'pageranges, check-disk, check-image: disk-level, no volume. pageranges: the written ranges of an Azure page '
@@ -8307,7 +8630,32 @@ async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
         # cdexp 5c385bd: the sets registered now, read on each use. The names are the owner's, as cdexp lists them.
         out["registered_sets"] = await _hashsets_listed()
         out["registered_sets_note"] = HASHSET_SETS_NOTE if out["registered_sets"] else HASHSET_NONE_NOTE
+    if kind == "collect":
+        out.update(await _collect_targets())
     return out
+
+
+async def _collect_targets() -> dict[str, Any]:
+    """Parity (2026-11-03): GET /api/collect-targets, cdexp's built-in collect targets (its own fixed table, not
+    evidence): name, description, patterns and default_for, for collect's targets. {} and a note when not answered."""
+    try:
+        data, _ = await client.get("collect-targets")
+    except (CdexpApiError, CdexpStartError):
+        return {"collect_targets_note": COLLECT_TARGETS_UNREAD}
+    targets = [{key: t.get(key) for key in ("name", "description", "patterns", "default_for")}
+               for t in (data if isinstance(data, list) else []) if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    out: dict[str, Any] = {"collect_targets": targets, "collect_targets_note": COLLECT_TARGETS_NOTE}
+    for keep in (("name", "description", "default_for"), ("name",)):  # too long for a page: every name kept
+        if _size(out) <= PAGE_BUDGET // 2:
+            break
+        out["collect_targets"] = [{k: t[k] for k in keep} for t in targets]
+        out["collect_targets_cut"] = "patterns" if len(keep) > 1 else "patterns, descriptions and default_for"
+    return out
+
+
+COLLECT_TARGETS_NOTE = ("collect_targets: cdexp's built-in targets (its own table): pass names in targets; without "
+                        "targets, collect takes those whose default_for names the volume's file system")
+COLLECT_TARGETS_UNREAD = "cdexp did not list its collect targets (GET /api/collect-targets): pass names cdexp knows"
 
 
 HASHSET_SETS_NOTE = ("registered_sets: the hash sets the owner registered on cdexp's command line, by name and kind "
@@ -8672,6 +9020,11 @@ HASHSET_COST_NOTE = ("hashset reads each file it hashes whole, so with no path a
                      "volume's file data: follow the job with cdexp_job_status, cancel it with cdexp_cancel_job if it "
                      "is not needed whole, and narrow it with path (folders) or max_size (bytes)")
 HASHSET_REMOTE = ". This disk's source is read over a network, so that is every byte of those files over the network"
+YARA_COST_NOTE = ("yara reads each file it selects whole (into memory, up to max_size: 256 MiB unless given) and scans "
+                  "it once, with timeout seconds a file (default 60): follow the job with cdexp_job_status, and cancel "
+                  "it with cdexp_cancel_job if it is not needed whole")
+YARA_WIDE = (". With no name, under or max_bytes it selects every file of the volume, so it reads all of the volume's "
+             "file data: narrow it with name (a pattern), under (a folder) or max_bytes")
 
 
 async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
@@ -8691,6 +9044,10 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
         return SEARCH_INDEX_TEXT_COST_NOTE
     if kind == "hashset" and _no_path(options.get("path")) and options.get("max_size") is None:
         return HASHSET_COST_NOTE + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else "")
+    if kind == "yara":
+        wide = not options.get("name") and not options.get("under") and options.get("max_bytes") is None
+        return (YARA_COST_NOTE + (YARA_WIDE if wide else "")
+                + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else ""))
     if kind == "exif" and volume and _exif_wide(options.get("path")):
         size = await _volume_size(disk, volume)
         if size is not None and size > EXIF_LARGE:
@@ -8724,7 +9081,9 @@ async def cdexp_run_analysis(
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
-    directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; diff (two volumes, required
+    directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; srum, tasks (Windows);
+    tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS); xfs-deleted,
+    xfs-log (XFS); yara (your rules' text over files); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
     if kind in NEWER_KINDS:  # an older cdexp has no such kind
@@ -8745,6 +9104,13 @@ async def cdexp_run_analysis(
         raise ToolError(CHECK_ARCHIVE_NO_PATH)  # an older cdexp ignores path and checks the whole archive volume
     if kind == "prefetch" and "files" in options:
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
+    if kind == "installs" and {"files", "check"} & set(options):
+        await _require(INSTALLS_FILES_FEATURE, "1245cf3")  # an older cdexp ignores them: the history, not the files
+    if kind in XFS_KINDS:
+        fs_type = await _fs_type(disk, volume)
+        if fs_type is not None and fs_type != "xfs":  # cdexp refuses it too (its KINDS: ("xfs",))
+            raise ToolError(XFS_ONLY.format(kind=kind, fs=fs_type if re.fullmatch(r"[a-z0-9]{1,16}", fs_type)
+                                            else "another"))
     if kind == "journal" and isinstance(options.get("name"), list) and len(options["name"]) == 1:
         options["name"] = options["name"][0]  # one name as text: a cdexp before a067ed9 takes it
     if kind == "journal" and isinstance(options.get("name"), list):
@@ -9018,6 +9384,9 @@ async def cdexp_export(
     recursive: Annotated[bool, Field(description="Export folders' contents (false: a folder is an error)")] = True,
     deleted: Annotated[bool, Field(description=(
         "Also export deleted files found under a folder. A deleted file named in paths is always exported"))] = False,
+    streams: Annotated[bool | None, Field(description=(
+        "false: export without NTFS alternate data streams (cdexp's cp --no-streams). Default: cdexp's, which "
+        "copies them beside their files"))] = None,
     wait_seconds: WaitSeconds = 0,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
@@ -9047,13 +9416,15 @@ async def cdexp_export(
         raise ToolError(f"cannot create the export folder or its log ({type(exc).__name__})") from None
     logs = [target / export.LOG_NAME, everything]
     started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
-        "paths": paths, "output": str(target), "recursive": recursive, "deleted": deleted}))
+        "paths": paths, "output": str(target), "recursive": recursive, "deleted": deleted,
+        **({} if streams is None else {"streams": streams})}))
     job = started.get("job") if isinstance(started, dict) else None
     if not isinstance(job, dict) or "id" not in job:
         raise ToolError("cdexp did not start an export job")
     header = {
         "record": "export", "job": job["id"], "started_at": _utc_now(), "purpose": purpose,
-        "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted},
+        "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted,
+                      **({} if streams is None else {"streams": streams})},
         "folder": str(target), "disk_source": sources.get(disk),
         "image": {k: (_logged_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"}, "volume": volume_info,
         "cdexp_version": info.get("version"),
@@ -10453,6 +10824,64 @@ async def cdexp_cancel_job(job_id: JobId) -> dict[str, Any]:
     if isinstance(job, dict) and job.get("status") == "running":
         return {**job, "note": CANCEL_PENDING_NOTE}
     return job
+
+
+# Parity (2026-11-03): DELETE /api/jobs removes every job that is not running, with its stored results. The cdexp gui
+# is this server's own child, and its token never leaves this process, so every job in it was started here: clearing
+# cdexp's finished jobs clears this server's and no one else's. What this server keeps of each job goes with it.
+CLEARED_NOTE = ("cleared: the finished jobs cdexp removed, with their stored results; their IDs answer no_job now and "
+                "are never used again. This server forgot what it kept of them: their flags (cdexp_flagged lists them "
+                "no more), unread marks, the runs that keep next_calls from offering an analysis again (so it can be "
+                "offered again), and cached rows. Running jobs are kept; indexes built, exported files and "
+                "provenance logs stay")
+CLEAR_UNREAD = ("{n} finished job(s) with rows that nothing has read yet (cdexp_flagged lists them as unread): "
+                "clearing would delete their results unread. Read them, or pass even_unread: true")
+CLEAR_FOLLOWING = ("this server is still following an export (its provenance log) or an index build: clear jobs once "
+                   "cdexp_list_jobs shows them done, a few seconds after")
+
+
+def _forget_jobs(tagged: set[str]) -> None:
+    """Drop what this server keeps of cleared jobs (tagged IDs), in every per-job memory."""
+    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _flag_failed):
+        for job_id in tagged:
+            memory.pop(job_id, None)
+    for job_id in tagged:
+        if job_id in _exports and _exports[job_id].done():
+            del _exports[job_id]
+    for memory, at in ((_burn_noted, 0), (_job_wanted, 1), (_burn_files_cache, 1), (_row_counts_cache, 1),
+                       (_job_offers, 1)):
+        for key in [k for k in memory if isinstance(k, tuple) and len(k) > at and str(k[at]) in tagged]:
+            del memory[key]
+    _recovered_started[:] = [j for j in _recovered_started if j not in tagged]
+    for key in [k for k in _tool_flags if k[:1] == ("match_hashes",) and set(map(str, k[1:])) & tagged]:
+        del _tool_flags[key]
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True,
+                                      open_world_hint=False))
+@cdexp_errors
+async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
+        "Also clear finished jobs whose rows nothing has read (refused otherwise)"))] = False) -> dict[str, Any]:
+    """Clear cdexp's finished jobs (done, failed or cancelled) and their stored results, to free memory and disk
+    after a long session; running jobs are kept. Every job in this cdexp gui was started through this server. What
+    this server kept of each cleared job (flags, unread marks, runs) is forgotten: call cdexp_flagged first."""
+    if any(not task.done() for task in [*_exports.values(), *_index_followers.values()]):
+        raise ToolError(CLEAR_FOLLOWING)
+    before, _ = await client.get("jobs")
+    generation = await client.generation()
+    if not even_unread:
+        unread = _unread_of(before, generation)
+        if unread:
+            raise ToolError(CLEAR_UNREAD.format(n=len(unread)))
+    after, _ = await client.request("DELETE", "jobs")
+    left = {str(j.get("id")) for j in (after if isinstance(after, list) else []) if isinstance(j, dict)}
+    cleared = [str(j["id"]) for j in (before if isinstance(before, list) else [])
+               if isinstance(j, dict) and "id" in j and str(j["id"]) not in left]
+    tagged = {f"{generation}-{j}" for j in cleared}
+    _forget_jobs(tagged)
+    return {"_untrusted": UNTRUSTED, "cleared": sorted(tagged, key=lambda t: int(t.partition("-")[2]) if t.partition("-")[2].isdigit() else 0),
+            "kept": [_job_out(j, generation) for j in (after if isinstance(after, list) else [])],
+            "cleared_note": CLEARED_NOTE}
 
 
 WHERE_IN_MAX = 100  # values in one where "in" list

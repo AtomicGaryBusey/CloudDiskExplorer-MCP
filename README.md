@@ -102,6 +102,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_analysis_help` | One analysis kind's options, file systems and result formats (kept out of `cdexp_run_analysis`'s description, which a client cuts at about 2 KB) |
 | `cdexp_job_status`, `cdexp_list_jobs`, `cdexp_cancel_job` | Follow, list and cancel background jobs |
+| `cdexp_clear_jobs` | Clear cdexp's finished jobs and their stored results (running ones are kept), and what this server kept of them; refused while results are unread (unless `even_unread`) or an export or index build is still followed |
 | `cdexp_job_results`, `cdexp_job_result_text` | An analysis's rows (paged), or its output in a CLI format |
 
 Typical flow: `cdexp_list_disks`, then `cdexp_disk_info`, then `cdexp_index_volume` with
@@ -294,6 +295,11 @@ It was last checked against cdexp `d17c205`.
 | `cdexp_read_bytes`, `cdexp_search_bytes`, `cdexp_hash_range`, `cdexp_hash_ranges`, `cdexp_export_range`, volume labels `at:OFFSET[:SIZE]` | `415b92b` (feature `raw-read`; an older build answers `at:` labels with `no_volume`) |
 | `cdexp_file_types` path items with cdexp's own `file_type` and `type_mismatch` (ours beside them as `signature`, with `agree`); older builds get ours alone | `a21ac27` (feature `file-types`) |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | `34b9ca2` (features `transient-disks`, `unlock-unsaved`); refused before any dialog on older builds |
+| kinds `srum` (SRUM's SRUDB.dat: per program and user, bytes sent and received, CPU and disk use; `path`, `tables`) and `tasks` (scheduled tasks, files and the registry's copy compared), named in Windows triage | `266f902`, `f309005` (features `srum`, `tasks`) |
+| kinds `tcc`, `biome`, `quarantine`, `fsevents`, `persistence`, `installs`, `recent`, `ds-store`, `spotlight`, `unified-log` (macOS: privacy grants, Biome streams, download origins, FSEvents, launchd and background items, install history, recent items, .DS_Store records, Spotlight stores, unified logs or a `.logarchive`), named in APFS and HFS+ triage | `092b70e`, `4a1d6bd`, `3af6fff`, `e2139f7`, `2f486ad`, `8c37a46`, `10c912a`, `d6aaa7d`, `7c8dbb3`, `28f1cba` (features of the same names); installs `files` and `check` need `1245cf3` (feature `installs-files`) |
+| kinds `xfs-deleted` and `xfs-log` (XFS only: refused here on another file system, as cdexp refuses them), named in XFS triage | `c8cb279`, `4b65132` (features of the same names) |
+| kind `yara` (YARA-X rules over the volume's files; `rules` is the rules' text, at most 1 MiB, `include` refused; a `cost_note`: each file is read whole) | `39ebedc` (feature `yara`) |
+| `cdexp_analysis_help` kind `collect` listing cdexp's built-in targets (`collect_targets`); collect `max_size`; diff `root_a` and `root_b`; check-archive `all`; `cdexp_export` `streams`; `cdexp_clear_jobs` | any build with the GUI API (`root_a` and `root_b` from `f44b238`) |
 
 ## Changes that break older callers
 
