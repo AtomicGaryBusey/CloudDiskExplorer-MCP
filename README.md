@@ -225,7 +225,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `d17c205`.
+It was last checked against cdexp `21acf2e`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -303,6 +303,12 @@ It was last checked against cdexp `d17c205`.
 | `read_failures` (reads that failed after every retry while a job ran) first on a finished job's status and on every page of its results, with a fixed note, and as a `cdexp_flagged` flag | `d50c6fc` (feature `read-failures`; an older build gives no count) |
 | journal lifecycles' `name_times` (when each name was first seen), cut by `max_cell_chars` as `names` is | `cbd52a4` (feature `journal-name-times`) |
 | mail `body_preview` up to 300 characters, cut at a word when one falls in its second half, with … when the text goes on (help text) | `bb1fbde` (no feature: an older build gives 120 characters, cut anywhere) |
+| ext-deleted `likely_basis` (the rule that gave `likely_name`, as a code) and `likely_from`'s `none:` reasons, never cut by `max_cell_chars` | `4b84a02` (feature `ext-likely-basis`) |
+| evtx `decoded` for the Security log's logons (4624, 4625, 4634, 4647, 4648) and XP's W32Time 35, Workstation 3260 and EventLog 6011, named in the evtx note; a finished XP evtx job's `read_also` (every decoded record) | `b4b950b`, `70013a6` (feature `evtx-decoded-logons`) |
+| mail `from_owner`, `summary.empty_stores`, and `clients_not_read` (other mail programs' files not parsed) first on the finished job and as a `cdexp_flagged` flag | `46de0c3`, `0fe3148` (feature `mail-owner`) |
+| browser-history `host`, `search_from` and `same_as`; a finished job with copies gives `same_as_copies` and a `read_with` that keeps each visit once, and `login_names` counts no copy | `fdebf4a` (feature `browser-host-same-as`) |
+| exif on MP4 and QuickTime videos (`media`, `duration`); `videos_not_read` first on the finished job and as a `cdexp_flagged` flag | `47c0832` (feature `exif-video`) |
+| journal lifecycles' `deleted_as` (never cut by `max_cell_chars`), and `deleted_as_counts` on the finished job with cdexp's caveat: the journal records no actor | `21acf2e` (feature `journal-deleted-as`) |
 
 ## Changes that break older callers
 

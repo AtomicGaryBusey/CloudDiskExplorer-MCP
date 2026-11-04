@@ -1512,6 +1512,35 @@ before relying on it. When it was created, it matched an independent `ast` count
     take the previous line's time) with `CONTINUED_LEFT_OUT_NOTE` (item 14).
   - Not done: cdexp_flagged's unread with calls in flight (item 12 of section 6, low), and find's journal pointer for
     reused MFT records.
+- **cdexp adoptions (2026-11-04)** (cdexp 4b84a02..21acf2e, from cdexp's answers to the complete-lists runs;
+  `tests/test_cdexp1104.py`; 41 mutants, all killed after two survivors got stronger cases; the script is
+  `c1104/mutate.py` in the session scratchpad). Output only: no new option is sent to cdexp, so nothing is `_require`d;
+  a summary field is read where cdexp gives it, and the two pointers that depend on a cdexp column are gated on its
+  feature. Every new note is fixed words; evidence is counted, never echoed.
+  - ext-deleted `likely_basis` (ext-likely-basis): help names its three codes, the `none:` reasons, names always
+    holding the likely one, and the type judged against likely_name. `likely_basis` and the journal's `deleted_as` join
+    `CELL_NOTE_NAMES`: max_cell_chars never cuts them.
+  - evtx-decoded-logons (b4b950b, 70013a6): `EVTX_LOGONS_SENTENCE` ends `EVTX_IDS_NOTE` (Security 4624/4625/4634/4647/
+    4648, XP's W32Time 35, Workstation 3260, EventLog 6011) with `LOGONS_WHERE` (provider Security-Auditing and the five
+    IDs); evtx's help names the feature in a few words (1,298 characters: the "Notes name damaged chunks" sentence went to
+    make room). The XP whys (evtx-evt, evtx-dhcp) add `XP_DECODED_WHY`; a whole XP evtx job's `read_with` is unchanged,
+    and where cdexp declares the feature it adds `read_also` (`XP_DECODED_WHERE`, decoded exists: the workgroup join and
+    the renames, which XP_WHERE's providers leave out).
+  - mail-owner (46de0c3, 0fe3148): help names from_owner (an inference per store), summary.empty_stores and
+    clients_not_read. `_unread_note` (mail stores, then other programs' files, then exif's videos) replaces
+    `_stores_note` at both call sites: `clients_not_read` (the total), `clients_not_read_by` (only cdexp's fixed
+    `MAIL_CLIENTS` names, which a test reads from ops.UNREAD_MAIL; another key is counted, never echoed) and its note come
+    first on the finished job, the started result (`CLIENTS_TOP`) and the first results page, and are a cdexp_flagged flag.
+  - browser-host-same-as (fdebf4a): help names host, search_from and same_as. A finished job whose summary.same_as
+    counts copies, where cdexp declares the feature, gives `same_as_copies`, `SAME_AS_NOTE` and a `read_with` of where
+    {"same_as": {"exists": false}} (a null cell passes exists false). `login_names` counts no same_as row, and its note's
+    where adds that test (`LOGIN_NAMES_ONCE_NOTE`) only where there are copies, since a where on a column the job lacks is
+    refused.
+  - exif-video (47c0832): help names media, duration and what a video's times and place mean; `videos_not_read` comes
+    first (`VIDEOS_TOP`) and is a flag.
+  - journal-deleted-as (21acf2e): help gives cdexp's caveat (no actor recorded: "deleted" is not "deleted by the user",
+    and placeholder and replaced rest on names any program can choose); a finished journal with summary.deleted_as gives
+    `deleted_as_counts` (cdexp's three kinds only) and `DELETED_AS_NOTE`, the same caveat.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

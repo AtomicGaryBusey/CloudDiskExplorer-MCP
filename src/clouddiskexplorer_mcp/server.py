@@ -1814,6 +1814,12 @@ XP_DHCP_1007_WHY = ("Where cdexp decodes it (03bdf7e+), a DHCP 1007 entry's deco
                     "MAC and the address it gave itself (169.254: APIPA, when no DHCP server answered). ")
 XP_WHERE = {"provider": {"any": ["dhcp", "w32time"]}}
 XP_ADDRESS_WHERE = json.dumps(XP_WHERE)
+# cdexp b4b950b (feature evtx-decoded-logons): XP's time source, workgroup join and computer rename decoded too.
+XP_DECODED_WHERE = {"decoded": {"exists": True}}
+XP_DECODED_WHY = ("Where cdexp decodes them (b4b950b+, evtx-decoded-logons), decoded also gives W32Time 35's time "
+                  "source with this machine's and the server's addresses, Workstation 3260's workgroup or domain "
+                  "joined, and EventLog 6011's old and new computer names; where " + json.dumps(XP_DECODED_WHERE)
+                  + " reads every record cdexp decoded. ")
 NEXT_WHY = {
     # Round 27: cdexp now fills recovered messages from the index (body_format "text (Windows Search's index)"), so
     # "recovered here with no text" no longer named a gap the page showed. What mail cannot show is said instead.
@@ -1898,7 +1904,7 @@ NEXT_WHY = {
                  # adapter's address. The payoff in generic words. Round 32, item 5: declined again (5th round), the
                  # report calling that address not determinable: the gain is named first, as an address.
                  "The System log's DHCP entries can name the address this machine was given. "
-                 + XP_DHCP_1007_WHY + XP_W32TIME_WHY +
+                 + XP_DHCP_1007_WHY + XP_W32TIME_WHY + XP_DECODED_WHY +
                  "XP's System log can name the machine's network configuration (DHCP leases with IP addresses) and "
                  "services; its Security log logons; each with its time, and logs cleared and shutdowns too. Read "
                  "the addresses with where " + XP_ADDRESS_WHERE + " (it keeps both DHCP's and the time service's "
@@ -1907,7 +1913,7 @@ NEXT_WHY = {
     # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
     "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
                   "/Windows/System32/config: the System log's DHCP entries may name addresses or lease problems, "
-                  "with their times. " + XP_DHCP_1007_WHY + XP_W32TIME_WHY + "evtx reads them with no options (read its rows with "
+                  "with their times. " + XP_DHCP_1007_WHY + XP_W32TIME_WHY + XP_DECODED_WHY + "evtx reads them with no options (read its rows with "
                   "where " + XP_ADDRESS_WHERE + "); cost: seconds to a few minutes, by the logs' size"),
     "browser-ie": ("this volume has no Vista-or-later event logs (an older Windows), and holds Internet Explorer's "
                    "History.IE5 index.dat files: browser-history reads them with no options: the sites each user "
@@ -2045,6 +2051,53 @@ MISSING_READERS_NOTE = ("missing_readers: optional packages this cdexp install l
                         "(libpff-python reads Outlook .pst and .ost): a person installs them (cdexp's extra, pip install "
                         "\"CloudDiskExplorer[mail]\") and the job is run again")
 STORES_TOP = ("stores_not_read", "stores_not_read_note", "missing_readers", "missing_readers_note")
+# cdexp 46de0c3 (feature mail-owner): with no path, summary.clients_not_read ({what: files}) counts other mail
+# programs' files on the volume, which mail does not parse. Its keys are cdexp's fixed names (ops.UNREAD_MAIL; a test
+# reads them there): only those are given back, and a key not among them is counted, never echoed.
+MAIL_CLIENTS = ("Windows Live Mail, Windows Mail or loose messages (.eml)", "Apple Mail (.emlx)",
+                "Outlook for Mac (.olk14Message, .olk15Message)", "Lotus Notes databases (.nsf)",
+                "Eudora mailboxes (.mbx)")
+CLIENTS_NOT_READ_NOTE = ("clients_not_read counts other mail programs' files on this volume (cdexp finds them by name; "
+                         "clients_not_read_by gives each program's count), which mail does not parse: their messages "
+                         "are not in these rows, though the job says done. Do not take the rows as all the mail there "
+                         "is. cdexp's notes name the folders; .eml and .emlx files are text (cdexp_find names them, "
+                         "cdexp_read_file reads one)")
+CLIENTS_TOP = ("clients_not_read", "clients_not_read_by", "clients_not_read_note")
+# cdexp 47c0832 (feature exif-video): summary.videos_not_read counts the videos in formats exif does not read.
+VIDEOS_NOT_READ_NOTE = ("videos_not_read counts video files in formats exif does not read (AVI, Matroska, WMV, MPEG and "
+                        "the like; it reads MP4 and QuickTime): their camera, times and place are not in these rows. "
+                        "cdexp's first note names them (deleted ones marked); cdexp_file_types and cdexp_read_bytes "
+                        "read their headers")
+VIDEOS_TOP = ("videos_not_read", "videos_not_read_note")
+
+
+def _clients_unread(summary: Any) -> tuple[int | None, dict[str, int]]:
+    """A mail job's other programs' mail files not read: their total (None for none), and the count of each of
+    cdexp's fixed names."""
+    listed = summary.get("clients_not_read") if isinstance(summary, dict) else None
+    if not isinstance(listed, dict):
+        return None, {}
+    total, by = 0, {}
+    for what, n in list(listed.items())[:64]:
+        n = _count(n)
+        if n:
+            total += n
+            if what in MAIL_CLIENTS:
+                by[what] = n
+    return total or None, by
+
+
+def _unread_note(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]:
+    """What a finished job says it left unread, first on it: mail stores (_stores_note), other mail programs'
+    files, videos exif does not read; {} for none."""
+    if analysis == "mail":
+        total, by = _clients_unread(summary)
+        clients = {"clients_not_read": total, **({"clients_not_read_by": by} if by else {}),
+                   "clients_not_read_note": CLIENTS_NOT_READ_NOTE} if total else {}
+        return {**_stores_note(analysis, summary, job), **clients}
+    if analysis == "exif" and isinstance(summary, dict) and _count(summary.get("videos_not_read")):
+        return {"videos_not_read": summary["videos_not_read"], "videos_not_read_note": VIDEOS_NOT_READ_NOTE}
+    return {}
 
 
 def _stores_unread(summary: Any, job: Any = None) -> tuple[int | None, list[str], bool]:
@@ -8285,13 +8338,20 @@ ANALYSIS_HELP: dict[str, str] = {
         'hard_links: the names its HARD_LINK_CHANGE records give, names added to or taken from the file as hard '
         'links (one file under several names). name_times (journal-name-times, cdexp cbd52a4+): a JSON list in the '
         'order of names, the time of the record where each name was first seen: a rename\'s own time (where the '
-        'journal still holds its record), not created or first; max_cell_chars cuts it as it cuts names.'
+        'journal still holds its record), not created or first; max_cell_chars cuts it as it cuts names. deleted_as '
+        '(journal-deleted-as, cdexp 21acf2e+), for a deleted file: "download placeholder: ..." (deleted under a '
+        'browser\'s partial-download name, .crdownload, .part, .partial or .download: a download given up, failed or '
+        'finished under another name), "replaced: ..." (another file took its name within 60 s), else "deleted"; '
+        'summary.deleted_as counts each. The journal does not record who or what deleted a file: "deleted" is not '
+        '"deleted by the user", and the first two rest on the file\'s name, which any program can choose. '
+        'max_cell_chars never cuts deleted_as.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
         'the record\'s offset): a row per record: file, record, time_created (UTC), event_id, level, '
         'provider, channel, computer, user_sid, data (fields as JSON), decoded (evtx-decoded: a driver\'s I/O '
-        'packet, as a drive\'s exclusive access and its caller), chunk, recovered (a record the file header misses, '
+        'packet, as a drive\'s exclusive access and its caller; evtx-decoded-logons: logons (evtx_note)), chunk, '
+        'recovered (a record the file header misses, '
         'else null). free: true (evtx-free): also chunks carved from NTFS or ext free space (file "(free space)", '
         'chunk its volume offset); reads all free space: needs confirm_cost on a large volume. path: a path or a list (files or folders; default /Windows/System32/winevt/Logs, '
         'and /Windows/System32/config with evtx-evt); ids: list of event IDs ([4624, 4625, 4634] logons, [7045] '
@@ -8299,7 +8359,7 @@ ANALYSIS_HELP: dict[str, str] = {
         '[20001, 20003] device installs (UserPnp); a disc burned by Windows\' own burning (Vista+): '
         'providers ["cdrom"], not by one event ID); providers: names (any case); after (inclusive), before '
         '(exclusive): ISO 8601; sort (evtx-sort): "record" (default) or "time" (every file\'s rows by time_created; '
-        'past a million rows or 512 MiB, record order with a note). Notes name damaged chunks and records. data is '
+        'past a million rows or 512 MiB, record order with a note). data is '
         'evidence: untrusted text.'
     ),
     "pcap": (
@@ -8345,7 +8405,14 @@ ANALYSIS_HELP: dict[str, str] = {
         'records are not read: no rows is not "no browsing". cdexp af0e322+ decodes a URL\'s fragment first (Google '
         'Instant keeps the search actually run there, the one before it in the query string), and a Chromium keyword '
         'row whose URL row is gone, or now holds another search, says so in state. The notes name unreadable '
-        'databases and each log applied. url and title are evidence: untrusted text.'
+        'databases and each log applied. With browser-host-same-as (cdexp fdebf4a+): host (the URL\'s, lower case, '
+        'without its port; null for file: URLs), search_from (where a search row\'s terms come from: the browser\'s '
+        'own keyword table, the terms as typed, or decoded from the visit\'s URL, naming the parameter and whether '
+        'in the query or the fragment), and same_as for Internet Explorer\'s index.dat: XP keeps one visit in '
+        'History.IE5\'s own index.dat and in its daily and weekly MSHist files, so the same visit (user, kind, URL, '
+        'time) is listed from each; the main file is read first, a later copy names it in same_as, and '
+        'summary.same_as counts them: where {"same_as": {"exists": false}} keeps each visit once. url and title are '
+        'evidence: untrusted text.'
     ),
     "lnk": (
         'lnk (any file system, cdexp 4256231+): one row per shortcut: lnk, user, deleted, lnk_created/modified/'
@@ -8387,7 +8454,14 @@ ANALYSIS_HELP: dict[str, str] = {
         'without OffsetTime is the camera\'s local clock, in no stated zone: it has no Z, never read it as UTC; '
         'gps_time is UTC. latitude_dms, longitude_dms (cdexp 7a9212b+): the position as stored, degrees, minutes and '
         'seconds with N/S or E/W, then the three stored rationals (16/1 0/1 0/1: whole degrees, a sign of an edit); '
-        'evidence: untrusted text.'
+        'evidence: untrusted text. With exif-video (cdexp 47c0832+), MP4 and QuickTime videos (.mp4, .m4v, .mov, .qt, '
+        '.3gp, .3g2, or by their first bytes) are read too, from their metadata boxes only: rows add media (image or '
+        'video) and duration (seconds); datetime_original is the camera\'s own date where it gives one, else the movie '
+        'header\'s creation time, which the format defines as UTC though some cameras write their local clock there '
+        '(note says which); datetime is the header\'s modification time; the position is ISO 6709 decimal degrees '
+        'as written (no dms), and with no GPS time gps_edit_signs gives only the whole-degree sign. Videos in other '
+        'formats (AVI, Matroska, WMV, MPEG, FLV, WebM and the like) are not read: the first note names them and '
+        'summary.videos_not_read counts them, which the finished job gives first.'
     ),
     "prefetch": (
         'prefetch (any file system, cdexp ab27b9e+): one row per prefetch file: executable, prefetch_hash, version '
@@ -8634,7 +8708,13 @@ ANALYSIS_HELP: dict[str, str] = {
         'copies committed after the deletion: a file made and removed between two commits), likely_from (which rule '
         'gave likely_name). A name whose commit times come before the inode\'s created time is an earlier '
         'occupant\'s: a file existed under that name then, but the row\'s times, size and deletion time are the '
-        'later file\'s; likely_from says so when likely_name is null for that reason. journal_copies, earlier_size, '
+        'later file\'s; likely_from says so when likely_name is null for that reason. likely_basis (cdexp 4b84a02+, '
+        'feature ext-likely-basis): the rule as a code, strongest first: live-before-deletion, only-name-after-creation, '
+        'only-name-after-deletion (an earlier file of the same inode could have had that name), null when none is '
+        'given; with it, likely_from says why, starting "none:", whenever names were heard and none was given (no '
+        'creation time, as on ext3, is one reason), names (the first 16 heard) always holds the likely one, and '
+        'file_type and type_mismatch judge the data against likely_name (else the first name heard). max_cell_chars '
+        'never cuts likely_from or likely_basis. journal_copies, earlier_size, '
         'earlier_extents, '
         'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
         'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
@@ -8685,7 +8765,14 @@ ANALYSIS_HELP: dict[str, str] = {
         'kind (cdexp 0f13878+): news for a newsgroup post (its groups in newsgroups), else mail. A recovered message '
         '(cdexp b79b1d0+) matched to a Windows Search index item has to, cc, attachments and body_preview filled from '
         'that item where the store lost them, body_format then "text (Windows Search\'s index)", and note names the '
-        'fields so filled: those values are the index\'s, not the store\'s. Subjects, senders, addresses and previews are '
+        'fields so filled: those values are the index\'s, not the store\'s. With mail-owner (cdexp 46de0c3+): '
+        'from_owner, whether the message\'s sender is the store\'s own account, an inference per store (the address '
+        'that sent at least half of its Sent Items, Sent or Outbox folder\'s messages, else an Outlook store named '
+        'after an address), a note naming each store\'s address and what it rests on; null where none could be '
+        'inferred or the message has no sender address. summary.empty_stores counts the stores read that hold no '
+        'message (a note lists them). With no path, summary.clients_not_read counts other programs\' mail files on '
+        'the volume, which mail does not parse (.eml, Apple Mail\'s .emlx, Outlook for Mac\'s messages, Lotus Notes '
+        '.nsf, Eudora .mbx): the finished job gives that count first. Subjects, senders, addresses and previews are '
         'evidence: untrusted text.'
     ),
     "logfile": (
@@ -9559,7 +9646,8 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in READ_FAILURES_TOP + STORES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP
+        top = {k: job[k] for k in READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP + VIDEOS_TOP + STICKY_TOP + BURN_TOP
+               + ROW_COUNTS_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
             top.update(await _unread_jobs(but=str(job.get("id"))))
@@ -10110,6 +10198,20 @@ def _bodies_left_out(rows: list[Any]) -> bool:
                for r in rows)
 
 
+# cdexp b4b950b and 70013a6 (feature evtx-decoded-logons): decoded for the Security log's logons, from their EventData
+# fields (Microsoft's documented schema), and for XP's W32Time 35, Workstation 3260 and EventLog 6011, from their
+# strings. Generic words, as cdexp's docs give them: no image's values.
+LOGON_IDS = [4624, 4625, 4634, 4647, 4648]
+SECURITY_PROVIDER = "Microsoft-Windows-Security-Auditing"
+LOGONS_WHERE = {"provider": {"in": [SECURITY_PROVIDER]}, "event_id": {"in": LOGON_IDS}}
+EVTX_LOGONS_SENTENCE = ("With cdexp b4b950b+ (evtx-decoded-logons), decoded also gives the Security log's logons from "
+                        "their fields: 4624 and 4625 (the account, the logon type in words, the address and workstation "
+                        "it came from, the program, and for a failure the reason), 4634 and 4647 logoffs (TargetLogonId "
+                        "pairs each with its 4624) and 4648 (explicit credentials: whose, for which server); logon "
+                        "type 0 (SYSTEM's at startup) is given as a number; where " + json.dumps(LOGONS_WHERE)
+                        + " reads them. On XP it also gives W32Time 35 (the time source the clock was set from, with this "
+                        "machine's and the server's addresses where the text has them), Workstation 3260 (the "
+                        "workgroup or domain joined) and EventLog 6011 (the computer's old and new names)")
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
 STICKY_TOP = ("sticky_text_rows", "sticky_text_rows_at_least", "sticky_found_note")
 EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event_id): Security 4624 and 4625 logons "
@@ -10123,7 +10225,7 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "summary.clearings_checked: every record read, before ids, providers, after and before, so a filtered "
                  "run still checked them all, and its note says when none was a clearing. On Windows XP, Dhcp 1007 "
                  "(cdexp 03bdf7e+): decoded gives the network card's MAC and the address it gave itself (169.254: "
-                 "APIPA, when no DHCP server answered)")
+                 "APIPA, when no DHCP server answered). " + EVTX_LOGONS_SENTENCE)
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "
@@ -10463,8 +10565,11 @@ async def _finished(job: Any) -> Any:
     elif analysis == "journal":
         await _journal_burn_again(str(job.get("id")), job.get("disk"), job.get("volume"), out)
         out.update(_journal_listed(analysis, page.get("summary"), page.get("total")))  # round 36, item 5
+        out.update(_deleted_as_counts(page.get("summary")))  # cdexp adoptions (2026-11-04), item 6
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
+    elif analysis == "browser-history":
+        out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis == "prefetch":
         _keep_prefetch_pace(job, page.get("total"), page.get("summary"))  # repeated runs (2026-11-03), item 2
     elif analysis == "ext-deleted":
@@ -10491,10 +10596,12 @@ async def _finished(job: Any) -> Any:
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
-    out = {**_read_failures(job, page.get("summary")), **_stores_note(analysis, page.get("summary"), job),
+    out = {**_read_failures(job, page.get("summary")), **_unread_note(analysis, page.get("summary"), job),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total")), **out}  # round 36, items 1-2
+    if out.get("same_as_copies") and "login_names_note" in out:  # its where then keeps each visit once
+        out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
@@ -10525,6 +10632,8 @@ FLAG_NOTES = {
     "cdrom_records": CDROM_TYPE_NOTE,
     "read_failures": READ_FAILURES_NOTE,
     "stores_not_read": STORES_NOT_READ_NOTE,
+    "clients_not_read": CLIENTS_NOT_READ_NOTE,
+    "videos_not_read": VIDEOS_NOT_READ_NOTE,
 }
 FLAGGED_NOTE = ("flagged: for each analysis this server started in this cdexp gui and found done, the one-line findings "
                 "it attached to the job's result (notes holds each flag's words once): this server's own words and "
@@ -10572,6 +10681,11 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     if _count(out.get("stores_not_read")):  # complete-lists runs (2026-11-04), item 1
         flags.append({"flag": "stores_not_read", "count": out["stores_not_read"],
                       **({"missing_readers": out["missing_readers"]} if out.get("missing_readers") else {})})
+    if _count(out.get("clients_not_read")):  # cdexp adoptions (2026-11-04), item 3
+        flags.append({"flag": "clients_not_read", "count": out["clients_not_read"],
+                      **({"by": out["clients_not_read_by"]} if out.get("clients_not_read_by") else {})})
+    if _count(out.get("videos_not_read")):  # cdexp adoptions (2026-11-04), item 5
+        flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
     return flags
 
 
@@ -10782,6 +10896,59 @@ FORM_POSTS_NOTE = ("form_posts counts this capture's http exchange rows whose re
                    "POST whose form body is empty, or one whose http column names a form type elsewhere (its "
                    "response's)")
 FLAG_NOTES.update(clock_large_jumps=CLOCK_JUMPS_NOTE, login_names=LOGIN_NAMES_NOTE, form_posts=FORM_POSTS_NOTE)
+# cdexp fdebf4a (feature browser-host-same-as): XP's History.IE5 keeps one visit in its own index.dat and in its daily
+# and weekly MSHist files; a later copy names the first in same_as, and summary.same_as ({kind: copies}) counts them.
+# login_names counts no copy; where there are copies, its where keeps each visit once too.
+SAME_AS_FEATURE = "browser-host-same-as"
+SAME_AS_WHERE = {"same_as": {"exists": False}}
+LOGIN_ONCE_WHERE = {**LOGIN_WHERE, **SAME_AS_WHERE}
+LOGIN_NAMES_ONCE_NOTE = LOGIN_NAMES_NOTE.replace(json.dumps(LOGIN_WHERE), json.dumps(LOGIN_ONCE_WHERE)) + (
+    "; a row with same_as (another index.dat's copy of a visit) is not counted, and that where leaves it out")
+SAME_AS_NOTE = ("same_as_copies counts this job's Internet Explorer rows that copy a visit another index.dat listed "
+                "first (cdexp's summary.same_as: Windows XP keeps one visit in History.IE5's own index.dat and in its "
+                "daily and weekly MSHist files, and same_as names the file that listed it first). Count visits, and "
+                "say how often a site was visited, from the rows with no same_as: read_with gives that where")
+SAME_AS_WHY = "reads each visit once: the rows with no same_as, leaving out other index.dat files' copies of a visit"
+
+
+async def _same_as_note(job_id: str, summary: Any) -> dict[str, Any]:
+    """same_as_copies, its note and the read_with that counts each visit once, for a finished browser-history job
+    whose summary counts copies, where cdexp declares browser-host-same-as; {} otherwise."""
+    counts = summary.get("same_as") if isinstance(summary, dict) else None
+    if not isinstance(counts, dict):
+        return {}
+    total = sum(n for n in (_count(v) for v in list(counts.values())[:16]) if n)
+    if not total:
+        return {}
+    try:
+        declared = SAME_AS_FEATURE in (await _features() or [])
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        declared = False
+    if not declared:
+        return {}
+    return {"same_as_copies": total, "same_as_note": SAME_AS_NOTE,
+            "read_with": {"tool": "cdexp_job_results",
+                          "arguments": {"job_id": job_id, "where": json.loads(json.dumps(SAME_AS_WHERE))},
+                          "why": SAME_AS_WHY}}
+
+
+# cdexp 21acf2e (feature journal-deleted-as): lifecycles' deleted_as, and summary.deleted_as counting each kind (the
+# text before deleted_as' first colon: cdexp's fixed words). Only those kinds are given back.
+DELETED_AS_KINDS = ("download placeholder", "replaced", "deleted")
+DELETED_AS_NOTE = ("deleted_as_counts: cdexp's count of this job's deleted files by how lifecycles' deleted_as reads "
+                   "each deletion (summary.deleted_as): \"download placeholder\" (deleted under a browser's "
+                   "partial-download name), \"replaced\" (another file took its name within 60 s) or \"deleted\". "
+                   "The journal does not record who or what deleted a file: \"deleted\" is not \"deleted by the "
+                   "user\", and the first two rest on the file's name, which any program can choose. Report each as "
+                   "the journal's record of a deletion, and say who deleted it only from other evidence")
+
+
+def _deleted_as_counts(summary: Any) -> dict[str, Any]:
+    counts = summary.get("deleted_as") if isinstance(summary, dict) else None
+    if not isinstance(counts, dict):
+        return {}
+    known = {kind: n for kind in DELETED_AS_KINDS if (n := _count(counts.get(kind)))}
+    return {"deleted_as_counts": known, "deleted_as_note": DELETED_AS_NOTE} if known else {}
 ROW_COUNTS_TOP = ("clock_jumps", "clock_jumps_at_least", "clock_jumps_note", "login_names", "login_names_at_least",
                   "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
@@ -10789,8 +10956,10 @@ ROW_COUNTS_TOP = ("clock_jumps", "clock_jumps_at_least", "clock_jumps_note", "lo
 
 
 def _login_row(row: Any) -> bool:
+    """A row whose url holds a sign-in word; never a same_as row (cdexp fdebf4a: another index.dat's copy of a
+    visit already counted)."""
     url = row.get("url") if isinstance(row, dict) else None
-    return isinstance(url, str) and any(w in url.casefold() for w in LOGIN_WORDS)
+    return isinstance(url, str) and not row.get("same_as") and any(w in url.casefold() for w in LOGIN_WORDS)
 
 
 def _form_post_row(row: Any) -> bool:
@@ -10944,9 +11113,14 @@ def _journal_listed(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
 # Round 36, item 3: the XP laptop's evtx was taken from its offer, and read with the agent's own where (Dhcp, Tcpip,
 # NetBT, EAPOL), which left the time service's records out; the finished job said nothing of them. A finished evtx job
 # that read XP's .evt logs without providers or ids carries the where that reads both.
+EVTX_LOGONS_FEATURE = "evtx-decoded-logons"
 XP_READ_WITH_WHY = ("this volume's event logs are Windows XP's .evt: the System log's DHCP entries can name the address "
                     "this machine was given, and the time service's (W32Time) the time source it reached and the "
                     "address it reached it from; this where reads both")
+XP_READ_ALSO_WHY = ("this cdexp decodes XP's W32Time 35 (the time source, with this machine's and the server's "
+                    "addresses), Workstation 3260 (the workgroup or domain joined) and EventLog 6011 (the computer's "
+                    "old and new names), and DHCP 1007: this where reads every record it decoded, the workgroup join "
+                    "and the renames among them, which the where above leaves out")
 
 
 async def _xp_read_with(job: dict[str, Any]) -> dict[str, Any]:
@@ -10960,9 +11134,18 @@ async def _xp_read_with(job: dict[str, Any]) -> dict[str, Any]:
             return {}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
-    return {"read_with": {"tool": "cdexp_job_results", "arguments": {"job_id": job_id,
-                                                                     "where": json.loads(json.dumps(XP_WHERE))},
-                          "why": XP_READ_WITH_WHY}}
+    out: dict[str, Any] = {"read_with": {"tool": "cdexp_job_results",
+                                         "arguments": {"job_id": job_id, "where": json.loads(json.dumps(XP_WHERE))},
+                                         "why": XP_READ_WITH_WHY}}
+    try:
+        decoded = EVTX_LOGONS_FEATURE in (await _features() or [])
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        decoded = False
+    if decoded:
+        out["read_also"] = {"tool": "cdexp_job_results",
+                            "arguments": {"job_id": job_id, "where": json.loads(json.dumps(XP_DECODED_WHERE))},
+                            "why": XP_READ_ALSO_WHY}
+    return out
 
 
 # Round 32, item 6: a journal with summary: true has no rows, and its totals were read only with another call
@@ -11710,7 +11893,7 @@ async def cdexp_job_results(
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
-        failures = {**failures, **_stores_note(page.get("analysis"), page.get("summary"))}
+        failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"))}
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),
                                                      *([distinct] if distinct is not None else [])]) if known else {}
@@ -12076,7 +12259,9 @@ _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
 # Round 26: a recovered message's note (cdexp's fixed text naming where its indexed copy is) was cut at 150 characters.
 # Notes are cdexp's or this server's words about the row, short by design: never cut, by column name.
 # Round 27: ext-deleted's likely_from (why likely_name was chosen) is that kind of text too.
-CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from"})
+# cdexp 4b84a02 and 21acf2e: ext-deleted's likely_basis (the rule as a code) and the journal's deleted_as (and its
+# caveat's subject) are read whole too.
+CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "deleted_as"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 
