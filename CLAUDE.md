@@ -1471,6 +1471,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   whole as a table, with its count). The repeated runs had found every asked miss to be read but not reported (long
   lists). Coverage before this change (rounds up to 38, and the repeated runs of 2026-11-03) is not directly
   comparable with coverage after it.
+  Their first repeated runs (2026-11-04, server 711d296, cdexp bb1fbde pinned in ~/CloudDiskExplorer-evaldata/cdexp-pin):
+  asked coverage 97% (94-98%; 24 of 26 at 3/3), no leaks or inventions, reports 30% longer. Two confounds: cdexp moved
+  from c2cd0a0 (name_times, the 300-character preview, read_failures), and the pin had no extras, so libpff was missing
+  and DL PC's mail job read no .ost yet said done with 0 rows. run.sh now refuses a cdexp without its optional readers.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

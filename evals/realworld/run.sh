@@ -20,6 +20,13 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 PROJECT=$(dirname "$(dirname "$HERE")")
 CDEXP=${CDEXP_MCP_CDEXP:-$HOME/AzureVhdExplorer/.venv/bin/cdexp}
+# cdexp's optional readers are extras; a cdexp without one reads nothing of that format and its job still says done (a
+# pinned cdexp without libpff read no .ost in three runs, 2026-11-04). Refuse to run without the readers these cases need.
+if [ -z "${CDEXP_EVAL_FINISH:-}" ]; then
+  CDEXP_PY=$(head -n 1 "$CDEXP" | sed 's/^#!//')
+  (cd / && "$CDEXP_PY" -I -c 'import pypff, yara_x, zstandard, indexed_gzip') 2>/dev/null || {
+    echo "cdexp at $CDEXP lacks an optional reader (pypff, yara_x, zstandard, indexed_gzip): install its extras" >&2; exit 2; }
+fi
 
 # out.json and report.md from CASE_DIR/transcript.jsonl: the last message of type "result" (a session that ran out of
 # budget or turns ends with one too, its subtype saying so). Lines that are not JSON objects are skipped. Fails, and
