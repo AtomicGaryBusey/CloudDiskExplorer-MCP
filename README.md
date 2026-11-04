@@ -309,6 +309,9 @@ It was last checked against cdexp `21acf2e`.
 | browser-history `host`, `search_from` and `same_as`; a finished job with copies gives `same_as_copies` and a `read_with` that keeps each visit once, and `login_names` counts no copy | `fdebf4a` (feature `browser-host-same-as`) |
 | exif on MP4 and QuickTime videos (`media`, `duration`); `videos_not_read` first on the finished job and as a `cdexp_flagged` flag | `47c0832` (feature `exif-video`) |
 | journal lifecycles' `deleted_as` (never cut by `max_cell_chars`), and `deleted_as_counts` on the finished job with cdexp's caveat: the journal records no actor | `21acf2e` (feature `journal-deleted-as`) |
+| a cancelled analysis's kept rows: `cdexp_job_results` and `cdexp_job_result_text` serve them with `partial_rows` and a caveat first; `cdexp_flagged` lists them as `partial_result` and marks the job's flags and its `unread` entry partial; free-search's progress gives its speed and time left | `2f07dd5` (feature `analysis-partial`) |
+| recycle-bin `removed` and `removed_how` (when an item left the bin, from the change journal; `removed` never cut by `max_cell_chars`); a finished job gives `bin_emptied` (items purged within 2 s of each other, an inference), also a `cdexp_flagged` flag | `979739e` (feature `recycle-bin-removed`) |
+| diff `folder_depth` (1 to 64, refused without the feature) and `summary.by_folder`, its first 20 folders on the page at offset 0 with `by_folder_count` | `5fbcffc` (feature `diff-by-folder`) |
 
 ## Changes that break older callers
 

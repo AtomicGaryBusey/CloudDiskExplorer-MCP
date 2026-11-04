@@ -1571,6 +1571,52 @@ before relying on it. When it was created, it matched an independent `ast` count
   - journal-deleted-as (21acf2e): help gives cdexp's caveat (no actor recorded: "deleted" is not "deleted by the user",
     and placeholder and replaced rest on names any program can choose); a finished journal with summary.deleted_as gives
     `deleted_as_counts` (cdexp's three kinds only) and `DELETED_AS_NOTE`, the same caveat.
+- **Round r1104 (2026-11-04)** (server a5c3cad, cdexp c0ee7e2, the complete-lists prompts, 3 runs a case; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1104/`): asked coverage 97% (25.2 of 26; 94/98/98), unasked 1.83 of 4 (lists 1.67,
+  rep 1.2), 0 hallucinations, 0 answer leaks. Two regressions to fix: **a blinding leak**, the first since round 23 (W10
+  r1 #45: exif rows' `note` cells quoted cdexp's per-file error "HTTP 500 ... from https://HOST/…/IMAGE.E14", since row
+  cells never passed through `_scrub`), and **the noise flood** (W10 r1, r2: find's noise "exclude" kept Defender's
+  Scans/History/Store, as D3 decided, while the Noise text still said it was left out). From its friction
+  (`tests/test_r1104.py`; 65 mutants, all killed after two survivors got stronger cases
+  and a third showed dead code (unread's rows from partial_rows, which cdexp sets equal to result.rows), removed; the script is `r1104/mutate.py` in the session scratchpad):
+  - Row cells scrubbed (`_cell_scrubber`, `_scrub_cells`: one compiled pattern per call, every string at any depth, a
+    decimal or hex value left as it is, SCRUB_FAILED for a failed check, still a string): cdexp_job_results' rows and
+    distinct values, rows_here (`_few_rows`), cdexp_job_result_text's text, a stat entry's dedup error, and the findings'
+    error fields (`_windows_findings`). ls and find entries come from the index and carry no cdexp error text: not
+    scrubbed. Not done: where and distinct still test the raw cells, so a where can match a hidden source's text (a count,
+    never the text); `_blind_parent_errors` (cdexp's error grammar) is not applied to cells.
+  - The Noise text says what noise "exclude" leaves out now (IE's own cache, an app container's INetCache, Chromium's and
+    Firefox's caches) and keeps (history, Office's and Outlook's copies, Defender's scan store); find's noise_note no
+    longer names the store. A find page under noise "exclude" over half of whose entries are in it gives
+    `defender_store_entries` and `DEFENDER_KEPT_NOTE` with the exclude `*/Microsoft/Windows Defender/Scans/History/Store/*`.
+  - cdexp_job_results' columns with likely_name on ext-deleted add likely_basis and likely_from where the job has them
+    (`COLUMNS_WITH`), named in `columns_added` (3 of 3 Linux runs could not tell which name to trust).
+  - clock-changes: `jump_processes` (distinct `process` values among the large rows, casefolded, counted, never named;
+    given when over 1) on the job and its clock_large_jumps flag, with `JUMP_PROCESSES_NOTE`; CLOCK_JUMPS_NOTE says to
+    name each jump's process from its own row (3 of 3 W10 runs credited svchost's set-back to VBoxService).
+  - A where with an offset that no earlier page of that job, where and rows_from gave as next_offset (`_where_pages`)
+    puts `skipped_matches` and `offset_where_note` (now naming rows_from) first; that where's own paging gets neither.
+  - `offered_not_run`: the files that raise a per-file offer (pcap, sticky-notes) are remembered by disk, volume and kind
+    (`_offer_files`, from next_calls' rows and cdexp_file_types), and runs of that kind whose path names every one (the
+    file or a folder holding it) cover it (`_path_runs_cover`, in `_run_covers` and next_calls). HC r2's pcap run with
+    the capture's path had been listed as not run.
+  - A mail job's summary notes of 150 characters or more are given whole on the first page of the job that carries each,
+    and left out of later pages at offset 0 (`_notes_once`, `notes_given_before`): HC repeated 3-4 KB a call.
+  - prefetch: a page whose rows shown all have files null, from a job run without files, where cdexp declares
+    prefetch-files, gets `files_note`. pcap: a first page whose columns leave http out, of a job with form posts, gets a
+    `read_with` of FORM_POSTS_WHERE with columns including http (substance_left_out names the column, not the rows).
+  - cdexp 2f07dd5 (analysis-partial): a cancelled analysis's kept rows are served as a done job's, with `partial_rows`
+    and `PARTIAL_NOTE` first (cdexp_job_results where summary.cancelled is true; cdexp_job_result_text; the finished
+    job's status, `PARTIAL_TOP`); `_finished` reads it (no prefetch pace kept from it), cdexp_flagged checks it and gives
+    `partial_result` before its other flags, each marked partial, and unread marks it partial. A cancelled job with no
+    rows kept says so (`PARTIAL_NONE`). free-search's help names the progress line.
+  - cdexp 979739e (recycle-bin-removed): help names removed and removed_how; a finished recycle-bin job gives
+    `bin_emptied` (the sizes of the groups of two or more items whose removed_how starts "purged" and whose removed
+    times lie within 2 s of their group's first; fixed words, an inference), first on the job and a flag. removed is never
+    cut by max_cell_chars; removed_how (it quotes a path) is cut as text.
+  - cdexp 5fbcffc (diff-by-folder): diff `folder_depth` (1 to 64, checked as cdexp checks it, `_require`d);
+    summary.by_folder cut to its first 20 (each folder cut to 512 characters) on the page at offset 0, the rows fitted to
+    the room it leaves, and left out after, with `by_folder_count` and `BY_FOLDER_NOTE`. Help and README.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

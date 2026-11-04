@@ -131,8 +131,9 @@ Deleted = Annotated[Literal["include", "exclude", "only"], Field(
     description="Deleted entries: include them (the default), exclude them, or list only them")]
 Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "Operating system bookkeeping (the /.Spotlight-V100, /.fseventsd, /System Volume Information and /$Extend trees; "
-    "and in find and search_files the browsers' caches and Windows Defender's scan store, never their history): "
-    "include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
+    "and in find and search_files Internet Explorer's own cache, an app container's INetCache and Chromium's and "
+    "Firefox's caches, never their history, nor Office's and Outlook's copies, nor Windows Defender's scan store, "
+    "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
                      "odd-short-name", "truncated-times", "mixed-utc-offsets"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
@@ -170,7 +171,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "timeline": frozenset({"deleted", "fractions"}),
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
-                       "label_b", "noise", "root_a", "root_b"}),
+                       "label_b", "noise", "root_a", "root_b", "folder_depth"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
@@ -261,6 +262,9 @@ BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
+DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
+ANALYSIS_PARTIAL_FEATURE = "analysis-partial"  # cdexp 2f07dd5: a cancelled analysis keeps its rows
+RECYCLE_REMOVED_FEATURE = "recycle-bin-removed"  # cdexp 979739e: recycle-bin's removed and removed_how
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
 RESULT_FORMATS: dict[str, list[str]] = {
@@ -948,6 +952,59 @@ def _scrub_all(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _scrub_all(v) for k, v in value.items()}
     return value
+
+
+# Round r1104, item 1: an exif job's rows quoted cdexp's per-file read error, "not read: HTTP 500 ... from
+# https://HOST/.../IMAGE.E14", in their note cells, in a blind examination: rows never passed through _scrub. Every
+# string cell of the rows this server returns (job_results rows and distinct values, rows_here, the text of
+# job_result_text, a stat entry's dedup error, the findings' errors) is scrubbed the same way, with one compiled
+# pattern per call. A decimal number or hex digits (a ref, an offset, a hash) is left as it is: no source form is one.
+# The parent-error shapes (_blind_parent_errors) are cdexp's error grammar, not a row's, and are not applied to cells.
+def _cell_scrubber() -> Callable[[str], str] | None:
+    """A function scrubbing one string as _scrub does (with the pattern compiled once), or None when nothing is
+    hidden. A failed check gives SCRUB_FAILED for the text, which stays a string."""
+    try:
+        secrets = _secrets_now()
+        if not (secrets or _hide_sources()):
+            return None
+        pattern, places = _scrubber(secrets)
+    except Exception:  # noqa: BLE001 - a source must never pass because the check itself failed
+        return lambda _text: SCRUB_FAILED
+    if pattern is None:
+        return None
+
+    def place(m: re.Match[str]) -> str:
+        found = places[int(m.lastgroup[1:])]  # type: ignore[index]
+        return m[0] if found is None else found
+
+    def scrub(text: str) -> str:
+        if _KEEP_VALUE.fullmatch(text):
+            return text
+        try:
+            return pattern.sub(place, text)
+        except Exception:  # noqa: BLE001
+            return SCRUB_FAILED
+
+    return scrub
+
+
+def _scrub_cells(value: Any, scrub: Callable[[str], str] | None = None) -> Any:
+    """value (rows, a distinct listing, an entry) with every string in it scrubbed (_cell_scrubber); keys and other
+    values as they are, and value itself where nothing is hidden."""
+    scrub = scrub or _cell_scrubber()
+    if scrub is None:
+        return value
+
+    def walk(v: Any) -> Any:
+        if isinstance(v, str):
+            return scrub(v)
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return v
+
+    return walk(value)
 
 
 async def _learn_sources(force: bool = False) -> None:
@@ -2637,7 +2694,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                 known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
                 ran = [run[1:5] for run in known]
             if _covered(call["arguments"], ran) or _covered(_records_view(call["arguments"]), ran) \
-                    or _burns_cover(call["arguments"], known):  # round 38: a burns run, or the two it replaces
+                    or _burns_cover(call["arguments"], known) \
+                    or _path_runs_cover(call["arguments"], known):  # round 38: burns; round r1104: runs with path
                 if why in XP_EVTX_WHYS:  # round 36, item 3: the run's rows, read with the where that keeps W32Time
                     read = _xp_read_instead(call["arguments"], known)
                     if read is not None and read["arguments"] not in [r["arguments"] for r in instead]:
@@ -2684,6 +2742,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                         if why == "journal-burn" and JOURNAL_LIFECYCLES_FEATURE in features:
                             call["arguments"]["options"]["lifecycles"] = True
                             call["why"] += BURN_LIFECYCLES_WHY
+                        _note_offer_files(at_disk, at_volume, call["arguments"]["kind"],  # round r1104, item 6
+                                          _per_file_paths(rows, call["arguments"]["kind"]))
                         call["why"] += await _cost_words(why, at_disk, at_volume)
                         if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
                             call["why"] += SEARCH_ON_VOLUME_WHY
@@ -2744,7 +2804,58 @@ def _run_covers(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
     burns run for the burn offers it replaces (_burns_cover)."""
     ran = [run[1:5] for run in known]
     return _covered(arguments, ran) or _covered(_records_view(arguments), ran) \
-        or _wider_run(arguments, known) is not None or _burns_cover(arguments, known)
+        or _wider_run(arguments, known) is not None or _burns_cover(arguments, known) \
+        or _path_runs_cover(arguments, known)
+
+
+# Round r1104, item 6: pcap was offered (a file that is a capture by its content) and listed in offered_not_run after
+# the agent ran pcap with that file's path: a run with path covered no offer passing none. The files that raised a
+# per-file kind's offer are remembered (by disk, volume and kind; never shown), and runs of that kind with path cover
+# the offer when their paths name every one of them (the file, or a folder holding it).
+PER_FILE_KINDS = frozenset({"pcap", "sticky-notes"})
+OFFER_FILES_MAX = 256  # places kept, and files kept per place
+_offer_files: dict[tuple[Any, Any, str], set[str]] = {}  # (disk, volume, kind) -> the files, folded, with / only
+
+
+def _folded_path(path: Any) -> str:
+    return "/" + str(path).replace("\\", "/").strip("/").casefold()
+
+
+def _per_file_paths(rows: list[Any], kind: str) -> list[str]:
+    """The files among rows that raise kind's offer: captures (named so, or by content with no extension) for pcap,
+    StickyNotes.snt where sticky-notes reads it for sticky-notes."""
+    if kind == "pcap":
+        return [p for r in rows if _capture_named(r) or _extensionless_capture([r]) for p in _row_paths([r])]
+    if kind == "sticky-notes":
+        return [p for p in _row_paths(rows) if _STICKY_DEFAULT.search(p)]
+    return []
+
+
+def _note_offer_files(disk: Any, volume: Any, kind: str, paths: list[str]) -> None:
+    if kind not in PER_FILE_KINDS or not paths:
+        return
+    held = _offer_files.setdefault((disk, volume, kind), set())
+    for path in paths:
+        if len(held) < OFFER_FILES_MAX:
+            held.add(_folded_path(path))
+    while len(_offer_files) > OFFER_FILES_MAX:
+        del _offer_files[next(iter(_offer_files))]
+
+
+def _path_runs_cover(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
+    """Whether runs (done or running) of a per-file kind with path, on the offer's disk and volume, name every file
+    that raised that kind's offer (one passing no options)."""
+    disk, volume, kind = arguments.get("disk"), arguments.get("volume"), arguments.get("kind")
+    files = _offer_files.get((disk, volume, kind)) if kind in PER_FILE_KINDS and not arguments.get("options") else None
+    if not files:
+        return False
+    named: set[str] = set()
+    for _, at_disk, at_volume, ran_kind, options, status in known:
+        if (at_disk, at_volume, ran_kind) == (disk, volume, kind) and options and status in RUN_COVERS:
+            given = options.get("path")
+            named |= {_folded_path(p) for p in (given if isinstance(given, list) else [given])
+                      if isinstance(p, str) and p.strip()}
+    return bool(named) and all(any(f == p or f.startswith(p.rstrip("/") + "/") for p in named) for f in files)
 
 
 # Complete-lists runs (2026-11-04), item 9: sticky-notes on a shadow copy (LABEL@vssN) was offered 7 times after the live
@@ -3280,6 +3391,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     whole up to 4 KiB. A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
     entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path, "ref": _ref(ref)})
+    if isinstance(entry, dict) and isinstance(entry.get("dedup"), dict):  # round r1104, item 1: its error is cdexp's
+        entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
     return _fit_stat({"_untrusted": UNTRUSTED, "entry": entry})
 
 
@@ -3375,6 +3488,26 @@ def _is_noise(path: Any) -> bool:
     folded = text.casefold()
     return (any(folded == root.casefold() or folded.startswith(root.casefold() + "/") for root in OS_NOISE)
             or any(rx.fullmatch(text) for rx in _WINDOWS_NOISE) or _APP_CONTAINER_CACHE.fullmatch(text) is not None)
+
+
+# Round r1104, item 2: in 2 of 3 runs a find of deleted files with noise "exclude" was still flooded by Windows
+# Defender's Scans/History/Store, which the review of 5c4129e (D3) had made evidence again, and the Noise text still
+# said it was left out. A page under noise "exclude" whose entries are mostly in it says that it is kept, and how to
+# drop it (an exclude pattern as cdexp's find matches it: the whole path, * crossing /, any case).
+DEFENDER_STORE_EXCLUDE = "*/Microsoft/Windows Defender/Scans/History/Store/*"
+_DEFENDER_STORE = _name_pattern(DEFENDER_STORE_EXCLUDE, ascii_case=False)
+DEFENDER_KEPT_NOTE = ("defender_store_entries counts the entries on this page that are in Windows Defender's "
+                      "Scans/History/Store, which noise \"exclude\" keeps: they are Defender's own records, kept as "
+                      "evidence. To leave them out, pass exclude \"" + DEFENDER_STORE_EXCLUDE
+                      + "\"")
+
+
+def _defender_kept(page: list[Any]) -> dict[str, Any]:
+    """defender_store_entries and its note for a find page over half of whose entries are in Defender's scan store."""
+    inside = sum(1 for e in page if isinstance(e, dict)
+                 and _DEFENDER_STORE.fullmatch(str(e.get("path") or "").replace("\\", "/")))
+    return {"defender_store_entries": inside, "defender_store_note": DEFENDER_KEPT_NOTE} if inside * 2 > len(page) \
+        else {}
 
 
 def _drop_noise(rows: list[dict[str, Any]], noise: str) -> tuple[list[dict[str, Any]], int]:
@@ -3593,8 +3726,8 @@ async def cdexp_find(
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
     if not exclude and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
-                                "fseventsd, System Volume Information, $Extend, browser caches, Windows Defender's "
-                                "scan store): leave them all out with "
+                                "fseventsd, System Volume Information, $Extend, browser caches): leave them all out "
+                                "with "
                                 "noise=\"exclude\", or one tree with exclude, for example exclude=\"/.Spotlight-V100*\"")
     if any(r.get("deleted") and r.get("kind") == "dir" and not any(r.get(t) for t in ("mtime", "btime", "ctime"))
            for r in rows):
@@ -3623,6 +3756,8 @@ async def cdexp_find(
     if count_only:
         return result
     page, next_offset = _page(rows, offset, limit, full, fields)
+    if noise == "exclude":
+        result.update(_defender_kept(page))
     return {**result, "offset": offset, "next_offset": next_offset, "entries": page}
 
 
@@ -4492,6 +4627,9 @@ async def cdexp_file_types(
     if _unnamed_capture(typed_paths, extensionless_read=True):
         elsewhere.add("pcap-misnamed")
     whys = ["pcap-content"] if _extensionless_capture(typed_paths) else []
+    if whys:  # round r1104, item 6: the files behind the offer, which a run with their path covers
+        _note_offer_files(disk, volume, "pcap", [p for e in typed_paths if _extensionless_capture([e])
+                                                 for p in _row_paths([e])])
     if whys or elsewhere:
         result.update(await _next_calls([], disk, volume, wanted=[(whys, elsewhere, None, {})]))
     return result
@@ -6743,6 +6881,11 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
     await _require(route, since)
     data, _ = await client.get("disks", disk, "volumes", volume, route)
     found = data.get("found", [])
+    scrub = _cell_scrubber()
+    for finding in found if scrub is not None else []:  # round r1104, item 1: an unreadable hive's error is cdexp's
+        for field in ("error", "software_error", "system_error"):
+            if isinstance(finding, dict) and isinstance(finding.get(field), str):
+                finding[field] = scrub(finding[field])
     _utc_times(found, times, within)
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         data["caution"] = LOCATION_CAUTION
@@ -8155,6 +8298,11 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                        and "\0" not in value):
                 raise _option_error(f"diff {key}: a folder's path on side {key[-1].upper()} (compared from there), a "
                                     f"string of 1 to {TEXT_MAX} characters", value)
+        # cdexp 5fbcffc: the levels below the root compared that summary.by_folder groups changes at.
+        depth = options.get("folder_depth")
+        if "folder_depth" in options and not (isinstance(depth, int) and not isinstance(depth, bool)
+                                              and 1 <= depth <= 64):
+            raise _option_error("diff folder_depth: a whole number from 1 to 64 (default 3)", depth)
     if kind == "check-archive" and "all" in options and not isinstance(options["all"], bool):
         raise _option_error("check-archive all: true or false (false: the txt report lists only members that do not "
                             "check out)", options["all"])
@@ -8297,7 +8445,12 @@ ANALYSIS_HELP: dict[str, str] = {
         'browse that volume label). A $I record does not say whether the item was a folder; a folder\'s size is '
         'the total of its contents. A $I record keeps no purged flag: with cdexp 4590ad8+ its purged is inferred '
         '(its $R contents no longer a live file or folder here: emptied, restored or deleted since), and its note '
-        'says so; INFO2\'s purged is as recorded. No options.'
+        'says so; INFO2\'s purged is as recorded. With feature recycle-bin-removed (cdexp 979739e+), on NTFS: removed, '
+        'when an item whose contents are gone left the bin, from the change journal while it still holds the record, '
+        'and removed_how, whether it was purged (the contents\' FILE_DELETE: the bin emptied, or the item deleted from '
+        'it) or renamed out (restored, or moved, and where to); a $I item found renamed out has purged false. Empty '
+        'when the journal no longer holds it. A finished job whose purged items share a removed time within 2 s gives '
+        'bin_emptied (an inference). No options.'
     ),
     "owner": (
         "owner (any file system, cdexp 7c35fa8+): which file's data covers each byte offset: one row per file (path, "
@@ -8596,7 +8749,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'offset (the volume\'s), disk_offset (the disk\'s), block, pattern, encoding, context (the bytes around the hit '
         'as text, the hit in brackets). At most 10,000 hits. A hit says only that the bytes are in free space now, not '
         'which file held them: ext-deleted names deleted files and their blocks, and cdexp_owner says what holds an '
-        'offset. Every context is evidence: untrusted text.'
+        'offset. Every context is evidence: untrusted text. With feature analysis-partial (cdexp 2f07dd5+), each 64 '
+        'MiB read gives the job\'s message as "read N of M MiB of free space (R MiB/s, about T left)", the progress '
+        'and an estimate of the time left at the speed so far (the first after 64 MiB), and a cancelled search keeps '
+        'the hits found before the cancel (partial_rows), which cdexp_job_results reads.'
     ),
     "google-drive": (
         'google-drive (any file system, cdexp 8ef887f+, feature google-drive): Google Drive\'s desktop client before '
@@ -9024,7 +9180,11 @@ ANALYSIS_HELP: dict[str, str] = {
         'server\'s: the /.Spotlight-V100, /.fseventsd, /System Volume Information and /$Extend trees left out as '
         'exclude patterns added to any given ("only" refused). Moves are reported as moved, with from. With cdexp '
         '066e5e3+, when most matching files\' modified times differ by one amount, summary.time_offset_minutes and '
-        'a note name it (B = A + H:MM): a time zone or clock between the sides, not edits; compare sizes or hash.'
+        'a note name it (B = A + H:MM): a time zone or clock between the sides, not edits; compare sizes or hash. '
+        'folder_depth: 1 to 64 (feature diff-by-folder, cdexp 5fbcffc+, refused without it; default 3): '
+        'summary.by_folder counts the changes listed by the folder they are in, cut to that many levels below the '
+        'root compared (each folder\'s total, each change and the noise; the 100 with the most), and a note names the '
+        'top ten. Its folder names are evidence; cdexp_job_results gives its first 20 on the page at offset 0.'
     ),
     "collect": (
         'collect: what a built-in artifact set (Windows/Linux triage) would collect. dry_run: must be true; targets: '
@@ -9674,6 +9834,8 @@ async def cdexp_run_analysis(
     if kind == "diff" and {"root_a", "root_b"} & set(options):
         # Review of bb93d39 (D3): a cdexp from 350fb7d to before f44b238 ignores them and diffs the whole volumes.
         await _require(DIFF_ROOTS_FEATURE, "c2cd0a0")
+    if kind == "diff" and "folder_depth" in options:  # an older cdexp ignores it
+        await _require(DIFF_BY_FOLDER_FEATURE, "5fbcffc")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
                            or {"moved", "deleted"} & set(options.get("only") or [])):
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
@@ -9696,8 +9858,8 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP + VIDEOS_TOP + STICKY_TOP + BURN_TOP
-               + ROW_COUNTS_TOP
+        top = {k: job[k] for k in PARTIAL_TOP + READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP + VIDEOS_TOP + STICKY_TOP
+               + BURN_TOP + ROW_COUNTS_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
             top.update(await _unread_jobs(but=str(job.get("id"))))
@@ -9748,7 +9910,8 @@ async def cdexp_run_analysis(
         # Complete-lists runs (2026-11-04), item 13: event_ids read as ids went unseen at the end of the result.
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
-        head = {k: started[k] for k in ("_untrusted", *READ_FAILURES_TOP, *STORES_TOP, *STICKY_TOP, *BURN_TOP,
+        head = {k: started[k] for k in ("_untrusted", *PARTIAL_TOP, *READ_FAILURES_TOP, *STORES_TOP, *STICKY_TOP,
+                                        *BURN_TOP,
                                         *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
@@ -10206,6 +10369,15 @@ def _read_as(analysis: Any, known: set[Any], names: list[str]) -> dict[str, str]
             if n not in known and aliases.get(n) in known and aliases[n] not in names}
 
 
+# Round r1104, item 3: in 3 of 3 runs on the Linux server, ext-deleted pages asked for likely_name without likely_basis
+# and likely_from, and the agents wrote that they could not tell which name to trust. A column asked for brings the
+# columns that say how to read it, where the job has them (as find's fields bring file_type with types).
+COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
+    "ext-deleted": {"likely_name": ("likely_basis", "likely_from")},
+}
+COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                      "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
+                      "likely_name can be trusted")
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
                         "...), which columns gives")
@@ -10221,6 +10393,34 @@ STORE_NOTES_NOTE = ("the summary's notes that count one mail store's deleted, mo
                     "without where and columns, at offset 0, to read them all")
 SUMMARY_NOTES_NOTE = ("the summary's notes are the same on every page, so they are sent whole only on the page at "
                       "offset 0 (notes_count says how many): call with offset 0 to read them")
+# Round r1104, item 7: a mail job's per-store notes (13 empty stores, each with its path: 3-4 KB) came again on every
+# call at offset 0, with each new where. A long note (NOTES_ONCE_MIN characters or more) is given whole on the first
+# page of the job that carries it, and left out of its later pages, counted.
+NOTES_ONCE_MIN = 150
+NOTES_GIVEN_MAX = 1000
+_notes_given: dict[str, set[str]] = {}  # tagged job ID -> the long summary notes given (their SHA-256)
+NOTES_GIVEN_NOTE = ("notes_given_before counts this job's long summary notes (150 characters or more) left out here "
+                    "because an earlier page of it gave each one whole, as cdexp wrote it; the short notes are "
+                    "given every time")
+
+
+def _notes_once(job_id: str, notes: list[Any]) -> tuple[list[Any], int]:
+    """notes without the long ones an earlier page of this job gave, and how many were left out; those given now are
+    remembered."""
+    given = _notes_given.setdefault(job_id, set())
+    while len(_notes_given) > NOTES_GIVEN_MAX:
+        del _notes_given[next(iter(_notes_given))]
+    kept: list[Any] = []
+    again = 0
+    for note in notes:
+        if isinstance(note, str) and len(note) >= NOTES_ONCE_MIN:
+            digest = hashlib.sha256(note.encode("utf-8", "surrogatepass")).hexdigest()
+            if digest in given:
+                again += 1
+                continue
+            given.add(digest)
+        kept.append(note)
+    return kept, again
 
 
 SEARCH_INDEX_FEATURE = "search-index"
@@ -10392,7 +10592,8 @@ FEW_ROWS_ROOM = 600  # bytes kept free for what the status result adds around th
 def _few_rows(rows: list[Any], total: Any, job: dict[str, Any]) -> dict[str, Any]:
     """rows_here (as many of a small job's rows as fit a page with the job around them) and its note, for a finished
     job of 1 to FEW_ROWS rows whose rows were all read; {} otherwise. A google-drive job on a shadow copy with more
-    rows gives its first DRIVE_ROWS_HERE (_drive_rows)."""
+    rows gives its first DRIVE_ROWS_HERE (_drive_rows). The rows are scrubbed as job_results' are (round r1104)."""
+    rows = _scrub_cells(rows)
     if not (isinstance(total, int) and 0 < total <= FEW_ROWS and isinstance(rows, list) and len(rows) == total):
         return _drive_rows(rows, total, job)
     kept = _rows_fitted(rows, job, FEW_ROWS_CUT_NOTE)
@@ -10559,6 +10760,16 @@ READ_FAILURES_NOTE = ("read_failures: cdexp's count of reads from the disk's sou
                       "what those reads held may be missing from its results. cdexp counts failures across its "
                       "process, so the count may include another job's, running at the same time. Run the analysis "
                       "again, and compare, before taking its results as complete")
+# cdexp 2f07dd5 (feature analysis-partial): a cancelled analysis keeps the rows it found before the cancel; the result
+# routes serve them, the job has partial_rows, the summary cancelled: true, and its first note says they are partial
+# and how far the job got. This server serves them as a done job's, with the count and these words first, and
+# cdexp_flagged and unread mark them partial.
+PARTIAL_NOTE = ("partial_rows: this analysis was cancelled, and these are the rows it had found before the cancel, "
+                "not the whole result: what it had not reached yet is missing, and so may be what a run says at its "
+                "end (the summary's first note says how far it got). Report them as a part; run it again, to its "
+                "end, for the whole")
+PARTIAL_NONE = "; it was cancelled before it kept any row"
+PARTIAL_TOP = ("partial_rows", "partial_note")  # said first
 READ_FAILURES_TOP = ("read_failures", "read_failures_note")
 
 
@@ -10577,8 +10788,11 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     fixed notes its kind or its first rows call for (burned discs, mail stores, evtx IDs, what execution reads, a
     doc-meta that found nothing in the folders given). shown False: a check whose result the agent never sees
     (cdexp_flagged's), which counts no note given once per job as given (review of 5c4129e, D2)."""
-    if not (isinstance(job, dict) and job.get("status") == "done" and job.get("kind") == "analysis"
+    if not (isinstance(job, dict) and (job.get("status") == "done" or _partial(job)) and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
+        return job
+    partial = _partial(job)
+    if partial and not await _declared(ANALYSIS_PARTIAL_FEATURE):
         return job
     job = {**_read_failures(job, None), **job}  # repeated runs (2026-11-03), item 4: first, with its note
     try:
@@ -10624,7 +10838,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["execution_note"] = EXECUTION_NOTE
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
-    elif analysis == "prefetch":
+    elif analysis == "prefetch" and not partial:  # a cancelled job's time a file is not the whole run's
         _keep_prefetch_pace(job, page.get("total"), page.get("summary"))  # repeated runs (2026-11-03), item 2
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
@@ -10658,6 +10872,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
+    if partial:  # cdexp 2f07dd5: first, before every other note
+        out = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE, **out}
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
     out.update(_few_rows(rows, page.get("total"), out))
     _note_flags(out, page.get("summary"))  # round 35, item 2
@@ -10725,7 +10941,13 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     # Round 36, items 1b and 2.
     for key, flag in (("clock_jumps", "clock_large_jumps"), ("clock_jumps_at_least", "clock_large_jumps")):
         if isinstance(out.get(key), dict):
-            flags.append({"flag": flag, **out[key], **({"partial": True} if key.endswith("_at_least") else {})})
+            processes = out.get("jump_processes_at_least" if key.endswith("_at_least") else "jump_processes")
+            flags.append({"flag": flag, **out[key], **({"jump_processes": processes} if processes else {}),
+                          **({"partial": True} if key.endswith("_at_least") else {})})
+    for key in ("bin_emptied", "bin_emptied_at_least"):  # cdexp 979739e: a count per group of purges at once
+        if isinstance(out.get(key), list) and out[key]:
+            flags.append({"flag": "bin_emptied", "count": sum(out[key]), "groups": list(out[key]),
+                          **({"partial": True} if key.endswith("_at_least") else {})})
     counted("login_names", "login_names", "login_names_at_least")
     counted("form_posts", "form_posts", "form_posts_at_least")
     counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
@@ -10741,6 +10963,9 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       **({"by": out["clients_not_read_by"]} if out.get("clients_not_read_by") else {})})
     if _count(out.get("videos_not_read")):  # cdexp adoptions (2026-11-04), item 5
         flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
+    if isinstance(out.get("partial_rows"), int):  # cdexp 2f07dd5: a cancelled job's rows are a part, flags too
+        flags = [{"flag": "partial_result", "count": out["partial_rows"]},
+                 *({**f, "partial": True} for f in flags)]
     return flags
 
 
@@ -10874,7 +11099,8 @@ def _note_flags(out: dict[str, Any], summary: Any) -> None:
 _results_read: dict[str, bool] = {}  # tagged job ID -> True once its rows were read
 UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose rows no cdexp_job_results call (a "
                "page of rows, or of distinct values; nor rows_here on a result) has given yet: their status message is a summary, not the rows; read each "
-               "one's rows (cdexp_job_results) before writing")
+               "one's rows (cdexp_job_results) before writing. One marked partial was cancelled, and its rows are "
+               "those it kept from before the cancel")
 
 
 def _mark_read(job_id: str) -> None:
@@ -10938,7 +11164,12 @@ CLOCK_JUMPS_NOTE = ("clock_jumps counts this job's clock changes of more than 60
                     "the records of them, and security_4616 the job's Security log 4616 records (each names the "
                     "process and account that set the clock). Times written near a large jump were stamped by the clock before or "
                     "after it: read these rows (cdexp_job_results with where " + json.dumps(CLOCK_JUMPS_WHERE)
-                    + ") and say in the report which times they affect")
+                    + ") and say in the report which times they affect. Name each jump's process and account from "
+                    "that jump's own row (its process and user columns), never from another jump's: jump_processes, "
+                    "where given, counts the different processes the large jumps' rows name")
+JUMP_PROCESSES_NOTE = ("jump_processes counts the different processes that this job's large jumps' rows name (their "
+                       "process column): the large jumps were not all made by one program, so name each jump's "
+                       "process from its own row")
 LOGIN_NAMES_NOTE = ("login_names counts this job's rows whose url contains one of " + ", ".join(LOGIN_WORDS)
                     + " (ignoring case): often a sign-in or sign-up page, or a link to one. Such pages, and the "
                     "visits just before and after them, can name an account used or made. cdexp_job_results with where "
@@ -11004,7 +11235,9 @@ def _deleted_as_counts(summary: Any) -> dict[str, Any]:
         return {}
     known = {kind: n for kind in DELETED_AS_KINDS if (n := _count(counts.get(kind)))}
     return {"deleted_as_counts": known, "deleted_as_note": DELETED_AS_NOTE} if known else {}
-ROW_COUNTS_TOP = ("clock_jumps", "clock_jumps_at_least", "clock_jumps_note", "login_names", "login_names_at_least",
+ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
+                  "clock_jumps", "clock_jumps_at_least", "jump_processes", "jump_processes_at_least",
+                  "jump_processes_note", "clock_jumps_note", "login_names", "login_names_at_least",
                   "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
                   "mail_attachments_note")
@@ -11041,7 +11274,8 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
     """Review of 16db817 (2): forward and back are sets of changes, each its (old_time, new_time) (a row without both
     is a change of its own), so that one change logged by Kernel-General 1 and by 4616 counts once; large_records and
     security_4616 count records."""
-    counts: dict[str, Any] = {"forward": set(), "back": set(), "large_records": 0, "security_4616": 0}
+    counts: dict[str, Any] = {"forward": set(), "back": set(), "large_records": 0, "security_4616": 0,
+                              "jump_processes": set()}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -11051,6 +11285,9 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
             change = (old, new) if isinstance(old, str) and isinstance(new, str) else object()
             counts["forward" if jump > 0 else "back"].add(change)
             counts["large_records"] += 1
+            # Round r1104, item 4: the processes named (cdexp's process column), counted, never echoed.
+            if isinstance(row.get("process"), str) and row["process"].strip():
+                counts["jump_processes"].add(row["process"].strip().casefold())
         counts["security_4616"] += row.get("source") == CLOCK_4616_SOURCE
     return counts
 
@@ -11087,6 +11324,7 @@ ROW_COUNTERS = {
     "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows))},
+    "recycle-bin": lambda rows: _bin_purged(rows),
     **{kind: (lambda rows: {"type_mismatches": sum(map(_mismatch_row, rows))}) for kind in TYPE_MISMATCH_KINDS},
 }
 
@@ -11128,15 +11366,131 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
     counts, whole = held
     suffix = "" if whole else "_at_least"
     if analysis == "clock-changes":
+        counts = dict(counts)
+        processes = counts.pop("jump_processes", 0)
         if not any(counts.values()):
             return {}
-        return {"clock_jumps" + suffix: dict(counts), "clock_jumps_note": CLOCK_JUMPS_NOTE}
+        # Round r1104, item 4: 3 of 3 runs credited one large jump to another jump's process. More than one process
+        # among the large jumps' rows is said, counted (never named).
+        many = {"jump_processes" + suffix: processes, "jump_processes_note": JUMP_PROCESSES_NOTE} \
+            if processes > 1 else {}
+        return {"clock_jumps" + suffix: counts, **many, "clock_jumps_note": CLOCK_JUMPS_NOTE}
+    if analysis == "recycle-bin":  # cdexp 979739e (feature recycle-bin-removed)
+        groups = _bin_groups(counts.get("bin_purged") or [])
+        try:
+            declared = RECYCLE_REMOVED_FEATURE in (await _features() or [])
+        except Exception:  # noqa: BLE001 - never the reason a call fails
+            declared = False
+        if not (groups and declared):
+            return {}
+        return {"bin_emptied" + suffix: groups, "bin_emptied_note": BIN_EMPTIED_NOTE}
     name = next(iter(counts))
     if not counts[name]:
         return {}
     return {name + suffix: counts[name], f"{name}_note": ROW_COUNT_NOTES[name]}
 
 
+# cdexp 979739e: recycle-bin's removed (when an item whose contents are gone left the bin, from the change journal)
+# and removed_how ("purged: the change journal's FILE_DELETE of ...", or "renamed out of the bin to ..."). Checked on a
+# real image: 16 items purged within 0.12 s were one emptying of the bin. Purged items whose removed times lie within
+# BIN_EMPTIED_SECONDS of the first of their group are counted together; a group of two or more is given, its count
+# only (removed_how quotes a path: evidence, matched by its fixed start only).
+BIN_EMPTIED_SECONDS = 2.0
+BIN_PURGED_MARK = "purged"
+BIN_EMPTIED_NOTE = ("bin_emptied counts, for each group of two or more Recycle Bin items purged within 2 s of each "
+                    "other (removed_how starting \"purged\", by their removed times), how many it holds: an inference "
+                    "from the change journal's times, the bin emptied, or the items deleted from it, at once. "
+                    "cdexp_job_results with where " + json.dumps({"removed_how": {"prefix": "purged"}})
+                    + " reads them with their removed times; report each group with its time")
+_ISO_SECONDS = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(?:Z|[+-]00:?00)?")
+
+
+def _removed_seconds(value: Any) -> float | None:
+    """A removed time (cdexp's ISO 8601 UTC, any number of fraction digits) as seconds since 1970, or None."""
+    found = _ISO_SECONDS.fullmatch(value) if isinstance(value, str) else None
+    if not found:
+        return None
+    try:
+        whole = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+    return whole + (float("0" + found[2]) if found[2] else 0.0)
+
+
+def _bin_purged(rows: list[Any]) -> dict[str, list[float]]:
+    times = []
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("removed_how"), str) \
+                and row["removed_how"].startswith(BIN_PURGED_MARK):
+            seconds = _removed_seconds(row.get("removed"))
+            if seconds is not None:
+                times.append(seconds)
+    return {"bin_purged": times}
+
+
+def _bin_groups(times: list[float]) -> list[int]:
+    """The sizes of the groups of two or more purge times within BIN_EMPTIED_SECONDS of their group's first, in time
+    order."""
+    groups: list[int] = []
+    start, size = None, 0
+    for t in sorted(times):
+        if start is not None and t - start <= BIN_EMPTIED_SECONDS:
+            size += 1
+            continue
+        if size > 1:
+            groups.append(size)
+        start, size = t, 1
+    if size > 1:
+        groups.append(size)
+    return groups
+
+
+# Round r1104, item 8: prefetch's files column came back null in two runs, and only cdexp's summary text ("--files lists
+# them") said why. Where cdexp declares prefetch-files and the job was not run with files, a page whose rows shown all
+# have files null says how to get them.
+PREFETCH_FILES_FEATURE = "prefetch-files"
+PREFETCH_FILES_NOTE = ("files is null on these rows because this prefetch job ran without files: cdexp lists the files "
+                       "each program loaded only when prefetch runs with options files: true (at most 1024 a row; "
+                       "files_total counts them here). Run it again with files: true, and name (or path) for the "
+                       "programs wanted, since the lists are long")
+
+
+async def _prefetch_files_note(job_id: str, known: set[Any], columns: list[str] | None,
+                               shown: list[Any]) -> dict[str, str]:
+    if "files" not in known or (columns and "files" not in columns) or (_job_options.get(job_id) or {}).get("files") \
+            or not shown or any(isinstance(r, dict) and r.get("files") is not None for r in shown):
+        return {}
+    try:
+        declared = PREFETCH_FILES_FEATURE in (await _features() or [])
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        declared = False
+    return {"files_note": PREFETCH_FILES_NOTE} if declared else {}
+
+
+# Round r1104, item 9: in 2 runs the Hacking Case's capture was read with columns that left out http, and the form
+# posts' bodies were seen only once the agent asked for http. On a pcap job's first page whose columns leave http out,
+# where the job has form posts (form_posts, _row_counts), the call that reads them with http rides beside
+# substance_left_out (which names the column, not the rows).
+FORM_POSTS_COLUMNS = ["first", "source", "destination", "name", "request", "status", "http"]
+FORM_POSTS_READ_WHY = ("this capture has form posts (form_posts) and these columns leave out http, which holds each "
+                       "post's body preview: this where reads the posts with it")
+
+
+async def _form_posts_read_with(job_id: str, rows: list[Any], total: Any, known: set[Any]) -> dict[str, Any]:
+    counted = await _row_counts(job_id, "pcap", rows, total)
+    posts = counted.get("form_posts") or counted.get("form_posts_at_least")
+    if not posts:
+        return {}
+    return {"form_posts": posts, "read_with": {
+        "tool": "cdexp_job_results", "arguments": {"job_id": job_id, "where": json.loads(json.dumps(FORM_POSTS_WHERE)),
+                                                   "columns": [c for c in FORM_POSTS_COLUMNS if c in known]},
+        "why": FORM_POSTS_READ_WHY}}
+
+
+FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, and count is the rows it kept from "
+                                "before the cancel (partial_rows): not the whole result, and its other flags, marked "
+                                "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
+FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
 ROW_COUNT_NOTES = {"login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE}
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
@@ -11256,7 +11610,24 @@ async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
             text += "; the job is still running: wait with cdexp_job_status"
         elif job.get("status") in ("error", "cancelled"):
             text += f"; the job ended with status {job['status']}: {_scrub(_visible(str(job.get('message', ''))))}"
+            if job["status"] == "cancelled" and await _declared(ANALYSIS_PARTIAL_FEATURE):
+                text += PARTIAL_NONE  # cdexp 2f07dd5 serves a cancelled job's rows: this one kept none
     return text
+
+
+def _partial(job: Any) -> bool:
+    """Whether a job is a cancelled analysis that kept rows (cdexp 2f07dd5's partial_rows)."""
+    return isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "cancelled" \
+        and isinstance(job.get("partial_rows"), int) and not isinstance(job["partial_rows"], bool) \
+        and job["partial_rows"] >= 0
+
+
+async def _declared(feature: str) -> bool:
+    """Whether cdexp declares feature; False when that cannot be read."""
+    try:
+        return feature in (await _features() or [])
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return False
 
 
 def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
@@ -11264,14 +11635,17 @@ def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
     36, item 1a): job IDs, kinds, places and row counts only."""
     unread: list[dict[str, Any]] = []
     for job in jobs if isinstance(jobs, list) else []:
-        if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "done"):
+        if not (isinstance(job, dict) and job.get("kind") == "analysis"
+                and (job.get("status") == "done" or _partial(job))):
             continue
         job_id = f"{generation}-{job.get('id')}"
+        # A cancelled job's result.rows is its partial_rows (cdexp 2f07dd5 sets both).
         rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
         if job_id in _runs and isinstance(rows, int) and not isinstance(rows, bool) and rows > 0 \
                 and not _results_read.get(job_id):
             unread.append({"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"),
-                           "volume": job.get("volume"), "rows": rows})
+                           "volume": job.get("volume"), "rows": rows,
+                           **({"partial": True} if _partial(job) else {})})  # cdexp 2f07dd5: cancelled, rows kept
     return unread
 
 
@@ -11321,7 +11695,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     Windows' burning working files in a journal, what only a shadow copy's or only the live volume's google-drive job
     holds, Outlook messages only Windows Search's index holds, the System log's cdrom records, large clock jumps and
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
-    recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files;
+    recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files,
+    Recycle Bin items purged at once, and a cancelled analysis's kept rows (its flags then marked partial);
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read, offered_not_run
     the analyses next_calls offered that no run covers. Fixed words and counts only, no evidence text; each flag's words are
@@ -11336,7 +11711,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     unread = _unread_of(jobs, generation)
     checked = 0
     for job in jobs if isinstance(jobs, list) else []:
-        if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "done"):
+        if not (isinstance(job, dict) and job.get("kind") == "analysis"
+                and (job.get("status") == "done" or _partial(job))):  # cdexp 2f07dd5: its flags marked partial
             continue
         job_id = f"{generation}-{job.get('id')}"
         if job_id not in _runs:
@@ -11461,8 +11837,8 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     job, waited = await _waited(await _job(job_id), wait_seconds, ctx)
     job = _shown(await _finished(job))
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
-    unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" else {}
-    failures = {k: job[k] for k in READ_FAILURES_TOP if isinstance(job, dict) and k in job}
+    unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
+    failures = {k: job[k] for k in PARTIAL_TOP + READ_FAILURES_TOP if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited)}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
@@ -11518,14 +11894,15 @@ def _forget_offers_covered(generation: str, known: list[KnownRun]) -> None:
 
 def _forget_jobs(tagged: set[str]) -> None:
     """Drop what this server keeps of cleared jobs (tagged IDs), in every per-job memory."""
-    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _flag_failed):
+    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _flag_failed,
+                   _notes_given):
         for job_id in tagged:
             memory.pop(job_id, None)
     for job_id in tagged:
         if job_id in _exports and _exports[job_id].done():
             del _exports[job_id]
     for memory, at in ((_burn_noted, 0), (_job_wanted, 1), (_burn_files_cache, 1), (_row_counts_cache, 1),
-                       (_job_offers, 1)):
+                       (_job_offers, 1), (_where_pages, 0)):
         for key in [k for k in memory if isinstance(k, tuple) and len(k) > at and str(k[at]) in tagged]:
             del memory[key]
     _recovered_started[:] = [j for j in _recovered_started if j not in tagged]
@@ -11907,7 +12284,8 @@ async def cdexp_job_results(
         "Only the job's column names and its row count (total), no rows: what columns, where and distinct "
         "take"))] = False,
 ) -> dict[str, Any]:
-    """A page of a finished analysis's rows, with its columns, total row count and summary (coverage,
+    """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
+    columns, total row count and summary (coverage,
     notes, and the text the CLI prints besides the rows). With where, this server reads up to 50,000 of the
     job's rows and pages the matching ones: matched counts them, rows_read says how many rows were read, and
     capped is true when the job has more rows than were read (timed_out too when matching took over 60 s);
@@ -11947,6 +12325,9 @@ async def cdexp_job_results(
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
+    if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
+            and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
+        failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
         failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"))}
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
@@ -11987,6 +12368,7 @@ async def cdexp_job_results(
             epoch = {"where_epoch_columns": converted, "where_epoch_note": WHERE_EPOCH_NOTE}
     extra: dict[str, Any] = {}
     ahead: dict[str, Any] = {}
+    skipped: dict[str, Any] = {}
     if scan:
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
@@ -12041,15 +12423,21 @@ async def cdexp_job_results(
         if where and read and found.count == read:  # round 37, item 4
             extra["where_kept_all_note"] = WHERE_KEPT_ALL_NOTE
         if where and offset and distinct is None and not count_only:  # round 38, item 4
-            extra["offset_where_note"] = OFFSET_WHERE_NOTE.format(offset=offset)
+            # Round r1104, item 5: the note came after the rows, and an offset left over from an unfiltered page
+            # skipped matches twice more. Unless an earlier page of this job with this where (and rows_from) gave
+            # this offset as its next_offset, the skipped count and the note come first.
+            if offset not in _where_pages.get(_where_page_key(f"{await client.generation()}-{number}", where,
+                                                              rows_from), ()):
+                skipped = {"skipped_matches": min(offset, found.count),
+                           "offset_where_note": OFFSET_WHERE_NOTE.format(offset=offset)}
         count = found.count
         if distinct is not None:
             out = {"_untrusted": UNTRUSTED, **failures, **ahead, "analysis": page.get("analysis"), "total": total,
                    **extra,
                    # Without where, first_offset is the job's row (offset reads it); with where, a matching row's
                    # place among those from rows_from (the same where and rows_from read it).
-                   "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
-                                                       rows_from if where is None else 0),
+                   "distinct": _scrub_cells(await asyncio.to_thread(found.distinct_values, offset, limit,
+                                                                    rows_from if where is None else 0)),
                    "distinct_note": DISTINCT_NOTE}
             # Repeated runs (2026-11-03), item 1: a browser-history job read through distinct (its urls' values, the
             # rows' substance) was listed unread by cdexp_flagged. A distinct page that gave values is a read; a
@@ -12096,6 +12484,14 @@ async def cdexp_job_results(
         if columns:
             extra["columns_default"] = columns
             extra["columns_note"] = COLUMNS_DEFAULT_NOTE
+    if columns and page.get("analysis") in COLUMNS_WITH:  # round r1104, item 3
+        added = [c for c in COLUMNS_WITH[page["analysis"]].get("likely_name", ())
+                 if "likely_name" in columns and c in known and c not in columns]
+        if added:
+            columns = [*columns, *added]
+            extra["columns_added"] = added
+            extra["columns_added_note"] = COLUMNS_ADDED_NOTE
+    rows = _scrub_cells(rows)  # round r1104, item 1: cdexp's per-item errors in cells can name the source
     whole = rows  # every column, for what is read of the rows shown once the page is fitted
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
@@ -12118,7 +12514,11 @@ async def cdexp_job_results(
         if cut:
             extra.update(values_cut=cut, values_cut_note=SQLITE_VALUES_NOTE)
     asked = len(rows)
-    rows = _fit(rows)
+    fit_budget = PAGE_BUDGET
+    if page.get("analysis") == "diff" and not offset and isinstance(page.get("summary"), dict) \
+            and isinstance(page["summary"].get("by_folder"), list):  # cdexp 5fbcffc: room for the folders shown
+        fit_budget -= _sent_bytes(_by_folder_cut(page["summary"], 0)[0].get("by_folder"))
+    rows = _fit(rows, fit_budget)
     if len(rows) < asked:  # complete-lists runs (2026-11-04), item 7: 79 of a limit of 104 came with no word why
         extra["stopped"] = "page_budget"
         extra["stopped_note"] = PAGE_BUDGET_STOP_NOTE.format(shown=len(rows), asked=asked)
@@ -12139,6 +12539,11 @@ async def cdexp_job_results(
         extra.update(_substance_left_out(page.get("analysis"), known, columns, shown, page.get("summary")))
         extra.update(_continued_left_out(page.get("analysis"), columns, shown))
     extra.update(_sticky_rows_note(page.get("analysis"), shown))
+    if page.get("analysis") == "prefetch":  # round r1104, item 8
+        extra.update(await _prefetch_files_note(job_id, known, columns, shown))
+    if page.get("analysis") == "pcap" and offset == 0 and columns and "http" not in columns \
+            and "http" in known:  # round r1104, item 9
+        extra.update(await _form_posts_read_with(job_id, [] if scan else whole, total, known))
     if offset == 0:  # round 27: the job's own rows, whatever where and columns show (and the page's, past them)
         extra.update(await _job_next_calls(job_id, None, None, page.get("analysis"), page.get("summary"), shown,
                                            scan_left if scan else None))
@@ -12175,6 +12580,9 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("unread_directories"), dict):
         summary, unread = _unread_cut(summary, offset)
         extra.update(unread)
+    if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("by_folder"), list):
+        summary, by_folder = _by_folder_cut(summary, offset)  # cdexp 5fbcffc
+        extra.update(by_folder)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -12198,6 +12606,12 @@ async def cdexp_job_results(
             extra["store_notes_left_out"] = len(summary["notes"]) - len(general)
             extra["store_notes_note"] = STORE_NOTES_NOTE
             page = {**page, "summary": {**summary, "notes": general}}
+    if page.get("analysis") == "mail" and not offset and isinstance(page.get("summary"), dict) \
+            and isinstance(page["summary"].get("notes"), list):  # round r1104, item 7
+        notes, again = _notes_once(f"{await client.generation()}-{number}", page["summary"]["notes"])
+        if again:
+            page = {**page, "summary": {**page["summary"], "notes": notes}}
+            extra.update(notes_given_before=again, notes_given_note=NOTES_GIVEN_NOTE)
     if isinstance(count, int) and count and offset >= count:
         extra["past_end_note"] = (f"offset {offset} is past the last {'matching ' if where else ''}row: there are "
                                   f"{count}, so the last is at offset {count - 1}")
@@ -12213,8 +12627,11 @@ async def cdexp_job_results(
                                          DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given))
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
     extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
-    out = {"_untrusted": UNTRUSTED, **failures, **ahead, **burn, **page, "offset": offset, "rows": rows, **extra,
-           "next_offset": end if end < count else None}
+    out = {"_untrusted": UNTRUSTED, **{k: failures[k] for k in PARTIAL_TOP if k in failures}, **skipped, **failures,
+           **ahead, **burn, **page, "offset": offset, "rows": rows,
+           **extra, "next_offset": end if end < count else None}
+    if where and out["next_offset"] is not None:  # round r1104, item 5: an offset this where's paging gave
+        _keep_where_page(_where_page_key(tagged, where, rows_from), out["next_offset"])
     if extra.get("timed_out"):
         out["capped_note"] = _timed_out_note()
     elif extra.get("capped"):
@@ -12262,6 +12679,31 @@ def _unread_cut(summary: dict[str, Any], offset: int) -> tuple[dict[str, Any], d
     return ({**rest, "unread_directories": shown} if not offset else rest), extra
 
 
+# cdexp 5fbcffc (feature diff-by-folder): summary.by_folder, up to 100 folders (their names evidence, under _untrusted
+# with the rest of the page), each {folder, total, added, removed, modified, moved, deleted, noise}. Cut to its first
+# BY_FOLDER_SHOWN (cdexp lists them most changes first), each folder name to UNREAD_KEY_CHARS, on the page at offset 0,
+# and left out after, with by_folder_count; the page is fitted with it (the rows give way).
+BY_FOLDER_SHOWN = 20
+BY_FOLDER_NOTE = ("the summary's by_folder counts this diff's changes by the folder they are in, cut to folder_depth "
+                  "levels below the root compared (each folder's total, each change and the noise), most changes "
+                  "first: by_folder_count says how many folders cdexp listed (at most 100); this page gives the first "
+                  f"{BY_FOLDER_SHOWN}, on the page at offset 0 only. The folder names are evidence. under (or root_a "
+                  "and root_b) on a new diff narrows to one of them")
+
+
+def _by_folder_cut(summary: dict[str, Any], offset: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    folders = summary["by_folder"]
+    rest = {k: v for k, v in summary.items() if k != "by_folder"}
+    extra: dict[str, Any] = {"by_folder_count": len(folders), "by_folder_note": BY_FOLDER_NOTE}
+    if offset:
+        return rest, extra
+    shown = [{**f, "folder": _cut_middle(f["folder"], UNREAD_KEY_CHARS)}
+             if isinstance(f, dict) and isinstance(f.get("folder"), str) else f for f in folders[:BY_FOLDER_SHOWN]]
+    if len(shown) < len(folders) or shown != folders[:BY_FOLDER_SHOWN]:
+        extra["by_folder_cut"] = True
+    return {**rest, "by_folder": shown}, extra
+
+
 DIFF_UNREAD_NOTE = ("the summary's unread_directories (each with the side, A or B, whose index could not read it) were "
                     "left out of this comparison: not_compared counts the entries under them, which are neither added, "
                     "removed nor the same. Rebuild that side's index with cdexp_index_volume rebuild: true, then run "
@@ -12306,7 +12748,8 @@ def _out_of_time_order(rows: list[Any]) -> bool:
 # Values agents pass back to other tools, never cut (review of round 22): refs and offsets (decimal strings above
 # 2^53), data runs, hashes, paths. By column name, and by value: a decimal number, or hex digits only (a hash).
 CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "data_runs", "runs", "md5", "sha1", "sha256", "sha512", "crc32",
-                             "crc", "hash", "id", "record", "usn"})
+                             "crc", "hash", "id", "record", "usn",
+                             "removed"})  # cdexp 979739e: recycle-bin's removed time (removed_how is cut as text)
 CELL_KEEP_ENDS = ("_ref", "offset", "_runs", "_hash", "_path", "_md5", "_sha1", "_sha256", "_crc32", "_id")
 _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
 
@@ -12741,8 +13184,25 @@ WHERE_KEPT_ALL_NOTE = ("every row read passed this where (matched equals rows_re
 # Round 38, item 4: an offset read off an unfiltered page (a row's place in the job), sent with a where, skipped the
 # matches before it twice, and once came back past the end.
 OFFSET_WHERE_NOTE = ("with where, offset counts the matching rows, not the job's: offset {offset} skipped the first "
-                     "{offset} matches (matched counts them all), so a row's place in the job's own pages is no offset "
-                     "here; next_offset goes on among the matches")
+                     "{offset} matches (matched counts them all; skipped_matches those left before this page), so a "
+                     "row's place in the job's own pages is no offset here; next_offset goes on among the matches. "
+                     "To read the matches from the first, call with offset 0; rows_from, not offset, moves through "
+                     "the job's own rows")
+# Round r1104, item 5: the next_offset each page with where gave, per job, where and rows_from: an offset among them is
+# that where's own paging, and needs no note.
+WHERE_PAGES_MAX = 1000
+_where_pages: dict[tuple[str, str, int], set[int]] = {}
+
+
+def _where_page_key(job_id: str, where: Any, rows_from: int) -> tuple[str, str, int]:
+    return job_id, json.dumps(where, sort_keys=True, default=lambda o: o.model_dump() if hasattr(o, "model_dump")
+                              else str(o)), rows_from
+
+
+def _keep_where_page(key: tuple[str, str, int], next_offset: int) -> None:
+    _where_pages.setdefault(key, set()).add(next_offset)
+    while len(_where_pages) > WHERE_PAGES_MAX:
+        del _where_pages[next(iter(_where_pages))]
 
 
 def _capped_note(kind: Any) -> str:
@@ -13335,7 +13795,15 @@ async def cdexp_job_result_text(
     # Round 23: a blind examination's check-image report, as text, printed the E01's labels that disk_info hides. Each
     # line is blinded as _blind_info blinds the summary; offsets stay cdexp's, and the line offset starts inside is
     # read from its start (the bytes before it are read and discarded anyway).
-    blind = _hide_sources() and (await _job(job_id)).get("analysis") == "check-image"
+    try:
+        job = await _job(job_id)
+    except Exception:  # noqa: BLE001 - as before, a blind check-image report needs it: asked again below
+        job = None
+    blind = _hide_sources() and (job if job is not None else await _job(job_id)).get("analysis") == "check-image"
+    job = job or {}
+    # cdexp 2f07dd5: a cancelled job's text is of the rows it kept, said first.
+    partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} \
+        if _partial(job) and await _declared(ANALYSIS_PARTIAL_FEATURE) else {}
     back = min(offset, BLIND_BACK) if blind else 0
     # cdexp's result download has no range: the bytes before offset are read and discarded.
     data, more = await client.download(("jobs", number, "result", "download"), ticket, offset - back,
@@ -13343,12 +13811,16 @@ async def cdexp_job_result_text(
     head, data = data[:back], data[back:]
     head_known = back == offset or b"\n" in head
     head = head[head.rfind(b"\n") + 1:]
+    scrub = _cell_scrubber()
 
     def shown(data: bytes, more: bool) -> dict[str, Any]:
         if more and format != "json" and b"\n" in data:
             data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
         text = _blind_lines(head, data, head_known) if blind else data
-        out = {"_untrusted": UNTRUSTED, "format": format, "offset": offset, "bytes": len(data), "truncated": more,
+        if scrub is not None:  # round r1104, item 1: any report can quote cdexp's per-item errors
+            text = scrub(text.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+        out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
+               "truncated": more,
                "next_offset": offset + len(data) if more else None, **_encode(text)}
         if offset:
             out["offset_note"] = RESULT_OFFSET_NOTE
