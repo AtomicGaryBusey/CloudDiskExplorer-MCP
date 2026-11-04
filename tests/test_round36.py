@@ -66,8 +66,7 @@ async def test_a_finished_job_never_read_is_listed_unread(call, monkeypatch):
     assert (await call("cdexp_flagged"))["unread"][0]["job_id"] == "1-1"
     await call("cdexp_job_results", job_id="1-1", columns_only=True)
     await call("cdexp_job_results", job_id="1-1", count_only=True)
-    await call("cdexp_job_results", job_id="1-1", distinct="source")
-    assert "unread" in await call("cdexp_flagged")
+    assert "unread" in await call("cdexp_flagged")  # repeated runs (2026-11-03): a distinct page is a read now
     await call("cdexp_job_results", job_id="1-1", where={"large": True}, limit=1)
     out = await call("cdexp_flagged")
     assert "unread" not in out and "unread_note" not in out

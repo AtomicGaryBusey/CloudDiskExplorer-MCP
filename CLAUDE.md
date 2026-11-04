@@ -1419,6 +1419,33 @@ before relying on it. When it was created, it matched an independent `ast` count
     - RUNS_MAX was defined twice, and the later 4096 (the range tools' runs) had replaced the 1000 that capped `_runs`,
       and capped `_probed_pace` too. Now `RUNS_KEPT` (1000) caps `_runs`, `PROBED_PACE_KEPT` (256) `_probed_pace`, and
       `RUNS_MAX` (4096) is the range tools' alone.
+- **Repeated runs (2026-11-03)** (`tests/test_repeat1.py`; 30 mutants, all killed after four survivors got cases; the
+  script is `rep/mutate.py` in the session scratchpad). 18 runs (3 of each case) on one build, server 9bda840, with
+  cdexp moving from 16f2f91 to c2cd0a0 (no case read a file system that changed). Asked coverage averaged 93% (90-94%;
+  rounds 33-38: 85%, 77-96%); 22 of the 26 asked findings were right in 3 of 3 runs. Every asked miss was read but not
+  reported (long lists: Q23's renames, the key mails, Q49's record fields, a mail preview cut at 120 characters). 0
+  invented facts. Two reports read a journal lifecycle's created time as a rename's. The eval data (runs, scores) now
+  lives in `~/CloudDiskExplorer-evaldata`. From its friction:
+  - cdexp_flagged's `unread` named a browser-history job read through `distinct` (two runs). A distinct page that listed
+    values marks the job read; a distinct that listed none, and count_only (a number, with or without where), do not.
+  - Prefetch's refusal said "1.2 s a file ... about 5 minutes" (search_files' time a file); the confirmed jobs read the
+    desktop's 232 .pf files from archive.org in 980, 808 and 424 s (4.2, 3.5, 1.8 s a file). The estimate is now "an
+    estimated N minutes" at, in order: a finished prefetch job's own time a file on the disk (`_prefetch_pace`:
+    finished less started by its rows, at least FILES_PACE_MIN files), search_files' measured time a file, else
+    `PREFETCH_FILE_SECONDS` (3 s, "it varies with the source's pace"). cdexp has no list-only prefetch mode, so the
+    refusal (`PREFETCH_NAMES_ONLY`), the cost note and the help point at cdexp_find with pattern "*.pf" under
+    /Windows/Prefetch (the programs with a Prefetch file, reading none), then prefetch with name.
+  - cdexp d50c6fc (feature read-failures): a finished job's `read_failures` (on the job, and in its result's summary)
+    comes first, with READ_FAILURES_NOTE (fixed words: the job still says done, its results may miss data, the count may
+    include another job's, run it again), on cdexp_job_status (before unread_jobs), the started result's top, and every
+    cdexp_job_results page (rows, where, distinct, count_only); from the job alone when its result page cannot be read.
+    cdexp_flagged has flag `read_failures` (the count). r1's execution job had silently lost one user's UserAssist.
+  - cdexp cbd52a4 (feature journal-name-times): lifecycles' `name_times`, a JSON list aligned with names, in the journal
+    help. It is never cut on its own: where max_cell_chars cuts names (`_names_plan`, shared with `_cut_names_list`),
+    name_times is cut by the same plan, `TIMES_LEFT_OUT` standing where LIST_LEFT_OUT stands, so name_times[i] stays
+    names[i]'s; lists of different lengths are left whole.
+  - cdexp bb1fbde: mail's body_preview is up to 300 characters, cut at a word, ending in … where the text goes on (help and
+    README). max_cell_chars cuts it as any text (CELL_CUT_MARK after the cut); nothing here reads … specially.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

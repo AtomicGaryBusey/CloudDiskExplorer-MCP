@@ -300,6 +300,9 @@ It was last checked against cdexp `d17c205`.
 | kinds `xfs-deleted` and `xfs-log` (XFS only: refused here on another file system, as cdexp refuses them), named in XFS triage | `c8cb279`, `4b65132` (features of the same names) |
 | kind `yara` (YARA-X rules over the volume's files; `rules` is the rules' text, at most 1 MiB, `include` refused; a `cost_note`: each file is read whole) | `39ebedc` (feature `yara`) |
 | `cdexp_analysis_help` kind `collect` listing cdexp's built-in targets (`collect_targets`); collect `max_size`; diff `root_a` and `root_b`; check-archive `all`; `cdexp_export` `streams`; `cdexp_clear_jobs` | any build with the GUI API; `root_a` and `root_b` need `c2cd0a0` (feature `diff-roots`; refused without it, since a build from `350fb7d` to before `f44b238` ignores them and diffs the whole volumes) |
+| `read_failures` (reads that failed after every retry while a job ran) first on a finished job's status and on every page of its results, with a fixed note, and as a `cdexp_flagged` flag | `d50c6fc` (feature `read-failures`; an older build gives no count) |
+| journal lifecycles' `name_times` (when each name was first seen), cut by `max_cell_chars` as `names` is | `cbd52a4` (feature `journal-name-times`) |
+| mail `body_preview` up to 300 characters, cut at a word, ending in … where the text goes on (help text) | `bb1fbde` (no feature: an older build gives 120 characters, cut anywhere) |
 
 ## Changes that break older callers
 

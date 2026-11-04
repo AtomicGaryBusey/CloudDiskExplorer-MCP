@@ -286,11 +286,13 @@ async def test_the_burn_journal_offer_says_what_it_costs(monkeypatch):
 # -- 6: prefetch's refusal gives a time ----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("measured, words", [
-    (None, "The Prefetch folder holds 300 .pf files: at 1.2 s a file (a typical time over a network, an E01 or a "
-           "cloud disk), about 6 minutes; a local image is quicker. To read them all anyway, pass confirm_cost"),
+    # Repeated runs (2026-11-03), item 2: the default is 3 s a file, the estimate says so, and names-only follows.
+    (None, "The Prefetch folder holds 300 .pf files: at 3.0 s a file (a typical time over a network, an E01 or a "
+           "cloud disk; it varies with the source's pace), an estimated 15 minutes; a local image is quicker."
+           + srv.PREFETCH_NAMES_ONLY + " To read them all anyway, pass confirm_cost"),
     (0.1, "The Prefetch folder holds 300 .pf files: at 0.1 s a file (measured on this disk by an earlier search_files "
-          "here), about 1 minute; a local image is quicker."),
-    (0.001, "at 1.2 s a file (a typical time over a network"),  # review of 2bad18d: "0.0 s a file"
+          "here), an estimated 1 minute; a local image is quicker."),
+    (0.001, "at 3.0 s a file (a typical time over a network"),  # review of 2bad18d: "0.0 s a file"
 ])
 async def test_the_prefetch_refusal_gives_a_time(call, monkeypatch, measured, words):
     started = _runs(monkeypatch, 64 << 30, NEW, 300)

@@ -7997,7 +7997,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'had a matching name at any time (segment and sequence), the other filters still applied: its create under '
         'an earlier name, its renames and its delete under a later one. Lifecycles rows (cdexp df4a32f+) add '
         'hard_links: the names its HARD_LINK_CHANGE records give, names added to or taken from the file as hard '
-        'links (one file under several names).'
+        'links (one file under several names). name_times (journal-name-times, cdexp cbd52a4+): a JSON list in the '
+        'order of names, the time of the record where each name was first seen: a rename\'s own time (where the '
+        'journal still holds its record), not created or first; max_cell_chars cuts it as it cuts names.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -8108,7 +8110,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'else null, keeping pages small) and files_total, file, compressed. path: a path or a list of them (.pf '
         'files, or folders; default /Windows/Prefetch); files: bool; name (prefetch-names, cdexp f0b1ecb+): an '
         'executable name pattern or a list of them (* and ?, any case, such as "powershell*"): only the .pf files '
-        'named NAME.EXE-HASH.pf for them are read. Windows Server keeps none by default.'
+        'named NAME.EXE-HASH.pf for them are read. cdexp has no mode that lists them without reading: cdexp_find '
+        'with pattern "*.pf" under /Windows/Prefetch names them at once (which programs have one), then name reads '
+        'those that matter. Windows Server keeps none by default.'
     ),
     "execution": (
         'execution (any file system, cdexp ab27b9e+): program execution evidence, one row per entry: source, path, '
@@ -8384,8 +8388,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'headers, UTC), recipients (name, address, to/cc/bcc), delivered, submitted, created, modified (UTC), '
         'conversation_topic, attachments (names and sizes), attachment_count (null: not known, the attachment table '
         'lost, cdexp 1e8d2e7+; not zero), body_format (feature mail-bodies: '
-        'plain, html or rtf, the first form the message has, as text), body_length, body_preview (the first 120 '
-        'characters), body (only with bodies: true, the whole text up to 1 MiB: personal data, read it only as the '
+        'plain, html or rtf, the first form the message has, as text), body_length, body_preview (cdexp bb1fbde+: '
+        'up to 300 characters on one line, cut at a word, ending in … where the text goes on; before it, the first '
+        '120 characters, cut anywhere), body (only with bodies: true, the whole text up to 1 MiB: personal data, read it only as the '
         'question needs), identifier, note; the summary counts stores, messages and problems. path: a path or a list '
         'of them (.pst/.ost/.dbx or mbox files, or folders: every one under them; default every one the index has, live and '
         'deleted). mbox and .dbx rows have the same columns; orphan there also marks a message deleted from an mbox or .dbx that the file still holds (note says how much of its text survives). '
@@ -8811,7 +8816,9 @@ COST_NOTES = {
     "prefetch": ("prefetch reads every Prefetch file, which can take minutes over a network: follow the job with "
                  "cdexp_job_status (newer cdexp reports how many files it has read), and cancel it with "
                  "cdexp_cancel_job if needed (it stops between files). To read only some executables' "
-                 "files, give name (patterns such as [\"powershell*\", \"cmd.exe\"]; cdexp f0b1ecb+)"),
+                 "files, give name (patterns such as [\"powershell*\", \"cmd.exe\"]; cdexp f0b1ecb+); "
+                 "cdexp_find with pattern \"*.pf\" under \"/Windows/Prefetch\" lists which programs have one, "
+                 "reading none"),
 }
 EXIF_LARGE = 4 << 30  # bytes of a volume above which exif over the whole of it is worth a cost note
 SEARCH_STORES = frozenset({"file", "mapi15", "iehistory", "stickynotes", "csc"})
@@ -8924,17 +8931,43 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
 
 
 # Round 30, item 6: W10's prefetch refusal gave no time, and the confirmed run took about 6 minutes over a network.
+# Repeated runs (2026-11-03), item 2: the refusal said "1.2 s a file ... about 5 minutes" (SEARCH_FILE_SECONDS, a
+# search_files measurement) in all three runs of the Windows 10 desktop (an E01 read from archive.org), and the
+# confirmed jobs read its 232 .pf files in 980, 808 and 424 s: 4.2, 3.5 and 1.8 s a file, 3.2 on average. A prefetch
+# job reads each file whole, where search_files' time a file is besides its bytes. So the default is 3 s a file over a
+# network, and a finished prefetch job's own time a file on the disk (_prefetch_pace) comes before any other.
+PREFETCH_FILE_SECONDS = 3.0
+_prefetch_pace: dict[str, float] = {}  # disk -> seconds a file of the last finished prefetch job read on it
+PREFETCH_NAMES_ONLY = (" To see first which programs have a Prefetch file, cdexp_find with pattern \"*.pf\" and under "
+                       "\"/Windows/Prefetch\" lists them at once, reading none: each is named EXECUTABLE-HASH.pf. "
+                       "Then prefetch with name reads only those that matter.")
+
+
+def _keep_prefetch_pace(job: dict[str, Any], total: Any) -> None:
+    """A finished prefetch job's time a file (finished less started, by its rows: one a .pf file), kept for its disk
+    when it read at least FILES_PACE_MIN files."""
+    started, finished, disk = _number(job.get("started")), _number(job.get("finished")), job.get("disk")
+    if (isinstance(disk, str) and isinstance(total, int) and not isinstance(total, bool) and total >= FILES_PACE_MIN
+            and started is not None and finished is not None and finished > started):
+        _prefetch_pace[disk] = (finished - started) / total
+        while len(_prefetch_pace) > FLAGGED_MAX:
+            del _prefetch_pace[next(iter(_prefetch_pace))]
+
+
 def _prefetch_estimate(disk: str, count: int) -> str:
-    """The time a whole prefetch would take: its .pf files (the index's find) at the time a file measured here by an
-    earlier search_files (_file_seconds), else SEARCH_FILE_SECONDS, a typical time over a network."""
-    measured = _file_seconds.get(disk)
+    """The time a whole prefetch would take, estimated: its .pf files (the index's find) at the time a file an earlier
+    prefetch job took on this disk (_prefetch_pace), else one measured here by an earlier search_files
+    (_file_seconds), else PREFETCH_FILE_SECONDS, a typical time over a network."""
+    measured, pace = _prefetch_pace.get(disk), "measured on this disk by an earlier prefetch job here"
+    if measured is None or measured < PREFETCH_MEASURED_MIN:
+        measured, pace = _file_seconds.get(disk), "measured on this disk by an earlier search_files here"
     if measured is not None and measured < PREFETCH_MEASURED_MIN:
         measured = None  # review of 2bad18d: "0.0 s a file ... about 1 minutes"
-    each = measured if measured is not None else SEARCH_FILE_SECONDS
-    pace = ("measured on this disk by an earlier search_files here" if measured is not None else
-            "a typical time over a network, an E01 or a cloud disk")
-    return (f" The Prefetch folder holds {count} .pf files: at {each:.1f} s a file ({pace}), about "
-            f"{_minutes(count * each / 60)}; a local image is quicker.")
+    each = measured if measured is not None else PREFETCH_FILE_SECONDS
+    if measured is None:
+        pace = "a typical time over a network, an E01 or a cloud disk; it varies with the source's pace"
+    return (f" The Prefetch folder holds {count} .pf files: at {each:.1f} s a file ({pace}), an estimated "
+            f"{_minutes(count * each / 60)}; a local image is quicker." + PREFETCH_NAMES_ONLY)
 
 
 PREFETCH_MEASURED_MIN = 0.05  # seconds a file below which a measured time is not used (shown as 0.0 s)
@@ -9194,7 +9227,7 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP
+        top = {k: job[k] for k in READ_FAILURES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
             top.update(await _unread_jobs(but=str(job.get("id"))))
@@ -10025,6 +10058,28 @@ def _sticky_rows_note(analysis: Any, rows: list[Any]) -> dict[str, str]:
     return {}
 
 
+# Repeated runs (2026-11-03), item 4 (cdexp d50c6fc, feature read-failures): archive.org answered an E01's reads with
+# HTTP 500 past cdexp's retries, and an execution job left one user's UserAssist out while it still ended done (r1 of
+# the Windows 10 desktop); the agent took it as complete. cdexp now counts the reads that failed after every retry
+# while a job ran (read_failures, on the job and in its result's summary; counted per cdexp process, so another job's
+# failures at the same time count too). The count leads the finished job's status and every page of its results.
+READ_FAILURES_NOTE = ("read_failures: cdexp's count of reads from the disk's source that failed after every retry "
+                      "while this job ran (a server error, or the connection lost). The job still says done, but "
+                      "what those reads held may be missing from its results. cdexp counts failures across its "
+                      "process, so the count may include another job's, running at the same time. Run the analysis "
+                      "again, and compare, before taking its results as complete")
+READ_FAILURES_TOP = ("read_failures", "read_failures_note")
+
+
+def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
+    """read_failures (a count above 0, from the job or its result's summary) and its fixed note; none without one."""
+    for where in (job, summary):
+        count = _count(where.get("read_failures")) if isinstance(where, dict) else None
+        if count:
+            return {"read_failures": count, "read_failures_note": READ_FAILURES_NOTE}
+    return {}
+
+
 async def _finished(job: Any) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -10033,6 +10088,7 @@ async def _finished(job: Any) -> Any:
     if not (isinstance(job, dict) and job.get("status") == "done" and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
         return job
+    job = {**_read_failures(job, None), **job}  # repeated runs (2026-11-03), item 4: first, with its note
     try:
         page, _ = await client.get("jobs", await _job_in(str(job.get("id"))), "result",
                                    params={"offset": 0, "limit": FINISHED_ROWS})
@@ -10073,6 +10129,8 @@ async def _finished(job: Any) -> Any:
         out.update(_journal_listed(analysis, page.get("summary"), page.get("total")))  # round 36, item 5
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
+    elif analysis == "prefetch":
+        _keep_prefetch_pace(job, page.get("total"))  # repeated runs (2026-11-03), item 2
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
     elif analysis == "doc-meta":
@@ -10097,7 +10155,7 @@ async def _finished(job: Any) -> Any:
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
-    out = {**_sticky_found(analysis, rows, page.get("total")),
+    out = {**_read_failures(job, page.get("summary")), **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total")), **out}  # round 36, items 1-2
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
@@ -10128,6 +10186,7 @@ FLAG_NOTES = {
                           "this mail job's rows: kind search-index reads them (their subjects, times and senders, as "
                           "the index kept them)"),
     "cdrom_records": CDROM_TYPE_NOTE,
+    "read_failures": READ_FAILURES_NOTE,
 }
 FLAGGED_NOTE = ("flagged: for each analysis this server started in this cdexp gui and found done, the one-line findings "
                 "it attached to the job's result (notes holds each flag's words once): this server's own words and "
@@ -10170,6 +10229,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
     counted("mail_attachments", "mail_attachments", "mail_attachments_at_least")  # round 38, item 2
     flags += _summary_flags(out.get("analysis"), summary)
+    if _count(out.get("read_failures")):  # repeated runs (2026-11-03), item 4
+        flags.append({"flag": "read_failures", "count": out["read_failures"]})
     return flags
 
 
@@ -10301,8 +10362,8 @@ def _note_flags(out: dict[str, Any], summary: Any) -> None:
 # whose rows rode on a result shown (rows_here), is remembered; cdexp_flagged lists the finished, non-empty jobs this
 # server started that none read. Job IDs, kinds, places and row counts only.
 _results_read: dict[str, bool] = {}  # tagged job ID -> True once its rows were read
-UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose rows no cdexp_job_results call (nor "
-               "rows_here on a result) has given yet: their status message is a summary, not the rows; read each "
+UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose rows no cdexp_job_results call (a "
+               "page of rows, or of distinct values; nor rows_here on a result) has given yet: their status message is a summary, not the rows; read each "
                "one's rows (cdexp_job_results) before writing")
 
 
@@ -10816,7 +10877,8 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     job = _shown(await _finished(job))
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" else {}
-    result = {"_untrusted": UNTRUSTED, **unread, **job, **_wait_report(job, waited)}
+    failures = {k: job[k] for k in READ_FAILURES_TOP if isinstance(job, dict) and k in job}
+    result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited)}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
         if summary is not None:
@@ -11298,6 +11360,7 @@ async def cdexp_job_results(
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
+    failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),
                                                      *([distinct] if distinct is not None else [])]) if known else {}
@@ -11393,24 +11456,30 @@ async def cdexp_job_results(
             extra["offset_where_note"] = OFFSET_WHERE_NOTE.format(offset=offset)
         count = found.count
         if distinct is not None:
-            out = {"_untrusted": UNTRUSTED, **ahead, "analysis": page.get("analysis"), "total": total, **extra,
+            out = {"_untrusted": UNTRUSTED, **failures, **ahead, "analysis": page.get("analysis"), "total": total,
+                   **extra,
                    # Without where, first_offset is the job's row (offset reads it); with where, a matching row's
                    # place among those from rows_from (the same where and rows_from read it).
                    "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
                                                        rows_from if where is None else 0),
                    "distinct_note": DISTINCT_NOTE}
+            # Repeated runs (2026-11-03), item 1: a browser-history job read through distinct (its urls' values, the
+            # rows' substance) was listed unread by cdexp_flagged. A distinct page that gave values is a read; a
+            # count_only (a number, no row's text) is not, nor a distinct that listed none.
+            if out["distinct"].get("listed"):
+                _mark_read(f"{await client.generation()}-{number}")
             if extra.get("timed_out"):
                 out["capped_note"] = _timed_out_note()
             elif extra.get("capped"):
                 out["capped_note"] = _capped_note(page.get("analysis"))
             return out
     elif count_only:
-        return {"analysis": page.get("analysis"), "total": total, "matched": total, **_ignored(ignored)}
+        return {**failures, "analysis": page.get("analysis"), "total": total, "matched": total, **_ignored(ignored)}
     else:
         rows, count = page.get("rows", []), total
         extra.update(aliased)
     if count_only:
-        out = {**ahead, "analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
+        out = {**failures, **ahead, "analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
         if extra.get("timed_out"):
             out["capped_note"] = _timed_out_note()
         elif extra.get("capped"):
@@ -11549,7 +11618,7 @@ async def cdexp_job_results(
                                          DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given))
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
     extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
-    out = {"_untrusted": UNTRUSTED, **ahead, **burn, **page, "offset": offset, "rows": rows, **extra,
+    out = {"_untrusted": UNTRUSTED, **failures, **ahead, **burn, **page, "offset": offset, "rows": rows, **extra,
            "next_offset": end if end < count else None}
     if extra.get("timed_out"):
         out["capped_note"] = _timed_out_note()
@@ -11876,8 +11945,19 @@ def _cut_names_list(value: str, most: int) -> str | None:
         return None
     if not (isinstance(items, list) and items and all(isinstance(i, str) for i in items)):
         return None
+    plan = _names_plan(items, most)
+    if plan is None:
+        return value
+    middle, left = plan
+    shown = [items[0], *([LIST_LEFT_OUT.format(n=left)] if left else []), *(items[i] for i in middle), items[-1]]
+    return json.dumps(shown, ensure_ascii=False)
+
+
+def _names_plan(items: list[str], most: int) -> tuple[list[int], int] | None:
+    """Which names a cut of `items` within `most` characters keeps between the first and the last (their indexes,
+    contiguous up to the last), and how many it leaves out; None where the list is kept whole."""
     if len(items) <= 2:
-        return value  # review of 2bad18d: one name came back as [name, "[-1 names ...]", name]
+        return None  # review of 2bad18d: one name came back as [name, "[-1 names ...]", name]
     texts = [json.dumps(i, ensure_ascii=False) for i in items]
     marker = len(json.dumps(LIST_LEFT_OUT.format(n=len(items)), ensure_ascii=False)) + 2
     room = most - 2 - len(texts[0]) - len(texts[-1]) - 2 - marker
@@ -11891,8 +11971,32 @@ def _cut_names_list(value: str, most: int) -> str | None:
     dropped = sum(len(texts[i]) + 1 for i in range(1, 1 + left))
     if left > 0 and dropped <= marker:
         # Review of 2bad18d: never names dropped for a marker as long; past it, the cut is shorter than the value.
+        return None
+    return middle, left
+
+
+# Repeated runs (2026-11-03), item 5 (cdexp cbd52a4, feature journal-name-times): lifecycles' name_times, a JSON list
+# aligned with names (the time of the record where each name was first seen). Two DL PC reports read a lifecycle's
+# created time as its rename's. When names is cut, name_times is cut by the same plan, its marker standing where
+# names' marker stands, so that name_times[i] stays the time of names[i]; it is never cut on its own.
+TIMES_LEFT_OUT = ("[the times of the {n} names left out by this server's max_cell_chars" + CELL_CUT_MARK + "]")
+
+
+def _cut_name_times(value: Any, names: Any, most: int) -> Any:
+    """A lifecycle's name_times cut as its names cell is (_names_plan), or as it is where names is not cut, is no
+    list of text, or the two lists differ in length."""
+    try:
+        items, times = json.loads(names), json.loads(value)
+    except (TypeError, ValueError):
         return value
-    shown = [items[0], *([LIST_LEFT_OUT.format(n=left)] if left else []), *(items[i] for i in middle), items[-1]]
+    if not (isinstance(items, list) and items and all(isinstance(i, str) for i in items)
+            and isinstance(times, list) and len(times) == len(items)):
+        return value
+    plan = _names_plan(items, most)
+    if plan is None:
+        return value
+    middle, left = plan
+    shown = [times[0], *([TIMES_LEFT_OUT.format(n=left)] if left else []), *(times[i] for i in middle), times[-1]]
     return json.dumps(shown, ensure_ascii=False)
 
 
@@ -11947,7 +12051,11 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
         source = full[at] if full is not None and at < len(full) and isinstance(full[at], dict) else row
         shown = {}
         for key, value in row.items():
-            if isinstance(value, str) and len(value) > most and not _keep_cell(key, value):
+            if str(key) == "name_times":
+                # Cut only as names is (repeated runs, item 5): never on its own, so the two stay aligned.
+                if isinstance(row.get("names"), str) and len(row["names"]) > most:
+                    value = _cut_name_times(value, row["names"], most)
+            elif isinstance(value, str) and len(value) > most and not _keep_cell(key, value):
                 listed = _listed_entries(source, str(key)) if lists is not None and str(key) in JSON_LISTS else None
                 trimmed = _cut_list(source, str(key), most) if lists is not None and str(key) in JSON_LIST_CELLS \
                     else None
