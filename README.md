@@ -299,7 +299,7 @@ It was last checked against cdexp `d17c205`.
 | kinds `tcc`, `biome`, `quarantine`, `fsevents`, `persistence`, `installs`, `recent`, `ds-store`, `spotlight`, `unified-log` (macOS: privacy grants, Biome streams, download origins, FSEvents, launchd and background items, install history, recent items, .DS_Store records, Spotlight stores, unified logs or a `.logarchive`), named in APFS and HFS+ triage | `092b70e`, `4a1d6bd`, `3af6fff`, `e2139f7`, `2f486ad`, `8c37a46`, `10c912a`, `d6aaa7d`, `7c8dbb3`, `28f1cba` (features of the same names); installs `files` and `check` need `1245cf3` (feature `installs-files`) |
 | kinds `xfs-deleted` and `xfs-log` (XFS only: refused here on another file system, as cdexp refuses them), named in XFS triage | `c8cb279`, `4b65132` (features of the same names) |
 | kind `yara` (YARA-X rules over the volume's files; `rules` is the rules' text, at most 1 MiB, `include` refused; a `cost_note`: each file is read whole) | `39ebedc` (feature `yara`) |
-| `cdexp_analysis_help` kind `collect` listing cdexp's built-in targets (`collect_targets`); collect `max_size`; diff `root_a` and `root_b`; check-archive `all`; `cdexp_export` `streams`; `cdexp_clear_jobs` | any build with the GUI API (`root_a` and `root_b` from `f44b238`) |
+| `cdexp_analysis_help` kind `collect` listing cdexp's built-in targets (`collect_targets`); collect `max_size`; diff `root_a` and `root_b`; check-archive `all`; `cdexp_export` `streams`; `cdexp_clear_jobs` | any build with the GUI API; `root_a` and `root_b` need `c2cd0a0` (feature `diff-roots`; refused without it, since a build from `350fb7d` to before `f44b238` ignores them and diffs the whole volumes) |
 
 ## Changes that break older callers
 

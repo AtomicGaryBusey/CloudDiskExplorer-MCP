@@ -865,7 +865,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     list for done/running; `_covered`: same disk, volume and kind, every offered option, and beyond them only
     `COVERING_EXTRAS` (free, sort, hash, ...) or options left empty, so a narrower run (ids, a time window, since,
     summary, under, path, grep) never hides the offer; an error or cancel is offered again). Known gap: an analysis
-    started elsewhere (options unknown), or one past `RUNS_MAX`, covers only an offer with no options.
+    started elsewhere (options unknown), or one past `RUNS_KEPT`, covers only an offer with no options.
   - Review of be20d87: a next_call's kind needs a feature only if cdexp has one for it (`_why_declared`; `BASE_KINDS`,
     the analysis kinds not in NEWER_KINDS, such as journal, need none): journal-burn had never fired against a real
     cdexp, whose FEATURES has journal-names but no journal. The tests read cdexp's real FEATURES list.
@@ -1381,8 +1381,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     errors; one string is read as a list where cdexp takes a list, and unified-log's levels and kinds in any case.
     srum is in PATH_KINDS; fsevents and unified-log take one folder (`FOLDER_PATH_KINDS`, under read as path).
     installs `files`/`check` need `installs-files` (1245cf3), and check needs files. xfs-deleted and xfs-log are
-    refused here on a known non-XFS fs_type (`XFS_ONLY`; cdexp's own refusal raises a KeyError: its names table has no
-    xfs, ext, f2fs, reiserfs or exfat: to be reported to CDE). yara: `rules` is the text (cdexp's API body key; `rules_text` read as it), refused when
+    refused here on a known non-XFS fs_type (`XFS_ONLY`; until cdexp 1361808 its own refusal raised a KeyError, its
+    names table lacking xfs, ext, f2fs, reiserfs and exfat; it names every file system now). yara: `rules` is the text (cdexp's API body key; `rules_text` read as it), refused when
     blank, holding an `include "...` line, or with the other options over 1 MiB as httpx sends them (cdexp's
     MAX_BODY); max_size 1 to 4 GiB, timeout 1 to 3600, deleted include/exclude/only; always a `cost_note`
     (YARA_COST_NOTE, plus YARA_WIDE with no name, under or max_bytes, plus the network sentence). Matches are evidence.
@@ -1403,6 +1403,22 @@ before relying on it. When it was created, it matched an independent `ast` count
     (a boolean: the rows always hold every member, false only shortens the txt report).
   - Skipped: unlocking with a detached LUKS header (a header file is a new local-file path and a new kind of secret:
     owner decision).
+  - Review of bb93d39 (`tests/test_parity.py`, its end; mutants in the same script):
+    - D1: cdexp clears every job not running when the DELETE arrives, so a job running at the check that ended before
+      it was cleared unread. Now refused while any job runs, unless even_unread (CLEAR_RUNNING); with it, a job running
+      at the check and cleared is named in `cleared_while_checking` (never marked read).
+    - D2: offered_not_run listed offers that a cleared run had covered. `_forget_offers_covered` drops them first,
+      from the cleared runs as they were known (_runs, or cdexp's job list for one started elsewhere).
+    - D3: root_a and root_b need feature `diff-roots` (cdexp c2cd0a0); refused without it, since a cdexp from 350fb7d
+      to before f44b238 ignores them and diffs the whole volumes.
+    - D4: streams false is described as cdexp's cp --no-streams: it drops alternate data streams (NTFS, ReFS), UDF
+      named streams, $EA, a directory's hidden $DATA and a deduplicated file's before-recall copy
+      (files.exportable_extras).
+    - D5: srum's connectivity table is seconds connected per interface and profile (no remote endpoints); tcc's access
+      is allowed, denied, limited or unknown; after a clear, INDEX_WARNING_CLEARED says the index job was cleared.
+    - RUNS_MAX was defined twice, and the later 4096 (the range tools' runs) had replaced the 1000 that capped `_runs`,
+      and capped `_probed_pace` too. Now `RUNS_KEPT` (1000) caps `_runs`, `PROBED_PACE_KEPT` (256) `_probed_pace`, and
+      `RUNS_MAX` (4096) is the range tools' alone.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

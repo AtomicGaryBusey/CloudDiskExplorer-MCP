@@ -259,6 +259,7 @@ FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 BROWSER_KINDS = ("visit", "search", "download")
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
+DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
 RESULT_FORMATS: dict[str, list[str]] = {
@@ -562,6 +563,11 @@ INDEX_WARNING = ("this volume's index, as this server last saw it built (index_j
                  "read unreadable_dirs directories, and what is under them is missing (see that job's "
                  "incomplete_note). An empty folder or a missing file may be one of them: rebuild the index with "
                  "cdexp_index_volume rebuild: true")
+# Review of bb93d39 (D5): after cdexp_clear_jobs, index_job answers no_job: the warning says so, not "see its note".
+INDEX_WARNING_CLEARED = ("this volume's index, as this server last saw it built (index_job, since cleared with "
+                         "cdexp_clear_jobs, so it answers no_job), is incomplete: cdexp could not read unreadable_dirs "
+                         "directories, and what is under them is missing from the index. An empty folder or a missing "
+                         "file may be one of them: rebuild the index with cdexp_index_volume rebuild: true")
 UNREAD_NOTE_WORDS = "could not be read when the index was built"  # cdexp's cli.unread_note
 NOT_READ_NOTE = ("this directory is one cdexp could not read while it built the index: it is listed as empty "
                  "because it was not read, not because it is empty")
@@ -621,8 +627,8 @@ def _index_warning(disk: str, volume: str, path: str | None = None) -> dict[str,
     known = _incomplete.get((disk, volume))
     if known is None:
         return {}
-    out: dict[str, Any] = {"index_warning": INDEX_WARNING, "index_job": known["index_job"],
-                           "unreadable_dirs": known["unreadable_dirs"]}
+    out: dict[str, Any] = {"index_warning": INDEX_WARNING_CLEARED if known.get("index_job_cleared") else INDEX_WARNING,
+                           "index_job": known["index_job"], "unreadable_dirs": known["unreadable_dirs"]}
     if path is not None and any(_same_path(path, p) for p in known["paths"]):
         out["not_read"], out["not_read_note"] = True, NOT_READ_NOTE
     return out
@@ -2648,14 +2654,14 @@ async def _job_next_calls(job_id: str, disk: Any, volume: Any, analysis: Any, su
 # pcap three times after a 0-row run, google-drive four times). The analyses this server started are remembered with
 # their disk, volume, kind and options, by tagged job ID (so per cdexp gui generation); cdexp's job list says which of
 # them are done or still running, and names analyses started elsewhere (their options unknown).
-RUNS_MAX = 1000
+RUNS_KEPT = 1000  # analyses remembered in _runs (review of bb93d39: RUNS_MAX, the range tools' 4096, had replaced it)
 _runs: dict[str, tuple[Any, Any, str, dict[str, Any]]] = {}
 RUN_COVERS = frozenset({"done", "running"})  # an error or a cancel leaves the call worth offering again
 
 
 def _remember_run(job_id: str, disk: Any, volume: Any, kind: str, options: dict[str, Any]) -> None:
     _runs[job_id] = (disk, volume, kind, json.loads(json.dumps(options, default=str)))
-    while len(_runs) > RUNS_MAX:
+    while len(_runs) > RUNS_KEPT:
         del _runs[next(iter(_runs))]
 
 
@@ -2693,7 +2699,7 @@ async def _analyses_run() -> list[tuple[Any, Any, Any, dict[str, Any] | None]]:
 # under one user's folder, search-index with grep) hid the call that would read what it missed. A run covers an offer
 # only with the offer's options, and beyond them only options that select nothing away (COVERING_EXTRAS), or ones
 # left at nothing (null, false, empty). Gap, by design: an analysis started elsewhere (its options unknown), and a run
-# this server has forgotten (past RUNS_MAX), cover only an offer that passes no options.
+# this server has forgotten (past RUNS_KEPT), cover only an offer that passes no options.
 COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractions", "keep_unresolved", "streams",
                              "old_pages", "history"})
 
@@ -4866,6 +4872,7 @@ SEARCH_LOCAL_RATE = 40_000_000
 SEARCH_SCAN_RATE = SEARCH_LOCAL_RATE
 # disk -> (bytes a second, bytes read) of its last probe: used where no search has measured the disk, and named as a
 # probe's, so a refused call does not read again (each probe costs up to PROBE_SECONDS).
+PROBED_PACE_KEPT = 256  # disks whose probed pace is kept (it had used RUNS_MAX, 4096)
 _probed_pace: dict[str, tuple[float, int]] = {}
 SEARCH_TOKEN_BINDS = ("The token binds this disk, volume and range (from start to the end of the disk or volume), "
                       "not the pattern: it confirms any search of that range")
@@ -5065,7 +5072,7 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
         probed, fresh = await _probe_pace(disk, volume, begin, span, max_seconds), True
         if probed is not None:
             _probed_pace[disk] = probed
-            while len(_probed_pace) > RUNS_MAX:
+            while len(_probed_pace) > PROBED_PACE_KEPT:
                 del _probed_pace[next(iter(_probed_pace))]
     if probed is not None:
         rate = min(probed[0], SEARCH_SCAN_RATE)
@@ -7305,7 +7312,7 @@ async def _triage_newer() -> list[str]:
 TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
     "windows": [
         ("srum", "srum (SRUM's SRUDB.dat: per program and user, about hourly, bytes sent and received, CPU and disk "
-                 "use, network connections)"),
+                 "use, time connected per network interface and profile)"),
         ("tasks", "tasks (scheduled tasks: their files and the registry's copy compared, hidden and removed ones)"),
     ],
     "macos": [
@@ -8429,7 +8436,7 @@ ANALYSIS_HELP: dict[str, str] = {
     "srum": (
         "srum (Windows, cdexp 266f902+, feature srum): the System Resource Usage Monitor's SRUDB.dat: per program "
         "and user, about hourly, bytes sent and received on each network interface, CPU cycles and bytes read and "
-        "written, and network connections (database, table, time, app, user, bytes_sent, bytes_received, interface, "
+        "written, and network connectivity: seconds connected per interface and profile, no remote endpoints (database, table, time, app, user, bytes_sent, bytes_received, interface, "
         "profile_id, connected_seconds, ...). path: a file or folder, or a list (default "
         "/Windows/System32/sru/SRUDB.dat); tables: a list of network, app, connectivity (default all). Times are UTC; "
         "rows are written about once an hour, so a time is when SRUM wrote the row, not the moment of use. Every "
@@ -8445,7 +8452,7 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "tcc": (
         "tcc (macOS, cdexp 092b70e+, feature tcc): every TCC.db's privacy grants, the machine's and each user's: "
-        "service (camera, microphone, full disk access, ...), client, client_type, access (allowed or denied), "
+        "service (camera, microphone, full disk access, ...), client, client_type, access (allowed, denied, limited or unknown), "
         "reason, last_modified, expired_at, requirement (the client's code requirement, decoded), scope, user. No "
         "options. A grant shows what was allowed, not that it was used. Client names are evidence: untrusted."
     ),
@@ -8570,7 +8577,8 @@ ANALYSIS_HELP: dict[str, str] = {
     "diff": (
         'diff: compare this volume (A) with another (B), for example a shadow copy or an older snapshot. other_disk: '
         'saved disk name (required); other_volume: label (required); only: list of "added", "removed", "modified", '
-        '"moved", "deleted". root_a, root_b: str (cdexp f44b238+: compare from this folder of side A, and of side '
+        '"moved", "deleted". root_a, root_b: str (feature diff-roots, cdexp c2cd0a0+, refused without it: compare '
+        'from this folder of side A, and of side '
         'B, so one folder is compared against another; a path that is not a folder there is refused by cdexp; '
         'without them, each side from its root, or from a Time Machine backup\'s own folder when the volume holds '
         'one). With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
@@ -9161,6 +9169,9 @@ async def cdexp_run_analysis(
         await _require(EXT_DELETED_TIMES_FEATURE, "8a0eb3b")
     if kind == "owner" and options.get("cluster"):
         await _require(OWNER_CLUSTER_FEATURE, "1ffcf63, declared in cda2cb9")
+    if kind == "diff" and {"root_a", "root_b"} & set(options):
+        # Review of bb93d39 (D3): a cdexp from 350fb7d to before f44b238 ignores them and diffs the whole volumes.
+        await _require(DIFF_ROOTS_FEATURE, "c2cd0a0")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
                            or {"moved", "deleted"} & set(options.get("only") or [])):
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
@@ -9385,8 +9396,9 @@ async def cdexp_export(
     deleted: Annotated[bool, Field(description=(
         "Also export deleted files found under a folder. A deleted file named in paths is always exported"))] = False,
     streams: Annotated[bool | None, Field(description=(
-        "false: export without NTFS alternate data streams (cdexp's cp --no-streams). Default: cdexp's, which "
-        "copies them beside their files"))] = None,
+        "false: cdexp's cp --no-streams: only the files' main data, without what is copied beside them as NAME[...]: "
+        "NTFS and ReFS alternate data streams, UDF named streams, NTFS extended attributes ($EA), a directory's "
+        "hidden $DATA, and a deduplicated file's before-recall copy. Default: cdexp's, which copies them"))] = None,
     wait_seconds: WaitSeconds = 0,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
@@ -10840,6 +10852,23 @@ CLEAR_FOLLOWING = ("this server is still following an export (its provenance log
                    "cdexp_list_jobs shows them done, a few seconds after")
 
 
+CLEAR_RUNNING = ("{n} job(s) are still running: cdexp clears every job not running when the clear reaches it, so one "
+                 "that ends in between would be cleared with its rows unread. Wait for them (cdexp_job_status), or "
+                 "pass even_unread: true")
+CLEARED_WHILE_CHECKING = ("cleared_while_checking: jobs that were running when this server checked and had ended when "
+                          "cdexp cleared them: their results were deleted with nothing having read them, and a call "
+                          "still following one gets no_job. Run the analysis again if its rows are needed")
+
+
+def _forget_offers_covered(generation: str, known: list[KnownRun]) -> None:
+    """Drop this generation's remembered offers that a cleared run covered (_run_covers), so that offered_not_run never
+    asks for work that was run and then cleared."""
+    if not known:
+        return
+    for key in [k for k in _offers if k[0] == generation and _run_covers(json.loads(k[1]), known)]:
+        del _offers[key]
+
+
 def _forget_jobs(tagged: set[str]) -> None:
     """Drop what this server keeps of cleared jobs (tagged IDs), in every per-job memory."""
     for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _flag_failed):
@@ -10861,27 +10890,51 @@ def _forget_jobs(tagged: set[str]) -> None:
                                       open_world_hint=False))
 @cdexp_errors
 async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
-        "Also clear finished jobs whose rows nothing has read (refused otherwise)"))] = False) -> dict[str, Any]:
+        "Also clear finished jobs whose rows nothing has read, and clear while jobs run (one that ends before the clear "
+        "reaches cdexp is cleared unread: cleared_while_checking names it). Refused otherwise"))] = False
+        ) -> dict[str, Any]:
     """Clear cdexp's finished jobs (done, failed or cancelled) and their stored results, to free memory and disk
     after a long session; running jobs are kept. Every job in this cdexp gui was started through this server. What
     this server kept of each cleared job (flags, unread marks, runs) is forgotten: call cdexp_flagged first."""
     if any(not task.done() for task in [*_exports.values(), *_index_followers.values()]):
         raise ToolError(CLEAR_FOLLOWING)
     before, _ = await client.get("jobs")
+    before = [j for j in (before if isinstance(before, list) else []) if isinstance(j, dict) and "id" in j]
     generation = await client.generation()
+    # Review of bb93d39 (D1): cdexp clears every job not running at the DELETE, so one running at this check that ends
+    # before it would be cleared unread: refused while any job runs, unless even_unread.
+    running = {str(j["id"]) for j in before if j.get("status") == "running"}
     if not even_unread:
         unread = _unread_of(before, generation)
         if unread:
             raise ToolError(CLEAR_UNREAD.format(n=len(unread)))
+        if running:
+            raise ToolError(CLEAR_RUNNING.format(n=len(running)))
     after, _ = await client.request("DELETE", "jobs")
     left = {str(j.get("id")) for j in (after if isinstance(after, list) else []) if isinstance(j, dict)}
-    cleared = [str(j["id"]) for j in (before if isinstance(before, list) else [])
-               if isinstance(j, dict) and "id" in j and str(j["id"]) not in left]
-    tagged = {f"{generation}-{j}" for j in cleared}
+    cleared = [j for j in before if str(j["id"]) not in left]
+    tagged = {f"{generation}-{j['id']}" for j in cleared}
+    # D2: the offers a cleared run covered were run: kept out of offered_not_run, from what was known of each run.
+    known: list[KnownRun] = []
+    for job in cleared:
+        job_id = f"{generation}-{job['id']}"
+        if job.get("kind") != "analysis" or job.get("status") not in RUN_COVERS:
+            continue
+        run = _runs.get(job_id)
+        known.append((job_id, job.get("disk"), job.get("volume"), job.get("analysis"), None, "done") if run is None
+                     else (job_id, *run[:3], run[3], "done"))
+    _forget_offers_covered(str(generation), known)
     _forget_jobs(tagged)
-    return {"_untrusted": UNTRUSTED, "cleared": sorted(tagged, key=lambda t: int(t.partition("-")[2]) if t.partition("-")[2].isdigit() else 0),
-            "kept": [_job_out(j, generation) for j in (after if isinstance(after, list) else [])],
-            "cleared_note": CLEARED_NOTE}
+    for key in [k for k, v in _incomplete.items() if str(v.get("index_job")) in tagged]:
+        _incomplete[key] = {**_incomplete[key], "index_job_cleared": True}  # D5: its job answers no_job now
+    order = sorted(tagged, key=lambda t: int(t.partition("-")[2]) if t.partition("-")[2].isdigit() else 0)
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "cleared": order,
+                           "kept": [_job_out(j, generation) for j in (after if isinstance(after, list) else [])],
+                           "cleared_note": CLEARED_NOTE}
+    raced = [f"{generation}-{j}" for j in sorted(running - left, key=lambda s: int(s) if s.isdigit() else 0)]
+    if raced:  # running at the check, ended before the DELETE: cleared with nothing having read them
+        out.update(cleared_while_checking=raced, cleared_while_checking_note=CLEARED_WHILE_CHECKING)
+    return out
 
 
 WHERE_IN_MAX = 100  # values in one where "in" list

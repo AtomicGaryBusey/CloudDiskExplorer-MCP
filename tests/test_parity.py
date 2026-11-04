@@ -31,7 +31,8 @@ RULES = 'rule r { strings: $a = "x" condition: $a }'
 def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_job_options", "_flag_checked", "_results_read", "_rows_here_given",
                  "_flag_failed", "_burn_noted", "_job_wanted", "_burn_files_cache", "_row_counts_cache", "_job_offers",
-                 "_index_jobs", "_tool_flags", "_exports", "_index_followers"):
+                 "_index_jobs", "_tool_flags", "_exports", "_index_followers", "_offers", "_incomplete",
+                 "_probed_pace"):
         monkeypatch.setattr(srv, name, {})
     monkeypatch.setattr(srv, "_recovered_started", [])
 
@@ -369,7 +370,11 @@ async def test_clear_jobs_clears_finished_jobs_and_forgets_them(call, monkeypatc
     srv._tool_flags[("match_hashes", "3-1", "3-3")] = {}
     srv._tool_flags[("match_hashes", "3-3", "2-1")] = {}
     srv._tool_flags[("accounts", "3-1", "x")] = {}
-    out = await call("cdexp_clear_jobs")
+    with pytest.raises(ToolFailed, match=r"1 job\(s\) are still running"):  # review of bb93d39 (D1)
+        await call("cdexp_clear_jobs")
+    assert ("DELETE", ("jobs",)) not in calls
+    out = await call("cdexp_clear_jobs", even_unread=True)
+    assert "cleared_while_checking" not in out  # 3-3 runs, and is kept
     assert ("DELETE", ("jobs",)) in calls
     assert out["cleared"] == ["3-1", "3-2", "3-4"] and [j["id"] for j in out["kept"]] == ["3-3"]
     assert out["cleared_note"] == srv.CLEARED_NOTE and out["_untrusted"] == srv.UNTRUSTED
@@ -465,8 +470,15 @@ async def test_diff_takes_root_a_and_root_b(call, monkeypatch):
         return {"pc", "old"}
 
     monkeypatch.setattr(srv, "_saved_names", saved)
-    _features(monkeypatch, [])
     base = {"other_disk": "old", "other_volume": "2"}
+    _features(monkeypatch, [])  # review of bb93d39 (D3): an older cdexp ignores them, so they are refused
+    for roots in ({"root_a": "/a"}, {"root_b": "/b"}):
+        with pytest.raises(ToolFailed, match="no diff-roots support.*c2cd0a0"):
+            await _run(call, "diff", {**base, **roots})
+    assert not sent
+    await _run(call, "diff", base)  # no roots: no feature needed
+    assert sent[-1][1] == base
+    _features(monkeypatch, [srv.DIFF_ROOTS_FEATURE])
     await _run(call, "diff", {**base, "root_a": "/Users/a", "root_b": "Backups.backupdb/m/2026/Data"})
     assert sent[-1][1] == {**base, "root_a": "/Users/a", "root_b": "Backups.backupdb/m/2026/Data"}
     for bad in (3, "", "  ", "x" * 4097, "a\0b", ["/a"]):
@@ -474,7 +486,9 @@ async def test_diff_takes_root_a_and_root_b(call, monkeypatch):
             await _run(call, "diff", {**base, "root_b": bad})
     with pytest.raises(ToolFailed, match="diff root_a: a folder's path on side A"):
         await _run(call, "diff", {**base, "root_a": None})
-    assert "root_a, root_b" in srv.ANALYSIS_HELP["diff"] and "f44b238" in srv.ANALYSIS_HELP["diff"]
+    help_ = srv.ANALYSIS_HELP["diff"]
+    assert "root_a, root_b" in help_ and "feature diff-roots, cdexp c2cd0a0+, refused without it" in help_
+    assert "ignores them" not in help_ and "diff-roots" in _real_features()
 
 
 async def test_check_archive_takes_all(call, monkeypatch):
@@ -488,6 +502,131 @@ async def test_check_archive_takes_all(call, monkeypatch):
         with pytest.raises(ToolFailed, match="check-archive all: true or false"):
             await _run(call, "check-archive", {"all": bad})
     assert "txt report" in srv.ANALYSIS_HELP["check-archive"]
+
+
+# -- Review of bb93d39 --------------------------------------------------------------------------------------------------
+
+def _live(monkeypatch, jobs, finish_after_get=()):
+    """cdexp's job list as it changes: a DELETE drops every job not running; the jobs in finish_after_get end (done,
+    with rows) right after the first GET reads the list."""
+    state = {"jobs": [dict(j) for j in jobs], "gets": 0}
+
+    async def get(*segments, params=None):
+        out = [dict(j) for j in state["jobs"]]
+        state["gets"] += 1
+        if state["gets"] == 1:
+            for job in state["jobs"]:
+                if job["id"] in finish_after_get:
+                    job.update(status="done", result={"rows": 50})
+        return out, {}
+
+    async def request(method, *segments, params=None, body=None):
+        assert (method, segments) == ("DELETE", ("jobs",))
+        state["jobs"] = [j for j in state["jobs"] if j["status"] == "running"]
+        return [dict(j) for j in state["jobs"]], {}
+
+    async def gen():
+        return 3
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "request", request)
+    monkeypatch.setattr(srv.client, "generation", gen)
+    return state
+
+
+async def test_d1_a_job_that_ends_during_the_clear_is_named_not_cleared_quietly(call, monkeypatch):
+    srv._runs["3-7"] = ("pc", "2", "evtx", {})
+    _live(monkeypatch, [_analysis(7, "running")], finish_after_get={7})
+    with pytest.raises(ToolFailed, match=r"1 job\(s\) are still running.*even_unread"):
+        await call("cdexp_clear_jobs")
+    _live(monkeypatch, [_analysis(7, "running")], finish_after_get={7})
+    out = await call("cdexp_clear_jobs", even_unread=True)
+    assert out["cleared"] == ["3-7"] and out["cleared_while_checking"] == ["3-7"]
+    assert out["cleared_while_checking_note"] == srv.CLEARED_WHILE_CHECKING
+    assert not srv._results_read.get("3-7")  # never counted as read
+    _live(monkeypatch, [_analysis(8, "running")])  # still running at the DELETE: kept, nothing raced
+    srv._runs["3-8"] = ("pc", "2", "evtx", {})
+    out = await call("cdexp_clear_jobs", even_unread=True)
+    assert out["cleared"] == [] and "cleared_while_checking" not in out and "3-8" in srv._runs
+
+
+async def test_d2_offers_a_cleared_run_covered_are_not_asked_for_again(call, monkeypatch):
+    covered = {"disk": "pc", "volume": "2", "kind": "evtx"}
+    other = {"disk": "pc", "volume": "2", "kind": "sticky-notes"}
+    elsewhere = {"disk": "pc", "volume": "2", "kind": "prefetch"}
+    for arguments in (covered, other, elsewhere):
+        srv._offers[("3", srv._offer_key(arguments))] = {**arguments, "why": "x"}
+    srv._offers[("2", srv._offer_key(covered))] = {**covered, "why": "an earlier cdexp gui"}
+    srv._runs["3-8"] = ("pc", "2", "evtx", {})
+    srv._results_read["3-8"] = True
+    started_elsewhere = {**_analysis(9), "analysis": "prefetch", "result": {"rows": 0}}  # not in _runs
+    _live(monkeypatch, [_analysis(8), started_elsewhere])
+    assert [o["kind"] for o in await srv._offered_not_run()] == ["sticky-notes"]
+    await call("cdexp_clear_jobs")
+    assert [o["kind"] for o in await srv._offered_not_run()] == ["sticky-notes"]
+    assert ("2", srv._offer_key(covered)) in srv._offers  # another generation's offers are not this clear's
+
+
+async def test_d2_a_failed_run_covered_nothing_and_its_offer_stays(call, monkeypatch):
+    covered = {"disk": "pc", "volume": "2", "kind": "evtx"}
+    srv._offers[("3", srv._offer_key(covered))] = {**covered, "why": "x"}
+    srv._runs["3-8"] = ("pc", "2", "evtx", {})
+    _live(monkeypatch, [_analysis(8, "error")])
+    await call("cdexp_clear_jobs")
+    assert [o["kind"] for o in await srv._offered_not_run()] == ["evtx"]
+
+
+async def test_d4_streams_description_reaches_the_schema():
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_export")
+    text = json.dumps(tool.input_schema["properties"]["streams"])
+    for words in ("cp --no-streams", "UDF named streams", "($EA)", "hidden $DATA", "before-recall"):
+        assert words in text, words
+
+
+def test_d5_srum_and_tcc_words():
+    assert "no remote endpoints" in srv.ANALYSIS_HELP["srum"] and "network connections" not in srv.ANALYSIS_HELP["srum"]
+    assert "network connections" not in srv.TRIAGE_PARITY["windows"][0][1]
+    assert "allowed, denied, limited or unknown" in srv.ANALYSIS_HELP["tcc"]
+
+
+async def test_d5_index_warning_after_its_job_is_cleared(call, monkeypatch):
+    srv._incomplete[("pc", "2")] = {"index_job": "3-4", "unreadable_dirs": 2, "paths": ["/a"]}
+    srv._incomplete[("pc", "3")] = {"index_job": "3-5", "unreadable_dirs": 1, "paths": []}
+    assert srv._index_warning("pc", "2")["index_warning"] == srv.INDEX_WARNING
+    _live(monkeypatch, [{"id": 4, "kind": "index", "status": "done"}, {"id": 5, "kind": "index", "status": "running"}])
+    await call("cdexp_clear_jobs", even_unread=True)
+    assert srv._index_warning("pc", "2")["index_warning"] == srv.INDEX_WARNING_CLEARED
+    assert srv._index_warning("pc", "2")["unreadable_dirs"] == 2  # the index itself is still incomplete
+    assert srv._index_warning("pc", "3")["index_warning"] == srv.INDEX_WARNING
+    assert "no_job" in srv.INDEX_WARNING_CLEARED and "incomplete_note" not in srv.INDEX_WARNING_CLEARED
+
+
+def test_runs_kept_and_runs_max_are_two_limits():
+    assert srv.RUNS_KEPT == 1000 and srv.RUNS_MAX == 4096 and srv.PROBED_PACE_KEPT == 256
+    for i in range(srv.RUNS_KEPT + 5):
+        srv._remember_run(f"3-{i}", "pc", "2", "evtx", {})
+    assert len(srv._runs) == srv.RUNS_KEPT and "3-0" not in srv._runs and f"3-{srv.RUNS_KEPT + 4}" in srv._runs
+
+
+async def test_probed_paces_are_kept_for_256_disks(monkeypatch):
+    for i in range(srv.PROBED_PACE_KEPT):
+        srv._probed_pace[f"d{i}"] = (1e6, 1 << 20)
+    monkeypatch.setattr(srv, "_search_pace", {})
+
+    async def size(disk, volume, begin):
+        return 4 << 30
+
+    async def remote(disk):
+        return "remote"
+
+    async def probe(*args):
+        return (1e6, 16 << 20)
+
+    monkeypatch.setattr(srv, "_range_size", size)
+    monkeypatch.setattr(srv, "_disk_place", remote)
+    monkeypatch.setattr(srv, "_probe_pace", probe)
+    await srv._search_too_costly("new", "2", 0, 4 << 30)
+    assert len(srv._probed_pace) == srv.PROBED_PACE_KEPT and "new" in srv._probed_pace and "d0" not in srv._probed_pace
 
 
 def test_descriptions_and_instructions_stay_within_what_is_read():
