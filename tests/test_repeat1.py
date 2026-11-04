@@ -45,9 +45,10 @@ async def test_a_distinct_page_with_values_counts_as_read(call, monkeypatch):
 async def test_a_finished_prefetch_job_sets_the_time_a_file(monkeypatch):
     rows = [{"executable": f"A{i}.EXE", "file": f"/Windows/Prefetch/A{i}.EXE-1.pf"} for i in range(10)]
     _job(monkeypatch, rows, "prefetch", ["prefetch"])
+    srv._remember_options("1-1", {})
     await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "prefetch", "disk": "pc",
                          "volume": "2", "result": {"rows": 10}, "started": 1000.0, "finished": 1042.0})
-    assert srv._prefetch_pace == {"pc": pytest.approx(4.2)}
+    assert srv._prefetch_pace == {"pc": (pytest.approx(4.2), 1042.0)}
     srv._prefetch_pace.clear()
     _job(monkeypatch, rows[:4], "prefetch", ["prefetch"])  # too few files to measure by
     await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "prefetch", "disk": "pc",
@@ -61,18 +62,26 @@ async def test_a_finished_prefetch_job_sets_the_time_a_file(monkeypatch):
     (4.2, None, "at 4.2 s a file (measured on this disk by an earlier prefetch job here), an estimated 21 minutes"),
     (4.2, 0.5, "at 4.2 s a file (measured on this disk by an earlier prefetch job here)"),  # the job's time first
     (None, 0.5, "at 0.5 s a file (measured on this disk by an earlier search_files here), an estimated 2 minutes"),
-    (0.001, 0.5, "at 0.5 s a file (measured on this disk by an earlier search_files here)"),
+    (0.001, 0.5, "at under 0.1 s a file (measured on this disk by an earlier prefetch job here), an estimated "
+                 "under a minute"),  # review of 1085ac1 (D1): kept however small
+    (None, 0.0, "at under 0.1 s a file (measured on this disk by an earlier search_files here), an estimated under "
+                "a minute"),
+    (0.09, None, "at under 0.1 s a file (measured on this disk by an earlier prefetch job here), an estimated under "
+                 "a minute"),
+    (0.1, None, "at 0.1 s a file (measured on this disk by an earlier prefetch job here), an estimated under a "
+                "minute"),
 ])
 async def test_the_prefetch_refusal_is_estimated_from_the_measured_time(call, monkeypatch, job, search, words):
     started = _runs(monkeypatch, 64 << 30, NEW, 300)
     if job is not None:
-        srv._prefetch_pace["meta"] = job
+        srv._prefetch_pace["meta"] = (job, 1.0)
     if search is not None:
         srv._file_seconds["meta"] = search
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind="prefetch")
     text = str(refused.value)
     assert words in text and srv.PREFETCH_NAMES_ONLY in text and not started
+    assert ("typical" in text) == (job is None and search is None)  # review of 1085ac1 (D1)
     assert text.index(srv.PREFETCH_NAMES_ONLY) < text.index(srv.PREFETCH_ANYWAY)
 
 
@@ -222,3 +231,111 @@ def test_name_times_as_cdexp_wrote_them_when_names_fit():
     row = {"names": json.dumps(NAMES[:3]), "name_times": compact}
     (cut,), _ = srv._cut_cells([row], 1000)
     assert cut["name_times"] == compact  # names fit: their times are not rewritten either
+
+
+# -- Review of 1085ac1 ---------------------------------------------------------------------------------------------------
+
+PF_ROWS = [{"executable": f"A{i}.EXE", "file": f"/Windows/Prefetch/A{i}.EXE-1.pf"} for i in range(12)]
+
+
+async def _prefetch_done(monkeypatch, summary, options, job_id="1-1", started=1000.0, finished=1980.0, **job):
+    _job(monkeypatch, PF_ROWS, "prefetch", ["prefetch"], summary={"notes": ["n"], **summary})
+    if options is not None:
+        srv._remember_options(job_id, options)
+    await srv._finished({"id": job_id, "kind": "analysis", "status": "done", "analysis": "prefetch", "disk": "pc",
+                         "volume": "2", "result": {"rows": len(PF_ROWS)}, "started": started, "finished": finished,
+                         **job})
+
+
+async def test_the_time_a_file_is_over_the_files_attempted(monkeypatch):
+    # D2: 232 .pf files attempted, 12 parsed (an unreadable file adds no row): 980 s is 4.2 s a file, not 81.7.
+    await _prefetch_done(monkeypatch, {"files": 232, "unreadable": 220}, {})
+    assert srv._prefetch_pace["pc"][0] == pytest.approx(980 / 232)
+
+
+@pytest.mark.parametrize("files", [True, "232", None])
+async def test_a_summary_without_a_file_count_falls_back_to_rows(monkeypatch, files):
+    await _prefetch_done(monkeypatch, {"files": files} if files is not None else {}, {})
+    assert srv._prefetch_pace["pc"][0] == pytest.approx(980 / 12)
+
+
+async def test_few_files_attempted_are_no_pace_even_with_more_rows(monkeypatch):
+    await _prefetch_done(monkeypatch, {"files": srv.FILES_PACE_MIN - 1}, {})
+    assert srv._prefetch_pace == {}
+    await _prefetch_done(monkeypatch, {"files": srv.FILES_PACE_MIN}, {})
+    assert srv._prefetch_pace["pc"][0] == pytest.approx(980 / srv.FILES_PACE_MIN)
+
+
+@pytest.mark.parametrize("options, job, summary", [
+    ({"name": ["cmd*"]}, {}, {}),  # name: its overhead weighs on few files
+    (None, {}, {}),  # a job started elsewhere: its options are not known
+    ({}, {"read_failures": 3}, {}),  # reads failed: its time is not the disk's
+    ({}, {}, {"read_failures": 2}),
+])
+async def test_no_pace_from_a_name_run_an_unknown_one_or_one_with_read_failures(monkeypatch, options, job, summary):
+    await _prefetch_done(monkeypatch, {"files": 232, **summary}, options, **job)
+    assert srv._prefetch_pace == {}
+
+
+async def test_only_a_newer_job_replaces_the_pace(monkeypatch):
+    await _prefetch_done(monkeypatch, {"files": 200}, {}, job_id="1-2", started=5000.0, finished=5400.0)
+    assert srv._prefetch_pace["pc"] == (pytest.approx(2.0), 5400.0)
+    # Reading an older job's status again leaves the newer measurement.
+    await _prefetch_done(monkeypatch, {"files": 200}, {}, job_id="1-1", started=1000.0, finished=1800.0)
+    assert srv._prefetch_pace["pc"] == (pytest.approx(2.0), 5400.0)
+    await _prefetch_done(monkeypatch, {"files": 200}, {}, job_id="1-3", started=6000.0, finished=6200.0)
+    assert srv._prefetch_pace["pc"] == (pytest.approx(1.0), 6200.0)
+
+
+def test_a_tiny_measured_pace_is_kept_and_worded_so():
+    srv._prefetch_pace["d"] = (0.01, 1.0)
+    text = srv._prefetch_estimate("d", 232)
+    assert "under 0.1 s a file (measured on this disk by an earlier prefetch job here)" in text
+    assert "an estimated under a minute" in text and "typical" not in text and "0.0 s" not in text
+    srv._prefetch_pace["d"] = (0.09, 1.0)  # 2,000 files at 0.09 s: 3 minutes, not "under a minute"
+    text = srv._prefetch_estimate("d", 2000)
+    assert "under 0.1 s a file" in text and "an estimated 3 minutes" in text
+    srv._prefetch_pace.clear()
+    srv._file_seconds["d"] = 0.02
+    text = srv._prefetch_estimate("d", 232)
+    assert "under 0.1 s a file (measured on this disk by an earlier search_files here)" in text
+    assert "typical" not in text
+
+
+def test_the_listing_pointer_gives_arguments_that_list_every_live_pf_file():
+    # D3: the refusal fires above PREFETCH_MANY files, more than find's default limit; deleted defaults to include.
+    import inspect
+    params = inspect.signature(srv.cdexp_find).parameters
+    assert {"limit", "deleted", "streams", "under", "pattern"} <= set(params)
+    assert params["limit"].default < 232 and params["deleted"].default == "include"
+    for text in (srv.PREFETCH_NAMES_ONLY, srv.ANALYSIS_HELP["prefetch"], srv.COST_NOTES["prefetch"]):
+        assert "limit 1000" in text and 'deleted "exclude"' in text and "streams false" in text, text
+        assert "at once" not in text
+
+
+def test_the_mail_preview_help_says_when_it_is_cut_at_a_word():
+    assert "cut at a word when one falls in its second half, with … when the text goes on" in srv.ANALYSIS_HELP["mail"]
+
+
+def test_name_times_follow_names_only_where_names_reads_as_a_list():
+    # _cut_names_list cuts names as a list only when it starts with "["; else names is cut as text, and name_times,
+    # cut by the plan, would no longer line up with it.
+    names = " " + json.dumps(NAMES)
+    row = {"names": names, "name_times": json.dumps(TIMES)}
+    (cut,), _ = srv._cut_cells([row], 300)
+    assert cut["name_times"] == row["name_times"]
+
+
+async def test_unreadable_jobs_carry_their_read_failures(call, monkeypatch):
+    _failed_job(monkeypatch, failures=5)
+    srv._flag_failed["1-1"] = None
+    out = await call("cdexp_flagged")
+    assert out["unreadable"] == ["1-1"]
+    assert out["unreadable_read_failures"] == {"1-1": 5} and out["read_failures_note"] == srv.READ_FAILURES_NOTE
+
+
+async def test_unreadable_jobs_without_read_failures_carry_none(call, monkeypatch):
+    _failed_job(monkeypatch, failures=None)
+    srv._flag_failed["1-1"] = None
+    out = await call("cdexp_flagged")
+    assert out["unreadable"] == ["1-1"] and "unreadable_read_failures" not in out and "read_failures_note" not in out

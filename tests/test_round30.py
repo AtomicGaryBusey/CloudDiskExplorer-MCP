@@ -291,8 +291,10 @@ async def test_the_burn_journal_offer_says_what_it_costs(monkeypatch):
            "cloud disk; it varies with the source's pace), an estimated 15 minutes; a local image is quicker."
            + srv.PREFETCH_NAMES_ONLY + " To read them all anyway, pass confirm_cost"),
     (0.1, "The Prefetch folder holds 300 .pf files: at 0.1 s a file (measured on this disk by an earlier search_files "
-          "here), an estimated 1 minute; a local image is quicker."),
-    (0.001, "at 3.0 s a file (a typical time over a network"),  # review of 2bad18d: "0.0 s a file"
+          "here), an estimated under a minute; a local image is quicker."),  # review of 1085ac1: 30 s
+    # Review of 2bad18d: never "0.0 s a file"; review of 1085ac1 (D1): the measured time is kept, as "under 0.1 s".
+    (0.001, "at under 0.1 s a file (measured on this disk by an earlier search_files here), an estimated under a "
+            "minute"),
 ])
 async def test_the_prefetch_refusal_gives_a_time(call, monkeypatch, measured, words):
     started = _runs(monkeypatch, 64 << 30, NEW, 300)

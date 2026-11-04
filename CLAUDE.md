@@ -1431,10 +1431,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Prefetch's refusal said "1.2 s a file ... about 5 minutes" (search_files' time a file); the confirmed jobs read the
     desktop's 232 .pf files from archive.org in 980, 808 and 424 s (4.2, 3.5, 1.8 s a file). The estimate is now "an
     estimated N minutes" at, in order: a finished prefetch job's own time a file on the disk (`_prefetch_pace`:
-    finished less started by its rows, at least FILES_PACE_MIN files), search_files' measured time a file, else
+    finished less started over cdexp's summary.files, else its rows), search_files' measured time a file, else
     `PREFETCH_FILE_SECONDS` (3 s, "it varies with the source's pace"). cdexp has no list-only prefetch mode, so the
     refusal (`PREFETCH_NAMES_ONLY`), the cost note and the help point at cdexp_find with pattern "*.pf" under
-    /Windows/Prefetch (the programs with a Prefetch file, reading none), then prefetch with name.
+    /Windows/Prefetch, limit 1000, deleted "exclude" and streams false (the programs with a Prefetch file, reading
+    none), then prefetch with name.
   - cdexp d50c6fc (feature read-failures): a finished job's `read_failures` (on the job, and in its result's summary)
     comes first, with READ_FAILURES_NOTE (fixed words: the job still says done, its results may miss data, the count may
     include another job's, run it again), on cdexp_job_status (before unread_jobs), the started result's top, and every
@@ -1446,6 +1447,25 @@ before relying on it. When it was created, it matched an independent `ast` count
     names[i]'s; lists of different lengths are left whole.
   - cdexp bb1fbde: mail's body_preview is up to 300 characters, cut at a word, ending in … where the text goes on (help and
     README). max_cell_chars cuts it as any text (CELL_CUT_MARK after the cut); nothing here reads … specially.
+  - Review of 1085ac1 (3 low defects and nits; 19 mutants, all killed; the script is `r1085/mutate.py` in the session
+    scratchpad):
+    - (D1) A measured time a file is used however small (PREFETCH_MEASURED_MIN is gone): one under 0.1 s had been
+      dropped for the 3 s network default, "typical over a network" against a measurement on the same disk. Now it reads
+      "under 0.1 s a file (measured on this disk ...)", and a total under 60 s "an estimated under a minute"; the
+      search_files time a file the same.
+    - (D2) The pace divides by cdexp's summary.files (run_prefetch's .pf files set out to read, unreadable ones too)
+      where it is an integer, else by rows: 12 rows of 232 files had given 81.7 s a file. It is kept only from a job this
+      server started without name (a job started elsewhere has unknown options), of at least FILES_PACE_MIN files, with
+      no read_failures, and finished later than the job the kept pace came from (`_prefetch_pace` holds the pace and
+      that finished time), so reading an older job's status again replaces nothing.
+    - (D3) The listing pointer said "at once", but the refusal fires above PREFETCH_MANY (150) files, find's default
+      limit is 200 (the desktop has 232) and deleted defaults to include: it now gives limit 1000, deleted "exclude" and
+      streams false, in the refusal, the cost note and the help.
+    - Nits: the mail help says body_preview is cut at a word when one falls in its second half (cdexp's
+      mailstore.preview: a space past limit // 2), with … when the text goes on; `_cut_name_times` cuts only a names
+      cell starting with "[", as `_cut_names_list` does (else names is cut as text and the times would not line up);
+      cdexp_flagged gives `unreadable_read_failures` ({job_id: count}, from the job list) and READ_FAILURES_NOTE for
+      unreadable jobs whose reads failed. `unreadable` stays a list of job IDs.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

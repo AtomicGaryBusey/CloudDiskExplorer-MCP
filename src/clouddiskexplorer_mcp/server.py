@@ -8111,7 +8111,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'files, or folders; default /Windows/Prefetch); files: bool; name (prefetch-names, cdexp f0b1ecb+): an '
         'executable name pattern or a list of them (* and ?, any case, such as "powershell*"): only the .pf files '
         'named NAME.EXE-HASH.pf for them are read. cdexp has no mode that lists them without reading: cdexp_find '
-        'with pattern "*.pf" under /Windows/Prefetch names them at once (which programs have one), then name reads '
+        'with pattern "*.pf" under /Windows/Prefetch (limit 1000, deleted "exclude", streams false) names them (which '
+        'programs have one), then name reads '
         'those that matter. Windows Server keeps none by default.'
     ),
     "execution": (
@@ -8389,7 +8390,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'conversation_topic, attachments (names and sizes), attachment_count (null: not known, the attachment table '
         'lost, cdexp 1e8d2e7+; not zero), body_format (feature mail-bodies: '
         'plain, html or rtf, the first form the message has, as text), body_length, body_preview (cdexp bb1fbde+: '
-        'up to 300 characters on one line, cut at a word, ending in … where the text goes on; before it, the first '
+        'up to 300 characters on one line, cut at a word when one falls in its second half, with … when the text goes '
+        'on; before it, the first '
         '120 characters, cut anywhere), body (only with bodies: true, the whole text up to 1 MiB: personal data, read it only as the '
         'question needs), identifier, note; the summary counts stores, messages and problems. path: a path or a list '
         'of them (.pst/.ost/.dbx or mbox files, or folders: every one under them; default every one the index has, live and '
@@ -8817,8 +8819,8 @@ COST_NOTES = {
                  "cdexp_job_status (newer cdexp reports how many files it has read), and cancel it with "
                  "cdexp_cancel_job if needed (it stops between files). To read only some executables' "
                  "files, give name (patterns such as [\"powershell*\", \"cmd.exe\"]; cdexp f0b1ecb+); "
-                 "cdexp_find with pattern \"*.pf\" under \"/Windows/Prefetch\" lists which programs have one, "
-                 "reading none"),
+                 "cdexp_find with pattern \"*.pf\" under \"/Windows/Prefetch\" (limit 1000, deleted \"exclude\", "
+                 "streams false) lists which programs have one, reading none"),
 }
 EXIF_LARGE = 4 << 30  # bytes of a volume above which exif over the whole of it is worth a cost note
 SEARCH_STORES = frozenset({"file", "mapi15", "iehistory", "stickynotes", "csc"})
@@ -8937,40 +8939,58 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
 # job reads each file whole, where search_files' time a file is besides its bytes. So the default is 3 s a file over a
 # network, and a finished prefetch job's own time a file on the disk (_prefetch_pace) comes before any other.
 PREFETCH_FILE_SECONDS = 3.0
-_prefetch_pace: dict[str, float] = {}  # disk -> seconds a file of the last finished prefetch job read on it
-PREFETCH_NAMES_ONLY = (" To see first which programs have a Prefetch file, cdexp_find with pattern \"*.pf\" and under "
-                       "\"/Windows/Prefetch\" lists them at once, reading none: each is named EXECUTABLE-HASH.pf. "
-                       "Then prefetch with name reads only those that matter.")
+# Review of 1085ac1 (D2): the time a file is the job's time over cdexp's summary.files (the .pf files it set out to
+# read, those it could not read too: an unreadable file adds no row, and 12 rows of 232 files had given 81.7 s a file),
+# else over its rows. Only a job this server started without name (its overhead weighs on few files), of at least
+# FILES_PACE_MIN files, with no read_failures, and finished later than the job the kept time came from: reading an
+# older job's status again does not replace a newer measurement. A job started elsewhere (options unknown) is not used.
+_prefetch_pace: dict[str, tuple[float, float]] = {}  # disk -> (seconds a file, finished) of the prefetch job it came from
+PREFETCH_NAMES_ONLY = (" To see first which programs have a Prefetch file, cdexp_find with pattern \"*.pf\", under "
+                       "\"/Windows/Prefetch\", limit 1000, deleted \"exclude\" and streams false lists them, reading "
+                       "none: each is named EXECUTABLE-HASH.pf. Then prefetch with name reads only those that matter.")
 
 
-def _keep_prefetch_pace(job: dict[str, Any], total: Any) -> None:
-    """A finished prefetch job's time a file (finished less started, by its rows: one a .pf file), kept for its disk
-    when it read at least FILES_PACE_MIN files."""
+def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any) -> None:
+    """A finished prefetch job's time a file (finished less started, over summary.files, else its rows), kept for its
+    disk under the rules above (review of 1085ac1, D2)."""
     started, finished, disk = _number(job.get("started")), _number(job.get("finished")), job.get("disk")
-    if (isinstance(disk, str) and isinstance(total, int) and not isinstance(total, bool) and total >= FILES_PACE_MIN
-            and started is not None and finished is not None and finished > started):
-        _prefetch_pace[disk] = (finished - started) / total
-        while len(_prefetch_pace) > FLAGGED_MAX:
-            del _prefetch_pace[next(iter(_prefetch_pace))]
+    options = _job_options.get(str(job.get("id")))
+    files = summary.get("files") if isinstance(summary, dict) else None
+    count = files if isinstance(files, int) and not isinstance(files, bool) else total
+    if not (isinstance(disk, str) and isinstance(count, int) and not isinstance(count, bool)
+            and count >= FILES_PACE_MIN and started is not None and finished is not None and finished > started):
+        return
+    if options is None or options.get("name") or _read_failures(job, summary):
+        return
+    kept = _prefetch_pace.get(disk)
+    if kept is not None and finished <= kept[1]:
+        return
+    _prefetch_pace[disk] = ((finished - started) / count, finished)
+    while len(_prefetch_pace) > FLAGGED_MAX:
+        del _prefetch_pace[next(iter(_prefetch_pace))]
+
+
+PREFETCH_TINY = 0.1  # seconds a file below which the time is given as "under 0.1 s" (it would show as 0.0)
 
 
 def _prefetch_estimate(disk: str, count: int) -> str:
     """The time a whole prefetch would take, estimated: its .pf files (the index's find) at the time a file an earlier
     prefetch job took on this disk (_prefetch_pace), else one measured here by an earlier search_files
-    (_file_seconds), else PREFETCH_FILE_SECONDS, a typical time over a network."""
-    measured, pace = _prefetch_pace.get(disk), "measured on this disk by an earlier prefetch job here"
-    if measured is None or measured < PREFETCH_MEASURED_MIN:
-        measured, pace = _file_seconds.get(disk), "measured on this disk by an earlier search_files here"
-    if measured is not None and measured < PREFETCH_MEASURED_MIN:
-        measured = None  # review of 2bad18d: "0.0 s a file ... about 1 minutes"
-    each = measured if measured is not None else PREFETCH_FILE_SECONDS
-    if measured is None:
+    (_file_seconds), else PREFETCH_FILE_SECONDS, a typical time over a network. Review of 1085ac1 (D1): a measured
+    time is used however small (a local image's), and one under PREFETCH_TINY is written "under 0.1 s a file"."""
+    kept = _prefetch_pace.get(disk)
+    if kept is not None:
+        each, pace = kept[0], "measured on this disk by an earlier prefetch job here"
+    elif _file_seconds.get(disk) is not None:
+        each, pace = _file_seconds[disk], "measured on this disk by an earlier search_files here"
+    else:
+        each = PREFETCH_FILE_SECONDS
         pace = "a typical time over a network, an E01 or a cloud disk; it varies with the source's pace"
-    return (f" The Prefetch folder holds {count} .pf files: at {each:.1f} s a file ({pace}), an estimated "
-            f"{_minutes(count * each / 60)}; a local image is quicker." + PREFETCH_NAMES_ONLY)
-
-
-PREFETCH_MEASURED_MIN = 0.05  # seconds a file below which a measured time is not used (shown as 0.0 s)
+    seconds = count * each
+    rate = "under 0.1 s" if each < PREFETCH_TINY else f"{each:.1f} s"
+    when = "under a minute" if seconds < 60 else _minutes(seconds / 60)
+    return (f" The Prefetch folder holds {count} .pf files: at {rate} a file ({pace}), an estimated "
+            f"{when}; a local image is quicker." + PREFETCH_NAMES_ONLY)
 
 
 # Round 30, item 1: W10 started check-image on a network-read E01 as its third call; it sat at chunk 0 of 1,638,400 for
@@ -10130,7 +10150,7 @@ async def _finished(job: Any) -> Any:
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
     elif analysis == "prefetch":
-        _keep_prefetch_pace(job, page.get("total"))  # repeated runs (2026-11-03), item 2
+        _keep_prefetch_pace(job, page.get("total"), page.get("summary"))  # repeated runs (2026-11-03), item 2
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
     elif analysis == "doc-meta":
@@ -10753,6 +10773,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     flagged: list[dict[str, Any]] = []
     not_checked: list[str] = []
     unreadable: list[str] = []
+    unreadable_failures: dict[str, int] = {}  # review of 1085ac1: the job list's read_failures of each unreadable job
     unread = _unread_of(jobs, generation)
     checked = 0
     for job in jobs if isinstance(jobs, list) else []:
@@ -10761,6 +10782,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         job_id = f"{generation}-{job.get('id')}"
         if job_id not in _runs:
             continue
+        if _count(job.get("read_failures")):
+            unreadable_failures[job_id] = job["read_failures"]
         if job_id not in _flag_checked:
             if job_id in _flag_failed:  # review of c035a91 (D3): checked once and not read: not tried again here
                 unreadable.append(job_id)
@@ -10800,6 +10823,9 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     if unreadable:
         out.update(unreadable=unreadable, unreadable_note=FLAGGED_UNREADABLE_NOTE)
     out = _flagged_fitted(out)
+    failures = {j: unreadable_failures[j] for j in out.get("unreadable", []) if j in unreadable_failures}
+    if failures:  # review of 1085ac1: a job whose result could not be read may be one whose reads failed
+        out.update(unreadable_read_failures=failures, read_failures_note=READ_FAILURES_NOTE)
     # Review of 349f274 (D3): a job checked between pages adds its flags among those already listed, so an offset taken
     # while any job was not checked skipped some. No next_offset then: the list is paged once every job is checked.
     if not_checked and (offset or out.get("flagged_left_out")):
@@ -11985,6 +12011,8 @@ TIMES_LEFT_OUT = ("[the times of the {n} names left out by this server's max_cel
 def _cut_name_times(value: Any, names: Any, most: int) -> Any:
     """A lifecycle's name_times cut as its names cell is (_names_plan), or as it is where names is not cut, is no
     list of text, or the two lists differ in length."""
+    if not (isinstance(names, str) and names.startswith("[")):
+        return value  # review of 1085ac1: _cut_names_list cuts only such a names cell as a list, so only then these
     try:
         items, times = json.loads(names), json.loads(value)
     except (TypeError, ValueError):
