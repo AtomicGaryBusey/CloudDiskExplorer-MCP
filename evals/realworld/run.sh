@@ -110,7 +110,10 @@ JSON
 # cdexp's optional readers are extras; a cdexp without one reads nothing of that format and its job still says done (a
 # pinned cdexp without libpff read no .ost in three runs, 2026-11-04). Refuse to run without the readers these cases need.
 if [ -n "$(echo $CASES)" ]; then
-  CDEXP_PY=$(head -n 1 "$CDEXP" | sed 's/^#!//')
+  # The venv's own python beside cdexp where there is one (review of 5c4129e: a shebang can name another interpreter,
+  # or a wrapper), else the shebang's.
+  CDEXP_PY="$(dirname "$CDEXP")/python"
+  [ -x "$CDEXP_PY" ] || CDEXP_PY=$(head -n 1 "$CDEXP" | sed 's/^#!//')
   (cd / && "$CDEXP_PY" -I -c 'import pypff, yara_x, zstandard, indexed_gzip') 2>/dev/null || {
     echo "cdexp at $CDEXP lacks an optional reader (pypff, yara_x, zstandard, indexed_gzip): install its extras" >&2; exit 2; }
 fi

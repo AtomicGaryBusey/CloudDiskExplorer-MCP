@@ -111,7 +111,7 @@ def _running(monkeypatch, finish_after: int | None, kind: str = "analysis") -> N
         return {"id": job_id, "kind": kind, "status": "done" if done else "running", "started": started,
                 "message": "Indexed in 1.0s (300 names)" if done else ""}
 
-    async def finished(job):
+    async def finished(job, shown=True):
         return job
 
     monkeypatch.setattr(srv.client, "post", post)

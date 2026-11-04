@@ -76,7 +76,7 @@ async def test_the_prefetch_refusal_is_estimated_from_the_measured_time(call, mo
     if job is not None:
         srv._prefetch_pace["meta"] = (job, 1.0)
     if search is not None:
-        srv._file_seconds["meta"] = search
+        srv._file_seconds[("meta", "0")] = search
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind="prefetch")
     text = str(refused.value)
@@ -297,8 +297,8 @@ def test_a_tiny_measured_pace_is_kept_and_worded_so():
     text = srv._prefetch_estimate("d", 2000)
     assert "under 0.1 s a file" in text and "an estimated 3 minutes" in text
     srv._prefetch_pace.clear()
-    srv._file_seconds["d"] = 0.02
-    text = srv._prefetch_estimate("d", 232)
+    srv._file_seconds[("d", "1")] = 0.02
+    text = srv._prefetch_estimate("d", 232, "1")
     assert "under 0.1 s a file (measured on this disk by an earlier search_files here)" in text
     assert "typical" not in text
 
