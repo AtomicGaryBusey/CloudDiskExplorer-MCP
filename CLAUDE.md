@@ -1475,6 +1475,43 @@ before relying on it. When it was created, it matched an independent `ast` count
   asked coverage 97% (94-98%; 24 of 26 at 3/3), no leaks or inventions, reports 30% longer. Two confounds: cdexp moved
   from c2cd0a0 (name_times, the 300-character preview, read_failures), and the pin had no extras, so libpff was missing
   and DL PC's mail job read no .ost yet said done with 0 rows. run.sh now refuses a cdexp without its optional readers.
+- **Complete-lists runs (2026-11-04)** (the scorer's friction list, score.md sections 6 and 9; `tests/test_lists1.py`; 51
+  mutants, all killed; the scripts are `l1/mutate.py` and `l1/mutate14.py` in the session scratchpad):
+  - Mail stores not read (item 1): cdexp a3345de's summary `stores_not_read` and `missing_readers` (job too), else an
+    older cdexp's per-store "PATH: not read: WHY" notes (matched, never echoed; Outlook by the path's .pst/.ost), give
+    `stores_not_read` (and `missing_readers`, package names checked) first on the finished job, the started result
+    (`STORES_TOP`) and the first results page; a cdexp_flagged flag `stores_not_read`; and where an Outlook store is
+    among them, search-index stores ["mapi15"] (why `search-index-store-unread`, NEEDS search-db). cdexp_server_info
+    gives `missing_readers` from /api/info's optional_readers (installed false; package and extra checked, reads and
+    without cut to 200 characters).
+  - A lifecycle's `names` and `name_times` (JSON lists) are cut only past `NAMES_KEEP_CHARS` (8000), whatever
+    max_cell_chars is (item 2). `_names_plan` now counts ", " after each name: a cut ran past `most`.
+  - `_search_pace` and `_probed_pace` are keyed by (disk, volume) (item 3; "" is the whole disk), and a search keeps a
+    pace only when 10% of its range is not zero (`PACE_NONZERO_MIN`): a near-empty swap had set the root's estimate 12x
+    fast. check-image uses the slowest pace of any volume (`_disk_pace`).
+  - search_files, with a part not measured on a source not known to be local, reads the first files it would read
+    before refusing (`_probe_files`: at most 8, 16 MiB, 3 s or max_seconds; kept per (disk, volume) in
+    `_files_probed`), and starts when that pace fits (item 4). conftest stubs it for the older tests.
+  - journal keep_unresolved without under is left out with `ignored` (item 5; cdexp reads it only with under).
+  - noise "exclude" in find and search_files also drops `WINDOWS_NOISE`: the browsers' caches (the diff's, and Chromium's
+    Code Cache and GPUCache) and Defender's Scans/History/Store and CacheManager; never Service/DetectionHistory,
+    WebCache or AppData's evidence (item 6, tested on those paths).
+  - cdexp_job_results says `stopped: "page_budget"` with `PAGE_BUDGET_STOP_NOTE` when the budget cut a page short of its
+    limit (item 7). Its second half, an offset past the matches with where, was already handled (past_end_note and
+    offset_where_note fired on the round's call).
+  - doc-meta by_content carries `DOC_META_BY_CONTENT_COST_NOTE` (item 8). It is a fixed note, with no count from find.
+  - Not offered (and not in offered_not_run) (item 9): search-index on a volume where a search-index job ended in error,
+    and a shadow copy's sticky-notes once the live volume's ran, unless its StickyNotes.snt files differ (path, size,
+    mtime, deleted). An unknown answer is no offer (`_not_worth_offering`).
+  - where `prefix` takes a list, any matching (item 10). search_bytes count_only leaves owners aside under `ignored`
+    (item 11).
+  - shadow_note is whole once per job, then `SHADOW_NOTE_AGAIN`, and is left off later pages. burn_note on ls and find is
+    whole once per disk and volume (item 12).
+  - `options_read_as` and `OPTIONS_READ_AS_NOTE` come right after `_untrusted` in a started result (item 13).
+  - A text-logs page whose columns leave out time_from or kind gives `continued_left_out` (its continuation rows, which
+    take the previous line's time) with `CONTINUED_LEFT_OUT_NOTE` (item 14).
+  - Not done: cdexp_flagged's unread with calls in flight (item 12 of section 6, low), and find's journal pointer for
+    reused MFT records.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

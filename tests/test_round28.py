@@ -441,13 +441,13 @@ async def test_a_range_of_4_gib_is_refused_by_its_time(monkeypatch):
 
 async def test_a_measured_pace_sets_the_limit(monkeypatch):
     _sized(monkeypatch, 49_000_000_000)
-    monkeypatch.setitem(srv._search_pace, "d", 1_716_251)
+    monkeypatch.setitem(srv._search_pace, ("d", ""), 1_716_251)
     assert (await _search(length=1_000_000_000))["matches"]  # 583 s: within twice 300
     with pytest.raises(srv.ToolError, match="more than 2 times what max_seconds 300 allows"):
         await _search(length=1_100_000_000)
     with pytest.raises(srv.ToolError, match="more than 2 times what max_seconds 60 allows"):
         await _search(length=300_000_000, max_seconds=60)
-    monkeypatch.setitem(srv._search_pace, "d", 500_000_000)
+    monkeypatch.setitem(srv._search_pace, ("d", ""), 500_000_000)
     assert (await _search(length=4 << 30))["matches"]  # a fast disk: 4 GiB in 9 s
 
 
@@ -482,7 +482,7 @@ async def test_a_search_stopped_by_time_says_how_much_it_covered(monkeypatch):
 
     monkeypatch.setattr(srv, "_range_size", range_size)
     monkeypatch.setattr(srv, "_raw_chunks", raw)
-    monkeypatch.setitem(srv._search_pace, "d", 1e9)
+    monkeypatch.setitem(srv._search_pace, ("d", ""), 1e9)
     monkeypatch.setattr(srv, "time", Clock())
     out = await _search(max_seconds=2)
     assert out["stopped"] == "max_seconds" and out["range_bytes"] == size

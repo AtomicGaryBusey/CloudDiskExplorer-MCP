@@ -79,11 +79,13 @@ async def test_ls_and_find_point_burn_folder_rows_at_the_journal_and_evtx(call, 
         return await real_get(*segments, params=params)
 
     monkeypatch.setattr(srv.client, "get", get)
-    for out in (await call("cdexp_ls", disk="meta", volume="0", path="/x"),
-                await call("cdexp_find", disk="meta", volume="0", pattern="*")):
+    burns = "burns" in (await srv._features() or [])
+    # Complete-lists runs (2026-11-04), item 12: whole once per volume, then its short form (tests/test_lists1.py).
+    for out, again in ((await call("cdexp_ls", disk="meta", volume="0", path="/x"), False),
+                       (await call("cdexp_find", disk="meta", volume="0", pattern="*"), True)):
         # review of c035a91: a cdexp declaring burns gets the note naming it
-        assert out["burn_note"] == (srv.BURN_NOTE_BURNS if "burns" in (await srv._features() or [])
-                                    else srv.BURN_NOTE)
+        assert out["burn_note"] == ((srv.BURN_NOTE_AGAIN_BURNS if burns else srv.BURN_NOTE_AGAIN) if again else
+                                    srv.BURN_NOTE_BURNS if burns else srv.BURN_NOTE)
     rows = [{"path": "/Users/x/Desert.jpg", "kind": "file", "name": "Desert.jpg"}]
     assert "burn_note" not in await call("cdexp_ls", disk="meta", volume="0", path="/x")
 

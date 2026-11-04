@@ -191,12 +191,12 @@ async def test_check_volume_on_fat_or_udf_drops_false_options(call, monkeypatch,
 
 async def test_evtx_free_says_a_measured_pace_is_this_disks(call, monkeypatch):
     _evtx_free(monkeypatch, 64 << 30)
-    monkeypatch.setitem(srv._search_pace, "pc", 40_000_000)
+    monkeypatch.setitem(srv._search_pace, ("pc", "2"), 40_000_000)
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True})
     text = str(refused.value)
     assert "minutes at the pace measured on this disk (40.00 MB/s)" in text and "MB/s over a network" not in text
-    monkeypatch.delitem(srv._search_pace, "pc")
+    monkeypatch.delitem(srv._search_pace, ("pc", "2"))
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="pc", volume="2", kind="evtx", options={"free": True})
     assert "minutes at 2.50 MB/s over a network" in str(refused.value)

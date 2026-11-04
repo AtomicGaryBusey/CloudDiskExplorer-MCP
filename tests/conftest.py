@@ -314,6 +314,9 @@ def _per_test_memory(monkeypatch):
         return None
 
     monkeypatch.setattr(srv, "_probe_pace", no_probe)
+    # Complete-lists runs (2026-11-04), item 4: search_files' refusal reads the first files likewise; test_lists1 probes.
+    monkeypatch.setattr(srv, "_probe_files", no_probe)
+    monkeypatch.setattr(srv, "_files_probed", {})
 
 
 @pytest.fixture(scope="session")

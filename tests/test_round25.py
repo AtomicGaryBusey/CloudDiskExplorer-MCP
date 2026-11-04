@@ -416,7 +416,7 @@ async def test_cost_refusals_say_whether_the_source_is_local(call, monkeypatch, 
             assert text.endswith(". " + sentence)
         else:
             assert not any(s in text for s in srv.SOURCE_PLACE_NOTE.values())
-    srv._search_pace["d"] = 50e6  # a measured pace needs no word on the source
+    srv._search_pace[("d", "")] = 50e6  # a measured pace needs no word on the source
     measured = await srv._search_too_costly("d", "", 0, 5 << 30)
     assert not any(s in measured for s in srv.SOURCE_PLACE_NOTE.values())
 

@@ -70,7 +70,7 @@ async def test_check_image_of_a_large_remote_disk_is_refused_with_an_estimate(ca
     out = await call("cdexp_run_analysis", disk="w10", kind="check-image", confirm_cost=cost_token(text))
     assert out["job"]["status"] == "running" and started == [("check-image", {})]
     # A pace measured on this disk sets the estimate.
-    srv._search_pace["w10"] = 50e6
+    srv._search_pace[("w10", "2")] = 50e6  # any volume of the disk (_disk_pace)
     with pytest.raises(ToolFailed, match=r"about 18 minutes at 50\.00 MB/s, the pace measured on this disk"):
         await call("cdexp_run_analysis", disk="w10", kind="check-image")
 
@@ -111,7 +111,8 @@ def _names(n: int) -> list[str]:
 
 
 @pytest.mark.parametrize("n, most", [(12, 200), (8, 120), (20, 300), (20, 600), (40, 120)])
-def test_a_cut_names_list_keeps_the_original_and_the_final_name(n, most):
+def test_a_cut_names_list_keeps_the_original_and_the_final_name(n, most, monkeypatch):
+    monkeypatch.setattr(srv, "NAMES_KEEP_CHARS", 0)  # the cut itself (complete-lists runs, item 2: past 8000 only)
     names = _names(n)
     rows, cut = srv._cut_cells([{"file": "5-1", "names": json.dumps(names)}], most)
     kept = json.loads(rows[0]["names"])  # still JSON

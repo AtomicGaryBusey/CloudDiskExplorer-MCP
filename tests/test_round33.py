@@ -386,7 +386,7 @@ async def test_the_free_search_pointer_estimates_from_the_volume_size(monkeypatc
 
 async def test_the_free_search_pointer_uses_the_measured_pace(monkeypatch):
     _ext(monkeypatch, 1_024_000_000)
-    srv._search_pace["lin"] = 4_000_000.0
+    srv._search_pace[("lin", "1")] = 4_000_000.0
     why = _pointed(await srv._free_search_pointer("lin", "1", "x", False, True))["why"]
     assert "1024000000 bytes" in why and "4.00 MB/s (the pace measured" in why
     assert "about 4 minutes" in why and "over twice" not in why
@@ -396,7 +396,7 @@ async def test_the_free_search_pointer_uses_a_probed_or_local_pace(monkeypatch):
     _ext(monkeypatch, 8_000_000_000, description="/images/lin.E01")
     why = _pointed(await srv._free_search_pointer("lin", "1", "x", False, True))["why"]
     assert "40.00 MB/s (a local source's typical pace" in why and "about 3 minutes" in why
-    srv._probed_pace["lin"] = (1_000_000.0, 16 << 20)
+    srv._probed_pace[("lin", "1")] = (1_000_000.0, 16 << 20)
     why = _pointed(await srv._free_search_pointer("lin", "1", "x", False, True))["why"]
     assert "1.00 MB/s (the pace a probe of this disk read at)" in why and "over twice" in why
 

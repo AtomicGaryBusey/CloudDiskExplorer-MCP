@@ -2856,8 +2856,10 @@ async def test_search_bytes_names_the_file_each_hit_falls_in(call):
     assert on_disk["matches"][0]["owner"][0]["path"] == "/README.TXT"
     with pytest.raises(ToolFailed, match="owners must be the volume searched"):
         await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners="0")
-    with pytest.raises(ToolFailed, match="owners places matches in files, and count_only keeps no match"):
-        await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners=label, count_only=True)
+    # Complete-lists runs (2026-11-04), item 11: no longer refused, owners is left aside (tests/test_lists1.py).
+    counted = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners=label,
+                         count_only=True)
+    assert counted["ignored"] == ["owners"] and "owners" not in counted and counted["count"] >= 1
 
 
 RECOVERED_ROWS = [
@@ -3935,7 +3937,7 @@ async def test_journal_filters_only_where_cdexp_declares_them(call, monkeypatch,
     ({"ref": " 5-1"}, "journal ref:"), ({"ref": True}, "journal ref:"), ({"ref": -1}, "journal ref:"),
     ({"ref": 1.5}, "journal ref:"), ({"exclude": "*/~$*"}, "journal exclude: a list"),
     ({"exclude": ["*", 3]}, "journal exclude: a list"), ({"under": "/", "keep_unresolved": "yes"}, "true or false"),
-    ({"keep_unresolved": True}, "folder is unresolved within under: give under, or leave keep_unresolved out"),
+    # keep_unresolved: true without under is left aside now (complete-lists runs, item 5: tests/test_lists1.py).
 ])
 async def test_journal_checks_its_new_options(call, bad, why):
     with pytest.raises(ToolFailed, match=re.escape(why)):

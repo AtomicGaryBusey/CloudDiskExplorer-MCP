@@ -151,7 +151,8 @@ TIMES = [f"2015-03-23T20:{i:02}:44Z" for i in range(12)]
 
 
 @pytest.mark.parametrize("most", [200, 400, 700])
-def test_name_times_are_cut_with_names_and_stay_aligned(most):
+def test_name_times_are_cut_with_names_and_stay_aligned(most, monkeypatch):
+    monkeypatch.setattr(srv, "NAMES_KEEP_CHARS", 0)  # the cut itself (complete-lists runs, item 2: past 8000 only)
     row = {"file": "1-1", "names": json.dumps(NAMES), "name_times": json.dumps(TIMES)}
     (cut,), count = srv._cut_cells([row], most)
     names, times = json.loads(cut["names"]), json.loads(cut["name_times"])

@@ -376,7 +376,7 @@ async def test_a_slow_probe_gives_its_pace_as_an_estimate(monkeypatch):
 async def test_without_a_probe_the_pace_is_by_the_sources_place(monkeypatch, chunks):
     probes = _disk(monkeypatch, REMOTE, chunks)
     text = await srv._search_too_costly("d", "0", 0, 4 << 30, 300)
-    assert probes and "d" not in srv._probed_pace  # a failed probe is not kept
+    assert probes and ("d", "0") not in srv._probed_pace  # a failed probe is not kept
     assert "about 2.5 MB/s, a typical pace over a network" in text and "a local image is quicker" in text
     assert text.endswith(srv.SEARCH_TOKEN_BINDS + ". " + srv.SOURCE_PLACE_NOTE["remote"])
     probes = _disk(monkeypatch, LOCAL, chunks)
@@ -389,10 +389,10 @@ async def test_without_a_probe_the_pace_is_by_the_sources_place(monkeypatch, chu
 
 async def test_a_measured_pace_or_a_token_needs_no_probe(monkeypatch):
     probes = _disk(monkeypatch, REMOTE, [b"\0" * (16 << 20)])
-    srv._search_pace["d"] = 1e6
+    srv._search_pace[("d", "0")] = 1e6
     text = await srv._search_too_costly("d", "0", 0, 5 << 30, 300)
     assert "the pace measured on this disk" in text and not probes
-    del srv._search_pace["d"]
+    del srv._search_pace[("d", "0")]
     token = re.search(r"confirm_cost_token: (cost-[0-9a-f]{12})", text)[1]
     assert await srv._search_too_costly("d", "0", 0, 5 << 30, 300, token) is None and not probes
 
@@ -450,10 +450,10 @@ async def test_a_probed_pace_is_kept_for_the_disk(monkeypatch):
     monkeypatch.setattr(srv, "PROBE_SECONDS", 1.0)
     probes = _disk(monkeypatch, REMOTE, [b"x" * (1 << 20)] * 16, pause=0.25)
     first = await srv._search_too_costly("d", "0", 0, 2_930_704_384, 300)
-    assert "of the range just now" in first and len(probes) == 1 and srv._probed_pace["d"][1] >= 3 << 20
+    assert "of the range just now" in first and len(probes) == 1 and srv._probed_pace[("d", "0")][1] >= 3 << 20
     again = await srv._search_too_costly("d", "0", 1 << 20, 2_930_704_384, 300)
-    assert len(probes) == 1 and "this disk in an earlier probe here" in again
-    assert "d" not in srv._search_pace  # a probe is not a search's measured pace
+    assert len(probes) == 1 and "this volume in an earlier probe here" in again
+    assert ("d", "0") not in srv._search_pace  # a probe is not a search's measured pace
 
 
 async def test_a_probed_pace_is_held_to_the_searchs_own(monkeypatch):

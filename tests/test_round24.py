@@ -379,7 +379,7 @@ async def _refusal(**kw):
 
 async def test_the_estimate_uses_this_disks_measured_pace(monkeypatch):
     _sized(monkeypatch, 32_800_000_000)
-    srv._search_pace["d"] = 930_000.0
+    srv._search_pace[("d", "")] = 930_000.0
     text = str((await _refusal(max_seconds=600)).value)
     assert "0.93 MB/s, the pace measured on this disk" in text and "about 3.2% of the range" in text
     assert "takes about 588 minutes" in text  # 32.8 GB at 0.93 MB/s: the 4.9 hours round 24 met only after 600 s
@@ -387,11 +387,11 @@ async def test_the_estimate_uses_this_disks_measured_pace(monkeypatch):
 
 
 async def test_a_long_enough_search_records_its_pace(monkeypatch):
-    _sized(monkeypatch, 64 << 20, b"\0" * (64 << 20))
+    _sized(monkeypatch, 64 << 20, b"x" * (64 << 20))  # data: a zero range keeps no pace (complete-lists, item 3)
     clock = iter(range(0, 1000, 5))
     monkeypatch.setattr(srv.time, "monotonic", lambda: float(next(clock)))
     await _search()
-    assert srv._search_pace["d"] > 0
+    assert srv._search_pace[("d", "")] > 0
 
 
 async def test_a_slow_analysis_is_confirmed_only_by_its_token_for_those_options(call, monkeypatch):

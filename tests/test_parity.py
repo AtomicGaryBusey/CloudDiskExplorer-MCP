@@ -610,7 +610,7 @@ def test_runs_kept_and_runs_max_are_two_limits():
 
 async def test_probed_paces_are_kept_for_256_disks(monkeypatch):
     for i in range(srv.PROBED_PACE_KEPT):
-        srv._probed_pace[f"d{i}"] = (1e6, 1 << 20)
+        srv._probed_pace[(f"d{i}", "2")] = (1e6, 1 << 20)
     monkeypatch.setattr(srv, "_search_pace", {})
 
     async def size(disk, volume, begin):
@@ -626,7 +626,7 @@ async def test_probed_paces_are_kept_for_256_disks(monkeypatch):
     monkeypatch.setattr(srv, "_disk_place", remote)
     monkeypatch.setattr(srv, "_probe_pace", probe)
     await srv._search_too_costly("new", "2", 0, 4 << 30)
-    assert len(srv._probed_pace) == srv.PROBED_PACE_KEPT and "new" in srv._probed_pace and "d0" not in srv._probed_pace
+    assert len(srv._probed_pace) == srv.PROBED_PACE_KEPT and ("new", "2") in srv._probed_pace and ("d0", "2") not in srv._probed_pace
 
 
 def test_descriptions_and_instructions_stay_within_what_is_read():
