@@ -1466,6 +1466,11 @@ before relying on it. When it was created, it matched an independent `ast` count
       cell starting with "[", as `_cut_names_list` does (else names is cut as text and the times would not line up);
       cdexp_flagged gives `unreadable_read_failures` ({job_id: count}, from the job list) and READ_FAILURES_NOTE for
       unreadable jobs whose reads failed. `unreadable` stays a list of job IDs.
+- **Complete-lists prompts (owner decision, 2026-11-04):** every real-world task prompt's Rules now ask for complete
+  lists (every item the evidence shows, each with its evidence and times; never examples or "and others"; a long list
+  whole as a table, with its count). The repeated runs had found every asked miss to be read but not reported (long
+  lists). Coverage before this change (rounds up to 38, and the repeated runs of 2026-11-03) is not directly
+  comparable with coverage after it.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
