@@ -62,7 +62,7 @@ async def test_a_store_not_read_leads_the_job_is_flagged_and_points_at_search_in
     flags = srv._flag_checked["1-1"]
     assert {"flag": "stores_not_read", "count": 1, **({"missing_readers": ["libpff-python"]}
                                                        if "missing_readers" in summary else {})} in flags
-    assert srv.FLAG_NOTES["stores_not_read"] == srv.STORES_NOT_READ_NOTE
+    assert srv.FLAG_NOTES["stores_not_read"].startswith(srv.STORES_NOT_READ_NOTE)
 
 
 @pytest.mark.parametrize("summary, count, outlook", [
@@ -230,15 +230,28 @@ async def test_keep_unresolved_without_under_is_left_aside(call, monkeypatch):
 
 # -- 6: noise -----------------------------------------------------------------------------------------------------------
 
-NOISE = ["/ProgramData/Microsoft/Windows Defender/Scans/History/Store/0A1B2C3D",
-         "/ProgramData/Microsoft/Windows Defender/Scans/History/CacheManager/x.bin",
-         "/Users/John/AppData/Local/Microsoft/Edge/User Data/Default/Cache/Cache_Data/f_000001",
+NOISE = ["/Users/John/AppData/Local/Microsoft/Edge/User Data/Default/Cache/Cache_Data/f_000001",
          "/Users/John/AppData/Local/Google/Chrome/User Data/Default/Code Cache/js/abc",
          "/Users/John/AppData/Local/BraveSoftware/Brave-Browser/User Data/Default/GPUCache/data_0",
          "/Users/John/AppData/Local/Microsoft/Windows/INetCache/IE/X/a.htm",
+         "/Users/John/AppData/Local/Microsoft/Windows/INetCache/Low/IE/X/a.htm",
+         "/Users/John/AppData/Local/Microsoft/Windows/Temporary Internet Files/Content.IE5/X/a.gif",
+         "/Users/John/AppData/Local/Microsoft/Windows/Temporary Internet Files/Low/Content.IE5/X/a.gif",
+         "/Users/John/AppData/Local/Packages/App_8wekyb3d8bbwe/AC/INetCache/X1/a.gif",
          "/users/john/appdata/local/mozilla/firefox/profiles/p.default/cache2/entries/AB",
          "/.Spotlight-V100/Store-V2/x", "/$Extend/$UsnJrnl"]
+# Review of 5c4129e (D3): Defender's Scans/History/Store and CacheManager hold what no source here establishes, and
+# INetCache's Content.* folders hold Outlook's and Office's copies of opened files: all evidence.
 EVIDENCE_PATHS = ["/ProgramData/Microsoft/Windows Defender/Scans/History/Service/DetectionHistory/02/ABC",
+                  "/ProgramData/Microsoft/Windows Defender/Scans/History/Store/0A1B2C3D",
+                  "/ProgramData/Microsoft/Windows Defender/Scans/History/CacheManager/x.bin",
+                  "/Users/John/AppData/Local/Microsoft/Windows/INetCache/Content.Outlook/QX1/invoice.pdf",
+                  "/Users/John/AppData/Local/Microsoft/Windows/INetCache/Content.Word/~WRS0001.tmp",
+                  "/Users/John/AppData/Local/Microsoft/Windows/INetCache/Content.MSO/12AB.docx",
+                  "/Users/John/AppData/Local/Microsoft/Windows/INetCache/Low/Content.MSO/12AB.docx",
+                  "/Users/John/AppData/Local/Microsoft/Windows/Temporary Internet Files/Content.Outlook/Y/b.pdf",
+                  "/Users/John/AppData/Local/Packages/App_8wekyb3d8bbwe/AC/INetCache/Content.Outlook/Y/b.pdf",
+                  "/Users/John/AppData/Local/Packages/App_8wekyb3d8bbwe/AC/INetCache/Low/Content.MSO/c.doc",
                   "/ProgramData/Microsoft/Windows Defender/Quarantine/Entries/x",
                   "/Users/John/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat",
                   "/Users/John/AppData/Local/Microsoft/Windows/Burn/Burn/a.doc",
@@ -313,7 +326,14 @@ RAN = [("1-3", "pc", "1", "sticky-notes", {}, "done")]
     ([{"kind": "analysis", "status": "error", "analysis": "mail", "disk": "pc", "volume": "1@vss1"}], True),
 ])
 async def test_search_index_is_not_offered_where_it_failed(monkeypatch, jobs, worth):
+    jobs = [{**j, "id": 4} for j in jobs]
     _place(monkeypatch, jobs)
+
+    async def generation():
+        return 1
+
+    monkeypatch.setattr(srv.client, "generation", generation)
+    srv._runs["1-4"] = (jobs[0]["disk"], jobs[0]["volume"], jobs[0]["analysis"], {})  # started here, without path
     assert await srv._not_worth_offering(SI) is not worth
 
 
@@ -432,7 +452,7 @@ LOG_ROWS = [{"file": "/var/log/apache2/error.log", "line": 195, "time": "2019-10
 
 
 @pytest.mark.parametrize("columns, count", [
-    (["line", "time", "message"], 2), (["line", "time", "kind"], 2), (["line", "time", "time_from"], 2),
+    (["line", "time", "message"], 2), (["line", "time", "kind"], None), (["line", "time", "time_from"], None),
     (["line", "time", "time_from", "kind"], None), (None, None)])
 async def test_continuation_rows_say_their_time_is_the_previous_lines(call, monkeypatch, columns, count):
     _job(monkeypatch, LOG_ROWS, "text-logs", ["text-logs"])
@@ -452,7 +472,7 @@ def test_the_harness_refuses_a_cdexp_without_its_optional_readers(tmp_path):
     import pathlib, subprocess
     root = pathlib.Path(__file__).parent.parent
     fake = tmp_path / "cdexp"
-    fake.write_text("#!/usr/bin/python3\n")
+    fake.write_text("#!/usr/bin/python3\nimport sys; sys.exit(3)\n")  # fails at once past the check
     fake.chmod(0o755)
     run = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,
                          text=True, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CDEXP_MCP_CDEXP": str(fake),

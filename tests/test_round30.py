@@ -300,7 +300,7 @@ async def test_the_burn_journal_offer_says_what_it_costs(monkeypatch):
 async def test_the_prefetch_refusal_gives_a_time(call, monkeypatch, measured, words):
     started = _runs(monkeypatch, 64 << 30, NEW, 300)
     if measured is not None:
-        srv._file_seconds["meta"] = measured
+        srv._file_seconds[("meta", "0")] = measured
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind="prefetch")
     text = str(refused.value)

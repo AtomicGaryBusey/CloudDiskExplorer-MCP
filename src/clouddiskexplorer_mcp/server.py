@@ -1449,14 +1449,14 @@ def _substance_left_out(analysis: Any, known: set[Any], columns: list[str], show
 # itself. A count and fixed words only.
 CONTINUED_LEFT_OUT_NOTE = ("continued_left_out counts this page's rows that have no time of their own: cdexp gave each "
                            "the previous line's time (kind \"continuation\", time_from \"previous line\"; its note names "
-                           "that line). columns leaves out time_from or kind, which show it: add \"time_from\" and "
-                           "\"kind\" to columns before reading these rows' times as their own")
+                           "that line). columns leaves out both time_from and kind, which show it: add "
+                           "\"time_from\" or \"kind\" to columns before reading these rows' times as their own")
 
 
 def _continued_left_out(analysis: Any, columns: list[str], shown: list[Any]) -> dict[str, Any]:
-    """continued_left_out and its note for a text-logs page whose columns leave out time_from or kind, counting its
-    continuation rows; {} otherwise."""
-    if analysis != "text-logs" or ("time_from" in columns and "kind" in columns):
+    """continued_left_out and its note for a text-logs page whose columns leave out both time_from and kind (either
+    one shows a continuation: review of 5c4129e), counting its continuation rows; {} otherwise."""
+    if analysis != "text-logs" or "time_from" in columns or "kind" in columns:
         return {}
     count = sum(1 for r in shown if isinstance(r, dict)
                 and (r.get("time_from") == "previous line" or r.get("kind") == "continuation"))
@@ -1592,9 +1592,10 @@ SHADOW_NOTE_AGAIN = ("as shadow_note said in full earlier for this job: contents
                      "to pass as volume")
 
 
-def _shadow_note(rows: list[Any], job_id: str | None = None) -> dict[str, str]:
+def _shadow_note(rows: list[Any], job_id: str | None = None, mark: bool = True) -> dict[str, str]:
     """A fixed pointer to a shadow copy's volume and to typing its files, when Recycle Bin rows' contents are there;
-    with a job, whole the first time only."""
+    with a job, whole the first time only. mark False (a result the agent is not shown: cdexp_flagged's check) gives
+    the note without counting it as given (review of 5c4129e, D2)."""
     if not any(isinstance(r, dict) and isinstance(r.get("contents_kind"), str) and SHADOW_MARK in r["contents_kind"]
                for r in rows):
         return {}
@@ -1603,6 +1604,8 @@ def _shadow_note(rows: list[Any], job_id: str | None = None) -> dict[str, str]:
     key = (job_id, SHADOW_NOTE_AGAIN)
     if key in _burn_noted:
         return {"shadow_note": SHADOW_NOTE_AGAIN}
+    if not mark:
+        return {"shadow_note": SHADOW_NOTE}
     _burn_noted[key] = None
     while len(_burn_noted) > BURN_NOTED_MAX:
         del _burn_noted[next(iter(_burn_noted))]
@@ -1632,7 +1635,8 @@ BURN_NOTED_MAX = 1000
 _burn_noted: dict[tuple[str, str], None] = {}  # (job ID, which note) given whole
 
 
-def _burn_note(rows: list[Any], job_id: str | None = None, place: str | None = None) -> dict[str, str]:
+def _burn_note(rows: list[Any], job_id: str | None = None, place: str | None = None,
+               mark: bool = True) -> dict[str, str]:
     """A fixed pointer to the burn timeline when returned rows name the Windows CD burning staging folder; for rows
     whose target is on a CD-ROM drive (and none in that folder), a softer note: read, not necessarily written. With a
     job (or, for ls and find, a place: the disk and volume), whole the first time only, then the short reference."""
@@ -1647,6 +1651,8 @@ def _burn_note(rows: list[Any], job_id: str | None = None, place: str | None = N
     key = (job_id if job_id is not None else place, again)
     if key in _burn_noted:
         return {"burn_note": again}
+    if not mark:  # review of 5c4129e (D2): a result the agent is not shown counts nothing as given
+        return {"burn_note": which}
     _burn_noted[key] = None
     while len(_burn_noted) > BURN_NOTED_MAX:
         del _burn_noted[next(iter(_burn_noted))]
@@ -1748,13 +1754,14 @@ NEXT_CALLS_GIVEN_NOTE = ("next_calls_given: calls these rows call for that this 
                          "already, not repeated here (cdexp_flagged's offered_not_run lists those no run covers)")
 
 
-async def _burn_note_at(rows: list[Any], disk: Any, volume: Any, job_id: str | None = None) -> dict[str, str]:
+async def _burn_note_at(rows: list[Any], disk: Any, volume: Any, job_id: str | None = None,
+                        mark: bool = True) -> dict[str, str]:
     """_burn_note, without its evtx pointers where the volume (or job_id's) is known to have no .evtx folder; a check
     that cannot be answered keeps them."""
     # Complete-lists runs (2026-11-04), item 12: ls and find of one volume gave burn_note whole on every call.
     place = (f"place:{disk}\x00{volume}" if job_id is None and isinstance(disk, str) and isinstance(volume, str)
              else None)
-    note = _burn_note(rows, job_id, place)
+    note = _burn_note(rows, job_id, place, mark)
     if not note:
         return note
     try:
@@ -2749,10 +2756,18 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
     disk, volume, kind = arguments.get("disk"), arguments.get("volume"), arguments.get("kind")
     try:
         if kind == "search-index":
+            # Review of 5c4129e (D5): a run with a path of the agent's (a file that is no index) failing says nothing of
+            # the index at cdexp's default path. Only an errored run this server started without path counts.
+            generation = str(await client.generation())
             jobs, _ = await client.get("jobs")
+
+            def failed_at_default(j: Any) -> bool:
+                run = _runs.get(f"{generation}-{j.get('id')}")
+                return run is not None and not (run[3] or {}).get("path")
+
             return any(isinstance(j, dict) and j.get("kind") == "analysis" and j.get("status") == "error"
                        and (j.get("disk"), j.get("volume"), j.get("analysis")) == (disk, volume, kind)
-                       for j in jobs if isinstance(jobs, list))
+                       and failed_at_default(j) for j in jobs if isinstance(jobs, list))
         shadow = _VSS.match(str(volume or ""))
         if kind == "sticky-notes" and shadow:
             live = shadow[1]
@@ -3332,24 +3347,34 @@ def _name_pattern(pattern: str, ascii_case: bool = True) -> re.Pattern:
 # Complete-lists runs (2026-11-04), item 6: a find of deleted files on a Windows 10 desktop was flooded by 288 files in
 # Windows Defender's Scans/History/Store and 261 in Edge's cache, and the agents guessed excludes in 3 of 3 runs.
 # noise "exclude" also leaves out these trees (whole-path patterns, * crossing /, any case, as cdexp's exclude): the
-# browsers' caches (the diff's set, and Chromium's code and GPU caches) and Defender's scan store and cache manager.
-# Never what holds evidence: Defender's Scans/History/Service (its detection history), IE's and Edge's WebCache (their
-# history database), AppData's other trees (APPDATA_EVIDENCE); tests/test_lists1.py checks those paths.
-WINDOWS_NOISE = ("*/AppData/Local/Microsoft/Windows/INetCache/*", "*/AppData/Local/*/User Data/*/Cache/*",
+# browsers' caches (Chromium's own, code and GPU caches, Firefox's cache2) and Internet Explorer's own cache.
+# Review of 5c4129e (D3): all of INetCache was noise, which left out Content.Outlook (copies of attachments opened from
+# Outlook), Content.Word and Content.MSO (Office's copies of opened documents). Only IE's own folders are noise now, as
+# cdexp c0ee7e2 set its diff noise: INetCache/IE, Temporary Internet Files/Content.IE5 and their Low copies, and an app
+# container's AC/INetCache except its Content.* folders (_APP_CONTAINER_CACHE). Defender's Scans/History/Store and
+# CacheManager are no longer noise: what they hold is not established by any source here, so they are kept as evidence.
+# Never noise: Defender's scan history, IE's and Edge's WebCache (their history database), AppData's other trees
+# (APPDATA_EVIDENCE); tests/test_lists1.py and tests/test_lists1b.py check those paths.
+IE_CACHE_NOISE = ("*/AppData/Local/Microsoft/Windows/INetCache/IE/*",
+                  "*/AppData/Local/Microsoft/Windows/INetCache/Low/IE/*",
+                  "*/AppData/Local/Microsoft/Windows/Temporary Internet Files/Content.IE5/*",
+                  "*/AppData/Local/Microsoft/Windows/Temporary Internet Files/Low/Content.IE5/*")
+WINDOWS_NOISE = (*IE_CACHE_NOISE, "*/AppData/Local/*/User Data/*/Cache/*",
                  "*/AppData/Local/*/User Data/*/Code Cache/*", "*/AppData/Local/*/User Data/*/GPUCache/*",
-                 "*/AppData/Local/Mozilla/Firefox/Profiles/*/cache2/*",
-                 "/ProgramData/Microsoft/Windows Defender/Scans/History/Store/*",
-                 "/ProgramData/Microsoft/Windows Defender/Scans/History/CacheManager/*")
+                 "*/AppData/Local/Mozilla/Firefox/Profiles/*/cache2/*")
 _WINDOWS_NOISE = [_name_pattern(p, ascii_case=False) for p in WINDOWS_NOISE]
+_APP_CONTAINER_CACHE = re.compile(r"(?:.*/)?AppData/Local/Packages/[^/]+/AC/INetCache/(?!(?:Low/)?Content\.).*",
+                                  re.IGNORECASE | re.DOTALL)
 
 
 def _is_noise(path: Any) -> bool:
     """Whether a path is in one of the OS_NOISE trees at the volume's root (ignoring case, as the file systems that
-    write them do), or matches one of the WINDOWS_NOISE patterns."""
+    write them do), or matches one of the WINDOWS_NOISE patterns or an app container's INetCache outside its
+    Content.* folders."""
     text = str(path or "").replace("\\", "/")
     folded = text.casefold()
     return (any(folded == root.casefold() or folded.startswith(root.casefold() + "/") for root in OS_NOISE)
-            or any(rx.fullmatch(text) for rx in _WINDOWS_NOISE))
+            or any(rx.fullmatch(text) for rx in _WINDOWS_NOISE) or _APP_CONTAINER_CACHE.fullmatch(text) is not None)
 
 
 def _drop_noise(rows: list[dict[str, Any]], noise: str) -> tuple[list[dict[str, Any]], int]:
@@ -5341,9 +5366,11 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
     # Round 31, item 7: the range's own first bytes, read just now (once a disk: kept in _probed_pace), and only where
     # the estimate decides (review of bed4218: a range over 4 GiB is refused whatever the pace).
     probed, fresh = (None if measured else _probed_pace.get((disk, volume or ""))), False
-    if probed is None and not measured and span <= SEARCH_COST_LARGE:
+    if probed is None and not measured and span <= SEARCH_COST_LARGE and not _probe_failed_lately("raw", disk, volume):
         probed, fresh = await _probe_pace(disk, volume, begin, span, max_seconds), True
-        if probed is not None:
+        if probed is None:
+            _probe_failed_now("raw", disk, volume)
+        else:
             _probed_pace[(disk, volume or "")] = probed
             while len(_probed_pace) > PROBED_PACE_KEPT:
                 del _probed_pace[next(iter(_probed_pace))]
@@ -5673,11 +5700,12 @@ async def cdexp_search_files(
 # estimate as cdexp_search_bytes, by the files the call would read (find's sizes) and a cost per file.
 SEARCH_FILE_SECONDS = 1.2  # seconds a file over a network, besides its bytes (ticket, open, the first chunk)
 FILES_PACE_MIN = 5  # files a run must search before its time a file is kept for this disk
-_file_seconds: dict[str, float] = {}  # disk -> seconds a file, besides its bytes at its measured raw pace
+# Review of 5c4129e: kept per (disk, volume), as the raw pace is (_search_pace): volumes of one image read differently.
+_file_seconds: dict[tuple[str, str], float] = {}  # (disk, volume) -> seconds a file, besides its bytes at its raw pace
 # Review of 7298a72: with no raw pace measured, the time a file was the run's time less its bytes at the network's 2.5
 # MB/s: on a local disk that is below zero, so 0.0 was kept, the disk counted as measured, and a 4 s search was refused
 # as 4 minutes. Without a measured raw pace (_search_pace) a run is kept whole: its files, bytes and seconds.
-_files_run: dict[str, tuple[int, int, float]] = {}  # disk -> (files, bytes, seconds) of its last search_files
+_files_run: dict[tuple[str, str], tuple[int, int, float]] = {}  # (disk, volume) -> its last search_files' figures
 
 
 def _keep_files_pace(disk: str, volume: str, files: int, scanned: int, spent: float) -> None:
@@ -5685,11 +5713,11 @@ def _keep_files_pace(disk: str, volume: str, files: int, scanned: int, spent: fl
     pace measured the run whole. The newest measurement replaces the other."""
     rate = _pace(disk, volume)
     if rate:
-        _file_seconds[disk] = max(0.0, (spent - scanned / rate) / files)
-        _files_run.pop(disk, None)
+        _file_seconds[(disk, volume or "")] = max(0.0, (spent - scanned / rate) / files)
+        _files_run.pop((disk, volume or ""), None)
     else:
-        _files_run[disk] = (files, scanned, spent)
-        _file_seconds.pop(disk, None)
+        _files_run[(disk, volume or "")] = (files, scanned, spent)
+        _file_seconds.pop((disk, volume or ""), None)
 
 
 def _run_cost(files: int, scanned: int, spent: float) -> Any:
@@ -5706,12 +5734,12 @@ def _run_cost(files: int, scanned: int, spent: float) -> Any:
 def _files_cost(disk: str, volume: str) -> tuple[Any, str, bool]:
     """seconds(size) for one file of this disk, the words for that pace, and whether every part of it was measured
     here (a part not measured is the network's)."""
-    run = _files_run.get(disk)
+    run = _files_run.get((disk, volume or ""))
     if run is not None:
         files, scanned, spent = run
         return _run_cost(files, scanned, spent), (f"At the pace an earlier search_files measured here ({files} files, "
                                                    f"{scanned} bytes in {spent:.0f} s)"), True
-    rate, each = _pace(disk, volume), _file_seconds.get(disk)
+    rate, each = _pace(disk, volume), _file_seconds.get((disk, volume or ""))
     words = (f"At {(rate or SEARCH_NETWORK_RATE) / 1e6:.2f} MB/s ("
              + ("measured on this disk by an earlier raw search here" if rate else "a typical pace over a network")
              + f") and {SEARCH_FILE_SECONDS if each is None else each:.1f} s a file ("
@@ -5750,14 +5778,33 @@ def _files_plan(rows: list[dict[str, Any]], offset: int, max_files: int, scan_ma
 # estimate made from them. Kept per (disk, volume), named as a probe's: a refused call does not read them again.
 FILES_PROBE_MAX, FILES_PROBE_BYTES, FILES_PROBE_SECONDS = 8, 16 << 20, 3.0
 _files_probed: dict[tuple[str, str], tuple[int, int, float]] = {}  # (disk, volume) -> (whole files, bytes, seconds)
+# Review of 5c4129e: a probe that read nothing (a failed read, or no file whole in time) was tried again on every
+# refused call, each paying its seconds. It is not tried again on that volume for PROBE_FAILED_SECONDS.
+PROBE_FAILED_SECONDS = 300.0
+_probe_failed: dict[tuple[str, str, str], float] = {}  # (which probe, disk, volume) -> when it last gave nothing
+
+
+def _probe_failed_lately(which: str, disk: str, volume: str | None) -> bool:
+    at = _probe_failed.get((which, disk, volume or ""))
+    return at is not None and time.monotonic() - at < PROBE_FAILED_SECONDS
+
+
+def _probe_failed_now(which: str, disk: str, volume: str | None) -> None:
+    _probe_failed.pop((which, disk, volume or ""), None)
+    _probe_failed[(which, disk, volume or "")] = time.monotonic()
+    while len(_probe_failed) > PROBED_PACE_KEPT:
+        del _probe_failed[next(iter(_probe_failed))]
 
 
 async def _probe_files(disk: str, volume: str, rows: list[dict[str, Any]],
                        seconds: float) -> tuple[int, int, float] | None:
-    """(files read whole, bytes read, seconds) from reading the first of `rows` as search_files reads them (a
-    download each), or None when no file was read whole or a read failed. Never the reason a refusal fails."""
-    files = got = 0
+    """(files read whole, their bytes, the seconds they took) from reading the first of `rows` as search_files reads
+    them (a download each), or None when no file was read whole or a read failed. Never the reason a refusal fails.
+    Review of 5c4129e (D1): a file the time or byte limit cut short is not counted, and neither are its bytes or its
+    time: they had been set against the whole files alone, so a quick small file read as slow."""
+    files = got = whole_got = 0
     began = time.monotonic()
+    whole_at = began
     try:
         async with asyncio.timeout(min(FILES_PROBE_SECONDS, seconds)):
             for row in rows[:FILES_PROBE_MAX]:
@@ -5777,13 +5824,13 @@ async def _probe_files(disk: str, volume: str, rows: list[dict[str, Any]],
                     await stream.aclose()
                 if not whole:
                     break
-                files += 1
+                files, whole_got, whole_at = files + 1, got, time.monotonic()
     except TimeoutError:
         pass
     except Exception:  # noqa: BLE001 - an estimate never fails the call
         return None
-    spent = time.monotonic() - began
-    return (files, got, spent) if files and spent > 0 else None
+    spent = whole_at - began
+    return (files, whole_got, spent) if files and spent > 0 else None
 
 
 def _files_coverage(files: int, scanned: int, selected: int, selection_bytes: int, offset: int) -> str:
@@ -5810,9 +5857,11 @@ async def _search_files_too_costly(disk: str, volume: str, rows: list[dict[str, 
         return None
     if not measured:  # complete-lists runs, item 4: these files' own pace, read just now (or by an earlier probe)
         probed, fresh = _files_probed.get((disk, volume)), False
-        if probed is None:
+        if probed is None and not _probe_failed_lately("files", disk, volume):
             probed, fresh = await _probe_files(disk, volume, planned, max_seconds), True
-            if probed is not None:
+            if probed is None:
+                _probe_failed_now("files", disk, volume)
+            else:
                 _files_probed[(disk, volume)] = probed
                 while len(_files_probed) > PROBED_PACE_KEPT:
                     del _files_probed[next(iter(_files_probed))]
@@ -8226,7 +8275,8 @@ NTFS_METADATA_EXCLUDE = ("/$MFT*", "/$LogFile", "/$Volume", "/$AttrDef", "/$Bitm
                          "/$Secure*", "/$UpCase*", "/$Extend*")
 # Review of bed4218: "*/AppData/*" was suggested too, which leaves out evidence there (Burn/Burn's files to burn, Sticky
 # Notes, Google Drive's databases): only the browsers' caches under it are suggested, and the help says so.
-WINDOWS_CACHE_EXCLUDE = ("*/AppData/Local/Microsoft/Windows/INetCache/*", "*/AppData/Local/*/User Data/*/Cache/*",
+# Review of 5c4129e (D3): INetCache's Content.Outlook, Content.Word and Content.MSO are evidence: IE's own folders only.
+WINDOWS_CACHE_EXCLUDE = (*IE_CACHE_NOISE, "*/AppData/Local/*/User Data/*/Cache/*",
                          "*/AppData/Local/Mozilla/Firefox/Profiles/*/cache2/*")
 WINDOWS_DIFF_EXCLUDE = (*NTFS_METADATA_EXCLUDE, "/System Volume Information*", *WINDOWS_CACHE_EXCLUDE)
 WINDOWS_DIFF_EXCLUDE_TEXT = json.dumps(list(WINDOWS_DIFF_EXCLUDE))
@@ -9301,7 +9351,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         count = await _prefetch_files(disk, volume)
         if count is None or count <= PREFETCH_MANY:
             return None
-        return COST_REFUSED[kind] + _prefetch_estimate(disk, count) + PREFETCH_ANYWAY
+        return COST_REFUSED[kind] + _prefetch_estimate(disk, count, volume) + PREFETCH_ANYWAY
     return COST_REFUSED[kind]
 
 
@@ -9346,7 +9396,7 @@ def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any) -> None:
 PREFETCH_TINY = 0.1  # seconds a file below which the time is given as "under 0.1 s" (it would show as 0.0)
 
 
-def _prefetch_estimate(disk: str, count: int) -> str:
+def _prefetch_estimate(disk: str, count: int, volume: str | None = None) -> str:
     """The time a whole prefetch would take, estimated: its .pf files (the index's find) at the time a file an earlier
     prefetch job took on this disk (_prefetch_pace), else one measured here by an earlier search_files
     (_file_seconds), else PREFETCH_FILE_SECONDS, a typical time over a network. Review of 1085ac1 (D1): a measured
@@ -9354,8 +9404,8 @@ def _prefetch_estimate(disk: str, count: int) -> str:
     kept = _prefetch_pace.get(disk)
     if kept is not None:
         each, pace = kept[0], "measured on this disk by an earlier prefetch job here"
-    elif _file_seconds.get(disk) is not None:
-        each, pace = _file_seconds[disk], "measured on this disk by an earlier search_files here"
+    elif _file_seconds.get((disk, volume or "")) is not None:
+        each, pace = _file_seconds[(disk, volume or "")], "measured on this disk by an earlier search_files here"
     else:
         each = PREFETCH_FILE_SECONDS
         pace = "a typical time over a network, an E01 or a cloud disk; it varies with the source's pace"
@@ -9696,7 +9746,10 @@ async def cdexp_run_analysis(
             started = {**started, "note": JOURNAL_SUMMARY_NOTE}
     if read_as and isinstance(started, dict):
         # Complete-lists runs (2026-11-04), item 13: event_ids read as ids went unseen at the end of the result.
-        head = {k: started[k] for k in ("_untrusted",) if k in started}
+        # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
+        # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
+        head = {k: started[k] for k in ("_untrusted", *READ_FAILURES_TOP, *STORES_TOP, *STICKY_TOP, *BURN_TOP,
+                                        *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
         started = {**started, "ignored": left_aside, "ignored_note": KEEP_UNRESOLVED_IGNORED_NOTE}
@@ -10518,11 +10571,12 @@ def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
     return {}
 
 
-async def _finished(job: Any) -> Any:
+async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
     fixed notes its kind or its first rows call for (burned discs, mail stores, evtx IDs, what execution reads, a
-    doc-meta that found nothing in the folders given)."""
+    doc-meta that found nothing in the folders given). shown False: a check whose result the agent never sees
+    (cdexp_flagged's), which counts no note given once per job as given (review of 5c4129e, D2)."""
     if not (isinstance(job, dict) and job.get("status") == "done" and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
         return job
@@ -10544,10 +10598,10 @@ async def _finished(job: Any) -> Any:
         out.update(await _search_index_note())
     if analysis == "mail" and not rows and page.get("total", 0) == 0:
         out.update(_mail_files_empty(_job_options.get(str(job.get("id")), {})))
-    out.update(await _burn_note_at(rows, job.get("disk"), job.get("volume"), str(job.get("id"))))
+    out.update(await _burn_note_at(rows, job.get("disk"), job.get("volume"), str(job.get("id")), shown))
     out.update(_burn_setting_note(rows))
     out.update(_mail_note(rows))
-    out.update(_shadow_note(rows, str(job.get("id"))))
+    out.update(_shadow_note(rows, str(job.get("id")), shown))
     out.update(await _job_next_calls(str(job.get("id")), job.get("disk"), job.get("volume"), analysis,
                                      page.get("summary")))
     out.update(_diff_unread(analysis, page.get("summary")))
@@ -10631,7 +10685,8 @@ FLAG_NOTES = {
                           "the index kept them)"),
     "cdrom_records": CDROM_TYPE_NOTE,
     "read_failures": READ_FAILURES_NOTE,
-    "stores_not_read": STORES_NOT_READ_NOTE,
+    # Review of 5c4129e: the flag carries missing_readers where cdexp gave it, and notes had no words for that field.
+    "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
 }
@@ -11298,7 +11353,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             try:
                 # Review of 92e87d8 (D3): the deadline bounds each check, not only the start of the next one.
                 async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
-                    await _finished(_job_out(job, generation))
+                    await _finished(_job_out(job, generation), shown=False)
             except Exception:  # noqa: BLE001 - one job's failure (or its time running out) is not the call's
                 pass
             if job_id not in _flag_checked:
@@ -12590,9 +12645,21 @@ ENTRIES_CUT_NOTE = ("entries_cut_rows lists the rows of this page (by position, 
 NAMES_KEEP_CHARS = 8000
 
 
+def _names_list(names: Any) -> bool:
+    """Whether a names cell is a lifecycle's: a JSON list of texts. Review of 5c4129e (D4): ext-deleted's joined names
+    whose first name starts with "[" had taken the lifecycle branch, where no cut applies, and were never cut."""
+    if not (isinstance(names, str) and names.startswith("[")):
+        return False
+    try:
+        items = json.loads(names)
+    except ValueError:
+        return False
+    return isinstance(items, list) and all(isinstance(i, str) for i in items)
+
+
 def _names_most(names: Any, most: int) -> int:
     """The characters a lifecycle's names cell (a JSON list) is cut to: never fewer than NAMES_KEEP_CHARS."""
-    return max(most, NAMES_KEEP_CHARS) if isinstance(names, str) and names.startswith("[") else most
+    return max(most, NAMES_KEEP_CHARS) if _names_list(names) else most
 
 
 def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full: list[Any] | None = None,
@@ -12616,7 +12683,7 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
                 names_most = _names_most(row.get("names"), most)
                 if isinstance(row.get("names"), str) and len(row["names"]) > names_most:
                     value = _cut_name_times(value, row["names"], names_most)
-            elif str(key) == "names" and isinstance(value, str) and value.startswith("["):
+            elif str(key) == "names" and _names_list(value):
                 # Complete-lists runs (2026-11-04), item 2: a lifecycle's names, kept whole up to NAMES_KEEP_CHARS.
                 names_most = _names_most(value, most)
                 if len(value) > names_most and (names := _cut_names_list(value, names_most)) is not None:
@@ -12655,7 +12722,7 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "max_size", "free", "fractions", "lifecycles"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
-                  "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/*\", \"/$Extend*\"], "
+                  "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/IE/*\", \"/$Extend*\"], "
                   "where a where would test not), ref (one file's MFT segment) or closes_only: true (one row per "
                   "change), then match where on its fewer rows; cdexp_analysis_help journal gives each")
 

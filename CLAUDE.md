@@ -1494,8 +1494,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     `_files_probed`), and starts when that pace fits (item 4). conftest stubs it for the older tests.
   - journal keep_unresolved without under is left out with `ignored` (item 5; cdexp reads it only with under).
   - noise "exclude" in find and search_files also drops `WINDOWS_NOISE`: the browsers' caches (the diff's, and Chromium's
-    Code Cache and GPUCache) and Defender's Scans/History/Store and CacheManager; never Service/DetectionHistory,
-    WebCache or AppData's evidence (item 6, tested on those paths).
+    Code Cache and GPUCache) and Internet Explorer's own cache (narrowed by the review below); never
+    Service/DetectionHistory, WebCache or AppData's evidence (item 6, tested on those paths).
   - cdexp_job_results says `stopped: "page_budget"` with `PAGE_BUDGET_STOP_NOTE` when the budget cut a page short of its
     limit (item 7). Its second half, an offset past the matches with where, was already handled (past_end_note and
     offset_where_note fired on the round's call).
@@ -1510,6 +1510,36 @@ before relying on it. When it was created, it matched an independent `ast` count
   - `options_read_as` and `OPTIONS_READ_AS_NOTE` come right after `_untrusted` in a started result (item 13).
   - A text-logs page whose columns leave out time_from or kind gives `continued_left_out` (its continuation rows, which
     take the previous line's time) with `CONTINUED_LEFT_OUT_NOTE` (item 14).
+  - **Review of 5c4129e and a2c86ec** (`tests/test_lists1b.py`; 31 mutants, all killed, one after its text was
+    repaired and one after a case was added; the script is `fix5c41/mutate.py` in the session scratchpad):
+    - (D1) `_probe_files` gives only the files it read whole, with their bytes and the time up to the end of the last
+      one: a file cut short by time or bytes had added its bytes and seconds to the whole files' (in the review's
+      probe, a file read in 0.05 s was estimated at over 0.5 s).
+    - (D2) shadow_note's and burn_note's "whole once" was used up by cdexp_flagged's own `_finished` check, which the
+      agent never sees. `_finished(job, shown=False)` (cdexp_flagged) gives the notes without marking them given
+      (`mark` on `_shadow_note`, `_burn_note`, `_burn_note_at`). Not changed: that check still records its next_calls
+      in `_job_offers`, so a later page past offset 0 can say next_calls_given for calls only the check made.
+    - (D3) Noise and the diff's suggested excludes leave out only Internet Explorer's own cache, as cdexp c0ee7e2's
+      diff noise does (`IE_CACHE_NOISE`: INetCache/IE, INetCache/Low/IE, Temporary Internet Files/Content.IE5 and
+      Low/Content.IE5; and `_APP_CONTAINER_CACHE`, an app container's AC/INetCache except its Content.* and
+      Low/Content.* folders, noise only). INetCache's Content.Outlook (attachments opened from Outlook), Content.Word
+      and Content.MSO are evidence. Defender's Scans/History/Store and CacheManager are no longer noise: no source here
+      says what they hold. The help's journal exclude example (`*/AppData/Local/Microsoft/Windows/INetCache/*`, in
+      cdexp_run_analysis's description) is unchanged: another session was editing the help texts.
+    - (D4) A `names` cell takes the lifecycle branch only when it parses as a JSON list of texts (`_names_list`):
+      ext-deleted's joined names whose first name starts with "[" were never cut.
+    - (D5) search-index is held back on a volume only by an errored run this server started without `path` (one with
+      the agent's own file says nothing of the index at cdexp's default path; one started elsewhere has unknown options).
+    - (D6) `options_read_as` comes after the hoisted findings (READ_FAILURES_TOP, STORES_TOP, STICKY_TOP, BURN_TOP,
+      ROW_COUNTS_TOP), not before them.
+    - (D7) run.sh checks the readers with the `python` beside cdexp when it is executable (a venv's), else the shebang's.
+      The harness tests' fake cdexp exits 3 at once, so a run.sh without the check fails in under a second instead of
+      waiting about 100 s in preflight.
+    - `_files_run` and `_file_seconds` are keyed by (disk, volume), as the raw pace is; `_prefetch_estimate` takes the
+      volume. `continued_left_out` fires only when neither time_from nor kind is shown (either one marks a continuation).
+      The stores_not_read flag's note (FLAG_NOTES) adds MISSING_READERS_NOTE, since the flag carries missing_readers. A
+      probe (raw or files) that gave nothing is not tried again on that volume for `PROBE_FAILED_SECONDS` (300 s;
+      `_probe_failed`, reset per test by conftest).
   - Not done: cdexp_flagged's unread with calls in flight (item 12 of section 6, low), and find's journal pointer for
     reused MFT records.
 - **cdexp adoptions (2026-11-04)** (cdexp 4b84a02..21acf2e, from cdexp's answers to the complete-lists runs;

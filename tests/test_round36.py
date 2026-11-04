@@ -389,7 +389,7 @@ def test_wider_run_needs_a_covering_status(status, found):
 async def test_the_flagged_deadline_bounds_each_check(call, monkeypatch):
     _flag_job(monkeypatch, [{"source": STICKY, "text": "x"}], "sticky-notes", n=3)
 
-    async def slow(job):
+    async def slow(job, shown=True):
         await asyncio.sleep(30)
         return job
 

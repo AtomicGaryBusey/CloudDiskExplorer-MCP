@@ -175,7 +175,7 @@ async def test_flagged_comes_from_the_status_read_and_is_not_read_again(call, mo
 
     again: list = []
 
-    async def finished(job):
+    async def finished(job, shown=True):
         again.append(job)
         return job
 

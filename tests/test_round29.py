@@ -111,12 +111,12 @@ async def test_a_measured_time_a_file_sets_the_limit(monkeypatch):
     # Both parts measured: a local disk can be slow too.
     _selection(monkeypatch, [1000] * 500, "local")
     monkeypatch.setitem(srv._search_pace, ("d", "1"), 300e6)
-    monkeypatch.setitem(srv._file_seconds, "d", 1.3)
+    monkeypatch.setitem(srv._file_seconds, ("d", "1"), 1.3)
     with pytest.raises(srv.ToolError, match=r"At 300\.00 MB/s \(measured on this disk by an earlier raw search here\) "
                                             r"and 1\.3 s a file \(measured here\)") as refused:
         await _files(max_files=500)
     assert "typical" not in str(refused.value)
-    monkeypatch.setitem(srv._file_seconds, "d", 0.01)
+    monkeypatch.setitem(srv._file_seconds, ("d", "1"), 0.01)
     _selection(monkeypatch, [1000] * 500, "remote")
     assert (await _files(max_files=500))["files_scanned"] == 500
 
@@ -128,7 +128,7 @@ async def test_a_local_disk_with_one_part_measured_keeps_its_exemption(monkeypat
     if pace:
         monkeypatch.setitem(srv._search_pace, ("d", "1"), pace)
     if each:
-        monkeypatch.setitem(srv._file_seconds, "d", each)
+        monkeypatch.setitem(srv._file_seconds, ("d", "1"), each)
     assert (await _files(max_files=500, max_seconds=200))["files_scanned"] == 500
 
 
@@ -170,12 +170,12 @@ async def test_a_local_run_with_no_raw_pace_is_kept_whole(monkeypatch):
     monkeypatch.setattr(srv, "_search_stream", timed)
     monkeypatch.setattr(srv, "time", Manual())
     assert (await _files(max_files=50))["files_scanned"] == 50
-    assert srv._files_run["d"] == (50, 500_000_000, pytest.approx(3.5)) and "d" not in srv._file_seconds
+    assert srv._files_run[("d", "1")] == (50, 500_000_000, pytest.approx(3.5)) and ("d", "1") not in srv._file_seconds
     assert (await _files(max_files=60, max_seconds=100))["files_scanned"] == 60
     # The same pace on a remote disk is measured whole, and sets the limit by itself.
     _selection(monkeypatch, sizes, "remote")
     monkeypatch.setattr(srv, "_search_stream", timed)
-    srv._files_run["d"] = (50, 500_000_000, 350.0)
+    srv._files_run[("d", "1")] = (50, 500_000_000, 350.0)
     with pytest.raises(srv.ToolError, match=r"At the pace an earlier search_files measured here \(50 files, "
                                             r"500000000 bytes in 350 s\)") as refused:
         await _files(max_files=60, max_seconds=100)
@@ -183,7 +183,7 @@ async def test_a_local_run_with_no_raw_pace_is_kept_whole(monkeypatch):
     # With a raw pace measured, a run gives the time a file beside it, and the whole run is dropped.
     srv._search_pace[("d", "1")] = 200e6
     assert (await _files(max_files=50, max_seconds=3600))["files_scanned"] == 50
-    assert srv._file_seconds["d"] == pytest.approx(0.02) and "d" not in srv._files_run
+    assert srv._file_seconds[("d", "1")] == pytest.approx(0.02) and ("d", "1") not in srv._files_run
 
 
 class Clock:
@@ -206,7 +206,7 @@ async def test_a_search_stopped_by_time_says_how_much_of_the_selection_it_covere
                                       "(40000 bytes by find's sizes), from offset 0, before max_seconds")
     assert EVIDENCE not in out["coverage"]
     # The run is kept whole for the next estimate (no raw pace here): about 1 s each (two clock reads a file).
-    files, scanned, spent = srv._files_run["d"]
+    files, scanned, spent = srv._files_run[("d", "1")]
     assert files == n and scanned == n * 1000 and spent / files > 0.5
     out = await _files(max_files=40, max_seconds=3600)
     assert "coverage" not in out and "selection_bytes" not in out

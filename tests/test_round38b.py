@@ -99,7 +99,7 @@ async def test_a_job_whose_check_fails_is_unreadable_and_paging_goes_on(call, mo
     srv._flag_checked["1-1"] = [{"flag": "login_names", "count": i} for i in range(3000)]
     tried: list = []
 
-    async def never(job):  # 1-2's result cannot be read: _finished returns before _note_flags
+    async def never(job, shown=True):  # 1-2's result cannot be read: _finished returns before _note_flags
         tried.append(job.get("id"))
         return job
 
@@ -118,7 +118,7 @@ async def test_a_job_whose_check_fails_is_unreadable_and_paging_goes_on(call, mo
 async def test_a_check_that_raises_is_unreadable(call, monkeypatch):
     _flag_job(monkeypatch, CLOCK_ROWS, "clock-changes")
 
-    async def broken(job):
+    async def broken(job, shown=True):
         raise srv.CdexpApiError(500, "internal", "no")
 
     monkeypatch.setattr(srv, "_finished", broken)
