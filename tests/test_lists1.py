@@ -446,3 +446,17 @@ async def test_continuation_rows_say_their_time_is_the_previous_lines(call, monk
     one = [{**LOG_ROWS[1], "kind": "error"}, {**LOG_ROWS[2], "time_from": "line"}]  # either mark alone counts
     _job(monkeypatch, one, "text-logs", ["text-logs"])
     assert (await call("cdexp_job_results", job_id="1-1", columns=["line", "time"]))["continued_left_out"] == 2
+
+
+def test_the_harness_refuses_a_cdexp_without_its_optional_readers(tmp_path):
+    import pathlib, subprocess
+    root = pathlib.Path(__file__).parent.parent
+    fake = tmp_path / "cdexp"
+    fake.write_text("#!/usr/bin/python3\n")
+    fake.chmod(0o755)
+    run = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,
+                         text=True, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CDEXP_MCP_CDEXP": str(fake),
+                                         "CASES": "hacking-case"})
+    assert run.returncode == 2 and "lacks an optional reader" in run.stderr
+    assert (tmp_path / "out" / "cases.tsv").read_text() == "case1\thacking-case\n"
+    assert not (tmp_path / "out" / "case1").exists()
