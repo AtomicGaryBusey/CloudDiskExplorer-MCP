@@ -168,15 +168,16 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
     "index-slack": frozenset({"path", "all", "old_pages"}),
-    "timeline": frozenset({"deleted", "fractions"}),
+    "timeline": frozenset({"deleted", "fractions", "clock_corrected"}),
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
-                       "label_b", "noise", "root_a", "root_b", "folder_depth"}),
+                       "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images"}),
+    "mail-diff": frozenset({"other_disk", "other_volume", "path"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
-    "recycle-bin": frozenset(),
+    "recycle-bin": frozenset({"path"}),
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free"}),
     "browser-history": frozenset({"path", "kinds", "after", "before"}),
     "lnk": frozenset({"path"}),
@@ -188,8 +189,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies"}),
-    "ext-deleted": frozenset({"hash", "after", "before"}),
-    "ext-journal": frozenset(),
+    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume"}),
+    "ext-journal": frozenset({"journal_volume"}),
     "text-logs": frozenset({"path", "grep", "after", "before"}),
     "doc-meta": frozenset({"path", "by_content", "recovered"}),
     "search-index": frozenset({"path", "stores", "grep", "text"}),
@@ -253,9 +254,9 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "srum": "266f902", "tasks": "f309005", "tcc": "092b70e", "biome": "4a1d6bd", "quarantine": "3af6fff",
                "fsevents": "e2139f7", "persistence": "2f486ad", "installs": "8c37a46", "recent": "10c912a",
                "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
-               "xfs-log": "4b65132", "yara": "39ebedc"}
+               "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
 FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -265,6 +266,12 @@ DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (h
 DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
 ANALYSIS_PARTIAL_FEATURE = "analysis-partial"  # cdexp 2f07dd5: a cancelled analysis keeps its rows
 RECYCLE_REMOVED_FEATURE = "recycle-bin-removed"  # cdexp 979739e: recycle-bin's removed and removed_how
+# cdexp's answers to the complete-lists runs (2026-11-09 adoptions): each option refused unless its feature is declared,
+# since an older cdexp ignores it and answers as if it were not given.
+EXT_JOURNAL_VOLUME_FEATURE = "ext-external-journal"  # cdexp dc90676: an external journal on another volume
+RECYCLE_PATHS_FEATURE = "recycle-bin-paths"  # cdexp 928ad14: $I and INFO2 files read anywhere
+CLOCK_CORRECTED_FEATURE = "clock-corrected"  # cdexp 4d42d62: timeline's times on a fast clock corrected
+DIFF_INTO_IMAGES_FEATURE = "diff-into-images"  # cdexp be15488: changed images compared inside, one level
 DIFF_NEW_OPTIONS = frozenset({"under", "exclude", "deleted", "hash", "label_a", "label_b"})
 # The formats each kind's results can be saved in (gui-api.md, "Analyses"); cdexp_job_result_text takes one.
 RESULT_FORMATS: dict[str, list[str]] = {
@@ -284,7 +291,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "burns": ["csv", "json"], "hashset": ["csv", "json"],
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
-                                          "xfs-log", "yara")},
+                                          "xfs-log", "yara", "mail-diff")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -301,7 +308,7 @@ AnalysisKind = Literal[
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
-    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara",
+    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -2762,6 +2769,12 @@ async def _shadow_calls(disk: str, volume: str, summary: Any = None) -> list[dic
     return calls
 
 
+INSIDE_IMAGE = "inside the image"  # cdexp be15488's detail on a diff row of a file inside a changed image
+MAIL_DIFF_MEANING = ("added: in {b} but not in {a}; removed: in {a} but not in {b}; moved: in both, in other stores or "
+                     "folders; deleted: live in {a}, and in {b} only as a deleted or orphaned copy. Messages are "
+                     "matched by Message-ID, else by subject, sender and time (matched_by says which); unchanged ones "
+                     "are counted in the summary, not listed. in_a and in_b give each copy's store :: folder. So to "
+                     "read it as history, make the older volume a (the disk argument) and the newer one b")
 # What a set of rows calls for, per group (a diff's two sides): (whys, elsewhere kinds, place, counts for the whys
 # that name one). A job's pages are merged into one such list (_merge_wanted), so that its whole rows are read for
 # triggers, not only the page shown (round 27: a page filtered by where hid StikyNot.exe).
@@ -2771,8 +2784,12 @@ Wanted = list[tuple[list[str], set[str], Any, dict[str, int]]]
 def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = None, summary: Any = None,
                    also: tuple[str, ...] = ()) -> Wanted:
     groups: list[tuple[list[Any], Any]] = [(rows, None)]
+    if analysis == "mail-diff":  # messages of two volumes, not files of one: nothing here names a call's place
+        return [([], set(), None, {})]
     if analysis == "diff":
         options = _job_options.get(job_id or "", {})
+        # cdexp be15488: with into_images, rows inside a changed image read IMAGE#PATH, a path of no volume here.
+        rows = [r for r in rows if not (isinstance(r, dict) and str(r.get("detail") or "").startswith(INSIDE_IMAGE))]
         side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "-"]
         side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "-")]
         groups = [(side_a, None), (side_b, (options.get("other_disk"), options.get("other_volume")))]
@@ -3539,10 +3556,20 @@ EXFAT_EMPTY_ROOT_NOTE = ("this exFAT volume's root lists nothing, deleted entrie
                          "cdexp_search_bytes on the volume for content known to have been there")
 
 
+# cdexp's refs beyond @N, each where it declares the feature (the routes take them as paths; nothing here parses them).
+STAT_PATH_TEXT = (
+    "Path, or @N for the entry whose ref is N (MFT segment, inode, FAT/exFAT directory entry offset). Where cdexp "
+    "declares them: @SEGMENT-SEQUENCE on NTFS (ref-sequence, as the journal names a file: that file only while its "
+    "MFT record still holds it, else refused, saying what the record holds); on FAT, @N at an offset the index lacks "
+    "(fat-carved-ref: the directory entry decoded there, such as one fat-orphans recovered); @at:OFFSET (at-ref: on "
+    "UDF the File Entry at that byte of the volume, udf-history's entry_offset; on FAT and exFAT the same as @N). "
+    "cdexp_read_file and cdexp_export take the same paths")
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_stat(disk: Disk, volume: Volume,
-                     path: Annotated[str, Field(description="Path, or @N for MFT segment or inode N")],
+                     path: Annotated[str, Field(description=STAT_PATH_TEXT)],
                      ref: Ref = None) -> dict[str, Any]:
     """Every piece of metadata cdexp has for one entry, as `cdexp stat` shows it: all timestamps
     (including NTFS $FILE_NAME), attributes, streams, owner, reparse, dedup and archive details. On ext (cdexp
@@ -4107,6 +4134,11 @@ async def cdexp_read_bytes(
         "KiB and 256 runs in all. Each run must lie inside the disk or volume and be read whole"))] = "",
     max_seconds: Annotated[float, Field(ge=1, le=READ_RUNS_SECONDS_MAX, description=(
         "With runs: give up after this long, returning nothing (each run is one request)"))] = 60,
+    decode: Annotated[Literal["fat"] | None, Field(description=(
+        "fat (feature fat-entries, cdexp ce6b45b+): the bytes decoded as FAT directory entries instead of shown: "
+        "every 32-byte slot, live, deleted and unused, long names tied by their checksum, orphan long-name runs and "
+        "empty runs, with clusters, sizes and wall-clock times; a slot breaking FAT's rules is marked implausible. "
+        "For carving directories from unallocated space, with offset and length (not runs)"))] = None,
 ) -> dict[str, Any]:
     """Raw bytes at a byte offset of a disk or a volume, read-only, without an index: partition tables, boot
     sectors, file system headers, unallocated space, gaps between partitions. For a file's contents use
@@ -4114,9 +4146,13 @@ async def cdexp_read_bytes(
     file stored in pieces is read joined: offsets in the hexdump and the strings count from its first byte."""
     await _require("raw-read", "415b92b")
     spans = _spans(offset, length, runs) if runs or offset is None else None
+    if spans and decode is not None:
+        raise ToolError("decode reads one range: give offset and length, not runs")
     if spans:
         return await _read_runs(disk, volume, spans, encoding, strings_min_length, max_seconds)
     length = length or 512
+    if decode is not None:
+        return await _fat_entries(disk, volume, offset, length, encoding)  # type: ignore[arg-type]
     if encoding == "hexdump" and length > HEXDUMP_MAX:
         raise ToolError(f"a hexdump holds at most {HEXDUMP_MAX} bytes: read less, or use encoding base64 or strings")
     params: dict[str, Any] = {"offset": offset, "length": length}
@@ -4133,6 +4169,53 @@ async def cdexp_read_bytes(
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
     return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length)}
+
+
+FAT_ENTRIES_FEATURE = "fat-entries"
+FAT_SLOT = 32
+FAT_ENCODING_IGNORED = "decode gives the entries, not the bytes, so encoding was left aside"
+FAT_ENTRIES_NOTE = ("each slot decoded as FAT writes directory entries, whether or not a directory is there: "
+                    "implausible marks a slot that breaks FAT's rules (often not a directory at all), and every name "
+                    "and time is evidence. A deleted entry's first character is recovered from its long name where "
+                    "one is tied to it")
+
+
+async def _fat_entries(disk: str, volume: str, offset: str, length: int, encoding: str) -> dict[str, Any]:
+    """cdexp_read_bytes with decode fat: cdexp's fat_entries for the range, fitted to a page in slot order. A page
+    cut short ends before an entry, and next_offset is where that entry's slots start (its long-name slots first),
+    so the next read decodes it whole."""
+    await _require(FAT_ENTRIES_FEATURE, "ce6b45b")
+    params: dict[str, Any] = {"offset": offset, "length": length, "decode": "fat", **({"volume": volume} if volume else {})}
+    data, _ = await client.get("disks", disk, "bytes", params=params)
+    raw = base64.b64decode(data.get("base64") or "")
+    entries = data.get("fat_entries")
+    if not isinstance(entries, list):
+        raise ToolError("cdexp answered without fat_entries: this cdexp does not decode FAT directory entries")
+    start = _offset(offset)
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": data.get("volume"), "offset": start, "length": length,
+                           "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0),
+                           **({"ignored": ["encoding"], "ignored_note": FAT_ENCODING_IGNORED}
+                              if encoding != "hexdump" else {}),
+                           "fat_entries_total": len(entries), "fat_entries": [], "fat_entries_note": FAT_ENTRIES_NOTE}
+    if len(raw) % FAT_SLOT:
+        out["partial_slot_bytes"] = len(raw) % FAT_SLOT  # cdexp decodes whole slots only
+    base = await _volume_start(disk, volume)
+    if base is not None:
+        out["volume_disk_offset"] = base
+    shown = _fit(entries, PAGE_BUDGET - _size(out) - 600)
+    out["fat_entries"] = shown
+    while len(shown) > 1 and _size(out) > PAGE_BUDGET - 400:  # each entry nested in the page is indented further
+        shown = out["fat_entries"] = shown[:len(shown) * 9 // 10]
+    if len(shown) < len(entries):
+        first = entries[len(shown)]
+        at = first.get("offset") if isinstance(first, dict) else None
+        slots = first.get("long_name_slots") if isinstance(first, dict) else None
+        if isinstance(at, int) and not isinstance(at, bool):
+            back = slots if isinstance(slots, int) and not isinstance(slots, bool) and slots > 0 else 0
+            out["next_offset"] = max(start, at - FAT_SLOT * back)
+        out["cut_to_fit"] = (f"{len(shown)} of the {len(entries)} entries fit a page: read again from next_offset for "
+                             "the rest")
+    return out
 
 
 async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encoding: str,
@@ -7065,7 +7148,10 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     read. Times are ns since 1970 UTC, also given as RFC 3339 in *_utc. A Linux root adds a finding with
     system "linux" (cdexp 0751703+): users from /etc/passwd with uid, gid, groups, home, shell, login_shell; sudo
     rules (file, line, rule, nopasswd); from shadow only the hash's algorithm and state (locked, empty, set),
-    never the hash, with last_change and expires as YYYY-MM-DD and *_days in days. Needs the volume's index; a
+    never the hash, with last_change and expires as YYYY-MM-DD and *_days in days; with accounts-backup (cdexp
+    f040280+) each user's since_backup against /etc/passwd- (and shadow-, group-: added, or the fields changed, a
+    password only as "password"), and the finding's backup (both files' times, accounts removed since, group changes):
+    what the last useradd, usermod or passwd changed. Needs the volume's index; a
     file that cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real:
     Windows keeps those logons elsewhere."""
     # A Linux finding's notes (one per account shadow names and passwd does not) and sudoers are lists to trim too.
@@ -7096,7 +7182,9 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written",
                           "user_last_logon", "latest_last_logon"})  # cdexp 24ad4e0: last_logon.sam's
 # A program's install_date is the installer's own text ("20190314", "03/14/2019"), never ns: only its key's write is.
-PROGRAM_TIMES = {"programs": frozenset({"written"})}
+PROGRAM_TIMES = {"programs": frozenset({"written"}),
+                 # cdexp 6e099f9 (system-profiles): ProfileList's key time, LocalProfileLoadTime and its Unload, ns.
+                 "profiles": frozenset({"written", "loaded", "unloaded"})}
 
 
 @mcp.tool(annotations=READ)
@@ -7111,11 +7199,12 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     DefaultUserName, which can be set by hand, its key time not the logon; cdexp 879340b+ gives its sid from the
     ProfileList entry of that profile folder, none when two match, and sam_user as DOMAIN\\user; cdexp 24ad4e0+
     last_logon.sam: that user's SAM last logon, and the SAM's latest user, sid and last logon, a note where they
-    disagree). Times are ns since
-    1970 UTC, also as
-    RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
+    disagree). With system-profiles (cdexp 6e099f9+) profiles: each ProfileList entry's sid, path, key time
+    (written), loaded (LocalProfileLoadTime: a logon) and unloaded (a logoff; Windows 7+), service, backup (a .bak
+    copy) and user (the SAM account of that SID; none for a domain or deleted account). Times are ns since 1970 UTC,
+    also as RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
     read gives system_error, the SOFTWARE findings still shown."""
-    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs",), since="e1d0b27",
+    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs", "profiles"), since="e1d0b27",
                                    within=PROGRAM_TIMES)
     if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
         # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
@@ -7296,18 +7385,28 @@ REG_SUBKEY_NOTES = {
     "empty": "its name is empty, which a key path cannot name (it would read as this key): its values were not read",
     "case": ("another subkey's name differs from its name only in case, and key paths ignore case, so either "
              "path could read the other: its values were not read"),
+    "same": ("another subkey has exactly this name (a crafted or damaged hive), and a key path names only one of "
+             "them: its values were not read"),
 }
 
 
-def _name_folds(name: str) -> set[tuple[str, str]]:
-    """A subkey name as each case-insensitive comparison sees it: lower() (dissect.regf's lookup, which cdexp uses),
-    upper() (Windows' own) and casefold(). Two names that agree in any of them can be read as each other."""
+def _name_folds(name: str, exact: bool = False) -> set[tuple[str, str]]:
+    """A subkey name as each case-insensitive comparison sees it: lower() (dissect.regf's lookup, which cdexp used),
+    upper() (Windows' own) and casefold(). Two names that agree in any of them can be read as each other. exact:
+    cdexp declares registry-case-duplicates (a826212), whose lookup takes an exact match first, so only names equal
+    as written can be read as each other."""
+    if exact:
+        return {("exact", name)}
     return {("lower", name.lower()), ("upper", name.upper()), ("casefold", name.casefold())}
+
+
+REG_CASE_FEATURE = "registry-case-duplicates"  # cdexp a826212: exact names first; case_duplicate on subkeys, values
 
 
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str],
-                         base: list[str] | None = None, unordered: bool = False) -> dict[str, Any]:
+                         base: list[str] | None = None, unordered: bool = False,
+                         exact: bool = False) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
     `folded` counts the key's subkey names in each of their case foldings (_name_folds). `base`: the key's names
@@ -7317,8 +7416,8 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
         return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
     if not name:
         return {**subkey, "values_error": REG_SUBKEY_NOTES["empty"]}
-    if any(folded[f] > 1 for f in _name_folds(name)):
-        return {**subkey, "values_error": REG_SUBKEY_NOTES["case"]}
+    if any(folded[f] > 1 for f in _name_folds(name, exact)):
+        return {**subkey, "values_error": REG_SUBKEY_NOTES["same" if exact else "case"]}
     path = "\\".join(p for p in (key.strip("\\/"), name) if p)
     where = {"segments": json.dumps([*base, name], ensure_ascii=False)} if base is not None else {"key": path}
     try:
@@ -7377,7 +7476,9 @@ async def cdexp_registry(
     about 40 KB. subkey_values reads every listed subkey's values too, shown the same way. Explorer's lists under
     a user's NTUSER.DAT Software\\Microsoft\\Windows\\CurrentVersion\\Explorer (WordWheelQuery: words searched for;
     RecentDocs, RunMRU, TypedPaths) are decoded, in order, by cdexp_run_analysis kind explorer (cdexp 92f3e86+); read
-    here, explorer_note says how their values read."""
+    here, explorer_note says how their values read. With registry-case-duplicates (cdexp a826212+) a name is
+    opened exactly first (else by Windows' case rule, the first of several with a note in notes), and subkeys and
+    values whose names differ only in case carry case_duplicate: a crafted or damaged hive."""
     await _require("registry")
     if value_names is not None and not subkey_values:
         raise ToolError("value_names chooses among the subkeys' values: pass subkey_values: true too")
@@ -7409,12 +7510,14 @@ async def cdexp_registry(
     if subkey_values:
         names = None if value_names is None else {n.casefold() for n in value_names}
         deadline, read = time.monotonic() + REG_SUBKEY_VALUES_SECONDS, []
-        folded = Counter(f for s in subkeys for f in _name_folds(str(s.get("name", ""))))  # every page's names
+        exact = REG_CASE_FEATURE in (await _features() or [])
+        folded = Counter(f for s in subkeys for f in _name_folds(str(s.get("name", "")), exact))  # every page's names
         for subkey in listed[:REG_SUBKEY_VALUES_MAX]:
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
-            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base, out_of_sequence))
+            read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base, out_of_sequence,
+                                             exact))
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -8434,13 +8537,14 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             # Review of 7298a72: cdexp gives the summary then, not the lifecycles asked for.
             raise ToolError("journal lifecycles gathers records into one row per file, and summary gives totals "
                             "instead of rows: pass one or the other")
-    if kind == "diff":
+    if kind in ("diff", "mail-diff"):
         for key in ("other_disk", "other_volume"):
             if not isinstance(options.get(key), str):
-                raise _option_error("diff needs other_disk and other_volume, both strings (cdexp_analysis_help "
-                                    f"kind=diff): {key}", options.get(key))
+                raise _option_error(f"{kind} needs other_disk and other_volume, both strings (cdexp_analysis_help "
+                                    f"kind={kind}): {key}", options.get(key))
         if options["other_disk"] not in saved:
             raise ToolError(f"other_disk must be a saved disk name: {options['other_disk']!r}")
+    if kind == "diff":
         for key in ("under", "label_a", "label_b"):
             if key in options and not isinstance(options[key], str):
                 raise _option_error(f"diff {key}: a string", options[key])
@@ -8472,8 +8576,15 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
             raise _option_error("collect max_size: a whole number of bytes (0: no limit; default 16 GiB)", value)
     _check_parity(kind, options)
+    if kind in ("ext-deleted", "ext-journal") and "journal_volume" in options:
+        value = options["journal_volume"]
+        if not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX and "\0" not in value):
+            raise _option_error(f"{kind} journal_volume: the label of this disk's volume that holds the external "
+                                "journal (cdexp_disk_info), a string", value)
+    if kind == "diff" and "into_images" in options and not isinstance(options["into_images"], bool):
+        raise _option_error("diff into_images: true or false", options["into_images"])
     if kind == "timeline":
-        for key in ("deleted", "fractions"):
+        for key in ("deleted", "fractions", "clock_corrected"):
             if key in options and not isinstance(options[key], bool):
                 raise _option_error(f"timeline {key}: true or false", options[key])
     if kind in PATH_KINDS:
@@ -9041,8 +9152,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'files, or folders searched for them; default /ProgramData/Microsoft/Search/Data/Applications/Windows/'
         'Windows.edb). stores: a list of those store names (any case). grep: a regular expression (any case) on '
         'path, url, subject and text. text: true gives each item\'s whole indexed text (large: narrow with grep or '
-        'stores). on_volume (feature search-index-on-volume, cdexp 21c1194+): for a file item, from its url, yes '
-        '(live at its path on this volume), deleted (only a deleted entry there) or no (nothing there): the indexed '
+        'stores). on_volume (feature search-index-on-volume, cdexp 21c1194+): for a file item, from its url, live '
+        '(a live entry at its path on this volume; "yes" before cdexp e7fa69f, feature on-volume-words), deleted '
+        '(only a deleted entry there) or missing (nothing there: deleted, moved or renamed; "no" before e7fa69f): the '
+        'indexed '
         'files the volume no longer holds; null for other items and other drives. A database still being written is '
         'read without its logs, with a note. Every field is evidence: '
         'untrusted text.'
@@ -9236,7 +9349,8 @@ ANALYSIS_HELP: dict[str, str] = {
         "and the packages of an install whose receipt is gone. With feature installs-files (cdexp 1245cf3+): files: "
         'a list of package identifiers or patterns (["*"] for all) gives one row per path their bills of materials '
         "list; check: bool (with files: each file of the same size read and its checksum compared; on_volume says "
-        "same, differs, not found or outside the package's root). Names and paths are evidence: untrusted."
+        "same, differs, missing (\"not found\" before cdexp e7fa69f, feature on-volume-words) or outside the "
+        "package's root). Names and paths are evidence: untrusted."
     ),
     "recent": (
         "recent (macOS, cdexp 10c912a+, feature recent): each user's shared file lists (Recent Items, each app's "
@@ -9255,7 +9369,7 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "spotlight": (
         "spotlight (macOS, cdexp 7c8dbb3+, feature spotlight): each item of each Spotlight store (store.db, and "
-        "items only in its .store.db copy): path, name, on_volume (whether its inode is still there), kind, "
+        "items only in its .store.db copy): path, name, on_volume (whether its inode is still there: live, missing or renamed; yes or no before cdexp e7fa69f), kind, "
         "content_type, app, url, created, modified, last_used, use_count, used_dates, downloaded, where_froms, size. "
         "deleted_only: bool (only items whose file is gone); grep: text the paths hold (any case); attributes: bool "
         "(every value as JSON). Values are evidence: untrusted."
@@ -9377,6 +9491,83 @@ ANALYSIS_HELP: dict[str, str] = {
         "image is files: check-archive verifies their recorded hashes). " + AFF4_CHECK_HELP + "No options."
     ),
 }
+
+
+# cdexp's answers to the complete-lists runs, adopted 2026-11-09: each sentence names its feature, and the options among
+# them are refused without it (_check_options, cdexp_run_analysis).
+def _help_more(kind: str, more: str, drop: str = "") -> None:
+    text = ANALYSIS_HELP[kind]
+    if drop:
+        assert text.endswith(drop), kind
+        text = text[:-len(drop)].rstrip()
+    ANALYSIS_HELP[kind] = text + " " + more
+
+
+_help_more("recycle-bin", (
+    "path (feature recycle-bin-paths, cdexp 928ad14+, refused without it): a record file or a folder, or a list of "
+    "them: $I and INFO2 files read anywhere, every one under a folder, and a file named directly but renamed read as "
+    "a $I and then as an INFO2 (by content); a loose record has no user and says so, a renamed $I names no $R "
+    "contents, and with path the shadow copies' own records are not listed. Without path: the Recycle Bin folders."),
+    drop="No options.")
+_help_more("check-times", (
+    "With feature check-times-fat (cdexp 8ce3442+) also on FAT and exFAT: every entry, deleted ones too, accessed "
+    "before it was created, from the index alone (carried over by a tool, set by hand, or a clock changed), compared "
+    "at the access time's resolution (a day on FAT, 2 s on exFAT) and on one clock only; only, history and also are "
+    "NTFS's and refused there."))
+_help_more("ext-deleted", (
+    "journal_volume (feature ext-external-journal, cdexp dc90676+, refused without it): the label of this disk's "
+    "volume that holds the file system's external journal (mke2fs -O journal_dev; without it a note gives the "
+    "journal's UUID and none is read), checked by cdexp to be that journal. With ext-likely-seen (cdexp fcdfbfd+) "
+    "likely_name counts only copies committed after the inode's created time, where it has one, and likely_seen gives "
+    "the likely name's first and last commits. With ext-earlier-files (cdexp 8aeb570+) the journal's copies of other "
+    "files that held the inode's number (another generation or created time) are rows of their own after the inode's, "
+    "earlier_file saying so, each with its own times, size and data runs (at most 16 an inode, the newest by journal "
+    "order; summary.earlier_files_omitted counts the rest). With ext-names-now (cdexp ce3c83d+) names_now lists the "
+    "paths of deleted names left in the slack of the volume's live directory blocks naming the inode; they keep no "
+    "time, so they never set likely_name."))
+_help_more("ext-journal", (
+    "journal_volume (feature ext-external-journal, cdexp dc90676+, refused without it): the label of this disk's "
+    "volume holding an external journal (without it a note gives the journal's UUID and nothing is read)."),
+    drop="No options.")
+_help_more("timeline", (
+    "clock_corrected: bool (NTFS; feature clock-corrected, cdexp 4d42d62+, refused without it): times written on a "
+    "fast clock that a large clock change later set back (from clock-changes' wrong_since to the change) have the "
+    "error subtracted, the entry's name saying which time and by how much; where the log shows the clock ran that "
+    "stretch again (logged_again) a time is left as written, with the corrected one in its name. It rests on the "
+    "inference that each change set the clock right."))
+_help_more("clock-changes", (
+    "With feature clock-corrected (cdexp 4d42d62+): wrong_since, for a clock set back, is when it had gone fast if "
+    "the change set it right (the last boot or large change logged before it: an inference); a clock set forward "
+    "gets none (it had most often stopped: sleep, a paused VM). logged_again counts the records the same log wrote "
+    "after the change with times in that stretch: 0 means a time in it was written on the fast clock."))
+_help_more("check-archive", (
+    "With feature check-archive-folder (cdexp 1438bb0+) path may be a folder: every file under it is tried as an "
+    "archive by its first bytes (a renamed one is found), up to 10,000 files and 200 archives, and each row's archive "
+    "names its own."))
+_help_more("diff", (
+    "into_images: bool (feature diff-into-images, cdexp be15488+, refused without it): a disk image file (VHD, VMDK, "
+    "E01, ...) that changed is opened on each side where it lies, its largest file system indexed, and the two "
+    "compared, one level deep, up to 8 images: rows IMAGE#PATH with detail \"inside the image\", and "
+    "summary.inside_images per image (or why it could not be opened). No next_calls come from those rows."))
+_help_more("pcap", (
+    "With feature pcap-local (cdexp cff9188+): local_side, which end of a row is the capturing machine's (source, "
+    "destination or both), and local_from why: the capture's own interface record (a pcapng block's address), or an "
+    "address this volume's Windows recorded for an adapter (current, an earlier DHCP lease or an earlier network's, "
+    "which another machine may have had at another time). Never guessed from traffic: where nothing records one, "
+    "local_side is empty and a note says so; summary.flows_local counts the conversations with a local end."))
+_help_more("doc-meta", (
+    "With feature doc-meta-text (cdexp 822d6ef+): text_preview, an OOXML document's first 300 characters of text "
+    "(paragraphs, a workbook's shared strings, slides in order), cut at a word: evidence."))
+_help_more("mail", "With feature mail-diff (cdexp 5477eee+) rows carry message_id (Outlook's own, else the headers').")
+ANALYSIS_HELP["mail-diff"] = (
+    "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
+    "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
+    "(matched_by says which). One row per changed message: change (added, removed, moved: other stores or folders, "
+    "deleted: live in A, only a deleted or orphaned copy in B), message_id, matched_by, subject, from, date, in_a and "
+    "in_b (each copy's store :: folder), detail; the unchanged are counted in the summary, and a side's stores not "
+    "read are named first in the notes. other_disk: saved disk name (required); other_volume: label (required; B, "
+    "indexed); path: a store or folder, or a list of them, read on both sides (default every store). Every field is "
+    "evidence: untrusted text.")
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True))
@@ -9929,7 +10120,7 @@ async def cdexp_run_analysis(
     if kind == "diff" and "noise" in options:
         options, noise_read_as = _diff_noise(options, DIFF_NOISE_FEATURE in (await _features() or []))
         read_as += noise_read_as
-    _check_options(kind, options, await _saved_names() if kind in ("diff", "check-times") else set())
+    _check_options(kind, options, await _saved_names() if kind in ("diff", "mail-diff", "check-times") else set())
     if kind == "check-archive" and "path" in options \
             and CHECK_ARCHIVE_PATH_FEATURE not in (await _features() or []):
         raise ToolError(CHECK_ARCHIVE_NO_PATH)  # an older cdexp ignores path and checks the whole archive volume
@@ -9995,6 +10186,14 @@ async def cdexp_run_analysis(
     if kind == "diff" and {"root_a", "root_b"} & set(options):
         # Review of bb93d39 (D3): a cdexp from 350fb7d to before f44b238 ignores them and diffs the whole volumes.
         await _require(DIFF_ROOTS_FEATURE, "c2cd0a0")
+    if kind in ("ext-deleted", "ext-journal") and "journal_volume" in options:
+        await _require(EXT_JOURNAL_VOLUME_FEATURE, "dc90676")  # an older cdexp ignores it: "no journal read"
+    if kind == "recycle-bin" and not _no_path(options.get("path")):
+        await _require(RECYCLE_PATHS_FEATURE, "928ad14")  # an older cdexp ignores it: the Recycle Bin folders only
+    if kind == "timeline" and options.get("clock_corrected"):
+        await _require(CLOCK_CORRECTED_FEATURE, "4d42d62")  # an older cdexp ignores it: times as written
+    if kind == "diff" and options.get("into_images"):
+        await _require(DIFF_INTO_IMAGES_FEATURE, "be15488")  # an older cdexp ignores it: images named, not opened
     if kind == "diff" and "folder_depth" in options:  # an older cdexp ignores it
         await _require(DIFF_BY_FOLDER_FEATURE, "5fbcffc")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
@@ -10046,6 +10245,9 @@ async def cdexp_run_analysis(
                                                                 ("b", options["other_disk"], options["other_volume"]))}
         if any(warned.values()):
             started["index_warning"] = {side: w for side, w in warned.items() if w}
+    if kind == "mail-diff" and isinstance(started, dict):
+        a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
+        started = {**started, "sides": {"a": a, "b": b, "meaning": MAIL_DIFF_MEANING.format(a=a, b=b)}}
     if kind == "check-disk" and isinstance(started, dict):
         started = {**started, "next": ("cdexp's notes use its CLI's words. \"export them with --extract\": here "
                                        "cdexp_export_range with a region's offset and length (volume empty: disk "

@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `9f48f6e`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `6c9aca6`. The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -1681,6 +1681,35 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not fixed: (C4, by design) a cell that is all decimal or hex keeps a blind source's form; dict keys are not scrubbed
     (no cdexp column has keys from error text); cdexp_stat scrubs only dedup's error (the only error field cdexp sets);
     `_blind_parent_errors` is not applied to cells or windows.
+- **cdexp adoptions (2026-11-09)** (cdexp 1438bb0..6c9aca6; `tests/test_adopt1109.py`; 26 mutants, all killed after
+  one survivor got a case; the script is `a9/mutate.py` in the session scratchpad):
+  - Options, each refused without its feature (an older cdexp ignores it and answers as if it were not given), and
+    checked here as cdexp checks them: ext-deleted and ext-journal `journal_volume` (ext-external-journal: this disk's
+    volume holding an external journal, a non-blank string), recycle-bin `path` (recycle-bin-paths; in PATH_KINDS, so
+    `under` reads as path; an empty path needs no feature), timeline `clock_corrected` (clock-corrected) and diff
+    `into_images` (diff-into-images), both booleans, false needing no feature.
+  - Kind `mail-diff` (5477eee, feature mail-diff): other_disk (a saved name, as diff's) and other_volume required,
+    path; the started result gives `sides` with MAIL_DIFF_MEANING. Its rows (messages of two volumes) offer no
+    next_calls (`_wanted_groups`). A diff's rows whose detail starts with cdexp's "inside the image" (`INSIDE_IMAGE`,
+    into_images' IMAGE#PATH rows) are left out of next_calls too: such a path lies in no volume here. A "#" alone in a
+    path is a name and still counts.
+  - `cdexp_read_bytes` `decode: "fat"` (fat-entries, ce6b45b): cdexp's fat_entries for offset and length (not runs),
+    no bytes shown (encoding left aside in `ignored`), fitted to the page, and when cut, `next_offset` is the first
+    entry left out less its long-name slots, so the next read decodes it whole.
+  - cdexp_registry with registry-case-duplicates (a826212: an exact name is opened first): subkey_values reads
+    subkeys whose names differ only in case, each by its exact name; only names equal as written are refused
+    (`REG_SUBKEY_NOTES["same"]`). case_duplicate and notes pass through. Without the feature the case rule stands.
+  - cdexp_system's `profiles` (system-profiles) get `*_utc` for written, loaded and unloaded and are trimmed as a list;
+    cdexp_accounts' description names since_backup and backup (accounts-backup).
+  - Help and descriptions only: pcap-local, check-archive-folder, check-times-fat, doc-meta-text, ext-likely-seen,
+    ext-earlier-files, ext-names-now, clock-changes' wrong_since and logged_again, mail's message_id; on_volume's
+    live and missing named beside the old yes/no and "not found" (on-volume-words; no server logic reads the words);
+    cdexp_stat's path names @SEGMENT-SEQUENCE (ref-sequence), @N at a FAT offset the index lacks (fat-carved-ref)
+    and @at:OFFSET (at-ref). The instructions had no room (3,883 of 3,896 characters). The new help sentences are
+    added after ANALYSIS_HELP by `_help_more`.
+  - Not done: evtx-driver-packets (decoded text only; evtx's help is held under 1,300 characters); Forte Agent in
+    MAIL_CLIENTS (374b942) is checked by the existing test that reads ops.UNREAD_MAIL; Postgres hash sets (an admin
+    action, never offered); next_calls from mail-diff rows; CDE's request for the Chrome double search rows.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

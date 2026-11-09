@@ -714,6 +714,7 @@ async def test_registry_subkey_values_bounded_and_one_failure_is_its_own(call, m
 async def test_registry_subkey_values_never_reads_another_key_for_an_empty_or_case_twin_name(call, monkeypatch, named):
     real = srv.client.get
     asked: list[str] = []
+    await _older(monkeypatch, srv.REG_CASE_FEATURE)  # a cdexp before a826212: its lookup ignored case
     if not named:
         await _older(monkeypatch, srv.REG_SEGMENTS_FEATURE)
 
@@ -4425,7 +4426,8 @@ async def test_ext_deleted_and_journal_run_on_ext_and_need_their_feature(call, m
     rows = await call("cdexp_job_results", job_id=started["job"]["id"], limit=5)
     assert isinstance(rows["total"], int) and "summary" in rows
     help_ = await call("cdexp_analysis_help", kind=kind)
-    assert "a91f4c8" in help_["help"] and help_["options"] == (["after", "before", "hash"] if kind == "ext-deleted" else [])
+    assert "a91f4c8" in help_["help"] and help_["options"] == (["after", "before", "hash", "journal_volume"] if kind == "ext-deleted"
+                                                       else ["journal_volume"])
     older = [f for f in await srv._features() or [] if f != kind]
 
     async def old():

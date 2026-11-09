@@ -312,6 +312,17 @@ It was last checked against cdexp `21acf2e`.
 | a cancelled analysis's kept rows: `cdexp_job_results` and `cdexp_job_result_text` serve them with `partial_rows` and a caveat first; `cdexp_flagged` lists them as `partial_result` and marks the job's flags and its `unread` entry partial; free-search's progress gives its speed and time left | `2f07dd5` (feature `analysis-partial`) |
 | recycle-bin `removed` and `removed_how` (when an item left the bin, from the change journal; `removed` never cut by `max_cell_chars`); a finished job gives `bin_emptied` (items purged within 2 s of each other, an inference), also a `cdexp_flagged` flag | `979739e` (feature `recycle-bin-removed`) |
 | diff `folder_depth` (1 to 64, refused without the feature) and `summary.by_folder`, its first 20 folders on the page at offset 0 with `by_folder_count` | `5fbcffc` (feature `diff-by-folder`) |
+| ext-deleted and ext-journal `journal_volume` (the volume holding an external journal; refused without the feature) | `dc90676` (feature `ext-external-journal`) |
+| recycle-bin `path` ($I and INFO2 files anywhere, renamed ones by content; refused without the feature) | `928ad14` (feature `recycle-bin-paths`) |
+| timeline `clock_corrected` (times written on a fast clock later set back, corrected; refused without the feature); clock-changes' `wrong_since` and `logged_again` in the help | `4d42d62` (feature `clock-corrected`) |
+| diff `into_images` (changed disk images compared inside, one level, rows IMAGE#PATH, which offer no next_calls; refused without the feature) | `be15488` (feature `diff-into-images`) |
+| kind `mail-diff` (two volumes' mail by Message-ID: `other_disk`, `other_volume`, `path`), with `sides` on the started job; mail's `message_id` | `5477eee` (feature `mail-diff`) |
+| `cdexp_read_bytes` `decode: "fat"` (FAT directory entries decoded from raw bytes, fitted to a page, resumed at an entry's first slot) | `ce6b45b` (feature `fat-entries`) |
+| cdexp_registry reads subkeys whose names differ only in case, each by its exact name (only exactly equal names are refused), and passes `case_duplicate` and `notes` through | `a826212` (feature `registry-case-duplicates`) |
+| cdexp_system `profiles` (ProfileList's last logon and logoff, `*_utc` times, trimmed as a list) | `6e099f9` (feature `system-profiles`) |
+| cdexp_accounts `since_backup` and `backup` (accounts against /etc/passwd-, shadow- and group-), in the description | `f040280` (feature `accounts-backup`) |
+| in the help: pcap `local_side`, `local_from`, `summary.flows_local`; check-archive on a folder (`archive` column); check-times on FAT and exFAT; doc-meta `text_preview`; ext-deleted `likely_seen`, `earlier_file`, `names_now`; on_volume's live and missing | `cff9188`, `1438bb0`, `8ce3442`, `822d6ef`, `fcdfbfd`, `8aeb570`, `ce3c83d`, `e7fa69f` (features `pcap-local`, `check-archive-folder`, `check-times-fat`, `doc-meta-text`, `ext-likely-seen`, `ext-earlier-files`, `ext-names-now`, `on-volume-words`) |
+| paths `@SEGMENT-SEQUENCE` (NTFS), `@N` at a FAT offset the index lacks, and `@at:OFFSET` (UDF File Entries), named in cdexp_stat's path | `0ce7899`, `6312e4e`, `aaa6aef` (features `ref-sequence`, `fat-carved-ref`, `at-ref`) |
 
 ## Changes that break older callers
 
