@@ -1707,6 +1707,16 @@ before relying on it. When it was created, it matched an independent `ast` count
     cdexp_stat's path names @SEGMENT-SEQUENCE (ref-sequence), @N at a FAT offset the index lacks (fat-carved-ref)
     and @at:OFFSET (at-ref). The instructions had no room (3,883 of 3,896 characters). The new help sentences are
     added after ANALYSIS_HELP by `_help_more`.
+  - Review of 240b6d8 (fresh reviewer; 8 more mutants, all killed; `a9/mutate2.py`): (1) a blank recycle-bin path
+    (" ", [""]) is left out with `ignored` and BLANK_PATH_IGNORED_NOTE, never sent: cdexp reads it as a file named so
+    and lists nothing, an older cdexp ignores it; a path of another type is still refused. (2) decode fat: one entry
+    too large alone keeps its offset, state and slots with FAT_ENTRY_OVERSIZED (read its bytes, or decode less there),
+    not _fit's cdexp_stat pointer. (3) journal_volume, clock_corrected and into_images are in NOT_NARROWING, so the
+    capped note never names them. (4) MAIL_DIFF_MEANING and the help say cdexp's moved also covers a copy deleted on
+    one side only in the same folder. (5) mail-diff's started result carries each side's index_warning, as diff's.
+    (7) Under HIDE_SOURCES, an other_disk given inside options forces learning the sources too. Not fixed: (6) diff
+    rows inside an image still reach the per-file offer memory (only as optional files: diff rows carry no
+    file_type), a variant of P1.
   - Not done: evtx-driver-packets (decoded text only; evtx's help is held under 1,300 characters); Forte Agent in
     MAIL_CLIENTS (374b942) is checked by the existing test that reads ops.UNREAD_MAIL; Postgres hash sets (an admin
     action, never offered); next_calls from mail-diff rows; CDE's request for the Chrome double search rows.

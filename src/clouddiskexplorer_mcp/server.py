@@ -350,7 +350,9 @@ def cdexp_errors(fn):
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         if _hide_sources():  # what to scrub: every disk's source, learned again for a disk not seen before
-            named = [kwargs.get(k) for k in ("disk", "other_disk")]
+            options = kwargs.get("options")  # review of 240b6d8 (7): diff's and mail-diff's other_disk is an option
+            named = [kwargs.get(k) for k in ("disk", "other_disk")] + [
+                options.get("other_disk") if isinstance(options, dict) else None]
             await _learn_sources(force=_saved_sources is not None and any(
                 isinstance(n, str) and n not in _saved_sources for n in named))
         try:
@@ -2770,8 +2772,9 @@ async def _shadow_calls(disk: str, volume: str, summary: Any = None) -> list[dic
 
 
 INSIDE_IMAGE = "inside the image"  # cdexp be15488's detail on a diff row of a file inside a changed image
-MAIL_DIFF_MEANING = ("added: in {b} but not in {a}; removed: in {a} but not in {b}; moved: in both, in other stores or "
-                     "folders; deleted: live in {a}, and in {b} only as a deleted or orphaned copy. Messages are "
+MAIL_DIFF_MEANING = ("added: in {b} but not in {a}; removed: in {a} but not in {b}; moved: in both, with other stores "
+                     "or folders, or the same ones with a deleted copy on one side only (a message deleted in {a} and "
+                     "live in {b} reads as moved; compare in_a and in_b); deleted: live in {a}, and in {b} only as a deleted or orphaned copy. Messages are "
                      "matched by Message-ID, else by subject, sender and time (matched_by says which); unchanged ones "
                      "are counted in the summary, not listed. in_a and in_b give each copy's store :: folder. So to "
                      "read it as history, make the older volume a (the disk argument) and the newer one b")
@@ -4173,6 +4176,8 @@ async def cdexp_read_bytes(
 
 FAT_ENTRIES_FEATURE = "fat-entries"
 FAT_SLOT = 32
+FAT_ENTRY_OVERSIZED = ("this entry alone is too large for a page (its long name is very long): read its slots as "
+                       "bytes at its offset (cdexp_read_bytes without decode), or decode a shorter length there")
 FAT_ENCODING_IGNORED = "decode gives the entries, not the bytes, so encoding was left aside"
 FAT_ENTRIES_NOTE = ("each slot decoded as FAT writes directory entries, whether or not a directory is there: "
                     "implausible marks a slot that breaks FAT's rules (often not a directory at all), and every name "
@@ -4203,6 +4208,11 @@ async def _fat_entries(disk: str, volume: str, offset: str, length: int, encodin
     if base is not None:
         out["volume_disk_offset"] = base
     shown = _fit(entries, PAGE_BUDGET - _size(out) - 600)
+    if len(shown) == 1 and shown[0] is not entries[0] and isinstance(entries[0], dict):
+        # Review of 240b6d8 (2): one row too large alone (a long run of long-name slots): _fit's placeholder names
+        # cdexp_stat, which cannot read slots; where the row starts and how to read it instead.
+        shown = [{**{k: entries[0][k] for k in ("offset", "state", "slots", "long_name_slots") if k in entries[0]},
+                  "oversized": FAT_ENTRY_OVERSIZED}]
     out["fat_entries"] = shown
     while len(shown) > 1 and _size(out) > PAGE_BUDGET - 400:  # each entry nested in the page is indented further
         shown = out["fat_entries"] = shown[:len(shown) * 9 // 10]
@@ -9563,7 +9573,8 @@ ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
     "(matched_by says which). One row per changed message: change (added, removed, moved: other stores or folders, "
-    "deleted: live in A, only a deleted or orphaned copy in B), message_id, matched_by, subject, from, date, in_a and "
+    "deleted: live in A, only a deleted or orphaned copy in B; a copy deleted on one side only in the same folder also "
+    "reads as moved), message_id, matched_by, subject, from, date, in_a and "
     "in_b (each copy's store :: folder), detail; the unchanged are counted in the summary, and a side's stores not "
     "read are named first in the notes. other_disk: saved disk name (required); other_volume: label (required; B, "
     "indexed); path: a store or folder, or a list of them, read on both sides (default every store). Every field is "
@@ -10065,6 +10076,8 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
 
 OPTIONS_READ_AS_NOTE = ("options_read_as: options given under another name, or in another form, that this server "
                         "passed to cdexp as the names it reads: the job ran with those")
+BLANK_PATH_IGNORED_NOTE = ("path was left out: it named nothing (blank), so the Recycle Bin folders were read, as "
+                           "with no path")
 KEEP_UNRESOLVED_IGNORED_NOTE = ("keep_unresolved was left out: it keeps records whose folder the journal no longer "
                                 "places only within under, and without under every record is listed, unresolved ones "
                                 "too")
@@ -10117,6 +10130,13 @@ async def cdexp_run_analysis(
     if kind == "journal" and options.get("keep_unresolved") is True and not options.get("under"):
         del options["keep_unresolved"]
         left_aside.append("keep_unresolved")
+    blank = options.get("path")
+    if kind == "recycle-bin" and (isinstance(blank, str) or isinstance(blank, list) and all(
+            isinstance(p, str) for p in blank)) and _no_path(blank):
+        # Review of 240b6d8 (1): cdexp reads a blank path (" ", [""]) as a file named so, not as no path, and lists
+        # nothing; an older cdexp ignores path. Left out, so that both read the Recycle Bin folders.
+        del options["path"]
+        left_aside.append("path")
     if kind == "diff" and "noise" in options:
         options, noise_read_as = _diff_noise(options, DIFF_NOISE_FEATURE in (await _features() or []))
         read_as += noise_read_as
@@ -10248,6 +10268,12 @@ async def cdexp_run_analysis(
     if kind == "mail-diff" and isinstance(started, dict):
         a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
         started = {**started, "sides": {"a": a, "b": b, "meaning": MAIL_DIFF_MEANING.format(a=a, b=b)}}
+        # Review of 240b6d8 (5): each side's stores are found through its index, so a folder it could not read hides
+        # their messages, which then read as added or removed: as diff, each side's index warning.
+        warned = {side: _index_warning(d, v) for side, d, v in (("a", disk, volume),
+                                                                ("b", options["other_disk"], options["other_volume"]))}
+        if any(warned.values()):
+            started["index_warning"] = {side: w for side, w in warned.items() if w}
     if kind == "check-disk" and isinstance(started, dict):
         started = {**started, "next": ("cdexp's notes use its CLI's words. \"export them with --extract\": here "
                                        "cdexp_export_range with a region's offset and length (volume empty: disk "
@@ -10278,7 +10304,8 @@ async def cdexp_run_analysis(
                                         *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
-        started = {**started, "ignored": left_aside, "ignored_note": KEEP_UNRESOLVED_IGNORED_NOTE}
+        started = {**started, "ignored": left_aside, "ignored_note": BLANK_PATH_IGNORED_NOTE if kind == "recycle-bin"
+                   else KEEP_UNRESOLVED_IGNORED_NOTE}
     return {**started, "formats": formats} if isinstance(started, dict) else started
 
 
@@ -13540,7 +13567,9 @@ JOB_WHERE_SECONDS = 60  # matching `where` stops after this long, saying where i
 NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "hash", "sort", "files", "dry_run",
                            "history", "also", "all", "old_pages", "integrity", "ram_slack", "deleted", "streams",
                            "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
-                           "max_size", "free", "fractions", "lifecycles"})
+                           "max_size", "free", "fractions", "lifecycles",
+                           # Review of 240b6d8 (3): they read more, or read it differently, never fewer rows.
+                           "journal_volume", "clock_corrected", "into_images"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
                   "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/IE/*\", \"/$Extend*\"], "

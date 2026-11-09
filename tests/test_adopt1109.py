@@ -75,8 +75,17 @@ async def test_each_option_is_sent_where_declared_and_refused_without(call, monk
     assert sent[-1][1] == options
 
 
+@pytest.mark.parametrize("path", [[], " ", [""], ["", " "]])
+async def test_a_blank_recycle_bin_path_is_left_out_not_sent(call, monkeypatch, path):
+    # Review of 240b6d8 (1): cdexp reads [" "] as a file named " " and lists nothing; an older cdexp reads the bin.
+    sent = _post(monkeypatch)
+    _features(monkeypatch, ["recycle-bin"])
+    out = await _run(call, "recycle-bin", {"path": path})
+    assert sent[-1][1] == {} and out["ignored"] == ["path"] and out["ignored_note"] == srv.BLANK_PATH_IGNORED_NOTE
+
+
 @pytest.mark.parametrize("kind, options", [
-    ("recycle-bin", {}), ("recycle-bin", {"path": []}), ("recycle-bin", {"path": " "}),
+    ("recycle-bin", {}),
     ("timeline", {"clock_corrected": False}),
     ("diff", {"other_disk": "old", "other_volume": "2", "into_images": False}),
 ])
@@ -94,6 +103,7 @@ async def test_an_option_asking_for_nothing_needs_no_feature(call, monkeypatch, 
     ("timeline", {"clock_corrected": "yes"}, "timeline clock_corrected: true or false"),
     ("diff", {"other_disk": "old", "other_volume": "2", "into_images": 1}, "diff into_images: true or false"),
     ("recycle-bin", {"path": 5}, "recycle-bin path: a path or a list"),
+    ("recycle-bin", {"path": [5]}, "recycle-bin path: a path or a list"),
 ])
 async def test_bad_values_are_refused_before_anything_is_sent(call, monkeypatch, saved, kind, options, words):
     sent = _post(monkeypatch)
@@ -196,15 +206,13 @@ async def test_decode_fat_needs_its_feature_and_gives_cdexps_entries(call, monke
 
 async def test_decode_fat_fits_a_page_and_resumes_at_an_entrys_first_slot(call, monkeypatch):
     entries = [{"offset": 4096 + 32 * i, "state": "live", "short_name": f"F{i:07d}TXT", "long_name": "n" * 200,
-                "long_name_slots": 0} for i in range(600)]
-    entries[300] = {**entries[300], "long_name_slots": 3}
+                "long_name_slots": 3} for i in range(600)]
     _bytes_route(monkeypatch, entries)
     _features(monkeypatch, ["raw-read", "fat-entries"])
     out = await call("cdexp_read_bytes", disk="pc", offset="4096", length=65536, volume="1", decode="fat")
     shown = len(out["fat_entries"])
     assert 0 < shown < 600 and srv._size(out) <= srv.PAGE_BUDGET and out["fat_entries_total"] == 600
-    first_left = entries[shown]
-    assert out["next_offset"] == first_left["offset"] - 32 * first_left["long_name_slots"]
+    assert out["next_offset"] == entries[shown]["offset"] - 32 * 3
     assert "cut_to_fit" in out
 
 
@@ -313,3 +321,58 @@ def test_the_help_names_each_adoption(kind, words):
         assert word in srv.ANALYSIS_HELP[kind], (kind, word)
     if kind in ("recycle-bin", "ext-journal"):
         assert "No options." not in srv.ANALYSIS_HELP[kind]
+
+
+async def test_decode_fat_names_an_oversized_entrys_offset_and_how_to_read_it(call, monkeypatch):
+    # Review of 240b6d8 (2): one "long name only" row of 26,624 characters; _fit's placeholder pointed at cdexp_stat.
+    entries = [{"offset": 12288, "state": "long name only", "slots": 2048, "long_name": "\u4e00" * 26_624},
+               {"offset": 12288 + 65536, "state": "empty", "slots": 4}]
+    _bytes_route(monkeypatch, entries)
+    _features(monkeypatch, ["raw-read", "fat-entries"])
+    out = await call("cdexp_read_bytes", disk="pc", offset="12288", length=65536, volume="1", decode="fat")
+    assert out["fat_entries"] == [{"offset": 12288, "state": "long name only", "slots": 2048,
+                                   "oversized": srv.FAT_ENTRY_OVERSIZED}]
+    assert "cdexp_stat" not in json.dumps(out) and out["next_offset"] == 12288 + 65536
+    _bytes_route(monkeypatch, entries[:1])
+    alone = await call("cdexp_read_bytes", disk="pc", offset="12288", length=65536, volume="1", decode="fat")
+    assert alone["fat_entries"][0]["offset"] == 12288 and "next_offset" not in alone
+
+
+@pytest.mark.parametrize("kind, never", [("timeline", "clock_corrected"), ("ext-journal", "journal_volume"),
+                                         ("ext-deleted", "journal_volume"), ("diff", "into_images")])
+def test_the_capped_note_never_names_an_option_that_reads_more(kind, never):
+    # Review of 240b6d8 (3): none of them gives fewer rows.
+    assert never not in srv._capped_note(kind)
+
+
+async def test_mail_diff_names_each_sides_index_gaps_and_what_moved_covers(call, monkeypatch, saved):
+    # Review of 240b6d8 (5): stores in a folder an index could not read go missing, and read as added or removed.
+    _post(monkeypatch)
+    _features(monkeypatch, ["mail-diff"])
+    monkeypatch.setattr(srv, "_incomplete", {("old", "2"): {"index_job": "1-4", "unreadable_dirs": 2, "paths": ["/x"]}})
+    out = await _run(call, "mail-diff", {"other_disk": "old", "other_volume": "2"})
+    assert set(out["index_warning"]) == {"b"} and out["index_warning"]["b"]["unreadable_dirs"] == 2
+    monkeypatch.setattr(srv, "_incomplete", {})
+    assert "index_warning" not in await _run(call, "mail-diff", {"other_disk": "old", "other_volume": "2"})
+    # Review of 240b6d8 (4): cdexp's moved also covers a copy deleted on one side only, in the same folder.
+    assert "deleted copy on one side only" in out["sides"]["meaning"]
+    assert "also reads as moved" in srv.ANALYSIS_HELP["mail-diff"]
+
+
+async def test_blind_mode_learns_an_other_disk_given_as_an_option(call, monkeypatch, saved):
+    # Review of 240b6d8 (7): diff's and mail-diff's other_disk is inside options, where the learning never looked.
+    forced: list[bool] = []
+
+    async def learn(force=False):
+        forced.append(force)
+
+    _post(monkeypatch)
+    _features(monkeypatch, ["mail-diff"])
+    monkeypatch.setattr(srv, "_hide_sources", lambda: True)
+    monkeypatch.setattr(srv, "_saved_sources", {"pc": "a"})
+    monkeypatch.setattr(srv, "_learn_sources", learn)
+    await _run(call, "mail-diff", {"other_disk": "old", "other_volume": "2"})
+    assert forced[0] is True
+    monkeypatch.setattr(srv, "_saved_sources", {"pc": "a", "old": "b"})
+    await _run(call, "mail-diff", {"other_disk": "old", "other_volume": "2"})
+    assert forced[-1] is False
