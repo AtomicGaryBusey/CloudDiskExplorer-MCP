@@ -373,3 +373,21 @@ def test_a_url_glued_to_a_digit_is_hidden_whole(monkeypatch):
     _blind(monkeypatch)
     # "1" can start no scheme: the scheme starts at "h", with a scheme character before it.
     assert srv._scrub_cells([f"=1https://{HOST}/download/case-image/x y"]) == [f"=1{srv.HIDDEN_SOURCE} y"]
+
+
+async def test_a_nested_objects_decoded_keys_are_scrubbed_too(call, monkeypatch):
+    _blind(monkeypatch)
+    cell = '{"Obj": {"\\u0030\\u0030\\u0031Win10": 1, "k": "v"}}'
+    assert "001Win10" in json.loads(cell)["Obj"]
+    _job(monkeypatch, [{"data": cell, "n": 1}], "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"data.Obj": {"contains": "001Win10"}}, count_only=True)
+    assert out["matched"] == 0
+    out = await call("cdexp_job_results", job_id="1-1", distinct="data.Obj")
+    assert out["distinct"]["values"][0]["value"] == {srv.HIDDEN_SOURCE: 1, "k": "v"}
+
+
+async def test_a_decoded_lists_items_are_scrubbed(call, monkeypatch):
+    _blind(monkeypatch)
+    _job(monkeypatch, [{"data": '{"L": ["\\u0030\\u0030\\u0031Win10", "ok"]}', "n": 1}], "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", distinct="data.L")
+    assert out["distinct"]["values"][0]["value"] == [srv.HIDDEN_SOURCE, "ok"]

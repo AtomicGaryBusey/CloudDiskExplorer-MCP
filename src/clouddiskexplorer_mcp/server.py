@@ -1135,6 +1135,18 @@ def _scrub_cells(value: Any, scrub: Callable[[str], str] | None = None) -> Any:
     return walk(value)
 
 
+def _scrub_decoded(value: Any, scrub: Callable[[str], str]) -> Any:
+    """A value decoded from a scrubbed JSON cell with every string in it scrubbed, object keys too (automated review of
+    844aca7: a nested object's keys decode from escapes as its values do, and where and distinct read them)."""
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, list):
+        return [_scrub_decoded(x, scrub) for x in value]
+    if isinstance(value, dict):
+        return {(scrub(k) if isinstance(k, str) else k): _scrub_decoded(x, scrub) for k, x in value.items()}
+    return value
+
+
 async def _learn_sources(force: bool = False) -> None:
     """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub (best effort, within
     LEARN_SECONDS: unlearned, an error is still scrubbed of the secrets and of what was learned before)."""
@@ -13476,7 +13488,7 @@ class _Matched:
         cell = _cell(row, key)
         if self.scrub is not None and (key in JSON_LIST_CELLS or (isinstance(row, dict) and key not in row
                                                                    and "." in key)):
-            return _scrub_cells(cell, self.scrub)
+            return _scrub_decoded(cell, self.scrub)
         return cell
 
     def _diagnose(self, row: dict[str, Any], where: dict[str, Any], passed: bool) -> None:

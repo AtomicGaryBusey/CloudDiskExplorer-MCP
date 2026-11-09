@@ -1676,6 +1676,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     COLUMN.KEY or JSON list value decoded from a scrubbed cell is scrubbed again (`_Matched._get`), since another
     escape spelling would decode to a form. This server's placeholders (`PLACEHOLDERS`, and each secret's) are
     alternatives given back as they are, so text scrubbed twice never has a form replaced inside a placeholder.
+  - Automated review of 844aca7 (2 mutants, killed): a nested object's keys decode from escapes too, so the
+    decoded value's re-scrub (`_scrub_decoded`) scrubs object keys as well as values and list items.
   - Not fixed: (C4, by design) a cell that is all decimal or hex keeps a blind source's form; dict keys are not scrubbed
     (no cdexp column has keys from error text); cdexp_stat scrubs only dedup's error (the only error field cdexp sets);
     `_blind_parent_errors` is not applied to cells or windows.
