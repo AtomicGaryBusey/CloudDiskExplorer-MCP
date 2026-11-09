@@ -217,3 +217,14 @@ async def test_a_json_cells_escaped_form_is_scrubbed_and_where_cannot_find_it(ca
     out = await call("cdexp_job_results", job_id="1-1")
     text = out["rows"][0]["data"]
     assert "00e9t" not in text and srv.HIDDEN_SOURCE in json.loads(text)["Path"]
+
+
+def test_a_whole_urls_escaped_spelling_is_one_form(monkeypatch):
+    # A URL with "/" and non-ASCII, as json.dumps writes it in a cell (\\u00e9, "/" as it is): the whole URL is one
+    # placeholder, not its host and stem apart with the rest between them shown.
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    url = "https://h.example.net/case/été-disk.E01"
+    monkeypatch.setattr(srv, "_saved_sources", {"d": url})
+    cell = json.dumps({"error": f"fetch {url} failed"})
+    assert "\\u00e9" in cell and "/case/" in cell
+    assert json.loads(srv._scrub_cells([{"data": cell}])[0]["data"])["error"] == f"fetch {srv.HIDDEN_SOURCE} failed"

@@ -915,7 +915,7 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str]
         # and where's COLUMN.KEY reads it decoded. Each form's escaped spelling is a form too.
         for form, place in list(places.items()):
             escaped = json.dumps(form)[1:-1]
-            for other in ((), escaped.replace("/", "\\/")):
+            for other in (escaped, escaped.replace("/", "\\/")):
                 if other != form:
                     places.setdefault(other, place)
         folded = {n.casefold() for n in names}

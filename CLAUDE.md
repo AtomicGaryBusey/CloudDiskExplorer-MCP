@@ -1634,6 +1634,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     (it holds an apostrophe) ended a quoted parent name early, so the rest showed; now blinding comes first, as before.
     A JSON cell's text spells a form escaped (cdexp's json.dumps: \uXXXX for non-ASCII), and where's COLUMN.KEY reads
     it decoded: each form's json.dumps spelling (and with "\/") is a form too.
+  - 5db32c4 shipped a mutant of that loop (`for other in ((), escaped...)`, so only the "\/" spelling was added): a
+    mutation run that stopped on a missing mutant left it in the file, and the next run read it as the original. The
+    same automated review caught it. Fixed, with a test of a whole URL holding "/" and non-ASCII. The script now
+    restores the file in a `finally` and reports a missing mutant instead of stopping. Before committing after a
+    mutation run, diff the source against the intended version.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
