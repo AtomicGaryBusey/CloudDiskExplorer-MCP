@@ -299,7 +299,7 @@ def test_no_file_remembered_or_an_offer_with_options_is_not_covered_by_a_path_ru
 
 
 async def test_file_types_remembers_the_capture_and_offered_not_run_drops_it_once_run(call, monkeypatch):
-    srv._note_offer_files("pc", "2", "pcap", srv._per_file_paths([{"path": CAPTURE, "file_type": "pcap capture"}],
+    srv._note_offer_files("pc", "2", "pcap", *srv._per_file_paths([{"path": CAPTURE, "file_type": "pcap capture"}],
                                                                   "pcap"))
     _generation(monkeypatch)
     srv._offers[("1", srv._offer_key({"disk": "pc", "volume": "2", "kind": "pcap"}))] = {
@@ -324,7 +324,7 @@ async def test_next_calls_remember_the_capture_and_a_path_run_then_covers_it(mon
     _features(monkeypatch, ["pcap", srv.PCAP_AGENTS_FEATURE])
     row = {"path": CAPTURE, "file_type": "pcap capture"}
     assert [c["arguments"]["kind"] for c in (await srv._next_calls([row], "pc", "2"))["next_calls"]] == ["pcap"]
-    assert srv._offer_files[("pc", "2", "pcap")] == {CAPTURE.casefold()}
+    assert srv._offer_files[("pc", "2", "pcap")] == {CAPTURE.casefold(): True}
     srv._remember_run("1-5", "pc", "2", "pcap", {"path": CAPTURE})
     _jobs_listed(monkeypatch, [_analysis(5, "pcap")])
     assert "next_calls" not in await srv._next_calls([row], "pc", "2")
@@ -342,12 +342,12 @@ async def test_file_types_remembers_the_capture_it_offers_pcap_for(call, monkeyp
     _features(monkeypatch, ["pcap", srv.PCAP_AGENTS_FEATURE])
     out = await call("cdexp_file_types", disk="ntfs", volume="0", items=[{"path": "/x/interception"}])
     assert [c["arguments"]["kind"] for c in out["next_calls"]] == ["pcap"]
-    assert srv._offer_files[("ntfs", "0", "pcap")] == {"/x/interception"}
+    assert srv._offer_files[("ntfs", "0", "pcap")] == {"/x/interception": True}
 
 
 def test_sticky_notes_files_are_remembered_where_sticky_notes_reads_them():
     path = "/Users/a/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt"
-    assert srv._per_file_paths([{"path": path}, {"path": "/Users/a/x.snt"}], "sticky-notes") == [path.casefold()]
+    assert srv._per_file_paths([{"path": path}, {"path": "/Users/a/x.snt"}], "sticky-notes") == ([path.casefold()], [])
 
 
 # -- 7: a mail job's long summary notes once per job --------------------------------------------------------------------

@@ -2803,7 +2803,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                             call["arguments"]["options"]["lifecycles"] = True
                             call["why"] += BURN_LIFECYCLES_WHY
                         _note_offer_files(at_disk, at_volume, call["arguments"]["kind"],  # round r1104, item 6
-                                          _per_file_paths(rows, call["arguments"]["kind"]))
+                                          *_per_file_paths(rows, call["arguments"]["kind"]))
                         call["why"] += await _cost_words(why, at_disk, at_volume)
                         if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
                             call["why"] += SEARCH_ON_VOLUME_WHY
@@ -2874,30 +2874,44 @@ def _run_covers(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
 # the offer when their paths name every one of them (the file, or a folder holding it).
 PER_FILE_KINDS = frozenset({"pcap", "sticky-notes"})
 OFFER_FILES_MAX = 256  # places kept, and files kept per place
-_offer_files: dict[tuple[Any, Any, str], set[str]] = {}  # (disk, volume, kind) -> the files, folded, with / only
+# (disk, volume, kind) -> {file, folded, with / only: whether a covering run must name it}; None once more files were
+# seen than are kept (review of 9ea2e5c, P2: a run naming the files kept would cover ones never kept).
+_offer_files: dict[tuple[Any, Any, str], dict[str, bool] | None] = {}
 
 
 def _folded_path(path: Any) -> str:
     return "/" + str(path).replace("\\", "/").strip("/").casefold()
 
 
-def _per_file_paths(rows: list[Any], kind: str) -> list[str]:
-    """The files among rows that raise kind's offer: captures (named so, or by content with no extension) for pcap,
-    StickyNotes.snt where sticky-notes reads it for sticky-notes."""
+def _per_file_paths(rows: list[Any], kind: str) -> tuple[list[str], list[str]]:
+    """The live files among rows that raise kind's offer, as (required, optional): for pcap, captures by cdexp's
+    file_type or by content with no extension are required, and files only named as captures (no type known) optional;
+    for sticky-notes, StickyNotes.snt where sticky-notes reads it, all required. Review of 9ea2e5c (D1): a bettercap
+    caplet named .cap, or a deleted capture, had to be named by a run before the real capture's run covered the offer."""
+    live = [r for r in rows if isinstance(r, dict) and not r.get("deleted")]
     if kind == "pcap":
-        return [p for r in rows if _capture_named(r) or _extensionless_capture([r]) for p in _row_paths([r])]
+        required = [p for r in live if _extensionless_capture([r]) or (_capture_named(r) and _is_capture(r))
+                    for p in _row_paths([r])]
+        optional = [p for r in live if _capture_named(r) and not _is_capture(r) for p in _row_paths([r])]
+        return required, optional
     if kind == "sticky-notes":
-        return [p for p in _row_paths(rows) if _STICKY_DEFAULT.search(p)]
-    return []
+        return [p for p in _row_paths(live) if _STICKY_DEFAULT.search(p)], []
+    return [], []
 
 
-def _note_offer_files(disk: Any, volume: Any, kind: str, paths: list[str]) -> None:
-    if kind not in PER_FILE_KINDS or not paths:
+def _note_offer_files(disk: Any, volume: Any, kind: str, paths: list[str], optional: list[str] = ()) -> None:
+    if kind not in PER_FILE_KINDS or not (paths or optional):
         return
-    held = _offer_files.setdefault((disk, volume, kind), set())
-    for path in paths:
-        if len(held) < OFFER_FILES_MAX:
-            held.add(_folded_path(path))
+    key = (disk, volume, kind)
+    held = _offer_files.setdefault(key, {})
+    if held is None:
+        return
+    for path, required in [*((p, True) for p in paths), *((p, False) for p in optional)]:
+        folded = _folded_path(path)
+        if folded not in held and len(held) >= OFFER_FILES_MAX:
+            _offer_files[key] = None
+            break
+        held[folded] = held.get(folded, False) or required
     while len(_offer_files) > OFFER_FILES_MAX:
         del _offer_files[next(iter(_offer_files))]
 
@@ -2915,7 +2929,11 @@ def _path_runs_cover(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
             given = options.get("path")
             named |= {_folded_path(p) for p in (given if isinstance(given, list) else [given])
                       if isinstance(p, str) and p.strip()}
-    return bool(named) and all(any(f == p or f.startswith(p.rstrip("/") + "/") for p in named) for f in files)
+    def covered(f: str) -> bool:
+        return any(f == p or f.startswith(p.rstrip("/") + "/") for p in named)
+
+    # Every required file named, and at least one file named (an optional one only named as a capture may be a script).
+    return bool(named) and all(covered(f) for f, required in files.items() if required) and any(map(covered, files))
 
 
 # Complete-lists runs (2026-11-04), item 9: sticky-notes on a shadow copy (LABEL@vssN) was offered 7 times after the live
@@ -3557,8 +3575,8 @@ def _is_noise(path: Any) -> bool:
 DEFENDER_STORE_EXCLUDE = "*/Microsoft/Windows Defender/Scans/History/Store/*"
 _DEFENDER_STORE = _name_pattern(DEFENDER_STORE_EXCLUDE, ascii_case=False)
 DEFENDER_KEPT_NOTE = ("defender_store_entries counts the entries on this page that are in Windows Defender's "
-                      "Scans/History/Store, which noise \"exclude\" keeps: they are Defender's own records, kept as "
-                      "evidence. To leave them out, pass exclude \"" + DEFENDER_STORE_EXCLUDE
+                      "Scans/History/Store, which noise \"exclude\" keeps as evidence (what the store holds is not established "
+                      "here). To leave them out, pass exclude \"" + DEFENDER_STORE_EXCLUDE
                       + "\"")
 
 
@@ -11023,7 +11041,9 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       **({"by": out["clients_not_read_by"]} if out.get("clients_not_read_by") else {})})
     if _count(out.get("videos_not_read")):  # cdexp adoptions (2026-11-04), item 5
         flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
-    if isinstance(out.get("partial_rows"), int):  # cdexp 2f07dd5: a cancelled job's rows are a part, flags too
+    # cdexp 2f07dd5: a cancelled job's rows are a part, flags too. Review of 9ea2e5c (D4): one that kept no rows has
+    # nothing to flag (PARTIAL_NONE says so where its rows are asked for).
+    if isinstance(out.get("partial_rows"), int) and out["partial_rows"] > 0:
         flags = [{"flag": "partial_result", "count": out["partial_rows"]},
                  *({**f, "partial": True} for f in flags)]
     return flags
@@ -11347,7 +11367,9 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
             counts["large_records"] += 1
             # Round r1104, item 4: the processes named (cdexp's process column), counted, never echoed.
             if isinstance(row.get("process"), str) and row["process"].strip():
-                counts["jump_processes"].add(row["process"].strip().casefold())
+                # Review of 9ea2e5c (D2): Kernel-General 1 and 4616 can name one program by different paths (a device
+                # path and a drive letter): its file name, folded, is the program.
+                counts["jump_processes"].add(row["process"].strip().replace("\\", "/").rsplit("/", 1)[-1].casefold())
         counts["security_4616"] += row.get("source") == CLOCK_4616_SOURCE
     return counts
 
@@ -11538,10 +11560,11 @@ FORM_POSTS_READ_WHY = ("this capture has form posts (form_posts) and these colum
 
 async def _form_posts_read_with(job_id: str, rows: list[Any], total: Any, known: set[Any]) -> dict[str, Any]:
     counted = await _row_counts(job_id, "pcap", rows, total)
-    posts = counted.get("form_posts") or counted.get("form_posts_at_least")
+    key = "form_posts" if counted.get("form_posts") else "form_posts_at_least"  # review of 9ea2e5c (P3)
+    posts = counted.get(key)
     if not posts:
         return {}
-    return {"form_posts": posts, "read_with": {
+    return {key: posts, "read_with": {
         "tool": "cdexp_job_results", "arguments": {"job_id": job_id, "where": json.loads(json.dumps(FORM_POSTS_WHERE)),
                                                    "columns": [c for c in FORM_POSTS_COLUMNS if c in known]},
         "why": FORM_POSTS_READ_WHY}}

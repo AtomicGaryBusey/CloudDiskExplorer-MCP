@@ -1639,6 +1639,23 @@ before relying on it. When it was created, it matched an independent `ast` count
     same automated review caught it. Fixed, with a test of a whole URL holding "/" and non-ASCII. The script now
     restores the file in a `finally` and reports a missing mutant instead of stopping. Before committing after a
     mutation run, diff the source against the intended version.
+- **Adversarial review of 9ea2e5c, correctness** (2026-11-09; `tests/test_review9ea.py`; 10 mutants, all killed after
+  one survivor got a case; the script is `r9/mutate.py` in the session scratchpad):
+  - (D1) Per-file offers remembered every row named as a capture, deleted ones and bettercap caplets too, so the real
+    capture's path run never covered the offer. `_per_file_paths` gives (required, optional) from live rows only: a
+    capture by cdexp's file_type or by content is required, one only named as a capture is optional. `_path_runs_cover`
+    needs every required file named and at least one file named. A file once required stays so.
+  - (P2) A place past OFFER_FILES_MAX files is `None` in `_offer_files`, never coverable by path (a run naming the
+    first 256 had covered files never kept).
+  - (D2) jump_processes counts a program by its file name, folded: Kernel-General 1 and 4616 can name it by a device
+    path and by a drive letter.
+  - (D4) partial_result is flagged only when a cancelled job kept rows (partial_rows above 0).
+  - (P3) The pcap form-posts read_with keeps `form_posts_at_least`. (P5) DEFENDER_KEPT_NOTE no longer calls the store
+    Defender's own records (not established here).
+  - Not fixed: (D3) coverage folds case on case-sensitive file systems too (a run on cap.pcap covers Cap.pcap on ext;
+    it only suppresses an offer); (P1) on a diff, next_calls note B's files under A's place; (P4) a default (include)
+    find flooded by Defender's store gets no pointer; (P6) mail's SUMMARY_NOTES_NOTE past offset 0 points at a first
+    page that `_notes_once` may since have left the long notes out of.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
