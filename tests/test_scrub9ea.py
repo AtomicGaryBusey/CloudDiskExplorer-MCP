@@ -327,3 +327,49 @@ async def test_a_window_starting_deep_inside_a_long_url_hides_it(call, monkeypat
     _text_job(monkeypatch, data)
     out = await call("cdexp_job_result_text", job_id="1-1", format="csv", offset=at)
     assert "tail" not in out["data"] and out["data"] == srv.HIDDEN_SOURCE + " failed\n"
+
+
+# -- automated review of bb90371 -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fill", ["a", "0f", "a.b-"])
+def test_a_long_run_of_scheme_characters_holding_the_host_is_scrubbed_quickly(monkeypatch, fill):
+    import time
+    _blind(monkeypatch)
+    scrub = srv._cell_scrubber()
+    text = fill * (300_000 // len(fill)) + HOST + fill * (300_000 // len(fill))
+    began = time.monotonic()
+    out = scrub(text)
+    assert time.monotonic() - began < 2.0 and HOST not in out
+
+
+def test_a_url_token_still_takes_a_short_scheme_after_a_space(monkeypatch):
+    _blind(monkeypatch)
+    assert srv._scrub_cells(["x https://" + HOST + "/a/b y"]) == [f"x {srv.HIDDEN_SOURCE} y"]
+
+
+async def test_a_value_decoded_with_other_escapes_is_scrubbed_where_and_distinct_read_it(call, monkeypatch):
+    _blind(monkeypatch)
+    cell = '{"Path": "\\u0030\\u0030\\u0031Win10 copy"}'  # 001Win10, every digit escaped
+    assert json.loads(cell)["Path"] == "001Win10 copy"
+    _job(monkeypatch, [{"data": cell, "n": 1}], "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"data.Path": {"contains": "001Win10"}},
+                     count_only=True)
+    assert out["matched"] == 0
+    out = await call("cdexp_job_results", job_id="1-1", distinct="data.Path")
+    assert out["distinct"]["values"][0]["value"] == f"{srv.HIDDEN_SOURCE} copy"
+
+
+def test_a_placeholder_is_never_scrubbed_inside(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"d": "/Volumes/cases/configuration.dd"})
+    once = srv._scrub("x configuration.dd y")
+    assert once == f"x {srv.HIDDEN_SOURCE} y" and srv._scrub(once) == once
+    assert srv._scrub_cells([once]) == [once]
+    for placeholder in srv.PLACEHOLDERS:
+        assert srv._scrub(placeholder) == placeholder
+
+
+def test_a_url_glued_to_a_digit_is_hidden_whole(monkeypatch):
+    _blind(monkeypatch)
+    # "1" can start no scheme: the scheme starts at "h", with a scheme character before it.
+    assert srv._scrub_cells([f"=1https://{HOST}/download/case-image/x y"]) == [f"=1{srv.HIDDEN_SOURCE} y"]

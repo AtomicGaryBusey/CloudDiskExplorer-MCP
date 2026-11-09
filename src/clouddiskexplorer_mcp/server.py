@@ -924,6 +924,9 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple["_ScrubPattern 
                                                and f.strip("/.…")}
         if alternatives:
             alternatives.update({n: None for n in names if n})
+            # A placeholder is given back as it is (automated review of bb90371): text scrubbed again, or a value
+            # decoded from a scrubbed JSON cell, never has a form replaced inside one (a stem such as "configuration").
+            alternatives.update({p: None for p in {*places.values(), *PLACEHOLDERS}})
         ordered = sorted(alternatives, key=len, reverse=True)
         # Security review of 9ea2e5c (C2): cdexp cuts an exception's text at 200 characters, and a URL cut inside its
         # path matched no form but its host, so the rest showed. A URL on a hidden or secret source's host is replaced
@@ -947,7 +950,9 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple["_ScrubPattern 
 
 _URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://([^/?#\s]+)")
 # A URL on HOST: its scheme, any user:pass@, the host, a port, and the rest up to a space, a quote or a bracket.
-_URL_TOKEN = r"[a-z][a-z0-9+.\-]*://(?:[^\s'\"<>()\[\]{{}}/@]*@)?{host}(?::[0-9]*)?(?:[/?#][^\s'\"<>()\[\]{{}}]*)?"
+# Automated review of bb90371: an unbounded scheme run made a long run of letters holding the host quadratic (each
+# start scanned the run to its end); a scheme is at most 32 characters, so each start scans at most that far.
+_URL_TOKEN = r"[a-z][a-z0-9+.\-]{{0,31}}://(?:[^\s'\"<>()\[\]{{}}/@]*@)?{host}(?::[0-9]*)?(?:[/?#][^\s'\"<>()\[\]{{}}]*)?"
 SCRUB_PATTERN_CACHE = 256  # restricted patterns kept per _ScrubPattern
 TURKISH_I = "\u0130\u0131"
 
@@ -1164,6 +1169,9 @@ _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED 
                               + r")*(?:, \.\.\.)?\)")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
+PARTS_HIDDEN = "(part names hidden by this server's configuration)"
+# This server's placeholders, given back as they are by the scrub (_scrubber_full; secrets' come from their places).
+PLACEHOLDERS = (HIDDEN_SOURCE, HIDDEN_LABEL, PARENT_HIDDEN, SNAPSHOTS_HIDDEN, PARTS_HIDDEN, SCRUB_FAILED)
 _TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|examiner|notes|command): .*$", re.M)
 
 
@@ -1214,7 +1222,7 @@ def _blind_parent_errors(text: str) -> str:
 def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
     _learn_parents(text)
-    text = _IMAGE_PARTS.sub(r"\1 (part names hidden by this server's configuration)", text)
+    text = _IMAGE_PARTS.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
     text = _IMAGE_SNAPSHOTS.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
@@ -12521,6 +12529,7 @@ async def cdexp_job_results(
                          time.monotonic() + JOB_WHERE_SECONDS, where, distinct,
                          burn=bool(where) and page.get("analysis") == "journal")
         read = 0
+        found.scrub = _cell_scrubber()
         # Round 27: the rows read from the start for where are the ones next_calls reads (_job_wanted_of): what they
         # call for is taken here, so that they are not read twice.
         scan_analysis, scan_summary, scan_wanted = page.get("analysis"), page.get("summary"), None
@@ -13458,15 +13467,26 @@ class _Matched:
         # distinct: each value of that column among the matching rows, its count and first (matching) offset.
         self.distinct = distinct
         self.values: dict[str, list[Any]] = {}  # key -> [value, count, first offset]
+        # Automated review of bb90371: the rows are scrubbed as text, and a COLUMN.KEY or JSON list value is decoded
+        # from that text afterwards, so a form spelled with other escapes would come back in it. Decoded values are
+        # scrubbed again (placeholders are kept as they are). Set by cdexp_job_results where anything is hidden.
+        self.scrub: Callable[[str], str] | None = None
+
+    def _get(self, row: Any, key: str) -> Any:
+        cell = _cell(row, key)
+        if self.scrub is not None and (key in JSON_LIST_CELLS or (isinstance(row, dict) and key not in row
+                                                                   and "." in key)):
+            return _scrub_cells(cell, self.scrub)
+        return cell
 
     def _diagnose(self, row: dict[str, Any], where: dict[str, Any], passed: bool) -> None:
         for key in self.texted - self.list_cells:
-            if isinstance(_cell(row, key), list):
+            if isinstance(self._get(row, key), list):
                 self.list_cells.add(key)
         for key, test in self.whole.items():
             if key in self.whole_hit:
                 continue
-            cell = _cell(row, key)
+            cell = self._get(row, key)
             if cell is None:
                 continue
             if key in self.bools:
@@ -13481,17 +13501,17 @@ class _Matched:
                     text = _cell_text(cell)
                     found += [v for v in left if v.casefold() in text]
         for key in self.contained_all - self.contained_lists:
-            if isinstance(_cell(row, key), (list, str)):
+            if isinstance(self._get(row, key), (list, str)):
                 self.contained_lists.add(key)
         if passed or not self.null_dropped:
             return
-        nulls = [k for k in self.null_dropped if _cell(row, k) is None]
-        if nulls and all(k in nulls or _passes(_cell(row, k), t) for k, t in where.items()):
+        nulls = [k for k in self.null_dropped if self._get(row, k) is None]
+        if nulls and all(k in nulls or _passes(self._get(row, k), t) for k, t in where.items()):
             for key in nulls:
                 self.null_dropped[key] += 1
 
     def _tally(self, row: dict[str, Any]) -> None:
-        cell = _cell(row, self.distinct)  # type: ignore[arg-type]
+        cell = self._get(row, self.distinct)  # type: ignore[arg-type]
         key = json.dumps(cell, sort_keys=True, ensure_ascii=False, default=str)
         seen = self.values.get(key)
         if seen is None:
@@ -13506,7 +13526,7 @@ class _Matched:
             if i % 256 == 0 and time.monotonic() > self.deadline:
                 self.timed_out = True
                 return i
-            passed = all(_passes(_cell(row, key), test) for key, test in where.items())
+            passed = all(_passes(self._get(row, key), test) for key, test in where.items())
             if diagnose:
                 self._diagnose(row, where, passed)
             if self.burn and _is_burn_file(row):

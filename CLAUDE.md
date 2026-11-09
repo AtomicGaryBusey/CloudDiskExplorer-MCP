@@ -1670,6 +1670,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     at least SCRUB_URL_CONTEXT (2048 bytes), so a window starting deep in such a URL finds its host.
   - (C3) Scanned rows and distinct values were scrubbed twice, and a source stem such as "configuration" was scrubbed
     inside the placeholder. They are scrubbed once, before the scan reads them.
+  - Automated review of bb90371 (6 more mutants, all killed): `_URL_TOKEN`'s unbounded scheme run made a long run of
+    letters holding the host quadratic (each start scanned the run to its end; 600 KB took minutes); a scheme is now at
+    most 32 characters (a lookbehind was tried and dropped: it kept "=1https://..." from being hidden whole). A
+    COLUMN.KEY or JSON list value decoded from a scrubbed cell is scrubbed again (`_Matched._get`), since another
+    escape spelling would decode to a form. This server's placeholders (`PLACEHOLDERS`, and each secret's) are
+    alternatives given back as they are, so text scrubbed twice never has a form replaced inside a placeholder.
   - Not fixed: (C4, by design) a cell that is all decimal or hex keeps a blind source's form; dict keys are not scrubbed
     (no cdexp column has keys from error text); cdexp_stat scrubs only dedup's error (the only error field cdexp sets);
     `_blind_parent_errors` is not applied to cells or windows.
