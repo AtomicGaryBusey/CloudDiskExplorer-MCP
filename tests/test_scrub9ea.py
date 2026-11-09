@@ -188,3 +188,32 @@ def test_a_window_scrub_that_fails_while_matching_gives_its_placeholder(monkeypa
     monkeypatch.setattr(srv, "_scrubber_full", lambda _secrets: (Broken(), [], 10))
     scrub, _ = srv._window_scrubber()
     assert scrub(b"", HOST.encode(), b"") == srv.SCRUB_FAILED.encode()
+
+
+# -- automated review of e0e61f3 ---------------------------------------------------------------------------------------
+
+async def test_a_blind_report_is_blinded_before_it_is_scrubbed(call, monkeypatch):
+    # The placeholder holds an apostrophe: put in first, it would end a quoted parent name early and show its rest.
+    _blind(monkeypatch)
+    _text_job(monkeypatch, b"image: VMDK image, a snapshot of 'gold-001Win10-parentname.vmdk'\nmodel: Cruzer\n")
+
+    async def job(job_id):
+        return {"id": job_id, "analysis": "check-image", "status": "done", "kind": "analysis"}
+
+    monkeypatch.setattr(srv, "_job", job)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="txt")
+    assert "parentname" not in out["data"] and "001Win10" not in out["data"] and srv.PARENT_HIDDEN in out["data"]
+
+
+async def test_a_json_cells_escaped_form_is_scrubbed_and_where_cannot_find_it(call, monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"d": "https://h.example.net/x/\u00e9t\u00e9-disk.E01"})
+    cell = json.dumps({"Path": "C:\\\\\u00e9t\u00e9-disk.E01", "Other": "kept"})  # ensure_ascii: \u00e9
+    assert "\\u00e9" in cell
+    _job(monkeypatch, [{"data": cell, "n": 1}], "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"data.Path": {"contains": "\u00e9t\u00e9-disk"}},
+                     count_only=True)
+    assert out["matched"] == 0
+    out = await call("cdexp_job_results", job_id="1-1")
+    text = out["rows"][0]["data"]
+    assert "00e9t" not in text and srv.HIDDEN_SOURCE in json.loads(text)["Path"]

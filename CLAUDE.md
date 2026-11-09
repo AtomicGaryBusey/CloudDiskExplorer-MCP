@@ -1630,6 +1630,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (MED) A decimal or hex cell was exempt before the pattern ran, so a secret's hex token passed as a whole cell. Now
     such a cell is exempt only from a blind source's forms (a hash equal to an image's stem is evidence); a secret's
     forms are replaced there too.
+  - Automated review of e0e61f3 (2 more mutants, killed): the window scrub ran before `_blind_lines`, and a placeholder
+    (it holds an apostrophe) ended a quoted parent name early, so the rest showed; now blinding comes first, as before.
+    A JSON cell's text spells a form escaped (cdexp's json.dumps: \uXXXX for non-ASCII), and where's COLUMN.KEY reads
+    it decoded: each form's json.dumps spelling (and with "\/") is a form too.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

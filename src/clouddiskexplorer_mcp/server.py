@@ -910,6 +910,14 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str]
         for form, place in list(places.items()):
             for other in (unquote(form), quote(unquote(form), safe=":/?&=@+#"), form.casefold()):
                 places.setdefault(other, place)
+        # Automated review of e0e61f3: a cell holding JSON (evtx's data, a JSON list) has its text escaped as cdexp's
+        # json.dumps writes it (non-ASCII as \uXXXX, a quote or backslash escaped; "\/" too, as other writers do),
+        # and where's COLUMN.KEY reads it decoded. Each form's escaped spelling is a form too.
+        for form, place in list(places.items()):
+            escaped = json.dumps(form)[1:-1]
+            for other in ((), escaped.replace("/", "\\/")):
+                if other != form:
+                    places.setdefault(other, place)
         folded = {n.casefold() for n in names}
         alternatives: dict[str, str | None] = {f: p for f, p in places.items()
                                                if len(f) >= _SCRUB_SHORTEST and f.casefold() not in folded
@@ -13882,8 +13890,10 @@ async def cdexp_job_result_text(
     def shown(data: bytes, more: bool) -> dict[str, Any]:
         if more and format != "json" and b"\n" in data:
             data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
-        text = window[0](context, data, full[len(data):]) if window is not None else data
-        text = _blind_lines(head, text, head_known) if blind else text
+        # Blinded first, then scrubbed (as before the window scrub): a placeholder put in first could keep a blind
+        # pattern from matching (automated review of e0e61f3). The context around the piece is read as it is.
+        text = _blind_lines(head, data, head_known) if blind else data
+        text = window[0](context, text, full[len(data):]) if window is not None else text
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
                "truncated": more,
                "next_offset": offset + len(data) if more else None, **_encode(text)}
