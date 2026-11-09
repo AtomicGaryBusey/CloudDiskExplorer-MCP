@@ -1583,8 +1583,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     decimal or hex value left as it is, SCRUB_FAILED for a failed check, still a string): cdexp_job_results' rows and
     distinct values, rows_here (`_few_rows`), cdexp_job_result_text's text, a stat entry's dedup error, and the findings'
     error fields (`_windows_findings`). ls and find entries come from the index and carry no cdexp error text: not
-    scrubbed. Not done: where and distinct still test the raw cells, so a where can match a hidden source's text (a count,
-    never the text); `_blind_parent_errors` (cdexp's error grammar) is not applied to cells.
+    scrubbed. `_blind_parent_errors` (cdexp's error grammar) is not applied to cells. (Where and distinct testing raw
+    cells was fixed by the review below.)
   - The Noise text says what noise "exclude" leaves out now (IE's own cache, an app container's INetCache, Chromium's and
     Firefox's caches) and keeps (history, Office's and Outlook's copies, Defender's scan store); find's noise_note no
     longer names the store. A find page under noise "exclude" over half of whose entries are in it gives
@@ -1617,6 +1617,19 @@ before relying on it. When it was created, it matched an independent `ast` count
   - cdexp 5fbcffc (diff-by-folder): diff `folder_depth` (1 to 64, checked as cdexp checks it, `_require`d);
     summary.by_folder cut to its first 20 (each folder cut to 512 characters) on the page at offset 0, the rows fitted to
     the room it leaves, and left out after, with `by_folder_count` and `BY_FOLDER_NOTE`. Help and README.
+- **Review of 9ea2e5c's scrub (2026-11-09)** (automated commit security review, 4 findings; `tests/test_scrub9ea.py`;
+  12 mutants, all killed; the script is `s9/mutate.py` in the session scratchpad):
+  - (HIGH) cdexp_job_result_text scrubbed each window alone, so a form cut by the window's start or end passed in part.
+    `_window_scrubber` reads `4 * longest form + 4` bytes on each side (`_scrubber_full` gives the longest), finds forms
+    in the whole, and replaces the part of each that reaches into the window with its placeholder. Offsets, `bytes` and
+    next_offset stay cdexp's raw ones. The scrub runs before `_blind_lines`.
+  - (MED) where and distinct read raw cells: a where's count could confirm a hidden source's text, and distinct cut a
+    value before its scrub. The scan loop scrubs each page of rows (`_scrub_cells`, in a thread) before `_Matched.feed`.
+    The flag counters (`_row_counts` and the like) still read raw rows; they give counts of fixed tests, not of the
+    agent's.
+  - (MED) A decimal or hex cell was exempt before the pattern ran, so a secret's hex token passed as a whole cell. Now
+    such a cell is exempt only from a blind source's forms (a hash equal to an image's stem is evidence); a secret's
+    forms are replaced there too.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

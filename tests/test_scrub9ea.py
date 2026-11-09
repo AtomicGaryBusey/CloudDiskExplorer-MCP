@@ -1,0 +1,190 @@
+"""Review of 9ea2e5c's row-cell scrub (automated commit security review, 4 findings): cdexp_job_result_text scrubs each
+window with the bytes around it, so a form cut by the window's edge never passes in part; where and distinct read
+scrubbed cells, so a where's count is no oracle for hidden text and distinct cuts a value only after its scrub; and a
+decimal or hex cell is exempt only from a blind source's forms, never from a secret's."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from test_r1104 import HOST, NOTE, URL, _blind
+from test_round26 import _job
+
+import clouddiskexplorer_mcp.server as srv
+
+SECRET = "https://store.example.net/share/0123456789abcdef0123/disk.vhd?sig=SECRETSIG123456"
+TOKEN = "0123456789abcdef0123"
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    for name in ("_runs", "_has_cache", "_has_facts", "_job_wanted", "_burn_noted", "_job_options", "_burn_seen",
+                 "_burn_files_cache", "_flag_checked", "_results_read", "_row_counts_cache", "_offers", "_job_offers",
+                 "_secret_urls", "_retired_secrets", "_secret_disks", "_scrub_memo", "_where_pages"):
+        monkeypatch.setattr(srv, name, {})
+    monkeypatch.setattr(srv, "_saved_sources", None)
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+
+
+def _secret(monkeypatch):
+    monkeypatch.setattr(srv, "_secret_urls", {"vault": SECRET})
+    monkeypatch.setattr(srv, "_secret_disks", {"vault": "op://Agents/disk/url"})
+
+
+def _text_job(monkeypatch, data: bytes):
+    async def job_in(job_id):
+        return "1"
+
+    async def job(job_id):
+        return {"id": job_id, "analysis": "exif", "status": "done", "kind": "analysis"}
+
+    async def post(*segments, body=None):
+        return {"ticket": "t"}
+
+    async def download(segments, ticket, offset, max_bytes):
+        return data[offset:offset + max_bytes], offset + max_bytes < len(data)
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "download", download)
+
+
+# -- 1: a window's edge cuts no form --------------------------------------------------------------------------------------
+
+def _pieces(out: dict) -> str:
+    return out.get("data", "")
+
+
+@pytest.mark.parametrize("cut", range(1, len("001Win10")))  # the stem is the form here
+async def test_a_form_cut_by_the_windows_end_never_shows_in_part(call, monkeypatch, cut):
+    _blind(monkeypatch)
+    prefix = "x" * 50
+    data = (prefix + "/…/001Win10.E14 failed\n").encode()
+    end = len((prefix + "/…/").encode()) + cut
+    _text_job(monkeypatch, data)
+    first = await call("cdexp_job_result_text", job_id="1-1", format="json", max_bytes=end)
+    shown = _pieces(first)
+    assert "001Win10"[:cut] not in shown
+    assert shown == prefix + "/…/" + srv.HIDDEN_SOURCE and first["next_offset"] == end
+    second = await call("cdexp_job_result_text", job_id="1-1", format="json", offset=end)
+    rest = _pieces(second)
+    assert rest == srv.HIDDEN_SOURCE + ".E14 failed\n"
+
+
+async def test_a_form_cut_by_the_windows_start_is_its_placeholder(call, monkeypatch):
+    _blind(monkeypatch)
+    data = f"head,{NOTE}\n".encode()
+    at = data.index(b"Win10.E14")  # inside "001Win10.E14"
+    _text_job(monkeypatch, data)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="csv", offset=at)
+    assert "Win10" not in out["data"] and out["data"].startswith(srv.HIDDEN_SOURCE)
+    assert out["bytes"] == len(data) - at
+
+
+async def test_a_window_of_txt_cut_to_whole_lines_still_reads_its_context(call, monkeypatch):
+    _blind(monkeypatch)
+    data = ("a\n" + "y" * 20 + f" {HOST}/x\nlast\n").encode()
+    _text_job(monkeypatch, data)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="txt", max_bytes=len(data) - 3)
+    assert HOST[:5] not in out["data"] and out["data"].endswith("\n")
+
+
+async def test_a_window_with_no_hidden_source_is_read_as_before(call, monkeypatch):
+    data = f"path,note\n/a.jpg,{NOTE}\n".encode()
+    _text_job(monkeypatch, data)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="csv", max_bytes=20)
+    assert out["data"] == data[:10].decode() and out["truncated"] is True and out["next_offset"] == 10
+
+
+def test_a_failed_window_check_gives_its_placeholder(monkeypatch):
+    _blind(monkeypatch)
+
+    def broken(_secrets):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(srv, "_scrubber_full", broken)
+    scrub, _ = srv._window_scrubber()
+    assert scrub(b"", HOST.encode(), b"") == srv.SCRUB_FAILED.encode()
+
+
+def test_the_window_scrub_keeps_bytes_that_are_not_utf8_and_a_disks_name(monkeypatch):
+    _blind(monkeypatch)
+    scrub, margin = srv._window_scrubber()
+    assert margin >= 4 * len(URL)
+    assert scrub(b"\xff", b"\xfe w10 \x80 " + HOST.encode() + b" \xc3", b"\xa9") == \
+        b"\xfe w10 \x80 " + srv.HIDDEN_SOURCE.encode() + b" \xc3"
+
+
+# -- 2, 3: where and distinct read scrubbed cells -------------------------------------------------------------------------
+
+ROWS = [{"path": "/a.jpg", "note": NOTE}, {"path": "/b.jpg", "note": "fine"}]
+
+
+async def test_a_where_on_hidden_text_matches_nothing(call, monkeypatch):
+    _blind(monkeypatch)
+    _job(monkeypatch, ROWS, "exif", ["exif"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"note": {"contains": "001Win10"}}, count_only=True)
+    assert out["matched"] == 0
+    out = await call("cdexp_job_results", job_id="1-1", where={"note": {"contains": HOST}}, count_only=True)
+    assert out["matched"] == 0
+
+
+async def test_a_where_matches_the_placeholder_and_shows_it(call, monkeypatch):
+    _blind(monkeypatch)
+    _job(monkeypatch, ROWS, "exif", ["exif"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"note": {"contains": "source hidden"}})
+    assert out["matched"] == 1 and HOST not in json.dumps(out)
+
+
+async def test_without_hiding_a_where_reads_the_cells_as_they_are(call, monkeypatch):
+    _job(monkeypatch, ROWS, "exif", ["exif"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"note": {"contains": "001Win10"}}, count_only=True)
+    assert out["matched"] == 1
+
+
+async def test_distinct_cuts_a_value_only_after_its_scrub(call, monkeypatch):
+    _blind(monkeypatch)
+    lead = "e" * (srv.DISTINCT_VALUE_MAX - 4)
+    rows = [{"note": lead + "001Win10.E01 tail" + "z" * 50}]
+    _job(monkeypatch, rows, "exif", ["exif"])
+    out = await call("cdexp_job_results", job_id="1-1", distinct="note")
+    value = out["distinct"]["values"][0]["value"]
+    assert "001W" not in value and value.startswith(lead + "(sou")
+
+
+# -- 4: a decimal or hex cell is exempt from a blind source's forms only ---------------------------------------------------
+
+def test_a_secrets_hex_token_is_scrubbed_from_a_whole_cell(monkeypatch):
+    _secret(monkeypatch)
+    rows = srv._scrub_cells([{"token": TOKEN, "n": "12"}])
+    assert TOKEN not in json.dumps(rows) and rows[0]["n"] == "12"
+
+
+def test_a_blind_sources_hex_stem_is_still_kept_in_a_hash_cell(monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"d": "https://h.example.net/x/0123456789abcdef.E01"})
+    rows = srv._scrub_cells([{"sha": "0123456789abcdef"}])
+    assert rows[0]["sha"] == "0123456789abcdef"
+
+
+def test_the_window_scrub_replaces_only_forms_that_reach_into_the_piece(monkeypatch):
+    _blind(monkeypatch)
+    scrub, _ = srv._window_scrubber()
+    place = srv.HIDDEN_SOURCE.encode()
+    assert scrub(HOST.encode() + b" ", b"abc", b" " + HOST.encode()) == b"abc"
+    assert scrub(b"", b"ab " + HOST[:3].encode(), HOST[3:].encode() + b" " + HOST.encode()) == b"ab " + place
+    assert scrub(HOST[:3].encode(), HOST[3:].encode() + b" x " + HOST.encode() + b" y", b"") == \
+        place + b" x " + place + b" y"
+
+
+def test_a_window_scrub_that_fails_while_matching_gives_its_placeholder(monkeypatch):
+    _blind(monkeypatch)
+
+    class Broken:
+        def finditer(self, _text):
+            raise RuntimeError("no")
+
+    monkeypatch.setattr(srv, "_scrubber_full", lambda _secrets: (Broken(), [], 10))
+    scrub, _ = srv._window_scrubber()
+    assert scrub(b"", HOST.encode(), b"") == srv.SCRUB_FAILED.encode()

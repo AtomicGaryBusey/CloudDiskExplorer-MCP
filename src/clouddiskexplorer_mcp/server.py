@@ -788,7 +788,7 @@ _secret_urls: dict[str, str] = {}
 _retired_secrets: dict[str, tuple[int, str, str]] = {}
 _saved_sources: dict[str, str] | None = None  # name -> cdexp's description; loaded under CDEXP_MCP_HIDE_SOURCES
 _SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it would hit ordinary words
-_scrub_memo: dict[Any, tuple[re.Pattern[str] | None, list[str | None]]] = {}
+_scrub_memo: dict[Any, tuple[re.Pattern[str] | None, list[str | None], int]] = {}
 SCRUB_FAILED = ("(cdexp's message is not shown: this server could not check it for a hidden or secret disk "
                 "source)")
 # A secret URL's query parameters known to hold no credential: SAS and presigned-URL versions, dates, permissions and
@@ -885,6 +885,12 @@ def _secrets_now() -> dict[str, tuple[str, str]]:
 def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | None, list[str | None]]:
     """One pattern for every form to scrub, longest first and in any case, each alternative its own group, and each
     group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
+    pattern, places, _ = _scrubber_full(secrets)
+    return pattern, places
+
+
+def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | None, list[str | None], int]:
+    """_scrubber's pattern and placeholders, and the longest alternative's length in characters (0 with none)."""
     hide = _hide_sources()
     key = (hide, tuple(sorted(secrets.items())),
            (tuple(sorted((_saved_sources or {}).items())), tuple(sorted(_parent_names))) if hide else ())
@@ -914,7 +920,7 @@ def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | No
         pattern = (re.compile("|".join(f"(?P<g{i}>{re.escape(f)})" for i, f in enumerate(ordered)), re.IGNORECASE)
                    if ordered else None)
         _scrub_memo.clear()
-        _scrub_memo[key] = (pattern, [alternatives[f] for f in ordered])
+        _scrub_memo[key] = (pattern, [alternatives[f] for f in ordered], len(ordered[0]) if ordered else 0)
     return _scrub_memo[key]
 
 
@@ -977,15 +983,61 @@ def _cell_scrubber() -> Callable[[str], str] | None:
         found = places[int(m.lastgroup[1:])]  # type: ignore[index]
         return m[0] if found is None else found
 
+    def secret_only(m: re.Match[str]) -> str:
+        found = places[int(m.lastgroup[1:])]  # type: ignore[index]
+        return m[0] if found is None or found == HIDDEN_SOURCE else found
+
     def scrub(text: str) -> str:
-        if _KEEP_VALUE.fullmatch(text):
-            return text
         try:
-            return pattern.sub(place, text)
+            # Review of 9ea2e5c (4): the exemption was checked before the pattern, so a secret's form (a token of hex
+            # digits) passed whole as a cell. Only a blind source's forms are left in a decimal or hex cell (a hash
+            # equal to an image file's stem is evidence); a secret's are replaced there too.
+            return pattern.sub(secret_only if _KEEP_VALUE.fullmatch(text) else place, text)
         except Exception:  # noqa: BLE001
             return SCRUB_FAILED
 
     return scrub
+
+
+def _window_scrubber() -> tuple[Callable[[bytes, bytes, bytes], bytes], int] | None:
+    """For a piece of a longer text (cdexp_job_result_text's window): a function scrubbing the piece, given the bytes
+    before and after it, and how many bytes of each it needs; None when nothing is hidden. Review of 9ea2e5c (1): each
+    window was scrubbed alone, so a form cut by the window's start or end passed in part. The context is scrubbed with
+    the piece, and a form that crosses an edge is replaced by its placeholder on the piece's side (decimal and hex
+    tokens are text here, so nothing is exempt). A failed check gives SCRUB_FAILED for the piece."""
+    try:
+        secrets = _secrets_now()
+        if not (secrets or _hide_sources()):
+            return None
+        pattern, places, longest = _scrubber_full(secrets)
+    except Exception:  # noqa: BLE001 - a source must never pass because the check itself failed
+        return (lambda _b, _d, _a: SCRUB_FAILED.encode()), 0
+    if pattern is None:
+        return None
+
+    def scrub(before: bytes, data: bytes, after: bytes) -> bytes:
+        try:
+            whole = before + data + after
+            text = whole.decode("utf-8", "surrogateescape")
+            start, end = len(before), len(before) + len(data)
+            out, copied, char, byte = bytearray(), start, 0, 0
+            for m in pattern.finditer(text):
+                byte += len(text[char:m.start()].encode("utf-8", "surrogateescape"))
+                char = m.start()
+                if byte >= end:
+                    break
+                found = places[int(m.lastgroup[1:])]  # type: ignore[index]
+                stop = byte + len(m[0].encode("utf-8", "surrogateescape"))
+                if found is None or stop <= start:
+                    continue
+                out += whole[copied:max(byte, start)] + found.encode()
+                copied = stop  # past end only for the last match: the break below ends the loop
+            return bytes(out + whole[copied:end])
+        except Exception:  # noqa: BLE001
+            return SCRUB_FAILED.encode()
+
+    # A character is at most 4 bytes in UTF-8 (and a case-insensitive match of one at most as many), plus one cut.
+    return scrub, 4 * longest + 4
 
 
 def _scrub_cells(value: Any, scrub: Callable[[str], str] | None = None) -> Any:
@@ -12378,8 +12430,14 @@ async def cdexp_job_results(
         # Round 27: the rows read from the start for where are the ones next_calls reads (_job_wanted_of): what they
         # call for is taken here, so that they are not read twice.
         scan_analysis, scan_summary, scan_wanted = page.get("analysis"), page.get("summary"), None
+        # Review of 9ea2e5c (2, 3): where and distinct read the raw cells, so a where's count could confirm a hidden
+        # source's text, and distinct cut a value before it was scrubbed (a form cut in two passed). Rows are scrubbed
+        # before anything reads them.
+        cell_scrub = _cell_scrubber()
         while True:
             rows = page.get("rows", [])
+            if cell_scrub is not None:
+                rows = await asyncio.to_thread(_scrub_cells, rows, cell_scrub)
             looked = await asyncio.to_thread(found.feed, rows, where or {})
             read += looked
             if not rows_from:
@@ -13805,20 +13863,27 @@ async def cdexp_job_result_text(
     partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} \
         if _partial(job) and await _declared(ANALYSIS_PARTIAL_FEATURE) else {}
     back = min(offset, BLIND_BACK) if blind else 0
-    # cdexp's result download has no range: the bytes before offset are read and discarded.
-    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset - back,
-                                       (max_bytes or RESULT_TEXT_DEFAULT) + back)
-    head, data = data[:back], data[back:]
+    window = _window_scrubber()  # round r1104, item 1: any report can quote cdexp's per-item errors
+    margin = window[1] if window is not None else 0
+    before = min(offset, max(back, margin))
+    wanted = max_bytes or RESULT_TEXT_DEFAULT
+    # cdexp's result download has no range: the bytes before offset are read and discarded. margin bytes on each side
+    # are read for the scrub (review of 9ea2e5c, 1): a form cut by the window's edge is found whole there.
+    data, more = await client.download(("jobs", number, "result", "download"), ticket, offset - before,
+                                       wanted + before + margin)
+    context, data = data[:before], data[before:]
+    data, following = data[:wanted], data[wanted:]
+    more = more or bool(following)
+    head = context[len(context) - back:] if back else b""
     head_known = back == offset or b"\n" in head
     head = head[head.rfind(b"\n") + 1:]
-    scrub = _cell_scrubber()
+    full = data + following
 
     def shown(data: bytes, more: bool) -> dict[str, Any]:
         if more and format != "json" and b"\n" in data:
             data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
-        text = _blind_lines(head, data, head_known) if blind else data
-        if scrub is not None:  # round r1104, item 1: any report can quote cdexp's per-item errors
-            text = scrub(text.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+        text = window[0](context, data, full[len(data):]) if window is not None else data
+        text = _blind_lines(head, text, head_known) if blind else text
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
                "truncated": more,
                "next_offset": offset + len(data) if more else None, **_encode(text)}
