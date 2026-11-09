@@ -788,7 +788,7 @@ _secret_urls: dict[str, str] = {}
 _retired_secrets: dict[str, tuple[int, str, str]] = {}
 _saved_sources: dict[str, str] | None = None  # name -> cdexp's description; loaded under CDEXP_MCP_HIDE_SOURCES
 _SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it would hit ordinary words
-_scrub_memo: dict[Any, tuple[re.Pattern[str] | None, list[str | None], int]] = {}
+_scrub_memo: dict[Any, tuple[Any, list[str | None], int]] = {}
 SCRUB_FAILED = ("(cdexp's message is not shown: this server could not check it for a hidden or secret disk "
                 "source)")
 # A secret URL's query parameters known to hold no credential: SAS and presigned-URL versions, dates, permissions and
@@ -882,14 +882,14 @@ def _secrets_now() -> dict[str, tuple[str, str]]:
     return secrets
 
 
-def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | None, list[str | None]]:
+def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple["_ScrubPattern | None", list[str | None]]:
     """One pattern for every form to scrub, longest first and in any case, each alternative its own group, and each
     group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
     pattern, places, _ = _scrubber_full(secrets)
     return pattern, places
 
 
-def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str] | None, list[str | None], int]:
+def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple["_ScrubPattern | None", list[str | None], int]:
     """_scrubber's pattern and placeholders, and the longest alternative's length in characters (0 with none)."""
     hide = _hide_sources()
     key = (hide, tuple(sorted(secrets.items())),
@@ -925,11 +925,70 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]]) -> tuple[re.Pattern[str]
         if alternatives:
             alternatives.update({n: None for n in names if n})
         ordered = sorted(alternatives, key=len, reverse=True)
-        pattern = (re.compile("|".join(f"(?P<g{i}>{re.escape(f)})" for i, f in enumerate(ordered)), re.IGNORECASE)
-                   if ordered else None)
+        # Security review of 9ea2e5c (C2): cdexp cuts an exception's text at 200 characters, and a URL cut inside its
+        # path matched no form but its host, so the rest showed. A URL on a hidden or secret source's host is replaced
+        # whole, as one token, by that source's placeholder (it starts before any form inside it, so it wins; a whole URL form is tried before it).
+        hosts: dict[str, str] = {}
+        for form in ordered:
+            place = alternatives[form]
+            url = _URL_HOST.match(form)
+            if place is not None and url:
+                hosts.setdefault(url[1].rpartition("@")[2].rsplit(":", 1)[0].casefold(), place)
+        # A whole URL form first (one can hold a space, where a token stops), then the tokens, then the other forms.
+        literal = [(re.escape(f), f.casefold(), alternatives[f]) for f in ordered]
+        items = [i for i, f in zip(literal, ordered) if _URL_HOST.match(f)]
+        items += [(_URL_TOKEN.format(host=re.escape(h)), h, p) for h, p in sorted(hosts.items())]
+        items += [i for i, f in zip(literal, ordered) if not _URL_HOST.match(f)]
+        pattern = _ScrubPattern(items) if items else None
         _scrub_memo.clear()
-        _scrub_memo[key] = (pattern, [alternatives[f] for f in ordered], len(ordered[0]) if ordered else 0)
+        _scrub_memo[key] = (pattern, [p for _, _, p in items], len(ordered[0]) if ordered else 0)
     return _scrub_memo[key]
+
+
+_URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://([^/?#\s]+)")
+# A URL on HOST: its scheme, any user:pass@, the host, a port, and the rest up to a space, a quote or a bracket.
+_URL_TOKEN = r"[a-z][a-z0-9+.\-]*://(?:[^\s'\"<>()\[\]{{}}/@]*@)?{host}(?::[0-9]*)?(?:[/?#][^\s'\"<>()\[\]{{}}]*)?"
+SCRUB_PATTERN_CACHE = 256  # restricted patterns kept per _ScrubPattern
+TURKISH_I = "\u0130\u0131"
+
+
+class _ScrubPattern:
+    """The scrub's alternation, each item (regex, the folded literal it needs, placeholder) its own group g{i}, matched
+    in any case. Security review of 9ea2e5c (C1): one IGNORECASE alternation of some 200-400 forms cost about 1 s per
+    32 KiB (17 s for a 1 MiB result read). A text is first checked for each item's folded literal (str.casefold, which
+    folds at least every pair re's IGNORECASE matches), and only the items present are compiled into the pattern used
+    for it (cached by which items). An item absent from the text cannot match it, so matches are the full pattern's.
+    re matches İ (U+0130) and ı (U+0131) with i and I, which casefold keeps apart: every other character re matches
+    in any case has the same casefold (checked over all of Unicode, 2026-11-09). Either one in a form or in the text
+    turns the check off."""
+
+    def __init__(self, items: list[tuple[str, str, str | None]]) -> None:
+        self.items = items
+        self.full = re.compile("|".join(f"(?P<g{i}>{src})" for i, (src, _, _) in enumerate(items)), re.IGNORECASE)
+        self.check = not any(c in src for src, _, _ in items for c in TURKISH_I)
+        self.cache: dict[tuple[int, ...], re.Pattern[str]] = {}
+
+    def for_text(self, text: str) -> re.Pattern[str] | None:
+        if not self.check or any(c in text for c in TURKISH_I):
+            return self.full
+        folded = text.casefold()
+        present = tuple(i for i, (_, need, _) in enumerate(self.items) if need in folded)
+        if not present:
+            return None
+        if present not in self.cache:
+            if len(self.cache) >= SCRUB_PATTERN_CACHE:
+                del self.cache[next(iter(self.cache))]
+            self.cache[present] = re.compile("|".join(f"(?P<g{i}>{self.items[i][0]})" for i in present),
+                                             re.IGNORECASE)
+        return self.cache[present]
+
+    def sub(self, repl: Callable[[re.Match[str]], str], text: str) -> str:
+        pattern = self.for_text(text)
+        return text if pattern is None else pattern.sub(repl, text)
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        pattern = self.for_text(text)
+        return iter(()) if pattern is None else pattern.finditer(text)
 
 
 def _scrub(text: str) -> str:
@@ -1044,8 +1103,12 @@ def _window_scrubber() -> tuple[Callable[[bytes, bytes, bytes], bytes], int] | N
         except Exception:  # noqa: BLE001
             return SCRUB_FAILED.encode()
 
-    # A character is at most 4 bytes in UTF-8 (and a case-insensitive match of one at most as many), plus one cut.
-    return scrub, 4 * longest + 4
+    # A character is at most 4 bytes in UTF-8 (and a case-insensitive match of one at most as many), plus one cut; and
+    # at least SCRUB_URL_CONTEXT, for a URL token (C2), whose length has no bound (cdexp cuts its texts at 200).
+    return scrub, max(4 * longest + 4, SCRUB_URL_CONTEXT)
+
+
+SCRUB_URL_CONTEXT = 2048
 
 
 def _scrub_cells(value: Any, scrub: Callable[[str], str] | None = None) -> Any:
@@ -12525,8 +12588,10 @@ async def cdexp_job_results(
                    **extra,
                    # Without where, first_offset is the job's row (offset reads it); with where, a matching row's
                    # place among those from rows_from (the same where and rows_from read it).
-                   "distinct": _scrub_cells(await asyncio.to_thread(found.distinct_values, offset, limit,
-                                                                    rows_from if where is None else 0)),
+                   # The scan's rows were scrubbed before they were counted (security review of 9ea2e5c, C3: a
+                   # second scrub could scrub inside a placeholder).
+                   "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
+                                                       rows_from if where is None else 0),
                    "distinct_note": DISTINCT_NOTE}
             # Repeated runs (2026-11-03), item 1: a browser-history job read through distinct (its urls' values, the
             # rows' substance) was listed unread by cdexp_flagged. A distinct page that gave values is a read; a
@@ -12580,7 +12645,8 @@ async def cdexp_job_results(
             columns = [*columns, *added]
             extra["columns_added"] = added
             extra["columns_added_note"] = COLUMNS_ADDED_NOTE
-    rows = _scrub_cells(rows)  # round r1104, item 1: cdexp's per-item errors in cells can name the source
+    if not scan:  # round r1104, item 1: cdexp's per-item errors in cells can name the source (a scan's are scrubbed)
+        rows = await asyncio.to_thread(_scrub_cells, rows)
     whole = rows  # every column, for what is read of the rows shown once the page is fitted
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
@@ -13910,13 +13976,14 @@ async def cdexp_job_result_text(
     head = head[head.rfind(b"\n") + 1:]
     full = data + following
 
-    def shown(data: bytes, more: bool) -> dict[str, Any]:
+    async def shown(data: bytes, more: bool) -> dict[str, Any]:
         if more and format != "json" and b"\n" in data:
             data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
         # Blinded first, then scrubbed (as before the window scrub): a placeholder put in first could keep a blind
         # pattern from matching (automated review of e0e61f3). The context around the piece is read as it is.
         text = _blind_lines(head, data, head_known) if blind else data
-        text = window[0](context, text, full[len(data):]) if window is not None else text
+        if window is not None:  # in a thread: a large result's scrub is not the event loop's (C1)
+            text = await asyncio.to_thread(window[0], context, text, full[len(data):])
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
                "truncated": more,
                "next_offset": offset + len(data) if more else None, **_encode(text)}
@@ -13928,10 +13995,10 @@ async def cdexp_job_result_text(
             out["notes_here"] = here
         return out
 
-    out = shown(data, more)
+    out = await shown(data, more)
     while max_bytes is None and _size(out) > PAGE_BUDGET and out["bytes"] > 16:
         data = data[:out["bytes"] * 3 // 4]  # cut further, to a whole line again, until it fits a page
-        out = shown(data, True)
+        out = await shown(data, True)
     return out
 
 

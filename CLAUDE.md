@@ -1656,6 +1656,23 @@ before relying on it. When it was created, it matched an independent `ast` count
     it only suppresses an offer); (P1) on a diff, next_calls note B's files under A's place; (P4) a default (include)
     find flooded by Defender's store gets no pointer; (P6) mail's SUMMARY_NOTES_NOTE past offset 0 points at a first
     page that `_notes_once` may since have left the long notes out of.
+- **Adversarial review of 9ea2e5c, security** (2026-11-09; `tests/test_scrub9ea.py`; 10 mutants, all killed after one
+  survivor got a case and two dead pieces of code were removed; the script is `c9/mutate.py` in the session scratchpad):
+  - (C1) The scrub was one IGNORECASE alternation of every form (199 for six blind URL disks): 0.5 s a 32 KiB page,
+    about 49 s for a where scan's 50,000 rows, 17 s for a 1 MiB result read, partly on the event loop. `_ScrubPattern`
+    first checks the text for each item's casefolded literal and compiles only the items present (cached, 256). Matches
+    are the full pattern's: re's IGNORECASE and str.casefold agree on every character except the Turkish I (I, i, İ, ı;
+    checked over all of Unicode), and either İ or ı in a form or a text turns the check off. A fuzz test of 60,000 texts
+    holds it equal to the full pattern. job_result_text's window scrub and job_results' page scrub run in a thread.
+  - (C2) cdexp cuts exception texts at 200 characters, and a URL cut inside its path matched only the host. A URL on a
+    hidden or secret source's host (`_URL_TOKEN`: scheme, user@, host, port, up to a space, quote or bracket) is now one
+    form, tried after the whole URL forms (a raw file name can hold a space) and before the rest. The window margin is
+    at least SCRUB_URL_CONTEXT (2048 bytes), so a window starting deep in such a URL finds its host.
+  - (C3) Scanned rows and distinct values were scrubbed twice, and a source stem such as "configuration" was scrubbed
+    inside the placeholder. They are scrubbed once, before the scan reads them.
+  - Not fixed: (C4, by design) a cell that is all decimal or hex keeps a blind source's form; dict keys are not scrubbed
+    (no cdexp column has keys from error text); cdexp_stat scrubs only dedup's error (the only error field cdexp sets);
+    `_blind_parent_errors` is not applied to cells or windows.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

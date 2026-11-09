@@ -228,3 +228,102 @@ def test_a_whole_urls_escaped_spelling_is_one_form(monkeypatch):
     cell = json.dumps({"error": f"fetch {url} failed"})
     assert "\\u00e9" in cell and "/case/" in cell
     assert json.loads(srv._scrub_cells([{"data": cell}])[0]["data"])["error"] == f"fetch {srv.HIDDEN_SOURCE} failed"
+
+
+# -- security review of 9ea2e5c: C1 (speed), C2 (cut URLs), C3 (one scrub) ------------------------------------------------
+
+TRICKY = "aAsSſkKKßẞiIİıσςΣµμ/._- 0"
+
+
+def _random_text(rng, n):
+    return "".join(rng.choice(TRICKY) for _ in range(n))
+
+
+def test_the_checked_pattern_matches_exactly_what_the_full_one_does():
+    import random
+    rng = random.Random(9)
+    for _ in range(3000):
+        forms = sorted({_random_text(rng, rng.randint(2, 5)) for _ in range(rng.randint(1, 6))}, key=len, reverse=True)
+        pattern = srv._ScrubPattern([(srv.re.escape(f), f.casefold(), f"<{i}>") for i, f in enumerate(forms)])
+        for _ in range(20):
+            text = _random_text(rng, rng.randint(0, 30))
+
+            def place(m):
+                return pattern.items[int(m.lastgroup[1:])][2]
+
+            assert pattern.sub(place, text) == pattern.full.sub(place, text), (forms, text)
+
+
+def _many_disks(monkeypatch, n=6):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {f"d{i}": f"https://host{i}.example.net/download/case-{i}-images/"
+                                                         f"image{i}.E01" for i in range(n)})
+
+
+def test_scrubbing_a_megabyte_with_many_hidden_sources_is_quick(monkeypatch):
+    import time
+    _many_disks(monkeypatch)
+    pattern, _ = srv._scrubber({})
+    assert len(pattern.items) > 60
+    scrub = srv._cell_scrubber()
+    text = ("an ordinary row of evidence text, nothing hidden in it. " * 20000)[:1 << 20]
+    began = time.monotonic()
+    assert scrub(text) == text
+    assert scrub(text + " https://host3.example.net/x") .endswith(srv.HIDDEN_SOURCE)
+    assert time.monotonic() - began < 2.0
+
+
+@pytest.mark.parametrize("cut", [8, 20, 30, 45])
+def test_a_url_cdexp_cut_short_is_hidden_whole(monkeypatch, cut):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    url = "https://archive.org/download/cfreds-case-leakage/001Win10.E01"
+    monkeypatch.setattr(srv, "_saved_sources", {"w10": url})
+    text = f"not read: Client error '404' for url '{url[:len('https://archive.org/') + cut]}"
+    out = srv._scrub_cells([{"note": text}])[0]["note"]
+    assert "download" not in out and "cfreds" not in out and out.endswith("url '" + srv.HIDDEN_SOURCE)
+
+
+def test_a_sibling_segments_url_is_hidden_whole(monkeypatch):
+    _blind(monkeypatch)
+    out = srv._scrub_cells(["fetch https://archive.org/download/case-image/001Win10.E14 failed"])[0]
+    assert out == f"fetch {srv.HIDDEN_SOURCE} failed"
+
+
+def test_a_secrets_url_cut_inside_its_token_is_hidden_whole(monkeypatch):
+    _secret(monkeypatch)
+    text = "GET " + SECRET[:SECRET.index(TOKEN) + 16]
+    out = srv._scrub_cells([{"e": text}])[0]["e"]
+    assert TOKEN[:8] not in out and "share" not in out and out.startswith("GET (a secret held in memory")
+
+
+def test_a_url_on_another_host_is_left_alone(monkeypatch):
+    _blind(monkeypatch)
+    text = "visited https://example.org/download/page"
+    assert srv._scrub_cells([text]) == [text]
+
+
+async def test_a_scanned_rows_placeholder_is_never_scrubbed_inside(call, monkeypatch):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"d": "/Volumes/cases/configuration.dd"})
+    _job(monkeypatch, [{"note": "x configuration.dd y", "n": 1}], "exif", ["exif"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"n": 1})
+    assert out["rows"][0]["note"] == f"x {srv.HIDDEN_SOURCE} y"
+    out = await call("cdexp_job_results", job_id="1-1", distinct="note")
+    assert out["distinct"]["values"][0]["value"] == f"x {srv.HIDDEN_SOURCE} y"
+
+
+@pytest.mark.parametrize("form, text", [(" İ", "-σ ık"), ("ki", "Kİ"), ("aı", "xAI"), ("ai", "aı")])
+def test_the_turkish_i_turns_the_check_off(form, text):
+    pattern = srv._ScrubPattern([(srv.re.escape(form), form.casefold(), "<p>")])
+    assert pattern.sub(lambda m: "<p>", text) == pattern.full.sub(lambda m: "<p>", text)
+    assert pattern.full.search(text)
+
+
+async def test_a_window_starting_deep_inside_a_long_url_hides_it(call, monkeypatch):
+    _blind(monkeypatch)
+    path = "p" * 1500
+    data = f"x https://{HOST}/{path}/tail failed\n".encode()
+    at = data.index(b"/tail") - 10
+    _text_job(monkeypatch, data)
+    out = await call("cdexp_job_result_text", job_id="1-1", format="csv", offset=at)
+    assert "tail" not in out["data"] and out["data"] == srv.HIDDEN_SOURCE + " failed\n"
