@@ -141,10 +141,10 @@ def test_with_nothing_hidden_rows_go_back_as_they_are():
 def test_a_failed_check_gives_its_placeholder_and_a_string(monkeypatch):
     _blind(monkeypatch)
 
-    def broken(_secrets):
+    def broken(_secrets, **_kw):
         raise RuntimeError("no")
 
-    monkeypatch.setattr(srv, "_scrubber", broken)
+    monkeypatch.setattr(srv, "_scrubber_full", broken)
     assert srv._scrub_cells([{"note": NOTE, "n": 1}]) == [{"note": srv.SCRUB_FAILED, "n": 1}]
 
 
@@ -250,19 +250,20 @@ ROWS = [{"n": i, "large": i % 2 == 0} for i in range(10)]
 
 
 async def test_an_offset_not_from_this_wheres_paging_says_first_what_it_skipped(call, monkeypatch):
+    # Round r1109, item 6: such an offset is not used; the page starts at the first match (test_r1109.py).
     _job(monkeypatch, ROWS, "clock-changes", ["clock-changes"])
     _generation(monkeypatch)
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=3)
-    assert list(out)[:3] == ["_untrusted", "skipped_matches", "offset_where_note"]
-    assert out["skipped_matches"] == 3 and "rows_from, not offset" in out["offset_where_note"]
-    out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=9)
-    assert out["skipped_matches"] == 5  # past the end: every match skipped
+    assert list(out)[:3] == ["_untrusted", "offset_ignored", "offset_where_note"]
+    assert out["offset_ignored"] == 3 and "rows_from, not offset" in out["offset_where_note"]
+    assert [r["n"] for r in out["rows"]] == [0, 2, 4, 6, 8]
     page = await call("cdexp_job_results", job_id="1-1", where={"large": True}, limit=2)
-    assert page["next_offset"] == 2 and "skipped_matches" not in page
+    assert page["next_offset"] == 2 and "offset_ignored" not in page
     following = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=2, limit=2)
-    assert "skipped_matches" not in following and "offset_where_note" not in following
+    assert "offset_ignored" not in following and "offset_where_note" not in following
+    assert [r["n"] for r in following["rows"]] == [4, 6]
     other = await call("cdexp_job_results", job_id="1-1", where={"large": False}, offset=2)
-    assert other["skipped_matches"] == 2  # another where's paging is not this one's
+    assert other["offset_ignored"] == 2  # another where's paging is not this one's
 
 
 # -- 6: a run with the offered file's path covers the offer -----------------------------------------------------------

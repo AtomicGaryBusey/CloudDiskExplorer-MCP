@@ -41,7 +41,9 @@ def _flag_job(monkeypatch, rows, analysis, features=(), volume="2", summary=None
 
 
 def _place(item: dict) -> dict:
-    return {k: v for k, v in item.items() if k not in ("job_id", "kind", "disk", "volume")}
+    # large_jumps (round r1109) is tested in test_r1109.py.
+    return {k: v for k, v in item.items() if k not in ("job_id", "kind", "disk", "volume", "large_jumps",
+                                                         "large_jumps_left_out")}
 
 
 # -- 1a: unread jobs ---------------------------------------------------------------------------------------------------

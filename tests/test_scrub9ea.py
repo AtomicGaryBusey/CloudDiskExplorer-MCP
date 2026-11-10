@@ -20,7 +20,7 @@ TOKEN = "0123456789abcdef0123"
 def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_has_facts", "_job_wanted", "_burn_noted", "_job_options", "_burn_seen",
                  "_burn_files_cache", "_flag_checked", "_results_read", "_row_counts_cache", "_offers", "_job_offers",
-                 "_secret_urls", "_retired_secrets", "_secret_disks", "_scrub_memo", "_where_pages"):
+                 "_secret_urls", "_retired_secrets", "_secret_disks", "_scrub_memo", "_where_matched"):
         monkeypatch.setattr(srv, name, {})
     monkeypatch.setattr(srv, "_saved_sources", None)
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
@@ -69,7 +69,7 @@ async def test_a_form_cut_by_the_windows_end_never_shows_in_part(call, monkeypat
     assert shown == prefix + "/…/" + srv.HIDDEN_SOURCE and first["next_offset"] == end
     second = await call("cdexp_job_result_text", job_id="1-1", format="json", offset=end)
     rest = _pieces(second)
-    assert rest == srv.HIDDEN_SOURCE + ".E14 failed\n"
+    assert rest == srv.HIDDEN_SOURCE + " failed\n"  # r1109: the stem with its extension is one form in a row
 
 
 async def test_a_form_cut_by_the_windows_start_is_its_placeholder(call, monkeypatch):
@@ -185,7 +185,7 @@ def test_a_window_scrub_that_fails_while_matching_gives_its_placeholder(monkeypa
         def finditer(self, _text):
             raise RuntimeError("no")
 
-    monkeypatch.setattr(srv, "_scrubber_full", lambda _secrets: (Broken(), [], 10))
+    monkeypatch.setattr(srv, "_scrubber_full", lambda _secrets, **_kw: (Broken(), [], 10))
     scrub, _ = srv._window_scrubber()
     assert scrub(b"", HOST.encode(), b"") == srv.SCRUB_FAILED.encode()
 
@@ -349,8 +349,8 @@ def test_a_url_token_still_takes_a_short_scheme_after_a_space(monkeypatch):
 
 async def test_a_value_decoded_with_other_escapes_is_scrubbed_where_and_distinct_read_it(call, monkeypatch):
     _blind(monkeypatch)
-    cell = '{"Path": "\\u0030\\u0030\\u0031Win10 copy"}'  # 001Win10, every digit escaped
-    assert json.loads(cell)["Path"] == "001Win10 copy"
+    cell = '{"Path": "\\u0030\\u0030\\u0031Win10.E05 copy"}'  # 001Win10.E05, every digit escaped
+    assert json.loads(cell)["Path"] == "001Win10.E05 copy"
     _job(monkeypatch, [{"data": cell, "n": 1}], "evtx", ["evtx"])
     out = await call("cdexp_job_results", job_id="1-1", where={"data.Path": {"contains": "001Win10"}},
                      count_only=True)
@@ -377,8 +377,8 @@ def test_a_url_glued_to_a_digit_is_hidden_whole(monkeypatch):
 
 async def test_a_nested_objects_decoded_keys_are_scrubbed_too(call, monkeypatch):
     _blind(monkeypatch)
-    cell = '{"Obj": {"\\u0030\\u0030\\u0031Win10": 1, "k": "v"}}'
-    assert "001Win10" in json.loads(cell)["Obj"]
+    cell = '{"Obj": {"\\u0030\\u0030\\u0031Win10.E05": 1, "k": "v"}}'
+    assert "001Win10.E05" in json.loads(cell)["Obj"]
     _job(monkeypatch, [{"data": cell, "n": 1}], "evtx", ["evtx"])
     out = await call("cdexp_job_results", job_id="1-1", where={"data.Obj": {"contains": "001Win10"}}, count_only=True)
     assert out["matched"] == 0
@@ -388,6 +388,6 @@ async def test_a_nested_objects_decoded_keys_are_scrubbed_too(call, monkeypatch)
 
 async def test_a_decoded_lists_items_are_scrubbed(call, monkeypatch):
     _blind(monkeypatch)
-    _job(monkeypatch, [{"data": '{"L": ["\\u0030\\u0030\\u0031Win10", "ok"]}', "n": 1}], "evtx", ["evtx"])
+    _job(monkeypatch, [{"data": '{"L": ["\\u0030\\u0030\\u0031Win10.E05", "ok"]}', "n": 1}], "evtx", ["evtx"])
     out = await call("cdexp_job_results", job_id="1-1", distinct="data.L")
     assert out["distinct"]["values"][0]["value"] == [srv.HIDDEN_SOURCE, "ok"]

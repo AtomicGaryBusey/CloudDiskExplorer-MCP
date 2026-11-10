@@ -11,6 +11,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 PROJECT=$(dirname "$HERE")
 CDEXP=${CDEXP_MCP_CDEXP:-$HOME/AzureVhdExplorer/.venv/bin/cdexp}
 FIXTURES=${CDEXP_FIXTURES:-$(dirname "$(dirname "$(dirname "$CDEXP")")")/tests/fixtures}
+# The agents' model, named on every run (round r1109: the CLI's default moved between runs of one round).
+MODEL=${CDEXP_EVAL_MODEL:-claude-opus-5-5}
 OUT=${1:-$(mktemp -d "${TMPDIR:-/tmp}/cdexp-mcp-eval.XXXXXX")}
 mkdir -p "$OUT/img"
 export CDEXP_CONFIG="$OUT/config" CDEXP_CACHE="$OUT/cache"
@@ -24,7 +26,7 @@ cat > "$OUT/mcp.json" <<JSON
 JSON
 # The two tasks use different disks, so they can run at once without sharing an index.
 for task in cover-up malware-triage; do
-  claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config "$OUT/mcp.json" --tools "" \
+  claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --model "$MODEL" --strict-mcp-config --mcp-config "$OUT/mcp.json" --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format json \
     < /dev/null > "$OUT/$task.json" 2> "$OUT/$task.err" &
 done

@@ -4,6 +4,7 @@
 # (nothing is downloaded whole, and no image is copied into this repository). Each ends with answers, what
 # the tools could not do, and a friction log. Score the answers against each case's published questions.
 #
+#   CDEXP_EVAL_MODEL=MODEL picks the agents' model (default claude-opus-5-5).
 #   evals/realworld/run.sh [OUTDIR]     (needs: claude, uv, network; no cost cap: the owner's plan is not billed per run)
 #   CASES="linux-webserver data-leakage-pc" evals/realworld/run.sh [OUTDIR]     (only those cases)
 #
@@ -60,6 +61,10 @@ OUT=$(cd "$OUT" && pwd -P)
 case "$OUT/" in
   "$(cd "$PROJECT" && pwd -P)"/*) echo "OUTDIR must be outside $PROJECT (its CLAUDE.md holds answers)" >&2; exit 2;;
 esac
+# The agents' model, named on every run (round r1109: with none, the CLI's default moved between runs of one round, so
+# their scores did not compare). The model the stream reports is in each transcript.
+MODEL=${CDEXP_EVAL_MODEL:-claude-opus-5-5}
+printf '%s\n' "$MODEL" > "$OUT/model.txt"
 CASES=${CASES:-hacking-case usb-drive-diff data-leakage windows10-desktop linux-webserver data-leakage-pc}
 
 dir_of() {  # dir_of CASE: the case's neutral folder name, fixed per case so that rounds compare
@@ -134,7 +139,7 @@ setup data-leakage-pc pc https://cfreds-archive.nist.gov/data_leakage_case/image
 for task in $CASES; do
   dir="$OUT/$(dir_of "$task")"
   [ -e "$dir/preflight-failed" ] && { echo "$task: skipped, an image did not open (see above)" > "$dir/report.md"; continue; }
-  (cd "$dir" && claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --strict-mcp-config --mcp-config mcp.json --tools "" \
+  (cd "$dir" && claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources "" --model "$MODEL" --strict-mcp-config --mcp-config mcp.json --tools "" \
     --allowedTools "mcp__clouddiskexplorer__*" --no-session-persistence --output-format stream-json --verbose \
     < /dev/null > transcript.jsonl 2> err.txt || echo "claude exited with status $?" >> err.txt
    finish "$dir") &

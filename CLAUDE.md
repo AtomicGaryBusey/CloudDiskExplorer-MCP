@@ -1720,6 +1720,43 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: evtx-driver-packets (decoded text only; evtx's help is held under 1,300 characters); Forte Agent in
     MAIL_CLIENTS (374b942) is checked by the existing test that reads ops.UNREAD_MAIL; Postgres hash sets (an admin
     action, never offered); next_calls from mail-diff rows; CDE's request for the Chrome double search rows.
+- **Round r1109 (2026-11-09)** (server 093dcb2, cdexp 6c9aca6 pinned with extras, 3 runs a case; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1109/`): asked 94% (24.5 of 26 in each run; r1104 97%), 22 of 26 at 3/3, unasked
+  2.67 of 4, 0 leaks, 0 hallucinations, next_calls 40 of 44 taken. **Confound:** the harness named no model, and the CLI's
+  default moved: r1 and r3 ran mostly claude-fable-5-1, r2 opus-5-5 (r1104 all opus-5-5). Both harnesses now pass
+  `--model "$MODEL"` (`CDEXP_EVAL_MODEL`, default claude-opus-5-5; realworld writes OUTDIR/model.txt). W10 r2 is the rerun in
+  runs/r1109-2b (archive.org did not answer). From its friction (`tests/test_r1109.py`; 57 mutants, all killed after
+  four survivors got cases and a dead where-pages check was removed; the script is `r1109/mutate.py` in the session
+  scratchpad, run on a copy of the repository while the reviewer read the live one):
+  - (1) The row scrub hid a blind image's stem (SURNAME.001) inside a browser-history URL, in 3 of 3 Hacking Case runs.
+    In row cells and job_result_text windows (`_scrubber_full(cells=True)`), a blind source's bare stem (`_blind_stems`)
+    is hidden only at a word start before an image or segment extension (`STEM_EXTENSION`: .001, .E01/.L01/.S01, .Ex01,
+    vhd(x), vmdk, qcow(2), img, raw, dd, vdi, bin, aff(4), dmg, iso; after "." or %2E); the whole file name, path, URL
+    and host as before; a stem that is another source's whole file name (no extension) stays a form; secrets' forms and
+    cdexp's error text (`_scrub`) unchanged.
+  - (2) check-image on a remote disk whose GET disks/DISK fails with open_failed, no_disk (not "unknown disk") or
+    timeout is refused with a token (`CHECK_IMAGE_NOT_OPEN`): W10 r3 started a 35.7-hour check while the open failed.
+  - (3) clock-changes `large_jumps` (each large change once, as forward and back count it: logged, from, to, seconds,
+    direction; ISO texts checked, never a process), at most 20 with `large_jumps_left_out`, on the job, its top and the
+    flag, with `LARGE_JUMPS_NOTE` (report every one with its time and its own row's process).
+  - (4) `COLUMNS_WITH` mail: subject brings body_preview (`columns_added`, `COLUMNS_ADDED_NOTES`).
+  - (5) burns, evtx and search-index offers on LABEL@vssN are held back (`SHADOW_HELD`) when a run on LABEL covers the
+    call there and the copy's file (System.evtx, Windows.edb) is the live one's (path, size, mtime, deleted:
+    `_file_state`); a rolled-over or cleared live log differs, and keeps the offer.
+  - (6) where with an offset: until a call of that where (job, rows_from) has counted its matches (`_where_matched`;
+    every next_offset is below the count), the offset is not used and the page starts at match 0 (`offset_ignored`
+    first, with the first page's notes). With a count known, the offset is kept (past it, `past_end_note`).
+  - (7) diff and mail-diff `sides_order` (`_sides_order`, started result and first page): a shadow copy of the other
+    side's volume is the earlier; else two images' one evidence "acquired" time each, more than two days apart (EnCase
+    writes local time, FTK Imager UTC).
+  - (8) A timeout error names how many other calls of this server on the same disk were waiting (`_in_flight`, the
+    outermost tool call only, `_in_tool` contextvar; `IN_FLIGHT_NOTE`).
+  - (9) prefetch started without files, while it runs, gets `files_note` (PREFETCH_FILES_STARTED_NOTE).
+  - Review of the change (9 defects, all fixed): the first stem rule took any short word as an extension (domains,
+    e-mail addresses, USER.PC profile folders); the in-flight count counted a tool calling another; the shadow
+    hold-back held offers whose point is a lost log; a past-the-end where offset restarted at match 0; two sources
+    sharing a name; %2E; check-image refused on a locked image; the flag's left-out count; sides_order asked again for
+    raw images. Not done: scorer's item 10 (low).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

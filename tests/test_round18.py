@@ -382,7 +382,8 @@ async def test_paging_past_the_end_says_where_the_last_row_is(call, monkeypatch)
                                                             "last is at offset 9")
     assert "past_end_note" not in await call("cdexp_job_results", job_id="1-1", offset=9)
     matched = await call("cdexp_job_results", job_id="1-1", where={"k": "a"}, offset=5)
-    assert matched["matched"] == 3 and matched["past_end_note"].endswith("there are 3, so the last is at offset 2")
+    # Round r1109, item 6: an offset past a where's matches that no call of it gave is not used.
+    assert matched["matched"] == 3 and matched["offset_ignored"] == 5 and [r["n"] for r in matched["rows"]] == [0, 1, 2]
     _job(monkeypatch, [], "recycle-bin", columns=["n"])
     assert "past_end_note" not in await call("cdexp_job_results", job_id="1-1", offset=4)
 

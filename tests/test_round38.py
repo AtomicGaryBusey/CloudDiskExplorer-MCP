@@ -236,7 +236,7 @@ async def test_unread_jobs_names_the_first_ones(call, monkeypatch):
 async def test_offset_with_where_says_it_counts_matching_rows(call, monkeypatch):
     _flag_job(monkeypatch, CLOCK_ROWS * 4, "clock-changes")
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=2)
-    assert out["offset_where_note"] == srv.OFFSET_WHERE_NOTE.format(offset=2) and "first 2 matches" in out[
+    assert out["offset_where_note"] == srv.OFFSET_WHERE_NOTE.format(offset=2) and "counts the matching rows" in out[
         "offset_where_note"]
     for args in ({"where": {"large": True}}, {"offset": 2}, {"where": {"large": True}, "offset": 2, "count_only": True}):
         assert "offset_where_note" not in await call("cdexp_job_results", job_id="1-1", **args), args

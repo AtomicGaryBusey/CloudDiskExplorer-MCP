@@ -167,7 +167,8 @@ HTTP = json.dumps({"request": {"size": 120, "sha256": "1" * 64, "preview": "to=x
               {"kind": "http exchange", "first": "t", "http": HTTP}], ["kind", "first"], {"http": 2}),
     ("pcap", [{"kind": "dns", "first": "t", "http": None}], ["kind", "first"], None),  # no data there
     ("pcap", [{"kind": "http exchange", "first": "t", "http": HTTP}], ["kind", "http"], None),  # shown
-    ("mail", [{"subject": "s", "body_preview": EVIDENCE, "body": None}], ["subject"], {"body_preview": 1}),
+    # Round r1109, item 4: subject now brings body_preview (columns_added), so a column other than subject here.
+    ("mail", [{"folder": "f", "subject": "s", "body_preview": EVIDENCE, "body": None}], ["folder"], {"body_preview": 1}),
     ("sticky-notes", [{"user": "a", "text": EVIDENCE}], ["user"], {"text": 1}),
     ("journal", [{"name": "a", "text": EVIDENCE}], ["name"], None),  # not this kind's substance
 ])

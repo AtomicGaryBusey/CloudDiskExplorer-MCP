@@ -308,7 +308,8 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_job_offers", {})
     monkeypatch.setattr(srv, "_flag_failed", {})  # review of c035a91 (D3): jobs whose flag check failed
     # Round r1104: the offsets a where's pages gave, the summary notes given, and the files behind per-file offers.
-    monkeypatch.setattr(srv, "_where_pages", {})
+    monkeypatch.setattr(srv, "_where_matched", {})
+    monkeypatch.setattr(srv, "_sides_cache", {})
     monkeypatch.setattr(srv, "_notes_given", {})
     monkeypatch.setattr(srv, "_offer_files", {})
 
