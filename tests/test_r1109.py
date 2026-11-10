@@ -49,14 +49,57 @@ def test_a_word_equal_to_the_images_stem_stays_in_evidence(monkeypatch, source):
         assert srv._scrub_cells([cell]) == [cell]
 
 
-@pytest.mark.parametrize("source", [LOCAL, URL_SOURCE])
-def test_the_images_file_names_are_still_hidden_in_cells(monkeypatch, source):
+@pytest.mark.parametrize("source, cells", [
+    (LOCAL, [f"not read: {STEM}.002 failed", f"{STEM}.0001", f"{STEM}.001", f"x {STEM}%2E003 y", f"{STEM}.vmdk"]),
+    # Automated review of 9bf245f (1): EWF's later segments are spelled with letters.
+    (URL_SOURCE, [f"segment {STEM.lower()}.E14 missing", f"{STEM}.EAA", f"{STEM}.ezz", f"{STEM}.FAB", f"{STEM}.E01",
+                  f"{STEM}.qcow2"]),
+])
+def test_the_images_file_names_are_still_hidden_in_cells(monkeypatch, source, cells):
     _blind(monkeypatch, source)
-    for cell in (f"not read: {STEM}.002 failed", f"segment {STEM.lower()}.E14 missing", f"{STEM}.001",
-                 f"x {STEM}%2EE03 y".replace("%2E", ".")):
+    for cell in cells:
         out = srv._scrub_cells([cell])[0]
         assert STEM.casefold() not in out.casefold() and srv.HIDDEN_SOURCE in out, cell
-    assert STEM not in srv._scrub_cells([json.dumps({"p": f"{STEM}.E05 copy"})])[0]
+    assert STEM not in srv._scrub_cells([json.dumps({"p": f"{STEM}.E05 copy" if source == URL_SOURCE
+                                                     else f"{STEM}.005 copy"})])[0]
+
+
+@pytest.mark.parametrize("name", [f"{STEM}.ad1", f"{STEM}.lx", f"{STEM}.weird"])
+def test_a_stem_of_a_set_not_known_here_stays_hidden_anywhere(monkeypatch, name):
+    _blind(monkeypatch, f"/Volumes/cases/{name}")
+    out = srv._scrub_cells([EVIDENCE_URL])[0]
+    assert out == EVIDENCE_URL.replace(STEM, srv.HIDDEN_SOURCE)  # fails closed: the stem hidden, nothing else
+
+
+@pytest.mark.parametrize("name", [f"{STEM}.Ex01", f"{STEM}.E01", f"{STEM}.001", f"{STEM}.vmdk"])
+def test_a_stem_of_a_set_known_here_is_evidence_elsewhere(monkeypatch, name):
+    _blind(monkeypatch, f"/Volumes/cases/{name}")
+    assert srv._scrub_cells([EVIDENCE_URL]) == [EVIDENCE_URL]
+
+
+@pytest.mark.parametrize("column", ["note", "error", "notes", "read_error", "summary_note", "message"])
+def test_cdexps_own_text_columns_hide_the_stem_anywhere(monkeypatch, column):
+    # Automated review of 9bf245f (2): a per-item error or note is cdexp's text, scrubbed as its error text is.
+    _blind(monkeypatch)
+    rows = srv._scrub_cells([{column: f"cannot read {STEM} now", "url": EVIDENCE_URL,
+                              "nested": {column: [f"{STEM} again"]}, "listed": {column: [{"detail": f"{STEM} too"}]}}])
+    assert STEM not in rows[0][column] and rows[0]["url"] == EVIDENCE_URL and STEM not in rows[0]["nested"][column][0]
+    assert STEM not in rows[0]["listed"][column][0]["detail"]  # inside cdexp's text, every key is its text
+
+
+async def test_the_findings_errors_hide_the_stem_anywhere(monkeypatch):
+    _blind(monkeypatch)
+
+    async def get(*segments, params=None):
+        return {"found": [{"error": f"hive {STEM} unreadable", "location": "system"}]}, {}
+
+    async def ok(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_require", ok)
+    out = await srv._windows_findings("laptop", "1", "timezone", (), ())
+    assert STEM not in out["found"][0]["error"]
 
 
 def test_cdexps_own_error_text_still_hides_the_stem_anywhere(monkeypatch):
@@ -97,7 +140,7 @@ def test_the_error_scrub_and_the_cell_scrub_keep_their_own_patterns(monkeypatch)
 
 def test_a_non_ascii_stems_json_spelling_is_hidden_as_a_file_name(monkeypatch):
     _blind(monkeypatch, "/Volumes/cases/\u00c6rlowe-disk.001")
-    cell = json.dumps({"p": "\u00c6rlowe-disk.E05 copy"})  # json.dumps escapes the \u00c6
+    cell = json.dumps({"p": "\u00c6rlowe-disk.005 copy"})  # json.dumps escapes the \u00c6
     assert "\\u00c6rlowe-disk" in cell
     out = srv._scrub_cells([cell])[0]
     assert "rlowe-disk" not in out and srv.HIDDEN_SOURCE in out
@@ -113,12 +156,12 @@ async def test_job_results_and_result_text_keep_the_word(call, monkeypatch):
     assert distinct["distinct"]["values"][0]["value"] == EVIDENCE_URL
 
 
-def test_the_window_scrubber_reads_the_stem_as_cells_do(monkeypatch):
+def test_the_window_scrubber_hides_the_stem_anywhere(monkeypatch):
+    # Automated review of 9bf245f (2): a report's text mixes evidence with cdexp's notes, column by column unknown.
     _blind(monkeypatch)
     scrub, _ = srv._window_scrubber()
-    data = f"{EVIDENCE_URL} {STEM}.004\n".encode()
-    out = scrub(b"", data, b"").decode()
-    assert f".ln={STEM}&" in out and f"{STEM}.004" not in out
+    out = scrub(b"", f"{EVIDENCE_URL} {STEM}.004\n".encode(), b"").decode()
+    assert STEM not in out
 
 
 @pytest.mark.parametrize("cell", [f"www.{STEM.lower()}.com", f"https://{STEM.lower()}.net/x", f"{STEM.lower()}.greg@mail.com",
@@ -130,11 +173,14 @@ def test_the_stem_before_anything_but_an_image_extension_is_evidence(monkeypatch
     assert srv._scrub_cells([cell]) == [cell]
 
 
-@pytest.mark.parametrize("cell", [f"{STEM}.001", f"{STEM}.E14", f"{STEM}.e01", f"{STEM}.Ex01", f"{STEM}.L01",
-                                  f"{STEM}.vmdk", f"{STEM}.qcow2", f"{STEM}.aff4", f"{STEM}%2E002", f"{STEM}%2e003",
-                                  f"({STEM}.002)", f"/x/{STEM}.003"])
-def test_the_stem_before_an_image_or_segment_extension_is_hidden(monkeypatch, cell):
-    _blind(monkeypatch)
+@pytest.mark.parametrize("source, cell", [
+    *((LOCAL, c) for c in (f"{STEM}.001", f"{STEM}.vmdk", f"{STEM}.qcow2", f"{STEM}.aff4", f"{STEM}%2E002",
+                           f"{STEM}%2e003", f"({STEM}.002)", f"/x/{STEM}.003", f"{STEM}.12345")),
+    *((URL_SOURCE, c) for c in (f"{STEM}.E14", f"{STEM}.e01", f"{STEM}.L01", f"{STEM}.S02", f"{STEM}.EAB")),
+    *((URL_SOURCE.replace(".E01", ".Ex01"), c) for c in (f"{STEM}.Ex01", f"{STEM}.Ex9A", f"{STEM}.Lx02")),
+])
+def test_the_stem_before_an_image_or_segment_extension_is_hidden(monkeypatch, source, cell):
+    _blind(monkeypatch, source)
     out = srv._scrub_cells([cell])[0]
     assert STEM.casefold() not in out.casefold() and srv.HIDDEN_SOURCE in out
 

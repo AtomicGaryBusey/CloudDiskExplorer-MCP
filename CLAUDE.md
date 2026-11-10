@@ -1757,6 +1757,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     hold-back held offers whose point is a lost log; a past-the-end where offset restarted at match 0; two sources
     sharing a name; %2E; check-image refused on a locked image; the flag's left-out count; sides_order asked again for
     raw images. Not done: scorer's item 10 (low).
+  - Automated security review of 9bf245f (2 findings, fixed; 11 more mutants, all killed): (1) a set's later segments
+    are spelled past .E99 (.EAA ... .ZZZ, .Ex9A) and past three digits (.0001), so the stem is hidden before the spellings
+    its own source's set takes (`STEM_SEGMENTS` by the source's extension: split digits, EWF, EWF2; image extensions too),
+    and a source whose extension names no set known here (.ad1, ...) keeps its stem hidden anywhere (fail closed).
+    Trade-off: under an E01 source the EWF letter series also hides SURNAME.net or .org. (2) cdexp's own text in rows
+    (`CDEXP_TEXT_COLUMNS` note, notes, error, message and `*_note(s)`/`*_error(s)`, at any depth below them) and the
+    findings' error fields get the error text's scrub (stem anywhere); job_result_text windows too, since a report's
+    columns cannot be told apart.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -936,7 +936,7 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
     if key not in _scrub_memo:
         names = [*(_saved_sources or {}), *secrets]
         places: dict[str, str] = {}
-        stems: set[str] = set()
+        stems: dict[str, set[str]] = {}  # stem -> the segment spellings of its source's set (STEM_SEGMENTS)
         whole_names: set[str] = set()
         if hide:
             for description in (_saved_sources or {}).values():
@@ -945,17 +945,21 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
                     places.setdefault(form, HIDDEN_SOURCE)
                 if cells:
                     own = _blind_stems(forms)
-                    stems |= own
+                    for stem, family in own.items():
+                        stems.setdefault(stem, set()).add(family)
                     # Review of the r1109 change (5): a file name with no extension is a whole name, never only a stem.
                     whole_names |= {f for f in forms if "/" not in f and "." not in f.strip(".") and f not in own}
-            stems -= whole_names
+            for name in whole_names:
+                stems.pop(name, None)
             for name in sorted(_parent_names):
                 for form in _parent_forms(name):
                     places.setdefault(form, HIDDEN_SOURCE)
         for ref, url in secrets.values():  # a secret's own placeholder wins over the blind one
             for form in _url_forms(url, host_too=hide, secret=True):
                 places[form] = SECRET_SOURCE.format(ref=ref)
-        stems = {stem for stem in stems if places.get(stem) == HIDDEN_SOURCE}
+        # A stem whose source's segment naming is not known here (None) stays a form, hidden anywhere (fail closed).
+        stems = {stem: families for stem, families in stems.items()
+                 if places.get(stem) == HIDDEN_SOURCE and None not in families}
         for stem in stems:
             del places[stem]
         for form, place in list(places.items()):
@@ -993,10 +997,10 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
         items = [i for i, f in zip(literal, ordered) if _URL_HOST.match(f)]
         items += [(_URL_TOKEN.format(host=re.escape(h)), h, p) for h, p in sorted(hosts.items())]
         items += [i for i, f in zip(literal, ordered) if not _URL_HOST.match(f)]
-        stem_spellings = {other for stem in stems
+        stem_spellings = {other: families for stem, families in stems.items()
                           for other in (stem, unquote(stem), quote(unquote(stem), safe=":/?&=@+#"),
                                         json.dumps(stem)[1:-1])}
-        items += [(STEM_BEFORE + re.escape(stem) + STEM_EXTENSION, stem.casefold(), HIDDEN_SOURCE)
+        items += [(STEM_BEFORE + re.escape(stem) + _stem_extension(stem_spellings[stem]), stem.casefold(), HIDDEN_SOURCE)
                   for stem in sorted(stem_spellings, key=len, reverse=True)
                   if len(stem) >= _SCRUB_SHORTEST and stem.casefold() not in folded and stem.strip("/.…")]
         pattern = _ScrubPattern(items) if items else None
@@ -1013,15 +1017,44 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
 # Review of the r1109 change (1): any short word after the dot still hid a surname in a domain, an e-mail address or a
 # USER.DOMAIN profile folder. Only a disk image's or a segment's extension counts (split .001, EWF .E01/.L01/.S01,
 # EWF2 .Ex01/.Lx01, PARENT_EXTENSIONS' names), after a dot or its %2E (6), and the stem must start a word.
+# Automated review of 9bf245f (1): a set's later segments are spelled past those: EWF goes .E99, .EAA ... .EZZ, .FAA
+# ... .ZZZ (and .L01/.S01 likewise; EWF2 .Ex01 ... .Ex99, .ExAA ...), a split's numbers can have 4 or more digits. A
+# stem is hidden before every spelling its own source's set can take (STEM_SEGMENTS, by the source's extension) or an
+# image extension; a source whose extension names no set known here keeps its stem a form, hidden anywhere.
 STEM_BEFORE = r"(?<![A-Za-z0-9])"
-STEM_EXTENSION = (r"(?:\.|%2[Ee])(?:[0-9]{3}|[EeLlSs][0-9]{2}|[EeLl]x[0-9]{2}|"
-                  r"vhdx?|avhdx?|vmdk|qcow2?|img|raw|dd|vdi|bin|aff4?|dmg|iso)(?![A-Za-z0-9])")
+STEM_SEGMENTS = (
+    (re.compile(r"[0-9]{3,}"), r"[0-9]{3,}"),  # split raw: .001, .0001
+    (re.compile(r"[EeLlSs][0-9A-Za-z]{2}"), r"[E-Ze-zL-Zl-zS-Zs-z][0-9A-Za-z]{2}"),  # EWF: .E01 ... .EZZ, .FAA ...
+    (re.compile(r"[EeLl]x[0-9A-Za-z]{2}"), r"[E-Ze-zL-Zl-z]x[0-9A-Za-z]{2}"),  # EWF2: .Ex01, .Lx01
+)
+STEM_IMAGES = r"vhdx?|avhdx?|vmdk|qcow2?|img|raw|dd|vdi|bin|aff4?|dmg|iso"
+STEM_EXTENSION = r"(?:\.|%2[Ee])(?:" + STEM_IMAGES + r")(?![A-Za-z0-9])"
 
 
-def _blind_stems(forms: set[str]) -> set[str]:
-    """The forms of a blind source that are only a file name's stem: a form F where F.EXT is a form too (a bare name,
-    with no / in it)."""
-    return {form.rsplit(".", 1)[0] for form in forms if "/" not in form and "." in form.strip(".")} & forms
+def _stem_family(extension: str) -> str | None:
+    """The spellings a set's segments take, for a source file's extension: STEM_SEGMENTS' pattern, the image
+    extensions alone for an image extension, None for any other (its stem then stays hidden anywhere)."""
+    for named, family in STEM_SEGMENTS:
+        if named.fullmatch(extension):
+            return family
+    return STEM_IMAGES if re.fullmatch(STEM_IMAGES, extension, re.IGNORECASE) else None
+
+
+def _stem_extension(families: set[str]) -> str:
+    return r"(?:\.|%2[Ee])(?:" + "|".join(sorted({*families, STEM_IMAGES})) + r")(?![A-Za-z0-9])"
+
+
+def _blind_stems(forms: set[str]) -> dict[str, str | None]:
+    """The forms of a blind source that are only a file name's stem (a form F where F.EXT is a form too, a bare name
+    with no / in it), each with its set's segment spellings (_stem_family; None: not known)."""
+    out: dict[str, str | None] = {}
+    for form in forms:
+        if "/" not in form and "." in form.strip("."):
+            stem, _, extension = form.rpartition(".")
+            if stem in forms:
+                family = _stem_family(extension)
+                out[stem] = None if stem in out and out[stem] != family else family
+    return out
 
 
 _URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://([^/?#\s]+)")
@@ -1114,28 +1147,45 @@ def _scrub_all(value: Any) -> Any:
 # job_result_text, a stat entry's dedup error, the findings' errors) is scrubbed the same way, with one compiled
 # pattern per call. A decimal number or hex digits (a ref, an offset, a hash) is left as it is: no source form is one.
 # The parent-error shapes (_blind_parent_errors) are cdexp's error grammar, not a row's, and are not applied to cells.
-def _cell_scrubber() -> Callable[[str], str] | None:
-    """A function scrubbing one string as _scrub does (with the pattern compiled once), or None when nothing is
-    hidden. A failed check gives SCRUB_FAILED for the text, which stays a string."""
+# Automated review of 9bf245f (2): cdexp's own text in a row (a per-item error or note) is scrubbed as its error text is,
+# the stem anywhere; only evidence columns get the narrower stem rule (_scrubber_full's cells).
+CDEXP_TEXT_COLUMNS = frozenset({"note", "notes", "error", "errors", "message", "messages", "reason_not_read"})
+CDEXP_TEXT_ENDS = ("_note", "_notes", "_error", "_errors")
+
+
+def _cdexp_text_column(column: Any) -> bool:
+    return isinstance(column, str) and (column in CDEXP_TEXT_COLUMNS or column.endswith(CDEXP_TEXT_ENDS))
+
+
+def _cell_scrubber(cells: bool = True) -> Callable[..., str] | None:
+    """A function scrubbing one string as _scrub does (with the patterns compiled once), or None when nothing is
+    hidden. It takes the string's column: a column of cdexp's own text (_cdexp_text_column), or any string when
+    `cells` is false, is scrubbed with the error text's pattern; evidence with the cells pattern. A failed check gives
+    SCRUB_FAILED for the text, which stays a string."""
     try:
         secrets = _secrets_now()
         if not (secrets or _hide_sources()):
             return None
-        pattern, places, _ = _scrubber_full(secrets, cells=True)
+        evidence = _scrubber_full(secrets, cells=True)
+        full = _scrubber_full(secrets)
     except Exception:  # noqa: BLE001 - a source must never pass because the check itself failed
-        return lambda _text: SCRUB_FAILED
-    if pattern is None:
+        return lambda _text, column=None: SCRUB_FAILED
+    if evidence[0] is None and full[0] is None:
         return None
 
-    def place(m: re.Match[str]) -> str:
-        found = places[int(m.lastgroup[1:])]  # type: ignore[index]
-        return m[0] if found is None else found
+    def scrub(text: str, column: Any = None) -> str:
+        pattern, places, _ = full if not cells or _cdexp_text_column(column) else evidence
+        if pattern is None:
+            return text
 
-    def secret_only(m: re.Match[str]) -> str:
-        found = places[int(m.lastgroup[1:])]  # type: ignore[index]
-        return m[0] if found is None or found == HIDDEN_SOURCE else found
+        def place(m: re.Match[str]) -> str:
+            found = places[int(m.lastgroup[1:])]  # type: ignore[index]
+            return m[0] if found is None else found
 
-    def scrub(text: str) -> str:
+        def secret_only(m: re.Match[str]) -> str:
+            found = places[int(m.lastgroup[1:])]  # type: ignore[index]
+            return m[0] if found is None or found == HIDDEN_SOURCE else found
+
         try:
             # Review of 9ea2e5c (4): the exemption was checked before the pattern, so a secret's form (a token of hex
             # digits) passed whole as a cell. Only a blind source's forms are left in a decimal or hex cell (a hash
@@ -1157,7 +1207,9 @@ def _window_scrubber() -> tuple[Callable[[bytes, bytes, bytes], bytes], int] | N
         secrets = _secrets_now()
         if not (secrets or _hide_sources()):
             return None
-        pattern, places, longest = _scrubber_full(secrets, cells=True)  # a result's text is its rows'
+        # Automated review of 9bf245f (2): a report's text mixes evidence with cdexp's notes, and its columns cannot
+        # be told apart, so the error text's pattern (the stem hidden anywhere).
+        pattern, places, longest = _scrubber_full(secrets)
     except Exception:  # noqa: BLE001 - a source must never pass because the check itself failed
         return (lambda _b, _d, _a: SCRUB_FAILED.encode()), 0
     if pattern is None:
@@ -1199,13 +1251,13 @@ def _scrub_cells(value: Any, scrub: Callable[[str], str] | None = None) -> Any:
     if scrub is None:
         return value
 
-    def walk(v: Any) -> Any:
+    def walk(v: Any, column: Any = None) -> Any:
         if isinstance(v, str):
-            return scrub(v)
+            return scrub(v, column=column)
         if isinstance(v, list):
-            return [walk(x) for x in v]
+            return [walk(x, column) for x in v]
         if isinstance(v, dict):
-            return {k: walk(x) for k, x in v.items()}
+            return {k: walk(x, k if column is None or not _cdexp_text_column(column) else column) for k, x in v.items()}
         return v
 
     return walk(value)
@@ -7235,7 +7287,7 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
     await _require(route, since)
     data, _ = await client.get("disks", disk, "volumes", volume, route)
     found = data.get("found", [])
-    scrub = _cell_scrubber()
+    scrub = _cell_scrubber(cells=False)  # automated review of 9bf245f (2): these are cdexp's own errors
     for finding in found if scrub is not None else []:  # round r1104, item 1: an unreadable hive's error is cdexp's
         for field in ("error", "software_error", "system_error"):
             if isinstance(finding, dict) and isinstance(finding.get(field), str):

@@ -69,7 +69,7 @@ async def test_a_form_cut_by_the_windows_end_never_shows_in_part(call, monkeypat
     assert shown == prefix + "/…/" + srv.HIDDEN_SOURCE and first["next_offset"] == end
     second = await call("cdexp_job_result_text", job_id="1-1", format="json", offset=end)
     rest = _pieces(second)
-    assert rest == srv.HIDDEN_SOURCE + " failed\n"  # r1109: the stem with its extension is one form in a row
+    assert rest == srv.HIDDEN_SOURCE + ".E14 failed\n"
 
 
 async def test_a_form_cut_by_the_windows_start_is_its_placeholder(call, monkeypatch):
