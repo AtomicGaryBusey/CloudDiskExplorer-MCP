@@ -323,6 +323,10 @@ It was last checked against cdexp `21acf2e`.
 | cdexp_accounts `since_backup` and `backup` (accounts against /etc/passwd-, shadow- and group-), in the description | `f040280` (feature `accounts-backup`) |
 | in the help: pcap `local_side`, `local_from`, `summary.flows_local`; check-archive on a folder (`archive` column); check-times on FAT and exFAT; doc-meta `text_preview`; ext-deleted `likely_seen`, `earlier_file`, `names_now`; on_volume's live and missing | `cff9188`, `1438bb0`, `8ce3442`, `822d6ef`, `fcdfbfd`, `8aeb570`, `ce3c83d`, `e7fa69f` (features `pcap-local`, `check-archive-folder`, `check-times-fat`, `doc-meta-text`, `ext-likely-seen`, `ext-earlier-files`, `ext-names-now`, `on-volume-words`) |
 | paths `@SEGMENT-SEQUENCE` (NTFS), `@N` at a FAT offset the index lacks, and `@at:OFFSET` (UDF File Entries), named in cdexp_stat's path | `0ce7899`, `6312e4e`, `aaa6aef` (features `ref-sequence`, `fat-carved-ref`, `at-ref`) |
+| `503 source_unreachable` (a source that did not answer, retryable) gets the call-again note, counts as not open for check-image's refusal, and counts waiting calls as a timeout does | `7e675fa` (feature `source-unreachable`; before it, `no_disk` or `open_failed`) |
+| `read_failures` counted per job, with `failed_reads` (a digest of the source's file, offset, length) and a note that no longer says the count can include another job's | `7e675fa`, `fe8566c` (feature `read-failures-per-job`) |
+| cdexp_find under a directory the index build could not read: cdexp's note, with `not_read`, in place of "the folder exists; nothing in it matches" | `e7a061f` (feature `find-unread-note`) |
+| in the help: text-logs' year from the file's last write when no zone is known (`time_local`, `time` null) | `7e675fa` (feature `text-logs-utc-year`) |
 
 ## Changes that break older callers
 

@@ -369,11 +369,13 @@ async def test_long_summary_notes_are_given_once_per_job(call, monkeypatch):
     assert "notes_given_before" not in await call("cdexp_job_results", job_id="1-1")
 
 
-async def test_other_kinds_keep_their_notes_on_each_first_page(call, monkeypatch):
+async def test_other_kinds_give_their_long_notes_once_too(call, monkeypatch):
+    # Round r1110, item 7: every kind's long summary notes are given once per job, not mail's only.
     _job(monkeypatch, [{"n": 1}], "evtx", ["evtx"], summary={"notes": LONG})
     _generation(monkeypatch)
-    for _ in range(2):
-        assert (await call("cdexp_job_results", job_id="1-1"))["summary"]["notes"] == LONG
+    assert (await call("cdexp_job_results", job_id="1-1"))["summary"]["notes"] == LONG
+    again = await call("cdexp_job_results", job_id="1-1")
+    assert again["notes_given_before"] == len([n for n in LONG if len(n) >= srv.NOTES_ONCE_MIN])
 
 
 # -- 8: prefetch's null files ----------------------------------------------------------------------------------------------

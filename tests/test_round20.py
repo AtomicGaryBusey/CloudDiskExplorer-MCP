@@ -132,7 +132,9 @@ async def test_mail_store_notes_are_left_out_with_where_or_columns(call, monkeyp
         assert out["store_notes_note"] == srv.STORE_NOTES_NOTE
     else:
         assert out["summary"]["notes"] == STORE_NOTES and "store_notes_left_out" not in out
-    # Only mail's: another kind's notes stay whole.
+    # Only mail's: another kind's notes stay whole. (Another job: this test reuses job 1-1, and since round r1110 a
+    # job's long notes are given once.)
+    srv._notes_given.clear()
     _job(monkeypatch, [{"subject": "a"}], "evtx", notes=STORE_NOTES)
     assert (await call("cdexp_job_results", job_id="1-1", **args))["summary"]["notes"] == STORE_NOTES
 

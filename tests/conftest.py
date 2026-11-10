@@ -309,6 +309,14 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_flag_failed", {})  # review of c035a91 (D3): jobs whose flag check failed
     # Round r1104: the offsets a where's pages gave, the summary notes given, and the files behind per-file offers.
     monkeypatch.setattr(srv, "_where_matched", {})
+    monkeypatch.setattr(srv, "_plain_pages", {})  # round r1110, item 1
+    monkeypatch.setattr(srv, "_prefetch_stopped", {})  # round r1110, item 2
+    monkeypatch.setattr(srv, "_index_jobs", {})  # what each index job's messages said
+    monkeypatch.setattr(srv, "_prefetch_cleared", set())
+    monkeypatch.setattr(srv, "_read_as_next", {})
+    monkeypatch.setattr(srv, "_features_seen", None)
+    monkeypatch.setattr(srv, "_index_newest", {})
+    monkeypatch.setattr(srv, "_incomplete", {})
     monkeypatch.setattr(srv, "_sides_cache", {})
     monkeypatch.setattr(srv, "_notes_given", {})
     monkeypatch.setattr(srv, "_offer_files", {})

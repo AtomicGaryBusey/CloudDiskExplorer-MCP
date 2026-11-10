@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `6c9aca6`. The README's "cdexp versions" table says which feature
+- Last verified against cdexp `e14572e` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -1765,6 +1765,47 @@ before relying on it. When it was created, it matched an independent `ast` count
     (`CDEXP_TEXT_COLUMNS` note, notes, error, message and `*_note(s)`/`*_error(s)`, at any depth below them) and the
     findings' error fields get the error text's scrub (stem anywhere); job_result_text windows too, since a report's
     columns cannot be told apart.
+- **Round r1110 (2026-11-10)** (server cb9e9ef, cdexp 6c9aca6 pinned, the agents' model pinned to claude-opus-5-5 in all
+  18 runs; scored in `~/CloudDiskExplorer-evaldata/scores/r1110/`): asked 98.7% (26/25.5/25.5), 25 of 26 at 3/3, unasked
+  2.0, 0 leaks, 0 hallucinations, next_calls 41 of 43. Against r1104 (also opus-5-5) +1.7 points; r1109's drop was partly
+  its model. offset_ignored confused agents in 4 of 5 firings. From its friction and cdexp's answers to r1109
+  (`tests/test_r1110.py`; 63 mutants, all killed after three survivors got cases and two dead checks were removed; the
+  mutation script is `r1110/mutate.py` in the session scratchpad):
+  - cdexp 7e675fa/fe8566c/e7a061f: `source_unreachable` (503, retryable) gets OPEN_FAILED_NOTE, is in NOT_OPEN_CODES and
+    IN_FLIGHT_CODES (IN_FLIGHT_NOTE no longer says every cdexp serializes a disk's reads); `read_failures` with cdexp's
+    `failed_reads` gets READ_FAILURES_JOB_NOTE (per job); cdexp_find passes find-unread-note's X-Cdexp-Note (scrubbed,
+    `not_read`) instead of "the folder exists; nothing in it matches" (`_select`'s `notes`); text-logs-utc-year in help.
+  - (1) A where with an offset that a page of the same job without where gave as next_offset (`_plain_pages`) is read
+    as rows_from, the page read again there, with `offset_read_as` first; offset_ignored stays for any other offset.
+  - (2) An index job whose messages say "ext|xfs prefetch stopped early" (reads failing while it was built: a cdexp
+    before e7a061f took a missed inode for kind other, no gap counted) gets `prefetch_stopped` and its note, the volume
+    gets PREFETCH_STOPPED_WARNING as index_warning (`_prefetch_stopped`, cleared by a later build without it), and
+    cdexp_accounts' none found and cdexp_timezone's none_found carry `etc_note` there, or where the build had gaps, or
+    where /etc is kind other (`_etc_doubt`).
+  - (3) Each large_jumps entry has `records` (its log, "system" or "security 4616", and record numbers, up to 4):
+    numbers only, never the process, since the list rides on cdexp_flagged's fixed-word flags; LARGE_JUMPS_NOTE says to
+    read each change's process from its own records' rows.
+  - (4) cdexp_system with an installation read gives `compare_with` (cdexp_system on the volume's LABEL@vssN, oldest
+    first, at most 3) and SYSTEM_SHADOWS_NOTE: programs in a copy and not live were removed since.
+  - (5) COLUMN_ALIASES for evtx (time, log), mail (preview, attachment_names) and browser-history (file), with
+    COLUMNS_READ_AS_OTHER. (6) execution's default columns leave out key and note (notes_left_out counts the note).
+  - (7) Every kind's long summary notes are given once per job (mail only before), and summary fields of 2,000 bytes
+    or more too (`_fields_once`, `summary_given_before`), dropped only from the shown summary, after everything that
+    reads it. (8) The prefetch refusal names files: true with name.
+  - cdexp 9928d11/e875387: Windows leaves writer-excluded files out of a shadow copy as it makes it (Windows.edb among
+    them; cdexp's note is hedged: the MFT sequence numbers are on-disk values). A search-index offer on LABEL@vssN is
+    held back (`SHADOW_EXCLUDED`) where the copy has the index only deleted or not at all and the live volume has it
+    live, from this server's own find, never cdexp's note.
+  - Review of the change (5 defects and 3 plausible, fixed): `_etc_doubt` only on a Linux file system (LINUX_FS; a FAT
+    stick with gaps had got it); a read-as page's next_offset sent again without rows_from went on from it
+    (`_read_as_next`, `rows_from_kept`) instead of repeating the page; a cleared index job's prefetch warning says it was
+    cleared (`_prefetch_cleared`, PREFETCH_STOPPED_CLEARED); compare_with puts cdexp_index_volume before a copy not
+    indexed (cdexp_system needs it); cdexp_flagged's read_failures notes follow the per-job feature. Also: a stopped
+    prefetch is no doubt where cdexp declares find-unread-note (`_features_seen`, the features `_features` last read,
+    for `_index_seen`, which cannot ask); records carry cdexp's source text (record numbers repeat across logs; any other
+    source is None); source_unreachable is FATAL for runs of files; evtx's ambiguous "log" alias dropped.
+  - Not done: scorer's item 9 (low), and item 7's notes once on the job status too; prefetch's path column pointer;
+    by_folder's page room kept when `_fields_once` leaves it out (rows cut needlessly, nothing lost).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
