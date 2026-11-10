@@ -327,6 +327,7 @@ It was last checked against cdexp `21acf2e`.
 | `read_failures` counted per job, with `failed_reads` (a digest of the source's file, offset, length) and a note that no longer says the count can include another job's | `7e675fa`, `fe8566c` (feature `read-failures-per-job`) |
 | cdexp_find under a directory the index build could not read: cdexp's note, with `not_read`, in place of "the folder exists; nothing in it matches" | `e7a061f` (feature `find-unread-note`) |
 | in the help: text-logs' year from the file's last write when no zone is known (`time_local`, `time` null) | `7e675fa` (feature `text-logs-utc-year`) |
+| in the help: doc-meta's `text_preview` for Word 97-2003 `.doc` files (none for an encrypted or Word 6/95 one) | `5a112bb` (feature `doc-meta-doc-text`) |
 | diff `older_first` (swap the sides when the other volume is the earlier; refused without the feature) and cdexp's own `summary.sides_order`, shown in place of this server's reading; moves by a reused record left out (`records_reused`) | `fbfe6f8` (features `diff-sides-order`, `diff-record-reuse`) |
 
 ## Changes that break older callers

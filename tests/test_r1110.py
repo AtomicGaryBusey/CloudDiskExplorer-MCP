@@ -662,3 +662,8 @@ async def test_older_first_needs_its_feature(call, monkeypatch):
     out = await call("cdexp_run_analysis", disk="pc", volume="1", kind="diff",
                      options={"other_disk": "pc", "other_volume": "1@vss1", "older_first": False})
     assert out["sides_order"] == {"later": "a", "basis": "shadow"}  # an older cdexp: this server's own reading
+
+
+def test_doc_meta_help_names_word_97_2003_previews():
+    help_ = srv.ANALYSIS_HELP["doc-meta"]
+    assert "doc-meta-doc-text" in help_ and "Word 97-2003 .doc" in help_ and ".xls and .ppt text is not read" in help_

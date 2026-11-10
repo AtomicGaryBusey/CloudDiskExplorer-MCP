@@ -9868,7 +9868,9 @@ _help_more("pcap", (
     "local_side is empty and a note says so; summary.flows_local counts the conversations with a local end."))
 _help_more("doc-meta", (
     "With feature doc-meta-text (cdexp 822d6ef+): text_preview, an OOXML document's first 300 characters of text "
-    "(paragraphs, a workbook's shared strings, slides in order), cut at a word: evidence."))
+    "(paragraphs, a workbook's shared strings, slides in order), cut at a word: evidence. With doc-meta-doc-text (cdexp "
+    "5a112bb+) a Word 97-2003 .doc's too (its main text in order, fields as their results, table cells as lines); an "
+    "encrypted or Word 6/95 .doc gets none, its note saying why. .xls and .ppt text is not read."))
 _help_more("mail", "With feature mail-diff (cdexp 5477eee+) rows carry message_id (Outlook's own, else the headers').")
 ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
