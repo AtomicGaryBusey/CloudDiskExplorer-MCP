@@ -172,7 +172,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "timeline": frozenset({"deleted", "fractions", "clock_corrected"}),
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
-                       "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images"}),
+                       "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images", "older_first"}),
     "mail-diff": frozenset({"other_disk", "other_volume", "path"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
@@ -2980,6 +2980,17 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
         side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "-"]
         side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "-")]
         groups = [(side_a, None), (side_b, (options.get("other_disk"), options.get("other_volume")))]
+        if options.get("older_first"):
+            # cdexp fbfe6f8: older_first may have swapped the sides, so that A is the other volume: the places follow
+            # summary.sides_order.swapped, and where that is not known no row names a place.
+            order = summary.get("sides_order") if isinstance(summary, dict) else None
+            swapped = order.get("swapped") if isinstance(order, dict) else None
+            run = _runs.get(job_id or "")
+            if swapped is True and run is not None:
+                groups = [(side_a, (options.get("other_disk"), options.get("other_volume"))),
+                          (side_b, (run[0], run[1]))]
+            elif swapped is not False:
+                return [([], set(), None, {})]
     out: Wanted = []
     for i, (group, place) in enumerate(groups):
         whys, elsewhere = _wanted_kinds(group, analysis, summary if place is None else None)
@@ -8871,6 +8882,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                 "journal (cdexp_disk_info), a string", value)
     if kind == "diff" and "into_images" in options and not isinstance(options["into_images"], bool):
         raise _option_error("diff into_images: true or false", options["into_images"])
+    if kind == "diff" and "older_first" in options and not isinstance(options["older_first"], bool):
+        raise _option_error("diff older_first: true or false", options["older_first"])
     if kind == "timeline":
         for key in ("deleted", "fractions", "clock_corrected"):
             if key in options and not isinstance(options[key], bool):
@@ -9836,7 +9849,13 @@ _help_more("check-archive", (
     "With feature check-archive-folder (cdexp 1438bb0+) path may be a folder: every file under it is tried as an "
     "archive by its first bytes (a renamed one is found), up to 10,000 files and 200 archives, and each row's archive "
     "names its own."))
+DIFF_SIDES_ORDER_FEATURE = "diff-sides-order"  # cdexp fbfe6f8, r1109 item 8
 _help_more("diff", (
+    "With feature diff-sides-order (cdexp fbfe6f8+): summary.sides_order gives older (A, B or null), its basis (a "
+    "shadow copy of the other side's volume, or the copies' or images' times) and swapped; older_first: bool "
+    "(refused without it) swaps the sides, their roots and labels, when the other volume is the earlier, so A is "
+    "always the earlier. With diff-record-reuse a move by record also needs the same created time: a record used "
+    "again by another file is removed and added, counted in summary.records_reused. "
     "into_images: bool (feature diff-into-images, cdexp be15488+, refused without it): a disk image file (VHD, VMDK, "
     "E01, ...) that changed is opened on each side where it lies, its largest file system indexed, and the two "
     "compared, one level deep, up to 8 images: rows IMAGE#PATH with detail \"inside the image\", and "
@@ -10515,6 +10534,8 @@ async def cdexp_run_analysis(
         await _require(CLOCK_CORRECTED_FEATURE, "4d42d62")  # an older cdexp ignores it: times as written
     if kind == "diff" and options.get("into_images"):
         await _require(DIFF_INTO_IMAGES_FEATURE, "be15488")  # an older cdexp ignores it: images named, not opened
+    if kind == "diff" and options.get("older_first"):
+        await _require(DIFF_SIDES_ORDER_FEATURE, "fbfe6f8")  # an older cdexp ignores it: the sides as given
     if kind == "diff" and "folder_depth" in options:  # an older cdexp ignores it
         await _require(DIFF_BY_FOLDER_FEATURE, "5fbcffc")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
@@ -10572,7 +10593,10 @@ async def cdexp_run_analysis(
                                                                 ("b", options["other_disk"], options["other_volume"]))}
         if any(warned.values()):
             started["index_warning"] = {side: w for side, w in warned.items() if w}
-    if kind in ("diff", "mail-diff") and isinstance(started, dict):  # round r1109, item 7
+    if kind in ("diff", "mail-diff") and isinstance(started, dict) \
+            and not (kind == "diff" and await _declared(DIFF_SIDES_ORDER_FEATURE)):  # round r1109, item 7
+        # cdexp fbfe6f8: diff says which side is older itself (summary.sides_order, and older_first swaps them), so
+        # this server's own reading is for mail-diff and an older cdexp only.
         started.update(await _sides_order(disk, volume, options.get("other_disk"), options.get("other_volume")))
     if kind == "mail-diff" and isinstance(started, dict):
         a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
@@ -11039,8 +11063,8 @@ COLUMNS_MAX = 128  # column keys listed with a finished job
 # The columns cdexp_job_results gives when none are asked for, for kinds whose rows are too wide to page whole
 # (gui-api.md, "Analyses"): which program, which target, when, how often, and where the target was.
 COLUMNS_DEFAULT = {
-    "jumplists": ("jumplist", "user", "application", "target_path", "last_access", "access_count", "pinned",
-                  "mru_position", "volume_label", "volume_serial", "network_share"),
+    "jumplists": ("jumplist", "user", "application", "target_path", "arguments", "description", "last_access",
+                  "access_count", "pinned", "mru_position", "volume_label", "volume_serial", "network_share"),
     "lnk": ("lnk", "user", "deleted", "target_path", "lnk_modified", "target_modified", "arguments", "drive_type",
             "volume_label", "volume_serial", "network_share"),
     # Round r1110, item 6: UserAssist pages stopped at 65 to 69 rows, its long key and note repeated on every row.
@@ -13543,7 +13567,9 @@ async def cdexp_job_results(
         out["narrow_note"] = DIFF_NARROW_NOTE
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
     out.update(_diff_noise_counts(page.get("analysis"), page.get("summary")))
-    if page.get("analysis") in ("diff", "mail-diff") and not offset and tagged in _runs:  # round r1109, item 7
+    if page.get("analysis") in ("diff", "mail-diff") and not offset and tagged in _runs \
+            and not (page.get("analysis") == "diff" and isinstance(page.get("summary"), dict)
+                     and isinstance(page["summary"].get("sides_order"), dict)):  # round r1109, item 7; cdexp fbfe6f8
         disk_a, volume_a, _, options_a = _runs[tagged]
         out.update(await _sides_order(disk_a, volume_a, options_a.get("other_disk"), options_a.get("other_volume")))
     return out
@@ -14129,6 +14155,7 @@ JOB_WHERE_SECONDS = 60  # matching `where` stops after this long, saying where i
 NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "hash", "sort", "files", "dry_run",
                            "history", "also", "all", "old_pages", "integrity", "ram_slack", "deleted", "streams",
                            "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
+                           "older_first",
                            "max_size", "free", "fractions", "lifecycles",
                            # Review of 240b6d8 (3): they read more, or read it differently, never fewer rows.
                            "journal_volume", "clock_corrected", "into_images"})

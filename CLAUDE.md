@@ -1804,6 +1804,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     prefetch is no doubt where cdexp declares find-unread-note (`_features_seen`, the features `_features` last read,
     for `_index_seen`, which cannot ask); records carry cdexp's source text (record numbers repeat across logs; any other
     source is None); source_unreachable is FATAL for runs of files; evtx's ambiguous "log" alias dropped.
+  - Follow-up (cdexp fbfe6f8, e14572e; 11 more mutants, all killed, `r1110/mutate2.py`): diff `older_first` (a boolean,
+    `_require`d on diff-sides-order, not narrowing); where cdexp declares diff-sides-order, diff's own
+    summary.sides_order (older, basis, swapped) is shown and this server's `_sides_order` is left for mail-diff and older
+    cdexp; with older_first, a diff's next_calls take each side's place from summary.sides_order.swapped, and none where
+    it is not known. jumplists' default columns add arguments and description (one jump list's tasks differ only
+    there: cdexp's answer to the "duplicate CustomDestinations rows"). evtx's sort "time" was already pointed at by
+    EVTX_SORT_NOTE.
   - Not done: scorer's item 9 (low), and item 7's notes once on the job status too; prefetch's path column pointer;
     by_folder's page room kept when `_fields_once` leaves it out (rows cut needlessly, nothing lost).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them

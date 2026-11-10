@@ -250,7 +250,8 @@ async def test_summary_notes_are_sent_whole_only_on_the_first_page(call, monkeyp
 # -- 7: compact default columns for jump lists and shortcuts -----------------------------------
 
 WIDE = ["jumplist", "user", "app_id", "application", "kind", "stream", "entry", "mru_position", "last_access",
-        "pinned", "access_count", "netbios_name", "destlist_path", "target_path", "target_created", "target_modified",
+        "pinned", "access_count", "netbios_name", "destlist_path", "target_path", "arguments", "working_dir",
+        "target_created", "target_modified",
         "target_accessed", "target_size", "drive_type", "volume_serial", "volume_label", "network_share",
         "machine_id", "droid_mac", "description", "relative_path", "id_list_path", "note"]
 

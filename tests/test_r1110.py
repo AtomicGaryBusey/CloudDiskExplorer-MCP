@@ -577,3 +577,88 @@ async def test_clearing_the_index_job_marks_its_prefetch_warning(call, monkeypat
     await call("cdexp_clear_jobs", even_unread=True)
     assert srv._index_warning("pc", "2")["index_warning"] == srv.PREFETCH_STOPPED_CLEARED
     assert srv._index_warning("pc", "3")["index_warning"] == srv.PREFETCH_STOPPED_WARNING
+
+
+# -- follow-up: cdexp fbfe6f8 (diff-sides-order) and e14572e's answers ------------------------------------------------
+
+@pytest.mark.parametrize("value, ok", [(True, True), (False, True), ("yes", False), (1, False)])
+def test_older_first_is_a_boolean(value, ok):
+    if ok:
+        srv._check_options("diff", {"other_disk": "pc", "other_volume": "1", "older_first": value}, {"pc"})
+    else:
+        with pytest.raises(srv.ToolError, match="older_first"):
+            srv._check_options("diff", {"other_disk": "pc", "other_volume": "1", "older_first": value}, {"pc"})
+
+
+def test_older_first_never_narrows_and_is_in_the_help():
+    assert "older_first" in srv.NOT_NARROWING and "older_first" in srv.ANALYSIS_OPTIONS["diff"]
+    assert "diff-sides-order" in srv.ANALYSIS_HELP["diff"] and "records_reused" in srv.ANALYSIS_HELP["diff"]
+
+
+def _diff_rows():
+    return [{"change": "-", "path": "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/x.txt"},
+            {"change": "+", "path": "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/y.txt"}]
+
+
+@pytest.mark.parametrize("swapped, places", [
+    (True, [("pc", "1@vss1"), ("pc", "1")]),  # A is now the other volume, B the job's own
+    (False, [None, ("pc", "1@vss1")]),
+    (None, None),  # not known: no row names a place
+])
+def test_diff_rows_follow_a_swap_of_the_sides(swapped, places):
+    srv._remember_run("1-1", "pc", "1", "diff", {"other_disk": "pc", "other_volume": "1@vss1", "older_first": True})
+    srv._remember_options("1-1", {"other_disk": "pc", "other_volume": "1@vss1", "older_first": True})
+    summary = {"sides_order": {"older": "A", "basis": "shadow", "swapped": swapped}} if swapped is not None else {}
+    groups = srv._wanted_groups(_diff_rows(), "diff", "1-1", summary)
+    if places is None:
+        assert groups == [([], set(), None, {})]
+    else:
+        assert [g[2] for g in groups] == places
+
+
+def test_without_older_first_the_sides_are_as_given():
+    srv._remember_run("1-1", "pc", "1", "diff", {"other_disk": "pc", "other_volume": "1@vss1"})
+    srv._remember_options("1-1", {"other_disk": "pc", "other_volume": "1@vss1"})
+    assert [g[2] for g in srv._wanted_groups(_diff_rows(), "diff", "1-1", {})] == [None, ("pc", "1@vss1")]
+
+
+def test_jumplists_default_columns_tell_tasks_apart():
+    assert {"arguments", "description"} <= set(srv.COLUMNS_DEFAULT["jumplists"])
+
+
+async def test_a_cdexp_that_orders_diffs_itself_is_deferred_to(call, monkeypatch):
+    from test_round26 import _features, _post
+
+    async def names():
+        return {"pc"}
+
+    monkeypatch.setattr(srv, "_saved_names", names)
+    _post(monkeypatch)
+    _features(monkeypatch, ["diff", srv.DIFF_SIDES_ORDER_FEATURE])
+    out = await call("cdexp_run_analysis", disk="pc", volume="1", kind="diff",
+                     options={"other_disk": "pc", "other_volume": "1@vss1", "older_first": True})
+    assert "sides_order" not in out
+    srv._remember_run("1-1", "pc", "1", "diff", {"other_disk": "pc", "other_volume": "1@vss1"})
+    order = {"older": "B", "basis": "shadow copy", "swapped": False}
+    _job(monkeypatch, [{"change": "+", "path": "/x"}], "diff", ["diff"],
+         summary={"notes": [], "sides_order": order})
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert page["summary"]["sides_order"] == order and "sides_order_note" not in page
+
+
+async def test_older_first_needs_its_feature(call, monkeypatch):
+    from test_round26 import _features, _post
+
+    async def names():
+        return {"pc"}
+
+    monkeypatch.setattr(srv, "_saved_names", names)
+    _post(monkeypatch)
+    _features(monkeypatch, ["diff"])
+    with pytest.raises(ToolFailed, match="diff-sides-order"):
+        await call("cdexp_run_analysis", disk="pc", volume="1", kind="diff",
+                   options={"other_disk": "pc", "other_volume": "1@vss1", "older_first": True})
+    out = await call("cdexp_run_analysis", disk="pc", volume="1", kind="diff",
+                     options={"other_disk": "pc", "other_volume": "1@vss1", "older_first": False})
+    assert out["sides_order"] == {"later": "a", "basis": "shadow"}  # an older cdexp: this server's own reading
