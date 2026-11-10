@@ -181,7 +181,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "recycle-bin": frozenset({"path"}),
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free"}),
     "browser-history": frozenset({"path", "kinds", "after", "before"}),
-    "lnk": frozenset({"path"}),
+    "lnk": frozenset({"path", "all"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
@@ -1945,6 +1945,9 @@ DRIVE_BOTH_NOTE = ("google-drive on a shadow copy (LABEL@vssN) reads the client'
 DRIVE_ONLY_SHADOW = ("only this shadow copy's job holds the client's databases as they were when the copy was made: "
                      "every cloud and local entry they listed and the signed-in account, which the live volume's job "
                      "cannot read where the client deleted or overwrote them later")
+# Round r1110b, item 3: the flag counts the copy's cloud entries (fixed words; the counts beside them).
+DRIVE_FLAG_ENTRIES = ("; cloud_entries, with_checksum and shared, where given, count its cloud entries (event cloud "
+                      "entry): report each with its name, doc ID, size, checksum and whether it was shared")
 DRIVE_ONLY_LIVE = ("only this live volume's job holds what came after a shadow copy was made: a later sign-out, the "
                    "client's deletion of its databases, and other events in the sync log's rows")
 _VSS = re.compile(r"^(.+)@vss[0-9]{1,6}$")
@@ -3277,6 +3280,23 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
             if not _run_covers({**arguments, "volume": live}, known):
                 return False
             return copy is not None and now is not None and copy == now
+        if kind == "clock-changes" and shadow:
+            # Round r1110b, item 4: clock-changes on LABEL@vssN was offered once cdexp_system had read the copy, and
+            # declined in 3 of 3 runs. It reads System.evtx and Security.evtx. Held back while a run on LABEL covers
+            # it and each of the copy's logs is the live one (path, size, modified time, deleted), as SHADOW_HELD's
+            # kinds are. Review of the change: a live log larger than the copy's was first taken as holding all of
+            # its records, but a log cleared after the copy was made and grown again (Security 1102, the clearing
+            # clock-changes exists to see past), or one whose maximum size was raised once it had wrapped, is larger
+            # and has lost them. The size alone cannot tell, so a log that changed keeps the offer.
+            live = shadow[1]
+            known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
+            if not _run_covers({**arguments, "volume": live}, known):
+                return False
+            for path in CLOCK_LOGS:
+                copy, now = await _file_state(disk, volume, path), await _file_state(disk, live, path)
+                if not (copy and now and copy == now):
+                    return False
+            return True
         if kind == "sticky-notes" and shadow:
             live = shadow[1]
             if not any((run[1], run[2], run[3]) == (disk, live, kind) for run in await _runs_known()
@@ -3292,6 +3312,7 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
 SHADOW_HELD = {"burns": VISTA_LOGS + "/System.evtx", "evtx": VISTA_LOGS + "/System.evtx",
                "search-index": SEARCH_DB_DEFAULT}
 SHADOW_EXCLUDED = frozenset({"search-index"})  # whose file Windows leaves out of a shadow copy as it makes it
+CLOCK_LOGS = (VISTA_LOGS + "/System.evtx", VISTA_LOGS + "/Security.evtx")  # what clock-changes reads (round r1110b, 4)
 
 
 async def _file_state(disk: str, volume: str, path: str) -> frozenset[tuple[Any, ...]] | None:
@@ -8882,6 +8903,11 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                 "journal (cdexp_disk_info), a string", value)
     if kind == "diff" and "into_images" in options and not isinstance(options["into_images"], bool):
         raise _option_error("diff into_images: true or false", options["into_images"])
+    if kind == "lnk" and "all" in options:  # cdexp 98b38d4 (feature lnk-coverage)
+        if not isinstance(options["all"], bool):
+            raise _option_error("lnk all: true or false", options["all"])
+        if options["all"] and not _no_path(options.get("path")):
+            raise ToolError("lnk: give path or all, not both (all reads every .lnk on the volume)")
     if kind == "diff" and "older_first" in options and not isinstance(options["older_first"], bool):
         raise _option_error("diff older_first: true or false", options["older_first"])
     if kind == "timeline":
@@ -9197,7 +9223,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'machine_id, droid_mac, id_list_path, note. path: a path or a list of them (.lnk files, or folders; default '
         'every user\'s Recent and Office\\Recent folders only, live and deleted: shortcuts on the Desktop, in the '
         'Start Menu or anywhere else are read only when path names them or their folder, for example '
-        '["/Users/x/Desktop", "/ProgramData/Microsoft/Windows/Start Menu"]).'
+        '["/Users/x/Desktop", "/ProgramData/Microsoft/Windows/Start Menu"]). With feature lnk-coverage: all: true '
+        'reads every .lnk on the volume, live and deleted (not with path); the default\'s summary gives covered and '
+        'elsewhere (how many other .lnk files the volume holds), and a note names their folders.'
     ),
     "jumplists": (
         'jumplists (any file system, cdexp 4256231+): one row per jump list entry: jumplist, user, app_id, '
@@ -10159,6 +10187,43 @@ async def _evtx_free_refusal(disk: str, volume: str) -> str | None:
             + ". Without free, evtx reads the logs themselves in seconds. To carve them anyway")
 
 
+LNK_COVERAGE_FEATURE = "lnk-coverage"  # cdexp 98b38d4: lnk all, and the default's covered and elsewhere
+
+
+# Round r1110b, item 5: two runs each lost 17 to 23 minutes to a diff with hash of two 8 GB disks read over a network,
+# which showed no progress and was cancelled unread. A hashed diff over a side of more than COST_LARGE, with either side
+# not known to be local, is refused with a bound on what it reads and a time for it.
+DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in seconds; then hash only the changed "
+                     "files with cdexp_hash_files (their paths from the diff's rows) on each side")
+
+
+async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
+    """The refusal of a diff with hash where a side's volume is over COST_LARGE and either side is not known to be
+    local; None otherwise, or when a side's size is not known."""
+    other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
+    other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
+    sides = [(disk, volume), (other_disk, other_volume)]
+    sizes = [await _volume_size(d, v) for d, v in sides]
+    if any(size is None for size in sizes) or max(sizes) <= COST_LARGE:
+        return None
+    places = [await _disk_place(d) for d, _ in sides]
+    if all(place == "local" for place in places):
+        return None
+    # Review of the change (3): each side at its own pace: the one measured on it here, else a network's where it is
+    # not known to be local, else a local disk's.
+    rates = [_pace(d, v) or (SEARCH_LOCAL_RATE if place == "local" else SEARCH_NETWORK_RATE)
+             for (d, v), place in zip(sides, places)]
+    seconds = sum(size / rate for size, rate in zip(sizes, rates))
+    words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
+                                          "for a local disk" if place == "local" else "typical over a network")
+             for (d, v), place, rate in zip(sides, places, rates)]
+    return (f"not started: a diff with hash can read every file's data on both sides to hash it. The sides' volumes "
+            f"are {int(sizes[0])} and {int(sizes[1])} bytes ({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
+            f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
+            + (", more with into_images" if options.get("into_images") else "") + "." + DIFF_HASH_SUGGEST
+            + ". To hash them anyway")
+
+
 async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
     """The fixed refusal for an analysis asked for in its slowest form on a volume over COST_LARGE: a whole journal,
     exif over the root or /Users, evtx carving free space. None when it may start."""
@@ -10166,6 +10231,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _evtx_free_refusal(disk, volume)
     if kind == "check-image":
         return await _check_image_refusal(disk)
+    if kind == "diff" and options.get("hash") is True and volume:
+        return await _diff_hash_refusal(disk, volume, options)
     whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name")
     if not volume or not ((kind == "journal" and _whole_journal(options))
                           or (kind == "exif" and _exif_wide(options.get("path"))) or whole_prefetch):
@@ -10536,6 +10603,8 @@ async def cdexp_run_analysis(
         await _require(CLOCK_CORRECTED_FEATURE, "4d42d62")  # an older cdexp ignores it: times as written
     if kind == "diff" and options.get("into_images"):
         await _require(DIFF_INTO_IMAGES_FEATURE, "be15488")  # an older cdexp ignores it: images named, not opened
+    if kind == "lnk" and options.get("all"):  # an older cdexp ignores it: the Recent folders only, read as all
+        await _require(LNK_COVERAGE_FEATURE, "98b38d4")
     if kind == "diff" and options.get("older_first"):
         await _require(DIFF_SIDES_ORDER_FEATURE, "fbfe6f8")  # an older cdexp ignores it: the sides as given
     if kind == "diff" and "folder_depth" in options:  # an older cdexp ignores it
@@ -11358,17 +11427,20 @@ FEW_ROWS_CUT_NOTE = ("this job's rows are few, but not all of them fit here: row
 FEW_ROWS_ROOM = 600  # bytes kept free for what the status result adds around the job
 
 
-def _few_rows(rows: list[Any], total: Any, job: dict[str, Any]) -> dict[str, Any]:
+def _few_rows(rows: list[Any], total: Any, job: dict[str, Any],
+              later: tuple[list[tuple[int, Any]], bool] | None = None) -> dict[str, Any]:
     """rows_here (as many of a small job's rows as fit a page with the job around them) and its note, for a finished
     job of 1 to FEW_ROWS rows whose rows were all read; {} otherwise. A google-drive job on a shadow copy with more
     rows gives its first DRIVE_ROWS_HERE (_drive_rows). The rows are scrubbed as job_results' are (round r1104)."""
     rows = _scrub_cells(rows)
     if not (isinstance(total, int) and 0 < total <= FEW_ROWS and isinstance(rows, list) and len(rows) == total):
-        return _drive_rows(rows, total, job)
-    kept = _rows_fitted(rows, job, FEW_ROWS_CUT_NOTE)
+        return _drive_rows(rows, total, job, later)
+    # Review of the r1110b change (6): a shadow copy's Drive job of a few rows counts its cloud entries too.
+    entries = _drive_entries(rows, total) if _drive_shadow(job) else {}
+    kept = _rows_fitted(rows, {**job, **entries}, FEW_ROWS_CUT_NOTE)
     if not kept:
-        return {"rows_here_note": FEW_ROWS_CUT_NOTE}
-    return {"rows_here": kept, "rows_here_note": FEW_ROWS_NOTE if len(kept) == total else FEW_ROWS_CUT_NOTE,
+        return {**entries, "rows_here_note": FEW_ROWS_CUT_NOTE}
+    return {**entries, "rows_here": kept, "rows_here_note": FEW_ROWS_NOTE if len(kept) == total else FEW_ROWS_CUT_NOTE,
             **_sticky_rows_note(job.get("analysis"), kept)}
 
 
@@ -11392,19 +11464,111 @@ DRIVE_ROWS_ALL_NOTE = ("all {total} of this shadow copy job's rows, given here b
                        "(drive_only_here): they are evidence, read like cdexp_job_results' rows")
 
 
-def _drive_rows(rows: list[Any], total: Any, job: dict[str, Any]) -> dict[str, Any]:
-    """rows_here for a finished google-drive job on a shadow copy (LABEL@vssN): its first DRIVE_ROWS_HERE rows, as
-    many as fit a page with the job around them; {} for any other job."""
-    volume = job.get("volume")
-    if not (job.get("analysis") == "google-drive" and isinstance(volume, str) and _VSS.match(volume)
-            and isinstance(total, int) and total > 0 and isinstance(rows, list) and rows):
+def _drive_shadow(job: dict[str, Any]) -> bool:
+    return job.get("analysis") == "google-drive" and bool(_VSS.match(str(job.get("volume") or "")))
+
+
+def _drive_rows(rows: list[Any], total: Any, job: dict[str, Any],
+                later: tuple[list[tuple[int, Any]], bool] | None = None) -> dict[str, Any]:
+    """rows_here for a finished google-drive job on a shadow copy (LABEL@vssN), as many as fit a page with the job
+    around them: its databases' rows first, else its first DRIVE_ROWS_HERE rows; {} for any other job. `later` is
+    (offset, row) of the databases' rows past `rows` (_drive_later), and whether every row was read."""
+    if not (_drive_shadow(job) and isinstance(total, int) and total > 0 and isinstance(rows, list) and rows):
         return {}
-    kept = _rows_fitted(rows[:DRIVE_ROWS_HERE], job, DRIVE_ROWS_NOTE.format(n=DRIVE_ROWS_HERE, total=total))
+    pairs, whole = later if later is not None else ([], len(rows) >= total)
+    pool = list(enumerate(rows)) + [(i, row) for i, row in pairs if i >= len(rows)]
+    entries = _drive_entries([row for _, row in pool], total, whole)
+    # Round r1110b, item 3: the first rows were sync log lines the live job has too, and the databases' cloud entries
+    # (checksum, shared) came after them, read in all three runs and reported in none. The databases' rows come first.
+    # Review of that change (1): cdexp lists every sync log line before the databases' rows, so these are found past
+    # the rows _finished reads (_drive_later).
+    picked = sorted(pool, key=lambda p: (not _drive_db_row(p[1]), not _drive_checked(p[1]), p[0]))[:DRIVE_ROWS_HERE]
+    if [i for i, _ in picked] != list(range(len(picked))):  # the order changed: each row given says where it is
+        kept = _rows_fitted([row for _, row in picked], {**job, **entries}, DRIVE_ROWS_PICKED_NOTE)
+        if not kept:
+            return {**entries, "rows_here_note": FEW_ROWS_CUT_NOTE}
+        return {**entries, "rows_here": kept, "rows_here_offsets": [i for i, _ in picked][:len(kept)],
+                "rows_here_note": DRIVE_ROWS_PICKED_NOTE}
+    kept = _rows_fitted(rows[:DRIVE_ROWS_HERE], {**job, **entries},
+                        DRIVE_ROWS_NOTE.format(n=DRIVE_ROWS_HERE, total=total))
     if not kept:
-        return {"rows_here_note": FEW_ROWS_CUT_NOTE}
+        return {**entries, "rows_here_note": FEW_ROWS_CUT_NOTE}
     if len(kept) == total:
-        return {"rows_here": kept, "rows_here_note": DRIVE_ROWS_ALL_NOTE.format(total=total)}
-    return {"rows_here": kept, "rows_here_note": DRIVE_ROWS_NOTE.format(n=len(kept), total=total)}
+        return {**entries, "rows_here": kept, "rows_here_note": DRIVE_ROWS_ALL_NOTE.format(total=total)}
+    return {**entries, "rows_here": kept, "rows_here_note": DRIVE_ROWS_NOTE.format(n=len(kept), total=total)}
+
+
+DRIVE_LATER_KEPT = 5000  # database rows kept per job from past the rows _finished reads
+_drive_later_cache: dict[tuple[Any, str], tuple[list[tuple[int, Any]], bool]] = {}
+
+
+async def _drive_later(job_id: str, read: int, total: Any) -> tuple[list[tuple[int, Any]], bool] | None:
+    """The databases' rows (offset, row, scrubbed) of a shadow copy google-drive job past its first `read` rows, read
+    once per job up to JOB_ROWS_READ_MAX within ROW_COUNTS_SECONDS (at most DRIVE_LATER_KEPT kept), and whether every
+    row was read; None on an error, or when there are none past `read`."""
+    if not isinstance(total, int) or read >= total:
+        return None
+    try:
+        key = (await client.generation(), job_id)
+        if key in _drive_later_cache:
+            return _drive_later_cache[key]
+        number, found, at = await _job_in(job_id), [], read
+        deadline = time.monotonic() + ROW_COUNTS_SECONDS
+        while at < total and at < JOB_ROWS_READ_MAX and time.monotonic() < deadline:
+            page, _ = await client.get("jobs", number, "result", params={"offset": at, "limit": RESULT_MAX})
+            more = page.get("rows") or [] if isinstance(page, dict) else []
+            if not more:
+                break
+            found += [(at + k, row) for k, row in enumerate(more) if _drive_db_row(row)][:DRIVE_LATER_KEPT - len(found)]
+            at += len(more)
+        held = ([(i, row) for i, row in zip((i for i, _ in found), _scrub_cells([row for _, row in found]))],
+                at >= total)
+        _drive_later_cache[key] = held
+        while len(_drive_later_cache) > FLAGGED_MAX:
+            del _drive_later_cache[next(iter(_drive_later_cache))]
+        return held
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return None
+
+
+DRIVE_DATABASES = ("snapshot.db", "sync_config.db")  # cdexp's gdrive rows' source for the databases (ops.GDRIVE_FILES)
+DRIVE_ROWS_PICKED_NOTE = ("rows of this shadow copy job, given here because only this job holds them (drive_only_here): "
+                          "the client's databases' rows first (source snapshot.db or sync_config.db, cloud entries "
+                          "with a checksum before the others), then the rest; rows_here_offsets gives each row's "
+                          "offset in the job. They are evidence, read like cdexp_job_results' rows; cdexp_job_results "
+                          "gives every row from offset 0")
+DRIVE_ENTRIES_NOTE = ("shadow_cloud_entries counts this shadow copy job's cloud entries (event cloud entry, from "
+                      "snapshot.db) by doc ID (a record found live and in an older copy counts once), those with a "
+                      "checksum and those shared: files the account held in the cloud then. Report each with its name, doc ID, size, checksum and whether it was shared "
+                      "(cdexp_job_results with where " + json.dumps({"event": {"eq": "cloud entry"}}) + ")")
+
+
+def _drive_db_row(row: Any) -> bool:
+    return isinstance(row, dict) and str(row.get("source") or "").casefold() in DRIVE_DATABASES
+
+
+def _drive_checked(row: Any) -> bool:
+    return isinstance(row, dict) and row.get("event") == "cloud entry" and row.get("checksum") not in (None, "")
+
+
+def _drive_entries(rows: list[Any], total: Any, whole: bool | None = None) -> dict[str, Any]:
+    """Counts of a shadow copy google-drive job's cloud entries among the rows read: with a checksum, and shared
+    (cdexp's shared column, 1 or true). Counts only, never a name; _at_least where not every row was read."""
+    cloud = [r for r in rows if _drive_db_row(r) and r.get("event") == "cloud entry"]
+    if not cloud:
+        return {}
+    # Review of the change (4): cdexp gives a record in each state it was found in (live, an older copy, deleted), so
+    # a file is its doc_id, counted once (a row without one counts alone). Counted, never echoed.
+    def files(test: Callable[[dict[str, Any]], bool]) -> int:
+        return len({r["doc_id"] if isinstance(r.get("doc_id"), str) and r["doc_id"] else ("row", i)
+                    for i, r in enumerate(cloud) if test(r)})
+
+    counts = {"cloud_entries": files(lambda r: True), "with_checksum": files(_drive_checked),
+              "shared": files(lambda r: r.get("shared") in (1, True) or str(r.get("shared")) in ("1", "true"))}
+    if whole is None:  # every row is among `rows`
+        whole = isinstance(total, int) and len(rows) >= total
+    key = "shadow_cloud_entries" if whole else "shadow_cloud_entries_at_least"
+    return {key: counts, "shadow_cloud_entries_note": DRIVE_ENTRIES_NOTE}
 
 
 # Round 31, item 4: the one sticky note was read (its text and created time on the page) and left out of the report,
@@ -11654,7 +11818,9 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE, **out}
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
-    out.update(_few_rows(rows, page.get("total"), out))
+    later = (await _drive_later(str(job.get("id")), len(rows), page.get("total"))
+             if _drive_shadow(out) and isinstance(rows, list) else None)
+    out.update(_few_rows(rows, page.get("total"), out, later))
     _note_flags(out, page.get("summary"))  # round 35, item 2
     return out
 
@@ -11673,7 +11839,7 @@ STICKY_FLAG_NOTE = ("sticky_notes_with_text counts this job's sticky notes with 
 FLAG_NOTES = {
     "sticky_notes_with_text": STICKY_FLAG_NOTE,
     "burn_working_files": BURN_FILES_NOTE,
-    "drive_only_shadow": DRIVE_ONLY_SHADOW,
+    "drive_only_shadow": DRIVE_ONLY_SHADOW + DRIVE_FLAG_ENTRIES,
     "drive_only_live": DRIVE_ONLY_LIVE,
     "mail_indexed_only": ("indexed_only counts the Outlook messages Windows Search's index holds that match none of "
                           "this mail job's rows: kind search-index reads them (their subjects, times and senders, as "
@@ -11708,8 +11874,10 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("sticky_notes_with_text", "sticky_text_rows", "sticky_text_rows_at_least")
     counted("burn_working_files", "burn_files", "burn_files_at_least")
     # Review of 92e87d8 (D1): drive_only_here is set only on a job with rows (_finished), so a job with none is no flag.
-    if out.get("drive_only_here") == DRIVE_ONLY_SHADOW:
-        flags.append({"flag": "drive_only_shadow"})
+    if out.get("drive_only_here") == DRIVE_ONLY_SHADOW:  # round r1110b, item 3: with its cloud entries' counts
+        entries = out.get("shadow_cloud_entries") or out.get("shadow_cloud_entries_at_least")
+        flags.append({"flag": "drive_only_shadow", **(entries if isinstance(entries, dict) else {}),
+                      **({"partial": True} if "shadow_cloud_entries_at_least" in out else {})})
     elif out.get("drive_only_here") == DRIVE_ONLY_LIVE:
         flags.append({"flag": "drive_only_live"})
     indexed_only = _indexed_only(summary) if out.get("analysis") == "mail" else None
@@ -11723,7 +11891,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
             processes = out.get("jump_processes_at_least" if key.endswith("_at_least") else "jump_processes")
             jumps = out.get("large_jumps_at_least" if key.endswith("_at_least") else "large_jumps")
             flags.append({"flag": flag, **out[key], **({"jump_processes": processes} if processes else {}),
-                          **({"large_jumps": jumps} if jumps else {}),
+                          **({"large_jumps": _flag_jumps(jumps)} if jumps else {}),
                           **({"large_jumps_left_out": out["large_jumps_left_out"]}
                              if jumps and out.get("large_jumps_left_out") else {}),
                           **({"partial": True} if key.endswith("_at_least") else {})})
@@ -11898,6 +12066,10 @@ def _mark_read(job_id: str) -> None:
 # given once per job, on the first result shown; later ones carry a pointer (and cdexp_job_results' first page says
 # its first rows came there already).
 _rows_here_given: dict[str, int] = {}  # tagged job ID -> how many rows its drive rows_here gave
+_rows_here_picked: dict[str, list[int]] = {}  # tagged job ID -> the offsets of those rows, where not its first (r1110b)
+DRIVE_ROWS_PICKED_GIVEN_NOTE = ("{n} of this shadow copy job's rows (its databases' rows first) were given already, in "
+                                "rows_here on an earlier result of this job (not repeated here); rows_here_offsets "
+                                "gives their offsets in the job, and cdexp_job_results gives every row")
 DRIVE_ROWS_GIVEN_NOTE = ("this shadow copy job's first {n} rows were given already, in rows_here on an earlier result "
                          "of this job (not repeated here): cdexp_job_results gives the rest from offset {n}")
 DRIVE_ROWS_REPEAT_NOTE = ("rows at offsets 0 to {last} of this job were given already in rows_here on its status: "
@@ -11916,6 +12088,12 @@ def _shown(job: Any) -> Any:
     job_id = str(job.get("id"))
     if job.get("analysis") == "google-drive" and _VSS.match(str(job.get("volume") or "")):
         given = _rows_here_given.get(job_id)
+        if given is not None and job_id in _rows_here_picked:  # round r1110b, item 3: rows picked, not the first
+            job = {k: v for k, v in job.items() if k not in ("rows_here", "rows_here_offsets")}
+            job["rows_here_note"] = DRIVE_ROWS_PICKED_GIVEN_NOTE.format(n=given)
+            job["rows_here_given"] = given
+            job["rows_here_offsets"] = _rows_here_picked[job_id]
+            return job
         if given is not None:
             total = (job.get("result") or {}).get("rows") if isinstance(job.get("result"), dict) else None
             job = {k: v for k, v in job.items() if k != "rows_here"}
@@ -11926,6 +12104,10 @@ def _shown(job: Any) -> Any:
         _rows_here_given[job_id] = len(job["rows_here"])
         while len(_rows_here_given) > FLAGGED_MAX:
             del _rows_here_given[next(iter(_rows_here_given))]
+        if isinstance(job.get("rows_here_offsets"), list):
+            _rows_here_picked[job_id] = list(job["rows_here_offsets"])
+            while len(_rows_here_picked) > FLAGGED_MAX:
+                del _rows_here_picked[next(iter(_rows_here_picked))]
     _mark_read(job_id)
     return job
 
@@ -11959,7 +12141,9 @@ LARGE_JUMPS_NOTE = ("large_jumps lists each large clock change once, oldest logg
                     "was written, by the clock as it ran then), from and to (the times it was set from and to), "
                     "seconds and direction; records names that change's own records (source and record number: "
                     "numbers repeat across logs). Each one is a finding: report every one with its time, direction, "
-                    "size, and the process and account of its own records' rows (cdexp_job_results with where "
+                    "size, and the process and account of its own records' rows (process, where given, is that "
+                    "change's own records' program, read from the disk: the jumps' programs can differ; "
+                    "cdexp_job_results with where "
                     "{\"source\": {\"eq\": SOURCE}, \"record\": {\"eq\": N}}, or " + json.dumps(CLOCK_JUMPS_WHERE)
                     + "), never another change's")
 
@@ -11973,28 +12157,50 @@ def _iso_key(text: Any) -> tuple[bool, Any]:
     return False, when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
-def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None = None) -> list[dict[str, Any]]:
+def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None = None,
+               names: set[tuple[Any, str]] | None = None) -> list[dict[str, Any]]:
     """The large changes as fields, oldest logged first (a change with no logged time last); one change logged by
     both Kernel-General 1 and 4616 (the same from and to) once, at its earliest record. Round r1110, item 3: each with
     its records (log and record number, from `records`: (change, log, record)), so that each change's process is read
     from its own rows (a run credited every jump to one jump's process). Numbers only: never a process's text, since
-    the list rides on cdexp_flagged's fixed-words flags too."""
+    the list rides on cdexp_flagged's fixed-words flags too. Round r1110b, item 2: two runs of three still credited
+    every set-back to one jump's process with the records given, so each change also has `process`, its own rows'
+    program file name (`names`: (change, name), only names _PROCESS_NAME takes), or `processes` where its records name
+    more than one. They are evidence, given on the job (labelled untrusted) and taken off the flag (_flag_jumps)."""
     first: dict[Any, tuple[Any, ...]] = {}
     for jump in sorted(jumps, key=lambda j: tuple(_iso_key(t) for t in j[:3])):
         first.setdefault(jump[4], jump)  # the change as _clock_counts counts it: its old and new time, else the row
     of: dict[Any, list[tuple[Any, ...]]] = {}
     for change, log, record in sorted(records or (), key=lambda r: (str(r[1]), r[2] if isinstance(r[2], int) else -1)):
         of.setdefault(change, []).append((log, record))
+    named: dict[Any, set[str]] = {}
+    for change, name in names or ():
+        named.setdefault(change, set()).add(name)
     out = []
     for logged, old, new, seconds, change in first.values():
         mine = of.get(change, [])
+        programs = sorted(named.get(change, ()))
         # Review of the r1110 change: record numbers are per log, so each is given with cdexp's source text, which a
         # where on source and record reads.
         numbered = [{"source": source, "record": record} for source, record in mine if isinstance(record, int)]
         out.append({"logged": logged, "from": old, "to": new, "seconds": seconds,
                     "direction": "forward" if seconds > 0 else "back",
-                    **({"records": numbered[:JUMP_RECORDS_SHOWN]} if numbered else {})})
+                    **({"records": numbered[:JUMP_RECORDS_SHOWN]} if numbered else {}),
+                    **({"process": programs[0]} if len(programs) == 1 else
+                       {"processes": programs[:JUMP_RECORDS_SHOWN]} if programs else {})})
     return out
+
+
+# Round r1110b, item 2: a Windows program's file name (folded), as Kernel-General 1 and 4616 name the process.
+_PROCESS_NAME = re.compile(r"[a-z0-9_.-]{1,64}\.exe", re.ASCII)
+
+
+def _flag_jumps(jumps: Any) -> Any:
+    """The large jumps as cdexp_flagged lists them: fixed words and numbers only, so no process's name."""
+    if not isinstance(jumps, list):
+        return jumps
+    return [{k: v for k, v in j.items() if k not in ("process", "processes")} if isinstance(j, dict) else j
+            for j in jumps]
 
 
 JUMP_RECORDS_SHOWN = 4
@@ -12002,7 +12208,7 @@ JUMP_RECORDS_SHOWN = 4
 
 JUMP_PROCESSES_NOTE = ("jump_processes counts the different processes that this job's large jumps' rows name (their "
                        "process column): the large jumps were not all made by one program, so name each jump's "
-                       "process from its own row")
+                       "process from its own row (each large_jumps change gives its own, as process)")
 LOGIN_NAMES_NOTE = ("login_names counts this job's rows whose url contains one of " + ", ".join(LOGIN_WORDS)
                     + " (ignoring case): often a sign-in or sign-up page, or a link to one. Such pages, and the "
                     "visits just before and after them, can name an account used or made. cdexp_job_results with where "
@@ -12109,7 +12315,8 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
     is a change of its own), so that one change logged by Kernel-General 1 and by 4616 counts once; large_records and
     security_4616 count records."""
     counts: dict[str, Any] = {"forward": set(), "back": set(), "large_records": 0, "security_4616": 0,
-                              "jump_processes": set(), "large_jumps": set(), "jump_records": set()}
+                              "jump_processes": set(), "large_jumps": set(), "jump_records": set(),
+                              "jump_names": set()}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -12132,7 +12339,10 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
             if isinstance(row.get("process"), str) and row["process"].strip():
                 # Review of 9ea2e5c (D2): Kernel-General 1 and 4616 can name one program by different paths (a device
                 # path and a drive letter): its file name, folded, is the program.
-                counts["jump_processes"].add(row["process"].strip().replace("\\", "/").rsplit("/", 1)[-1].casefold())
+                name = row["process"].strip().replace("\\", "/").rsplit("/", 1)[-1].casefold()
+                counts["jump_processes"].add(name)
+                if _PROCESS_NAME.fullmatch(name):  # round r1110b, item 2: a program's file name only, never other text
+                    counts["jump_names"].add((key, name))
         counts["security_4616"] += row.get("source") == CLOCK_4616_SOURCE
     return counts
 
@@ -12203,7 +12413,13 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
                 read += len(more)
                 whole = read >= total
             records = counts.pop("jump_records", None)
-            held = ({k: (_jump_list(v, records) if k == "large_jumps" else len(v)) if isinstance(v, set) else v
+            names = counts.pop("jump_names", None)
+            # Review of the r1110b change (7): the names are evidence shown, so scrubbed as row cells are; one the
+            # scrub changes is left out.
+            scrub = _cell_scrubber()
+            if names and scrub is not None:
+                names = {(change, name) for change, name in names if scrub(name) == name}
+            held = ({k: (_jump_list(v, records, names) if k == "large_jumps" else len(v)) if isinstance(v, set) else v
                      for k, v in counts.items()}, whole)
             _row_counts_cache[key] = held
             while len(_row_counts_cache) > FLAGGED_MAX:
@@ -12755,7 +12971,8 @@ def _forget_offers_covered(generation: str, known: list[KnownRun]) -> None:
 
 def _forget_jobs(tagged: set[str]) -> None:
     """Drop what this server keeps of cleared jobs (tagged IDs), in every per-job memory."""
-    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _flag_failed,
+    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
+                   _flag_failed,
                    _notes_given, _plain_pages):
         for job_id in tagged:
             memory.pop(job_id, None)
@@ -12765,6 +12982,7 @@ def _forget_jobs(tagged: set[str]) -> None:
         if job_id in _exports and _exports[job_id].done():
             del _exports[job_id]
     for memory, at in ((_burn_noted, 0), (_job_wanted, 1), (_burn_files_cache, 1), (_row_counts_cache, 1),
+                       (_drive_later_cache, 1),
                        (_job_offers, 1), (_where_matched, 0)):
         for key in [k for k in memory if isinstance(k, tuple) and len(k) > at and str(k[at]) in tagged]:
             del memory[key]
@@ -13240,8 +13458,8 @@ async def cdexp_job_results(
         # Round r1104, item 5 said first what an offset not from this where's own paging skipped; round r1109, item 6:
         # the page shown was still one past matches the agent never saw (an offset left over from an unfiltered page,
         # once past the last match). Unless an earlier page of this job with this where (and rows_from) gave this
-        # offset as its next_offset, or matched more rows than it (an offset chosen from that count), the page starts
-        # at the first match, and says so first.
+        # offset as its next_offset, or matched more rows than it (an offset chosen from that count), the page said
+        # so first and started at the first match; since round r1110b it counts the matches and says what it skipped.
         # Review of the r1109 change (4): with this where's count known, an offset past it is paging past the end (an
         # agent's offset += limit), and keeps cdexp's past_end_note rather than giving the first page again as new.
         tagged_job = f"{await client.generation()}-{number}"
@@ -13271,10 +13489,10 @@ async def cdexp_job_results(
             except CdexpApiError as exc:
                 raise ToolError(await _why_no_result(job_id, exc)) from None
         elif paged not in _where_matched:
-            skipped = {"offset_ignored": offset, "offset_where_note": OFFSET_WHERE_NOTE.format(offset=offset)}
-            offset = 0
-            if not rows_from:  # the first page's notes, decided above on the offset given
-                failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"))}
+            # Round r1110b, item 1: offset_ignored (round r1109, item 6) confused agents in 4 of its 5 firings again;
+            # their offsets were another where's next_offset or a guess within a narrowed where, and every log asked
+            # for the offset to apply to the matches. It does, as in round r1104, and says first what it skipped.
+            skipped = {"skipped_matches": offset, "offset_where_note": OFFSET_WHERE_NOTE.format(offset=offset)}
     if scan:
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
@@ -13320,6 +13538,9 @@ async def cdexp_job_results(
         scan_left = max(0.0, found.deadline - time.monotonic())
         extra = {"matched": found.count, "rows_read": read, "capped": rows_from + read < total, **found.report(),
                  **epoch, **aliased}
+        if "skipped_matches" in skipped and found.count <= offset and not found.timed_out \
+                and rows_from + read >= total:  # review of the r1110b change (5): past the end, past_end_note says it
+            skipped = {}
         # Round 33, item 1: the where dropped every one of them. Review of d976d20: only a where that tests name or
         # path (one narrowed to other rows by time or reason says nothing of these names).
         if found.burn_seen and not found.burn_passed and {"name", "path"} & set(where or {}):
@@ -13540,7 +13761,7 @@ async def cdexp_job_results(
     if rows:  # round 36, item 1a: a page of rows (not columns_only, count_only or distinct); review of 16db817 (1): one
         _mark_read(tagged)  # with no rows (a where that matched none, an offset past the end) read none of them
     given = _rows_here_given.get(tagged)
-    if given and where is None and offset < given and rows:  # round 36, item 4
+    if given and where is None and offset < given and rows and tagged not in _rows_here_picked:  # round 36, item 4
         extra["rows_here_given_note"] = (DRIVE_ROWS_REPEAT_ALL_NOTE.format(n=given) if given >= total else
                                          DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given))
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
@@ -14185,11 +14406,10 @@ OFFSET_READ_AS_NOTE = ("offset {offset} was read as rows_from {offset}: it is th
                        "job without where, a row's place in the job, and with where offset counts the matching rows. "
                        "This page's where tested the job's rows from row {offset} on; page on with this page's "
                        "next_offset and the same rows_from, or next_rows_from where it is given")
-OFFSET_WHERE_NOTE = ("offset {offset} was not used: with where, offset counts the matching rows, not the job's, and no earlier call of this where "
-                     "(this job, where and rows_from) had counted its matches "
-                     "(offset_ignored): this page starts at the first match. A row's place in the job's own pages is no offset here; page on with this page's "
-                     "next_offset (it counts among the matches), and use rows_from, not offset, to move through the "
-                     "job's own rows")
+OFFSET_WHERE_NOTE = ("offset {offset} counts this where's matching rows, not the job's rows: this page skipped the "
+                     "first {offset} matches (skipped_matches), and no earlier call of this where (this job, where and "
+                     "rows_from) gave that offset. Offset 0 starts at the first match; page on with this page's "
+                     "next_offset. To start from a row's place in the job, pass it as rows_from, not offset")
 # Round r1104, item 5, and round r1109, item 6: how many rows each where (per job and rows_from) was seen to match.
 # An offset below it was chosen from that where's own paging (every next_offset is below the count) or its count.
 WHERE_PAGES_MAX = 1000

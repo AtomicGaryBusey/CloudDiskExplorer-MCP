@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `e14572e` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `98b38d4` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -1813,6 +1813,44 @@ before relying on it. When it was created, it matched an independent `ast` count
     EVTX_SORT_NOTE. doc-meta's help names doc-meta-doc-text (cdexp 5a112bb: text_preview for Word 97-2003 .doc).
   - Not done: scorer's item 9 (low), and item 7's notes once on the job status too; prefetch's path column pointer;
     by_folder's page room kept when `_fields_once` leaves it out (rows cut needlessly, nothing lost).
+- **Round r1110b (2026-11-10)** (server 27f717e, cdexp 68df846 pinned, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1110b/`): asked 98.1% (25.5 in each run), 25 of 26 at 3/3, unasked 1.33, 0 leaks,
+  0 hallucinations, next_calls 40 of 44; 336 turns (r1110: 389), 67 minutes (104). cdexp's fixes held (no failed opens,
+  /etc read whole, text-logs times filled). From its friction (`tests/test_r1110b.py`; the mutation script is
+  `r1110b/mutate.py` in the session scratchpad):
+  - (1) Reversing round r1109's item 6: a where's offset that no call of that where gave is applied to its matches, with
+    `skipped_matches` and OFFSET_WHERE_NOTE first (offset_ignored confused 4 of 5 agents again; their offsets were
+    another where's next_offset or a guess within a narrowed where). r1110's read-as-rows_from rule for a plain page's
+    next_offset stays. An offset at or past the where's whole count gives past_end_note alone.
+  - (2) Each large_jumps change gives `process` (or `processes`): its own rows' program file name, folded, only when it
+    is one (`_PROCESS_NAME`, `[a-z0-9_.-]{1,64}.exe`), on the job (labelled untrusted); `_flag_jumps` takes it off
+    cdexp_flagged's flag, which stays fixed words and numbers. Two runs of three had credited every set-back to one
+    jump's program with the records given. A name the cell scrub would change is left out.
+  - (3) A shadow copy's google-drive `rows_here` gives the databases' rows first (source snapshot.db or sync_config.db,
+    cloud entries with a checksum first) with `rows_here_offsets` (`_rows_here_picked`; the repeat note on a page is left
+    out for them), and `shadow_cloud_entries` (cloud entries by doc ID, with a checksum, shared; `_at_least` when not
+    every row was read) on the job and the drive_only_shadow flag: the only asked miss, in 3 of 3 runs, was those rows
+    read and not reported. cdexp lists every sync log line before the databases' rows, so the database rows past the
+    first 200 are found by a scan once per job (`_drive_later`, up to JOB_ROWS_READ_MAX in ROW_COUNTS_SECONDS, 5,000 kept,
+    scrubbed; a scan cut by time is kept as it got). A job of a few rows counts its entries too.
+  - (4) clock-changes on LABEL@vssN is held back (`_not_worth_offering`) where a run on LABEL covers it and both
+    System.evtx and Security.evtx are the copy's (path, size, modified time, deleted), as SHADOW_HELD's kinds are. A
+    rule that a larger live log holds all the copy's records was dropped in review: a log cleared after the copy and
+    grown again, or one whose maximum was raised after wrapping, is larger and has lost them. So the round's case (live
+    logs grown since the copy) is still offered.
+  - (5) A diff with hash is refused with a confirm_cost token where a side's volume is over 4 GiB and either side is not
+    known to be local (`_diff_hash_refusal`: both sizes, at the slower measured pace or 2.5 MB/s; hash only the changed
+    files with cdexp_hash_files). Two runs had lost 17-23 minutes each to one that showed no progress. Each side is
+    estimated at its own pace (measured here, else a network's unless local, else a local disk's).
+  - cdexp 98b38d4 (lnk-coverage): lnk `all` (a boolean, refused with path, `_require`d when true; not narrowing).
+  - The six cdexp asks (hashed diff progress, inner disks' sides_order, sqlite's reason for none found, syslog repeats,
+    lifecycles' null deleted, fat-orphans and udf-history estimates) went to CDE.
+  - Review of the change (fresh reviewer; 9 findings, all fixed but one): the Drive rows past the first 200 (above),
+    the clock-changes growth rule (dropped), each diff side's pace, cloud entries by doc ID, skipped_matches past the
+    end, a few-rows job's counts, the process names scrubbed, a dead NOT_NARROWING entry ("all" was there already).
+    Not fixed: lnk `all` has no cost gate (it reads .lnk files only, small ones).
+  - Not done: scorer's items 6-9 (execution's artifact column, unknown-column nearest names, inner disks' sides_order
+    from their parents, the low ones).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

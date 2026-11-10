@@ -250,20 +250,20 @@ ROWS = [{"n": i, "large": i % 2 == 0} for i in range(10)]
 
 
 async def test_an_offset_not_from_this_wheres_paging_says_first_what_it_skipped(call, monkeypatch):
-    # Round r1109, item 6: such an offset is not used; the page starts at the first match (test_r1109.py).
+    # Round r1110b, item 1: such an offset counts the matches, and the page says first what it skipped.
     _job(monkeypatch, ROWS, "clock-changes", ["clock-changes"])
     _generation(monkeypatch)
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=3)
-    assert list(out)[:3] == ["_untrusted", "offset_ignored", "offset_where_note"]
-    assert out["offset_ignored"] == 3 and "rows_from, not offset" in out["offset_where_note"]
-    assert [r["n"] for r in out["rows"]] == [0, 2, 4, 6, 8]
+    assert list(out)[:3] == ["_untrusted", "skipped_matches", "offset_where_note"]
+    assert out["skipped_matches"] == 3 and "rows_from, not offset" in out["offset_where_note"]
+    assert [r["n"] for r in out["rows"]] == [6, 8]
     page = await call("cdexp_job_results", job_id="1-1", where={"large": True}, limit=2)
-    assert page["next_offset"] == 2 and "offset_ignored" not in page
+    assert page["next_offset"] == 2 and "skipped_matches" not in page
     following = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=2, limit=2)
-    assert "offset_ignored" not in following and "offset_where_note" not in following
+    assert "skipped_matches" not in following and "offset_where_note" not in following
     assert [r["n"] for r in following["rows"]] == [4, 6]
     other = await call("cdexp_job_results", job_id="1-1", where={"large": False}, offset=2)
-    assert other["offset_ignored"] == 2  # another where's paging is not this one's
+    assert other["skipped_matches"] == 2  # another where's paging is not this one's
 
 
 # -- 6: a run with the offered file's path covers the offer -----------------------------------------------------------

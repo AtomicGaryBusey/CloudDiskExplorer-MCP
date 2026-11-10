@@ -328,6 +328,7 @@ It was last checked against cdexp `21acf2e`.
 | cdexp_find under a directory the index build could not read: cdexp's note, with `not_read`, in place of "the folder exists; nothing in it matches" | `e7a061f` (feature `find-unread-note`) |
 | in the help: text-logs' year from the file's last write when no zone is known (`time_local`, `time` null) | `7e675fa` (feature `text-logs-utc-year`) |
 | in the help: doc-meta's `text_preview` for Word 97-2003 `.doc` files (none for an encrypted or Word 6/95 one) | `5a112bb` (feature `doc-meta-doc-text`) |
+| lnk `all` (every .lnk on the volume, live and deleted; not with `path`); the default's summary `covered` and `elsewhere` | `98b38d4` (feature `lnk-coverage`) |
 | diff `older_first` (swap the sides when the other volume is the earlier; refused without the feature) and cdexp's own `summary.sides_order`, shown in place of this server's reading; moves by a reused record left out (`records_reused`) | `fbfe6f8` (features `diff-sides-order`, `diff-record-reuse`) |
 
 ## Changes that break older callers
@@ -338,9 +339,12 @@ It was last checked against cdexp `21acf2e`.
   `complete`.
 - `cdexp_read_files` and `cdexp_hash_files` give `next_index` to resume, and `not_read`/`not_hashed` is
   `null` when the left-over list alone would not fit a page.
-- `cdexp_job_results` with `where` and an `offset`: until a call of that where (same job, where and `rows_from`)
-  has counted its matches, the offset is not used and the page starts at the first match (`offset_ignored`).
-  Page on with the `next_offset` a page gives.
+- `cdexp_job_results` with `where` and an `offset`: the offset counts the where's matching rows. One that no call of
+  that where (same job, where and `rows_from`) gave is still used, and the page says first what it skipped
+  (`skipped_matches`). One that a page without where gave as next_offset is read as `rows_from` (`offset_read_as`).
+  Page on with the `next_offset` a page gives. (Between r1109 and r1110b such an offset was ignored, `offset_ignored`.)
+- `cdexp_run_analysis` diff with `hash: true`, where a side's volume is over 4 GiB and either side is not known to be
+  local, is refused with an estimate and a `confirm_cost_token`; pass that token as `confirm_cost` to start it.
 
 ## Tests
 

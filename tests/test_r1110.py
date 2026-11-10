@@ -162,7 +162,7 @@ async def test_a_plain_pages_next_offset_with_where_is_read_as_rows_from(call, m
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=5)
     assert list(out)[1:4] == ["offset_read_as", "rows_from", "offset_read_as_note"]
     assert out["offset_read_as"] == "rows_from" and out["rows_from"] == 5 and out["offset"] == 0
-    assert [r["n"] for r in out["rows"]] == [6, 8, 10, 12, 14, 16, 18] and "offset_ignored" not in out
+    assert [r["n"] for r in out["rows"]] == [6, 8, 10, 12, 14, 16, 18] and "skipped_matches" not in out
     assert "offset 5 was read as rows_from 5" in out["offset_read_as_note"]
 
 
@@ -174,20 +174,20 @@ async def test_paging_on_from_a_read_as_page_without_rows_from_goes_on(call, mon
     assert [r["n"] for r in first["rows"]] == [6, 8, 10] and first["next_offset"] == 3
     srv._plain_pages["1-1"].add(3)  # the same number as a plain page's next_offset: the collision the review found
     again = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=3, limit=3)
-    assert again["rows_from_kept"] == 5 and "offset_read_as" not in again and "offset_ignored" not in again
+    assert again["rows_from_kept"] == 5 and "offset_read_as" not in again and "skipped_matches" not in again
     assert [r["n"] for r in again["rows"]] == [12, 14, 16] and again["rows_from"] == 5
 
 
-async def test_an_offset_no_page_gave_is_still_ignored(call, monkeypatch):
+async def test_an_offset_no_page_gave_counts_the_matches(call, monkeypatch):
     _job(monkeypatch, LARGE, "clock-changes", ["clock-changes"])
     _generation(monkeypatch)
     await call("cdexp_job_results", job_id="1-1", limit=5)
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=7)
-    assert out["offset_ignored"] == 7 and "offset_read_as" not in out
-    assert srv.OFFSET_WHERE_NOTE.format(offset=7).startswith("offset 7 was not used")
+    assert out["skipped_matches"] == 7 and "offset_read_as" not in out and [r["n"] for r in out["rows"]] == [14, 16, 18]
+    assert srv.OFFSET_WHERE_NOTE.format(offset=7).startswith("offset 7 counts this where's matching rows")
     # nor with rows_from given: the agent chose where to start
     given = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=5, rows_from=2)
-    assert given["offset_ignored"] == 5 and "offset_read_as" not in given
+    assert given["skipped_matches"] == 5 and "offset_read_as" not in given
 
 
 async def test_another_jobs_page_does_not_count(call, monkeypatch):
@@ -195,7 +195,7 @@ async def test_another_jobs_page_does_not_count(call, monkeypatch):
     _generation(monkeypatch)
     srv._plain_pages["1-9"] = {5}
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=5)
-    assert out["offset_ignored"] == 5
+    assert out["skipped_matches"] == 5
 
 
 def test_a_cleared_job_forgets_its_plain_pages():

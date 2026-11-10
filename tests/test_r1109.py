@@ -268,16 +268,19 @@ async def test_each_large_change_is_listed_once_with_its_times(call, monkeypatch
     status = await _clock_job(call, monkeypatch, JUMPS)
     assert status["large_jumps"] == [
         {"logged": "2021-04-25T10:00:01.5Z", "from": "2021-04-25T12:00:00Z", "to": "2021-04-25T10:00:00Z",
-         "seconds": -7200.0, "direction": "back"},
+         "seconds": -7200.0, "direction": "back", "process": "evil-clock.exe"},
         {"logged": "2021-04-29T19:00:00Z", "from": "2021-04-29T19:00:00Z", "to": "2021-04-30T00:00:02Z",
-         "seconds": 18002.0, "direction": "forward"},
+         "seconds": 18002.0, "direction": "forward", "process": "svchost.exe"},
         {"logged": None, "from": None, "to": None, "seconds": 120.0, "direction": "forward"}]
     assert status["clock_jumps"]["forward"] + status["clock_jumps"]["back"] == len(status["large_jumps"])
     assert status["large_jumps_note"] == srv.LARGE_JUMPS_NOTE and "report every one" in srv.LARGE_JUMPS_NOTE
-    assert "evil-clock" not in json.dumps({k: v for k, v in status.items() if k != "rows_here"})
+    # Round r1110b, item 2: each change's program by its file name, on the job (labelled untrusted); never its path,
+    # and never on cdexp_flagged's fixed-words flag.
+    assert "someone" not in json.dumps({k: v for k, v in status.items() if k != "rows_here"})
     flagged = await call("cdexp_flagged")
     flag = [f for f in flagged["flagged"] if f["flag"] == "clock_large_jumps"][0]
-    assert flag["large_jumps"] == status["large_jumps"] and "evil-clock" not in json.dumps(flagged)
+    assert flag["large_jumps"] == srv._flag_jumps(status["large_jumps"]) and "evil-clock" not in json.dumps(flagged)
+    assert "svchost" not in json.dumps(flagged) and all("process" not in j for j in flag["large_jumps"])
 
 
 async def test_large_changes_read_over_several_pages_agree_with_the_counts(call, monkeypatch):
@@ -415,13 +418,14 @@ async def test_other_kinds_on_a_shadow_copy_are_offered_as_before(monkeypatch):
 LARGE = [{"n": i, "large": i % 2 == 0} for i in range(20)]
 
 
-async def test_an_unknown_offset_with_where_starts_at_the_first_match(call, monkeypatch):
+async def test_an_unknown_offset_with_where_counts_the_matches_and_says_so(call, monkeypatch):
     _job(monkeypatch, LARGE, "clock-changes", ["clock-changes"])
     _generation(monkeypatch)
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=12)  # a row's place in the job
-    assert list(out)[:3] == ["_untrusted", "offset_ignored", "offset_where_note"]
-    assert out["offset_ignored"] == 12 and out["offset"] == 0 and out["rows"][0]["n"] == 0 and out["matched"] == 10
-    assert "offset 12 was not used" in out["offset_where_note"]
+    # Review of the r1110b change (5): past the where's 10 matches, past_end_note alone says so.
+    assert "skipped_matches" not in out and out["rows"] == [] and out["matched"] == 10 and "past_end_note" in out
+    mid = await call("cdexp_job_results", job_id="1-1", where={"large": False}, offset=3)  # round r1110b, item 1
+    assert mid["skipped_matches"] == 3 and [r["n"] for r in mid["rows"]] == [7, 9, 11, 13, 15, 17, 19]
 
 
 async def test_an_offset_below_a_count_this_where_gave_is_used(call, monkeypatch):
@@ -430,20 +434,20 @@ async def test_an_offset_below_a_count_this_where_gave_is_used(call, monkeypatch
     counted = await call("cdexp_job_results", job_id="1-1", where={"large": True}, count_only=True)
     assert counted["matched"] == 10
     out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=8)
-    assert "offset_ignored" not in out and [r["n"] for r in out["rows"]] == [16, 18]
+    assert "skipped_matches" not in out and [r["n"] for r in out["rows"]] == [16, 18]
     past = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=10)
     # Review of the r1109 change (4): with the count known, an offset past it is paging past the end.
-    assert "offset_ignored" not in past and past["rows"] == [] and "past_end_note" in past
+    assert "skipped_matches" not in past and past["rows"] == [] and "past_end_note" in past
     other = await call("cdexp_job_results", job_id="1-1", where={"large": False}, offset=8)
-    assert other["offset_ignored"] == 8  # another where's count is not this one's
+    assert other["skipped_matches"] == 8 and [r["n"] for r in other["rows"]] == [17, 19]  # another where's count is not this one's
     later = await call("cdexp_job_results", job_id="1-1", where={"large": True}, rows_from=4, offset=2)
-    assert later["offset_ignored"] == 2  # nor one from other rows_from
+    assert later["skipped_matches"] == 2  # nor one from other rows_from
 
 
 async def test_an_offset_without_where_is_used_as_before(call, monkeypatch):
     _job(monkeypatch, LARGE, "clock-changes", ["clock-changes"])
     out = await call("cdexp_job_results", job_id="1-1", offset=12)
-    assert "offset_ignored" not in out and out["rows"][0]["n"] == 12
+    assert "skipped_matches" not in out and out["rows"][0]["n"] == 12
 
 
 # -- 7: which side of a diff is the later one ----------------------------------------------------------------------------
