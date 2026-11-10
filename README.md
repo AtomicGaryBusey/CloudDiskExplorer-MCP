@@ -332,6 +332,9 @@ It was last checked against cdexp `21acf2e`.
   `complete`.
 - `cdexp_read_files` and `cdexp_hash_files` give `next_index` to resume, and `not_read`/`not_hashed` is
   `null` when the left-over list alone would not fit a page.
+- `cdexp_job_results` with `where` and an `offset`: until a call of that where (same job, where and `rows_from`)
+  has counted its matches, the offset is not used and the page starts at the first match (`offset_ignored`).
+  Page on with the `next_offset` a page gives.
 
 ## Tests
 
@@ -349,7 +352,9 @@ with `CDEXP_FIXTURES`.
 `evals/run.sh` runs two headless Claude sessions whose only tools are this server: a cover-up case and a
 malware triage, on cdexp's test images. Each ends with its findings and a friction log. Score the
 findings against `tests/fixtures/ntfs-slack.json` and `ntfs-meta.json` in the cdexp repository; the
-friction logs show what to fix next. A run costs roughly $1 to $2.
+friction logs show what to fix next. Both harnesses run the agents on the model in `CDEXP_EVAL_MODEL` (default
+`claude-opus-5-5`), so rounds stay comparable when the CLI's default model changes; the real-world one writes it
+to `OUTDIR/model.txt`. Runs count against the subscription's usage, with no cost cap.
 
 ### On real cases
 
