@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `98b38d4` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `6a189ec` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -1851,6 +1851,29 @@ before relying on it. When it was created, it matched an independent `ast` count
     Not fixed: lnk `all` has no cost gate (it reads .lnk files only, small ones).
   - Not done: scorer's items 6-9 (execution's artifact column, unknown-column nearest names, inner disks' sides_order
     from their parents, the low ones).
+- **Round r1110c (2026-11-10)** (server 8f3a33a, cdexp dfb932c pinned, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1110c/`): asked 99.4% (26/26/25.5), 25 of 26 at 3/3 (the Drive checksums now
+  3/3), unasked 1.67, 0 leaks, 0 hallucinations, next_calls 44 of 49. From its friction (`tests/test_r1110c.py`):
+  - (1) A clock-changes job's row counts (clock_jumps, large_jumps with each change's process, their notes) come first
+    on offset 0 of cdexp_job_results too, with room kept for them: two runs read the job only there.
+  - (2) A hashed diff's estimate takes off the live files its `exclude` patterns name (`_excluded_bytes`: one find each,
+    at most 16, by `_exclude_find`'s folder and name, matched on the whole path as cdexp does; a find cdexp's limit cut
+    off, or that fails, takes nothing off); it starts where what is left is under 4 GiB a side. `under` and noise are
+    not taken off.
+  - (3) A default lnk job whose summary.elsewhere counts other shortcuts offers lnk `{all: true}` (why `lnk-all`, feature
+    lnk-coverage; `OWN_KIND_WHYS` lets a job offer this wider run of its own kind).
+  - (4) text-logs `columns` with time add time_from (`COLUMNS_WITH`); a where on time gives `continued_in_where`
+    (continuation rows it matched by the line before's time).
+  - (5) The scorer's unread_jobs bug was not one: the job had finished before the longer wait of the other call ended.
+  - cdexp adoptions: job-outage-wait (a job's `source_waiting`, scrubbed, with SOURCE_WAITING_NOTE; `reads_recovered`
+    with its note beside read_failures, which also keeps a prefetch pace from such a job); disk-source-waiting
+    (cdexp_disk_info's source_waiting and DISK_WAITING_NOTE; `_layout_skipped`: unlock and export refuse with
+    DISK_WAITING_ERROR, not "has no volume"; check-image is refused while the source waits, CHECK_IMAGE_WAITING);
+    volume-metadata-residue in cdexp_volume_info's description.
+  - **Not yet done (paused by the owner until the Thursday usage reset):** the adversarial review and the mutation check
+    of this change; search_bytes' resume on a ReadError (offset + received - (longest pattern - 1), CDE b5de9ef); a
+    raw-read stall (raw-outage-wait, up to ~400 s) against max_seconds and the kept paces; other callers of
+    GET disks/DISK under layout_skipped; scorer's items 6-8; the five r1110c cdexp asks (sent, logged at CDE).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

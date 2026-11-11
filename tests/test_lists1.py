@@ -452,7 +452,7 @@ LOG_ROWS = [{"file": "/var/log/apache2/error.log", "line": 195, "time": "2019-10
 
 
 @pytest.mark.parametrize("columns, count", [
-    (["line", "time", "message"], 2), (["line", "time", "kind"], None), (["line", "time", "time_from"], None),
+    (["line", "message"], 2), (["line", "time", "kind"], None), (["line", "time", "time_from"], None),
     (["line", "time", "time_from", "kind"], None), (None, None)])
 async def test_continuation_rows_say_their_time_is_the_previous_lines(call, monkeypatch, columns, count):
     _job(monkeypatch, LOG_ROWS, "text-logs", ["text-logs"])
@@ -460,12 +460,12 @@ async def test_continuation_rows_say_their_time_is_the_previous_lines(call, monk
     assert out.get("continued_left_out") == count
     assert ("continued_left_out_note" in out) == bool(count)
     _job(monkeypatch, LOG_ROWS[:1], "text-logs", ["text-logs"])
-    assert "continued_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["line", "time"])
+    assert "continued_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["line"])
     _job(monkeypatch, LOG_ROWS, "journal", ["journal"])
-    assert "continued_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["line", "time"])
+    assert "continued_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["line"])
     one = [{**LOG_ROWS[1], "kind": "error"}, {**LOG_ROWS[2], "time_from": "line"}]  # either mark alone counts
     _job(monkeypatch, one, "text-logs", ["text-logs"])
-    assert (await call("cdexp_job_results", job_id="1-1", columns=["line", "time"]))["continued_left_out"] == 2
+    assert (await call("cdexp_job_results", job_id="1-1", columns=["line"]))["continued_left_out"] == 2
 
 
 def test_the_harness_refuses_a_cdexp_without_its_optional_readers(tmp_path):

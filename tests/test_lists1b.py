@@ -218,7 +218,7 @@ async def test_search_files_paces_are_kept_per_volume(monkeypatch):
     assert "typical" in srv._prefetch_estimate("d", 300, "2")
 
 
-@pytest.mark.parametrize("columns, count", [(["line", "time"], 2), (["line", "kind"], None),
+@pytest.mark.parametrize("columns, count", [(["line"], 2), (["line", "kind"], None),
                                              (["line", "time_from"], None)])
 async def test_continuations_are_named_only_where_neither_column_shows(call, monkeypatch, columns, count):
     _job(monkeypatch, LOG_ROWS, "text-logs", ["text-logs"])

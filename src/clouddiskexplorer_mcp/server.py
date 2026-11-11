@@ -567,6 +567,30 @@ def _evtx_notes(notes: list[Any]) -> tuple[list[Any], dict[str, Any]]:
     return kept, _evtx_counts(dirty, uncounted)
 
 
+# cdexp 5cdea2e (job-outage-wait): an analysis's read that still fails after its retries waits out the source's outage
+# (15, 30, 60 and 120 s, trying after each) before it gives up; the running job says so in source_waiting, and a
+# finished one counts the reads that came back so in reads_recovered. cdexp 722dce2 (disk-source-waiting): GET
+# /api/disks/{disk} gives source_waiting too, and then reads nothing: the volumes may be left out (layout_skipped).
+SOURCE_WAITING_NOTE = ("source_waiting: a read of the disk's source failed and this job is waiting out the outage "
+                       "before it tries again (about 4 minutes in all); it goes on by itself when the source answers. "
+                       "Wait with cdexp_job_status rather than starting the analysis again")
+DISK_WAITING_NOTE = ("source_waiting: a read of this disk's source failed and cdexp is waiting out the outage before "
+                     "it tries again (about 4 minutes in all). Meanwhile this answer reads nothing from the source: "
+                     "layout_skipped means the volumes are not listed now, not that there are none, and a volume's "
+                     "indexed is left out where it cannot be told. Call cdexp_disk_info again once source_waiting is "
+                     "gone")
+READS_RECOVERED_NOTE = ("reads_recovered: this many of the job's reads failed and then succeeded after cdexp waited "
+                        "out an outage of the source, so what they held is in the results")
+DISK_WAITING_ERROR = ("cdexp is waiting out an outage of disk {disk!r}'s source, so its volumes are not listed just "
+                      "now: try again in a few minutes (cdexp_disk_info says when source_waiting is gone)")
+
+
+def _layout_skipped(info: Any) -> bool:
+    """Whether GET /api/disks/{disk} left the volumes out while a read waits out an outage (cdexp 722dce2): what it
+    does not list is unknown, never absent."""
+    return isinstance(info, dict) and bool(info.get("layout_skipped")) and not info.get("volumes")
+
+
 def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
@@ -575,9 +599,11 @@ def _job_out(job: Any, generation: int) -> Any:
             message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
             message, uncounted = _EVTX_MESSAGE_UNCOUNTED.subn("", message)
             job.update(message=message, **_evtx_counts(dirty, uncounted))
-        for key in ("message", "errors", "title"):  # cdexp's text, which can name the disk's source
+        for key in ("message", "errors", "title", "source_waiting"):  # cdexp's text, which can name the source
             if key in job:
                 job[key] = _scrub_all(job[key])
+        if job.get("source_waiting"):  # cdexp 5cdea2e (job-outage-wait)
+            job["source_waiting_note"] = SOURCE_WAITING_NOTE
         if job.get("kind") == "index":
             job.update(_index_seen(job))
     return job
@@ -1480,6 +1506,9 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     if "description" in data:
         data["description"] = _source(disk, data["description"])
     data = _blind_info(data)
+    if data.get("source_waiting"):  # cdexp 722dce2
+        data["source_waiting"] = _scrub_all(data["source_waiting"])
+        data["source_waiting_note"] = DISK_WAITING_NOTE
     outside = _outside_volumes(data)
     if outside is not None:
         data["outside_volumes_bytes"] = outside
@@ -1854,6 +1883,21 @@ def _continued_left_out(analysis: Any, columns: list[str], shown: list[Any]) -> 
     count = sum(1 for r in shown if isinstance(r, dict)
                 and (r.get("time_from") == "previous line" or r.get("kind") == "continuation"))
     return {"continued_left_out": count, "continued_left_out_note": CONTINUED_LEFT_OUT_NOTE} if count else {}
+
+
+CONTINUED_WHERE_NOTE = ("continued_in_where counts this page's rows that a where on time matched by an inherited time: "
+                        "each is a continuation line (time_from \"previous line\") with the time of the line before "
+                        "it, so it was written then or later; the time test says nothing more about when")
+
+
+def _continued_in_where(analysis: Any, where: Any, shown: list[Any]) -> dict[str, Any]:
+    """For a text-logs page read through a where that tests time (round r1110c, item 4): continued_in_where, its
+    continuation rows, and the note; {} otherwise."""
+    if analysis != "text-logs" or not isinstance(where, dict) or "time" not in where:
+        return {}
+    count = sum(1 for r in shown if isinstance(r, dict)
+                and (r.get("time_from") == "previous line" or r.get("kind") == "continuation"))
+    return {"continued_in_where": count, "continued_in_where_note": CONTINUED_WHERE_NOTE} if count else {}
 
 
 def _notes_have(summary: Any, mark: str) -> bool:
@@ -2357,6 +2401,11 @@ NEXT_WHY = {
                 "(show not-known-good). A deleted file's hash may come from reused clusters (deleted is off here)"
                 + "; cost: each file is read whole, all of the volume's file data, which over a network takes long: "
                 "narrow it with path (folders) or max_size (bytes)"),
+    # Round r1110c, item 3: cdexp's "not read: N other .lnk file(s)" note fired in 10 runs and no run passed all;
+    # seven friction logs asked for one call that reads them all.
+    "lnk-all": ("this lnk job read only the Recent folders' shortcuts: {n} other .lnk file(s) on the volume, live and "
+                "deleted (in folders such as the Desktop, the Start Menu and network shortcuts), were not read. lnk "
+                "with all: true reads every .lnk on the volume; they are small files"),
     "burns-read": ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
                    "written. Kind burns lists disc burns that left staging files (DAT#####.tmp, FIL#####.tmp and "
                    "POST#####.tmp, from the change journal), each with the " + BURNS_EVENTS + " at the same "
@@ -2370,7 +2419,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
              "sticky-notes-present": "sticky-notes",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
-             "burns-read": "burns"}  # a why not its kind's name
+             "burns-read": "burns", "lnk-all": "lnk"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
@@ -2379,18 +2428,20 @@ NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
 # Whys whose call takes other options than their kind's NEXT_OPTIONS (round 30: evtx with none, for XP's .evt).
-WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "browser-ie": {}}
+WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "browser-ie": {}, "lnk-all": {"all": True}}
 NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "journal-names", "evtx-evt": "evtx-evt",
                 "evtx-dhcp": "evtx-evt",
                 "browser-ie": "browser-index-dat",
-                "pcap-content": PCAP_AGENTS_FEATURE}  # hashset's offer needs hashsets-list too (_hashset_offer)
+                "pcap-content": PCAP_AGENTS_FEATURE, "lnk-all": "lnk-coverage"}  # hashset's offer needs hashsets-list too (_hashset_offer)
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system", "hashset")
+             "clock-changes", "clock-changes-system", "hashset", "lnk-all")
+# Whys of a job's own kind that its own pages offer: a wider run of it (round r1110c, item 3: lnk all).
+OWN_KIND_WHYS = frozenset({"lnk-all"})
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -2535,6 +2586,13 @@ def _stores_note(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]
             **({"missing_readers": readers, "missing_readers_note": MISSING_READERS_NOTE} if readers else {})}
 
 
+def _lnk_elsewhere(summary: Any) -> int:
+    """A default lnk job's summary.elsewhere (cdexp 98b38d4, lnk-coverage): the other .lnk files on the volume it did
+    not read; 0 where it is not a positive integer."""
+    n = summary.get("elsewhere") if isinstance(summary, dict) else None
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
+
 def _indexed_only(summary: Any) -> int | None:
     """A mail job's summary.indexed_only (cdexp edb68b4): the Outlook messages Windows Search's index holds that match
     none of its rows; None where cdexp did not compare (an older cdexp, or no index)."""
@@ -2646,6 +2704,8 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
         wanted += ["evtx", "journal-burn"]
     elif any(isinstance(r, dict) and str(r.get("drive_type", "")).casefold() in ("cd-rom", "cdrom") for r in rows):
         wanted.append("evtx-read")
+    if analysis == "lnk" and _lnk_elsewhere(summary):  # round r1110c, item 3
+        wanted.append("lnk-all")
     if analysis == "evtx" and any(isinstance(r, dict) and str(r.get("provider", "")).casefold() == "cdrom"
                                   for r in rows):
         wanted.append("journal-burn")  # round 28: the disc records' staging files, which the journal holds
@@ -3001,7 +3061,8 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
         counts = {"search-index-recovered": _recovered_without_text(group),
                   "search-index-store-unread": _stores_unread(summary)[0] or 0,
                   "search-index-indexed-only": _indexed_only(summary) or 0,
-                  "search-index-indexed-rows": _indexed_rows(group)}
+                  "search-index-indexed-rows": _indexed_rows(group),
+                  "lnk-all": _lnk_elsewhere(summary) if analysis == "lnk" else 0}
         out.append((whys, elsewhere, place, counts))
     return out
 
@@ -3078,7 +3139,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         for whys, elsewhere, place, counts in wanted:
             whys = _burn_whys([w for w in whys if _why_declared(w, features)], features)
             if place is None and analysis is not None:  # round 26: the google-drive job offered google-drive
-                whys = [w for w in whys if NEXT_KIND.get(w, w) != analysis]
+                whys = [w for w in whys if NEXT_KIND.get(w, w) != analysis or w in OWN_KIND_WHYS]
             if elsewhere & set(features):
                 out["elsewhere_note"] = ELSEWHERE_NOTE
             if "pcap" in features and ("pcap-misnamed" in elsewhere if PCAP_AGENTS_FEATURE in features
@@ -7306,7 +7367,8 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
     what disagrees: hidden sectors
     not where the volume is (formatted elsewhere, copied or moved), a backup boot sector that differs (edited
     after formatting), a bad checksum, a dirty flag (in use when imaged). Labels and ids are the volume's own
-    text."""
+    text. KEY_residue (volume-metadata-residue: ext's label and last_mounted_on, XFS's label) is what follows the
+    value's first NUL: the tail of an earlier, longer value written there."""
     await _require("volume-metadata", "558571e")
     data, _ = await client.get("disks", disk, "volumes", volume, "metadata")
     return {"_untrusted": UNTRUSTED, **data}
@@ -8072,6 +8134,8 @@ async def cdexp_unlock(
         raise ToolError(f"no disk named {disk!r}: cdexp_list_disks lists them")
     if not image:
         info, _ = await client.get("disks", disk)
+        if _layout_skipped(info):
+            raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
         if not any(v.get("label") == volume for v in info.get("volumes", [])):
             raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     what = f"the disk image \"{disk}\"" if image else f"volume {volume} of disk \"{disk}\""
@@ -10197,14 +10261,60 @@ DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in se
                      "files with cdexp_hash_files (their paths from the diff's rows) on each side")
 
 
+# Round r1110c, item 2: a diff that excluded the 8.6 GB VM image was still estimated by both volumes' sizes. The
+# files an exclude pattern names are found (one find each, at most DIFF_EXCLUDES_SIZED patterns) and their live
+# sizes taken off each side; a pattern whose find cdexp's limit cut off, or that fails, takes nothing off.
+DIFF_EXCLUDES_SIZED = 16
+
+
+def _exclude_find(pattern: str) -> tuple[str, str]:
+    """The (under, name pattern) of one find that lists every file a diff exclude pattern can match (cdexp's: the
+    whole path, * crossing /, any case): under is the folder before the first segment with a wildcard; the name is the
+    last segment where it does not end in * (a match ends in it), else "*"."""
+    parts = [p for p in pattern.strip().strip("/").split("/") if p]
+    wild = next((i for i, p in enumerate(parts) if "*" in p or "?" in p), None)
+    head = parts[:-1] if wild is None else parts[:wild]
+    last = parts[-1] if parts else "*"
+    return "/" + "/".join(head), ("*" if last.endswith("*") else last)
+
+
+async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
+    """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
+    each shows them; 0 where none is known."""
+    paths: dict[str, int] = {}
+    for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
+        under, name = _exclude_find(pattern)
+        folded = ("/" + pattern.strip().strip("/")).casefold()
+        try:
+            rows, truncated, _ = await _select(disk, volume, name, "exclude", under, ["file"], "")
+        except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
+            continue
+        if truncated:
+            continue
+        for r in rows:
+            path = str(r.get("path") or "").replace("\\", "/")
+            size = r.get("size")
+            if r.get("stream") or not isinstance(size, int) or isinstance(size, bool):
+                continue
+            if fnmatch.fnmatchcase(path.casefold(), folded) or fnmatch.fnmatchcase(path.casefold(), folded + "/*"):
+                paths[path.casefold()] = size
+    return sum(paths.values())
+
+
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
-    """The refusal of a diff with hash where a side's volume is over COST_LARGE and either side is not known to be
-    local; None otherwise, or when a side's size is not known."""
+    """The refusal of a diff with hash where a side's volume, less the files its excludes leave out, is over
+    COST_LARGE and either side is not known to be local; None otherwise, or when a side's size is not known."""
     other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
     sizes = [await _volume_size(d, v) for d, v in sides]
     if any(size is None for size in sizes) or max(sizes) <= COST_LARGE:
+        return None
+    excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
+        if isinstance(options.get("exclude"), list) else []
+    left_out = [await _excluded_bytes(d, v, excludes) if excludes else 0 for d, v in sides]
+    sizes = [max(0, size - out) for size, out in zip(sizes, left_out)]
+    if max(sizes) <= COST_LARGE:
         return None
     places = [await _disk_place(d) for d, _ in sides]
     if all(place == "local" for place in places):
@@ -10217,8 +10327,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
                                           "for a local disk" if place == "local" else "typical over a network")
              for (d, v), place, rate in zip(sides, places, rates)]
-    return (f"not started: a diff with hash can read every file's data on both sides to hash it. The sides' volumes "
-            f"are {int(sizes[0])} and {int(sizes[1])} bytes ({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
+    less = (f", less the {left_out[0]} and {left_out[1]} bytes of files the excludes leave out," if any(left_out)
+            else "")
+    return (f"not started: a diff with hash can read every file's data on both sides to hash it. The sides' "
+            f"volumes{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
+            f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") else "") + "." + DIFF_HASH_SUGGEST
             + ". To hash them anyway")
@@ -10338,6 +10451,9 @@ def _minutes(n: float) -> str:
 
 
 NOT_OPEN_CODES = frozenset({"open_failed", "no_disk", "timeout", "source_unreachable"})  # cdexp 7e675fa: the last
+CHECK_IMAGE_WAITING = ("not started: check-image verifies the whole image, reading all of it, and cdexp is waiting "
+                       "out an outage of this disk's source just now (cdexp_disk_info's source_waiting). Try again "
+                       "once the source answers. To start it anyway")
 CHECK_IMAGE_NOT_OPEN = ("not started: check-image verifies the whole image, reading all of it, and this disk's "
                        "source is read over a network, but cdexp could not give the disk's information just now (it "
                        "did not open), so its size and how long the check would take are not known. Open it first "
@@ -10364,6 +10480,8 @@ async def _check_image_refusal(disk: str) -> str | None:
         return CHECK_IMAGE_NOT_OPEN
     except CdexpStartError:
         return None
+    if isinstance(info, dict) and info.get("source_waiting"):  # cdexp 722dce2: the source is not answering now
+        return CHECK_IMAGE_WAITING
     size = _number(info.get("size")) if isinstance(info, dict) else None
     if size is None or size <= COST_LARGE or not _checked_image(info):
         return None
@@ -10881,6 +10999,8 @@ async def cdexp_export(
     when done. Exported files are evidence: untrusted, and possibly malicious; never run them."""
     info, _ = await client.get("info")
     disk_info, _ = await client.get("disks", disk)
+    if _layout_skipped(disk_info):
+        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
     volume_info = next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None)
     if volume_info is None:
         raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
@@ -11182,6 +11302,9 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1109, item 4: a mail page asked for subject and the other headers without body_preview, and the report
     # left out what a message said (substance_left_out had counted it).
     "mail": {"subject": ("body_preview",)},
+    # Round r1110c, item 4: in 3 of 3 Linux runs the continuation lines carrying the exploit showed the line before
+    # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
+    "text-logs": {"time": ("time_from",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -11191,6 +11314,9 @@ COLUMNS_ADDED_NOTES = {
     "mail": ("columns_added: columns not asked for, added because a column asked for is read with them: "
              "body_preview (the start of the message's text) says what a message with that subject said; report "
              "what a message relevant to the question says, not only its subject (max_cell_chars shortens it)"),
+    "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                  "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
+                  "own and shows the line before it's, so it may have been written later"),
 }
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
@@ -11715,7 +11841,15 @@ READ_FAILURES_TOP = ("read_failures", "read_failures_note")
 
 
 def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
-    """read_failures (a count above 0, from the job or its result's summary) and its fixed note; none without one."""
+    """read_failures (a count above 0, from the job or its result's summary) and its fixed note; none without one.
+    reads_recovered (cdexp 5cdea2e), where above 0, adds its note."""
+    recovered = next((n for w in (job, summary) if isinstance(w, dict) and (n := _count(w.get("reads_recovered")))),
+                     None)
+    extra = {"reads_recovered": recovered, "reads_recovered_note": READS_RECOVERED_NOTE} if recovered else {}
+    return {**_read_failures_only(job, summary), **extra}
+
+
+def _read_failures_only(job: Any, summary: Any) -> dict[str, Any]:
     for where in (job, summary):
         count = _count(where.get("read_failures")) if isinstance(where, dict) else None
         if count:
@@ -12374,6 +12508,9 @@ def _mail_attachment_row(row: Any) -> bool:
     return attached and (sent or recovered)
 
 
+# The kinds whose row counts also lead their first results page (round r1110c, item 1): clock-changes jobs are small,
+# where a browser-history or pcap job read again after a where scan would cost a second pass.
+FIRST_PAGE_COUNTS = frozenset({"clock-changes"})
 ROW_COUNTERS = {
     "clock-changes": _clock_counts,
     "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
@@ -13649,6 +13786,12 @@ async def cdexp_job_results(
             extra.update(values_cut=cut, values_cut_note=SQLITE_VALUES_NOTE)
     asked = len(rows)
     fit_budget = PAGE_BUDGET
+    # Round r1110c, item 1: two of three runs read a clock-changes job only through this page (unread_jobs leads here,
+    # not to the status), and never saw large_jumps with each change's process. The job's row counts (as its status
+    # gives them, ROW_COUNTS_TOP) come first on its first page, with room kept for them.
+    counted = (await _row_counts(job_id, page.get("analysis"), [] if scan else whole, total)
+               if offset == 0 and page.get("analysis") in FIRST_PAGE_COUNTS else {})
+    fit_budget -= _sent_bytes(counted) if counted else 0
     if page.get("analysis") == "diff" and not offset and isinstance(page.get("summary"), dict) \
             and isinstance(page["summary"].get("by_folder"), list):  # cdexp 5fbcffc: room for the folders shown
         fit_budget -= _sent_bytes(_by_folder_cut(page["summary"], 0)[0].get("by_folder"))
@@ -13672,6 +13815,7 @@ async def cdexp_job_results(
     if columns:
         extra.update(_substance_left_out(page.get("analysis"), known, columns, shown, page.get("summary")))
         extra.update(_continued_left_out(page.get("analysis"), columns, shown))
+    extra.update(_continued_in_where(page.get("analysis"), where, shown))
     extra.update(_sticky_rows_note(page.get("analysis"), shown))
     if page.get("analysis") == "prefetch":  # round r1104, item 8
         extra.update(await _prefetch_files_note(job_id, known, columns, shown))
@@ -13775,7 +13919,7 @@ async def cdexp_job_results(
         while len(_plain_pages) > WHERE_PAGES_MAX:
             del _plain_pages[next(iter(_plain_pages))]
     out = {"_untrusted": UNTRUSTED, **{k: failures[k] for k in PARTIAL_TOP if k in failures}, **skipped, **failures,
-           **ahead, **burn, **page, "offset": offset, "rows": rows,
+           **ahead, **burn, **counted, **page, "offset": offset, "rows": rows,
            **extra, "next_offset": end if end < count else None}
     if extra.get("summary_given_before") and isinstance(out.get("summary"), dict):  # round r1110, item 7
         out["summary"] = {k: v for k, v in out["summary"].items() if k not in extra["summary_given_before"]}
