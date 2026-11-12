@@ -337,6 +337,15 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_probe_failed", {})  # review of 5c4129e: a probe that gave nothing, kept a while
 
 
+    # Backlog item 10: a hashed diff's excludes are sized only on a side cdexp will not root in a Time Machine backup
+    # folder, which the gate learns from the volume's root listing. The older tests' sides have none; test_tm_roots
+    # lists them.
+    async def no_tm_root(*_args):
+        return False
+
+    monkeypatch.setattr(srv, "_tm_root", no_tm_root)
+
+
 @pytest.fixture(scope="session")
 def cdexp_server(cdexp_env):
     server = CdexpServer(executable=str(CDEXP), env=cdexp_env)

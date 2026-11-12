@@ -630,6 +630,31 @@ before relying on it. When it was created, it matched an independent `ast` count
     read per row, which the Fields help says. With deleted "only", ls asks it on every scan page (every entry read).
   - Not done: total from the slack note's counts (the note's numbers are cdexp's, but total stays None while more
     follow, as for any folder).
+- **Backlog (2026-11-12): Time Machine diff roots** (backlog item 10; cdexp 47a3235's summary.roots, no feature;
+  `tests/test_tm_roots.py`; 33 mutants, all killed; the script is `item10/mutate.py` in the session scratchpad). With no
+  root_a or root_b, cdexp's diff compares a side from its Time Machine backup folder by itself (ops._diff_root: exactly
+  one live folder directly under the root matching TM_BACKUP_FOLDER, `/YYYY-MM-DD-HHMMSS.backup|previous|inprogress`,
+  case-sensitive), and its rows' paths, under and exclude are then relative to that folder.
+  - (a) The hashed diff's gate sizes a side's excludes only where `_tm_root` (this server's ls of "/", deleted false,
+    every page up to LS_SCAN_PAGES, the same regex copied as cdexp writes it, deleted and carved rows not counted) says
+    False; True or not known (an error, no index, a non-list answer, too many pages) takes nothing off, as a side given
+    a root already did, so the estimate stays an upper bound. conftest stubs `_tm_root` as False for the older tests.
+  - (b) A diff's results pages and finished job carry `roots` (cdexp's summary.roots) and ROOTS_NOTE where a root is not
+    "/" or was chosen: paths, under and exclude are relative to that side's folder, its path on the volume is the folder
+    followed by the row's path (what cdexp_stat, cdexp_read_file and cdexp_hash_files take), and which side's folder
+    cdexp chose itself (ROOTS_CHOSEN, fixed words). The diff help names summary.roots.
+  - (c) next_calls from a diff's rows (`_diff_groups`, shared by `_wanted_groups` and the per-file offer memory) put each
+    side's root back before its rows' paths (`_on_volume`: root + the relative path, the exact inverse of cdexp's
+    relative(), "/" giving the root): a volume path is what the triggers and per-file offers test, so a StickyNotes.snt
+    inside a backup folder or /Windows.old gets ELSEWHERE_NOTE (run with path), not a call that would read the live
+    default. Where a side's root is not known its rows are left out: an older cdexp's summary has no roots, so the root
+    options given are used, and a side given none is not known where cdexp's Time Machine note (TM_COMPARED_NOTE) says a
+    backup folder was compared. Per-file offers now remember each side's own files at its own place (a diff's B files
+    had been noted under A's place, the review of 9ea2e5c's P1, for diffs).
+  - sides_order is unaffected: it reads the disks and volumes (shadow-copy labels, acquired times), no row path.
+  - Not done: a rooted side is still sized by its whole volume, not its folder (an upper bound); burn_note, mail_note and
+    shadow_note on diff pages still read rows' relative paths (substring tests, which the folder does not change);
+    DIFF_NARROW_NOTE's exclude patterns are absolute (ROOTS_NOTE says they are relative on a rooted side).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

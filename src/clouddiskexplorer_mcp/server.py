@@ -3215,29 +3215,87 @@ MAIL_DIFF_MEANING = ("added: in {b} but not in {a}; removed: in {a} but not in {
 Wanted = list[tuple[list[str], set[str], Any, dict[str, int]]]
 
 
+# Backlog item 10 (2026-11-12): a diff side compared from a folder (root_a, root_b, or a Time Machine backup's folder
+# that cdexp chose itself) gives its rows' paths relative to that folder (cdexp's relative(): path[len(root):] or "/").
+# Such a path is no path of the volume, so a next_call or a per-file offer built from it would name another file, or
+# take a file inside the folder for one at cdexp's default place. Where the side's root is known, its rows are given
+# the root back (exact: root + the relative path, the inverse of cdexp's cut); where it is not known, they are left
+# out of offers. summary.roots (cdexp 47a3235) gives both roots; an older cdexp's are the root options given, and a
+# side given none is not known where cdexp's Time Machine note says a backup folder was compared.
+TM_COMPARED_NOTE = "a Time Machine backup is compared without"  # cdexp f44b238's note, when a root is a backup folder
+
+
+def _cdexp_root(root: Any) -> str:
+    """A root option as cdexp's _diff_root reads it: "/" + the root stripped of /, or "/" for none."""
+    return "/" + root.strip("/") if not _no_root(root) else "/"
+
+
+def _diff_roots(summary: Any, options: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The folders cdexp compared sides A and B from (after any older_first swap), None for a side not known."""
+    roots = summary.get("roots") if isinstance(summary, dict) else None
+    if isinstance(roots, dict) and isinstance(roots.get("a"), str) and isinstance(roots.get("b"), str):
+        return roots["a"], roots["b"]
+    given = [options.get("root_a"), options.get("root_b")]
+    if options.get("older_first"):
+        order = summary.get("sides_order") if isinstance(summary, dict) else None
+        swapped = order.get("swapped") if isinstance(order, dict) else None
+        if swapped is True:
+            given.reverse()
+        elif swapped is not False:
+            return None, None
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    backup = isinstance(notes, list) and any(isinstance(n, str) and n.startswith(TM_COMPARED_NOTE) for n in notes)
+    a, b = (None if backup and _no_root(root) else _cdexp_root(root) for root in given)
+    return a, b
+
+
+def _on_volume(rows: list[Any], root: str | None) -> list[Any]:
+    """A diff side's rows with their paths on the volume: the root put back before each path; none where the root is
+    not known."""
+    if root is None:
+        return []
+    if root == "/":
+        return rows
+    head = root.rstrip("/")
+    return [{**r, **{k: head + ("" if r[k] == "/" else r[k]) for k in PATH_FIELDS
+                     if isinstance(r.get(k), str) and r[k].startswith("/")}} if isinstance(r, dict) else r
+            for r in rows]
+
+
+def _diff_groups(rows: list[Any], job_id: str | None, summary: Any) -> list[tuple[list[Any], Any]] | None:
+    """A diff's rows as its two sides, (rows, place): A's ("-") at the job's own place (None), B's at the other_disk
+    and other_volume this server started it with, each with its paths on its volume (_on_volume); None where no row
+    names a place."""
+    options = _job_options.get(job_id or "", {})
+    # cdexp be15488: with into_images, rows inside a changed image read IMAGE#PATH, a path of no volume here.
+    rows = [r for r in rows if not (isinstance(r, dict) and str(r.get("detail") or "").startswith(INSIDE_IMAGE))]
+    side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "-"]
+    side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "-")]
+    groups = [(side_a, None), (side_b, (options.get("other_disk"), options.get("other_volume")))]
+    if options.get("older_first"):
+        # cdexp fbfe6f8: older_first may have swapped the sides, so that A is the other volume: the places follow
+        # summary.sides_order.swapped, and where that is not known no row names a place.
+        order = summary.get("sides_order") if isinstance(summary, dict) else None
+        swapped = order.get("swapped") if isinstance(order, dict) else None
+        run = _runs.get(job_id or "")
+        if swapped is True and run is not None:
+            groups = [(side_a, (options.get("other_disk"), options.get("other_volume"))),
+                      (side_b, (run[0], run[1]))]
+        elif swapped is not False:
+            return None
+    roots = _diff_roots(summary, options)
+    return [(_on_volume(group, root), place) for (group, place), root in zip(groups, roots)]
+
+
 def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = None, summary: Any = None,
                    also: tuple[str, ...] = ()) -> Wanted:
-    groups: list[tuple[list[Any], Any]] = [(rows, None)]
+    groups: list[tuple[list[Any], Any]] | None = [(rows, None)]
     if analysis == "mail-diff":  # messages of two volumes, not files of one: nothing here names a call's place
         return [([], set(), None, {})]
     if analysis == "diff":
-        options = _job_options.get(job_id or "", {})
-        # cdexp be15488: with into_images, rows inside a changed image read IMAGE#PATH, a path of no volume here.
-        rows = [r for r in rows if not (isinstance(r, dict) and str(r.get("detail") or "").startswith(INSIDE_IMAGE))]
-        side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "-"]
-        side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "-")]
-        groups = [(side_a, None), (side_b, (options.get("other_disk"), options.get("other_volume")))]
-        if options.get("older_first"):
-            # cdexp fbfe6f8: older_first may have swapped the sides, so that A is the other volume: the places follow
-            # summary.sides_order.swapped, and where that is not known no row names a place.
-            order = summary.get("sides_order") if isinstance(summary, dict) else None
-            swapped = order.get("swapped") if isinstance(order, dict) else None
-            run = _runs.get(job_id or "")
-            if swapped is True and run is not None:
-                groups = [(side_a, (options.get("other_disk"), options.get("other_volume"))),
-                          (side_b, (run[0], run[1]))]
-            elif swapped is not False:
-                return [([], set(), None, {})]
+        groups = _diff_groups(rows, job_id, summary)
+        if groups is None:
+            return [([], set(), None, {})]
     out: Wanted = []
     for i, (group, place) in enumerate(groups):
         whys, elsewhere = _wanted_kinds(group, analysis, summary if place is None else None)
@@ -3335,7 +3393,10 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                 call = {**call, "why": f"{call['why']}. {narrower}"}
         calls.append(call)
 
-    async def offer(why: str, at_disk: str, at_volume: str, counts: dict[str, Any]) -> None:
+    # Backlog item 10: the files behind per-file offers are each group's own (a diff's side, its paths on its volume).
+    group_rows = [g for g, _ in _diff_groups(rows, job_id, summary) or []] if analysis == "diff" else [rows]
+
+    async def offer(why: str, at_disk: str, at_volume: str, counts: dict[str, Any], rows: list[Any]) -> None:
         if not await _fits(why, at_disk, at_volume):
             return
         if why in ("journal-burn", "burns"):
@@ -3358,7 +3419,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
 
     try:
         features = await _features() or []
-        for whys, elsewhere, place, counts in wanted:
+        for i, (whys, elsewhere, place, counts) in enumerate(wanted):
             whys = _burn_whys([w for w in whys if _why_declared(w, features)], features)
             if place is None and analysis is not None:  # round 26: the google-drive job offered google-drive
                 whys = [w for w in whys if NEXT_KIND.get(w, w) != analysis or w in OWN_KIND_WHYS]
@@ -3376,7 +3437,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                 for why in whys:
                     with _waiting_watch() as seen:
                         marks = len(calls), len(instead)
-                        await offer(why, at_disk, at_volume, counts)
+                        await offer(why, at_disk, at_volume, counts, group_rows[i] if i < len(group_rows) else [])
                     if seen:  # items 18 and 22: decided on a check cdexp refused as source_waiting: left out
                         del calls[marks[0]:], instead[marks[1]:]
                         out["offers_waiting_note"] = OFFERS_WAITING_NOTE
@@ -10915,6 +10976,10 @@ _help_more("diff", (
     "is. Such a bound orders the sides only when its image was acquired before the other side's exact time; two "
     "inner disks, or one whose image was acquired after the other side, are not ordered (older null), and "
     "images_older (A or B) says only which image was acquired first: no order of the sides themselves."))
+_help_more("diff", (
+    "With cdexp 47a3235+ summary.roots gives the folder each side was compared from (\"/\" the whole volume) and "
+    "a_chosen, b_chosen where diff chose a Time Machine backup's folder itself: rows' paths, under and exclude are "
+    "relative to those folders, so put the folder before a row's path to read its file."))
 _help_more("persistence", (
     "With persistence-linux (cdexp d0478a2+), on a Linux root: kind cron job, cron setting (a crontab's SHELL=, "
     "LD_PRELOAD= and the like), cron script, anacron job, at job, systemd unit (every Exec setting, past 64 cut with a count of the rest, "
@@ -11363,6 +11428,36 @@ def _no_root(root: Any) -> bool:
     return not (isinstance(root, str) and root.strip("/"))
 
 
+# Backlog item 10 (2026-11-12): with no root_a or root_b, cdexp's diff compares a Time Machine backup volume from its
+# backup folder by itself (ops._diff_root: the live folders directly under the root whose names TM_BACKUP_FOLDER
+# matches, when there is exactly one), and its excludes then match paths relative to that folder. The same test, as
+# cdexp writes it (case-sensitive, Unicode digits, match with $), on this server's listing of the volume's root.
+TM_BACKUP_FOLDER = re.compile(r"^/\d{4}-\d{2}-\d{2}-\d{6}\.(backup|previous|inprogress)$")
+
+
+async def _tm_root(disk: str, volume: str) -> bool | None:
+    """Whether cdexp's diff, given no root for this side, would compare it from a Time Machine backup folder: exactly
+    one live folder directly under the root named as TM_BACKUP_FOLDER matches. None where the listing is not known (an
+    error, no index, more pages than LS_SCAN_PAGES)."""
+    found = 0
+    offset = 0
+    try:
+        for _ in range(LS_SCAN_PAGES):
+            rows, headers = await client.get("disks", disk, "volumes", volume, "ls",
+                                             params={"path": "/", "deleted": False, "limit": LS_MAX, "offset": offset})
+            if not isinstance(rows, list):
+                return None
+            found += sum(1 for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")
+                         and not r.get("carved") and isinstance(r.get("path"), str)
+                         and TM_BACKUP_FOLDER.match(r["path"]))
+            if headers.get("X-Cdexp-Truncated") != "1" or not rows:
+                return found == 1
+            offset += len(rows)
+    except Exception:  # noqa: BLE001 - an estimate only: not known, so nothing is taken off
+        return None
+    return None
+
+
 async def _source_waits(disk: str) -> bool:
     """Whether cdexp is waiting out an outage of the disk's source now (GET /api/disks/{disk}'s source_waiting, cdexp
     722dce2); False where that is not known."""
@@ -11392,9 +11487,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
     # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b), so on
-    # such a side an absolute path tells nothing; nothing is taken off there.
+    # such a side an absolute path tells nothing; nothing is taken off there. Backlog item 10: nor on a side cdexp
+    # roots in its Time Machine backup folder itself, nor where that is not known.
     roots = [options.get("root_a"), options.get("root_b")]
-    left_out = [await _excluded_bytes(d, v, excludes) if excludes and _no_root(root) else 0
+    left_out = [await _excluded_bytes(d, v, excludes)
+                if excludes and _no_root(root) and await _tm_root(d, v) is False else 0
                 for (d, v), root in zip(sides, roots)]
     sizes = [max(0, size - out) for size, out in zip(sizes, left_out)]
     if max(sizes) <= COST_LARGE:
@@ -13094,6 +13191,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out.update(await _job_next_calls(str(job.get("id")), job.get("disk"), job.get("volume"), analysis,
                                      page.get("summary")))
     out.update(_diff_unread(analysis, page.get("summary")))
+    out.update(_roots_shown(analysis, page.get("summary")))  # backlog item 10
     out.update(_diff_noise_counts(analysis, page.get("summary")))
     out.update(_images_older(analysis, page.get("summary")))
     if analysis == "google-drive" and _has_rows(page.get("total")):  # review of 92e87d8 (D1): a job with rows
@@ -15333,6 +15431,7 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
         out["narrow_note"] = DIFF_NARROW_NOTE
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
+    out.update(_roots_shown(page.get("analysis"), page.get("summary")))  # backlog item 10
     out.update(_diff_noise_counts(page.get("analysis"), page.get("summary")))
     out.update(_images_older(page.get("analysis"), page.get("summary")))
     if page.get("analysis") in ("diff", "mail-diff") and not offset and tagged in _runs \
@@ -15488,6 +15587,30 @@ DIFF_UNREAD_NOTE = ("the summary's unread_directories (each with the side, A or 
                     "left out of this comparison: not_compared counts the entries under them, which are neither added, "
                     "removed nor the same. Rebuild that side's index with cdexp_index_volume rebuild: true, then run "
                     "the diff again")
+
+
+# Backlog item 10 (cdexp 47a3235): summary.roots, where each side was compared from ("/" the whole volume) and whether
+# diff chose it itself (a Time Machine backup's folder, with no root_a or root_b). Rows' paths, under and exclude are
+# relative to those folders, which only a note of cdexp's said; an agent reading a row's file needs its volume path.
+ROOTS_NOTE = ("roots gives the folder each side was compared from (a for side A, b for side B; \"/\" is the whole "
+              "volume). Every row's path, and under and exclude, are relative to that side's folder: a row's path on "
+              "its volume is the folder followed by the row's path, and that is the path cdexp_stat, cdexp_read_file, "
+              "cdexp_hash_files and the other tools take{chosen}")
+ROOTS_CHOSEN = (". cdexp chose {sides} folder itself (a Time Machine backup's folder, as no root_a or root_b was "
+                "given): an exclude or under for that side names paths inside it")
+ROOTS_SIDES = {("a",): "side A's", ("b",): "side B's", ("a", "b"): "both sides'"}
+
+
+def _roots_shown(analysis: Any, summary: Any) -> dict[str, Any]:
+    """summary.roots and ROOTS_NOTE for a diff with a side compared from a folder (or one cdexp chose); {} else."""
+    roots = summary.get("roots") if analysis == "diff" and isinstance(summary, dict) else None
+    if not isinstance(roots, dict):
+        return {}
+    chosen = tuple(side for side in ("a", "b") if roots.get(f"{side}_chosen") is True)
+    if not chosen and all(roots.get(side) == "/" for side in ("a", "b")):
+        return {}
+    return {"roots": roots, "roots_note": ROOTS_NOTE.format(
+        chosen=ROOTS_CHOSEN.format(sides=ROOTS_SIDES[chosen]) if chosen else "")}
 
 
 def _diff_unread(analysis: Any, summary: Any) -> dict[str, str]:
