@@ -474,9 +474,15 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + OPEN_FAILED_NOTE
     elif exc.code == SOURCE_WAITING:
         text += "; " + _source_waiting_note(exc.extra.get("retry_after"))
-    elif exc.code == "not_found" and exc.extra.get("unread") is True:  # cdexp 52aa865, unread-flag
+    elif _unread_404(exc):  # cdexp 52aa865, unread-flag
         text += "; " + NOT_FOUND_UNREAD_NOTE
     return text
+
+
+def _unread_404(exc: Any) -> bool:
+    """Whether cdexp's error is a 404 not_found for a path under a folder its index build could not read (cdexp
+    52aa865, df59af5: "unread": true): the path is missing from the index, not known to be absent from the volume."""
+    return isinstance(exc, CdexpApiError) and exc.code == "not_found" and exc.extra.get("unread") is True
 
 
 # Backlog (2026-11-12), items 18 and 22: cdexp a8fe9d0 (raw-lock-per-chunk: a volume's bytes, and raw with a volume, the
@@ -641,7 +647,13 @@ DISK_WAITING_NOTE = ("source_waiting: a read of this disk's source failed and cd
 READS_RECOVERED_NOTE = ("reads_recovered: this many of the job's reads failed and then succeeded after cdexp waited "
                         "out an outage of the source, so what they held is in the results")
 DISK_WAITING_ERROR = ("cdexp is waiting out an outage of disk {disk!r}'s source, so its volumes are not listed just "
-                      "now: try again in a few minutes (cdexp_disk_info says when source_waiting is gone)")
+                      "now. {retry} (cdexp_disk_info says when source_waiting is gone)")
+
+
+def _disk_waiting_error(disk: str, info: Any = None) -> str:
+    """DISK_WAITING_ERROR, with when to try again where cdexp's disk answer gives retry_after (backlog item 39)."""
+    after = info.get("retry_after") if isinstance(info, dict) else None
+    return DISK_WAITING_ERROR.format(disk=disk, retry=_retry_words(after))
 
 
 def _layout_skipped(info: Any) -> bool:
@@ -653,11 +665,17 @@ def _layout_skipped(info: Any) -> bool:
 async def _layout_unknown(disk: str) -> bool:
     """Whether GET /api/disks/{disk} leaves the volumes out just now (_layout_skipped); False where cdexp does not
     answer (that is the caller's own error to meet)."""
+    return await _skipped_info(disk) is not None
+
+
+async def _skipped_info(disk: str) -> dict[str, Any] | None:
+    """GET /api/disks/{disk}'s answer where it leaves the volumes out just now (_layout_skipped), for its retry_after;
+    None otherwise, or where cdexp does not answer."""
     try:
         info, _ = await client.get("disks", disk)
     except (CdexpApiError, CdexpStartError):
-        return False
-    return _layout_skipped(info)
+        return None
+    return info if _layout_skipped(info) else None
 
 
 def _job_out(job: Any, generation: int) -> Any:
@@ -815,6 +833,10 @@ ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here ca
                   "volume's. Rebuild the index with cdexp_index_volume rebuild: true, then ask again")
 
 
+ETC_UNREAD_WHY = "/etc lies in a folder the build could not read, so it is missing from the index"
+UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
+                     "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
+                     "index with cdexp_index_volume rebuild: true")
 ETC_WAITING_NOTE = ("cdexp is waiting out an outage of this disk's source just now (cdexp_disk_info's source_waiting), "
                     "so this volume's file system and what this answer could read are not known: an absence here is "
                     "not known to be the volume's. Ask again once the source answers")
@@ -837,8 +859,11 @@ async def _etc_doubt(disk: str, volume: str) -> dict[str, Any]:
     if why is None:
         try:
             entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": "/etc"})
-        except CdexpApiError:
-            return {}
+        except CdexpApiError as exc:
+            if not _unread_404(exc):
+                return {}
+            # Backlog item 39: /etc is missing from the index under a folder its build could not read.
+            return {"etc_note": ETC_DOUBT_NOTE.format(why=ETC_UNREAD_WHY)}
         if not (isinstance(entry, dict) and entry.get("kind") == "other"):
             return {}
         why = "/etc is an entry of kind other, not a folder: its read may have failed"
@@ -3116,7 +3141,9 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                             entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
                                                         params={"path": path})
                         except CdexpApiError as exc:
-                            if exc.code == "not_found":
+                            # Backlog item 39: a 404 under a folder the index build could not read (unread) is no
+                            # absence: raised, so the check is unknown (None, not cached) and decides no offer.
+                            if exc.code == "not_found" and not _unread_404(exc):
                                 continue
                             raise
                         if isinstance(entry, dict) and entry.get("kind") == "file":
@@ -3181,7 +3208,7 @@ async def _captures_among(disk: str, volume: str, paths: list[str]) -> list[str]
             finally:
                 await stream.aclose()
         except CdexpApiError as exc:
-            failed = failed or exc.code != "not_found"
+            failed = failed or exc.code != "not_found" or _unread_404(exc)  # unread: not known gone (item 39)
             continue  # this one cannot be read: another may be a capture
         except ToolError:
             failed = True
@@ -3326,6 +3353,7 @@ TM_COMPARED_NOTE = "a Time Machine backup is compared without"  # cdexp f44b238'
 # GET .../diff-root, where diff would compare a volume from (its own rule, ops._diff_root), before any job.
 DIFF_SUMMARY_ROOTS = "diff-summary-roots"
 DIFF_ROOT_ROUTE = "diff-root-route"
+DIFF_ROOT_BYTES = "diff-root-bytes"  # backlog item 38, cdexp d99a49b: diff-root's files and bytes
 
 
 def _cdexp_root(root: Any) -> str:
@@ -4784,7 +4812,9 @@ async def cdexp_find(
             await client.get("disks", disk, "volumes", volume, "entry", params={"path": under})
             result["under_note"] = "the folder exists; nothing in it matches"
         except CdexpApiError as exc:
-            if exc.code == "not_found":
+            if _unread_404(exc):  # backlog item 39: missing from the index, not known to be absent
+                result["under_note"] = UNDER_UNREAD_NOTE
+            elif exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
     if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
         fs_type = await _fs_type(disk, volume)
@@ -5275,6 +5305,7 @@ class _Watch:
         self.after: int | None = None  # cdexp's retry_after beside the waiting text (backlog item 31)
         self.polled: float | None = None
         self.declared: bool | None = None
+        self.said_waiting = False  # whether cdexp said the source waits at any time (backlog item 20)
 
     @property
     def stalled(self) -> bool:
@@ -5306,8 +5337,18 @@ class _Watch:
             text = info.get("source_waiting")
             self.waiting = _scrub_all(str(text))[:STALL_TEXT_MAX] if text else None
             self.after = _retry_after(info.get("retry_after"))
+            self.said_waiting = self.said_waiting or bool(self.waiting)
         except Exception:  # noqa: BLE001 - a poll never fails the call
             pass
+
+    def waited(self) -> dict[str, Any]:
+        """Backlog item 20: for a result whose read waited STALL_SECONDS or more for one chunk, however it ended (a
+        search that waited out an outage and then finished said nothing of it): the longest wait, in whole seconds, and
+        fixed words; whether cdexp said meanwhile that the source waited."""
+        if not self.stalled:
+            return {}
+        return {"read_waited_seconds": int(self.longest),
+                "read_waited_note": READ_WAITED_NOTE + (READ_WAITED_SOURCE if self.said_waiting else "")}
 
     def fields(self) -> dict[str, Any]:
         """For a stop at max_seconds or a timeout while the source waited."""
@@ -5325,8 +5366,15 @@ class _Watch:
         text = exc.extra.get(SOURCE_WAITING)
         self.waiting = (_scrub_all(str(text))[:STALL_TEXT_MAX] if text else None) or SOURCE_WAITING_UNSAID
         self.after = _retry_after(exc.extra.get("retry_after"))
+        self.said_waiting = True
 
 
+READ_WAITED_NOTE = ("read_waited_seconds: this call's read waited this long, at most, for one piece of the source's "
+                    "bytes, and then went on (cdexp waits out an outage of a disk's source, up to about 4 minutes, "
+                    "before it gives up): what was read is reported as usual, but the call's time says nothing of the "
+                    "disk's pace")
+READ_WAITED_SOURCE = "; cdexp said meanwhile that the disk's source was waiting out an outage"
+READ_WAITED_MAX = READ_WAITED_NOTE + READ_WAITED_SOURCE  # the longest, for the room a page keeps
 SOURCE_WAITING_UNSAID = "another read of this disk waits out an outage of its source (cdexp did not say what for)"
 
 
@@ -5487,8 +5535,9 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
                         "recovered: that job is of another volume than the one searched (its offsets are its "
                         "volume's): search that volume, or the whole disk with volume empty")
     base = None if volume else await _volume_start(disk, label)
-    if not volume and base is None and await _layout_unknown(disk):
-        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))  # backlog 2026-11-12: not known now, not unknown
+    skipped = None if volume or base is not None else await _skipped_info(disk)
+    if skipped is not None:
+        raise ToolError(_disk_waiting_error(disk, skipped))  # backlog 2026-11-12: not known now, not unknown
     if not volume and base is None:
         raise ToolError("recovered: where that job's volume starts on the disk is not known: search the volume "
                         "itself")
@@ -6152,39 +6201,103 @@ def _looks_utf16(head: bytes) -> bool:
     return len(head) >= 64 and odd.count(0) * 2 > len(odd) and (len(even) - even.count(0)) * 2 > len(even)
 
 
+SEARCH_FILE_TICKET_TIMEOUT = ("cdexp did not issue the file's download within {seconds:.1f} s (max_seconds), so nothing "
+                              "was searched: another read of this disk may hold its volume (a cdexp before a8fe9d0 "
+                              "queues a read behind one that waits out an outage of the disk's source). Try again in a "
+                              "few minutes, or raise max_seconds")
+SEARCH_FILE_NOTHING_READ = ("nothing of the file was read within max_seconds: the read waited {waited:.0f} s for its "
+                            "first bytes. Try again in a few minutes, or raise max_seconds")
+CUT_STOPS = ("cap", "max_seconds", "read_error")  # a scan that ended before the file did
+SEARCH_FILES_SECONDS_DEFAULT, SEARCH_FILES_SECONDS_MAX = 300, 3600  # also cdexp_search_bytes's and cdexp_search_file's
+SEARCH_FILE_NOTES = {
+    "max_seconds": ("stopped at max_seconds after scanned_bytes without reaching the end; raise max_seconds. No match "
+                    "in the part read says nothing about the rest"),
+    "read_error": ("stopped at a read error: the download was cut off after scanned_bytes (read_error is cdexp's code), "
+                   "and every match decided before the cut is reported; nothing after it is known. Search again (a "
+                   "source read over a network can answer again shortly)"),
+}
+
+
 async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns: list[textutil.Needle], context: int,
                          max_matches: int, scan_max_bytes: int, count_only: bool = False, distinct: bool = False,
-                         groups: bool = False,
-                         watch: _Watch | None = None) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
+                         groups: bool = False, watch: _Watch | None = None,
+                         deadline: float | None = None) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
     """Search one file's download (body: the download-ticket request) as a stream: bytes scanned, whether the end
     was reached, why the search stopped early (max_matches, scan_max_bytes, or None), the matches, and more:
     `utf16` (the file's start looks like UTF-16LE text), and with count_only the Searcher (its counts, and with
-    distinct its distinct texts) and `counted_before` (every match starting before it is counted)."""
-    ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+    distinct its distinct texts) and `counted_before` (every match starting before it is counted).
+
+    Backlog item 19 (cdexp_search_file): with `deadline` (time.monotonic) and `watch`, the call is bounded. The ticket's
+    POST is given up past it (at least PRE_STREAM_MIN_SECONDS); between chunks, the scan stops once it passed; a wait
+    for a chunk ends there too once bytes came, or once it is a stall (_watched). A stop gives what was decided before it
+    (stopped "max_seconds"), as at scan_max_bytes. A download cut off after bytes came (cdexp's read_failed, or the
+    client's read timeout) gives the same (stopped "read_error", more["read_error"] its code): no read again from the cut
+    (download-range could do it; a later item). Nothing read by then is the call's error, as before. Without deadline
+    (cdexp_search_files, which bounds its run between files), a stall past the watch's deadline raises _StallStop and
+    every cut is raised, as before."""
+    post = client.post("disks", disk, "volumes", volume, "download-ticket", body=body)
+    if deadline is None:
+        ticket = _ticket(await post)
+    else:
+        given = max(PRE_STREAM_MIN_SECONDS, deadline - time.monotonic())
+        try:
+            async with asyncio.timeout(given):
+                ticket = _ticket(await post)
+        except TimeoutError:
+            waited = watch or _Watch(disk)
+            await waited.poll()
+            raise ToolError(SEARCH_FILE_TICKET_TIMEOUT.format(seconds=given) + waited.words()) from None
     searcher = textutil.Searcher(patterns, context, max_matches, count_only=count_only or distinct,
                                  distinct=distinct, groups=groups)
     head = bytearray()
+    fed = 0
 
     def work(chunk: bytes) -> None:
+        nonlocal fed
+        fed += len(chunk)
         if len(head) < UTF16_HEAD:
             head.extend(chunk[:UTF16_HEAD - len(head)])
         searcher.feed(chunk)
 
+    def stop() -> str | None:
+        if searcher.full:
+            return "max_matches"
+        if deadline is not None and time.monotonic() > deadline:
+            return "max_seconds"
+        return None
+
+    more: dict[str, Any] = {}
+    if deadline is not None and watch is not None:
+        watch.deadline, watch.moved = deadline, lambda: fed > 0
     chunks = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
-    scanned, reached_end, why = await _scan(chunks if watch is None else _watched(chunks, watch), work,
-                                            scan_max_bytes, lambda: "max_matches" if searcher.full else None)
+    try:
+        scanned, reached_end, why = await _scan(chunks if watch is None else _watched(chunks, watch), work,
+                                                scan_max_bytes, stop)
+    except _StallStop:
+        if deadline is None:
+            raise
+        if not fed:
+            raise ToolError(SEARCH_FILE_NOTHING_READ.format(waited=watch.longest if watch else 0)
+                            + (watch.words() if watch else "")) from None
+        scanned, reached_end, why = fed, False, "max_seconds"
+    except CdexpApiError as exc:
+        if deadline is None or not fed or exc.code not in ("read_failed", "timeout"):
+            raise
+        scanned, reached_end, why = fed, False, "read_error"
+        more["read_error"] = exc.code
+    cut = why in CUT_STOPS
     stopped = "scan_max_bytes" if why == "cap" else why
-    more: dict[str, Any] = {"utf16": _looks_utf16(bytes(head))}
+    more["utf16"] = _looks_utf16(bytes(head))
     if count_only or distinct:
         # At a cut, the matches still undecided are left uncounted (bytes past the cut could change them): every
         # match before counted_before is counted, exactly as over the whole file, and none after it.
-        if why != "cap":
+        if not cut:
             await asyncio.to_thread(searcher.feed, b"", True)
-        more.update(searcher=searcher, counted_before=None if why != "cap" else min(searcher.next.values()))
+        more.update(searcher=searcher, counted_before=min(searcher.next.values()) if cut else None)
         return scanned, reached_end, stopped, [], more
     await asyncio.to_thread(searcher.feed, b"", True)  # releases matches still waiting for their after-context
     matches = searcher.matches[:max_matches]
-    if why == "cap":
+    if cut:
         # The scan ended at a cut, not at the file's end: a match that bytes past the cut could still change ($,
         # lookahead, a greedy run, a longer literal starting before it) is left out, with all after it, so what is
         # reported is exactly the start of the whole file's matches.
@@ -6192,7 +6305,9 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
         matches = sorted(matches, key=lambda m: m["offset"])
         sure = next((i for i, m in enumerate(matches) if m["offset"] + m["length"] + hold > scanned), len(matches))
         if sure < len(matches):
-            return scanned, reached_end, "scan_max_bytes", matches[:sure], more
+            return scanned, reached_end, stopped, matches[:sure], more
+    if why in ("max_seconds", "read_error"):
+        return scanned, reached_end, stopped, matches, more  # the time or the cut ended it, whatever the matches
     if searcher.overflow or (searcher.full and not reached_end):
         stopped = "max_matches"
     elif stopped == "max_matches":
@@ -6239,6 +6354,9 @@ async def cdexp_search_file(
     groups: Annotated[bool, Field(description=(
         "regex: each match also gives its capture groups (at most 32; 4096 characters of them in all, then "
         "groups_cut)"))] = False,
+    max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
+        "Stop reading after this many seconds (default 300), with what was decided by then"))]
+        = SEARCH_FILES_SECONDS_DEFAULT,
 ) -> dict[str, Any]:
     """Search inside one file (a log, a registry hive, a pagefile, a mailbox, a virtual disk) for text,
     reading it as a stream: each match's byte offset, the form it was found in, and context. Read around an
@@ -6259,22 +6377,32 @@ async def cdexp_search_file(
         body["stream"] = stream
     if variant:
         body["variant"] = variant
+    # Backlog item 19: bounded by max_seconds from here, the ticket's POST and each wait for a chunk too (_watched).
+    watch = _Watch(disk)
     scanned, reached_end, stopped, matches, more = await _search_stream(
-        disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups)
+        disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups,
+        watch=watch, deadline=time.monotonic() + max_seconds)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped,
                               **await _text_logs_note([path]), **_latin1_note(pattern, encodings),
                               **_escape_pattern_note(pattern, regex)}
+    if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
+        result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
+    if stopped in SEARCH_FILE_NOTES:
+        result.update(watch.fields())
+    result.update(watch.waited())  # backlog item 20: a wait of STALL_SECONDS or more, however the search ended
     searcher = more.get("searcher")
     if regex and more["utf16"] and not (sum(searcher.counts.values()) if searcher else matches):
         result["utf16_note"] = REGEX_UTF16_NOTE
     if searcher is not None:
-        return _counted(result, searcher, more["counted_before"], max_matches, scan_max_bytes)
+        return _counted(result, searcher, more["counted_before"], max_matches, scan_max_bytes, stopped)
     if stopped == "max_matches":
         result["note"] = "stopped at max_matches: there may be more after the last match; raise max_matches"
     elif stopped == "scan_max_bytes":
         result["note"] = (f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it. "
                           "No match in the part read says nothing about the rest")
+    elif stopped in SEARCH_FILE_NOTES:
+        result["note"] = SEARCH_FILE_NOTES[stopped]
     result["matches"] = _fit(matches, PAGE_BUDGET - _size(result) - 500)
     if len(result["matches"]) < len(matches):
         result["note"] = "more matches than fit a page: lower context or max_matches"
@@ -6288,13 +6416,14 @@ DISTINCT_CUT_NOTE = (f"a match longer than {textutil.DISTINCT_KEY} bytes is told
 
 
 def _counted(result: dict[str, Any], searcher: textutil.Searcher, counted_before: int | None, top: int,
-             scan_max_bytes: int) -> dict[str, Any]:
+             scan_max_bytes: int, stopped: str | None = "scan_max_bytes") -> dict[str, Any]:
     """cdexp_search_file's answer for count_only or distinct: counts per encoding, and the most frequent texts."""
     result.update(count=sum(searcher.counts.values()), counts=searcher.counts, **_by_pattern(searcher))
     if counted_before is not None:
         result["counted_before"] = counted_before
-        result["note"] = (f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it. "
-                          "The counts are of the matches starting before counted_before")
+        why = (SEARCH_FILE_NOTES[stopped] if stopped in SEARCH_FILE_NOTES else
+               f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it")
+        result["note"] = why + ". The counts are of the matches starting before counted_before"
     if searcher.distinct is None:
         return result
     ranked = sorted(searcher.distinct.items(), key=lambda kv: (-kv[1][0], kv[1][1]))
@@ -6313,7 +6442,6 @@ def _counted(result: dict[str, Any], searcher: textutil.Searcher, counted_before
     return result
 
 
-SEARCH_FILES_SECONDS_DEFAULT, SEARCH_FILES_SECONDS_MAX = 300, 3600  # also cdexp_search_bytes's
 SEARCH_BYTES_MAX = 16 << 30
 SEARCH_BYTES_MATCHES_DEFAULT, SEARCH_BYTES_MATCHES_MAX = 50, 2000
 SEARCH_BYTES_ALIGN_MAX = 1 << 20
@@ -6631,7 +6759,8 @@ async def cdexp_search_bytes(
                                 "note": max(SEARCH_BYTES_NOTES.values(), key=len), "not_seen": SEARCH_BYTES_NOT_SEEN,
                                 "recovered_job": "1-" + "9" * 20, "recovered_note": RECOVERED_HINT_NOTE,
                                 "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
-                                "source_waiting_note": STALL_WAITING_NOTE_MAX, "matches": []}) - 200
+                                "source_waiting_note": STALL_WAITING_NOTE_MAX, "read_waited_seconds": 1 << 20,
+                                "read_waited_note": READ_WAITED_MAX, "matches": []}) - 200
     seen = zeros = used = sized = 0
     began = time.monotonic()
     deadline = began + max_seconds
@@ -6744,6 +6873,7 @@ async def cdexp_search_bytes(
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
     if stopped in ("max_seconds", "read_error"):
         result.update(watch.fields())
+    result.update(watch.waited())  # backlog item 20: a wait of STALL_SECONDS or more, even where the search finished
     if owners is not None and matches:
         result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
     if place is not None and matches:
@@ -9214,7 +9344,7 @@ async def cdexp_unlock(
     if not image:
         info, _ = await client.get("disks", disk)
         if _layout_skipped(info):
-            raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
+            raise ToolError(_disk_waiting_error(disk, info))
         if not any(v.get("label") == volume for v in info.get("volumes", [])):
             raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     what = f"the disk image \"{disk}\"" if image else f"volume {volume} of disk \"{disk}\""
@@ -9318,7 +9448,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
     info, _ = await client.get("disks", disk)
     if _layout_skipped(info):
         # Backlog 2026-11-12: its file system is not known now, and triage would answer as if it were not NTFS.
-        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
+        raise ToolError(_disk_waiting_error(disk, info))
     fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
     # What the volume records about itself: its notes are where a reformat shows ("formatted again ... try
     # fat-orphans"), and its fs_type is the only one for an at:OFFSET volume, which the layout does not list.
@@ -11625,20 +11755,26 @@ def _taken_off(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
+async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/") -> int:
     """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
     each shows them; 0 where none is known. Backlog item 11: where cdexp declares find-allocated, each file's
     allocated (the bytes its runs take on the volume, which is what hashing it reads), asked for only in these finds,
     and nothing where it is null (resident, or not known), so the volume less them stays an upper bound on what the diff
-    reads; else its size, as before (a sparse or compressed file's can be more than it holds)."""
-    allocated = await _declared(FIND_ALLOCATED)
+    reads; else its size, as before (a sparse or compressed file's can be more than it holds).
+    Backlog item 38: with root a folder (a side compared from it), the patterns are matched as cdexp matches them there,
+    against each path relative to the folder (path[len(root):]), and each file's logical size is taken off, never its
+    allocated: what it is taken off is cdexp's sum of logical sizes, so taking off more than a file adds to it could
+    bring the estimate under what the diff reads."""
+    head = "" if root == "/" else root.rstrip("/")
+    allocated = not head and await _declared(FIND_ALLOCATED)
     extra = {"allocated": 1} if allocated else None
     paths: dict[str, int] = {}
     for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
         under, name = _exclude_find(pattern)
         excluded = _exclude_test(pattern)
         try:
-            rows, truncated, _ = await _select(disk, volume, name, "exclude", under, ["file"], "", extra=extra)
+            rows, truncated, _ = await _select(disk, volume, name, "exclude", (head + under).rstrip("/") or "/"
+                                               if head else under, ["file"], "", extra=extra)
         except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
             continue
         if truncated:
@@ -11648,19 +11784,46 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
             size = _taken_off(r.get("allocated" if allocated else "size"))  # null allocated: nothing taken off
             if r.get("stream") or size is None:
                 continue
-            if excluded(path):
+            if head and not path.startswith(head + "/"):
+                continue  # not under the folder: not in what cdexp's total counts
+            if excluded(path[len(head):] if head else path):
                 paths[path] = size
     return sum(paths.values())
 
 
-def _side_sized(side: str, root: str | None, folder: int | None) -> str:
-    """What a hashed diff's refusal counted for a side not compared from its whole volume (backlog item 36)."""
+async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | None:
+    """Backlog item 38 (cdexp d99a49b, diff-root-bytes): the logical sizes' sum of the live files under the folder a
+    diff side is compared from, as GET .../diff-root gives it (from the index, with no row limit; a hard-linked file once
+    per name, so an upper bound); None where cdexp does not declare it, the answer names another root, or bytes is not a
+    non-negative integer."""
+    if not await _declared(DIFF_ROOT_BYTES):
+        return None
+    try:
+        answer = await _root_route(disk, volume, given)
+    except Exception:  # noqa: BLE001 - an estimate only: not known
+        return None
+    if not isinstance(answer, dict) or answer.get("root") != root:
+        return None
+    return _taken_off(answer.get("bytes"))
+
+
+def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool = False, off: int = 0) -> str:
+    """What a hashed diff's refusal counted for a side not compared from its whole volume (backlog item 36), and on
+    what basis (backlog item 38): with by_route (cdexp declares diff-root-bytes), cdexp's total for the folder, or the
+    whole volume where it gave none; else one find under the folder, or the whole volume where it was cut off."""
     if root == "/":
         return ""
     if root is None:
         return f" Where side {side} is compared from is not known: its whole volume is counted, an upper bound."
+    if folder is not None and by_route:
+        less = f", less the {off} bytes of files its excludes leave out" if off else ""
+        return (f" Side {side} is compared from a folder: its files are counted by cdexp's total of their sizes under "
+                f"it (each hard link's name counted, an upper bound){less}.")
     if folder is not None:
         return f" Side {side} is compared from a folder: only that folder's files are counted."
+    if by_route:
+        return (f" Side {side} is compared from a folder whose total cdexp did not give: its whole volume is counted, "
+                "an upper bound.")
     return (f" Side {side} is compared from a folder whose files one find could not list whole: its whole volume is "
             "counted, an upper bound.")
 
@@ -11806,11 +11969,29 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     # excludes' files taken off; one compared from a folder is sized by that folder's live files (one find under it,
     # less those its excludes name, relative to it), or by its whole volume where cdexp's limit cut that find off or it
     # failed; a side whose root is not known is sized by its whole volume. Each stays an upper bound.
-    roots = [await _tm_root(d, v, given) for (d, v), given in zip(sides, (options.get("root_a"), options.get("root_b")))]
+    given = (options.get("root_a"), options.get("root_b"))
+    roots = [await _tm_root(d, v, g) for (d, v), g in zip(sides, given)]
     left_out = [await _excluded_bytes(d, v, excludes) if excludes and root == "/" else 0
                 for (d, v), root in zip(sides, roots)]
-    in_folder = [await _folder_bytes(d, v, root, excludes) if root not in (None, "/") else None
-                 for (d, v), root in zip(sides, roots)]
+    # Backlog item 38: where cdexp declares diff-root-bytes, a folder side is sized by cdexp's own total for it (no
+    # row limit), less the files its excludes leave out where one find each lists them; the capped find under the
+    # folder is kept for an older cdexp only. A total not given counts the whole volume.
+    by_route = await _declared(DIFF_ROOT_BYTES)
+    in_folder: list[int | None] = []
+    taken: list[int] = []
+    for (d, v), root, g in zip(sides, roots, given):
+        off = 0
+        if root in (None, "/"):
+            folder = None
+        elif by_route:
+            folder = await _root_bytes(d, v, g, root)
+            if folder is not None and excludes:
+                off = await _excluded_bytes(d, v, excludes, root)
+                folder = max(0, folder - off)
+        else:
+            folder = await _folder_bytes(d, v, root, excludes)
+        in_folder.append(folder)
+        taken.append(off)
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
@@ -11828,7 +12009,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
              for (d, v), place, rate in zip(sides, places, rates)]
     less = (f", less the {left_out[0]} and {left_out[1]} bytes of files the excludes leave out," if any(left_out)
             else "")
-    folders = "".join(_side_sized(side, root, folder) for side, root, folder in zip("AB", roots, in_folder))
+    folders = "".join(_side_sized(side, root, folder, by_route, off)
+                      for side, root, folder, off in zip("AB", roots, in_folder, taken))
     return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
@@ -12583,7 +12765,7 @@ async def cdexp_export(
     info, _ = await client.get("info")
     disk_info, _ = await client.get("disks", disk)
     if _layout_skipped(disk_info):
-        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
+        raise ToolError(_disk_waiting_error(disk, disk_info))
     volume_info = next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None)
     if volume_info is None:
         raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
@@ -12640,7 +12822,7 @@ async def _export_header(disk: str, volume: str) -> dict[str, Any]:
     info, _ = await client.get("info")
     disk_info, _ = await client.get("disks", disk)
     if _layout_skipped(disk_info):  # backlog 2026-11-12: the record would name no image and no volume
-        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
+        raise ToolError(_disk_waiting_error(disk, disk_info))
     sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     return {
         "disk_source": sources.get(disk), "image": _image_header(disk, disk_info),

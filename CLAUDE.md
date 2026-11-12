@@ -761,6 +761,40 @@ before relying on it. When it was created, it matched an independent `ast` count
     check and out of cleared_while_checking.
   - Not done: DISK_WAITING_ERROR without retry_after; `_volume_check` and the other offer checks still read a 404 with
     `unread: true` as absent (they only decide offers); cdexp_search_file has no max_seconds (item 19).
+- **Backlog (2026-11-12): batch A** (backlog items 38, 19, 20 and 39; cdexp d99a49b; `tests/test_batchA.py`; 66 mutants,
+  all killed after four survivors got cases and one equivalent (a `basis` string whose "route" value never met a sized
+  folder) was removed by making it the boolean `by_route`; the script is `batchA/mutate.py` in the session scratchpad,
+  run on a copy of the repository).
+  - Item 38 (feature diff-root-bytes): GET .../diff-root's `bytes` (the live files under the root, logical sizes, from
+    the index with no row limit; a hard-linked file once per name) sizes a hashed diff's folder side (`_root_bytes`,
+    asked again with the root as given; taken only where the answer names the same root and bytes is a non-negative
+    integer, never a boolean), less the files its excludes leave out: `_excluded_bytes(..., root)` finds each pattern
+    under the folder, matches the path relative to it (cdexp's path[len(root):]), skips paths not under it, and takes
+    off each file's logical size, never its allocated (taking more off a logical total than a file adds to it could
+    bring the estimate under what the diff reads). Where the feature is declared and no total comes, the side is its
+    whole volume ("whose total cdexp did not give"); the capped `_folder_bytes` find is kept for an older cdexp only.
+    The refusal says which basis (`_side_sized`'s by_route).
+  - Item 19: cdexp_search_file takes `max_seconds` (default 300, at most 3600). `_search_stream(deadline=...)`: the
+    ticket's POST is given up past it (at least PRE_STREAM_MIN_SECONDS, one poll, SEARCH_FILE_TICKET_TIMEOUT); the
+    scan stops between chunks once it passed; `_watched` ends a wait at it once bytes came (`moved`), or a stall
+    (SEARCH_FILE_NOTHING_READ when nothing was read). A download cut off after bytes (read_failed, or the client's
+    timeout) stops with `stopped: "read_error"` and `read_error` (cdexp's code only). Every such stop is a cut
+    (CUT_STOPS) handled as scan_max_bytes was: only matches decided before it, counted_before for count_only, the
+    note from SEARCH_FILE_NOTES, and watch.fields(). No read again from the cut (download-range could; batch B item 14).
+    cdexp_search_files passes no deadline: unchanged. cdexp_read_file is not watched: cdexp's download route does not
+    wait out outages (only raw does, raw-outage-wait), reads at most 1 MiB here, and with volume-source-waiting answers
+    503 at once instead of queueing; only an older cdexp could queue it behind a waiting raw read (under client.TIMEOUT).
+  - Item 20: `_Watch.waited()`: a result whose read waited STALL_SECONDS or more for one chunk, however it ended, gives
+    `read_waited_seconds` (the longest wait, whole seconds) and READ_WAITED_NOTE, plus READ_WAITED_SOURCE where cdexp
+    said meanwhile that the source waited (`said_waiting`, from a poll or a 503). On cdexp_search_bytes (room kept:
+    READ_WAITED_MAX) and cdexp_search_file. Not on hash_range(s), export_range or search_files.
+  - Item 39: DISK_WAITING_ERROR is a template; `_disk_waiting_error(disk, info)` says "Try again in about N s" from the
+    disk answer's retry_after (`_retry_words`), at every call site (triage, unlock, export, export header, and a
+    disk-wide `recovered` search through `_skipped_info`). `_unread_404` (404 not_found with unread exactly true): the
+    linux-packages check is unknown (None, not cached), `_captures_among` counts it as a failed read (unknown), find's
+    under_note says UNDER_UNREAD_NOTE instead of "no such folder", and `_etc_doubt` gives etc_note (ETC_UNREAD_WHY).
+  - Not done: find-based offer checks (vista, search-db, outlook, sticky-file, xp-evt) cannot see unread folders (find
+    without `under` carries no flag), so an absence there on an index with gaps still decides an offer.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
