@@ -474,6 +474,8 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + OPEN_FAILED_NOTE
     elif exc.code == SOURCE_WAITING:
         text += "; " + SOURCE_WAITING_NOTE
+    elif exc.code == "not_found" and exc.extra.get("unread") is True:  # cdexp 52aa865, unread-flag
+        text += "; " + NOT_FOUND_UNREAD_NOTE
     return text
 
 
@@ -681,6 +683,21 @@ INDEX_WARNING_CLEARED = ("this volume's index, as this server last saw it built 
                          "directories, and what is under them is missing from the index. An empty folder or a missing "
                          "file may be one of them: rebuild the index with cdexp_index_volume rebuild: true")
 UNREAD_NOTE_WORDS = "could not be read when the index was built"  # cdexp's cli.unread_note
+# Backlog item 35 (the automated security review of 832862c, MEDIUM): cdexp's unread note begins with the folder's path,
+# which is evidence, so a folder named to hold "; its directory blocks were not read for deleted names: " made the slack
+# tail's match start inside the path, and the cut took cdexp's unread words with it: no not_read. cdexp 52aa865
+# (feature unread-flag) sends the flag itself, X-Cdexp-Unread 1 or 0 on ls and find, and "unread": true on a 404 under
+# such a folder; where it is declared, not_read comes from the header alone. Without it, `_unread_in_note` reads the
+# note as cli.unread_note writes it (unchanged since 9f48f6e): "this directory" or the folder's path, then UNREAD_OPEN,
+# the why, and UNREAD_TAIL to the end of the folder's note.
+UNREAD_FLAG = "unread-flag"
+UNREAD_HEADER = "X-Cdexp-Unread"
+UNREAD_OPEN = f" {UNREAD_NOTE_WORDS} ("
+UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the volume; index the volume again to try "
+               "it again")
+NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies in a folder its index build could not read (unread): the path "
+                         "is not known to be absent from the volume, only from the index; rebuild the index with "
+                         "cdexp_index_volume rebuild: true before taking it as missing")
 NOT_READ_NOTE = ("this directory is one cdexp could not read while it built the index: it is listed as empty "
                  "because it was not read, not because it is empty")
 _index_jobs: dict[str, dict[str, Any]] = {}  # tagged job ID -> what its messages said (an older cdexp)
@@ -1826,7 +1843,9 @@ async def cdexp_ls(
     directory blocks still hold, deleted and carved (what is known): ref is the inode where it is a deleted one, else
     null (in use by another file, or live here under another name: renamed, or a deleted file's number given again;
     the entries alone do not say which). They page with offset and limit like the rest (cdexp 34eda16+ pages them
-    itself; with an older cdexp this server places them), and note says how many there are."""
+    itself; with an older cdexp this server places them), and note says how many there are. With cdexp 52aa865+ total
+    counts them on every page past the indexed entries (total_at_least where cdexp capped them), slack_state says
+    whether the folder's blocks were read, and not_read comes from cdexp's own flag."""
     segments = ("disks", disk, "volumes", volume, "ls")
     typed = {"types": 1} if types else {}
     if types:
@@ -1866,8 +1885,10 @@ async def cdexp_ls(
             next_offset = offset + len(page) if more else None
             # Past the end (an offset beyond the last entry) the count is not known from this page.
             total = None if more or (not rows and offset) else offset + len(page)
+    counted = (_slack_counts(headers, deleted == "include")
+               if any(headers.get(h) is not None for h in SLACK_HEADERS) and await _declared(LS_SLACK_COUNTS) else {})
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
-           "total": total, "next_offset": next_offset, "entries": page, **_mail_note(rows),
+           "total": total, **counted, "next_offset": next_offset, "entries": page, **_mail_note(rows),
            **await _burn_note_at(rows, disk, volume),
            **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
@@ -1875,8 +1896,8 @@ async def cdexp_ls(
         # cdexp 9f48f6e: or that the index build could not read it (or one above it), with why: cdexp's error text,
         # which can name the disk's source
         out["note"] = _scrub(_visible(unquote(note)))
-        if UNREAD_NOTE_WORDS in _before_slack_note(unquote(note)):
-            out["not_read"] = True
+    if await _not_read(headers.get(UNREAD_HEADER), note):  # backlog item 35: the flag, else the note's form
+        out["not_read"] = True
     if not page and not offset and deleted == "include" and not path.strip("/"):
         fs_type = await _fs_type(disk, volume)
         if fs_type in ("fat", "exfat"):  # an empty root is where a reformat shows: say what reads the free space
@@ -1902,12 +1923,20 @@ EXT_ENTRIES_FEATURE = "ext-deleted-entries"
 LS_SLACK_PAGED = "ls-slack-paged"
 # cdexp's ls note on the slack names, always at the note's end (cdexp joins "FOLDER NOTE; SLACK NOTE", and gives the
 # count alone where the folder has no note): cli.ext_slack_entries' cap or read error (str(exc)[:200]), or the count.
-# The read error's text is not cdexp's own words, so the unread words count only before it; anchored at the end, since
-# the folder's own note (an unread one) names the folder, which is evidence text and never ends a note.
-SLACK_NOTE_TAIL = re.compile(
-    r"(?:^|; )(?:\d+ deleted name\(s\) from this folder's directory blocks' slack, after its (?:\d+ )?indexed "
+# Matched whole (fullmatch) on what follows a "; ", or on the whole note.
+SLACK_NOTE_FORM = re.compile(
+    r"\d+ deleted name\(s\) from this folder's directory blocks' slack, after its (?:\d+ )?indexed "
     r"entries; each names an inode \(@N reads it\)|more deleted names than \d+, or directory blocks than \d+: the "
-    r"rest are not listed|its directory blocks were not read for deleted names: .{0,200})$", re.S)
+    r"rest are not listed|its directory blocks were not read for deleted names: .{0,200}", re.S)
+# Backlog item 34: cdexp 52aa865 (feature ls-slack-counts) gives the counts as headers on an ext folder's pages past its
+# indexed entries: total is X-Cdexp-Indexed plus X-Cdexp-Slack-Names, a floor where the state is capped.
+LS_SLACK_COUNTS = "ls-slack-counts"
+SLACK_HEADERS = ("X-Cdexp-Indexed", "X-Cdexp-Slack-Names", "X-Cdexp-Slack-State")
+SLACK_STATES = ("read", "capped", "not-read")
+SLACK_NOT_READ_NOTE = ("cdexp could not read this folder's own directory blocks for the deleted names they still hold "
+                       "(slack_state not-read): its deleted names are not known, which is not the same as there being "
+                       "none. The live entries are listed as indexed; a folder the index build could not read is "
+                       "another gap, which not_read says")
 FIND_ALLOCATED = "find-allocated"  # backlog item 11, cdexp f29c0fd: allocated=1 on find and ls
 _ls_indexed: dict[tuple[str, str, str], int] = {}  # (disk, volume, folder) -> its indexed entries (deleted included)
 LS_INDEXED_MAX = 1000
@@ -1924,11 +1953,53 @@ async def _owner_param(full: bool, fields: list[str] | None) -> dict[str, int]:
         return {}
 
 
-def _before_slack_note(note: str) -> str:
-    """cdexp's ls note without its slack names' part (SLACK_NOTE_TAIL): the folder's own note (unread, an empty
-    listing), which comes first."""
-    found = SLACK_NOTE_TAIL.search(note)
-    return note[:found.start()] if found else note
+def _unread_in_note(note: str) -> bool:
+    """Whether cdexp's ls or find note holds its unread note as the folder's own note (no unread-flag): the whole note,
+    or the part before a "; " whose rest is one of cdexp's slack notes whole, must be cli.unread_note's form from its
+    start ("this directory" or a path, UNREAD_OPEN, the why, UNREAD_TAIL at its end). Every such "; " is tried, not
+    only the last: a read error's text (str(exc)) can itself hold "; ", and evidence before cdexp's own cut cannot
+    remove that cut from the ones tried."""
+    cuts = [len(note)] + [m.start() for m in re.finditer("; ", note)]
+    for cut in cuts:
+        if cut < len(note) and not SLACK_NOTE_FORM.fullmatch(note, cut + 2):
+            continue
+        before = note[:cut]  # UNREAD_OPEN ends in "(" and UNREAD_TAIL begins with ")": neither reaches into the other
+        if before.endswith(UNREAD_TAIL) and (before.startswith("this directory" + UNREAD_OPEN)
+                                             or (before.startswith("/") and UNREAD_OPEN in before)):
+            return True
+    return False
+
+
+async def _not_read(unread: str | None, note: str | None) -> bool:
+    """not_read for an ls or find answer: X-Cdexp-Unread where cdexp declares unread-flag (or sends it as 1), else
+    cdexp's note read by `_unread_in_note`."""
+    if unread == "1":
+        return True
+    if not note or await _declared(UNREAD_FLAG):
+        return False
+    return _unread_in_note(unquote(note))
+
+
+def _slack_counts(headers: Any, listing: bool) -> dict[str, Any]:
+    """ls-slack-counts' headers read strictly (counts as non-negative decimal integers, the state one of its three):
+    total (M + N; listing only, with total_at_least where capped), slack_state and its note where not-read."""
+    def count(name: str) -> int | None:
+        value = headers.get(name)
+        return int(value) if isinstance(value, str) and value.isascii() and value.isdigit() else None
+
+    state = headers.get(SLACK_HEADERS[2])
+    state = state if state in SLACK_STATES else None
+    out: dict[str, Any] = {}
+    indexed, names = count(SLACK_HEADERS[0]), count(SLACK_HEADERS[1])
+    if listing and indexed is not None and names is not None and state is not None:
+        out["total"] = indexed + names
+        if state == "capped":
+            out["total_at_least"] = True
+    if state is not None:
+        out["slack_state"] = state
+        if state == "not-read":
+            out["slack_state_note"] = SLACK_NOT_READ_NOTE
+    return out
 
 
 async def _allocated_param(fields: list[str] | None) -> dict[str, int]:
@@ -4514,6 +4585,8 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
     rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
     if notes is not None and headers.get("X-Cdexp-Note"):
         notes["note"] = headers["X-Cdexp-Note"]
+    if notes is not None:  # cdexp 52aa865, unread-flag: only "1" is read
+        notes["unread"] = headers.get(UNREAD_HEADER)
     if not server_side:
         # An older cdexp: the same filters, here, after its limit.
         if deleted == "only":
@@ -4661,8 +4734,8 @@ async def cdexp_find(
             result["noise_limit_note"] = NOISE_LIMIT_NOTE
     if cdexp_notes.get("note"):  # r1110 (cdexp e7a061f, find-unread-note): under lies in a directory not read
         result["note"] = _scrub(_visible(unquote(cdexp_notes["note"])))  # cdexp's error text can name the source
-        if UNREAD_NOTE_WORDS in result["note"]:
-            result["not_read"] = True
+    if await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note")):  # backlog item 35: the flag, else the form
+        result["not_read"] = True
     if result.get("not_read"):
         pass  # "nothing in it matches" would be wrong: the folder, or one above it, was not read
     elif not rows and not _same_path(under, "/") and noise_excluded:

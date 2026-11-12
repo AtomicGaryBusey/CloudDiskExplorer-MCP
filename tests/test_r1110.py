@@ -117,7 +117,9 @@ async def test_find_with_no_note_keeps_its_under_note(call, monkeypatch):
 async def test_finds_note_is_scrubbed_in_a_blind_examination(call, monkeypatch):
     from test_r1109 import STEM, _blind
     _blind(monkeypatch)
-    _find(monkeypatch, [], f"/x could not be read when the index was built (from /Volumes/cases/{STEM}.001)")
+    _find(monkeypatch, [], f"/x could not be read when the index was built (from /Volumes/cases/{STEM}.001): what "
+                           "it holds is missing from the index, not absent from the volume; index the volume "
+                           "again to try it again")
     out = await call("cdexp_find", disk="web", volume="2", under="/x")
     assert STEM not in out["note"] and srv.HIDDEN_SOURCE in out["note"] and out["not_read"] is True
 

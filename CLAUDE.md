@@ -655,6 +655,41 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: a rooted side is still sized by its whole volume, not its folder (an upper bound); burn_note, mail_note and
     shadow_note on diff pages still read rows' relative paths (substring tests, which the folder does not change);
     DIFF_NARROW_NOTE's exclude patterns are absolute (ROOTS_NOTE says they are relative on a rooted side).
+- **Backlog (2026-11-12): unread flag and slack counts** (backlog items 35 and 34; cdexp 52aa865, features
+  unread-flag and ls-slack-counts; `tests/test_unread_slack.py`; 42 mutants, all killed after two survivors were shown
+  equivalent and their dead code removed (the tail slice before testing the unread opening, which cannot straddle into
+  the tail, and a guard on storing find's flag, of which only "1" is read); the script is `item35/mutate.py` in the
+  session scratchpad, run on a copy of the repository).
+  - **Security fix (automated security review of 832862c, MEDIUM).** cdexp's unread note begins with the folder's path
+    (evidence). A folder named to hold "; its directory blocks were not read for deleted names: " made SLACK_NOTE_TAIL's
+    `.{0,200}$` match from inside the path, and `_before_slack_note` cut cdexp's unread words away: no `not_read`, an
+    evidence-controlled bypass of the warning. Before, it failed for such a folder with no slack note after the folder's
+    note (three of the crafted names in the test). Fixed twice over:
+    - where cdexp declares unread-flag, `not_read` on ls and find comes only from `X-Cdexp-Unread: 1` (`_not_read`), with
+      no note matching at all; a "1" is believed without the feature too (only a cdexp with the flag sends it). The note
+      still passes through, scrubbed, as data. find's flag rides `_select`'s notes (`notes["unread"]`).
+    - without it, `_unread_in_note` reads the note as cdexp's cli.unread_note writes it (unchanged since 9f48f6e): the
+      whole note, or the part before a "; " whose rest fully matches one of cdexp's slack-note forms (SLACK_NOTE_FORM:
+      the count, the cap, or the read error with at most 200 characters of str(exc), re.S), must start with
+      "this directory" + UNREAD_OPEN, or with "/" and hold UNREAD_OPEN, and end with UNREAD_TAIL. Every such "; " is
+      tried, not only the last: a read error's own text can hold "; " (with only the last tried, a read error of
+      "x; " + the cap form hid the flag), and since cdexp's own cut is always among those tried, evidence anywhere
+      before it cannot suppress the flag. Proved with nine crafted folder names, each also as the why, under nine
+      slack tails; and 17 notes that are not cdexp's unread note (a read error or an exFAT now_at path quoting a whole
+      unread note, a 201-character read error, no why) read as none. Linear in the note's length (a test of 40,000
+      "; ").
+    - A `404 not_found` whose body has `unread: true` (exactly the boolean) adds NOT_FOUND_UNREAD_NOTE to the error
+      (`_describe`): the path is not known to be absent, only from the index.
+  - **ls-slack-counts:** where declared, an ext ls page carrying the headers gives `total` = X-Cdexp-Indexed +
+    X-Cdexp-Slack-Names (deleted "include" only: deleted "only" keeps its own count), `total_at_least` where
+    X-Cdexp-Slack-State is capped, and `slack_state` with SLACK_NOT_READ_NOTE where it is not-read (the deleted names are
+    not known, not none), kept apart from `not_read` (the index's gap: live entries missing). Read strictly
+    (`_slack_counts`): counts only ASCII decimal digits, the state only read, capped or not-read; anything else is
+    ignored (a bad count leaves total as it was, a bad state gives no slack_state and no total). Features are asked
+    only when a note, the flag or a slack header is there. The ls description and the README rows say so.
+  - Not done: cdexp_stat, cdexp_read_file and the other entry routes' 404s get the note only if cdexp adds `unread` to
+    them (it does on ls only); search_files' own find does not read the flag; `_index_warning`'s per-path not_read
+    (round 24) is unchanged.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

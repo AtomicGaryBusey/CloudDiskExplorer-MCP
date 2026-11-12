@@ -153,21 +153,24 @@ async def test_the_note_is_scrubbed(call, monkeypatch):
     assert "[hidden]" in out["note"] and "\x1b" not in out["note"]
 
 
-@pytest.mark.parametrize("note, kept", [
-    (COUNT_NOTE.format(n=3, m=0), ""),
+UNREAD_FORM = (f"this directory {srv.UNREAD_NOTE_WORDS} (timeout): what it holds is missing from the index, not "
+               "absent from the volume; index the volume again to try it again")
+
+
+@pytest.mark.parametrize("note, unread", [
+    (COUNT_NOTE.format(n=3, m=0), False),
     ("3 deleted name(s) from this folder's directory blocks' slack, after its indexed entries; each names an inode "
-     "(@N reads it)", ""),  # before 34eda16 the count named no indexed entries
-    ("A; more deleted names than 4096, or directory blocks than 64: the rest are not listed", "A"),
-    ("A; its directory blocks were not read for deleted names: B; C", "A"),
-    ("A", "A"),
+     "(@N reads it)", False),  # before 34eda16 the count named no indexed entries
+    (UNREAD_FORM + "; more deleted names than 4096, or directory blocks than 64: the rest are not listed", True),
+    (UNREAD_FORM + "; its directory blocks were not read for deleted names: B; C", True),
+    (UNREAD_FORM, True),
+    ("A; more deleted names than 4096, or directory blocks than 64: the rest are not listed", False),
     # a folder named like the slack note is evidence: only cdexp's note at the end is taken off
     ("/its directory blocks were not read for deleted names: x could not be read when the index was built (y): z; "
-     "index the volume again to try it again", None),
-    ("/a; more deleted names than 1, or directory blocks than 2: the rest are not listed could not be read when the "
-     "index was built (y): z; index the volume again to try it again", None),
+     "index the volume again to try it again", False),
 ])
-def test_only_the_slack_note_at_the_end_is_taken_off(note, kept):
-    assert srv._before_slack_note(note) == (note if kept is None else kept)
+def test_only_the_slack_note_at_the_end_is_taken_off(note, unread):
+    assert srv._unread_in_note(note) is unread
 
 
 # -- item 11: allocated -------------------------------------------------------------------------------------------------
