@@ -200,9 +200,9 @@ def _job(monkeypatch, rows: list[dict], analysis: str = "evtx", total: int | Non
     ({"n": {"in": [1, {"x": "SECRET"}]}}, "where n: `in` takes numbers, text (at most 1024 characters), true or "
                                           "false (given a list whose item 1 is an object)"),
     ({"n": {}}, "where n: a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix, not_in, "
-                "contains, not_contains, any or exists"),
+                "contains, not_contains, any or exists (case_sensitive goes with them)"),
     ({"n": {"eq": 1, "SECRET": "x"}}, "where n: the tests are eq, in, not_in, gte, gt, lte, lt, not, prefix, "
-                                      "not_prefix, contains, not_contains, any, exists (1 other key given)"),
+                                      "not_prefix, contains, not_contains, any, exists, case_sensitive (1 other key given)"),
     ({"n": {"gte": True}}, "where n: `gte` takes a number, or text of 1 to 1024 characters (given a boolean)"),
     ({"n": {"lt": ""}}, "where n: `lt` takes a number, or text of 1 to 1024 characters (given a string)"),
     ({"n": {"not": 5}}, "where n: `not` takes text of 1 to 1024 characters, or a list of 1 to 100 of them (given an "
@@ -212,7 +212,7 @@ def _job(monkeypatch, rows: list[dict], analysis: str = "evtx", total: int | Non
     ({"n": {"exists": False, "eq": 1}}, "where n: exists: false matches null cells only, which pass no other test: "
                                         "give it alone"),
     ({"n": [5]}, "where n: text to look for, a number or true/false (equal to it), or an object of tests (eq, in, "
-                 "not_in, gte, gt, lte, lt, not, prefix, not_prefix, contains, not_contains, any, exists) (given a list)"),
+                 "not_in, gte, gt, lte, lt, not, prefix, not_prefix, contains, not_contains, any, exists, case_sensitive) (given a list)"),
     ({"n": ""}, "where n: text to look for has 1 to 1024 characters"),
     ({f"c{i}": "x" for i in range(17)}, "where: at most 16 columns (given 17)"),
     ({"": "x"}, "where: each column name has 1 to 64 characters"),

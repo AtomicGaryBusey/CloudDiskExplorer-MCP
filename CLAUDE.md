@@ -2582,6 +2582,41 @@ before relying on it. When it was created, it matched an independent `ast` count
     worked around by `_past_slack`); item 17's job progress lines (item 9's estimate) and source_waiting cleared on a
     give-up (cdexp's; this server reads the field as it is, so nothing changed here); network options, at_boot and lease
     forms are cdexp's own (description only).
+- **Round r1112 (2026-11-12)** (server f55e83d; scored in `~/CloudDiskExplorer-evaldata/scores/r1112/`): asked 98.7%
+  (25.5/26/25.5), 24 of 26 at 3/3, unasked 1.33, 0 leaks, 0 hallucinations, next_calls 39 of 55 (lnk-all declined
+  11 of 11; without it 39 of 44), 1,000 turns, $54.95, 43.4 minutes a set (r1110c 65.3). From its section 4
+  (`tests/test_r1112.py`; 66 mutants: 65 killed after six survivors got cases, one equivalent (skipping a covered range
+  that ends exactly at a run's start, `<=` or `<`, takes nothing off either way); a seventh, `at = max(at, end)`, showed the
+  max dead (a range not skipped always ends past at), and it was removed; the script is `r1112/mutate.py` in the session scratchpad, run on a copy):
+  - (1) lnk-all's cost: `_finished` built next_calls before it kept the job's pace, and `_remember_offers` kept the first
+    why, so every first offer and every offered_not_run listing said 1.2 s a file (2-7 minutes) where the job measured
+    0.1-0.3 s. The nonzero-map, prefetch and lnk paces are kept before the job's next_calls; an offer whose why holds cost
+    words that depend on a pace (`REBUILT_COSTS`: lnk-all) keeps its parts (`OFFER_COST`, never shown), and
+    `_offer_now` builds them again when cdexp_flagged lists it. The first why is still the one kept otherwise.
+  - (2) A finished nonzero-map (status, and its first results page) gives `not_recovered`: the map's non-zero bytes that
+    no row of the finished recovery jobs of its disk and volume (fat-orphans, udf-history, f2fs-, reiserfs- and
+    ext-deleted, any started in this cdexp gui) places a file in (data_map, else data_runs, else data_offset for size),
+    by interval arithmetic: bytes, runs_count, the first 20 runs, map_bytes and `compared` (map runs, each job and its
+    rows, the scanned range), with NOT_RECOVERED_NOTE (live files and metadata are not compared; fat-orphans' runs are
+    assumed contiguous; folders' records place nothing). Each job is read whole (50,000 rows at most) within 20 s, else
+    NOT_RECOVERED_UNREAD; kept per map and jobs (a time-out or failure is not kept).
+  - (3) An eq or in that matched no row read gives `where_values_seen` (under `_untrusted`, already scrubbed rows): that
+    column's text values, where at most 20, each cut to 64 characters, nearest the values tested first, at most 10.
+  - (4) where objects take `case_sensitive` (true compares that object's text as written in every test: eq, in, not_in,
+    not, prefix, not_prefix, contains, not_contains, any; the default still ignores case). The where help says so.
+  - (5) explorer: columns with value add text (COLUMNS_WITH), and text is its SUBSTANCE_COLUMNS entry.
+  - (6) A finished job of any kind whose notes say "a record could not be decoded" (cdexp's evtx reader stops that one
+    64 KiB chunk and reads the next) gives `chunks_not_decoded` first, with DECODE_NOTE (only that chunk's later records;
+    running it again shows whether it recurs), on the status and the first results page, and a cdexp_flagged flag.
+  - (8) cdexp_registry's value_names without subkey_values chooses among the key's own values (`values_in_key` gives
+    the key's count); it had been refused. The drive_only_shadow flag already said to report each cloud entry's doc ID,
+    checksum and shared state.
+  - Not done: (7) sizing a hashed diff's sides by their live files (a whole-volume find is capped at 5,000 rows and not
+    exact; the refusal stands either way; a cdexp ask: used bytes per volume); (8) a symlink's `link` in cdexp_read_files (an
+    entry read per item; asked of CDE, whose download route serves the target's text); a where scan that read every row
+    and matched none still leaves the job unread (round 37's review decided a page with no rows reads nothing); a mail job
+    compared by a mail-diff is still unread (mail-diff reads the stores, not that job's rows); offset_read_as's wording
+    (no concrete change asked).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

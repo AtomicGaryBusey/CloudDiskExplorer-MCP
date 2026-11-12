@@ -659,8 +659,12 @@ async def test_registry_reads_every_subkeys_values_in_one_call(call):
     assert beta["Flags"]["signed"] == -60 and len(next(s for s in every["subkeys"] if s["name"] == "Alpha")["values"]) == 4
     plain = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key=key)
     assert all("values" not in s for s in plain["subkeys"])
-    with pytest.raises(ToolFailed, match="pass subkey_values"):
-        await call("cdexp_registry", disk=disk, volume="0", hive=hive, key=key, value_names=["DisplayName"])
+    assert out["values_total"] == plain["values_total"] and "values_in_key" not in out  # subkeys' values only
+    # Round r1112: without subkey_values, value_names chooses among the key's own values (it was refused).
+    every_own = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key="Select")
+    own = await call("cdexp_registry", disk=disk, volume="0", hive=hive, key="Select", value_names=["current"])
+    assert [v["name"] for v in own["values"]] == ["Current"] and own["values_total"] == 1
+    assert own["values_in_key"] == every_own["values_total"] > 1 and "values_in_key" not in every_own
 
 
 async def test_registry_subkey_values_bounded_and_one_failure_is_its_own(call, monkeypatch):

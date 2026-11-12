@@ -2148,6 +2148,7 @@ NOTES_LEFT_OUT_NOTE = ("notes_left_out counts this page's rows whose note column
 # server's fixed words, never a row's text.
 SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     "pcap": ("http", "request", "status"), "mail": ("body_preview", "body"), "sticky-notes": ("text",), "search-index": ("text_preview",),
+    "explorer": ("text",),  # round r1112, item 5: value is a list's value name ("0"); text is what was typed or opened
 }
 
 
@@ -2864,9 +2865,34 @@ def _clients_unread(summary: Any) -> tuple[int | None, dict[str, int]]:
     return total or None, by
 
 
+# Round r1112, item 6: an agent read cdexp's "a record could not be decoded (...); the chunk's later records are not
+# read" as the rest of the Security log, and gave up a logon question; the same image read cleanly in other runs.
+# cdexp's evtx reader stops one 64 KiB chunk at the first record it cannot decode (evtx.chunk_records) and goes on
+# with the next chunk. The notes are counted (matched, never echoed), with fixed words.
+DECODE_MARK = "a record could not be decoded"
+DECODE_NOTE = ("chunks_not_decoded counts this job's notes saying a record could not be decoded: in each, only that "
+               "one 64 KiB chunk's records from the failing one on were not read; the log's other chunks were read. The note names the file and the chunk's offset where cdexp "
+               "gives them. A failure that came from the read rather than the log may not recur: running the same "
+               "analysis again shows whether it does, and an answer that rests on that log's records should say the "
+               "chunk was not read")
+
+
+def _decode_failures(summary: Any) -> int | None:
+    """How many of a finished job's notes say a record could not be decoded; None for none."""
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    return _count(sum(1 for n in notes if isinstance(n, str) and DECODE_MARK in n) if isinstance(notes, list) else 0)
+
+
 def _unread_note(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]:
     """What a finished job says it left unread, first on it: mail stores (_stores_note), other mail programs'
-    files, videos exif does not read; {} for none."""
+    files, videos exif does not read, chunks of event logs not decoded; {} for none."""
+    undecoded = _decode_failures(summary)
+    return {**({"chunks_not_decoded": undecoded, "chunks_not_decoded_note": DECODE_NOTE} if undecoded else {}),
+            **_unread_other(analysis, summary, job)}
+
+
+def _unread_other(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]:
+    """_unread_note's mail stores, other mail programs' files and exif's videos."""
     if analysis == "mail":
         total, by = _clients_unread(summary)
         clients = {"clients_not_read": total, **({"clients_not_read_by": by} if by else {}),
@@ -3552,6 +3578,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
     instead: list[dict[str, Any]] = []
     out: dict[str, Any] = {}
     ran: list[tuple[Any, ...]] | None = None
+    costs: dict[str, tuple[str, Any, str, str]] = {}  # round r1112, item 1: an offer's cost words, rebuilt when listed
     known: list[KnownRun] = []
 
     async def add(call: dict[str, Any], why: str | None = None) -> None:
@@ -3604,7 +3631,11 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             call["why"] += BURN_LIFECYCLES_WHY
         _note_offer_files(at_disk, at_volume, call["arguments"]["kind"],  # round r1104, item 6
                           *_per_file_paths(rows, call["arguments"]["kind"]))
-        call["why"] += await _cost_words(why, at_disk, at_volume, counts.get(why))
+        prefix = call["why"]
+        cost = await _cost_words(why, at_disk, at_volume, counts.get(why))
+        call["why"] += cost
+        if why in REBUILT_COSTS:
+            costs[_offer_key(call["arguments"])] = (why, counts.get(why), prefix, cost)
         if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
             call["why"] += SEARCH_ON_VOLUME_WHY
         await add(call, why)
@@ -3643,7 +3674,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         return {}
     if calls:
         out.update(next_calls=calls, next_calls_note=NEXT_CALLS_NOTE)
-        await _remember_offers(calls, job_id)
+        await _remember_offers(calls, job_id, costs)
     if instead:
         out.update(read_instead=instead, read_instead_note=READ_INSTEAD_NOTE)
     return out
@@ -3654,6 +3685,12 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
 # offers in next_calls is remembered (by cdexp gui generation, with the job whose result offered it), and
 # cdexp_flagged lists those no run here covers (offered_not_run).
 OFFERS_MAX = 1000
+# Round r1112, item 1: lnk-all was declined in 11 of 11 runs, each first offer and every offered_not_run listing
+# pricing it at the network default (1.2 s a file, 2 to 7 minutes) while the job's own pace was 0.1 to 0.3 s (under a
+# minute): the job's pace was kept after its next_calls were built, and the first why was kept for the listing. The pace
+# is kept first now (_finished), and these whys' cost words are built again when offered_not_run lists them.
+REBUILT_COSTS = frozenset({"lnk-all"})
+OFFER_COST = "_cost"  # an offer's (why, count, why before its cost words, those words); never shown
 _offers: dict[tuple[str, str], dict[str, Any]] = {}  # (generation, the arguments as JSON) -> the offer
 _job_offers: dict[tuple[str, str], set[str]] = {}  # (generation, tagged job ID) -> the arguments it offered, as JSON
 
@@ -3662,7 +3699,10 @@ def _offer_key(arguments: dict[str, Any]) -> str:
     return json.dumps(arguments, sort_keys=True, default=str)
 
 
-async def _remember_offers(calls: list[dict[str, Any]], job_id: str | None) -> None:
+async def _remember_offers(calls: list[dict[str, Any]], job_id: str | None,
+                           costs: dict[str, tuple[str, Any, str, str]] | None = None) -> None:
+    """Each analysis call offered, kept once (its first why), with the parts of that why whose cost words depend on a
+    pace measured later (REBUILT_COSTS), so that cdexp_flagged's offered_not_run gives them as they stand then."""
     try:
         generation = str(await client.generation())
     except Exception:  # noqa: BLE001 - a pointer only
@@ -3672,10 +3712,15 @@ async def _remember_offers(calls: list[dict[str, Any]], job_id: str | None) -> N
             continue
         arguments = call["arguments"]
         key = _offer_key(arguments)
-        _offers.setdefault((generation, key), {
-            "kind": arguments.get("kind"), "disk": arguments.get("disk"), "volume": arguments.get("volume"),
-            **({"options": json.loads(json.dumps(arguments["options"]))} if arguments.get("options") else {}),
-            "why": call.get("why")})
+        if (generation, key) not in _offers:
+            offer: dict[str, Any] = {
+                "kind": arguments.get("kind"), "disk": arguments.get("disk"), "volume": arguments.get("volume"),
+                **({"options": json.loads(json.dumps(arguments["options"]))} if arguments.get("options") else {}),
+                "why": call.get("why")}
+            cost = (costs or {}).get(key)
+            if cost is not None and isinstance(offer["why"], str) and offer["why"].startswith(cost[2] + cost[3]):
+                offer[OFFER_COST] = cost
+            _offers[(generation, key)] = offer
         if job_id is not None:
             _job_offers.setdefault((generation, str(job_id)), set()).add(key)
     for held in (_offers, _job_offers):
@@ -4033,10 +4078,27 @@ async def _offered_not_run() -> list[dict[str, Any]]:
         if not mine:
             return []
         known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
-        return [dict(offer) for key, offer in mine if not _run_covers(json.loads(key), known)
+        return [await _offer_now(offer) for key, offer in mine if not _run_covers(json.loads(key), known)
                 and not await _not_worth_offering(json.loads(key))]  # complete-lists runs, item 9
     except Exception:  # noqa: BLE001 - a pointer only
         return []
+
+
+async def _offer_now(offer: dict[str, Any]) -> dict[str, Any]:
+    """A remembered offer as listed: its why with cost words built again where they depend on a pace measured since
+    (round r1112, item 1); the words as offered where they cannot be."""
+    shown = {k: v for k, v in offer.items() if k != OFFER_COST}
+    cost = offer.get(OFFER_COST)
+    if cost is None:
+        return shown
+    why, count, prefix, words = cost
+    try:
+        fresh = await _cost_words(why, offer["disk"], offer["volume"], count)
+    except Exception:  # noqa: BLE001 - a pointer only
+        return shown
+    if fresh:
+        shown["why"] = prefix + fresh + shown["why"][len(prefix) + len(words):]
+    return shown
 
 
 # Round 27, item 1: a finished job's next_calls come from its rows, not only the page shown. Read once per job (its
@@ -9494,8 +9556,8 @@ async def cdexp_registry(
         "Also read each listed subkey's values (an Uninstall key's programs in one call): at most 50 subkeys a page, "
         "within the page and 60 seconds; a subkey that cannot be read has values_error"))] = False,
     value_names: Annotated[list[Annotated[str, Field(max_length=255)]] | None, Field(max_length=20, description=(
-        "subkey_values: only these values of each subkey, ignoring case, for example [\"DisplayName\", "
-        "\"DisplayVersion\", \"InstallDate\"]"))] = None,
+        "Only these values, ignoring case: of each subkey with subkey_values (for example [\"DisplayName\", "
+        "\"DisplayVersion\", \"InstallDate\"]), else of the key itself"))] = None,
     out_of_sequence: Annotated[bool, Field(description=(
         "Also apply the hive's transaction log entries that do not follow its sequence number (cdexp 658b962+), in "
         "memory only: unverified, as they can be older than the hive's own keys. The plain reading (false) stays the "
@@ -9514,8 +9576,6 @@ async def cdexp_registry(
     opened exactly first (else by Windows' case rule, the first of several with a note in notes), and subkeys and
     values whose names differ only in case carry case_duplicate: a crafted or damaged hive."""
     await _require("registry")
-    if value_names is not None and not subkey_values:
-        raise ToolError("value_names chooses among the subkeys' values: pass subkey_values: true too")
     if segments is not None and key.strip("\\/"):
         raise ToolError("key and segments both name the key: pass one of them")
     named = REG_SEGMENTS_FEATURE in (await _features() or [])
@@ -9539,6 +9599,10 @@ async def cdexp_registry(
     subkeys = [{**s, "written_utc": _ns_time(s.get("written"))} for s in data.get("subkeys", [])]
     key_parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     values = [_registry_value(value, key_parts) for value in data.get("values", [])]
+    in_key = len(values)
+    if value_names is not None and not subkey_values:  # round r1112: the key's own values filtered (it was refused)
+        wanted = {n.casefold() for n in value_names}
+        values = [v for v in values if isinstance(v, dict) and str(v.get("name", "")).casefold() in wanted]
     stopped = None
     listed = subkeys[subkey_offset:subkey_offset + limit]
     if subkey_values:
@@ -9569,7 +9633,8 @@ async def cdexp_registry(
            "subkeys_total": len(subkeys), "subkeys": page_subkeys,
            "next_subkey_offset": end_s if end_s < len(subkeys) else None,
            "values_total": len(values), "values": page_values,
-           "next_value_offset": end_v if end_v < len(values) else None}
+           "next_value_offset": end_v if end_v < len(values) else None,
+           **({"values_in_key": in_key} if value_names is not None and not subkey_values else {})}
     if stopped and len(page_subkeys) == len(listed):
         out["stopped"], out["note"] = stopped, REG_SUBKEY_NOTES[stopped]
         if stopped == SOURCE_WAITING:
@@ -13718,6 +13783,9 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1110c, item 4: in 3 of 3 Linux runs the continuation lines carrying the exploit showed the line before
     # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
     "text-logs": {"time": ("time_from",)},
+    # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
+    # words searched for from hex by hand; they are in text.
+    "explorer": {"value": ("text",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -13730,6 +13798,9 @@ COLUMNS_ADDED_NOTES = {
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                   "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
                   "own and shows the line before it's, so it may have been written later"),
+    "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
+                 "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
+                 "words searched for, the document or command named"),
 }
 def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
     """The hive (artifact) of each source and user among execution rows, in the order first seen; None when one source
@@ -14349,6 +14420,15 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out.update(_burn_setting_note(rows))
     out.update(_mail_note(rows))
     out.update(_shadow_note(rows, str(job.get("id")), shown))
+    # Round r1112, item 1: a job's own pace is kept before its next_calls are built, which price calls by it (lnk all).
+    if analysis == "nonzero-map":
+        _keep_nonzero_pace(job, page.get("summary"), await _declared(NONZERO_BYTES_READ_FEATURE),
+                           await _declared(OUTAGE_WAITED_FEATURE))  # items 33, 44: a map done only, never cancelled
+    elif analysis == "prefetch" and not partial:  # a cancelled job's time a file is not the whole run's
+        _keep_prefetch_pace(job, page.get("total"), page.get("summary"),  # repeated runs (2026-11-03), item 2
+                            await _declared(OUTAGE_WAITED_FEATURE))  # backlog item 44
+    elif analysis == "lnk" and not partial:  # backlog item 27
+        _keep_lnk_pace(job, page.get("total"), page.get("summary"), await _declared(OUTAGE_WAITED_FEATURE))
     out.update(await _job_next_calls(str(job.get("id")), job.get("disk"), job.get("volume"), analysis,
                                      page.get("summary")))
     out.update(_diff_unread(analysis, page.get("summary")))
@@ -14375,15 +14455,9 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_zipscan_on(job, page.get("summary")))  # cdexp 46f0ae9, a1f6be6
     elif analysis == "nonzero-map":  # backlog item 12
         out.update(_nonzero_next(job.get("disk"), job.get("volume"), rows, page.get("summary")))
-        _keep_nonzero_pace(job, page.get("summary"), await _declared(NONZERO_BYTES_READ_FEATURE),
-                           await _declared(OUTAGE_WAITED_FEATURE))  # items 33, 44: a map done only, never cancelled
+        out.update(await _not_recovered(job, page.get("summary")))  # round r1112, item 2
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
-    elif analysis == "prefetch" and not partial:  # a cancelled job's time a file is not the whole run's
-        _keep_prefetch_pace(job, page.get("total"), page.get("summary"),  # repeated runs (2026-11-03), item 2
-                            await _declared(OUTAGE_WAITED_FEATURE))  # backlog item 44
-    elif analysis == "lnk" and not partial:  # backlog item 27
-        _keep_lnk_pace(job, page.get("total"), page.get("summary"), await _declared(OUTAGE_WAITED_FEATURE))
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
     elif analysis == "doc-meta":
@@ -14517,6 +14591,169 @@ def _nonzero_next(disk: Any, volume: Any, rows: Any, summary: Any) -> dict[str, 
     return out
 
 
+# Round r1112, item 2: in 3 of 3 runs on a reformatted stick the agent compared a nonzero-map's runs with fat-orphans'
+# and udf-history's rows by hand, to find some 157 MB written past the last recovered file. A finished map is compared
+# here with the finished recovery jobs of its disk and volume (any started in this cdexp gui): the non-zero bytes that
+# no recovered row's data covers, by interval arithmetic over the rows, numbers only. Each job is read whole (at most
+# RECOVERED_ROWS_MAX rows) within NOT_RECOVERED_SECONDS, or nothing is compared; a result is kept per map and jobs.
+NOT_RECOVERED_KINDS = frozenset({*RECOVERED_ASSUMPTIONS, "ext-deleted"})
+NOT_RECOVERED_SHOWN = 20  # runs listed
+NOT_RECOVERED_SECONDS = 20.0
+NOT_RECOVERED_KEPT = 64
+_not_recovered_kept: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
+NOT_RECOVERED_NOTE = ("not_recovered: the bytes of this map's non-zero runs that no row of the recovery jobs in "
+                      "compared places a file in (each row's data_map, else its data_runs, else data_offset for size "
+                      "bytes), as volume offsets: bytes in all, runs_count, and the first 20 runs (offset, length). It "
+                      "is interval arithmetic over those rows only: live files and file system structures are not "
+                      "compared, so these bytes can be a live file's, metadata, or data no recovery names; "
+                      "fat-orphans' runs are assumed contiguous; folders' own records and rows with no runs place "
+                      "nothing; the map's runs can hold zeros (joined across short gaps) and leave out runs shorter "
+                      "than min_run. Look inside with cdexp_read_bytes or cdexp_file_types at an offset, or "
+                      "cdexp_search_bytes with that start and length")
+NOT_RECOVERED_UNREAD = ("not_recovered_note: this map was not compared with the recovery jobs of its volume "
+                        "(recovery_jobs): a job's rows, or the map's, are more than 50,000, or were not read in 20 s. "
+                        "Compare them by hand: their data_runs against this map's offset and end")
+
+
+async def _rows_whole(job_id: str, deadline: float) -> list[Any] | None:
+    """Every row of a finished job, or None when the time runs out; _RowsCapped where it has more than
+    RECOVERED_ROWS_MAX. A page that cannot be read raises."""
+    number = await _job_in(job_id)
+    rows: list[Any] = []
+    while True:
+        if time.monotonic() > deadline:
+            return None
+        page, _ = await client.get("jobs", number, "result",
+                                   params={"offset": len(rows), "limit": RESULT_MAX})
+        got = page.get("rows") or [] if isinstance(page, dict) else []
+        total = page.get("total", 0) if isinstance(page, dict) else 0
+        rows += got
+        if len(rows) > RECOVERED_ROWS_MAX or (total and total > RECOVERED_ROWS_MAX):
+            raise _RowsCapped()
+        if not got or len(rows) >= total:
+            return rows
+
+
+class _RowsCapped(Exception):
+    """A job with more rows than are read whole."""
+
+
+def _map_runs(rows: list[Any]) -> list[tuple[int, int]] | None:
+    """A nonzero-map's rows as (start, end) volume offsets, sorted; None where one is not well formed."""
+    out = []
+    for row in rows:
+        start = _number(row.get("offset")) if isinstance(row, dict) else None
+        length = _number(row.get("length")) if isinstance(row, dict) else None
+        if not (isinstance(start, int) and isinstance(length, int) and start >= 0 and length >= 0):
+            return None
+        if length:
+            out.append((start, start + length))
+    return sorted(out)
+
+
+def _covered_runs(rows: list[Any]) -> list[tuple[int, int]]:
+    """The (start, end) volume ranges a recovery job's rows place files in (_data_map, else _row_extents), merged."""
+    pieces: list[tuple[int, int]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        mapped = _data_map(row)
+        if mapped is not None:
+            pieces += [(start, start + length) for _, start, length in mapped if length > 0]
+            continue
+        pieces += [(start, start + length) for start, length in _row_extents(row) or [] if length > 0]
+    pieces.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in pieces:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _uncovered(runs: list[tuple[int, int]], covered: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The parts of sorted runs that no merged covered range holds, as (start, end)."""
+    out: list[tuple[int, int]] = []
+    i = 0
+    for start, end in runs:
+        at = start
+        while i < len(covered) and covered[i][1] <= at:
+            i += 1
+        j = i
+        while j < len(covered) and covered[j][0] < end:
+            if covered[j][0] > at:
+                out.append((at, covered[j][0]))
+            at = covered[j][1]  # past at: ranges ending at or before it were skipped, and they are disjoint, sorted
+            if at >= end:
+                break
+            j += 1
+        if at < end:
+            out.append((at, end))
+    return out
+
+
+async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
+    """For a finished nonzero-map job, the non-zero bytes no finished recovery job of its disk and volume places a file
+    in (NOT_RECOVERED_NOTE), or a note that they could not be compared; {} where there is no such job, or on an
+    error (a pointer only)."""
+    disk, volume, map_id = job.get("disk"), job.get("volume"), str(job.get("id"))
+    if not (isinstance(disk, str) and isinstance(volume, str) and volume):
+        return {}
+    try:
+        known = await _runs_known()
+        kinds = {run[0]: run[3] for run in known}
+        jobs = tuple(sorted(run[0] for run in known if run[5] == "done" and run[1] == disk and run[2] == volume
+                            and run[3] in NOT_RECOVERED_KINDS))
+        if not jobs:
+            return {}
+        kept = _not_recovered_kept.get((map_id, jobs))
+        if kept is not None:
+            return kept
+        deadline = time.monotonic() + NOT_RECOVERED_SECONDS
+        try:
+            mapped = await _rows_whole(map_id, deadline)
+            recovered = []
+            for job_id in jobs:
+                rows = None if mapped is None else await _rows_whole(job_id, deadline)
+                if rows is None:
+                    return {"recovery_jobs": list(jobs), "not_recovered_note": NOT_RECOVERED_UNREAD}
+                recovered.append((job_id, rows))
+        except _RowsCapped:
+            out = {"recovery_jobs": list(jobs), "not_recovered_note": NOT_RECOVERED_UNREAD}
+            _keep_not_recovered((map_id, jobs), out)
+            return out
+        runs = _map_runs(mapped or [])
+        if runs is None:
+            return {}
+
+        def compute() -> dict[str, Any]:
+            covered = _covered_runs([row for _, rows in recovered for row in rows])
+            left = _uncovered(runs, covered)
+            return {"bytes": sum(e - s for s, e in left), "runs_count": len(left),
+                    "runs": [{"offset": s, "length": e - s} for s, e in left[:NOT_RECOVERED_SHOWN]],
+                    "map_bytes": sum(e - s for s, e in runs)}
+
+        found = await asyncio.to_thread(compute)
+        compared: dict[str, Any] = {"map_runs": len(runs), "jobs": [
+            {"job_id": job_id, "kind": kinds.get(job_id), "rows": len(rows)} for job_id, rows in recovered]}
+        if isinstance(summary, dict):
+            for key in ("scanned_from", "scanned_to"):
+                if isinstance(_number(summary.get(key)), int):
+                    compared[key] = _number(summary.get(key))
+        out = {"not_recovered": {**found, "compared": compared}, "not_recovered_note": NOT_RECOVERED_NOTE}
+        _keep_not_recovered((map_id, jobs), out)
+        return out
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+
+
+def _keep_not_recovered(key: tuple[str, tuple[str, ...]], out: dict[str, Any]) -> None:
+    _not_recovered_kept[key] = out
+    while len(_not_recovered_kept) > NOT_RECOVERED_KEPT:
+        del _not_recovered_kept[next(iter(_not_recovered_kept))]
+
+
 # Round 35, item 2: a sticky-notes job's result said it was a finding (sticky_found_note) and the report left it out, as
 # it left out the shadow copy's Drive rows (drive_only_here). Each finished analysis this server started is checked
 # once, here, for the one-line findings this server attached to it; cdexp_flagged lists them before a report is
@@ -14542,6 +14779,7 @@ FLAG_NOTES = {
     "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
+    "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
 }
 FLAGGED_NOTE = ("flagged: for each analysis this server started in this cdexp gui and found done, the one-line findings "
                 "it attached to the job's result (notes holds each flag's words once): this server's own words and "
@@ -14622,6 +14860,12 @@ def _count(value: Any) -> int | None:
 
 
 def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
+    """_kind_flags, then chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
+    undecoded = _decode_failures(summary)
+    return _kind_flags(analysis, summary) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
+
+
+def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
     """Flags from a finished job's summary: logins' failed_logins (cdexp's first 50 user and host pairs, most attempts
     first), packages' installs_by_hand, doc-meta's recovered documents."""
     if not isinstance(summary, dict):
@@ -15834,6 +16078,9 @@ class WhereTest(BaseModel):
     # Round 24: three agents asked for "any of these substrings" on one column.
     any_: Annotated[WhereTexts | None, Field(alias="any")] = None
     exists: StrictBool | None = None
+    # Round r1112, item 4: {"not": "user=root"} also dropped a line holding USER=root, the one that mattered. True
+    # compares this object's text as written; the default ignores case, as before.
+    case_sensitive: StrictBool | None = None
 
     @model_validator(mode="after")
     def _some_test(self) -> WhereTest:
@@ -15841,7 +16088,7 @@ class WhereTest(BaseModel):
                                    self.not_prefix, self.not_in, self.contains, self.not_contains, self.any_,
                                    self.exists)):
             raise ValueError("a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix, not_in, "
-                             "contains, not_contains, any or exists")
+                             "contains, not_contains, any or exists (case_sensitive goes with them)")
         if self.exists is False and any(v is not None for v in (self.eq, self.in_, self.gte, self.gt, self.lte,
                                                                  self.lt, self.not_, self.prefix, self.not_prefix,
                                                                  self.not_in, self.contains, self.not_contains,
@@ -15875,7 +16122,7 @@ def _where_schema() -> dict[str, Any]:
 
 
 WHERE_TESTS = ("eq", "in", "not_in", "gte", "gt", "lte", "lt", "not", "prefix", "not_prefix", "contains",
-               "not_contains", "any", "exists")
+               "not_contains", "any", "exists", "case_sensitive")
 
 
 def _is_value(v: Any) -> bool:  # what eq and in's items take (WhereValue)
@@ -15894,6 +16141,7 @@ WHERE_CHECKS: dict[str, tuple[Callable[[Any], bool], str]] = {
     "eq": (_is_value, "`eq` takes a number, text (at most 1024 characters), true or false"),
     **{k: (_is_bound, f"`{k}` takes a number, or text of 1 to 1024 characters") for k in ("gte", "gt", "lte", "lt")},
     "exists": (lambda v: isinstance(v, bool), "`exists` takes true or false"),
+    "case_sensitive": (lambda v: isinstance(v, bool), "`case_sensitive` takes true or false"),
 }
 
 
@@ -15971,16 +16219,17 @@ def _number(value: Any) -> int | float | None:
     return None
 
 
-def _equal(cell: Any, value: Any) -> bool:
+def _equal(cell: Any, value: Any, fold: bool = True) -> bool:
     """eq: numbers as numbers (1102 and "1102" alike), true and false as themselves, anything else as text
-    ignoring case (a list or object as its JSON text). true is no number (_number), so never equal to 1; and a
-    true or false tested matches only a JSON true or false (review of round 22: it matched the text "TRUE")."""
+    ignoring case (a list or object as its JSON text; fold False: as written). true is no number (_number), so never
+    equal to 1; and a true or false tested matches only a JSON true or false (review of round 22: it matched the text
+    "TRUE")."""
     if isinstance(value, bool):
         return isinstance(cell, bool) and cell is value
     a, b = _number(cell), _number(value)
     if a is not None and b is not None:
         return a == b
-    return _cell_text(cell) == _cell_text(value)
+    return _cell_text(cell, fold) == _cell_text(value, fold)
 
 
 def _ordered(cell: Any, bound: Any) -> int | None:
@@ -16003,10 +16252,15 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
         return test.exists is False
     if test.exists is False:
         return False
-    text = _cell_text(cell)
-    if test.prefix is not None and not any(text.startswith(v.casefold()) for v in _listed(test.prefix)):
+    fold = not test.case_sensitive
+    text = _cell_text(cell, fold)
+
+    def folded(v: str) -> str:
+        return v.casefold() if fold else v
+
+    if test.prefix is not None and not any(text.startswith(folded(v)) for v in _listed(test.prefix)):
         return False
-    if test.not_prefix is not None and any(text.startswith(v.casefold()) for v in _listed(test.not_prefix)):
+    if test.not_prefix is not None and any(text.startswith(folded(v)) for v in _listed(test.not_prefix)):
         return False
     if test.contains is not None or test.not_contains is not None:
         # A list cell's elements; any other cell is read as a list of that one value. Round 33, item 2: on a text
@@ -16016,8 +16270,8 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
 
         def holds(v: Any) -> bool:
             if isinstance(cell, str) and isinstance(v, str):
-                return v.casefold() in text
-            return any(_equal(e, v) for e in elements)
+                return folded(v) in text
+            return any(_equal(e, v, fold) for e in elements)
 
         if test.contains is not None and not all(holds(v) for v in _listed(test.contains)):
             return False
@@ -16025,20 +16279,20 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
             return False
     if test.any_ is not None:
         # Any of the texts inside the cell, ignoring case; in a list cell, inside any one element.
-        wanted = [v.casefold() for v in _listed(test.any_)]
+        wanted = [folded(v) for v in _listed(test.any_)]
         elements = cell if isinstance(cell, list) else [cell]
-        if not any(w in _cell_text(e) for e in elements for w in wanted):
+        if not any(w in _cell_text(e, fold) for e in elements for w in wanted):
             return False
-    if test.eq is not None and not _equal(cell, test.eq):
+    if test.eq is not None and not _equal(cell, test.eq, fold):
         return False
-    if test.in_ is not None and not any(_equal(cell, v) for v in test.in_):
+    if test.in_ is not None and not any(_equal(cell, v, fold) for v in test.in_):
         return False
-    if test.not_in is not None and any(_equal(cell, v) for v in test.not_in):
+    if test.not_in is not None and any(_equal(cell, v, fold) for v in test.not_in):
         return False
     for bound, holds in ((test.gte, (0, 1)), (test.gt, (1,)), (test.lte, (-1, 0)), (test.lt, (-1,))):
         if bound is not None and _ordered(cell, bound) not in holds:
             return False
-    return test.not_ is None or not any(v.casefold() in text for v in _listed(test.not_))
+    return test.not_ is None or not any(folded(v) in text for v in _listed(test.not_))
 
 
 def _listed(value: Any) -> list[Any]:
@@ -16122,7 +16376,8 @@ async def cdexp_job_results(
             "column V inside the text, ignoring case (a list: each one), {\"not_contains\": V} neither (a list: none "
             "of them); {\"any\": [\"A\", \"B\"]} contains "
             "any of these texts, ignoring case (a list column: an element containing one); {\"exists\": true} not null, "
-            "{\"exists\": false} null or absent. A number or true/false alone is eq ({\"event_id\": 1}). A null cell "
+            "{\"exists\": false} null or absent; {\"case_sensitive\": true} beside them compares that object's text as written "
+            "(every test ignores case otherwise). A number or true/false alone is eq ({\"event_id\": 1}). A null cell "
             "passes only exists: false, never not, not_prefix, not_in or not_contains. Example: {\"event_id\": "
             "{\"in\": [1102, 4624]}, \"channel\": \"security\"}. offset, limit and next_offset then count the "
             "matching rows"))] = None,
@@ -16581,6 +16836,8 @@ async def cdexp_job_results(
             except (CdexpApiError, CdexpStartError, ToolError):
                 place = (None, None)
         extra.update(_nonzero_next(place[0], place[1], rows, page.get("summary")))
+        extra.update(await _not_recovered({"id": tagged, "disk": place[0], "volume": place[1]},
+                                          page.get("summary")))  # round r1112, item 2
     if read_as_from is not None and end < count:  # review of the r1110 change (2): where this page goes on from
         _read_as_next.setdefault(_where_page_key(tagged, where, 0)[:2], {})[end] = read_as_from
         while len(_read_as_next) > WHERE_PAGES_MAX:
@@ -17312,6 +17569,12 @@ WHERE_WHOLE_NOTE = ("an eq or in test of where_whole_value_columns matched no ro
                     "against full paths matches nothing). For text inside a value give that column a plain string "
                     "(one text, contained, ignoring case) or a prefix test")
 INSIDE_VALUES_SHOWN, INSIDE_VALUE_CHARS = 10, 64
+VALUES_SEEN_MAX, VALUES_SEEN_SHOWN, VALUE_SEEN_CHARS = 20, 10, 64
+WHERE_VALUES_SEEN_NOTE = ("where_values_seen: for each eq or in column that matched no row read, the text values its "
+                          "cells read hold (where they are at most 20; each cut to 64 characters, nearest the values "
+                          "tested first, at most 10): evidence, under _untrusted. A value written otherwise (a space "
+                          "for an underscore, another case with case_sensitive) matches none of those tested: test "
+                          "one of these")
 WHERE_ABSENT_NOTE = ("an eq or in test of where_absent_columns matched no row read, and none of its text values is in "
                      "any of that column's cells read, whole or inside, ignoring case: a plain string or an any test of "
                      "them would match nothing there either. The text may be in another column, or written otherwise")
@@ -17376,6 +17639,9 @@ class _Matched:
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
         self.whole_hit: set[str] = set()
         self.inside: dict[str, list[str]] = {}  # column -> the eq or in values found inside its cells, in order found
+        # Round r1112, item 3: {"kind": {"in": ["cron_job"]}} matched 0 of 161 rows, which said "cron job". The text
+        # values of each eq or in column among the rows read, while there are at most VALUES_SEEN_MAX (None past it).
+        self.seen: dict[str, dict[str, None] | None] = {k: {} for k in self.whole}
         # Round 24: {"reasons": {"contains": ["A", "B"]}} on a list column asks for both, and matched 0 with no word.
         # Columns tested with contains of two or more values, and those whose cells read were lists or text (round
         # 33: contains looks inside text cells too).
@@ -17432,9 +17698,15 @@ class _Matched:
                 continue
             if key in self.bools:
                 (self.bool_cells if isinstance(cell, bool) else self.set_cells).add(key)
-            if any(_equal(cell, v) for v in ([test.eq] if test.eq is not None else test.in_ or [])):
+            if any(_equal(cell, v, not test.case_sensitive) for v in ([test.eq] if test.eq is not None
+                                                                     else test.in_ or [])):
                 self.whole_hit.add(key)
             else:
+                seen = self.seen.get(key)
+                if seen is not None and isinstance(cell, str) and cell[:VALUE_SEEN_CHARS] not in seen:
+                    seen[cell[:VALUE_SEEN_CHARS]] = None
+                    if len(seen) > VALUES_SEEN_MAX:
+                        self.seen[key] = None
                 found = self.inside.setdefault(key, [])
                 values = [test.eq] if test.eq is not None else test.in_ or []
                 left = [v for v in values if isinstance(v, str) and v and v not in found]
@@ -17503,6 +17775,10 @@ class _Matched:
         if absent:
             out["where_absent_columns"] = absent
             out["where_absent_note"] = WHERE_ABSENT_NOTE
+        seen = self.values_seen([*inside, *absent])
+        if seen:
+            out["where_values_seen"] = {"_untrusted": UNTRUSTED, **seen}
+            out["where_values_seen_note"] = WHERE_VALUES_SEEN_NOTE
         every = sorted(self.contained_lists) if self.count == 0 else []
         if every:
             out["where_contains_all_columns"] = every
@@ -17518,6 +17794,23 @@ class _Matched:
             out["dropped_null"] = dict(self.null_dropped)
             if any(self.null_dropped.values()):
                 out["dropped_null_note"] = DROPPED_NULL_NOTE
+        return out
+
+    def values_seen(self, columns: list[str]) -> dict[str, list[str]]:
+        """For each eq or in column that matched no row, its text values among the rows read (at most
+        VALUES_SEEN_SHOWN, nearest the values tested first) where they were at most VALUES_SEEN_MAX; others none."""
+        out: dict[str, list[str]] = {}
+        for key in columns:
+            seen = self.seen.get(key)
+            if not seen:
+                continue
+            test = self.whole[key]
+            tested = [v.casefold() for v in ([test.eq] if test.eq is not None else test.in_ or []) if isinstance(v, str)]
+
+            def near(value: str) -> float:
+                return max((difflib.SequenceMatcher(None, value.casefold(), t).ratio() for t in tested), default=0.0)
+
+            out[key] = sorted(seen, key=lambda v: (-near(v), v))[:VALUES_SEEN_SHOWN]
         return out
 
     def distinct_values(self, offset: int, limit: int, base: int = 0) -> dict[str, Any]:
@@ -17598,13 +17891,13 @@ def _cell(row: Any, key: str) -> Any:
     return value.get(name) if isinstance(value, dict) else None
 
 
-def _cell_text(value: Any) -> str:
-    """A row's value as `where` matches it: text as it is, a list or object as its JSON, nothing as empty; folded."""
+def _cell_text(value: Any, fold: bool = True) -> str:
+    """A row's value as `where` matches it: text as it is, a list or object as its JSON, nothing as empty; folded
+    (fold False, a test's case_sensitive: as written)."""
     if value is None:
         return ""
-    if isinstance(value, (list, dict)):
-        return json.dumps(value, ensure_ascii=False, default=str).casefold()
-    return str(value).casefold()
+    text = json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (list, dict)) else str(value)
+    return text.casefold() if fold else text
 
 
 DIFF_NARROW_ROWS = 1000  # a diff this long is mostly an OS's own churn: worth narrowing before reading it
