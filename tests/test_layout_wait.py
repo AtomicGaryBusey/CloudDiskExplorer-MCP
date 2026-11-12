@@ -172,7 +172,7 @@ async def test_nothing_fs_shaped_is_decided_while_skipped(monkeypatch):
     asked = _cdexp(monkeypatch, SKIPPED, ["volume-metadata", "free-search", "xfs-deleted"],
                    {"metadata": {"fs_type": "ext"}})
     _generation(monkeypatch)
-    assert await srv._etc_doubt("pc", "1") == {}
+    assert await srv._etc_doubt("pc", "1") == {"etc_note": srv.ETC_WAITING_NOTE}  # backlog item 21: a doubt
     assert await srv._free_search_pointer("pc", "1", "secret", False, False) == ""
     assert await srv._cost_note("pc", "1", "doc-meta", {"recovered": True}) is None
     assert await srv._volume_check("pc", "1", "ntfs") is None  # unknown, not lacking
@@ -305,7 +305,8 @@ async def test_the_waiting_refusal_carries_a_token_and_the_token_starts_it(call,
 
 async def test_notes_sized_by_the_volume_are_left_out_while_skipped(monkeypatch):
     _cdexp(monkeypatch, SKIPPED, ["ext-deleted-times"])
-    assert await srv._cost_note("pc", "1", "exif", {}) is None
+    # Backlog item 21: exif's cost note is no longer left out: a run the waiting token confirmed is a wide one.
+    assert await srv._cost_note("pc", "1", "exif", {}) == srv.COST_NOTES["exif"]
     srv._job_options["1-2"] = {}
     assert await srv._ext_deleted_note("1-2", "pc", "1", 10) == {}
     assert await srv._free_search_why("pc", "1") == ""

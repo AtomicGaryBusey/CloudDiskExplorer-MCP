@@ -487,6 +487,30 @@ before relying on it. When it was created, it matched an independent `ast` count
     - A superseded job in `unread`: telling it from a forgotten one needs the agent's word, and a dismissal would let
       the reminder be cleared unread.
     - Inner disks' sides_order: cdexp's (dc50113, a1f6be6).
+- **Backlog (2026-11-12): small items** (backlog items 7, 16 and 21; `tests/test_small1112.py`; 35 mutants, all killed
+  after two survivors got cases and one equivalent was removed with the check it mutated; the script is
+  `item7/mutate.py` in the session scratchpad).
+  - Item 7, lnk `all` (cdexp 98b38d4): measured first. The kept eval runs never ran lnk all. Their default lnk jobs
+    (E01s over HTTPS) read 4 to 31 files in 0.2 to 152 s, typically about 1 s a file (0.1 to 5), on volumes holding
+    104 to 203 other .lnk files: 2 to 5 minutes at SEARCH_FILE_SECONDS (1.2 s). That is a job to follow, not one to
+    stop. So the gate (`_lnk_all_refusal`) refuses, with a confirm_cost token, only where the index's .lnk files (one
+    find of "*.lnk", live and deleted, kind file: `_lnk_files`) at search_files' time a file on the volume
+    (`_file_seconds`), else 1.2 s, come to more than `LNK_ALL_LONG`. That is the least time a whole prefetch the cost
+    gate refuses takes (PREFETCH_MANY x PREFETCH_FILE_SECONDS, 450 s): about 375 files at the network's time a file.
+    A source known to be local, and an unknown count (an older cdexp's find), start. lnk's help says so.
+  - Item 16 (cdexp 9e0c596, raw-past-end): `_past_end(exc, at)`. Where the feature is declared, the read again ends at
+    the disk's end only on code past_end with the refusal's `size` equal to the offset read again (a decimal string
+    read as a number). A past_end whose size is below that offset is this server's bug, never the end: it stops the
+    call as a read_error (`read_error: "past_end"`) without being read again. Without the feature, the code or the old
+    bad_request text, as before. The in-memory fakes of test_tools and test_stall now refuse as cdexp does now
+    (past_end with the size). cdexp_read_bytes needed nothing: a read past the end is cdexp's error, passed through as
+    it is, and its text already names the size.
+  - Item 21: while the disk's layout is skipped (source_waiting), `_etc_doubt` gives `etc_note` ETC_WAITING_NOTE
+    (the file system and what the answer could read are not known) on cdexp_accounts' and cdexp_timezone's none
+    found, instead of nothing. exif's cost note is given where the volume's size is not known and the source waits, so
+    a run confirmed by COST_WAITING's token carries it (test_layout_wait's two assertions of the old gap changed; test_r1110's /etc fake now answers the disk route, asked only where the file system is not known).
+  - Not done: lnk keeps no pace of its own (a finished lnk job's time a file, as `_prefetch_pace`); the lnk-all
+    next_call does not say what it would cost before it is refused.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

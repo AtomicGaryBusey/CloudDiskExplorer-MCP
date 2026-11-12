@@ -39,7 +39,8 @@ def _stalling(monkeypatch, disk: bytes, chunk: int, at: dict[int, float]) -> lis
     async def raw(_disk, _volume, offset, length):
         asked.append((offset, length))
         if offset >= len(disk) and length:
-            raise srv.CdexpApiError(400, "past_end", f"the disk has {len(disk)} bytes; offset {offset} is past its end")
+            raise srv.CdexpApiError(400, "past_end", f"the disk has {len(disk)} bytes; offset {offset} is past its end",
+                                    {"size": len(disk)})
         data = disk[offset:offset + length]
         for n, i in enumerate(range(0, len(data), chunk)):
             if n in at:
@@ -233,7 +234,8 @@ async def test_a_read_again_refused_as_past_end_by_its_own_code_is_the_end(monke
     # cdexp 9e0c596 (raw-past-end) refuses a read at the end with 400 past_end: the cut stream had served it all.
     async def raw(_disk, _volume, offset, length):
         if offset >= len(DISK):
-            raise srv.CdexpApiError(400, "past_end", f"the disk has {len(DISK)} bytes; offset {offset} is past its end")
+            raise srv.CdexpApiError(400, "past_end", f"the disk has {len(DISK)} bytes; offset {offset} is past its end",
+                                    {"size": len(DISK)})  # with the size, as cdexp sends it (backlog item 16)
         data = DISK[offset:offset + length]
         for i in range(0, len(data), 16):
             yield data[i:i + 16]

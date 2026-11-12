@@ -264,6 +264,8 @@ def _etc(monkeypatch, kind=None, fs="ext"):
     monkeypatch.setattr(srv, "_fs_type", fs_type)
 
     async def get(*segments, params=None):
+        if segments == ("disks", "web"):  # backlog item 21: asked only where the file system is not known
+            return {"name": "web", "volumes": []}, {}
         assert segments[-1] == "entry" and params == {"path": "/etc"}
         if kind is None:
             raise CdexpApiError(404, "not_found", "no such entry")

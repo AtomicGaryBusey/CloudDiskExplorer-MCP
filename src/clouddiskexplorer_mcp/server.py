@@ -743,11 +743,21 @@ ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here ca
                   "volume's. Rebuild the index with cdexp_index_volume rebuild: true, then ask again")
 
 
+ETC_WAITING_NOTE = ("cdexp is waiting out an outage of this disk's source just now (cdexp_disk_info's source_waiting), "
+                    "so this volume's file system and what this answer could read are not known: an absence here is "
+                    "not known to be the volume's. Ask again once the source answers")
+
+
 async def _etc_doubt(disk: str, volume: str) -> dict[str, Any]:
     """Round r1110, item 2: the note for an answer of "none found" that rests on /etc, where the index may not have read
     it: its build logged a prefetch stopped early, or had gaps, or /etc is an entry of kind other. Only on a Linux file
     system (a FAT stick or a Windows volume has no /etc to doubt); None otherwise."""
-    if not str(await _fs_type(disk, volume) or "").startswith(LINUX_FS):  # review of the r1110 change (1)
+    fs_type = await _fs_type(disk, volume)
+    if fs_type is None and await _layout_unknown(disk):
+        # Backlog 2026-11-12, item 21: while cdexp waits out an outage of the source (layout_skipped), the volume's
+        # file system is not known, and neither is whether the answer read what it rests on.
+        return {"etc_note": ETC_WAITING_NOTE}
+    if not str(fs_type or "").startswith(LINUX_FS):  # review of the r1110 change (1)
         return {}
     key = (disk, volume)
     why = ("its build logged reads that failed" if key in _prefetch_stopped else
@@ -5840,10 +5850,21 @@ _AGAIN = "call again with start=next_start and resume=resume"
 RAW_RETRIES = 2
 
 
-def _past_end(exc: CdexpApiError) -> bool:
-    """cdexp's refusal of a raw read at or past the end of the disk or volume (gui/server.py, _past_end): code
-    past_end since cdexp 9e0c596 (raw-past-end), bad_request with "past its end" before it."""
-    return exc.code == "past_end" or (exc.code == "bad_request" and "past its end" in exc.message)
+RAW_PAST_END_FEATURE = "raw-past-end"
+
+
+async def _past_end(exc: CdexpApiError, at: int) -> bool:
+    """Whether cdexp's refusal of a raw read again from `at` says `at` is the end of the disk or volume (gui/server.py,
+    _past_end). Where cdexp declares raw-past-end (9e0c596), only code past_end with the refusal's `size` equal to
+    `at`: a read again past the size would be this server's bug (more bytes counted than cdexp has), never the end
+    (backlog 2026-11-12, item 16). Before it, bad_request with "past its end" (the text holds no size to compare)."""
+    if exc.code not in ("past_end", "bad_request"):
+        return False
+    if await _declared(RAW_PAST_END_FEATURE):
+        size = exc.extra.get("size")  # a JSON integer (a decimal string above 2^53, as cdexp sends those)
+        size = int(size) if isinstance(size, str) and size.isdigit() else size
+        return exc.code == "past_end" and isinstance(size, int) and not isinstance(size, bool) and size == at
+    return exc.code == "past_end" or "past its end" in exc.message
 
 
 async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadline: float,
@@ -5867,11 +5888,13 @@ async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadlin
                 # A read timeout after bytes came (a stall longer than client.TIMEOUT) ends the stream as a cut does.
                 if not cut["retries"] and (not got or exc.code not in ("read_failed", "timeout")):
                     raise  # nothing received yet, or no cut: as before
-                if _past_end(exc):
+                if await _past_end(exc, offset + got):
                     return  # cdexp: the offset read again is the end, so the cut stream had served it all
                 if got >= length:
                     return  # everything asked for arrived before the reset
-                if cut["retries"] >= RAW_RETRIES or time.monotonic() > deadline:
+                # A past_end that is not the end (its size below the offset read again) is not read again: it would
+                # be refused the same way. It stops the call as a cut that could not be read on.
+                if exc.code == "past_end" or cut["retries"] >= RAW_RETRIES or time.monotonic() > deadline:
                     cut["error"] = exc
                     return
             await stream.aclose()
@@ -9776,7 +9799,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'every user\'s Recent and Office\\Recent folders only, live and deleted: shortcuts on the Desktop, in the '
         'Start Menu or anywhere else are read only when path names them or their folder, for example '
         '["/Users/x/Desktop", "/ProgramData/Microsoft/Windows/Start Menu"]). With feature lnk-coverage: all: true '
-        'reads every .lnk on the volume, live and deleted (not with path); the default\'s summary gives covered and '
+        'reads every .lnk on the volume, live and deleted (not with path; where that would take long over a '
+        'network, it is refused with a confirm_cost token first); the default\'s summary gives covered and '
         'elsewhere (how many other .lnk files the volume holds), and a note names their folders.'
     ),
     "jumplists": (
@@ -10969,6 +10993,50 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             + ". To hash them anyway")
 
 
+# Backlog 2026-11-12, item 7 (cdexp 98b38d4, lnk all): every .lnk on the volume, live and deleted, each read alone (at
+# most 1 MiB; real ones are a few KB), so its time is the files' count at a time a file, not its bytes. Measured in the
+# kept eval runs (the default lnk over the Recent folders of E01s read over HTTPS, 2026-11-03 to 11-10): 4 to 31 files
+# in 0.2 to 152 s a job, typically about 1 s a file (0.1 to 5), with 104 to 203 other .lnk files on those volumes. At
+# SEARCH_FILE_SECONDS (1.2 s, search_files' time a file over a network) such a run is 2 to 5 minutes, which a job
+# followed with cdexp_job_status serves. So it is refused only where the estimate is past the time a prefetch the
+# cost gate refuses takes at least (PREFETCH_MANY files at PREFETCH_FILE_SECONDS: 7.5 minutes), on a source not known
+# to be local: some 375 .lnk files at the network's time a file (LNK_ALL_LONG, after PREFETCH_FILE_SECONDS).
+LNK_ALL_REFUSED = ("not started: lnk with all reads every .lnk file on the volume, live and deleted, one read a file. "
+                   "The index lists {count} of them: at {rate} a file ({pace}), an estimated {when}. The default (the "
+                   "users' Recent folders) or path (folders such as a user's Desktop or the Start Menu) reads fewer. To "
+                   "read them all anyway")
+
+
+async def _lnk_files(disk: str, volume: str) -> int | None:
+    """How many .lnk files the index lists on the volume, live and deleted (one find of the local index, at least
+    cdexp's find limit when it cut them off), or None when that is not known (no index, an older cdexp without find's
+    filters)."""
+    try:
+        if not await _find_filters_server_side(disk, volume):
+            return None
+        rows, _, _ = await _select(disk, volume, "*.lnk", "include", "", ["file"], "")
+    except (CdexpApiError, ToolError):
+        return None
+    return len(rows)
+
+
+async def _lnk_all_refusal(disk: str, volume: str) -> str | None:
+    """The refusal of lnk with all where its .lnk files, at the time a file search_files measured on this volume
+    (_file_seconds), else SEARCH_FILE_SECONDS, come to more than LNK_ALL_LONG, on a source not known to be local; None
+    otherwise, or when the count is not known."""
+    if await _disk_place(disk) == "local":
+        return None
+    count = await _lnk_files(disk, volume) or 0  # None: not known, so nothing to refuse on
+    measured = _file_seconds.get((disk, volume))
+    each = measured if measured is not None else SEARCH_FILE_SECONDS
+    if count * each <= LNK_ALL_LONG:
+        return None
+    pace = ("measured on this volume by an earlier search_files here" if measured is not None
+            else "typical over a network, an E01 or a cloud disk; it varies with the source's pace")
+    rate = "under 0.1 s" if each < PREFETCH_TINY else f"{each:.1f} s"
+    return LNK_ALL_REFUSED.format(count=count, rate=rate, pace=pace, when=_minutes(count * each / 60))
+
+
 async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
     """The fixed refusal for an analysis asked for in its slowest form on a volume over COST_LARGE: a whole journal,
     exif over the root or /Users, evtx carving free space. None when it may start."""
@@ -10978,6 +11046,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _check_image_refusal(disk)
     if kind == "diff" and options.get("hash") is True and volume:
         return await _diff_hash_refusal(disk, volume, options)
+    if kind == "lnk" and options.get("all") is True and volume:
+        return await _lnk_all_refusal(disk, volume)
     whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name")
     wide_content = kind == "doc-meta" and options.get("by_content") is True and _exif_wide(options.get("path"))
     if not volume or not ((kind == "journal" and _whole_journal(options))
@@ -11045,6 +11115,7 @@ def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any) -> None:
 
 
 PREFETCH_TINY = 0.1  # seconds a file below which the time is given as "under 0.1 s" (it would show as 0.0)
+LNK_ALL_LONG = PREFETCH_MANY * PREFETCH_FILE_SECONDS  # seconds of lnk all past which it is refused (above)
 
 
 def _prefetch_estimate(disk: str, count: int, volume: str | None = None) -> str:
@@ -11223,7 +11294,9 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
                 + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else ""))
     if kind == "exif" and volume and _exif_wide(options.get("path")):
         size = await _volume_size(disk, volume)
-        if size is not None and size > EXIF_LARGE:
+        # Backlog 2026-11-12, item 21: a size not known while the source waits is what COST_WAITING refused on, and a
+        # run confirmed by its token is started as wide as a large volume's: it gets the note too.
+        if (size is not None and size > EXIF_LARGE) or (size is None and await _source_waits(disk)):
             return COST_NOTES["exif"]
     return None
 

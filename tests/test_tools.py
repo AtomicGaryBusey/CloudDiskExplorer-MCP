@@ -1968,8 +1968,8 @@ def _disk_in_memory_cut(monkeypatch, disk: bytes, chunk: int, rng: random.Random
     async def raw(_disk, _volume, offset, length):
         asked.append((offset, length))
         if offset >= len(disk) and length:
-            raise srv.CdexpApiError(400, "bad_request", f"the disk has {len(disk)} bytes; offset {offset} is past "
-                                    "its end")
+            raise srv.CdexpApiError(400, "past_end", f"the disk has {len(disk)} bytes; offset {offset} is past "
+                                    "its end", {"size": len(disk)})  # cdexp 9e0c596's form (raw-past-end)
         cut_after = rng.randint(0, 5) if rng.random() < p else None
         if cut_after == 0 and rng.random() < 0.3:
             raise srv.CdexpApiError(503, "source_unreachable", "the source did not answer")
@@ -2133,14 +2133,14 @@ async def test_search_bytes_refuses_a_resume_it_did_not_give(monkeypatch):
 def _scripted_disk(monkeypatch, disk: bytes, chunk: int, script: list) -> list:
     """cdexp's raw stream from `disk`, each stream (in order) following one item of script: None serves it whole,
     an int N resets it (read_failed) after N chunks, a str is a code refusing it before any byte; past the script,
-    each stream is served whole; a tuple is the error (status, code, message) refusing it. An offset at or past the end is cdexp's 400. Lists (offset, length) asked for."""
+    each stream is served whole; a tuple is the error (status, code, message) refusing it. An offset at or past the end is cdexp's 400 past_end, with the size. Lists (offset, length) asked for."""
     asked: list = []
 
     async def raw(_disk, _volume, offset, length):
         asked.append((offset, length))
         if offset >= len(disk) and length:
-            raise srv.CdexpApiError(400, "bad_request", f"the disk has {len(disk)} bytes; offset {offset} is past "
-                                    "its end")
+            raise srv.CdexpApiError(400, "past_end", f"the disk has {len(disk)} bytes; offset {offset} is past "
+                                    "its end", {"size": len(disk)})  # cdexp 9e0c596's form (raw-past-end)
         step = script[len(asked) - 1] if len(asked) <= len(script) else None
         if isinstance(step, str):
             raise srv.CdexpApiError(503 if step != "read_failed" else 0, step, "refused")
