@@ -834,6 +834,13 @@ ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here ca
 
 
 ETC_UNREAD_WHY = "/etc lies in a folder the build could not read, so it is missing from the index"
+FIND_NOT_READ_NOTE = ("cdexp says a folder its index build could not read could hold matches (not_read; cdexp's note "
+                      "names the folders): what it holds is missing from the index, so this list may not be all of "
+                      "them. Rebuild the index with cdexp_index_volume rebuild: true before taking it as whole")
+FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read could hold matches (not_read; cdexp's note "
+                      "names the folders): what it holds is missing from the index, so no match here is not an "
+                      "absence from the volume. Rebuild the index with cdexp_index_volume rebuild: true before taking "
+                      "it as one")
 UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
                      "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
                      "index with cdexp_index_volume rebuild: true")
@@ -3089,6 +3096,16 @@ LINUX_FS = ("ext", "xfs", "btrfs", "reiserfs", "f2fs")
 PACKAGE_FILES = ("/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/log/dpkg.log", "/var/log/apt/history.log")
 
 
+# Backlog item 40 (cdexp 4fbf780, feature find-unread-anywhere): find's X-Cdexp-Unread is 1 where a folder the index
+# build could not read could hold matches, with no `under` too (before it, only for an `under` at or below one, which
+# these checks never pass, so they always read 0). A check whose find found nothing, or less than it compares, with the
+# flag set does not know the answer: None, not cached, and no offer is decided on it. A "1" says the same with or
+# without the feature, so it is read as sent.
+def _find_unread(headers: Any) -> bool:
+    """Whether a find's answer says an unread folder could hold matches (X-Cdexp-Unread exactly "1")."""
+    return isinstance(headers, dict) and headers.get(UNREAD_HEADER) == "1"
+
+
 async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
     """Whether a volume's index holds what NEEDS names: vista (the .evtx folder), search-db (Windows.edb where
     search-index reads it without path), outlook (a .pst or .ost, live or deleted), sticky-file (a StickyNotes.snt
@@ -3103,11 +3120,13 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
             # Review of aa01d02: cdexp reads these defaults ignoring case (lookup_all), the entry route does not: a
             # find of the base name, compared with the default path casefolded.
             default, kind = (VISTA_LOGS, "dir") if need == "vista" else (SEARCH_DB_DEFAULT, "file")
-            found, _ = await client.get("disks", disk, "volumes", volume, "find",
-                                        params={"pattern": default.rsplit("/", 1)[1], "deleted": True})
+            found, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                              params={"pattern": default.rsplit("/", 1)[1], "deleted": True})
             matching = [r for r in found if isinstance(r, dict) and r.get("kind") == kind and not r.get("stream")
                         and str(r.get("path") or "").casefold() == default.casefold()]
             has = bool(matching)
+            if not has and _find_unread(headers):
+                return None  # backlog item 40: the folder may be in one the build could not read
             size = _number(matching[0].get("size")) if matching and need == "search-db" else None
             if isinstance(size, int) and size > 0:
                 _keep_fact(key, size)
@@ -3118,13 +3137,15 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
             has = False
             if not vista:
                 pattern, folder = ("*.evt", XP_EVT_FOLDER) if need == "xp-evt" else ("index.dat", IE_HISTORY)
-                found, _ = await client.get("disks", disk, "volumes", volume, "find",
-                                            params={"pattern": pattern, "deleted": True})
+                found, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                                  params={"pattern": pattern, "deleted": True})
                 paths = [str(r.get("path") or "").replace("\\", "/").casefold() for r in found
                          if isinstance(r, dict) and r.get("kind") == "file" and not r.get("stream")
                          and not r.get("deleted")]
                 has = any((p.startswith(folder) and p.count("/") == folder.count("/")) if need == "xp-evt"
                           else folder in p for p in paths)
+                if not has and _find_unread(headers):
+                    return None  # backlog item 40
         elif need in ("recovery-fs", "linux-packages", "ntfs"):
             fs_type = await _fs_type(disk, volume)
             if fs_type is None:
@@ -3153,9 +3174,11 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
             patterns = {"outlook": ("*.pst", "*.ost"), "pcap-file": PCAP_PATTERNS}.get(need, ("StickyNotes.snt",))
             has = False
             named: list[str] = []
+            unread = False  # backlog item 40: a find of these patterns that an unread folder could add to
             for pattern in patterns:
-                found, _ = await client.get("disks", disk, "volumes", volume, "find",
-                                            params={"pattern": pattern, "deleted": True})
+                found, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                                  params={"pattern": pattern, "deleted": True})
+                unread = unread or _find_unread(headers)
                 files = [str(r.get("path") or "") for r in found if isinstance(r, dict) and r.get("kind") == "file"
                          and not r.get("stream") and not (need == "pcap-file" and r.get("deleted"))]
                 if need == "sticky-file":
@@ -3173,6 +3196,8 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                 if captures is None:
                     return None  # a read failed and none was a capture: unknown, not cached
                 has = bool(captures)
+            if not has and unread:
+                return None
     except (CdexpApiError, CdexpStartError, AttributeError, TypeError):
         return None
     _has_cache[key] = has
@@ -3225,9 +3250,15 @@ def _keep_fact(key: tuple[Any, ...], value: int) -> None:
         del _has_facts[next(iter(_has_facts))]
 
 
-async def _cost_words(why: str, disk: str, volume: str) -> str:
+async def _cost_words(why: str, disk: str, volume: str, n: Any = None) -> str:
     """Round 30, item 5: what the volume's checks found that sizes the call for why: how many StickyNotes.snt files
-    sticky-notes reads, how large the index search-index reads; "" when not known. Never the reason a call fails."""
+    sticky-notes reads, how large the index search-index reads; for lnk-all (backlog item 27), what lnk with all would
+    take (n: the job's other .lnk files); "" when not known. Never the reason a call fails."""
+    if why == "lnk-all":
+        try:
+            return await _lnk_all_cost(disk, volume, n)
+        except Exception:  # noqa: BLE001 - never the reason a call fails
+            return ""
     kind = NEXT_KIND.get(why, why)
     need = {"sticky-notes": "sticky-file", "search-index": "search-db"}.get(kind)
     if need is None:
@@ -3354,6 +3385,7 @@ TM_COMPARED_NOTE = "a Time Machine backup is compared without"  # cdexp f44b238'
 DIFF_SUMMARY_ROOTS = "diff-summary-roots"
 DIFF_ROOT_ROUTE = "diff-root-route"
 DIFF_ROOT_BYTES = "diff-root-bytes"  # backlog item 38, cdexp d99a49b: diff-root's files and bytes
+DIFF_ROOT_DELETED = "diff-root-deleted"  # backlog item 40, cdexp 4fbf780: diff-root's deleted_files and deleted_bytes
 
 
 def _cdexp_root(root: Any) -> str:
@@ -3550,7 +3582,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             call["why"] += BURN_LIFECYCLES_WHY
         _note_offer_files(at_disk, at_volume, call["arguments"]["kind"],  # round r1104, item 6
                           *_per_file_paths(rows, call["arguments"]["kind"]))
-        call["why"] += await _cost_words(why, at_disk, at_volume)
+        call["why"] += await _cost_words(why, at_disk, at_volume, counts.get(why))
         if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
             call["why"] += SEARCH_ON_VOLUME_WHY
         await add(call, why)
@@ -3793,11 +3825,11 @@ async def _file_state(disk: str, volume: str, path: str) -> frozenset[tuple[Any,
     """The volume's files at path (any case, as the volume checks compare: cdexp reads its defaults ignoring case; the
     entry route does not), each as (path casefolded, size, modified time, deleted); None when that is not known."""
     try:
-        found, _ = await client.get("disks", disk, "volumes", volume, "find",
-                                    params={"pattern": path.rsplit("/", 1)[-1], "deleted": True})
+        found, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                          params={"pattern": path.rsplit("/", 1)[-1], "deleted": True})
     except (CdexpApiError, CdexpStartError):
         return None
-    if not isinstance(found, list):
+    if not isinstance(found, list) or _find_unread(headers):  # backlog item 40: what it lists may not be all
         return None
     return frozenset((path.casefold(), r.get("size"), r.get("mtime"), bool(r.get("deleted"))) for r in found
                      if isinstance(r, dict) and r.get("kind") == "file" and not r.get("stream")
@@ -3808,11 +3840,11 @@ async def _sticky_files(disk: str, volume: str) -> frozenset[tuple[Any, ...]] | 
     """The StickyNotes.snt files where sticky-notes reads them, as (path casefolded, size, mtime, deleted); None on an
     error."""
     try:
-        found, _ = await client.get("disks", disk, "volumes", volume, "find",
-                                    params={"pattern": "StickyNotes.snt", "deleted": True})
+        found, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                          params={"pattern": "StickyNotes.snt", "deleted": True})
     except (CdexpApiError, CdexpStartError):
         return None
-    if not isinstance(found, list):
+    if not isinstance(found, list) or _find_unread(headers):  # backlog item 40: what it lists may not be all
         return None
     return frozenset((str(r.get("path") or "").replace("\\", "/").casefold(), r.get("size"), r.get("mtime"),
                       bool(r.get("deleted"))) for r in found
@@ -4804,7 +4836,9 @@ async def cdexp_find(
     if await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note")):  # backlog item 35: the flag, else the form
         result["not_read"] = True
     if result.get("not_read"):
-        pass  # "nothing in it matches" would be wrong: the folder, or one above it, was not read
+        # "nothing in it matches" would be wrong: the folder, one above it, or (backlog item 40, cdexp 4fbf780,
+        # find-unread-anywhere) one below it or anywhere on the volume, was not read
+        result["not_read_note"] = FIND_NOT_READ_NOTE if rows else FIND_NOT_READ_NONE
     elif not rows and not _same_path(under, "/") and noise_excluded:
         result["under_note"] = NOISE_UNDER_NOTE
     elif not rows and not _same_path(under, "/"):
@@ -6712,6 +6746,59 @@ def _pace(disk: str, volume: str | None) -> float | None:
     return _search_pace.get((disk, volume or ""))
 
 
+# Backlog item 33: a finished nonzero-map job read its volume from scanned_from to scanned_to: that span over its time
+# (finished less started) is the pace this volume reads at, kept per (disk, volume) from the latest such job (by
+# finished). Only from a job done (not cancelled), of at least PACE_MIN_BYTES and PACE_MIN_SECONDS, whose read did not
+# end early, and with no read_failures or reads_recovered (an outage's waits, up to about 4 minutes each, are in its
+# time). A map cut at max_runs gives scanned_to as its next_offset, short of what it read: the pace errs slow. It is the
+# best pace for nonzero-map's own refusal. For a raw search it measures reading, not searching, as a probe does: used
+# where no search was measured, held to SEARCH_SCAN_RATE, and only where at least PACE_NONZERO_MIN of what it read
+# was not zero (its nonzero_blocks times its granularity), as for a search's own pace.
+_nonzero_pace: dict[tuple[str, str], tuple[float, float | None, float]] = {}  # -> (bytes a second, not zero, finished)
+NONZERO_PACE_KEPT = 256
+
+
+def _keep_nonzero_pace(job: dict[str, Any], summary: Any) -> None:
+    """A finished nonzero-map job's read pace, kept for its disk and volume under the rules above (backlog item 33)."""
+    started, finished = _number(job.get("started")), _number(job.get("finished"))
+    disk, volume = job.get("disk"), job.get("volume")
+    if not (job.get("status") == "done" and isinstance(disk, str) and isinstance(volume, str) and volume
+            and isinstance(summary, dict) and started is not None and finished is not None):
+        return
+    begin, end = summary.get("scanned_from"), summary.get("scanned_to")
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (begin, end)):
+        return
+    scanned, spent = end - begin, finished - started
+    if scanned < PACE_MIN_BYTES or spent < PACE_MIN_SECONDS or summary.get("read_ended_early") is not False:
+        return
+    if _read_failures(job, summary):
+        return
+    kept = _nonzero_pace.get((disk, volume))
+    if kept is not None and finished <= kept[2]:
+        return
+    blocks, granularity = summary.get("nonzero_blocks"), summary.get("granularity")
+    share = (min(1.0, blocks * granularity / scanned)
+             if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (blocks, granularity))
+             else None)
+    _nonzero_pace[(disk, volume)] = (scanned / spent, share, finished)
+    while len(_nonzero_pace) > NONZERO_PACE_KEPT:
+        del _nonzero_pace[next(iter(_nonzero_pace))]
+
+
+def _nonzero_read_pace(disk: str, volume: str | None) -> float | None:
+    """A finished nonzero-map job's pace on this volume as a raw search may use it (backlog item 33): only where at
+    least PACE_NONZERO_MIN of what it read was not zero, held to SEARCH_SCAN_RATE; None otherwise."""
+    kept = _nonzero_pace.get((disk, volume or ""))
+    if kept is None or kept[1] is None or kept[1] < PACE_NONZERO_MIN:
+        return None
+    return min(kept[0], SEARCH_SCAN_RATE)
+
+
+NONZERO_SEARCH_PACE = ("At about {rate:.2f} MB/s, the pace an earlier nonzero-map job here read this volume at{held} "
+                       "(the pace can differ across a range: an E01's zero-filled or compressible areas read faster "
+                       "than its data)")
+
+
 def _disk_pace(disk: str) -> float | None:
     """The slowest raw search pace measured on any of this disk's volumes (or the whole disk), or None: for what reads
     the whole image (check-image)."""
@@ -7186,8 +7273,11 @@ async def _free_search_why(disk: str, volume: str) -> str:
             return ""
         space = free[0] if free is not None else int(size)
         measured, probed = _pace(disk, volume), _probed_pace.get((disk, volume or ""))
+        mapped = _nonzero_read_pace(disk, volume)
         if measured:
             rate, how = measured, "the pace measured on this disk by an earlier search here"
+        elif mapped:  # backlog item 33
+            rate, how = mapped, "the pace an earlier nonzero-map job here read this volume at"
         elif probed:
             rate, how = min(probed[0], SEARCH_SCAN_RATE), "the pace a probe of this disk read at"
         elif await _disk_place(disk) == "local":
@@ -7223,10 +7313,11 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
         return None
     span = want if size is None else min(want, max(0, size - begin))
     measured = _pace(disk, volume)
+    mapped = None if measured else _nonzero_read_pace(disk, volume)  # backlog item 33: before any probe
     place = None if measured else await _disk_place(disk)
-    rate = measured or SEARCH_NETWORK_RATE
+    rate = measured or mapped or SEARCH_NETWORK_RATE
     slow = span / rate > max_seconds * SEARCH_TIME_MARGIN
-    if slow and span <= SEARCH_COST_LARGE and not measured and place == "local":
+    if slow and span <= SEARCH_COST_LARGE and not measured and mapped is None and place == "local":
         slow = False  # a local source with no pace measured: the network's pace says nothing of it
     if span <= SEARCH_COST_LARGE and not slow:
         return None
@@ -7235,8 +7326,10 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
         return None
     # Round 31, item 7: the range's own first bytes, read just now (once a disk: kept in _probed_pace), and only where
     # the estimate decides (review of bed4218: a range over 4 GiB is refused whatever the pace).
-    probed, fresh = (None if measured else _probed_pace.get((disk, volume or ""))), False
-    if probed is None and not measured and span <= SEARCH_COST_LARGE and not _probe_failed_lately("raw", disk, volume):
+    probed, fresh = (None if measured or mapped else _probed_pace.get((disk, volume or ""))), False
+    # A map's pace over the volume (mapped) comes before a probe of the range's first bytes.
+    if (probed is None and not measured and mapped is None and span <= SEARCH_COST_LARGE
+            and not _probe_failed_lately("raw", disk, volume)):
         probed, fresh = await _probe_pace(disk, volume, begin, span, max_seconds), True
         if probed is PROBE_WAITED:  # backlog item 30: no pace now, and no failure kept
             probed = None
@@ -7250,10 +7343,13 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
         rate = min(probed[0], SEARCH_SCAN_RATE)
         if span <= SEARCH_COST_LARGE and span / rate <= max_seconds * SEARCH_TIME_MARGIN:
             return None
-    elif not measured and place == "local":
+    elif not measured and place == "local" and mapped is None:
         rate = SEARCH_LOCAL_RATE
     minutes = max(1, round(span / rate / 60))
+    held = (f" (held to {SEARCH_SCAN_RATE / 1e6:.0f} MB/s, about what the search itself scans)"
+            if mapped is not None and _nonzero_pace[(disk, volume or "")][0] > SEARCH_SCAN_RATE else "")
     pace = (f"At {rate / 1e6:.2f} MB/s, the pace measured on this disk by an earlier search here" if measured else
+            NONZERO_SEARCH_PACE.format(rate=rate / 1e6, held=held) if mapped is not None else
             f"At about {rate / 1e6:.2f} MB/s, estimated from reading {probed[1] / (1 << 20):.1f} MiB of "
             + ("the range just now" if fresh else "this volume in an earlier probe here")
             + (f" (held to {SEARCH_SCAN_RATE / 1e6:.0f} MB/s, about what the search itself scans)"
@@ -7271,7 +7367,7 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
     token = _cost_token(("search", disk, volume, begin, begin + span if size is None else max(size, begin + span)))
     why = ("over 4 GiB" if span > SEARCH_COST_LARGE else
            f"more than {SEARCH_TIME_MARGIN:g} times what max_seconds {max_seconds} allows at the pace below")
-    network = not measured and probed is None and place != "local"  # the network's typical pace was assumed
+    network = not measured and probed is None and mapped is None and place != "local"  # the network's pace assumed
     return (_not_this_token(confirm) + f"not started: the range is {span} bytes ({span / (1 << 30):.1f} GiB), "
             f"{why}. {pace}, it takes about {minutes} minutes"
             + ("; a local image is quicker" if network else "") + ". At that pace this call, with "
@@ -11826,9 +11922,11 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any]) -> s
     if size is None or size - start <= COST_LARGE:
         return None
     left = size - start
+    mapped = _nonzero_pace.get((disk, volume))  # backlog item 33: its own pace first, whatever share was zero
     measured = _pace(disk, volume)
-    rate = measured or SEARCH_NETWORK_RATE
-    pace = (f"at {rate / 1e6:.2f} MB/s, the pace measured on this volume by an earlier raw search here" if measured
+    rate = mapped[0] if mapped else measured or SEARCH_NETWORK_RATE
+    pace = (f"at {rate / 1e6:.2f} MB/s, the pace an earlier nonzero-map job here read this volume at" if mapped
+            else f"at {rate / 1e6:.2f} MB/s, the pace measured on this volume by an earlier raw search here" if measured
             else f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
     return NONZERO_REFUSED.format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
 
@@ -11923,6 +12021,12 @@ async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | No
     diff side is compared from, as GET .../diff-root gives it (from the index, with no row limit; a hard-linked file once
     per name, so an upper bound); None where cdexp does not declare it, the answer names another root, or bytes is not a
     non-negative integer."""
+    answer = await _root_answer(disk, volume, given, root)
+    return None if answer is None else _taken_off(answer.get("bytes"))
+
+
+async def _root_answer(disk: str, volume: str, given: Any, root: str) -> dict[str, Any] | None:
+    """GET .../diff-root's answer where cdexp declares diff-root-bytes and it names the same root; None otherwise."""
     if not await _declared(DIFF_ROOT_BYTES):
         return None
     try:
@@ -11931,10 +12035,11 @@ async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | No
         return None
     if not isinstance(answer, dict) or answer.get("root") != root:
         return None
-    return _taken_off(answer.get("bytes"))
+    return answer
 
 
-def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool = False, off: int = 0) -> str:
+def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool = False, off: int = 0,
+                gone: int | None = None) -> str:
     """What a hashed diff's refusal counted for a side not compared from its whole volume (backlog item 36), and on
     what basis (backlog item 38): with by_route (cdexp declares diff-root-bytes), cdexp's total for the folder, or the
     whole volume where it gave none; else one find under the folder, or the whole volume where it was cut off."""
@@ -11944,8 +12049,10 @@ def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool 
         return f" Where side {side} is compared from is not known: its whole volume is counted, an upper bound."
     if folder is not None and by_route:
         less = f", less the {off} bytes of files its excludes leave out" if off else ""
+        deleted = (f", and its deleted file entries' {gone} bytes, as the entries give their sizes (a diff with "
+                   "deleted hashes those it can read)" if gone is not None else "")
         return (f" Side {side} is compared from a folder: its files are counted by cdexp's total of their sizes under "
-                f"it (each hard link's name counted, an upper bound){less}.")
+                f"it (each hard link's name counted, an upper bound){less}{deleted}.")
     if folder is not None:
         return f" Side {side} is compared from a folder: only that folder's files are counted."
     if by_route:
@@ -12104,21 +12211,30 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     # row limit), less the files its excludes leave out where one find each lists them; the capped find under the
     # folder is kept for an older cdexp only. A total not given counts the whole volume.
     by_route = await _declared(DIFF_ROOT_BYTES)
+    # Backlog item 40 (cdexp 4fbf780, diff-root-deleted): with deleted, a folder side also counts its deleted file
+    # entries' bytes (deleted_bytes, as the entries say: an upper bound), so its total covers what the diff can hash.
+    with_deleted = bool(options.get("deleted")) and by_route and await _declared(DIFF_ROOT_DELETED)
     in_folder: list[int | None] = []
     taken: list[int] = []
+    gones: list[int | None] = []
     for (d, v), root, g in zip(sides, roots, given):
-        off = 0
+        off, gone = 0, None
         if root in (None, "/"):
             folder = None
         elif by_route:
-            folder = await _root_bytes(d, v, g, root)
+            answer = await _root_answer(d, v, g, root)
+            folder = None if answer is None else _taken_off(answer.get("bytes"))
             if folder is not None and excludes:
                 off = await _excluded_bytes(d, v, excludes, root)
                 folder = max(0, folder - off)
+            if folder is not None and with_deleted:
+                gone = _taken_off(answer.get("deleted_bytes"))
+                folder += gone or 0
         else:
             folder = await _folder_bytes(d, v, root, excludes)
         in_folder.append(folder)
         taken.append(off)
+        gones.append(gone)
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
@@ -12136,9 +12252,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
              for (d, v), place, rate in zip(sides, places, rates)]
     less = (f", less the {left_out[0]} and {left_out[1]} bytes of files the excludes leave out," if any(left_out)
             else "")
-    folders = "".join(_side_sized(side, root, folder, by_route, off)
-                      for side, root, folder, off in zip("AB", roots, in_folder, taken))
-    if options.get("deleted") and any(folder is not None for folder in in_folder):
+    folders = "".join(_side_sized(side, root, folder, by_route, off, gone)
+                      for side, root, folder, off, gone in zip("AB", roots, in_folder, taken, gones))
+    if options.get("deleted") and any(folder is not None and gone is None for folder, gone in zip(in_folder, gones)):
         folders += DIFF_DELETED_MORE  # backlog item 41: a folder's total counts its live files only
     return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
@@ -12182,14 +12298,77 @@ async def _lnk_all_refusal(disk: str, volume: str) -> str | None:
     if await _disk_place(disk) == "local":
         return None
     count = await _lnk_files(disk, volume) or 0  # None: not known, so nothing to refuse on
-    measured = _file_seconds.get((disk, volume))
-    each = measured if measured is not None else SEARCH_FILE_SECONDS
+    each, pace = _lnk_each(disk, volume)
     if count * each <= LNK_ALL_LONG:
         return None
-    pace = ("measured on this volume by an earlier search_files here" if measured is not None
-            else "typical over a network, an E01 or a cloud disk; it varies with the source's pace")
     rate = "under 0.1 s" if each < PREFETCH_TINY else f"{each:.1f} s"
     return LNK_ALL_REFUSED.format(count=count, rate=rate, pace=pace, when=_minutes(count * each / 60))
+
+
+# Backlog item 27: lnk keeps a time a file of its own, from a finished lnk job, as prefetch does (_keep_prefetch_pace):
+# finished less started over cdexp's summary.files (the .lnk files it set out to read), else its rows; only from a job
+# this server started (options known), of at least FILES_PACE_MIN files, with no read_failures or reads_recovered (an
+# outage's waits are in its time), not cancelled, and finished later than the job the kept time came from. Kept per
+# (disk, volume), as the raw and search_files paces are. A default job's few files carry the job's own start, so its
+# time a file is if anything high: the estimate errs long. It comes before search_files' time a file.
+_lnk_pace: dict[tuple[str, str], tuple[float, float]] = {}  # (disk, volume) -> (seconds a file, finished)
+LNK_ALL_COST = ("; cost: {about}{count} .lnk file(s) on the volume, live and deleted, at {rate} a file ({pace}): an "
+                "estimated {when}")
+LNK_ALL_COST_LOCAL = "; cost: {about}{count} small .lnk file(s) on the volume, read from a local source: quick"
+LNK_ALL_COST_LONG = (", more than a run should take unasked: the call is refused first with this estimate and a "
+                     "confirm_cost token")
+
+
+def _keep_lnk_pace(job: dict[str, Any], total: Any, summary: Any) -> None:
+    """A finished lnk job's time a file, kept for its disk and volume under the rules above (backlog item 27)."""
+    started, finished = _number(job.get("started")), _number(job.get("finished"))
+    disk, volume = job.get("disk"), job.get("volume")
+    files = summary.get("files") if isinstance(summary, dict) else None
+    count = files if isinstance(files, int) and not isinstance(files, bool) else total
+    if not (isinstance(disk, str) and isinstance(volume, str) and isinstance(count, int)
+            and not isinstance(count, bool) and count >= FILES_PACE_MIN and started is not None
+            and finished is not None and finished > started):
+        return
+    if _job_options.get(str(job.get("id"))) is None or _read_failures(job, summary):
+        return
+    kept = _lnk_pace.get((disk, volume))
+    if kept is not None and finished <= kept[1]:
+        return
+    _lnk_pace[(disk, volume)] = ((finished - started) / count, finished)
+    while len(_lnk_pace) > FLAGGED_MAX:
+        del _lnk_pace[next(iter(_lnk_pace))]
+
+
+def _lnk_each(disk: str, volume: str) -> tuple[float, str]:
+    """lnk's time a file on this volume and where it comes from: an earlier lnk job's (_lnk_pace), else search_files'
+    (_file_seconds), else SEARCH_FILE_SECONDS, typical over a network."""
+    kept = _lnk_pace.get((disk, volume))
+    if kept is not None:
+        return kept[0], "measured on this volume by an earlier lnk job here"
+    measured = _file_seconds.get((disk, volume))
+    if measured is not None:
+        return measured, "measured on this volume by an earlier search_files here"
+    return SEARCH_FILE_SECONDS, "typical over a network, an E01 or a cloud disk; it varies with the source's pace"
+
+
+async def _lnk_all_cost(disk: str, volume: str, n: Any) -> str:
+    """The lnk-all next_call's cost (backlog item 27): the index's .lnk files (else the job's other ones, n, as a
+    least count) at lnk's time a file, as the refusal counts them, and whether that call would be refused first; ""
+    where neither count is known."""
+    count, about = await _lnk_files(disk, volume), ""
+    if not count:
+        if not (isinstance(n, int) and not isinstance(n, bool) and n > 0):
+            return ""
+        count, about = n, "at least "
+    each, pace = _lnk_each(disk, volume)
+    local = await _disk_place(disk) == "local"
+    if local and pace.startswith("typical"):
+        return LNK_ALL_COST_LOCAL.format(about=about, count=count)
+    seconds = count * each
+    rate = "under 0.1 s" if each < PREFETCH_TINY else f"{each:.1f} s"
+    words = LNK_ALL_COST.format(about=about, count=count, rate=rate, pace=pace,
+                                when="under a minute" if seconds < 60 else _minutes(seconds / 60))
+    return words + (LNK_ALL_COST_LONG if seconds > LNK_ALL_LONG and not local and not about else "")
 
 
 async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
@@ -13161,6 +13340,35 @@ def _wait_report(job: Any, waited: float) -> dict[str, Any]:
     return out
 
 
+# Backlog item 9 (cdexp a1f6be6, 63bdb55, 2eaf942): an analysis's progress is a fraction (0 to 1, clamped to 1), and
+# fat-orphans, udf-history and diff report it every 2 s. A running analysis's status gives estimated_seconds_left from
+# cdexp's `progress` field alone (never its message's words) and the time since `started`: the time run, times what is
+# left over what is done. Only once progress is at least ESTIMATE_MIN_PROGRESS and the job has run ESTIMATE_MIN_SECONDS
+# (a first few percent say little of the pace), never on an index build (its chunks are not even: a directory-heavy
+# stretch is slow), and never while the job waits out an outage of its source (source_waiting: the wait is no pace).
+ESTIMATE_MIN_PROGRESS, ESTIMATE_MIN_SECONDS = 0.05, 10.0
+ESTIMATE_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: the time this job has run, times what cdexp's "
+                 "progress says is left over what it says is done, as if the rest went at the pace so far. It can be "
+                 "far off where the pace changes (a read that waits out an outage, zero-filled or compressible "
+                 "stretches that read faster, work that is not even across the job); cdexp_job_status again gives a "
+                 "newer one")
+
+
+def _time_left(job: Any) -> dict[str, Any]:
+    """estimated_seconds_left and its note for a running analysis (backlog item 9); {} otherwise."""
+    if not (isinstance(job, dict) and job.get("status") == "running" and job.get("kind") == "analysis"
+            and not job.get("source_waiting")):
+        return {}
+    progress, started = job.get("progress"), _number(job.get("started"))
+    # A boolean is an int, but True is 1 and False 0: neither passes the bounds below.
+    if not isinstance(progress, (int, float)) or started is None:
+        return {}
+    elapsed = time.time() - started
+    if not (ESTIMATE_MIN_PROGRESS <= progress < 1) or elapsed < ESTIMATE_MIN_SECONDS:
+        return {}
+    return {"estimated_seconds_left": round(elapsed * (1 - progress) / progress), "estimate_note": ESTIMATE_NOTE}
+
+
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
                     'as the question needs)')
 COLUMNS_MAX = 128  # column keys listed with a finished job
@@ -13854,10 +14062,13 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_zipscan_on(job, page.get("summary")))  # cdexp 46f0ae9, a1f6be6
     elif analysis == "nonzero-map":  # backlog item 12
         out.update(_nonzero_next(job.get("disk"), job.get("volume"), rows, page.get("summary")))
+        _keep_nonzero_pace(job, page.get("summary"))  # backlog item 33: from a map done only, never a cancelled one
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis == "prefetch" and not partial:  # a cancelled job's time a file is not the whole run's
         _keep_prefetch_pace(job, page.get("total"), page.get("summary"))  # repeated runs (2026-11-03), item 2
+    elif analysis == "lnk" and not partial:  # backlog item 27
+        _keep_lnk_pace(job, page.get("total"), page.get("summary"))
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
     elif analysis == "doc-meta":
@@ -15142,7 +15353,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     failures = {k: job[k] for k in PARTIAL_TOP + READ_FAILURES_TOP if isinstance(job, dict) and k in job}
-    result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited)}
+    result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
         if summary is not None:

@@ -830,6 +830,48 @@ before relying on it. When it was created, it matched an independent `ast` count
     under the new rule.
   - Not done: cdexp_search_files does not read a file on from a cut (it has no deadline per file; a cut file is a
     files_skipped item); cdexp_read_file and cdexp_read_files do not read on from a cut.
+- **Backlog (2026-11-12): batch C** (backlog items 9, 27, 33 and 40; cdexp 4fbf780; `tests/test_batchC.py`; 83 mutants: 81 killed after six survivors got cases (a boolean files count, the why's count passed on, the refused-first bound, a boolean span start, a boolean block count, a kept probe beside a map's pace), and two equivalent (a boolean progress, which the bounds refuse anyway; a cancelled map, which `_keep_nonzero_pace`'s status check refuses), whose dead checks were removed;
+  the script is `batchC/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - Item 9: cdexp_job_status of a running analysis gives `estimated_seconds_left` and ESTIMATE_NOTE (`_time_left`): the
+    time since cdexp's `started` times (1 - progress) / progress, from cdexp's `progress` field only (a number, never the
+    message's "read N of M" words), once progress is at least ESTIMATE_MIN_PROGRESS (5%) and below 1 and the job has
+    run ESTIMATE_MIN_SECONDS (10 s). Never on an index build or an export (kind analysis only), a job not running, or
+    one whose `source_waiting` is set (a boolean progress is 1 or 0, which the bounds refuse). Only on cdexp_job_status (not run_analysis' started result).
+  - Item 27: `_lnk_pace` ((disk, volume) -> seconds a file, finished), kept by `_keep_lnk_pace` from a finished lnk job
+    (not a cancelled one) as `_keep_prefetch_pace` does: finished less started over summary.files (an integer, never a
+    boolean), else its rows; only a job this server started, of FILES_PACE_MIN files or more, with no read_failures or
+    reads_recovered, and finished later than the kept one. `_lnk_each` gives lnk's time a file: that, else search_files'
+    (`_file_seconds`), else SEARCH_FILE_SECONDS; the lnk-all refusal uses it. The lnk-all next_call's why ends with its
+    cost (`_cost_words` takes the why's count; `_lnk_all_cost`): the index's .lnk files (`_lnk_files`), else the job's
+    elsewhere count as "at least", at that time a file, with LNK_ALL_COST_LONG where the call would be refused first
+    (over LNK_ALL_LONG, not local, a full count); a local source with no lnk or search_files time measured gets
+    LNK_ALL_COST_LOCAL ("quick"). A failing cost gives "" and never fails the offer.
+  - Item 33: `_nonzero_pace` ((disk, volume) -> bytes a second, share not zero, finished), kept by `_keep_nonzero_pace`
+    from a finished nonzero-map job (status done, not cancelled): (scanned_to - scanned_from) over finished less started,
+    only past PACE_MIN_BYTES and PACE_MIN_SECONDS, with read_ended_early exactly false, no read_failures or
+    reads_recovered, and finished later than the kept one; the share is nonzero_blocks times granularity over the span,
+    at most 1 (None where cdexp gave no integers). A map cut at max_runs gives scanned_to as next_offset, short of what
+    it read, so the pace errs slow. nonzero-map's own refusal takes it first, whatever its share. A raw search (the
+    refusal of `_search_too_costly`, and free-search's why) takes it (`_nonzero_read_pace`) only where no search pace
+    was measured on the volume and at least PACE_NONZERO_MIN of it was not zero, held to SEARCH_SCAN_RATE (it measures
+    reading, not searching), before any probe (no probe is made then), on a local source too (the local exemption is
+    only for a source with no pace known); NONZERO_SEARCH_PACE words it.
+  - Item 40 (find-unread-anywhere): `_find_unread` reads X-Cdexp-Unread exactly "1" (read as sent: before the feature a
+    find with no `under` always says 0, so no feature check is needed). `_volume_check`'s vista and search-db finds, the
+    xp-evt and xp-index-dat finds, and the outlook, sticky-file and pcap-file pattern finds (any pattern flagged; for
+    pcap-file, after `_captures_among` found no capture among the files named) give None where they found nothing with
+    the flag (unknown: not cached, no offer decided on it); a positive answer stands. `_file_state` and `_sticky_files`
+    give None whenever the flag is set (what they list may not be all, so no shadow hold-back is decided on it).
+    cdexp_find with not_read gives `not_read_note`: FIND_NOT_READ_NONE with no match (no match is not an absence),
+    FIND_NOT_READ_NOTE with matches (the list may not be all of them). The packages check (an entry route) and
+    `_captures_among` (downloads) were already handled by batch A's unread 404.
+  - Item 40 (diff-root-deleted): a hashed diff with `deleted`, where cdexp declares diff-root-bytes and
+    diff-root-deleted, adds a folder side's `deleted_bytes` (`_taken_off`: a non-negative integer, never a boolean) to
+    its total (`_root_answer`, one route call for both), after its excludes' live files are taken off (deleted ones
+    excluded are not: an upper bound); `_side_sized` says so, and DIFF_DELETED_MORE stays only where a folder side's
+    total is still of live files (no feature, an older cdexp's find, or no deleted_bytes given).
+  - Not done: the sticky-file check's file count (`_has_facts`, in the sticky-notes cost words) can be short where the
+    flag is set; the paces kept here are not forgotten by cdexp_clear_jobs (the prefetch pace is not either).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
