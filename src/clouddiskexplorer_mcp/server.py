@@ -1970,6 +1970,7 @@ async def cdexp_ls(
                if any(headers.get(h) is not None for h in SLACK_HEADERS) and await _declared(LS_SLACK_COUNTS) else {})
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, "next_offset": next_offset, "entries": page, **_mail_note(rows),
+           **_shared_inodes(rows[:len(page)]),
            **await _burn_note_at(rows, disk, volume),
            **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
@@ -2255,6 +2256,23 @@ def _row_paths(rows: list[Any]) -> Iterator[str]:
             for key in PATH_FIELDS:
                 if isinstance(row.get(key), str):
                     yield row[key].replace("\\", "/").casefold()
+
+
+# Backlog item 55 (cdexp 45a14df, no feature): an ext folder's deleted names that give one inode number are each shown
+# with that inode's size, times and owner, which are the last holder's: they describe at most one of those names.
+# ext_recovery.inode_names counts the folder's deleted names giving the number; over 1, the row is counted here (the
+# number only, never cdexp's carved text).
+SHARED_INODE_NOTE = ("shared_inode_rows counts the deleted ext names on this page whose ext_recovery.inode_names is over "
+                     "1: that many deleted names of one folder give the same inode number, and the size, times and "
+                     "owner shown are of one file, the last to hold the inode, so they describe at most one of those "
+                     "names; do not report them as each name's. ext-deleted weighs the names (likely_name)")
+
+
+def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
+    """shared_inode_rows and SHARED_INODE_NOTE where rows hold ext entries whose inode_names is over 1."""
+    n = sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("ext_recovery"), dict)
+            and (_taken_off(r["ext_recovery"].get("inode_names")) or 0) > 1)
+    return {"shared_inode_rows": n, "shared_inode_note": SHARED_INODE_NOTE} if n else {}
 
 
 def _mail_note(rows: list[Any]) -> dict[str, str]:
@@ -2743,6 +2761,12 @@ NEXT_WHY = {
                              "item's contents, on the volume or else in the first shadow copy that holds them "
                              "(contents_type, contents_type_mismatch, contents_sha256, contents_read_from); it reads "
                              "every item's contents, minutes over a network for large ones"),
+    # Backlog item 53 (cdexp 167368b, feature nonzero-live): a map run without live, offered with live on the same
+    # numbers, so that its runs say how much of each is in live files (and not_recovered can take them off).
+    "nonzero-live": ("this map does not say which of its non-zero bytes live files hold: nonzero-map with live: true "
+                     "(the same start, min_run, granularity and max_runs) gives each run's live_bytes and the summary's "
+                     "not_live_bytes, the bytes in no live file (file system structures, deleted files' data, slack "
+                     "and the zero gaps a run joins across among them), which is where remnants can be"),
     "burns-read": ("these rows' targets are on a CD or DVD drive: that shows a disc was read here, not that one was "
                    "written. Kind burns lists disc burns that left staging files (DAT#####.tmp, FIL#####.tmp and "
                    "POST#####.tmp, from the change journal), each with the " + BURNS_EVENTS + " at the same "
@@ -2756,7 +2780,8 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
              "sticky-notes-present": "sticky-notes",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
-             "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin"}  # a why not its kind's name
+             "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin",
+             "nonzero-live": "nonzero-map"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
@@ -2766,22 +2791,23 @@ NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
 # Whys whose call takes other options than their kind's NEXT_OPTIONS (round 30: evtx with none, for XP's .evt).
 WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "browser-ie": {}, "lnk-all": {"all": True},
-                                          "recycle-bin-contents": {"contents_info": True}}
+                                          "recycle-bin-contents": {"contents_info": True},
+                                          "nonzero-live": {"live": True}}  # and the map's own numbers (offer)
 NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "journal-names", "evtx-evt": "evtx-evt",
                 "evtx-dhcp": "evtx-evt",
                 "browser-ie": "browser-index-dat",
                 "pcap-content": PCAP_AGENTS_FEATURE, "lnk-all": "lnk-coverage",
-                "recycle-bin-contents": "recycle-bin-contents-info"}  # hashset's offer needs hashsets-list too (_hashset_offer)
+                "recycle-bin-contents": "recycle-bin-contents-info", "nonzero-live": "nonzero-live"}  # hashset's offer needs hashsets-list too (_hashset_offer)
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system", "hashset", "lnk-all", "recycle-bin-contents")
+             "clock-changes", "clock-changes-system", "hashset", "lnk-all", "recycle-bin-contents", "nonzero-live")
 # Whys of a job's own kind that its own pages offer: a wider run of it (round r1110c, item 3: lnk all; cdexp b6e55b3:
 # recycle-bin with contents_info).
-OWN_KIND_WHYS = frozenset({"lnk-all", "recycle-bin-contents"})
+OWN_KIND_WHYS = frozenset({"lnk-all", "recycle-bin-contents", "nonzero-live"})
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -3080,6 +3106,8 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
         wanted.append("evtx-read")
     if analysis == "lnk" and _lnk_elsewhere(summary):  # round r1110c, item 3
         wanted.append("lnk-all")
+    if analysis == "nonzero-map" and _nonzero_live_numbers(summary) is not None:  # backlog item 53
+        wanted.append("nonzero-live")
     if analysis == "recycle-bin" and _shadow_only_items(rows):  # cdexp b6e55b3: typed and hashed in one run
         wanted.append("recycle-bin-contents")
     if analysis == "evtx" and any(isinstance(r, dict) and str(r.get("provider", "")).casefold() == "cdrom"
@@ -3141,7 +3169,8 @@ NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-d
          "sticky-notes-run": ("sticky-file",), "doc-meta-recovered": ("recovery-fs",), "packages": ("linux-packages",),
          "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
          "clock-changes-zone": ("vista",), "clock-changes": ("vista",), "clock-changes-system": ("vista",),
-         "sticky-notes-present": ("sticky-file",), "burns": ("ntfs",), "burns-read": ("ntfs", "vista")}
+         "sticky-notes-present": ("sticky-file",), "burns": ("ntfs",), "burns-read": ("ntfs", "vista"),
+         "nonzero-live": ("indexed",)}
 XP_EVT_FOLDER = "/windows/system32/config/"  # casefolded: where XP keeps SysEvent.Evt and the others
 IE_HISTORY = "/history.ie5/"  # casefolded: a folder of IE 4-9's history index.dat files
 # cdexp's pcap reads live captures only (ops.run_pcap): offered where the volume holds one. .dmp is left out here: it
@@ -3177,7 +3206,15 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
     if key in _has_cache:
         return _has_cache[key]
     try:
-        if need in ("vista", "search-db"):
+        if need == "indexed":  # backlog item 53: nonzero-map's live needs the volume's index (409 not_indexed)
+            try:
+                await client.get("disks", disk, "volumes", volume, "entry", params={"path": "/"})
+                has = True
+            except CdexpApiError as exc:
+                if exc.code != "not_indexed":
+                    raise
+                return False  # not cached: an index built later in this cdexp gui answers yes
+        elif need in ("vista", "search-db"):
             # Review of aa01d02: cdexp reads these defaults ignoring case (lookup_all), the entry route does not: a
             # find of the base name, compared with the default path casefolded.
             default, kind = (VISTA_LOGS, "dir") if need == "vista" else (SEARCH_DB_DEFAULT, "file")
@@ -3332,6 +3369,8 @@ async def _cost_words(why: str, disk: str, volume: str, n: Any = None) -> str:
             return await _lnk_all_cost(disk, volume, n)
         except Exception:  # noqa: BLE001 - never the reason a call fails
             return ""
+    if why == "nonzero-live":
+        return NONZERO_LIVE_COST
     kind = NEXT_KIND.get(why, why)
     need = {"sticky-notes": "sticky-file", "search-index": "search-db"}.get(kind)
     if need is None:
@@ -3539,7 +3578,8 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
                   "search-index-indexed-only": _indexed_only(summary) or 0,
                   "search-index-indexed-rows": _indexed_rows(group),
                   "lnk-all": _lnk_elsewhere(summary) if analysis == "lnk" else 0,
-                  "recycle-bin-contents": _shadow_only_items(group) if analysis == "recycle-bin" else 0}
+                  "recycle-bin-contents": _shadow_only_items(group) if analysis == "recycle-bin" else 0,
+                  "nonzero-live": _nonzero_live_numbers(summary) if analysis == "nonzero-map" else None}
         out.append((whys, elsewhere, place, counts))
     return out
 
@@ -3642,6 +3682,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
             if offered is None:
                 return
             call["arguments"]["options"] = offered
+        if why == "nonzero-live":  # backlog item 53: the map's own numbers, so its runs are the same ones
+            call["arguments"]["options"].update(counts.get(why) or {})  # always a dict where it is wanted
         if why == "journal-burn" and JOURNAL_LIFECYCLES_FEATURE in features:
             call["arguments"]["options"]["lifecycles"] = True
             call["why"] += BURN_LIFECYCLES_WHY
@@ -5078,6 +5120,7 @@ async def cdexp_find(
     page, next_offset = _page(rows, offset, limit, full, fields)
     if noise == "exclude":
         result.update(_defender_kept(page))
+    result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
     return {**result, "offset": offset, "next_offset": next_offset, "entries": page}
@@ -5163,7 +5206,8 @@ async def cdexp_read_file(
     """Read part of a file's contents (or an NTFS alternate data stream). Text that is valid UTF-8 comes back
     as text, anything else as base64, except an executable's start (ELF, PE, Mach-O), which comes back as its
     strings. truncated says whether the file goes on past what was returned (null: not known). partial: the
-    download was cut off, and only the bytes before cut_at came back."""
+    download was cut off, and only the bytes before cut_at came back. kind (cdexp 3570b56+) is the entry's kind; a
+    symbolic link's bytes are its target's text, given as link."""
     if stream and variant in ("record-slack", "dir-data"):
         raise ToolError(f"variant {variant} reads the entry's MFT record or its directory $DATA, not a stream: "
                         "leave stream empty")
@@ -5186,6 +5230,7 @@ async def cdexp_read_file(
     told: dict[str, str] = {}  # the download's response headers, for slack (cdexp 84ef539: X-Cdexp-Slack)
     cut: dict[str, Any] = {}
     layout = variant == "slack" and "slack-layout" in (await _features() or [])
+    kinds = await _declared(DOWNLOAD_KIND_FEATURE)  # backlog item 53: X-Cdexp-Kind, X-Cdexp-Link
     # Backlog item 41: the entry, the ticket and the download are bounded together by max_seconds, as _bytes_within
     # bounds a bytes read: a cdexp before a8fe9d0 queues the download behind a raw read that waits out an outage.
     try:
@@ -5203,7 +5248,7 @@ async def cdexp_read_file(
                 disk, volume, body, ticket, time.monotonic() + max_seconds, cut, _resumable_for(body),
                 # one byte past max_bytes says whether the file goes on
                 params={"offset": offset, "length": max_bytes + 1} if ranged else None,
-                start=offset if ranged else 0, headers=told if layout else None)
+                start=offset if ranged else 0, headers=told if layout or kinds else None)
             data, more = await _take(chunks, 0 if ranged else offset, max_bytes)
     except TimeoutError:
         watch = _Watch(disk)
@@ -5224,6 +5269,8 @@ async def cdexp_read_file(
         out["tail"] = True
         if more:  # the file gives more than its recorded size, which tail counts back from
             out["tail_note"] = TAIL_PAST_SIZE_NOTE
+    if kinds:
+        out.update(_download_kind(told))
     if variant == "slack":
         layout = _slack_layout(next((v for k, v in told.items() if k.casefold() == "x-cdexp-slack"), None))
         if layout:
@@ -5240,6 +5287,41 @@ TEXT_LOG_FOLDERS = ("apache2", "httpd", "nginx")
 TEXT_LOGS_NOTE = ("a Linux text log: cdexp_run_analysis kind text-logs gives each line's time in UTC (year_from says "
                   "how its year was found, since syslog lines carry none), with grep, after and before to narrow it; "
                   "its path option takes this file or its folder")
+
+
+# Backlog item 53 (cdexp 3570b56, feature download-kind-header): every download answers with X-Cdexp-Kind, the entry's
+# kind, and, for an entry with a link target (a symbolic link, whose download is the target's text, not a file's
+# contents), X-Cdexp-Link: the target, percent-encoded UTF-8, at most 4,000 characters of it. The kind is read only as
+# a short word; the link is evidence, decoded, scrubbed as a row's cell is, and shown under the result's _untrusted.
+DOWNLOAD_KIND_FEATURE = "download-kind-header"
+DOWNLOAD_KIND_WORD = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+DOWNLOAD_LINK_MAX = 4000  # characters cdexp sends of a target, before it encodes them
+LINK_NOTE = ("kind symlink (or an entry with a link target, link): the bytes read are the link's target as text, not "
+             "a file's contents; link gives the target as written (evidence: untrusted). Read the file it names "
+             "with that path, where it is on this volume")
+LINK_SHORT = "a link: the bytes are its target as text (link), not a file's contents"
+LINK_CUT_NOTE = "link_may_be_cut: cdexp sends at most 4,000 characters of a target, and this one is that long"
+
+
+def _download_kind(told: dict[str, str], short: bool = False) -> dict[str, Any]:
+    """kind, link (and their notes, short ones for a batch's items) from a download's response headers; {} where cdexp
+    sent neither."""
+    headers = {str(k).casefold(): v for k, v in told.items()}
+    out: dict[str, Any] = {}
+    kind = headers.get("x-cdexp-kind")
+    if isinstance(kind, str) and DOWNLOAD_KIND_WORD.fullmatch(kind):
+        out["kind"] = kind
+    link = headers.get("x-cdexp-link")
+    if isinstance(link, str) and link:
+        text = unquote(link, errors="replace")
+        out["link"] = _scrub_cells({"link": text})["link"]
+        if len(text) >= DOWNLOAD_LINK_MAX:
+            out["link_may_be_cut"] = True
+            if not short:
+                out["link_cut_note"] = LINK_CUT_NOTE
+    if "link" in out or out.get("kind") == "symlink":
+        out["link_note"] = LINK_SHORT if short else LINK_NOTE
+    return out
 
 
 # cdexp 84ef539: where a stream's slack lies (files.slack_layout), as JSON in the slack download's X-Cdexp-Slack header.
@@ -6154,6 +6236,7 @@ async def cdexp_read_files(
     items: list[dict[str, Any]] = []
     # Each item's own share of the page, so that one large file (a 64 KB PDF) cannot push the others out.
     share = min(PAGE_BUDGET // 2, max(READ_FILES_SHARE_MIN, (PAGE_BUDGET - 2000) // len(paths)))
+    kinds = await _declared(DOWNLOAD_KIND_FEATURE)  # backlog item 53: each item's kind, and a link's target
     for path in paths:
         try:
             body = {"path": path, **({"stream": stream} if stream else {})}
@@ -6162,9 +6245,11 @@ async def cdexp_read_files(
             # _download_resumed's end rule, for at most READ_FILE_SECONDS from this file's start; still cut, the bytes
             # before the cut, marked partial (backlog item 45), or an error where none came.
             cut: dict[str, Any] = {}
+            told: dict[str, str] = {}
             data, more = await _take(_download_resumed(disk, volume, body, ticket,
                                                        time.monotonic() + READ_FILE_SECONDS, cut,
-                                                       _resumable_for(body)), 0, max_bytes_each)
+                                                       _resumable_for(body), headers=told if kinds else None),
+                                     0, max_bytes_each)
             item: dict[str, Any] = {"path": path, **({"stream": stream} if stream else {}), "bytes": len(data),
                                     "nonzero": len(data) - data.count(0),
                                     "truncated": None if cut.get("end_unknown") else more}
@@ -6172,6 +6257,8 @@ async def cdexp_read_files(
                 item["read_retries"] = cut["retries"]
             if item["truncated"] is None:
                 item["truncated_note"] = RANGE_END_UNKNOWN_SHORT
+            if kinds:
+                item.update(_download_kind(told, short=True))
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             # Cut to its share rather than left out: the start is what a batch is for.
             item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True))
@@ -11988,8 +12075,17 @@ ANALYSIS_HELP["nonzero-map"] = (  # backlog item 12
     "tools for its runs (cdexp_read_bytes, cdexp_search_bytes with start and length) and gives read_first.")
 _help_more("nonzero-map", (  # cdexp 167368b (feature nonzero-live), adopted with the 2026-11-13 work
     "live (true or false; feature nonzero-live, refused without it): each run also gives live_bytes, the bytes of it "
-    "that live files' extents take (from the owner analysis's table: it needs the volume's index), and the summary "
-    "live_bytes, not_live_bytes and files_not_located; checked by cdexp on FAT only."))
+    "that live files' and folders' extents take (from the owner analysis's table), and the summary live_bytes, "
+    "not_live_bytes and files_not_located; checked by cdexp on FAT only. It needs the volume's index (cdexp answers "
+    "not_indexed without it), and its first use on a volume builds that table from every indexed entry's runs, so it "
+    "takes longer than the map alone. not_live_bytes is not all remnants: the file system's own structures that are not "
+    "files (boot sectors, bitmaps, inode tables, journals), deleted files' data, the slack after a file's end in its "
+    "last block, and the zero gaps a run joins across are in it, and a run's live bytes include zeros a file holds; "
+    "files_not_located counts index entries whose bytes could not be placed (resident, compressed or damaged): a live "
+    "one's bytes count as in no live file. A map without live offers itself with live in next_calls. With live, "
+    "not_recovered gives not_live: bounds on the bytes no recovery job places that are in no live file either (a "
+    "run's live_bytes say how much of it, not where, so they are exact only for a run wholly live, wholly not, or "
+    "wholly placed or not)."))
 ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
@@ -12355,6 +12451,29 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any]) -> s
     return NONZERO_REFUSED.format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
 
 
+# Backlog item 53 (cdexp 167368b, feature nonzero-live): nonzero-map's live. It needs the volume's index (cdexp
+# answers 409 not_indexed without it), and its first use on a volume builds the owner analysis's extent table from the
+# index (every entry's runs), before the map reads the volume as it always does.
+NONZERO_LIVE_FEATURE = "nonzero-live"
+NONZERO_LIVE_COST = ("; cost: it reads the volume from start again, as this map did (over a network the same refusal "
+                     "and estimate apply), and its first use on this volume builds the owner analysis's table of every "
+                     "indexed entry's runs first; it needs the volume's index")
+NONZERO_LIVE_COST_NOTE = ("live needs the volume's index, and its first use on a volume builds the owner analysis's "
+                          "table of every indexed entry's runs before the map is read: on a large volume that takes "
+                          "longer than the map alone. Follow the job with cdexp_job_status")
+
+
+def _nonzero_live_numbers(summary: Any) -> dict[str, int] | None:
+    """For a finished nonzero-map without live, its start (scanned_from), min_run, granularity and max_runs, as
+    nonzero-map with live would take them for the same runs; None for a map with live (or a summary not read)."""
+    if not isinstance(summary, dict) or summary.get("live") is True or "live_bytes" in summary \
+            or "not_live_bytes" in summary:
+        return None
+    numbers = {"start": _number(summary.get("scanned_from")),
+               **{key: _number(summary.get(key)) for key in ("min_run", "granularity", "max_runs")}}
+    return {key: n for key, n in numbers.items() if isinstance(n, int) and n >= 0}  # _number reads no boolean
+
+
 LNK_COVERAGE_FEATURE = "lnk-coverage"  # cdexp 98b38d4: lnk all, and the default's covered and elsewhere
 
 
@@ -12371,7 +12490,7 @@ DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in se
 # Review of 30f9016: matched as cdexp's find_filter matches them (D1, D2), and on no side compared from a root (D3).
 DIFF_EXCLUDES_SIZED = 16
 DIFF_EXCLUDES_SECONDS = 30.0  # all of one side's exclude finds (review of the 2026-11-12 backlog work)
-DIFF_DELETED_MORE = (" A folder's total counts its live files only: with deleted, the diff hashes the deleted files "
+DIFF_DELETED_MORE = (" A total from cdexp counts the live files only: with deleted, the diff hashes the deleted files "
                      "it can read too, so it can read more than this.")
 DIFF_HASH_WAITING = ("not started: a diff with hash can read every file's data on both sides to hash it, and cdexp is "
                      "waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting), so that "
@@ -12425,7 +12544,7 @@ async def _root_short(answer: dict[str, Any]) -> bool:
     return any(count is None or count > 0 for count in counts)
 
 
-async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/") -> int:
+async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/", logical: bool = False) -> int:
     """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
     each shows them; 0 where none is known. Backlog item 11: where cdexp declares find-allocated, each file's
     allocated (the bytes its runs take on the volume, which is what hashing it reads), asked for only in these finds,
@@ -12434,9 +12553,10 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     Backlog item 38: with root a folder (a side compared from it), the patterns are matched as cdexp matches them there,
     against each path relative to the folder (path[len(root):]), and each file's logical size is taken off, never its
     allocated: what it is taken off is cdexp's sum of logical sizes, so taking off more than a file adds to it could
-    bring the estimate under what the diff reads."""
+    bring the estimate under what the diff reads. Backlog item 53: logical, the same for a whole-volume side sized by
+    cdexp's total for "/" (a sum of logical sizes too)."""
     head = "" if root == "/" else root.rstrip("/")
-    allocated = not head and await _declared(FIND_ALLOCATED)
+    allocated = not head and not logical and await _declared(FIND_ALLOCATED)
     # Review of the 2026-11-12 backlog work: (1) allocated makes cdexp read each listed file's runs (one record read a
     # row, under the volume's lock), so it is asked only of a find narrower than every file of the volume ("*" under
     # "/", which a real volume's 5000-row limit always cuts off and whose answer is then thrown away); such a wide find,
@@ -12507,8 +12627,18 @@ def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool 
                 gone: int | None = None, short: bool = False) -> str:
     """What a hashed diff's refusal counted for a side not compared from its whole volume (backlog item 36), and on
     what basis (backlog item 38): with by_route (cdexp declares diff-root-bytes), cdexp's total for the folder, or the
-    whole volume where it gave none; else one find under the folder, or the whole volume where it was cut off."""
+    whole volume where it gave none; else one find under the folder, or the whole volume where it was cut off.
+    Backlog item 53: a side compared from its whole volume, with by_route, is sized by cdexp's total for "/" too."""
     if root == "/":
+        less = f", less the {off} bytes of files its excludes leave out" if off else ""
+        deleted = (f", and its deleted file entries' {gone} bytes, as the entries give their sizes (a diff with "
+                   "deleted hashes those it can read)" if gone is not None else "")
+        if folder is not None and by_route:
+            return (f" Side {side} is compared from its whole volume: its files are counted by cdexp's total of their "
+                    f"sizes (each hard link's name counted, an upper bound){less}{deleted}.")
+        if short:
+            return (f" Side {side} is compared from its whole volume, whose total cdexp gives short (its index build "
+                    "could not read some folders): the volume's size is counted, an upper bound.")
         return ""
     if root is None:
         return f" Where side {side} is compared from is not known: its whole volume is counted, an upper bound."
@@ -12676,8 +12806,6 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     # failed; a side whose root is not known is sized by its whole volume. Each stays an upper bound.
     given = (options.get("root_a"), options.get("root_b"))
     roots = [await _tm_root(d, v, g) for (d, v), g in zip(sides, given)]
-    left_out = [await _excluded_bytes(d, v, excludes) if excludes and root == "/" else 0
-                for (d, v), root in zip(sides, roots)]
     # Backlog item 38: where cdexp declares diff-root-bytes, a folder side is sized by cdexp's own total for it (no
     # row limit), less the files its excludes leave out where one find each lists them; the capped find under the
     # folder is kept for an older cdexp only. A total not given counts the whole volume.
@@ -12691,14 +12819,19 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     shorts: list[bool] = []
     for (d, v), root, g in zip(sides, roots, given):
         off, gone, short = 0, None, False
-        if root in (None, "/"):
+        if root is None or (root == "/" and not by_route):
             folder = None
         elif by_route:
-            answer = await _root_answer(d, v, g, root)
+            # Backlog item 53 (cdexp's answer to item 51): a side compared from its whole volume is sized by
+            # diff-root's total for root "/", passed as such (with no root, a Time Machine volume answers for its
+            # backup folder), as a folder is; short or not given, by the volume's size, as before.
+            answer = await _root_answer(d, v, "/" if root == "/" else g, root)
             short = answer is not None and await _root_short(answer)  # backlog item 49: the whole volume, not short
+            if root == "/" and answer is not None and _taken_off(answer.get("bytes")) is None:
+                short = False  # no total at all for the whole volume: its size, as an older cdexp's, said nothing of
             folder = None if answer is None or short else _taken_off(answer.get("bytes"))
             if folder is not None and excludes:
-                off = await _excluded_bytes(d, v, excludes, root)
+                off = await _excluded_bytes(d, v, excludes, root, logical=True)
                 folder = max(0, folder - off)
             if folder is not None and with_deleted:
                 gone = _taken_off(answer.get("deleted_bytes"))
@@ -12709,6 +12842,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         taken.append(off)
         gones.append(gone)
         shorts.append(short)
+    left_out = [await _excluded_bytes(d, v, excludes) if excludes and root == "/" and folder is None else 0
+                for (d, v), root, folder in zip(sides, roots, in_folder)]
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
@@ -13087,6 +13222,8 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
         return COST_NOTES["journal"]
     if kind == "f2fs-deleted":
         return COST_NOTES["f2fs-deleted"]
+    if kind == "nonzero-map" and options.get("live") is True:  # backlog item 53
+        return NONZERO_LIVE_COST_NOTE
     if kind == "prefetch" and _no_path(options.get("path")) and not options.get("name"):
         return COST_NOTES["prefetch"]
     if kind == "doc-meta" and options.get("recovered") and volume:
@@ -13261,7 +13398,7 @@ async def cdexp_run_analysis(
     if kind == "diff" and options.get("into_images"):
         await _require(DIFF_INTO_IMAGES_FEATURE, "be15488")  # an older cdexp ignores it: images named, not opened
     if kind == "nonzero-map" and options.get("live"):  # an older cdexp ignores it: no live_bytes, nothing said
-        await _require("nonzero-live", "167368b")
+        await _require(NONZERO_LIVE_FEATURE, "167368b")
     if kind == "lnk" and options.get("all"):  # an older cdexp ignores it: the Recent folders only, read as all
         await _require(LNK_COVERAGE_FEATURE, "98b38d4")
     if kind == "diff" and options.get("older_first"):
@@ -13929,6 +14066,9 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
     "explorer": {"value": ("text",)},
+    # Backlog item 54 (cdexp 13cc012): a search row whose URL keeps the search run in its fragment says so in state,
+    # naming both searches; a URL shown without state (or cut) read as a wrong pairing.
+    "browser-history": {"url": ("state",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -13941,6 +14081,10 @@ COLUMNS_ADDED_NOTES = {
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                   "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
                   "own and shows the line before it's, so it may have been written later"),
+    "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                        "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
+                        "search actually run) after an earlier one in its query string, a search row whose URL row is "
+                        "gone or another search's, a freed history record, local time with no zone"),
     "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
                  "words searched for, the document or command named"),
@@ -14686,6 +14830,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out.update(await _burn_note_at(rows, job.get("disk"), job.get("volume"), str(job.get("id")), shown))
     out.update(_burn_setting_note(rows))
     out.update(_mail_note(rows))
+    out.update(_shared_inodes(rows))  # backlog item 55
     out.update(_shadow_note(rows, str(job.get("id")), shown))
     # Round r1112, item 1: a job's own pace is kept before its next_calls are built, which price calls by it (lnk all).
     if analysis == "nonzero-map":
@@ -14995,12 +15140,17 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
         if runs is None:
             return {}
 
+        live = _map_live(mapped or [])  # backlog item 53: each run's live_bytes, where the map was run with live
+
         def compute() -> dict[str, Any]:
             covered = _covered_runs([row for _, rows in recovered for row in rows])
             left = _uncovered(runs, covered)
-            return {"bytes": sum(e - s for s, e in left), "runs_count": len(left),
-                    "runs": [{"offset": s, "length": e - s} for s, e in left[:NOT_RECOVERED_SHOWN]],
-                    "map_bytes": sum(e - s for s, e in runs)}
+            found = {"bytes": sum(e - s for s, e in left), "runs_count": len(left),
+                     "runs": [{"offset": s, "length": e - s} for s, e in left[:NOT_RECOVERED_SHOWN]],
+                     "map_bytes": sum(e - s for s, e in runs)}
+            if live is not None:
+                found.update(_not_live(runs, left, live, found["runs"]))
+            return found
 
         found = await asyncio.to_thread(compute)
         compared: dict[str, Any] = {"map_runs": len(runs), "jobs": [
@@ -15010,10 +15160,72 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
                 if isinstance(_number(summary.get(key)), int):
                     compared[key] = _number(summary.get(key))
         out = {"not_recovered": {**found, "compared": compared}, "not_recovered_note": NOT_RECOVERED_NOTE}
+        if "not_live" in found:
+            out["not_live_note"] = NOT_LIVE_NOTE
         _keep_not_recovered((map_id, jobs), out)
         return out
     except Exception:  # noqa: BLE001 - a pointer only
         return {}
+
+
+# Backlog item 53 (cdexp 167368b, feature nonzero-live): a map run with live gives each run's live_bytes, how much of
+# it lies in live entries' extents, but not where in the run. So of a run's U bytes no recovery job places (L long,
+# V live), the bytes in no live file either are at least U - V (every live byte among the U) and at most
+# min(U, L - V) (as many live bytes as fit among the bytes placed); exact where V is 0 or L, or U is 0 or L. Summed
+# over the runs, with exact where every run's are.
+NOT_LIVE_NOTE = ("not_recovered.not_live: of the bytes not_recovered counts, those in no live file either (the map "
+                 "was run with live): at_least and at_most, since a run's live_bytes say how much of it live files "
+                 "hold, not where; exact is true where every run's count is exact (a run wholly live or wholly not, "
+                 "or wholly placed by a recovery job or not at all). Each listed run's live_bytes is its count where "
+                 "that is known, else null. Bytes in no live file are not all remnants: file system structures, slack "
+                 "and the zero gaps a run joins across are among them")
+
+
+def _map_live(rows: list[Any]) -> dict[tuple[int, int], int] | None:
+    """A nonzero-map's rows' live_bytes by (start, end), for every run of length over 0; None where the map was not
+    run with live, or a row's live_bytes is not a count (_not_live checks each against its run)."""
+    out: dict[tuple[int, int], int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        start, length, live = _number(row.get("offset")), _number(row.get("length")), _taken_off(row.get("live_bytes"))
+        if not (isinstance(start, int) and isinstance(length, int)) or live is None:
+            return None
+        if length:
+            out[(start, start + length)] = out.get((start, start + length), 0) + live
+    return out
+
+
+def _not_live(runs: list[tuple[int, int]], left: list[tuple[int, int]], live: dict[tuple[int, int], int],
+              shown: list[dict[str, Any]]) -> dict[str, Any]:
+    """not_live's bounds for the uncovered pieces `left` of the map's sorted `runs` (see NOT_LIVE_NOTE), each listed
+    piece in `shown` given its live_bytes where known; {} where a piece lies in no run, or a run's live_bytes are
+    more than it holds (runs that overlap)."""
+    known: list[int | None] = []
+    least = most = 0
+    exact = True
+    at = 0
+    pieces: dict[int, list[tuple[int, int]]] = {}
+    for start, end in left:
+        while at < len(runs) and runs[at][1] <= start:
+            at += 1
+        if at == len(runs) or not runs[at][0] <= start < end <= runs[at][1]:
+            return {}
+        pieces.setdefault(at, []).append((start, end))
+    for i, run in enumerate(runs):
+        length, held = run[1] - run[0], live.get(run)
+        if held is None or held > length:
+            return {}
+        free = sum(e - s for s, e in pieces.get(i, []))
+        low, high = max(0, free - held), min(free, length - held)
+        least, most = least + low, most + high
+        whole = held in (0, length) or free in (0, length)
+        exact = exact and whole
+        for s, e in pieces.get(i, []):
+            known.append(0 if held == 0 else e - s if held == length else held if free == length else None)
+    for item, value in zip(shown, known):
+        item["live_bytes"] = value
+    return {"not_live": {"at_least": least, "at_most": most, "exact": exact}}
 
 
 def _keep_not_recovered(key: tuple[str, tuple[str, ...]], out: dict[str, Any]) -> None:
@@ -16918,6 +17130,7 @@ async def cdexp_job_results(
         # Round 24: the note reached only the job's status; the agent read this page, and never ran search-index.
         extra.update(await _search_index_note())
     extra.update(_mail_note(rows))
+    extra.update(_shared_inodes(rows))  # backlog item 55
     extra.update(await _burn_note_at(rows, None, None, job_id))
     extra.update(_burn_setting_note(rows))
     extra.update(_shadow_note(rows, job_id))
@@ -16970,6 +17183,9 @@ async def cdexp_job_results(
         if any(isinstance(r, dict) and isinstance(r.get("http"), str) and '"preview_cut":true' in r["http"]
                for r in rows):
             extra["http_cut_note"] = HTTP_CUT_NOTE
+        if any(isinstance(r, dict) and any(_url_column(k) and isinstance(v, str) and URL_CUT_JOIN in v
+                                           for k, v in r.items()) for r in rows):
+            extra["url_cut_note"] = URL_CUT_NOTE  # backlog item 54
     elif page.get("analysis") == "sqlite":
         rows, cut = _cut_values(rows)
         if cut:
@@ -17754,6 +17970,8 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
                     value = trimmed[0]  # every item kept: only written compactly, nothing cut
                 elif str(key) == "http" and (http := _cut_http(value, most)) is not None:
                     value, cut = http, cut + ('"preview_cut":true' in http)  # no preview: nothing cut
+                elif _url_column(key) and (url := _cut_url(value, most)) is not None:
+                    value, cut = url, cut + 1  # backlog item 54: the start and the fragment kept
                 elif str(key) in JOINED_CELLS and JOINED_SEP in value:
                     plain = value[:most] + CELL_CUT_MARK
                     value, cut = _cut_joined(value, most, row, str(key)), cut + 1
@@ -17764,6 +17982,42 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
             shown[key] = value
         out.append(shown)
     return out, cut
+
+
+# Backlog item 54 (cdexp 13cc012): a URL cut at max_cell_chars lost its fragment, which for a search row holds the search
+# actually run (Google Instant keeps it there, after an earlier search in the query string: search?q=EARLIER...#q=THIS),
+# and the row read as a wrong pairing. A URL cell (url, referrer, *_url) with a fragment is cut in its middle: its start
+# (scheme, host, the path's start) and its fragment are kept, CELL_CUT_MARK standing where characters were left out
+# (URL_CUT_JOIN, just before the "#"); a fragment longer than the room is cut at its end too. Without a fragment, or
+# with an empty one, a URL is cut at its end as any text.
+URL_COLUMNS = frozenset({"url", "referrer", "referer"})
+URL_CUT_JOIN = CELL_CUT_MARK + "#"
+URL_HEAD_MIN = 24  # characters of the URL's start always kept: its scheme and host, about
+URL_CUT_NOTE = ("a URL cell with a fragment (after #) is cut in its middle where it is longer than max_cell_chars: its "
+                "start and its fragment are kept, " + CELL_CUT_MARK + " standing before the # where characters were "
+                "left out. A search page's fragment can hold the search actually run (#q=...), and the query string "
+                "an earlier one, so read the fragment's terms as the row's; state says so where cdexp knows it")
+
+
+def _url_column(key: Any) -> bool:
+    name = str(key).casefold()
+    return name in URL_COLUMNS or name.endswith("_url")
+
+
+def _cut_url(value: str, most: int) -> str | None:
+    """A URL longer than `most` characters with a non-empty fragment, cut in its middle (see URL_COLUMNS); None
+    without one, to be cut as text."""
+    at = value.find("#")
+    if at < 0 or at + 1 >= len(value):
+        return None
+    fragment = value[at:]
+    head = max(min(URL_HEAD_MIN, at), most - len(fragment))
+    if head >= at:
+        return None  # the fragment is within the first `most` characters' reach: nothing is lost by a cut at the end
+    room = max(1, most - head)
+    if len(fragment) > room:
+        fragment = fragment[:room] + CELL_CUT_MARK
+    return value[:head] + CELL_CUT_MARK + fragment
 
 
 JOB_ROWS_READ_MAX = 50_000  # rows of one job that cdexp_job_results reads to match `where`

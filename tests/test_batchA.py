@@ -82,12 +82,14 @@ async def test_a_folder_side_is_sized_by_cdexps_total_not_a_find(monkeypatch):
     finds, asked = _bytes_gate(monkeypatch, {"a": {"root": BACKUP, "chosen": True, "files": 9, "bytes": 7 * GIB},
                                              "b": {"root": "/", "chosen": False, "files": 3, "bytes": 1}})
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
-    assert f"come to {7 * GIB} and {10 * GIB} bytes" in refused
+    # Backlog item 53: side B, compared from its whole volume, is sized by the route's total for root "/" too
+    assert f"come to {7 * GIB} and 1 bytes" in refused
     assert (" Side A is compared from a folder: its files are counted by cdexp's total of their sizes under it (each "
             "hard link's name counted, an upper bound).") in refused
-    assert "Side B" not in refused and "one find" not in refused
+    assert " Side B is compared from its whole volume: its files are counted by cdexp's total" in refused
+    assert "one find" not in refused
     assert finds == []  # no find under the folder: no excludes, and the total came from the route
-    assert ("a", None) in asked
+    assert ("a", None) in asked and ("b", {"root": "/"}) in asked
 
 
 async def test_the_total_is_less_the_excluded_files_matched_relative_to_the_folder(monkeypatch):

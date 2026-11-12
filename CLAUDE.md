@@ -2679,6 +2679,50 @@ before relying on it. When it was created, it matched an independent `ast` count
   - conftest stubs `_parse_unsafe` as False for the older tests (their mocked features predate the feature) and resets
     `_job_overlaps`, `_job_spans` and `_waiting_last`. The first full run named the dict `_overlaps`, which conftest's
     reset then put over the range tools' `_overlaps` function (84 failures): it is `_job_overlaps`.
+- **cdexp adoptions (2026-11-13, 2)** (backlog items 53, 54 and 55; cdexp 3570b56, 167368b, 13cc012, 45a14df, all before
+  bbd1c13; `tests/test_adopt1113b.py`; mutation script `adopt4/mutate.py` in the session scratchpad, run on a copy of
+  the repository).
+  - **Item 53 (cdexp's answers to item 51).**
+    - A hashed diff's side compared from its whole volume is sized, where cdexp declares diff-root-bytes, by GET
+      .../diff-root with `root=/` passed explicitly (with no root a Time Machine volume answers for its backup folder),
+      as a folder side is: its `bytes`, less the files its excludes name taken off by **logical** size
+      (`_excluded_bytes(logical=True)`: cdexp's total is a sum of logical sizes, so allocated is never asked there), plus
+      `deleted_bytes` with deleted (diff-root-deleted). A short total (`_root_short`: unread_dirs or unread_dirs_unnamed
+      above 0, or missing, where diff-root-unread is declared) counts the volume's size, with its own sentence; a total
+      not given (no bytes, another root, an error) counts the volume less its excludes' allocated bytes, as before, and
+      says nothing. DIFF_DELETED_MORE now reads "A total from cdexp counts the live files only". test_batchA's first
+      folder case expected side B at its volume's size; B's route answered 1 byte, which it is now sized by.
+    - download-kind-header: cdexp_read_file and cdexp_read_files ask for the response headers only where declared and
+      give `kind` (X-Cdexp-Kind, read only as a short lower-case word) and, for an entry with a link target, `link`
+      (X-Cdexp-Link, percent-decoded with replacement characters, scrubbed as a row's cell: evidence, under the result's
+      `_untrusted`), `link_note` (LINK_NOTE; a batch item gets LINK_SHORT) and `link_may_be_cut` where the target is
+      cdexp's 4,000 characters long.
+    - nonzero-live: a finished nonzero-map without live (`_nonzero_live_numbers`: no `live` true, `live_bytes` or
+      `not_live_bytes` in its summary) offers itself with `live: true` and its own start (scanned_from), min_run,
+      granularity and max_runs (why `nonzero-live`, an OWN_KIND_WHYS, NEEDS `indexed`: an entry read of "/", 409
+      not_indexed a no that is not cached, any other error unknown). A map started with live gets NONZERO_LIVE_COST_NOTE
+      (it needs the index; the first use builds the owner analysis's extent table). The help says what not_live_bytes
+      holds besides remnants. With live, not_recovered gives `not_live` {at_least, at_most, exact} and each listed run's
+      `live_bytes` (NOT_LIVE_NOTE): a run's live_bytes say how much, not where, so of a run's U unplaced bytes (L long, V
+      live) the bytes in no live file are at least U - V and at most min(U, L - V), exact where V is 0 or L or U is 0 or
+      L. A listed piece's live count is known only then (0, its length, or V for a whole run unplaced), else null.
+  - **Item 54 (cdexp 13cc012).** max_cell_chars cuts a URL cell (url, referrer, referer, *_url) with a non-empty
+    fragment in its middle (`_cut_url`): at least URL_HEAD_MIN (24) characters of its start, CELL_CUT_MARK, then the
+    fragment from its "#" (itself cut at its end past the room), with `url_cut_note`. A fragment that starts within the
+    first characters kept, or none, is cut as text. browser-history's `url` brings `state` (COLUMNS_WITH).
+  - **Item 55 (cdexp 45a14df).** ls, find (the rows shown), cdexp_job_results and finished jobs count rows whose
+    `ext_recovery.inode_names` is over 1 (`shared_inode_rows`, SHARED_INODE_NOTE: the fields describe at most one of
+    those names); cdexp's carved text is never read. A cleared size (null, not 0) was checked: every sum of sizes here
+    (`_excluded_bytes`, `_folder_bytes` (live files only), search_files' plan and selection bytes, find's by_folder)
+    takes nothing for null or reads it as not known; `_row_extents` places nothing; the shadow file checks compare
+    Windows files. Not changed: find's by_folder bytes undercount where sizes are null (a display total).
+  - Older tests changed: test_tools' range spy takes `headers` (the live cdexp declares download-kind-header), and
+    test_diff_root_route's folder case finds A's find among the finds, not last (B's whole-volume exclude find now
+    comes after the folders' totals). One live-cdexp case reads an NTFS file's kind.
+  - Mutation: 60 mutants, 58 killed in the first run; of the two survivors, a guard on the offer's numbers was dead
+    (the why is wanted only with them: it is now `update(counts.get(why) or {})`) and `_map_live` reading live_bytes
+    with `_number` got cases (-1, 1.5). The second run: 59 of 59 killed (the dead guard's mutant replaced by one on the
+    new line), and the repository's sources matched the intended copies.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -4204,9 +4204,9 @@ async def test_read_file_reads_a_range_from_where_it_starts(call, indexed_ntfs, 
     sent = []
     chunks = srv.client.chunks
 
-    def spy(segments, ticket, params=None):
+    def spy(segments, ticket, params=None, headers=None):  # headers: cdexp 3570b56's kind (download-kind-header)
         sent.append(params)
-        return chunks(segments, ticket, params)
+        return chunks(segments, ticket, params, headers=headers)
 
     monkeypatch.setattr(srv.client, "chunks", spy)
     at = await call("cdexp_read_file", disk="ntfs", volume="0", path="/$UpCase", offset=4096, max_bytes=16,

@@ -371,6 +371,11 @@ It was last checked against cdexp `e326a19`.
 | a shadow copy's offer is kept where an evtx ranges row's note says its numbers may not be the log's (the file cut short, chunk headers counting more than the file holds, a missing last record header, a failed checksum) | `62ae75c` |
 | nonzero-map takes `live`: each run's bytes in live files' extents (`live_bytes`), and the summary's totals (it needs the volume's index) | `167368b` (feature `nonzero-live`; refused without it) |
 | cdexp_stat says `details_may_be_gaps` where cdexp was seen waiting out an outage of the disk's source around the read: such a cdexp could answer an entry then with its details left out | before `3476402` (feature `source-waiting-all-routes`); with it, nothing changes |
+| a hashed diff's side compared from its whole volume is sized by cdexp's total for `/` (less its excludes' logical sizes, plus deleted entries' bytes with `deleted`), not by the volume's size | `d99a49b` (feature `diff-root-bytes`; before it, the volume's size) |
+| cdexp_read_file and cdexp_read_files give the entry's `kind`, and a symbolic link's target as `link` (its bytes are the target's text) | `3570b56` (feature `download-kind-header`) |
+| nonzero-map without `live` offers itself with `live` in next_calls; with `live`, not_recovered bounds the bytes in no live file (`not_live`) | `167368b` (feature `nonzero-live`) |
+| max_cell_chars cuts a URL in its middle, keeping its fragment (a search actually run); browser-history's `url` column brings `state` | `13cc012` (state names a search kept in the fragment) |
+| ls, find and job pages count deleted ext names that share an inode (`shared_inode_rows`) | `45a14df` (`ext_recovery.inode_names`) |
 
 ## Changes that break older callers
 

@@ -182,7 +182,8 @@ async def test_a_folder_side_is_sized_by_its_files_less_its_excludes(monkeypatch
     assert f"come to {6 * GIB + 1} and {10 * GIB} bytes" in refused
     assert " Side A is compared from a folder: only that folder's files are counted." in refused
     assert "Side B" not in refused
-    assert finds[-1] == ("a", "1", "*", "exclude", BACKUP, ["file"], "")
+    # backlog item 53: side B's exclude find (its whole volume) now comes after the folders' sizes
+    assert ("a", "1", "*", "exclude", BACKUP, ["file"], "") in finds
 
 
 async def test_a_folder_under_the_limit_lets_the_diff_start(monkeypatch):
