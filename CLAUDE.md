@@ -424,6 +424,37 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: `_range_size`'s 1-byte read and the raw-ticket POST before a stream are not bounded by max_seconds (the
     bytes route does not wait out outages, but can wait on a volume's lock that a waiting raw read holds); cdexp_search_file
     (no max_seconds) and cdexp_read_file are not watched; hash and export do not read again from a cut.
+- **Backlog (2026-11-12): GET /api/disks/{disk} while a read waits out an outage** (cdexp 722dce2, a2e0d67). The
+  answer then reads nothing: a cached layout (a volume's `indexed` left out where it cannot be told), or none
+  (`layout_skipped`, no volumes). Every caller was audited; absent volumes or `indexed` are unknown, never none.
+  `_layout_unknown(disk)` asks once (False where cdexp does not answer).
+  - Changed: `_raw_container` reads no bytes while source_waiting (error paths of index and check-image); a disk-wide
+    `recovered` search whose job's volume start is not listed now says DISK_WAITING_ERROR, not "not known: search the
+    volume"; `_volume_starts` is None while skipped, and `_recovered_hint` then names no job for a volume of unknown size
+    (it had ended nowhere and claimed every later match); `_select`'s older-cdexp `under` folds case when the file system
+    is not known (a superset, not lost rows); `_fs_type` returns None while skipped without the metadata route (a volume
+    route waits on the layout being read), so every note and gate on it (etc_note, free-search pointer, XFS refusal,
+    check-volume gate, empty-root and deleted notes, recovered offers) gives nothing; cdexp_triage refuses with
+    DISK_WAITING_ERROR (it would have answered as if the volume were not NTFS); `_export_header` (cdexp_export_range)
+    refuses while skipped, and both export records' image (`_image_header`) leave out `WAITING_KEYS` (volumes,
+    source_waiting, which is cdexp's text naming the source's file, layout_skipped); `_acquired` is unanswered (False)
+    while skipped, so `_sides_order` is neither decided nor cached; `_too_costly`: a whole journal, a wide exif, and a
+    whole prefetch whose .pf files are over PREFETCH_MANY, of unknown size while the source waits, are refused with
+    `COST_WAITING` and a confirm_cost token (they had started blind); evtx free (already refused at an unknown size)
+    says why (`EVTX_FREE_WAITING`).
+  - Nothing to change: `_volume_start` elsewhere (volume_disk_offset only left out), `_volume_extent`, `_volume_size` in
+    the notes (exif cost note, ext_deleted_note, free-search's why: left out), `_system_shadows` (compare_with) and
+    `_shadow_calls` (index-shadow): no volumes listed gives no call, and on a cached layout the copy's index is told by the
+    entry route's not_indexed, never by `indexed`; `_disk_place` and `_source_place` read GET /api/disks, which lists
+    descriptions; `_search_too_costly` and the range tools size by the bytes route; unlock, cdexp_export, disk_info,
+    check-image and the hashed diff were done by 30f9016 and ab69c53. No code reads a volume's `indexed`.
+  - Tests: `tests/test_layout_wait.py` (a disk route answering layout_skipped with source_waiting, and a cached layout
+    with every `indexed` left out). Mutation-checked: 23 mutants, all killed (a first run left one: the image header
+    keeping volumes, whose test compared with WAITING_KEYS itself; it now names the keys). The script is
+    `item4/mutate.py` in the session scratchpad.
+  - Not done: cdexp_accounts' and cdexp_timezone's `etc_note` gives nothing while skipped (it is a doubt, and its file
+    system is unknown); `_cost_note`'s exif note is left out while skipped, so a run confirmed by the waiting token
+    carries no cost note.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

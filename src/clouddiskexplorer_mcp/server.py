@@ -591,6 +591,16 @@ def _layout_skipped(info: Any) -> bool:
     return isinstance(info, dict) and bool(info.get("layout_skipped")) and not info.get("volumes")
 
 
+async def _layout_unknown(disk: str) -> bool:
+    """Whether GET /api/disks/{disk} leaves the volumes out just now (_layout_skipped); False where cdexp does not
+    answer (that is the caller's own error to meet)."""
+    try:
+        info, _ = await client.get("disks", disk)
+    except (CdexpApiError, CdexpStartError):
+        return False
+    return _layout_skipped(info)
+
+
 def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
@@ -1561,6 +1571,8 @@ async def _raw_container(disk: str, info: dict[str, Any] | None = None) -> str |
     whole disk, with no file system. None otherwise, and wherever the bytes cannot be read."""
     if info is None:
         info, _ = await client.get("disks", disk)
+    if info.get("source_waiting"):  # backlog 2026-11-12: its bytes would be read during the outage cdexp waits out
+        return None
     volumes = info.get("volumes") or []
     if info.get("image") or len(volumes) != 1 or volumes[0].get("fs_type"):
         return None
@@ -4090,7 +4102,10 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
             # As cdexp's find_filter: case-insensitive only where the filesystem is.
             info, _ = await client.get("disks", disk)
             fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
-            fold = (lambda s: s.casefold()) if fs_type in ("ntfs", "fat", "exfat", "refs") else (lambda s: s)
+            # Backlog 2026-11-12: with the volumes left out (layout_skipped) the file system is not known, and a
+            # case-sensitive test could drop what cdexp's would keep: folded, the rows are a superset.
+            fold = ((lambda s: s.casefold()) if fs_type in ("ntfs", "fat", "exfat", "refs") or _layout_skipped(info)
+                    else (lambda s: s))
             prefix = fold(inside) + "/"
             rows = [r for r in rows if fold(str(r.get("path", ""))).startswith(prefix)]
         if kind:
@@ -4868,6 +4883,8 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
                         "recovered: that job is of another volume than the one searched (its offsets are its "
                         "volume's): search that volume, or the whole disk with volume empty")
     base = None if volume else await _volume_start(disk, label)
+    if not volume and base is None and await _layout_unknown(disk):
+        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))  # backlog 2026-11-12: not known now, not unknown
     if not volume and base is None:
         raise ToolError("recovered: where that job's volume starts on the disk is not known: search the volume "
                         "itself")
@@ -4909,6 +4926,7 @@ async def _recovered_hint(disk: str, volume: str, matches: list[dict[str, Any]] 
         if place.get("rows") != 0:  # an empty job's rows place nothing
             places.append((job_id, place))
     starts: list[int] | None = None
+    unbounded = False
     for job_id, place in places:
         held, sized = len(matches or []), 1
         if not volume and matches:
@@ -4921,8 +4939,13 @@ async def _recovered_hint(disk: str, volume: str, matches: list[dict[str, Any]] 
                 # Review of c035a91 (D4): a volume of unknown size claimed every match after its start. It ends at the
                 # next listed volume's start or recovery job's base above it.
                 if starts is None:
-                    starts = sorted({*await _volume_starts(disk),
-                                     *(p["base"] for _, p in places if isinstance(p.get("base"), int))})
+                    listed = await _volume_starts(disk)
+                    # Backlog 2026-11-12: with the volumes left out, a volume of unknown size ends nowhere known.
+                    starts = [] if listed is None else sorted(
+                        {*listed, *(p["base"] for _, p in places if isinstance(p.get("base"), int))})
+                    unbounded = listed is None
+                if unbounded:
+                    continue
                 end = next((s for s in starts if s > start), float("inf"))
             held = sum(1 for m in matches if isinstance(m.get("offset"), int) and start <= m["offset"] < end)
             if not held:
@@ -4932,10 +4955,13 @@ async def _recovered_hint(disk: str, volume: str, matches: list[dict[str, Any]] 
     return {"recovered_job": chosen, "recovered_note": RECOVERED_HINT_NOTE} if chosen is not None else {}
 
 
-async def _volume_starts(disk: str) -> list[int]:
-    """Where each listed volume of a disk starts (its offset); [] on any error."""
+async def _volume_starts(disk: str) -> list[int] | None:
+    """Where each listed volume of a disk starts (its offset); [] on any error, None while cdexp leaves the volumes
+    out (layout_skipped): then where any volume ends is not known."""
     try:
         info, _ = await client.get("disks", disk)
+        if _layout_skipped(info):
+            return None
         return [v["offset"] for v in info.get("volumes", []) if isinstance(v, dict)
                 and isinstance(v.get("offset"), int) and not isinstance(v.get("offset"), bool)]
     except Exception:  # noqa: BLE001 - a pointer only
@@ -8468,6 +8494,9 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     deleted entries where they can be counted, and which analyses to run next. It reads only the index,
     but each check scans all of it: on a volume of a million entries, expect tens of seconds."""
     info, _ = await client.get("disks", disk)
+    if _layout_skipped(info):
+        # Backlog 2026-11-12: its file system is not known now, and triage would answer as if it were not NTFS.
+        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
     fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
     # What the volume records about itself: its notes are where a reformat shows ("formatted again ... try
     # fat-orphans"), and its fs_type is the only one for an at:OFFSET volume, which the layout does not list.
@@ -10435,6 +10464,17 @@ COST_REFUSED = {
                  "read), or path (some .pf files)."),
 }
 PREFETCH_ANYWAY = " To read them all anyway"
+_WAITING_SIZE = (", and cdexp is waiting out an outage of this disk's source just now (cdexp_disk_info's "
+                 "source_waiting), so the volume's size, and how long it would run, are not known. Try again once the "
+                 "source answers. To run it anyway")
+COST_WAITING = {
+    "journal": "not started: a whole journal (none of under, since, until, name, ref or closes_only) reads all of it"
+               + _WAITING_SIZE,
+    "exif": "not started: exif with no path, or over the root, /Users or one user's folder, reads every image there"
+            + _WAITING_SIZE,
+    "prefetch": (f"not started: prefetch with no path or name reads each of the Prefetch folder's over "
+                 f"{PREFETCH_MANY} .pf files" + _WAITING_SIZE),
+}
 
 
 def _no_path(paths: Any) -> bool:
@@ -10476,6 +10516,8 @@ async def _volume_size(disk: str, volume: str) -> int | float | None:
 # a local image (about 20 MB/s), far slower over a network. Never offered as a next_call (NEXT_OPTIONS has no free).
 EVTX_FREE_FEATURE = "evtx-free"
 EVTX_FREE_LOCAL_RATE = 20_000_000  # bytes a second carved from a local image
+EVTX_FREE_WAITING = ("; the volume's size is not known just now: cdexp is waiting out an outage of this disk's source "
+                     "(cdexp_disk_info's source_waiting)")
 
 
 async def _evtx_free_refusal(disk: str, volume: str) -> str | None:
@@ -10486,7 +10528,8 @@ async def _evtx_free_refusal(disk: str, volume: str) -> str | None:
         return None
     measured = _pace(disk, volume)
     rate = measured or SEARCH_NETWORK_RATE
-    estimate = ("" if size is None else
+    waiting = size is None and await _source_waits(disk)  # backlog 2026-11-12
+    estimate = (EVTX_FREE_WAITING if waiting else "" if size is None else
                 f"; the volume is {int(size)} bytes ({size / (1 << 30):.1f} GiB), and its free space is at most that: "
                 f"about {max(1, round(size / EVTX_FREE_LOCAL_RATE / 60))} minutes from a local image, about "
                 f"{max(1, round(size / rate / 60))} minutes "
@@ -10638,6 +10681,14 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
                           or (kind == "exif" and _exif_wide(options.get("path"))) or whole_prefetch):
         return None
     size = await _volume_size(disk, volume)
+    if size is None and await _source_waits(disk):
+        # Backlog 2026-11-12: a size not known while cdexp waits out an outage (layout_skipped) is no reason to start
+        # the slowest form blind, as DIFF_HASH_WAITING; prefetch only where its .pf files are many.
+        if whole_prefetch:
+            count = await _prefetch_files(disk, volume)
+            if count is None or count <= PREFETCH_MANY:
+                return None
+        return COST_WAITING[kind]
     if size is None or size <= COST_LARGE:
         return None
     if whole_prefetch:
@@ -10809,6 +10860,8 @@ async def _fs_type(disk: Any, volume: Any) -> str | None:
     except (CdexpApiError, CdexpStartError):
         return None
     fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    if fs_type is None and _layout_skipped(info):
+        return None  # backlog 2026-11-12: not known now; a volume route would wait on the layout being read
     if fs_type is None:
         try:
             if "volume-metadata" not in (await _features() or []):
@@ -11314,7 +11367,7 @@ async def cdexp_export(
         "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted,
                       **({} if streams is None else {"streams": streams})},
         "folder": str(target), "disk_source": sources.get(disk),
-        "image": {k: (_logged_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"}, "volume": volume_info,
+        "image": _image_header(disk, disk_info), "volume": volume_info,
         "cdexp_version": info.get("version"),
         "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
         "examiner": {"host": platform.node(), "account": getpass.getuser()},
@@ -11329,13 +11382,27 @@ async def cdexp_export(
     return result
 
 
+# Backlog 2026-11-12: what GET /api/disks/{disk} says while a read waits out an outage is no detail of the image, and
+# source_waiting is cdexp's text naming the source's file.
+WAITING_KEYS = frozenset({"volumes", "source_waiting", "layout_skipped"})
+
+
+def _image_header(disk: str, disk_info: dict[str, Any]) -> dict[str, Any]:
+    """An export record's image: cdexp's description of the disk, its source as logged, without the volumes and
+    the outage's state."""
+    return {k: (_logged_source(disk, v) if k == "description" else v) for k, v in disk_info.items()
+            if k not in WAITING_KEYS}
+
+
 async def _export_header(disk: str, volume: str) -> dict[str, Any]:
     """What an export's first record says of the image and of this server, as cdexp_export records it."""
     info, _ = await client.get("info")
     disk_info, _ = await client.get("disks", disk)
+    if _layout_skipped(disk_info):  # backlog 2026-11-12: the record would name no image and no volume
+        raise ToolError(DISK_WAITING_ERROR.format(disk=disk))
     sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     return {
-        "disk_source": sources.get(disk), "image": {k: (_logged_source(disk, v) if k == "description" else v) for k, v in disk_info.items() if k != "volumes"},
+        "disk_source": sources.get(disk), "image": _image_header(disk, disk_info),
         # An at:OFFSET volume is not in the partition table's list: it has no entry there.
         "volume": next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None) if volume else None,
         "cdexp_version": info.get("version"),
@@ -14308,6 +14375,8 @@ async def _acquired(disk: Any) -> str | None | bool:
     try:
         info, _ = await client.get("disks", disk)
     except (CdexpApiError, CdexpStartError):
+        return False
+    if _layout_skipped(info):  # backlog 2026-11-12: its evidence is not listed now; not answered, so not cached
         return False
     evidence = info.get("evidence") if isinstance(info, dict) else None
     times = [m[0].replace(" ", "T") for e in evidence or [] if isinstance(e, dict) and e.get("key") == "acquired"
