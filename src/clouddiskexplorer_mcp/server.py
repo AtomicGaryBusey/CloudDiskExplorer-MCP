@@ -141,7 +141,7 @@ Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
-                     "owner", "carved", "ext_recovery"]
+                     "owner", "carved", "ext_recovery", "allocated"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -157,7 +157,11 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
     "Only these fields of each entry, for example [\"ref\", \"size\", \"deleted\"]. path is always included, "
     "and so is stream on a row that is a stream match. owner (ext: uid, gid and their names, mode, permissions, "
     "links, dtime) is read for each row when fields name it, or with full (feature ext-deleted-entries, cdexp "
-    "26779b6+; with an older cdexp it is null here and cdexp_stat gives it)"))]
+    "26779b6+; with an older cdexp it is null here and cdexp_stat gives it). allocated (a file's bytes on the "
+    "volume: the sum of its data runs, a sparse file's holes taking none, a compressed file's runs compressed; 0 "
+    "for an empty file; null for a directory and where not known, such as contents kept in the file's own record) "
+    "is asked for only when fields name it, never with full alone: cdexp reads each listed file's runs, one "
+    "record read per row (feature find-allocated, cdexp f29c0fd+; refused without it)"))]
 
 # The options each analysis may take here: the read-only subset of gui-api.md's table. Options that
 # write files (extract*, output) are absent, as is anything not listed there yet.
@@ -1821,13 +1825,15 @@ async def cdexp_ls(
     On ext (feature ext-deleted-entries, cdexp 26779b6+) the entries end with the deleted names the folder's own
     directory blocks still hold, deleted and carved (what is known): ref is the inode where it is a deleted one, else
     null (in use by another file, or live here under another name: renamed, or a deleted file's number given again;
-    the entries alone do not say which)."""
+    the entries alone do not say which). They page with offset and limit like the rest (cdexp 34eda16+ pages them
+    itself; with an older cdexp this server places them), and note says how many there are."""
     segments = ("disks", disk, "volumes", volume, "ls")
     typed = {"types": 1} if types else {}
     if types:
         await _require("file-types", "a21ac27")
         fields = _typed_fields(fields)
     typed.update(await _owner_param(full, fields))
+    typed.update(await _allocated_param(fields))
     if deleted == "only":
         rows: list[dict[str, Any]] = []
         scanned = 0
@@ -1850,7 +1856,10 @@ async def cdexp_ls(
             # A file's path: cdexp answers with the entry itself, whatever the offset.
             page, next_offset, total = _fit([_shape(rows[0], full, fields)]), None, 1
         else:
-            if headers.get("X-Cdexp-Truncated") != "1":
+            if headers.get("X-Cdexp-Truncated") != "1" and any(r.get("carved") for r in rows) \
+                    and not await _declared(LS_SLACK_PAGED):
+                # Backlog item 23: cdexp 34eda16 (ls-slack-paged) pages the slack names itself, at the offsets after
+                # the indexed entries and within limit, so offset + the entries returned is its next page as is.
                 rows = await _past_slack(rows, segments, path, offset)
             page = _fit([_shape(r, full, fields) for r in rows[:limit]])
             more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
@@ -1866,7 +1875,7 @@ async def cdexp_ls(
         # cdexp 9f48f6e: or that the index build could not read it (or one above it), with why: cdexp's error text,
         # which can name the disk's source
         out["note"] = _scrub(_visible(unquote(note)))
-        if UNREAD_NOTE_WORDS in out["note"]:
+        if UNREAD_NOTE_WORDS in _before_slack_note(unquote(note)):
             out["not_read"] = True
     if not page and not offset and deleted == "include" and not path.strip("/"):
         fs_type = await _fs_type(disk, volume)
@@ -1888,6 +1897,18 @@ async def cdexp_ls(
 # gives every slack name again. So the slack names are placed after the indexed ones here, and an offset past those
 # skips the slack names before it: the indexed count is remembered from the page that showed it, else counted.
 EXT_ENTRIES_FEATURE = "ext-deleted-entries"
+# Backlog item 23 (cdexp 34eda16): the slack names take the offsets after the indexed entries, no page holds more than
+# limit, and X-Cdexp-Truncated is 1 while more follow; `_past_slack` is the workaround for a cdexp without it.
+LS_SLACK_PAGED = "ls-slack-paged"
+# cdexp's ls note on the slack names, always at the note's end (cdexp joins "FOLDER NOTE; SLACK NOTE", and gives the
+# count alone where the folder has no note): cli.ext_slack_entries' cap or read error (str(exc)[:200]), or the count.
+# The read error's text is not cdexp's own words, so the unread words count only before it; anchored at the end, since
+# the folder's own note (an unread one) names the folder, which is evidence text and never ends a note.
+SLACK_NOTE_TAIL = re.compile(
+    r"(?:^|; )(?:\d+ deleted name\(s\) from this folder's directory blocks' slack, after its (?:\d+ )?indexed "
+    r"entries; each names an inode \(@N reads it\)|more deleted names than \d+, or directory blocks than \d+: the "
+    r"rest are not listed|its directory blocks were not read for deleted names: .{0,200})$", re.S)
+FIND_ALLOCATED = "find-allocated"  # backlog item 11, cdexp f29c0fd: allocated=1 on find and ls
 _ls_indexed: dict[tuple[str, str, str], int] = {}  # (disk, volume, folder) -> its indexed entries (deleted included)
 LS_INDEXED_MAX = 1000
 
@@ -1901,6 +1922,22 @@ async def _owner_param(full: bool, fields: list[str] | None) -> dict[str, int]:
         return {"owner": 1} if EXT_ENTRIES_FEATURE in (await _features() or []) else {}
     except (CdexpApiError, CdexpStartError):
         return {}
+
+
+def _before_slack_note(note: str) -> str:
+    """cdexp's ls note without its slack names' part (SLACK_NOTE_TAIL): the folder's own note (unread, an empty
+    listing), which comes first."""
+    found = SLACK_NOTE_TAIL.search(note)
+    return note[:found.start()] if found else note
+
+
+async def _allocated_param(fields: list[str] | None) -> dict[str, int]:
+    """allocated=1 for ls and find where fields name allocated (cdexp reads each listed file's runs for it); refused
+    on a cdexp without find-allocated, which would leave it out of every row; {} otherwise."""
+    if not (fields and "allocated" in fields):
+        return {}
+    await _require(FIND_ALLOCATED, "f29c0fd")
+    return {"allocated": 1}
 
 
 async def _past_slack(rows: list[dict[str, Any]], segments: tuple[str, ...], path: str,
@@ -4540,6 +4577,7 @@ async def cdexp_find(
         await _require(FIND_CHANGED_FEATURE, "3bb37a7")  # an older cdexp ignores them: every entry, as if in range
         extra.update(changed)
     extra.update(await _owner_param(full, fields))  # cdexp 26779b6: owner on ext rows, asked for
+    extra.update(await _allocated_param(fields))  # cdexp f29c0fd: each file's on-disk bytes, asked for
     cdexp_notes: dict[str, Any] = {}
     rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
                                                   utc_offset, extra, cdexp_notes)
@@ -11286,23 +11324,33 @@ def _exclude_find(pattern: str) -> tuple[str, str]:
     return "/" + "/".join(head), ("*" if last.endswith("*") else last)
 
 
+def _taken_off(value: Any) -> int | None:
+    """A file's bytes as an estimate may take them off: a non-negative integer, never a boolean; None otherwise."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
     """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
-    each shows them; 0 where none is known."""
+    each shows them; 0 where none is known. Backlog item 11: where cdexp declares find-allocated, each file's
+    allocated (the bytes its runs take on the volume, which is what hashing it reads), asked for only in these finds,
+    and nothing where it is null (resident, or not known), so the volume less them stays an upper bound on what the diff
+    reads; else its size, as before (a sparse or compressed file's can be more than it holds)."""
+    allocated = await _declared(FIND_ALLOCATED)
+    extra = {"allocated": 1} if allocated else None
     paths: dict[str, int] = {}
     for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
         under, name = _exclude_find(pattern)
         excluded = _exclude_test(pattern)
         try:
-            rows, truncated, _ = await _select(disk, volume, name, "exclude", under, ["file"], "")
+            rows, truncated, _ = await _select(disk, volume, name, "exclude", under, ["file"], "", extra=extra)
         except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
             continue
         if truncated:
             continue
         for r in rows:
             path = str(r.get("path") or "")  # as cdexp matches it: a backslash is part of a name
-            size = r.get("size")
-            if r.get("stream") or not isinstance(size, int) or isinstance(size, bool):
+            size = _taken_off(r.get("allocated" if allocated else "size"))  # null allocated: nothing taken off
+            if r.get("stream") or size is None:
                 continue
             if excluded(path):
                 paths[path] = size

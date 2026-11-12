@@ -607,6 +607,29 @@ before relying on it. When it was created, it matched an independent `ast` count
     declared (TRIAGE_NONZERO), and the README row.
   - Not done: no search_bytes ready call (it needs a pattern, which is the agent's); a size not known (not waiting) is
     no refusal; the refusal's pace is the raw search's, not one measured from a finished nonzero-map job (none kept).
+- **Backlog (2026-11-12): ls slack paging and allocated** (backlog items 23 and 11; cdexp 34eda16, feature
+  ls-slack-paged, and f29c0fd, feature find-allocated; `tests/test_slack_allocated.py`; 30 mutants: 29 killed after
+  two survivors got cases and a third showed dead code (`or 0` on a null allocated), removed; one equivalent (`_taken_off` taking 0 or leaving it out adds
+  nothing either way); the script is `item23/mutate.py` in the session scratchpad).
+  - Item 23: where cdexp declares ls-slack-paged, it pages an ext folder's deleted slack names itself (the offsets after
+    the indexed entries, never more than limit, X-Cdexp-Truncated 1 while more follow, [] and 0 past them all), so
+    cdexp_ls takes its page as given and next_offset is offset plus the entries returned; `_past_slack` (the count and
+    the placing) runs only without the feature, on a last page holding carved rows, so features are asked only then. A
+    page cdexp says more follow is never placed again, even when features cannot be read. cdexp's note on the slack
+    names ("N deleted name(s) ... after its M indexed entries", the cap, or a read error quoting str(exc)) passes
+    through scrubbed as before, and `not_read` reads the unread words only before it (`_before_slack_note`,
+    `SLACK_NOTE_TAIL`, anchored at the note's end: the folder's own note names the folder, evidence text, and never
+    ends a note, so a folder named like the slack note cuts nothing).
+  - Item 11: `_excluded_bytes`, where find-allocated is declared, asks allocated=1 in its small per-pattern finds only
+    and takes off each file's `allocated` (the bytes its runs take on the volume); null (resident, not known), a
+    boolean or a negative takes off nothing, so the volume less them stays an upper bound on what a hashed diff reads.
+    Without the feature, size as before (`_taken_off` now refuses a negative size too). The review of 30f9016's "not
+    fixed" sparse-file note holds only for a cdexp before f29c0fd.
+  - `allocated` is an EntryField of cdexp_ls and cdexp_find, sent (allocated=1) only when fields name it, never with
+    full alone, and refused without find-allocated (`_allocated_param`): cdexp reads each listed file's runs, one record
+    read per row, which the Fields help says. With deleted "only", ls asks it on every scan page (every entry read).
+  - Not done: total from the slack note's counts (the note's numbers are cdexp's, but total stays None while more
+    follow, as for any folder).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
