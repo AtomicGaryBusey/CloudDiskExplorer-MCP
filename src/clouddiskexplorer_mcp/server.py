@@ -639,6 +639,8 @@ def _job_out(job: Any, generation: int) -> Any:
             job["source_waiting_note"] = SOURCE_WAITING_NOTE
         if job.get("kind") == "index":
             job.update(_index_seen(job))
+        if job["id"] in _ranges_jobs:  # backlog item 24
+            job["server_check"] = RANGES_JOB_NOTE
     return job
 
 
@@ -3508,7 +3510,9 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
             known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
             if not _run_covers({**arguments, "volume": live}, known):
                 return False
-            return copy is not None and now is not None and copy == now
+            if copy is not None and now is not None and copy == now:
+                return True
+            return await _ranges_hold(arguments, disk, volume, live)  # backlog item 24: a log grown since the copy
         if kind == "clock-changes" and shadow:
             # Round r1110b, item 4: clock-changes on LABEL@vssN was offered once cdexp_system had read the copy, and
             # declined in 3 of 3 runs. It reads System.evtx and Security.evtx. Held back while a run on LABEL covers
@@ -3521,11 +3525,13 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
             known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
             if not _run_covers({**arguments, "volume": live}, known):
                 return False
+            same = True
             for path in CLOCK_LOGS:
                 copy, now = await _file_state(disk, volume, path), await _file_state(disk, live, path)
                 if not (copy and now and copy == now):
-                    return False
-            return True
+                    same = False
+                    break
+            return same or await _ranges_hold(arguments, disk, volume, live)  # backlog item 24
         if kind == "sticky-notes" and shadow:
             live = shadow[1]
             if not any((run[1], run[2], run[3]) == (disk, live, kind) for run in await _runs_known()
@@ -3573,6 +3579,142 @@ async def _sticky_files(disk: str, volume: str) -> frozenset[tuple[Any, ...]] | 
                       bool(r.get("deleted"))) for r in found
                      if isinstance(r, dict) and r.get("kind") == "file" and not r.get("stream")
                      and _STICKY_DEFAULT.search(str(r.get("path") or "").replace("\\", "/").casefold()))
+
+
+# Backlog item 24 (cdexp 34c8bc8 and 91251e2, feature evtx-ranges): clock-changes, burns and evtx with providers cdrom
+# on LABEL@vssN were declined in 3 of 3 runs once the same call had run on LABEL: the live logs had grown since the
+# copy was made, so SHADOW_HELD's file-state rule (same size and modified time) kept the offer. evtx's `ranges` gives
+# each log's oldest and newest record number and the time each was written, from its headers alone. Such an offer is
+# held back too where, for every log the kind reads, the live log still starts at the copy's first record: the same
+# oldest record number with the same written time (so it neither wrapped past the copy's records nor was cleared and
+# refilled since), and a newest record number at least the copy's. Oldest and newest go by record number, not time,
+# and a dirty copy's next_record is stale, so neither the written times as bounds nor next_record is used. One ranges
+# job per volume per cdexp generation, started only when such an offer is being decided, with path naming the logs
+# needed (System.evtx and Security.evtx: header reads, a few seconds); its rows are kept. Unknown (an error, no rows,
+# a job still running after RANGES_WAIT_SECONDS, a log missing, a value not a number) keeps the offer. The job is this
+# server's own: it covers no offer (_runs_known leaves it out), is never unread, and its status says so.
+EVTX_RANGES_FEATURE = "evtx-ranges"
+RANGES_LOG_PATHS = CLOCK_LOGS  # System.evtx and Security.evtx: every log the held-back kinds read
+RANGES_WAIT_SECONDS = 8.0  # how long one decision waits for a ranges job; a job still running is looked at next time
+RANGES_POLL_SECONDS = 0.25
+RANGES_KEPT = 256
+RANGES_JOB_NOTE = ("server_check: this server started this evtx job itself (ranges: each log's oldest and newest "
+                   "record, from its headers) to decide whether a shadow copy's offer adds anything; nobody asked for "
+                   "it, and its rows need not be read")
+# (generation, disk, volume) -> ("job", number) while its job runs, the rows by path casefolded once read, or None
+_ranges: dict[tuple[str, Any, Any], Any] = {}
+_ranges_jobs: set[str] = set()  # tagged IDs of the ranges jobs this server started for itself
+
+
+def _ranges_logs(arguments: dict[str, Any]) -> tuple[str, ...] | None:
+    """The logs an offer's kind reads, where the ranges rule may hold it back; None for any other offer. cdexp's
+    run_clock_changes reads System.evtx and Security.evtx, run_burns System.evtx alone (provider cdrom), and the cdrom
+    offer's records are the System log's (cdexp's evtx reads every log in the folder, filtered by provider)."""
+    kind, options = arguments.get("kind"), arguments.get("options") or {}
+    if kind == "clock-changes":  # neither it nor burns takes an option (ANALYSIS_OPTIONS)
+        return CLOCK_LOGS
+    if kind == "burns":
+        return CLOCK_LOGS[:1]
+    if kind == "evtx" and set(options) == {"providers"} and isinstance(options["providers"], list) \
+            and [str(p).casefold() for p in options["providers"]] == ["cdrom"]:
+        return CLOCK_LOGS[:1]
+    return None
+
+
+def _record_number(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdigit():  # a JSON integer above 2^53 arrives as a decimal string
+        return int(value)
+    return None
+
+
+def _still_holds(copy: Any, live: Any) -> bool:
+    """Whether the live log still holds every record of the copy's (cdexp 91251e2's rule): the same oldest record
+    number and its same written time, and a newest record number no lower than the copy's. Anything unknown: no."""
+    if not (isinstance(copy, dict) and isinstance(live, dict)):
+        return False
+    oldest, newest = _record_number(copy.get("oldest_record")), _record_number(copy.get("newest_record"))
+    written = copy.get("oldest_written")
+    if oldest is None or newest is None or not isinstance(written, str) or not written:
+        return False
+    live_newest = _record_number(live.get("newest_record"))
+    return (_record_number(live.get("oldest_record")) == oldest and live.get("oldest_written") == written
+            and live_newest is not None and live_newest >= newest)
+
+
+def _keep_ranges(key: tuple[str, Any, Any], value: Any) -> None:
+    _ranges[key] = value
+    while len(_ranges) > RANGES_KEPT:
+        del _ranges[next(iter(_ranges))]
+
+
+async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
+    """The volume's ranges rows for RANGES_LOG_PATHS by path casefolded, from one evtx ranges job per volume per
+    cdexp generation; None when not known (now)."""
+    generation = str(await client.generation())
+    key = (generation, disk, volume)
+    if key not in _ranges:
+        try:
+            started = await client.post("disks", disk, "volumes", volume, "analysis", "evtx",
+                                        body={"ranges": True, "path": list(RANGES_LOG_PATHS)})
+        except (CdexpApiError, CdexpStartError):
+            _keep_ranges(key, None)
+            return None
+        job = started.get("job") if isinstance(started, dict) else None
+        number = job.get("id") if isinstance(job, dict) else None
+        if number is None:
+            _keep_ranges(key, None)
+            return None
+        _ranges_jobs.add(f"{generation}-{number}")
+        _keep_ranges(key, ("job", str(number)))
+    held = _ranges.get(key)
+    if not isinstance(held, tuple):
+        return held
+    number = held[1]
+    deadline = time.monotonic() + RANGES_WAIT_SECONDS
+    while True:
+        try:
+            jobs, _ = await client.get("jobs")
+        except (CdexpApiError, CdexpStartError):
+            return None  # the job may still be read next time
+        job = next((j for j in jobs if isinstance(j, dict) and str(j.get("id")) == number), None) \
+            if isinstance(jobs, list) else None
+        status = job.get("status") if job else None
+        if status == "done":
+            break
+        if status != "running":  # failed, cancelled or cleared: not known, and not started again
+            _keep_ranges(key, None)
+            return None
+        if time.monotonic() >= deadline:
+            return None
+        await asyncio.sleep(RANGES_POLL_SECONDS)
+    try:
+        page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": RESULT_MAX})
+    except (CdexpApiError, CdexpStartError):
+        _keep_ranges(key, None)
+        return None
+    summary = page.get("summary") if isinstance(page, dict) else None
+    rows = page.get("rows") if isinstance(page, dict) else None
+    if not (isinstance(summary, dict) and summary.get("ranges") is True and isinstance(rows, list)):
+        _keep_ranges(key, None)  # not a ranges answer (a cdexp that ignored the field lists records)
+        return None
+    found = {str(r.get("file")).replace("\\", "/").casefold(): r for r in rows
+             if isinstance(r, dict) and isinstance(r.get("file"), str)}
+    _keep_ranges(key, found)
+    return found
+
+
+async def _ranges_hold(arguments: dict[str, Any], disk: Any, copy_volume: Any, live_volume: Any) -> bool:
+    """Whether evtx ranges show that, for every log the offer's kind reads, the live log holds all the copy's
+    records (_still_holds). Called once a run on the live volume covers the offer."""
+    logs = _ranges_logs(arguments)
+    if not logs or not await _declared(EVTX_RANGES_FEATURE):
+        return False
+    copy, live = await asyncio.gather(_log_ranges(disk, copy_volume), _log_ranges(disk, live_volume))
+    if copy is None or live is None:
+        return False
+    return all(_still_holds(copy.get(path.casefold()), live.get(path.casefold())) for path in logs)
 
 
 OFFERED_NOT_RUN_NOTE = ("offered_not_run: analyses this server offered in next_calls in this cdexp gui that no "
@@ -3707,6 +3849,8 @@ async def _runs_known() -> list[KnownRun]:
         if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in RUN_COVERS):
             continue
         job_id = f"{generation}-{job.get('id')}"
+        if job_id in _ranges_jobs:  # backlog item 24: this server's own ranges job covers no offer
+            continue
         run = mine.get(job_id)
         out.append((job_id, job.get("disk"), job.get("volume"), job.get("analysis"), None, job.get("status"))
                    if run is None else (job_id, *run[:3], run[3], job.get("status")))
@@ -14125,6 +14269,7 @@ def _forget_jobs(tagged: set[str]) -> None:
         for key in [k for k in memory if isinstance(k, tuple) and len(k) > at and str(k[at]) in tagged]:
             del memory[key]
     _recovered_started[:] = [j for j in _recovered_started if j not in tagged]
+    _ranges_jobs.difference_update(tagged)  # its rows, once read, stay kept: the copy's logs do not change
     for key in [k for k in _tool_flags if k[:1] == ("match_hashes",) and set(map(str, k[1:])) & tagged]:
         del _tool_flags[key]
 

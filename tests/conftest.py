@@ -332,6 +332,8 @@ def _per_test_memory(monkeypatch):
     # Complete-lists runs (2026-11-04), item 4: search_files' refusal reads the first files likewise; test_lists1 probes.
     monkeypatch.setattr(srv, "_probe_files", no_probe)
     monkeypatch.setattr(srv, "_files_probed", {})
+    monkeypatch.setattr(srv, "_ranges", {})  # backlog item 24: evtx ranges kept per volume
+    monkeypatch.setattr(srv, "_ranges_jobs", set())
     monkeypatch.setattr(srv, "_probe_failed", {})  # review of 5c4129e: a probe that gave nothing, kept a while
 
 

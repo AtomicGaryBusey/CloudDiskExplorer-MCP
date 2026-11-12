@@ -550,6 +550,34 @@ before relying on it. When it was created, it matched an independent `ast` count
     reads are unbounded on an older cdexp; triage's own volume checks read a waiting answer as absent (it is refused
     while the layout is skipped, but not while only a volume is held); `_probe_pace` and `_probe_files` read a waiting
     answer as a failed probe (no pace for PROBE_FAILED_SECONDS).
+- **Backlog (2026-11-12): shadow hold-back by record ranges** (backlog item 24; cdexp 34c8bc8 and 91251e2, feature
+  evtx-ranges; `tests/test_ranges1112.py`; 31 mutants, all killed: a first run of 33 left 5, four got cases and one
+  was an equivalent `and not options` on clock-changes, removed with its twin on burns, since neither kind takes an
+  option; the script is `item24/mutate.py` in the session scratchpad). On LABEL@vssN, clock-changes, burns and evtx
+  with providers exactly ["cdrom"] were declined in 3 of 3 runs: the live logs had grown since the copy, so SHADOW_HELD's
+  file-state rule (path, size, modified time, deleted) kept them. Where the file rule does not hold and cdexp declares
+  evtx-ranges, `_ranges_hold` holds such an offer back when a run on LABEL covers it (the same coverage check, made
+  first, so nothing is started otherwise) and, for every log the kind reads (`_ranges_logs`: clock-changes System.evtx
+  and Security.evtx, as cdexp's run_clock_changes; burns System.evtx, as run_burns; the cdrom offer System.evtx, where
+  the cdrom driver logs, though cdexp's evtx reads every log in the folder), `_still_holds` (cdexp 91251e2's rule, which
+  replaced the brief's "live oldest no higher"): the live oldest_record equals the copy's, the live oldest_written equals
+  the copy's (the same first record, so the log neither wrapped past the copy's records nor was cleared and refilled),
+  and the copy's newest_record is no higher than the live one's. Rows are read by key; oldest_written..newest_written
+  are never taken as bounds (by record number; written_out_of_order), and next_record and header_chunks (stale on a
+  dirty log) are not read. A record number is a non-negative integer, never a boolean, or a decimal string. One evtx job
+  `{"ranges": true, "path": [System.evtx, Security.evtx]}` per volume per cdexp generation (`_log_ranges`, `_ranges`,
+  kept 256), started both volumes at once, waited for at most RANGES_WAIT_SECONDS (8 s); one still running is looked at
+  again by the next decision, never started again; its rows (by path casefolded) are kept, a failure kept as unknown.
+  Unknown keeps the offer: a POST error, a job that errored or vanished, a result that is not a ranges answer
+  (summary.ranges not true), a log missing from the rows, a value missing. The job is this server's own
+  (`_ranges_jobs`): `_runs_known` leaves it out, so it covers no evtx offer; it is not in `_runs`, so never unread or
+  flagged; its status carries `server_check` (RANGES_JOB_NOTE); cdexp_clear_jobs forgets it (the kept rows stay valid).
+  offered_not_run needed nothing: `_offered_not_run` already drops offers `_not_worth_offering` holds back, and it can
+  start the ranges jobs there when the live run came after the offer. Cost: header reads only (each chunk's 536 bytes,
+  so a 20 MB Security.evtx is 320 small reads; about 3 s for 54 logs locally); on a remote source the 8 s bound may
+  pass, and the offer then stands until a later decision finds the job done. Not done: other evtx offers on a copy
+  (a whole evtx reads every log; no options) keep the file rule only; an internal job is still listed by
+  cdexp_list_jobs (marked, not hidden); the job would block cdexp_clear_jobs for its few seconds while it runs.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
