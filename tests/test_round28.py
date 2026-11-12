@@ -409,7 +409,7 @@ async def test_triage_names_xps_event_logs_and_ie_history(monkeypatch, vista, fe
 # -- 6: a raw search refused by its estimated time; its coverage told --------------------------------------------------
 
 def _sized(monkeypatch, size: int, data: bytes = b"xx hello xx", place: str | None = "remote"):
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return size
 
     async def raw(_disk, _volume, offset, length):
@@ -473,7 +473,7 @@ async def test_a_search_stopped_by_time_says_how_much_it_covered(monkeypatch):
 
     size = 64 << 20
 
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return size
 
     async def raw(_disk, _volume, offset, length):

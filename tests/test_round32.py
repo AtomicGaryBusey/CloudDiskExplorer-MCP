@@ -277,7 +277,7 @@ async def test_find_and_ls_with_types_and_fields_give_the_types(call):
 # -- 6c: search_bytes hex --------------------------------------------------------------------------------------------
 
 def _disk(monkeypatch, data: bytes):
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return len(data)
 
     async def raw(_disk, _volume, offset, length):

@@ -613,7 +613,7 @@ async def test_probed_paces_are_kept_for_256_disks(monkeypatch):
         srv._probed_pace[(f"d{i}", "2")] = (1e6, 1 << 20)
     monkeypatch.setattr(srv, "_search_pace", {})
 
-    async def size(disk, volume, begin):
+    async def size(disk, volume, begin, deadline=None):
         return 4 << 30
 
     async def remote(disk):

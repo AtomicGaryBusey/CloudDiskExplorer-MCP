@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from typing import Any, AsyncIterator
 from urllib.parse import quote
@@ -28,6 +29,14 @@ for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
 
+# Backlog (2026-11-12), items 18 and 22: cdexp a8fe9d0 (raw-lock-per-chunk) and a9865a5 (volume-source-waiting) answer
+# 503 source_waiting within about a second where a call would queue behind a read waiting out an outage of the disk's
+# source. A caller deciding something on cdexp's answers (an offer) sets a list here, and each such error made in its
+# context is added to it, however deep the helper that met it swallowed it.
+waiting_seen: contextvars.ContextVar[list["CdexpApiError"] | None] = contextvars.ContextVar("cdexp_waiting_seen",
+                                                                                           default=None)
+
+
 class CdexpApiError(Exception):
     def __init__(self, status: int, code: str, message: str, extra: dict[str, Any] | None = None):
         super().__init__(message)
@@ -35,6 +44,9 @@ class CdexpApiError(Exception):
         self.code = code
         self.message = message
         self.extra = extra or {}
+        seen = waiting_seen.get()
+        if seen is not None and code == "source_waiting":
+            seen.append(self)
 
 
 def _segment(value: str) -> str:

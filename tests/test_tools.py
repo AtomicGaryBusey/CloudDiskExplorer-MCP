@@ -1616,7 +1616,9 @@ async def test_hash_ranges_max_seconds_stops_between_items(call, monkeypatch):
         return await real_size(*args)
     monkeypatch.setattr(srv, "_range_size", range_size)
     items = [{"offset": str(n * 512), "length": 512} for n in range(3)]
-    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items, max_seconds=15)
+    # 25 s on a clock that moves 10 a reading: the deadline is set before the disk's check (backlog items 18 and 22: its
+    # size read is bounded by it), which takes one reading, and item 0 starts with 5 s left.
+    out = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY, items=items, max_seconds=25)
     assert [i["index"] for i in out["items"]] == [0] and out["stopped"] == "max_seconds"
     assert len(sized) == 2  # the disk's check and item 0: nothing is asked of cdexp once the time is up
     assert out["next_index"] == 1 and out["not_hashed"] == [1, 2] and "not read" in out["note"]
@@ -4591,7 +4593,7 @@ async def test_read_bytes_joins_runs(call, monkeypatch):
     assert big["returned"] < 65536 and "next_offset" not in big and "runs again" in big["cut_to_fit"]
     assert (await call("cdexp_read_bytes", disk="hidden", offset="0x100000"))["length"] == 512  # the default
 
-    async def unknown_size(disk, volume, offset):
+    async def unknown_size(disk, volume, offset, deadline=None):
         return None
 
     monkeypatch.setattr(srv, "_range_size", unknown_size)  # no size to check against: a short run still fails

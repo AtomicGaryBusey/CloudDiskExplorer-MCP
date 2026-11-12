@@ -263,7 +263,7 @@ async def test_a_raw_probe_that_gave_nothing_is_not_tried_again_for_a_while(monk
     async def source_place(_disk):
         return ""
 
-    async def size(_disk, _volume, _begin):
+    async def size(_disk, _volume, _begin, _deadline=None):
         return 4 << 30
 
     monkeypatch.setattr(srv, "_range_size", size)

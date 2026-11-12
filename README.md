@@ -344,6 +344,8 @@ It was last checked against cdexp `e326a19`.
 | Linux accounts' `line_moved` (flagged as `accounts_line_moved` in cdexp_flagged) | `440c9e8` (feature `accounts-line-moved`) |
 | cdexp_network on a Linux root (host name, interfaces, DHCP leases, resolvers, hosts), named in Linux triage | `4256777`, `a6fed61` (feature `network-linux`) |
 | persistence on a Linux root (cron, systemd, init scripts, rc.local, ld.so.preload, authorized keys), named in Linux triage | `d0478a2` (feature `persistence-linux`) |
+| `503 source_waiting` (another read of the disk waits out an outage of its source; answered at once) from a volume's `bytes` and `raw`: a call-again note on the error; a raw search read again after a cut stops with `read_error: "source_waiting"`; hash_ranges, search_files and registry subkey_values stop there (`stopped: "source_waiting"`, resumable), with cdexp's text | `a8fe9d0` (feature `raw-lock-per-chunk`; before it, such a read queues: the 1-byte size read before a raw read is then given up at what is left of max_seconds) |
+| `503 source_waiting` from the volume routes (metadata, entry, ls, find, download, timezone, registry, the Windows views): the same note; a volume check answered so is unknown and not kept, and an offer decided on it is left out (`offers_waiting_note`) | `a9865a5` (feature `volume-source-waiting`; before it, such a call queues) |
 
 ## Changes that break older callers
 

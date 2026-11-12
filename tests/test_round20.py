@@ -71,7 +71,7 @@ async def test_timed_out_where_says_where_to_go_on(call, monkeypatch):
 # -- 2: a raw search over 4 GiB is refused with an estimate unless confirmed ----------------------------------
 
 def _sized_disk(monkeypatch, size: int, data: bytes = b"xx hello xx"):
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return size
 
     async def raw(_disk, _volume, offset, length):

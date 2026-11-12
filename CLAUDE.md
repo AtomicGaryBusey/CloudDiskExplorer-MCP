@@ -511,6 +511,45 @@ before relying on it. When it was created, it matched an independent `ast` count
     a run confirmed by COST_WAITING's token carries it (test_layout_wait's two assertions of the old gap changed; test_r1110's /etc fake now answers the disk route, asked only where the file system is not known).
   - Not done: lnk keeps no pace of its own (a finished lnk job's time a file, as `_prefetch_pace`); the lnk-all
     next_call does not say what it would cost before it is refused.
+- **Backlog (2026-11-12): source_waiting answers** (backlog items 18 and 22; cdexp a8fe9d0 raw-lock-per-chunk, a9865a5
+  volume-source-waiting; `tests/test_waiting1112.py`; 43 mutants, all killed after one survivor (the waiting text not cut) got a case; the script is `item18/mutate.py` in the session
+  scratchpad). cdexp answers 503 {code: source_waiting, retry: true, source_waiting: TEXT} within about a second where a
+  call would queue behind another read of the disk that waits out an outage of its source: a volume's `bytes` and `raw`
+  (the ticket is issued, the 503 comes on the GET), and the volume routes. Without the features the call queues.
+  - The error: `_describe` cuts cdexp's (scrubbed) text to `SOURCE_WAITING_MESSAGE_MAX` (600) and adds
+    `SOURCE_WAITING_NOTE` (try again in a few minutes). It is not in IN_FLIGHT_CODES (answered at once: no call waited
+    on another), NOT_OPEN_CODES (GET /api/disks/{disk} never answers it: it gives layout_skipped) or FATAL.
+  - Runs: cdexp_search_files stops at the file it hit (`stopped: "source_waiting"`, next_offset that file, read again,
+    not counted), cdexp_hash_ranges at the item (`not_hashed` from it), cdexp_registry's subkey_values at the subkey
+    (next_subkey_offset; none read yet: the call's error). Each gives `source_waiting`, `source_waiting_text` (cdexp's
+    text, `_Watch.refused`: scrubbed, cut to 300, `SOURCE_WAITING_UNSAID` when cdexp gave none) and STALL_WAITING_NOTE,
+    as a stall does. cdexp_read_files, cdexp_file_types and cdexp_hash_files give the item its error (with the note) and
+    go on, as they do for every cdexp error, source_unreachable and timeout included.
+  - search_bytes: a read again after a cut refused as source_waiting stops at once (it used up its retry; a read a
+    second later meets the same wait), `stopped: "read_error"`, `read_error: "source_waiting"`, with the fields above.
+    A first read refused is the call's error, with the note (`_raw_resumed`'s rule for an error before any byte).
+  - Offers: `client.waiting_seen` (a contextvar list, filled by CdexpApiError's constructor for code source_waiting)
+    is watched per why in `_next_calls` (`_waiting_watch`); a why whose decision met one, however deep a helper caught
+    it, adds no next_call and no read_instead, and the result says `offers_waiting_note` (carried by `_merge_calls`).
+    What this changes: `_not_worth_offering`'s shadow-copy checks (`_file_state`) took an unknown answer as "offer"; a
+    waiting answer now leaves the offer out. `_fits` already read an unknown volume check as no; `_shadow_calls` already
+    skips a copy whose entry check fails, so it is not watched (a watch there would drop every copy for one).
+    `_volume_check` never caches an error (unchanged; tested).
+  - Calls before a stream: `_range_size` takes a deadline (time.monotonic). Past it, it polls GET /api/disks/{disk}
+    once and raises `PreStreamTimeout` (RANGE_SIZE_TIMEOUT, with `_Watch.words()`), which `_search_too_costly` lets
+    through (other errors there still mean "size not known"). cdexp_hash_range (`_hash_one`), cdexp_hash_ranges' first
+    check, cdexp_read_bytes' runs and cdexp_export_range (before any folder) bound it by max_seconds from the call's
+    start, and the read after it gets what is left (`_read_range`'s `deadline`); search_bytes' cost check by max_seconds
+    from entry, its estimate after a max_seconds stop by RANGE_SIZE_ESTIMATE_SECONDS (3 s). A size read is always
+    given at least `PRE_STREAM_MIN_SECONDS` (1 s; cdexp answers a held volume within about a second): tests that drive
+    time.monotonic had left it 0 s. test_tools' hash_ranges clock test now passes max_seconds 25 (the deadline is set
+    before the disk's check, one clock reading earlier). The raw-ticket POST needed
+    nothing: `_raw_chunks` is a generator, so the POST runs inside the stream, under `_read_range`'s timeout and
+    `_watched`'s stall rule (tested with a POST that hangs).
+  - Not done: cdexp_read_bytes without runs and cdexp_file_types' raw items have no max_seconds, so their bytes and raw
+    reads are unbounded on an older cdexp; triage's own volume checks read a waiting answer as absent (it is refused
+    while the layout is skipped, but not while only a volume is held); `_probe_pace` and `_probe_files` read a waiting
+    answer as a failed probe (no pace for PROBE_FAILED_SECONDS).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

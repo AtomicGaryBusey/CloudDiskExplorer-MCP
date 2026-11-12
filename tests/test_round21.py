@@ -206,7 +206,7 @@ async def test_doc_meta_by_content_with_no_rows_says_recovered_files_are_not_ind
 # -- 5: escape text in a literal pattern ------------------------------------------------------------------------
 
 def _sized_disk(monkeypatch, data: bytes):
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return len(data)
 
     async def raw(_disk, _volume, offset, length):

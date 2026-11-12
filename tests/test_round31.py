@@ -325,7 +325,7 @@ def _disk(monkeypatch, description: str, chunks, pause: float = 0.0):
     after `pause` seconds; the probes made are listed."""
     probes: list = []
 
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return 64 << 30
 
     async def raw(_disk, _volume, offset, length):

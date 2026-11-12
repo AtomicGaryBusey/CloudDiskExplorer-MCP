@@ -390,7 +390,7 @@ def test_where_a_source_is_read_from(description, place):
 async def test_cost_refusals_say_whether_the_source_is_local(call, monkeypatch, description, sentence):
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
 
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return 5 << 30
 
     async def get(*segments, params=None):
@@ -527,7 +527,7 @@ def test_free_search_help_says_what_a_hit_means():
 async def test_a_costly_search_on_ext_points_at_free_search(monkeypatch, fs_type, declared, regex, pointed):
     from test_round20 import _search
 
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return 5 << 30
 
     async def fs(_disk, _volume):

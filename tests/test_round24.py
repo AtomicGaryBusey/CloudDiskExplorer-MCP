@@ -331,7 +331,7 @@ async def test_an_in_whose_values_are_in_no_cell_says_so_with_count_only(call, m
 # -- 4: confirm_cost is a token ------------------------------------------------------------------------------------
 
 def _sized(monkeypatch, size: int, data: bytes = b"xx hello xx"):
-    async def range_size(_disk, _volume, _offset):
+    async def range_size(_disk, _volume, _offset, _deadline=None):
         return size
 
     async def raw(_disk, _volume, offset, length):
