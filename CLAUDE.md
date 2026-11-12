@@ -455,6 +455,38 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: cdexp_accounts' and cdexp_timezone's `etc_note` gives nothing while skipped (it is a doubt, and its file
     system is unknown); `_cost_note`'s exif note is left out while skipped, so a run confirmed by the waiting token
     carries no cost note.
+- **Backlog (2026-11-12): scorer leftovers** (r1110b section 4 items 6, 7 and 9; r1110c section 4 items 6 to 8;
+  `tests/test_leftovers1112.py`; 42 mutants, all killed after two survivors got cases; the script is `item6/mutate.py` in the session scratchpad).
+  - Execution's default columns leave out `time_is` (fixed by source, `EXECUTION_TIME_IS`, checked against cdexp's
+    rows in test_tools) and `artifact`. A default page gives `artifacts`: each source and user's hive, once, for the
+    rows shown, with room kept for it, and `execution_note`. Where one source and user has rows from two hives
+    (Windows.old), artifact is put back on each row instead.
+  - Column names: browser-history visit_time is read as time, prefetch previous_runs as run_times (`COLUMN_ALIASES`).
+    `COLUMN_HINTS` name both candidates for lnk's and jumplists' `path` (the file read, or target_path) and
+    browser-history's `source`; difflib found nothing near "path". `_nearest_columns` already served columns_unknown.
+  - cdexp_read_bytes: a length over 64 KiB is cut to 64 KiB with `length_cut` first, its note and `next_offset` (it had
+    been the argument checker's raw error). A hexdump or decode fat over 64 KiB is refused in words.
+  - cdexp_find: an offset at or past the matches gives `past_end_note` (an offset from a search with other filters does
+    not carry over).
+  - cdexp_decode_text `lenient` (base64 and base64url only): characters outside the alphabet are left out, and
+    `skipped` counts them. Without it, the refusal names how many and where the first is, never the text. A payload a
+    request split with "." had been rebuilt by hand.
+  - An analysis row too large for a page keeps its short cells (scalars, text up to 256 characters) with
+    `JOB_ROW_OVERSIZED` (`_fit(rows=True)`): it said cdexp_stat, which reads file entries, not rows.
+  - cdexp_registry's plain reading, where replay says entries out of sequence were not applied (cdexp's words matched,
+    never echoed), gives `not_applied_note`: what out_of_sequence would change, and when to read again.
+  - columns_only gives `ignored` first, and with where says that total is not where's count (count_only is).
+  - doc-meta by_content over the root, /Users or one user's folder of a volume over 4 GiB is refused with a
+    confirm_cost token (`COST_REFUSED["doc-meta"]`, `COST_WAITING` while the source waits), as exif's.
+  - Not done:
+    - Shadow-copy clock-changes, burns and evtx offers by record. cdexp has no cheap way: evtx takes path, ids,
+      providers, after and before, but no record range, and reads each log whole; no route reads one record. Asked of
+      CDE: each log's oldest and newest record number with its written time, read from the file and chunk headers
+      only. The test should use the copy's oldest record, not its last: a live log that wrapped past the copy's first
+      records still holds its last one, and the copy then has records the live log lost.
+    - A superseded job in `unread`: telling it from a forgotten one needs the agent's word, and a dismissal would let
+      the reminder be cleared unread.
+    - Inner disks' sides_order: cdexp's (dc50113, a1f6be6).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

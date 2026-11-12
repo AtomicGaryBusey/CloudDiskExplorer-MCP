@@ -4027,8 +4027,12 @@ async def test_prefetch_and_execution(call):
     pf = await _rows(call, disk, "prefetch")
     assert [(r["executable"], r["version"], r["run_count"]) for r in pf] == [("NC.EXE", 17, 7)]
     rows = await _rows(call, disk, "execution")
+    assert all("time_is" not in r for r in rows)  # backlog 2026-11-12: left out of the defaults, fixed by source
+    started = await call("cdexp_run_analysis", disk=disk, volume="0", kind="execution", wait_seconds=60)
+    rows = (await call("cdexp_job_results", job_id=started["job"]["id"], columns=["source", "time_is"]))["rows"]
     assert {r["source"]: r["time_is"] for r in rows} == {"userassist": "last run", "shimcache": "file last modified",
                                                          "amcache": "key written"}
+    assert all(srv.EXECUTION_TIME_IS[r["source"]] == r["time_is"] for r in rows)  # the note's words are cdexp's
     assert {r["source"] for r in await _rows(call, disk, "execution", {"sources": ["amcache"]})} == {"amcache"}
     assert all(meaning in srv.ANALYSIS_HELP["execution"] for meaning in ("time_is", "last run", "file last modified",
                                                                          "key written"))

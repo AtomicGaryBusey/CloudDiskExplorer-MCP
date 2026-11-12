@@ -247,7 +247,8 @@ async def test_offset_with_where_says_it_counts_matching_rows(call, monkeypatch)
 async def test_columns_only_with_where_leaves_it_aside(call, monkeypatch):
     _flag_job(monkeypatch, CLOCK_ROWS, "clock-changes")
     out = await call("cdexp_job_results", job_id="1-1", columns_only=True, where={"$any": "x"}, columns=["source"])
-    assert out["ignored"] == ["columns", "where"] and out["ignored_note"] == srv.COLUMNS_IGNORED_NOTE
+    assert out["ignored"] == ["columns", "where"] and out["ignored_note"] == (
+        srv.COLUMNS_IGNORED_NOTE + srv.COLUMNS_IGNORED_WHERE)  # backlog 2026-11-12: where gets count_only's pointer
     assert out["columns"] == list(CLOCK_ROWS[0]) and out["total"] == 5
 
 
