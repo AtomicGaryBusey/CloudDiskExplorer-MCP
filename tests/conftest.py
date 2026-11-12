@@ -340,8 +340,10 @@ def _per_test_memory(monkeypatch):
     # Backlog item 10: a hashed diff's excludes are sized only on a side cdexp will not root in a Time Machine backup
     # folder, which the gate learns from the volume's root listing. The older tests' sides have none; test_tm_roots
     # lists them.
-    async def no_tm_root(*_args):
-        return False
+    async def no_tm_root(disk, volume, given=None):
+        # backlog item 36: the folder each side is compared from ("/" the whole volume), a root given read as cdexp
+        # reads it, as the real one does without diff-root-route
+        return srv._cdexp_root(given) if isinstance(given, str) and given else "/"
 
     monkeypatch.setattr(srv, "_tm_root", no_tm_root)
 

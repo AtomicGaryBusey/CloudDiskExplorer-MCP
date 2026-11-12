@@ -56,7 +56,8 @@ async def test_a_side_with_a_root_takes_nothing_off(monkeypatch):
     asked = _found(monkeypatch, [{"path": "/backup/VM.vmdk", "kind": "file", "size": 8 * GIB}])
     options = {**OPTIONS, "exclude": ["/backup/*"], "root_a": "/backup", "root_b": "/backup"}
     assert await srv._too_costly("a", "1", "diff", options)  # cdexp reads /VM.vmdk there: nothing is left out
-    assert asked == []
+    # Backlog item 36: each side is sized by its folder's own find, never by the exclude's absolute path.
+    assert asked == [("a", "*", "/backup"), ("b", "*", "/backup")]
     one = {**OPTIONS, "exclude": ["/backup/*"], "root_b": "/"}  # "/" is no root
     _found(monkeypatch, [{"path": "/backup/VM.vmdk", "kind": "file", "size": 8 * GIB}])
     assert await srv._too_costly("a", "1", "diff", one) is None

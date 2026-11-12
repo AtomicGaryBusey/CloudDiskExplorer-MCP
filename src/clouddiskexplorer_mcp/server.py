@@ -3294,6 +3294,10 @@ Wanted = list[tuple[list[str], set[str], Any, dict[str, int]]]
 # out of offers. summary.roots (cdexp 47a3235) gives both roots; an older cdexp's are the root options given, and a
 # side given none is not known where cdexp's Time Machine note says a backup folder was compared.
 TM_COMPARED_NOTE = "a Time Machine backup is compared without"  # cdexp f44b238's note, when a root is a backup folder
+# Backlog item 36 (cdexp b3ef4a4): diff-summary-roots says every diff summary has roots, and diff-root-route answers
+# GET .../diff-root, where diff would compare a volume from (its own rule, ops._diff_root), before any job.
+DIFF_SUMMARY_ROOTS = "diff-summary-roots"
+DIFF_ROOT_ROUTE = "diff-root-route"
 
 
 def _cdexp_root(root: Any) -> str:
@@ -3314,9 +3318,16 @@ def _diff_roots(summary: Any, options: dict[str, Any]) -> tuple[str | None, str 
             given.reverse()
         elif swapped is not False:
             return None, None
-    notes = summary.get("notes") if isinstance(summary, dict) else None
-    backup = isinstance(notes, list) and any(isinstance(n, str) and n.startswith(TM_COMPARED_NOTE) for n in notes)
-    a, b = (None if backup and _no_root(root) else _cdexp_root(root) for root in given)
+    # Backlog item 36: cdexp's Time Machine note is read only for a summary with no roots from a cdexp without
+    # diff-summary-roots. Where either holds and roots are not there whole, a side given no root is not known (cdexp
+    # may have chosen a folder for it), never guessed from the note's words.
+    if (isinstance(summary, dict) and "roots" in summary) or DIFF_SUMMARY_ROOTS in (_features_seen or ()):
+        backup = True
+    else:
+        notes = summary.get("notes") if isinstance(summary, dict) else None
+        backup = isinstance(notes, list) and any(isinstance(n, str) and n.startswith(TM_COMPARED_NOTE) for n in notes)
+    # A root given at all, "/" too, is the side's own (cdexp's `if given`); only a side given none can be cdexp's choice.
+    a, b = (None if backup and not (isinstance(root, str) and root) else _cdexp_root(root) for root in given)
     return a, b
 
 
@@ -10846,7 +10857,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'saved disk name (required); other_volume: label (required); only: list of "added", "removed", "modified", '
         '"moved", "deleted". root_a, root_b: str (feature diff-roots, cdexp c2cd0a0+, refused without it: compare '
         'from this folder of side A, and of side '
-        'B, so one folder is compared against another; a path that is not a folder there is refused by cdexp; '
+        'B, so one folder is compared against another; a path that is not a live folder there is refused by cdexp, '
+        'before the job starts with cdexp b3ef4a4+; '
         'without them, each side from its root, or from a Time Machine backup\'s own folder when the volume holds '
         'one). With cdexp 350fb7d+: under: str (a folder, relative to both roots); exclude: list of '
         'whole-path patterns (for a Windows VM, NTFS\'s metadata files, System Volume Information and browser '
@@ -11495,6 +11507,44 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
     return sum(paths.values())
 
 
+def _side_sized(side: str, root: str | None, folder: int | None) -> str:
+    """What a hashed diff's refusal counted for a side not compared from its whole volume (backlog item 36)."""
+    if root == "/":
+        return ""
+    if root is None:
+        return f" Where side {side} is compared from is not known: its whole volume is counted, an upper bound."
+    if folder is not None:
+        return f" Side {side} is compared from a folder: only that folder's files are counted."
+    return (f" Side {side} is compared from a folder whose files one find could not list whole: its whole volume is "
+            "counted, an upper bound.")
+
+
+async def _folder_bytes(disk: str, volume: str, root: str, excludes: list[str]) -> int | None:
+    """Backlog item 36: the bytes of the live files under a diff side's folder (one find under it), less those its
+    excludes leave out (matched, as cdexp matches them, against each path relative to the folder: cdexp's relative(),
+    path[len(root):]); None where cdexp's limit cut the find off, it failed, or a file's size is not known."""
+    try:
+        rows, truncated, _ = await _select(disk, volume, "*", "exclude", root, ["file"], "")
+    except Exception:  # noqa: BLE001 - an estimate only: the whole volume is counted
+        return None
+    if truncated:
+        return None
+    tests = [_exclude_test(x) for x in excludes]
+    head = root.rstrip("/")
+    total = 0
+    for r in rows:
+        path = r.get("path")
+        if r.get("stream") or not isinstance(path, str):
+            continue
+        size = _taken_off(r.get("size"))
+        if size is None:
+            return None
+        relative = path[len(head):] or "/"
+        if not any(test(relative) for test in tests):
+            total += size
+    return total
+
+
 def _no_root(root: Any) -> bool:
     """Whether a diff side's root_a or root_b leaves it compared from the volume's root, as cdexp's _diff_root reads
     it ("/" + root stripped of /)."""
@@ -11508,11 +11558,30 @@ def _no_root(root: Any) -> bool:
 TM_BACKUP_FOLDER = re.compile(r"^/\d{4}-\d{2}-\d{2}-\d{6}\.(backup|previous|inprogress)$")
 
 
-async def _tm_root(disk: str, volume: str) -> bool | None:
-    """Whether cdexp's diff, given no root for this side, would compare it from a Time Machine backup folder: exactly
-    one live folder directly under the root named as TM_BACKUP_FOLDER matches. None where the listing is not known (an
-    error, no index, more pages than LS_SCAN_PAGES)."""
-    found = 0
+async def _root_route(disk: str, volume: str, given: Any) -> Any:
+    """cdexp's GET .../diff-root (diff-root-route): where diff would compare this side from, given root_a or root_b as
+    the agent gave it (cdexp's `if given`: any non-empty text, "/" too)."""
+    params = {"root": given} if isinstance(given, str) and given else None
+    answer, _ = await client.get("disks", disk, "volumes", volume, "diff-root", params=params)
+    return answer
+
+
+async def _tm_root(disk: str, volume: str, given: Any = None) -> str | None:
+    """The folder cdexp's diff compares this side from ("/" the whole volume), or None where that is not known.
+    Backlog item 36: where cdexp declares diff-root-route, its own answer (any error, 409 not_indexed too, is not
+    known); else a root given is cdexp's reading of it, and with none, this server's copy of cdexp's test on the
+    volume's root listing (exactly one live folder directly under the root named as TM_BACKUP_FOLDER): None where the
+    listing is not known (an error, no index, more pages than LS_SCAN_PAGES)."""
+    if await _declared(DIFF_ROOT_ROUTE):
+        try:
+            answer = await _root_route(disk, volume, given)
+        except Exception:  # noqa: BLE001 - an estimate only: not known, so nothing is taken off
+            return None
+        root = answer.get("root") if isinstance(answer, dict) else None
+        return root if isinstance(root, str) and root.startswith("/") else None
+    if given:  # a string: cdexp_run_analysis refuses a root_a or root_b of another type
+        return _cdexp_root(given)
+    found: list[str] = []
     offset = 0
     try:
         for _ in range(LS_SCAN_PAGES):
@@ -11520,15 +11589,40 @@ async def _tm_root(disk: str, volume: str) -> bool | None:
                                              params={"path": "/", "deleted": False, "limit": LS_MAX, "offset": offset})
             if not isinstance(rows, list):
                 return None
-            found += sum(1 for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")
-                         and not r.get("carved") and isinstance(r.get("path"), str)
-                         and TM_BACKUP_FOLDER.match(r["path"]))
+            found += [r["path"] for r in rows if isinstance(r, dict) and r.get("kind") == "dir"
+                      and not r.get("deleted") and not r.get("carved") and isinstance(r.get("path"), str)
+                      and TM_BACKUP_FOLDER.match(r["path"])]
             if headers.get("X-Cdexp-Truncated") != "1" or not rows:
-                return found == 1
+                return found[0] if len(found) == 1 else "/"
             offset += len(rows)
     except Exception:  # noqa: BLE001 - an estimate only: not known, so nothing is taken off
         return None
     return None
+
+
+DIFF_ROOT_REFUSED = ("not started: diff's {key} names no live folder on side {side} ({disk} / {volume}), as cdexp reads "
+                     "that volume's index (cdexp's words follow, as data): {words}")
+
+
+async def _check_diff_roots(disk: str, volume: str, options: dict[str, Any]) -> None:
+    """Backlog item 36: where cdexp declares diff-root-route, a root_a or root_b that cdexp's route answers with 400
+    bad_request (not a live folder on that side) refuses the diff before it starts, with cdexp's words; any other
+    answer or error lets it start (cdexp's job then says what it finds)."""
+    if not await _declared(DIFF_ROOT_ROUTE):
+        return
+    for key, side, d, v in (("root_a", "A", disk, volume),
+                            ("root_b", "B", options.get("other_disk"), options.get("other_volume"))):
+        given = options.get(key)
+        if not (isinstance(given, str) and given):  # cdexp's `if given`: a side given none is cdexp's to choose
+            continue
+        try:
+            await _root_route(d, v, given)
+        except CdexpApiError as exc:
+            if exc.status == 400 and exc.code == "bad_request":
+                raise ToolError(DIFF_ROOT_REFUSED.format(key=key, side=side, disk=d, volume=v,
+                                                         words=_describe(exc))) from None
+        except Exception:  # noqa: BLE001 - only a 400 refuses: the job says the rest
+            continue
 
 
 async def _source_waits(disk: str) -> bool:
@@ -11542,8 +11636,9 @@ async def _source_waits(disk: str) -> bool:
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
-    """The refusal of a diff with hash where a side's volume, less the files its excludes leave out, is over
-    COST_LARGE and either side is not known to be local; None otherwise, or when a side's size is not known."""
+    """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
+    is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
+    when a side's size is not known."""
     other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
@@ -11559,14 +11654,19 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         return None
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
-    # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b), so on
-    # such a side an absolute path tells nothing; nothing is taken off there. Backlog item 10: nor on a side cdexp
-    # roots in its Time Machine backup folder itself, nor where that is not known.
-    roots = [options.get("root_a"), options.get("root_b")]
-    left_out = [await _excluded_bytes(d, v, excludes)
-                if excludes and _no_root(root) and await _tm_root(d, v) is False else 0
+    # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b, or a Time
+    # Machine backup's folder cdexp chose itself), so an absolute path tells nothing there. Backlog item 36: the root is
+    # cdexp's own answer where it declares diff-root-route (_tm_root). A side compared from the whole volume has its
+    # excludes' files taken off; one compared from a folder is sized by that folder's live files (one find under it,
+    # less those its excludes name, relative to it), or by its whole volume where cdexp's limit cut that find off or it
+    # failed; a side whose root is not known is sized by its whole volume. Each stays an upper bound.
+    roots = [await _tm_root(d, v, given) for (d, v), given in zip(sides, (options.get("root_a"), options.get("root_b")))]
+    left_out = [await _excluded_bytes(d, v, excludes) if excludes and root == "/" else 0
                 for (d, v), root in zip(sides, roots)]
-    sizes = [max(0, size - out) for size, out in zip(sizes, left_out)]
+    in_folder = [await _folder_bytes(d, v, root, excludes) if root not in (None, "/") else None
+                 for (d, v), root in zip(sides, roots)]
+    sizes = [max(0, size - out) if folder is None else folder
+             for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
         return None
     places = [await _disk_place(d) for d, _ in sides]
@@ -11582,11 +11682,12 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
              for (d, v), place, rate in zip(sides, places, rates)]
     less = (f", less the {left_out[0]} and {left_out[1]} bytes of files the excludes leave out," if any(left_out)
             else "")
-    return (f"not started: a diff with hash can read every file's data on both sides to hash it. The sides' "
-            f"volumes{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
+    folders = "".join(_side_sized(side, root, folder) for side, root, folder in zip("AB", roots, in_folder))
+    return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
+            f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
-            + (", more with into_images" if options.get("into_images") else "") + "." + DIFF_HASH_SUGGEST
+            + (", more with into_images" if options.get("into_images") else "") + "." + folders + DIFF_HASH_SUGGEST
             + ". To hash them anyway")
 
 
@@ -12036,6 +12137,7 @@ async def cdexp_run_analysis(
     if kind == "diff" and {"root_a", "root_b"} & set(options):
         # Review of bb93d39 (D3): a cdexp from 350fb7d to before f44b238 ignores them and diffs the whole volumes.
         await _require(DIFF_ROOTS_FEATURE, "c2cd0a0")
+        await _check_diff_roots(disk, volume, options)  # backlog item 36: a root that is no live folder, before a job
     if kind in ("ext-deleted", "ext-journal") and "journal_volume" in options:
         await _require(EXT_JOURNAL_VOLUME_FEATURE, "dc90676")  # an older cdexp ignores it: "no journal read"
     if kind == "recycle-bin" and not _no_path(options.get("path")):
@@ -12106,7 +12208,12 @@ async def cdexp_run_analysis(
                         "only with hash; deleted entries only with deleted")}}
         rows = ((started.get("job") or {}).get("result") or {}).get("rows")
         if isinstance(rows, int) and rows >= DIFF_NARROW_ROWS:
-            started["narrow_note"] = DIFF_NARROW_NOTE
+            # Backlog item 36: the job's roots, where _finished showed them; shown none, both sides were whole volumes
+            # where cdexp declares diff-summary-roots, else (an older cdexp) the root options given are read.
+            shown = (started.get("job") or {}).get("roots")
+            started["narrow_note"] = _narrow_note(
+                {"roots": shown} if isinstance(shown, dict) else
+                {"roots": {"a": "/", "b": "/"}} if DIFF_SUMMARY_ROOTS in (_features_seen or ()) else {}, options)
         # Round 24: a folder an index could not read would diff as every file in it removed (or added).
         warned = {side: _index_warning(d, v) for side, d, v in (("a", disk, volume),
                                                                 ("b", options["other_disk"], options["other_volume"]))}
@@ -15502,7 +15609,7 @@ async def cdexp_job_results(
     if here:
         out["notes_here"] = here
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
-        out["narrow_note"] = DIFF_NARROW_NOTE
+        out["narrow_note"] = _narrow_note(page.get("summary"), _job_options.get(tagged, {}))  # backlog item 36
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
     out.update(_roots_shown(page.get("analysis"), page.get("summary")))  # backlog item 10
     out.update(_diff_noise_counts(page.get("analysis"), page.get("summary")))
@@ -16513,6 +16620,30 @@ DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with un
                     "Information and browser caches " + WINDOWS_DIFF_EXCLUDE_TEXT + "; " + APPDATA_EVIDENCE + "), noise \"exclude\" (Spotlight, fseventsd, System Volume "
                     "Information, $Extend) or only (for example [\"added\", \"removed\"]); "
                     "cdexp_analysis_help diff gives each")
+
+# Backlog item 36: DIFF_NARROW_NOTE's patterns are paths on a volume, and cdexp matches a side's excludes against its
+# paths relative to the folder it was compared from (roots). Where a side was compared from a folder, or from one not
+# known here, the note says so and gives the Windows patterns only for a side compared from its whole volume.
+DIFF_NARROW_ROOTED = ("a diff of thousands of rows: run it again narrowed, with under (one folder, relative to both "
+                      "roots), exclude (whole-path patterns, which cdexp matches on each side against paths relative "
+                      "to the folder that side was compared from: {rooted} compared from a folder (roots), or from one "
+                      "not known here, so there a pattern names a file by its path below that folder, as the rows give "
+                      "it, never by its path on the volume{whole}; " + APPDATA_EVIDENCE + "), noise \"exclude\" "
+                      "(Spotlight, fseventsd, System Volume Information, $Extend) or only (for example [\"added\", "
+                      "\"removed\"]); cdexp_analysis_help diff gives each")
+DIFF_NARROW_WHOLE = ("; for side {side}, compared from the whole volume, on a Windows volume NTFS's metadata files, "
+                     "System Volume Information and browser caches " + WINDOWS_DIFF_EXCLUDE_TEXT)
+DIFF_NARROW_SIDES = {("a",): "side A was", ("b",): "side B was", ("a", "b"): "both sides were"}
+
+
+def _narrow_note(summary: Any, options: dict[str, Any]) -> str:
+    """DIFF_NARROW_NOTE, or DIFF_NARROW_ROOTED where a side's root (_diff_roots) is a folder or not known."""
+    rooted = tuple(side for side, root in zip("ab", _diff_roots(summary, options)) if root != "/")
+    if not rooted:
+        return DIFF_NARROW_NOTE
+    whole = DIFF_NARROW_WHOLE.format(side="AB"[rooted[0] == "a"]) if len(rooted) == 1 else ""
+    return DIFF_NARROW_ROOTED.format(rooted=DIFF_NARROW_SIDES[rooted], whole=whole)
+
 
 
 # Round 20: fat-orphans on an at: volume that check-disk had just named failed as not indexed.

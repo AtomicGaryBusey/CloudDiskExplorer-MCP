@@ -34,6 +34,7 @@ def _root_listing(monkeypatch, pages: list[list[dict]] | Exception, truncated_la
 
     monkeypatch.setattr(srv, "_tm_root", REAL_TM_ROOT)
     monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, [])  # an older cdexp, without diff-root-route: this server's copy of its test
     return asked
 
 
@@ -44,33 +45,33 @@ def _dir(path: str, **more) -> dict:
 # -- (a) which side cdexp roots by itself: its own test, on the root listing -------------------------------------------
 
 @pytest.mark.parametrize("rows, expected", [
-    ([_dir(BACKUP), _dir("/Applications")], True),
-    ([_dir("/2026-10-01-120000.previous")], True),
-    ([_dir("/2026-10-01-120000.inprogress")], True),
-    ([_dir(BACKUP), _dir("/2026-10-02-120000.backup")], False),  # two: cdexp compares from "/"
-    ([_dir("/Applications")], False),
-    ([], False),
-    ([_dir(BACKUP, deleted=True)], False),  # cdexp reads live folders only
-    ([_dir(BACKUP, carved=True)], False),
-    ([{**_dir(BACKUP), "kind": "file"}], False),
-    ([_dir("/2026-10-01-120000.Backup")], False),  # cdexp's test is case-sensitive
-    ([_dir("/2026-10-01-12000.backup")], False),
-    ([_dir("/x/2026-10-01-120000.backup")], False),
-    ([_dir("/2026-10-01-120000.backup.old")], False),
-    ([_dir(BACKUP), {"path": 7, "kind": "dir"}, "junk"], True),
+    ([_dir(BACKUP), _dir("/Applications")], BACKUP),
+    ([_dir("/2026-10-01-120000.previous")], "/2026-10-01-120000.previous"),
+    ([_dir("/2026-10-01-120000.inprogress")], "/2026-10-01-120000.inprogress"),
+    ([_dir(BACKUP), _dir("/2026-10-02-120000.backup")], "/"),  # two: cdexp compares from "/"
+    ([_dir("/Applications")], "/"),
+    ([], "/"),
+    ([_dir(BACKUP, deleted=True)], "/"),  # cdexp reads live folders only
+    ([_dir(BACKUP, carved=True)], "/"),
+    ([{**_dir(BACKUP), "kind": "file"}], "/"),
+    ([_dir("/2026-10-01-120000.Backup")], "/"),  # cdexp's test is case-sensitive
+    ([_dir("/2026-10-01-12000.backup")], "/"),
+    ([_dir("/x/2026-10-01-120000.backup")], "/"),
+    ([_dir("/2026-10-01-120000.backup.old")], "/"),
+    ([_dir(BACKUP), {"path": 7, "kind": "dir"}, "junk"], BACKUP),
 ])
 async def test_a_side_is_rooted_where_cdexp_would_root_it(monkeypatch, rows, expected):
     asked = _root_listing(monkeypatch, [rows])
-    assert await srv._tm_root("tm", "1") is expected
+    assert await srv._tm_root("tm", "1") == expected
     assert asked == [{"path": "/", "deleted": False, "limit": srv.LS_MAX, "offset": 0}]
 
 
 async def test_every_page_of_the_root_is_read(monkeypatch):
     asked = _root_listing(monkeypatch, [[_dir("/a"), _dir("/b")], [_dir(BACKUP)]])
-    assert await srv._tm_root("tm", "1") is True
+    assert await srv._tm_root("tm", "1") == BACKUP
     assert [a["offset"] for a in asked] == [0, 2]
     asked = _root_listing(monkeypatch, [[_dir(BACKUP)], [_dir("/2026-10-02-120000.backup")]])
-    assert await srv._tm_root("tm", "1") is False
+    assert await srv._tm_root("tm", "1") == "/"
 
 
 @pytest.mark.parametrize("pages", [srv.CdexpApiError(404, "not_indexed", "x"), {"rows": []}])
@@ -87,7 +88,7 @@ async def test_a_root_past_the_pages_read_is_not_known(monkeypatch):
 
 async def test_a_last_page_that_is_empty_ends_the_listing(monkeypatch):
     _root_listing(monkeypatch, [[_dir(BACKUP)], []], truncated_last=True)
-    assert await srv._tm_root("tm", "1") is True
+    assert await srv._tm_root("tm", "1") == BACKUP
 
 
 # -- (a) the hashed diff's gate takes nothing off a side cdexp roots by itself ------------------------------------------
@@ -96,11 +97,13 @@ def _gate(monkeypatch, tm: dict) -> list:
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     looked: list = []
 
-    async def tm_root(disk, volume):
+    async def tm_root(disk, volume, given=None):
         looked.append((disk, volume))
         return tm[(disk, volume)]
 
     async def select(disk, volume, pattern, deleted, under, kind, exclude, *rest, **kw):
+        if under not in ("", "/"):  # backlog item 36: a folder's own find, cut off by cdexp's limit
+            return [], True, True
         return [{"path": "/VM.vmdk", "kind": "file", "size": 8 * GIB}], False, True
 
     monkeypatch.setattr(srv, "_tm_root", tm_root)
@@ -112,10 +115,10 @@ OPTIONS = {"other_disk": "b", "other_volume": "1", "hash": True, "exclude": ["/V
 
 
 @pytest.mark.parametrize("tm, left_out", [
-    ({("a", "1"): False, ("b", "1"): False}, (8, 8)),
-    ({("a", "1"): True, ("b", "1"): False}, (0, 8)),
-    ({("a", "1"): False, ("b", "1"): None}, (8, 0)),  # not known: nothing taken off
-    ({("a", "1"): None, ("b", "1"): True}, (0, 0)),
+    ({("a", "1"): "/", ("b", "1"): "/"}, (8, 8)),
+    ({("a", "1"): BACKUP, ("b", "1"): "/"}, (0, 8)),
+    ({("a", "1"): "/", ("b", "1"): None}, (8, 0)),  # not known: nothing taken off
+    ({("a", "1"): None, ("b", "1"): BACKUP}, (0, 0)),
 ])
 async def test_a_side_rooted_by_cdexp_or_not_known_takes_nothing_off(monkeypatch, tm, left_out):
     looked = _gate(monkeypatch, tm)
@@ -127,13 +130,15 @@ async def test_a_side_rooted_by_cdexp_or_not_known_takes_nothing_off(monkeypatch
     assert looked == [("a", "1"), ("b", "1")]
 
 
-async def test_the_listing_is_not_asked_for_a_side_given_a_root_or_with_no_excludes(monkeypatch):
-    looked = _gate(monkeypatch, {("a", "1"): False, ("b", "1"): False})
+async def test_each_sides_root_is_asked_with_the_root_given(monkeypatch):
+    # Backlog item 36: the root is asked for every side, a root given too (cdexp reads it), and with no excludes (a
+    # side compared from a folder is sized by that folder).
+    looked = _gate(monkeypatch, {("a", "1"): "/", ("b", "1"): "/"})
     await srv._too_costly("a", "1", "diff", {**OPTIONS, "root_a": "/Data"})
-    assert looked == [("b", "1")]
+    assert looked == [("a", "1"), ("b", "1")]
     looked.clear()
     await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []})
-    assert looked == []
+    assert looked == [("a", "1"), ("b", "1")]
 
 
 # -- (b) summary.roots and the note, on the results and the finished job -----------------------------------------------
@@ -202,7 +207,8 @@ def _sticky(change: str) -> dict:
     # Time Machine note says a backup folder was compared
     ({}, {"root_a": "Windows.old/"}, False, True),
     ({"notes": [srv.TM_COMPARED_NOTE + ": its ACL"]}, {}, None, None),
-    ({"notes": [srv.TM_COMPARED_NOTE + ": its ACL"]}, {"root_a": "/x", "root_b": "/"}, False, None),
+    # backlog item 36: a root given as "/" is that side's own, as cdexp's `if given` reads it
+    ({"notes": [srv.TM_COMPARED_NOTE + ": its ACL"]}, {"root_a": "/x", "root_b": "/"}, False, True),
     ({"notes": ["something else"]}, {}, True, True),
 ])
 def test_a_rooted_sides_rows_are_offered_on_their_volume_paths(summary, options, whys_a, whys_b):

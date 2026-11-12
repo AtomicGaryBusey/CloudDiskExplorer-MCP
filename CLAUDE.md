@@ -690,6 +690,42 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: cdexp_stat, cdexp_read_file and the other entry routes' 404s get the note only if cdexp adds `unread` to
     them (it does on ls only); search_files' own find does not read the flag; `_index_warning`'s per-path not_read
     (round 24) is unchanged.
+- **Backlog (2026-11-12): diff root route** (backlog item 36; cdexp b3ef4a4, features diff-root-route and
+  diff-summary-roots; `tests/test_diff_root_route.py`; 45 mutants, all killed after one survivor (stream rows in a
+  folder's sizing) got a case and, on a rerun with conftest's stub reading a given root, one equivalent one (a type
+  test on a root the options check already refuses as any other type) was removed with its dead check; the script is `item36/mutate.py` in the session scratchpad, run on a copy of the
+  repository).
+  - `_tm_root(disk, volume, given)` now gives the folder diff compares a side from ("/" the whole volume) or None.
+    Where cdexp declares diff-root-route it is cdexp's own answer (GET .../diff-root, `root` sent as the agent gave it,
+    "/" too, since cdexp's `if given` reads any non-empty text); any error (409 not_indexed, a 400, an answer whose root
+    is not text starting "/") is not known. Without it, a root given is read as cdexp reads it, and with none the
+    copied TM_BACKUP_FOLDER test on the root listing (now giving the folder's path) stays, for an older cdexp only.
+    conftest's stub gives "/", or a root given as cdexp reads it.
+  - `_check_diff_roots` (in cdexp_run_analysis, after diff-roots is required): where diff-root-route is declared, a
+    root_a or root_b that the route answers `400 bad_request` refuses the diff before it is posted
+    (DIFF_ROOT_REFUSED: the key, the side, its disk and volume, and cdexp's words through `_describe`, as data); any
+    other answer or error lets it start. root_a goes with the disk argument, root_b with other_disk (older_first swaps
+    cdexp's options with the sides).
+  - The hashed diff's gate: a side whose root is "/" has its excludes' files taken off as before; a side compared from
+    a folder is sized by that folder (`_folder_bytes`: one find under it, kind file, live; each file's size, a stream
+    row not counted; less the files its excludes match against the path relative to the folder, cdexp's
+    path[len(root):] or "/"), or by its whole volume where cdexp's limit cut the find off, it failed, or a size is not
+    known; a side whose root is not known is sized by its whole volume. The refusal says which (`_side_sized`), and
+    now reads "The sides ... come to" (not "volumes"). Every case stays an upper bound. The root is asked for each side
+    whenever a side is over 4 GiB, root given or not, excludes or not.
+  - `_diff_roots` reads cdexp's Time Machine note only for a summary with no `roots` key from a cdexp without
+    diff-summary-roots (`_features_seen`). Where either holds and roots are not whole, a side given no root is not known
+    (its rows left out of offers), never guessed. A root given at all, "/" too, is that side's own (the old `_no_root`
+    test there took a given "/" for none).
+  - The long diff's `narrow_note` (`_narrow_note`): where a side's root is a folder or not known, DIFF_NARROW_ROOTED
+    says cdexp matches excludes against paths relative to the folder that side was compared from (name a file by its
+    path below it, as the rows give it), and gives WINDOWS_DIFF_EXCLUDE_TEXT only for a side compared from its whole
+    volume (DIFF_NARROW_WHOLE), never when both are folders. The results page reads the page summary and the job's
+    own options; the started result reads the finished job's `roots` (from `_roots_shown`), else both whole volumes
+    where diff-summary-roots is declared, else the root options given.
+  - Help (diff's root_a/root_b: refused before the job with cdexp b3ef4a4+) and two README rows.
+  - Not done: the folder's find is cut by cdexp's find limit (5000 rows), so a real backup folder is usually still
+    sized by its whole volume; deleted entries (diff's `deleted`) are not counted in a folder's size.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
