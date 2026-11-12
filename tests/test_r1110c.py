@@ -219,7 +219,7 @@ async def test_a_where_on_time_counts_the_rows_it_matched_by_an_inherited_time(c
 
 def test_a_waiting_job_says_so_and_its_text_is_scrubbed():
     out = srv._job_out({"id": 3, "kind": "analysis", "status": "running", "source_waiting": "waiting 15 s (1 of 4)"}, 1)
-    assert out["source_waiting_note"] == srv.SOURCE_WAITING_NOTE and out["id"] == "1-3"
+    assert out["source_waiting_note"] == srv.JOB_WAITING_NOTE and out["id"] == "1-3"
     assert "source_waiting_note" not in srv._job_out({"id": 3, "kind": "analysis", "status": "running"}, 1)
 
 

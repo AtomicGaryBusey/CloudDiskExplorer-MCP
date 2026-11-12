@@ -726,6 +726,41 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Help (diff's root_a/root_b: refused before the job with cdexp b3ef4a4+) and two README rows.
   - Not done: the folder's find is cut by cdexp's find limit (5000 rows), so a real backup folder is usually still
     sized by its whole volume; deleted entries (diff's `deleted`) are not counted in a folder's size.
+- **Backlog (2026-11-12): small items 2** (backlog items 37, 28, 29, 30, 31 and 32; cdexp df59af5 and f53dd88;
+  `tests/test_small2_1112.py`; 48 mutants, all killed after two survivors (the page room sized with the short stall
+  note) got cases; the script is `small2/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - Item 31 (cdexp f53dd88, feature source-waiting-retry-after): `retry_after` (whole seconds until the waiting read next
+    tries the source, not when the source is back) is read strictly (`_retry_after`: an integer, never a boolean, 1 to
+    RETRY_AFTER_MAX 3600). The 503's note (`_source_waiting_note`), the stall and refusal note (`_stall_note`, from
+    `_Watch.after`, set by each poll of GET /api/disks/{disk} and by `refused`) and cdexp_disk_info's DISK_WAITING_NOTE
+    say "Try again in about N s; a later answer may give a new time" where it is given, else "in a few minutes". Page
+    room keeps STALL_WAITING_NOTE_MAX. **Bug found:** a second SOURCE_WAITING_NOTE (a job's: "wait with
+    cdexp_job_status") was defined after the 503's and replaced it, so since 748e6c3 the 503 error told the agent to
+    wait on a job; the job's is now JOB_WAITING_NOTE. DISK_WAITING_ERROR still says "a few minutes".
+  - Item 37 (cdexp df59af5, no new feature: unread-flag): every path 404 (entry, download-ticket, download,
+    open-inner, the registry's hive; not @refs) carries `unread: true` under an unread folder. cdexp_stat,
+    cdexp_read_file(s), cdexp_open_inner and cdexp_registry already passed it through `_describe`, which adds
+    NOT_FOUND_UNREAD_NOTE: now tested per tool. A 404 without it (a cdexp from 52aa865 to before df59af5) is cdexp's
+    words alone; no text here claims an absence from it (find's under_note is skipped by find's own flag, which cdexp
+    computes for `under` with the same function). cdexp_search_files' own find now reads the flag (or an older cdexp's
+    note): `not_read` and SEARCH_FILES_NOT_READ, second in the result. The exFAT empty-listing note joined before the
+    unread note with "; " comes only from a cdexp that declares unread-flag, so the header decides and the older-cdexp
+    matcher never meets it; extending the matcher would be dead code (tested: the header with the joined note, with
+    and without features read).
+  - Item 28: cdexp_read_bytes without runs (and decode fat) is bounded by max_seconds (now for every read, default
+    60) through `_bytes_within` (at least PRE_STREAM_MIN_SECONDS, one poll, BYTES_TIMEOUT plus the waiting words).
+    cdexp_file_types takes `max_seconds` (default 60): a raw item's read is given up at what is left
+    (`_sniff_within`, RAW_TYPE_TIMEOUT, the item's error), and no raw item is begun past it (it and the rest in
+    not_read, `stopped: "max_seconds"`, TYPES_TIME_NOTE); path items are not bounded.
+  - Item 29: cdexp_triage runs under `_waiting_watch`; where a check met a 503 source_waiting (however deep a helper
+    swallowed it), the result begins with `checks_waiting` and TRIAGE_WAITING_NOTE. Offers keep their own watch
+    (offers_waiting_note).
+  - Item 30: `_probe_pace` and `_probe_files` give PROBE_WAITED for a 503 source_waiting, or a time cut (with no file
+    read whole, for files) while cdexp says the source waits; the gates then keep no pace and record no failed probe.
+  - Item 32: cdexp_clear_jobs leaves this server's own ranges jobs (`_ranges_jobs`, by tagged ID) out of its running
+    check and out of cleared_while_checking.
+  - Not done: DISK_WAITING_ERROR without retry_after; `_volume_check` and the other offer checks still read a 404 with
+    `unread: true` as absent (they only decide offers); cdexp_search_file has no max_seconds (item 19).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

@@ -449,7 +449,8 @@ async def test_a_probe_cut_short_while_the_source_waits_keeps_no_pace(monkeypatc
     monkeypatch.setattr(srv, "PROBE_MIN_BYTES", 16)
     _stalling(monkeypatch, DISK, 16, {4: LONG})
     _route(monkeypatch)
-    assert await REAL_PROBE_PACE("d", "", 0, len(DISK)) is None
+    # backlog item 30: no pace, and no failed probe either (PROBE_WAITED)
+    assert await REAL_PROBE_PACE("d", "", 0, len(DISK)) is srv.PROBE_WAITED
     _route(monkeypatch, waiting=None)
     probed = await REAL_PROBE_PACE("d", "", 0, len(DISK))
     assert probed is not None and probed[1] == 64

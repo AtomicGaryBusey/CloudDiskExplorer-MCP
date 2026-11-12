@@ -473,7 +473,7 @@ def _describe(exc: CdexpApiError) -> str:
                                                                 and not exc.message.startswith("unknown disk")):
         text += "; " + OPEN_FAILED_NOTE
     elif exc.code == SOURCE_WAITING:
-        text += "; " + SOURCE_WAITING_NOTE
+        text += "; " + _source_waiting_note(exc.extra.get("retry_after"))
     elif exc.code == "not_found" and exc.extra.get("unread") is True:  # cdexp 52aa865, unread-flag
         text += "; " + NOT_FOUND_UNREAD_NOTE
     return text
@@ -488,10 +488,35 @@ def _describe(exc: CdexpApiError) -> str:
 # the calls made before a stream are bounded by what is left of max_seconds (_range_size's deadline).
 SOURCE_WAITING = "source_waiting"
 SOURCE_WAITING_MESSAGE_MAX = 600  # characters of cdexp's error text given (it holds the source_waiting text)
-SOURCE_WAITING_NOTE = ("the disk's source is waiting out an outage: another read of this disk waits for it (cdexp "
-                       "tries again by itself for about 4 minutes), and cdexp answered at once rather than queue this "
-                       "call behind it. Try again in a few minutes, once cdexp_disk_info no longer says "
-                       "source_waiting")
+SOURCE_WAITING_TEMPLATE = ("the disk's source is waiting out an outage: another read of this disk waits for it (cdexp "
+                           "tries again by itself for about 4 minutes), and cdexp answered at once rather than queue "
+                           "this call behind it. {retry} (cdexp_disk_info says source_waiting while the wait lasts)")
+# Backlog item 31: cdexp f53dd88 (feature source-waiting-retry-after) gives retry_after, whole seconds (1 or more), in
+# each 503 source_waiting body and beside source_waiting on GET /api/disks/{disk}: when the waiting read next tries the
+# source, not when the source is back (that read may fail and wait again). Left out when the wait gave no end. Read
+# strictly: an integer (never a boolean) from 1 to RETRY_AFTER_MAX; anything else is not given.
+RETRY_AFTER_MAX = 3600
+RETRY_GIVEN = "Try again in about {n} s; a later answer may give a new time"
+RETRY_NONE = "Try again in a few minutes"
+SOURCE_WAITING_NOTE = SOURCE_WAITING_TEMPLATE.format(retry=RETRY_NONE)
+
+
+def _retry_after(value: Any) -> int | None:
+    """cdexp's retry_after when it is one (an integer from 1 to RETRY_AFTER_MAX, never a boolean), else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= RETRY_AFTER_MAX:
+        return value
+    return None
+
+
+def _retry_words(value: Any) -> str:
+    """When to try again: in about retry_after seconds where cdexp gave one, else in a few minutes."""
+    after = _retry_after(value)
+    return RETRY_NONE if after is None else RETRY_GIVEN.format(n=after)
+
+
+def _source_waiting_note(retry_after: Any = None) -> str:
+    """SOURCE_WAITING_NOTE for a 503 source_waiting, with when to try again where cdexp says (backlog item 31)."""
+    return SOURCE_WAITING_TEMPLATE.format(retry=_retry_words(retry_after))
 
 
 # cdexp 973eca6 (qcow2 LUKS) and encrypted Apple images: the whole image is locked (423 image_locked, whose extra names
@@ -603,9 +628,11 @@ def _evtx_notes(notes: list[Any]) -> tuple[list[Any], dict[str, Any]]:
 # (15, 30, 60 and 120 s, trying after each) before it gives up; the running job says so in source_waiting, and a
 # finished one counts the reads that came back so in reads_recovered. cdexp 722dce2 (disk-source-waiting): GET
 # /api/disks/{disk} gives source_waiting too, and then reads nothing: the volumes may be left out (layout_skipped).
-SOURCE_WAITING_NOTE = ("source_waiting: a read of the disk's source failed and this job is waiting out the outage "
-                       "before it tries again (about 4 minutes in all); it goes on by itself when the source answers. "
-                       "Wait with cdexp_job_status rather than starting the analysis again")
+# Backlog item 31: this was a second SOURCE_WAITING_NOTE, which replaced the 503's own note above (the error then told
+# the agent to wait on a job it had not started). A job's status has no retry_after (cdexp: not asked for yet).
+JOB_WAITING_NOTE = ("source_waiting: a read of the disk's source failed and this job is waiting out the outage "
+                    "before it tries again (about 4 minutes in all); it goes on by itself when the source answers. "
+                    "Wait with cdexp_job_status rather than starting the analysis again")
 DISK_WAITING_NOTE = ("source_waiting: a read of this disk's source failed and cdexp is waiting out the outage before "
                      "it tries again (about 4 minutes in all). Meanwhile this answer reads nothing from the source: "
                      "layout_skipped means the volumes are not listed now, not that there are none, and a volume's "
@@ -645,7 +672,7 @@ def _job_out(job: Any, generation: int) -> Any:
             if key in job:
                 job[key] = _scrub_all(job[key])
         if job.get("source_waiting"):  # cdexp 5cdea2e (job-outage-wait)
-            job["source_waiting_note"] = SOURCE_WAITING_NOTE
+            job["source_waiting_note"] = JOB_WAITING_NOTE
         if job.get("kind") == "index":
             job.update(_index_seen(job))
         if job["id"] in _ranges_jobs:  # backlog item 24
@@ -1577,7 +1604,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data = _blind_info(data)
     if data.get("source_waiting"):  # cdexp 722dce2
         data["source_waiting"] = _scrub_all(data["source_waiting"])
-        data["source_waiting_note"] = DISK_WAITING_NOTE
+        after = _retry_after(data.get("retry_after"))  # backlog item 31 (cdexp f53dd88)
+        data["source_waiting_note"] = DISK_WAITING_NOTE + ("" if after is None else ". " + RETRY_GIVEN.format(n=after))
     outside = _outside_volumes(data)
     if outside is not None:
         data["outside_volumes_bytes"] = outside
@@ -5000,7 +5028,7 @@ async def cdexp_read_bytes(
         "takes them (\"OFFSET+LENGTH;...\", udf-history's data_runs as they are, with the same volume); at most 64 "
         "KiB and 256 runs in all. Each run must lie inside the disk or volume and be read whole"))] = "",
     max_seconds: Annotated[float, Field(ge=1, le=READ_RUNS_SECONDS_MAX, description=(
-        "With runs: give up after this long, returning nothing (each run is one request)"))] = 60,
+        "Give up after this long, returning nothing (with runs, each run is one request)"))] = 60,
     decode: Annotated[Literal["fat"] | None, Field(description=(
         "fat (feature fat-entries, cdexp ce6b45b+): the bytes decoded as FAT directory entries instead of shown: "
         "every 32-byte slot, live, deleted and unused, long names tied by their checksum, orphan long-name runs and "
@@ -5026,14 +5054,15 @@ async def cdexp_read_bytes(
                         + (": decode one range of at most that" if decode is not None else
                            f", and a hexdump holds at most {HEXDUMP_MAX}: read less, or use encoding base64 or strings"))
     length = min(length, RAW_MAX)
+    deadline = time.monotonic() + max_seconds  # backlog item 28: a read without runs is bounded too
     if decode is not None:
-        return await _fat_entries(disk, volume, offset, length, encoding)  # type: ignore[arg-type]
+        return await _fat_entries(disk, volume, offset, length, encoding, deadline)  # type: ignore[arg-type]
     if encoding == "hexdump" and length > HEXDUMP_MAX:
         raise ToolError(f"a hexdump holds at most {HEXDUMP_MAX} bytes: read less, or use encoding base64 or strings")
     params: dict[str, Any] = {"offset": offset, "length": length}
     if volume:
         params["volume"] = volume
-    data, _ = await client.get("disks", disk, "bytes", params=params)
+    data = await _bytes_within(disk, params, deadline)
     raw = base64.b64decode(data.get("base64") or "")
     start = _offset(offset)  # type: ignore[arg-type]
     out = {"_untrusted": UNTRUSTED,
@@ -5062,13 +5091,14 @@ FAT_ENTRIES_NOTE = ("each slot decoded as FAT writes directory entries, whether 
                     "one is tied to it")
 
 
-async def _fat_entries(disk: str, volume: str, offset: str, length: int, encoding: str) -> dict[str, Any]:
+async def _fat_entries(disk: str, volume: str, offset: str, length: int, encoding: str,
+                       deadline: float) -> dict[str, Any]:
     """cdexp_read_bytes with decode fat: cdexp's fat_entries for the range, fitted to a page in slot order. A page
     cut short ends before an entry, and next_offset is where that entry's slots start (its long-name slots first),
     so the next read decodes it whole."""
     await _require(FAT_ENTRIES_FEATURE, "ce6b45b")
     params: dict[str, Any] = {"offset": offset, "length": length, "decode": "fat", **({"volume": volume} if volume else {})}
-    data, _ = await client.get("disks", disk, "bytes", params=params)
+    data = await _bytes_within(disk, params, deadline)
     raw = base64.b64decode(data.get("base64") or "")
     entries = data.get("fat_entries")
     if not isinstance(entries, list):
@@ -5103,6 +5133,29 @@ async def _fat_entries(disk: str, volume: str, offset: str, length: int, encodin
         out["cut_to_fit"] = (f"{len(shown)} of the {len(entries)} entries fit a page: read again from next_offset for "
                              "the rest")
     return out
+
+
+# Backlog item 28: cdexp_read_bytes without runs (and with decode fat) had no time bound, so on a cdexp before a8fe9d0
+# (raw-lock-per-chunk) its bytes read could queue behind a raw read of the volume that waits out an outage, for
+# minutes. It is bounded by max_seconds as 748e6c3 bounded the reads before a stream: past it, cdexp is polled once,
+# and the error says whether the source waits.
+BYTES_TIMEOUT = ("the read did not answer within {seconds:.1f} s (max_seconds), so nothing is returned: another read "
+                 "of this disk may hold its volume (a cdexp before a8fe9d0 queues a read behind one that waits out an "
+                 "outage of the disk's source). Try again in a few minutes, or raise max_seconds")
+
+
+async def _bytes_within(disk: str, params: dict[str, Any], deadline: float) -> Any:
+    """GET disks/{disk}/bytes, given up at deadline (time.monotonic; at least PRE_STREAM_MIN_SECONDS) with
+    BYTES_TIMEOUT and whether the source waits (GET /api/disks/{disk}, polled once)."""
+    given = max(PRE_STREAM_MIN_SECONDS, deadline - time.monotonic())
+    try:
+        async with asyncio.timeout(given):
+            data, _ = await client.get("disks", disk, "bytes", params=params)
+    except TimeoutError:
+        watch = _Watch(disk)
+        await watch.poll()
+        raise ToolError(BYTES_TIMEOUT.format(seconds=given) + watch.words()) from None
+    return data
 
 
 async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encoding: str,
@@ -5195,9 +5248,16 @@ STALL_TEXT_MAX = 300  # characters of cdexp's source_waiting text given
 # The waits themselves are timed by this clock, taken at import: a test that drives time.monotonic for a tool's
 # deadline (and so the event loop's clock too) must not make every wait look like a stall.
 _stall_clock = time.monotonic
-STALL_WAITING_NOTE = ("source_waiting: the source of this disk was waiting out an outage (cdexp tries again by itself "
-                      "for about 4 minutes) when this call stopped; source_waiting_text is cdexp's own words. Try "
-                      "again later, once cdexp_disk_info no longer says source_waiting")
+STALL_WAITING_TEMPLATE = ("source_waiting: the source of this disk was waiting out an outage (cdexp tries again by "
+                          "itself for about 4 minutes) when this call stopped; source_waiting_text is cdexp's own "
+                          "words. {retry} (cdexp_disk_info says source_waiting while the wait lasts)")
+STALL_WAITING_NOTE = STALL_WAITING_TEMPLATE.format(retry=RETRY_NONE)
+# The longest the note can be (backlog item 31: retry_after's words), for the room a page keeps for it.
+STALL_WAITING_NOTE_MAX = STALL_WAITING_TEMPLATE.format(retry=RETRY_GIVEN.format(n=RETRY_AFTER_MAX))
+
+
+def _stall_note(retry_after: Any = None) -> str:
+    return STALL_WAITING_TEMPLATE.format(retry=_retry_words(retry_after))
 
 
 class _StallStop(Exception):
@@ -5212,6 +5272,7 @@ class _Watch:
         self.disk, self.deadline, self.moved = disk, deadline, moved
         self.longest = 0.0
         self.waiting: str | None = None
+        self.after: int | None = None  # cdexp's retry_after beside the waiting text (backlog item 31)
         self.polled: float | None = None
         self.declared: bool | None = None
 
@@ -5241,8 +5302,10 @@ class _Watch:
                 if not self.declared:
                     return
                 info, _ = await client.get("disks", self.disk)
-            text = info.get("source_waiting") if isinstance(info, dict) else None
+            info = info if isinstance(info, dict) else {}
+            text = info.get("source_waiting")
             self.waiting = _scrub_all(str(text))[:STALL_TEXT_MAX] if text else None
+            self.after = _retry_after(info.get("retry_after"))
         except Exception:  # noqa: BLE001 - a poll never fails the call
             pass
 
@@ -5250,16 +5313,18 @@ class _Watch:
         """For a stop at max_seconds or a timeout while the source waited."""
         if not self.waiting:
             return {}
-        return {"source_waiting": True, "source_waiting_text": self.waiting, "source_waiting_note": STALL_WAITING_NOTE}
+        return {"source_waiting": True, "source_waiting_text": self.waiting,
+                "source_waiting_note": _stall_note(self.after)}
 
     def words(self) -> str:
         """The same, for an error's text."""
-        return f" (source_waiting: true: {self.waiting}; {STALL_WAITING_NOTE})" if self.waiting else ""
+        return f" (source_waiting: true: {self.waiting}; {_stall_note(self.after)})" if self.waiting else ""
 
     def refused(self, exc: CdexpApiError) -> None:
         """cdexp answered 503 source_waiting (items 18 and 22): its own text, scrubbed and cut, as a poll gives it."""
         text = exc.extra.get(SOURCE_WAITING)
         self.waiting = (_scrub_all(str(text))[:STALL_TEXT_MAX] if text else None) or SOURCE_WAITING_UNSAID
+        self.after = _retry_after(exc.extra.get("retry_after"))
 
 
 SOURCE_WAITING_UNSAID = "another read of this disk waits out an outage of its source (cdexp did not say what for)"
@@ -5833,6 +5898,9 @@ async def cdexp_file_types(
     items: Annotated[list[TypeItem], Field(min_length=1, max_length=READ_FILES_MAX, description=(
         "Up to 100: each {\"path\": ..., \"ref\"?: ...} (an indexed file) or {\"offset\": ..., \"name\"?: ..., "
         "\"volume\"?: ...} (raw bytes: a recovered file with no entry)"))],
+    max_seconds: Annotated[float, Field(ge=1, le=READ_RUNS_SECONDS_MAX, description=(
+        "Raw items: a read still waiting when this much of the call has passed is given up (that item's error), and "
+        "raw items not begun by then are left for another call (not_read)"))] = 60,
 ) -> dict[str, Any]:
     """What many files really are, from their first bytes, against what their names claim: the check that shows
     an Office document saved as .jpg or .dll. This server's own detection gives `type` (a short id),
@@ -5855,7 +5923,11 @@ async def cdexp_file_types(
     captures, boot sectors."""
     out: list[dict[str, Any]] = []
     typed = any(i.path is not None for i in items) and "file-types" in (await _features() or [])
+    deadline, timed_out = time.monotonic() + max_seconds, False  # backlog item 28: raw items' reads are bounded
     for item in items:
+        if item.path is None and time.monotonic() >= deadline:
+            timed_out = True
+            break
         if item.path is not None:
             given: dict[str, Any] = {"path": item.path, **({"ref": item.ref} if item.ref is not None else {})}
         else:
@@ -5878,7 +5950,7 @@ async def cdexp_file_types(
             else:
                 stream = _raw_chunks(disk, volume if item.volume is None else item.volume, given["offset"],
                                      min(item.length or filetypes.OLE_LIMIT, filetypes.OLE_LIMIT))
-            found, read = await _sniff(stream)
+            found, read = await (_sniff(stream) if item.path is not None else _sniff_within(disk, stream, deadline))
             ours = {**found, "bytes_read": read, **filetypes.compare(found, item.path or item.name)}
             if cdexp_says is None:
                 entry = {**given, **ours}
@@ -5903,6 +5975,9 @@ async def cdexp_file_types(
         if _size(out) > PAGE_BUDGET:
             break
     result = _batch(out, [i.model_dump(exclude_none=True) for i in items], "not_read", "items")
+    if timed_out and result["next_index"] == len(out):  # the time, not the page, left the rest
+        result["stopped"] = "max_seconds"
+        result["note"] = TYPES_TIME_NOTE.format(n=len(out))
     # Review of e385a6f: a capture named otherwise is not read by pcap's default. Round 28: with cdexp's
     # pcap-macs-agents an extensionless one is, so it gets the call instead (_next_calls: the note or the call).
     typed_paths = [e for e in result["items"] if "path" in e]
@@ -5916,6 +5991,27 @@ async def cdexp_file_types(
     if whys or elsewhere:
         result.update(await _next_calls([], disk, volume, wanted=[(whys, elsewhere, None, {})]))
     return result
+
+
+TYPES_TIME_NOTE = ("max_seconds passed before the raw item items[{n}]: call again with items[{n}:] (listed in "
+                   "not_read when they fit)")
+RAW_TYPE_TIMEOUT = ("the raw read did not give the bytes to type within {seconds:.1f} s (what was left of max_seconds), "
+                    "so this item is not typed: another read of this disk may hold its volume (a cdexp before a8fe9d0 "
+                    "queues a read behind one that waits out an outage of the disk's source). Try again in a few "
+                    "minutes, or raise max_seconds")
+
+
+async def _sniff_within(disk: str, stream: AsyncIterator[bytes], deadline: float) -> tuple[dict[str, Any], int]:
+    """_sniff of a raw item's stream, given up at deadline (at least PRE_STREAM_MIN_SECONDS: backlog item 28), with
+    RAW_TYPE_TIMEOUT and whether the source waits (polled once)."""
+    given = max(PRE_STREAM_MIN_SECONDS, deadline - time.monotonic())
+    try:
+        async with asyncio.timeout(given):
+            return await _sniff(stream)
+    except TimeoutError:
+        watch = _Watch(disk)
+        await watch.poll()
+        raise ToolError(RAW_TYPE_TIMEOUT.format(seconds=given) + watch.words()) from None
 
 
 UNDETERMINED_AGREE_NOTE = ("this server's signature read stopped before it named the subtype (undetermined): prefer "
@@ -6535,7 +6631,7 @@ async def cdexp_search_bytes(
                                 "note": max(SEARCH_BYTES_NOTES.values(), key=len), "not_seen": SEARCH_BYTES_NOT_SEEN,
                                 "recovered_job": "1-" + "9" * 20, "recovered_note": RECOVERED_HINT_NOTE,
                                 "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
-                                "source_waiting_note": STALL_WAITING_NOTE, "matches": []}) - 200
+                                "source_waiting_note": STALL_WAITING_NOTE_MAX, "matches": []}) - 200
     seen = zeros = used = sized = 0
     began = time.monotonic()
     deadline = began + max_seconds
@@ -6699,11 +6795,20 @@ SEARCH_TOKEN_BINDS = ("The token binds this disk, volume and range (from start t
                       "not the pattern: it confirms any search of that range")
 
 
+class _ProbeWaited:
+    """A probe that met the source waiting out an outage (backlog item 30): no pace, and no failure either, so the
+    next call may probe again at once rather than after PROBE_FAILED_SECONDS."""
+
+
+PROBE_WAITED = _ProbeWaited()
+
+
 async def _probe_pace(disk: str, volume: str, begin: int, span: int = PROBE_BYTES,
-                      seconds: float = PROBE_SECONDS) -> tuple[float, int] | None:
+                      seconds: float = PROBE_SECONDS) -> tuple[float, int] | _ProbeWaited | None:
     """(bytes a second, bytes read) from reading up to min(PROBE_BYTES, span) of the range from begin for at most
     min(PROBE_SECONDS, seconds), or None when less than PROBE_MIN_BYTES (or the whole span, if smaller) came, or the
-    read failed. Never the reason a refusal fails."""
+    read failed; PROBE_WAITED when cdexp answered 503 source_waiting, or the time cut it short while the source
+    waits. Never the reason a refusal fails."""
     got = 0
     began = time.monotonic()
     length = max(1, min(PROBE_BYTES, span))
@@ -6714,7 +6819,9 @@ async def _probe_pace(disk: str, volume: str, begin: int, span: int = PROBE_BYTE
                 got += len(chunk)
     except TimeoutError:
         if await _source_waiting_now(disk):  # backlog 2026-11-12: cut by an outage's wait, it is no pace
-            return None
+            return PROBE_WAITED
+    except CdexpApiError as exc:  # an estimate never fails the call
+        return PROBE_WAITED if exc.code == SOURCE_WAITING else None
     except Exception:  # noqa: BLE001 - an estimate never fails the call
         return None
     finally:
@@ -6903,7 +7010,9 @@ async def _search_too_costly(disk: str, volume: str, begin: int, want: int, max_
     probed, fresh = (None if measured else _probed_pace.get((disk, volume or ""))), False
     if probed is None and not measured and span <= SEARCH_COST_LARGE and not _probe_failed_lately("raw", disk, volume):
         probed, fresh = await _probe_pace(disk, volume, begin, span, max_seconds), True
-        if probed is None:
+        if probed is PROBE_WAITED:  # backlog item 30: no pace now, and no failure kept
+            probed = None
+        elif probed is None:
             _probe_failed_now("raw", disk, volume)
         else:
             _probed_pace[(disk, volume or "")] = probed
@@ -7024,6 +7133,12 @@ REGEX_UTF16_FILES_NOTE = ("utf16_files_without_matches: files the regex found no
                           "between the characters (a\\x00d\\x00m\\x00)")
 
 
+SEARCH_FILES_NOT_READ = ("under lies in a folder, or below one, that cdexp could not read when it built the index "
+                         "(not_read): the files there are missing from this selection, not absent from the volume, so "
+                         "no match among them is known either. Rebuild the index with cdexp_index_volume rebuild: "
+                         "true, then search again")
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_search_files(
@@ -7082,7 +7197,13 @@ async def cdexp_search_files(
              "max_total_matches": max_total_matches, "context": context, "scan_max_bytes": scan_max_bytes,
              "total_max_bytes": total_max_bytes, "max_seconds": max_seconds, "noise": noise}
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
-    rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude)
+    cdexp_notes: dict[str, Any] = {}
+    rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude,
+                                                  notes=cdexp_notes)
+    # Backlog item 37: the selection's own find says when under lies in a folder the index build could not read
+    # (X-Cdexp-Unread, else cdexp's note): files there are missing from the selection, not absent from the volume.
+    unread = ({"not_read": True, "not_read_note": SEARCH_FILES_NOT_READ}
+              if await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note")) else {})
     if incomplete:  # round 26: a capped selection was scanned for the whole 300 s, 265 of 5,000 files, nothing found
         raise ToolError((SEARCH_FILES_CAPPED if server_side else SEARCH_FILES_CAPPED_OLD)
                         + await _narrowed_search(given, deleted, under, exclude))
@@ -7129,8 +7250,8 @@ async def cdexp_search_files(
                          "or lower context")
         if utf16_unmatched:
             notes.append(REGEX_UTF16_FILES_NOTE)
-        out = {"_untrusted": UNTRUSTED, "encodings": encodings, "selected": len(rows), "incomplete": incomplete,
-               "offset": offset, "files_scanned": scanned_files,
+        out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
+               "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
                "matches": total_matches, "stopped": stop, "next_offset": next_offset, "files": files,
                "files_skipped": skipped}
@@ -7156,7 +7277,7 @@ async def cdexp_search_files(
         return _size({**result(LONGEST_STOP), "next_offset": len(rows), "selection_bytes": 1 << 50,
                       "coverage": _files_coverage(1 << 20, 1 << 50, 1 << 20, 1 << 50, 1 << 20),
                       "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
-                      "source_waiting_note": STALL_WAITING_NOTE}) > PAGE_BUDGET
+                      "source_waiting_note": STALL_WAITING_NOTE_MAX}) > PAGE_BUDGET
 
     for index in range(offset, len(rows)):
         if index >= offset + max_files:
@@ -7352,9 +7473,11 @@ def _probe_failed_now(which: str, disk: str, volume: str | None) -> None:
 
 
 async def _probe_files(disk: str, volume: str, rows: list[dict[str, Any]],
-                       seconds: float) -> tuple[int, int, float] | None:
+                       seconds: float) -> tuple[int, int, float] | _ProbeWaited | None:
     """(files read whole, their bytes, the seconds they took) from reading the first of `rows` as search_files reads
-    them (a download each), or None when no file was read whole or a read failed. Never the reason a refusal fails.
+    them (a download each), or None when no file was read whole or a read failed; PROBE_WAITED where cdexp answered
+    503 source_waiting, or the time ran out with no file read whole while the source waits (backlog item 30). Never
+    the reason a refusal fails.
     Review of 5c4129e (D1): a file the time or byte limit cut short is not counted, and neither are its bytes or its
     time: they had been set against the whole files alone, so a quick small file read as slow."""
     files = got = whole_got = 0
@@ -7381,7 +7504,11 @@ async def _probe_files(disk: str, volume: str, rows: list[dict[str, Any]],
                     break
                 files, whole_got, whole_at = files + 1, got, time.monotonic()
     except TimeoutError:
-        pass  # a wait the time cut short (an outage's too) is not in `spent`: it ends at the last file read whole
+        # a wait the time cut short (an outage's too) is not in `spent`: it ends at the last file read whole
+        if not files and await _source_waiting_now(disk):
+            return PROBE_WAITED
+    except CdexpApiError as exc:  # an estimate never fails the call
+        return PROBE_WAITED if exc.code == SOURCE_WAITING else None
     except Exception:  # noqa: BLE001 - an estimate never fails the call
         return None
     spent = whole_at - began
@@ -7414,7 +7541,9 @@ async def _search_files_too_costly(disk: str, volume: str, rows: list[dict[str, 
         probed, fresh = _files_probed.get((disk, volume)), False
         if probed is None and not _probe_failed_lately("files", disk, volume):
             probed, fresh = await _probe_files(disk, volume, planned, max_seconds), True
-            if probed is None:
+            if probed is PROBE_WAITED:  # backlog item 30: no pace now, and no failure kept
+                probed = None
+            elif probed is None:
                 _probe_failed_now("files", disk, volume)
             else:
                 _files_probed[(disk, volume)] = probed
@@ -7796,7 +7925,7 @@ async def _hash_one(disk: str, volume: str, start: int | None, length: int | Non
 
 HASH_RANGES_MAX, RANGE_LABEL_MAX = 100, 64
 # An item is added only while the page keeps room for the stop note, and for source_waiting's (backlog 2026-11-12).
-RANGES_ROOM = PAGE_BUDGET - 600 - len(STALL_WAITING_NOTE) - STALL_TEXT_MAX - 100
+RANGES_ROOM = PAGE_BUDGET - 600 - len(STALL_WAITING_NOTE_MAX) - STALL_TEXT_MAX - 100
 
 
 def _sent_bytes(result: dict[str, Any]) -> int:
@@ -9172,6 +9301,20 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
     on any filesystem: truncated timestamps) how many entries have it and the first few paths, plus the
     deleted entries where they can be counted, and which analyses to run next. It reads only the index,
     but each check scans all of it: on a volume of a million entries, expect tens of seconds."""
+    with _waiting_watch():  # backlog item 29: a check that met a source_waiting answer is said, never read as absent
+        return await _triage(disk, volume)
+
+
+# Backlog item 29: triage's own checks of the volume (its metadata, captures, Sticky Notes, the Windows lines) swallow
+# cdexp's errors and read them as "not there". A 503 source_waiting (another read of the disk holds the volume while
+# it waits out an outage) is no absence: the result says so, first, and to ask again.
+TRIAGE_WAITING_NOTE = ("some of this triage's checks of the volume were answered that the disk's source is waiting out "
+                       "an outage (another read of this disk holds the volume): what they would have found is not "
+                       "known, so a line, a file or a suggestion missing here may only not have been read. Call "
+                       "cdexp_triage again once cdexp_disk_info no longer says source_waiting")
+
+
+async def _triage(disk: str, volume: str) -> dict[str, Any]:
     info, _ = await client.get("disks", disk)
     if _layout_skipped(info):
         # Backlog 2026-11-12: its file system is not known now, and triage would answer as if it were not NTFS.
@@ -9329,6 +9472,9 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
                           "entries here are only those cdexp's index records: slack, unallocated space and orphaned "
                           "directories are not scanned on this filesystem, so few or none deleted is not evidence "
                           "that nothing was deleted")
+    if waiting_seen.get():  # backlog item 29: set by cdexp_triage; a check here met a source_waiting answer
+        result = {"_untrusted": UNTRUSTED, "checks_waiting": True, "checks_waiting_note": TRIAGE_WAITING_NOTE,
+                  **result}
     # Long paths: fewer samples until the result fits a page.
     for keep in (TRIAGE_SAMPLES, 3, 0):
         for entry in [*anomalies.values(), deleted]:
@@ -14775,7 +14921,10 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
     generation = await client.generation()
     # Review of bb93d39 (D1): cdexp clears every job not running at the DELETE, so one running at this check that ends
     # before it would be cleared unread: refused while any job runs, unless even_unread.
-    running = {str(j["id"]) for j in before if j.get("status") == "running"}
+    # Backlog item 32: this server's own ranges job (_ranges_jobs, a few seconds of header reads) holds nothing to read,
+    # so it neither blocks the clear nor is named as cleared while checking.
+    running = {str(j["id"]) for j in before
+               if j.get("status") == "running" and f"{generation}-{j['id']}" not in _ranges_jobs}
     if not even_unread:
         unread = _unread_of(before, generation)
         if unread:
