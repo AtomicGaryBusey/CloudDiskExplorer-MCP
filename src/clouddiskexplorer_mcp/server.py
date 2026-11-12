@@ -229,7 +229,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "xfs-log": frozenset({"no_hash"}),
     "yara": frozenset({"rules", "name", "under", "exclude", "deleted", "max_size", "max_bytes", "timeout"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
-    "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs"}),
+    "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -691,6 +691,8 @@ def _job_out(job: Any, generation: int) -> Any:
                 job[key] = _scrub_all(job[key])
         if job.get("source_waiting"):  # cdexp 5cdea2e (job-outage-wait)
             job["source_waiting_note"] = JOB_WAITING_NOTE
+            if job.get("status") == "running" and isinstance(job.get("disk"), str):  # backlog item 50
+                _saw_waiting(job["disk"])
         if job.get("kind") == "index":
             job.update(_index_seen(job))
         if job["id"] in _ranges_jobs:  # backlog item 24
@@ -740,9 +742,16 @@ UNREAD_HEADER = "X-Cdexp-Unread"
 UNREAD_OPEN = f" {UNREAD_NOTE_WORDS} ("
 UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the volume; index the volume again to try "
                "it again")
-NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies in a folder its index build could not read (unread): the path "
-                         "is not known to be absent from the volume, only from the index; rebuild the index with "
-                         "cdexp_index_volume rebuild: true before taking it as missing")
+NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
+                         "the path is not known to be absent from the volume, only from the index; rebuild the index "
+                         "with cdexp_index_volume rebuild: true before taking it as missing")
+# Backlog item 49 (cdexp f9dcc5d): cdexp cuts its X-Cdexp-Note at 4,000 characters and ends it so. A cdexp that cuts
+# its notes sends X-Cdexp-Unread too (unread-flag came first), so the older matcher meets a cut note only where the
+# features could not be read; then whether the folder went unread is not known, never "no".
+NOTE_CUT_MARK = "... (the note is cut here)"
+NOTE_CUT_UNREAD = ("cdexp cut its note here, and its unread flag was not read: whether this folder, or one above it, "
+                   "went unread when the index was built is not known, so an empty or short answer may be the "
+                   "index's gap. Rebuild the index with cdexp_index_volume rebuild: true before taking it as whole")
 NOT_READ_NOTE = ("this directory is one cdexp could not read while it built the index: it is listed as empty "
                  "because it was not read, not because it is empty")
 _index_jobs: dict[str, dict[str, Any]] = {}  # tagged job ID -> what its messages said (an older cdexp)
@@ -1646,6 +1655,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["description"] = _source(disk, data["description"])
     data = _blind_info(data)
     if data.get("source_waiting"):  # cdexp 722dce2
+        _saw_waiting(disk)  # backlog item 50
         data["source_waiting"] = _scrub_all(data["source_waiting"])
         after = _retry_after(data.get("retry_after"))  # backlog item 31 (cdexp f53dd88)
         data["source_waiting_note"] = DISK_WAITING_NOTE + ("" if after is None else ". " + RETRY_GIVEN.format(n=after))
@@ -1967,8 +1977,11 @@ async def cdexp_ls(
         # cdexp 9f48f6e: or that the index build could not read it (or one above it), with why: cdexp's error text,
         # which can name the disk's source
         out["note"] = _scrub(_visible(unquote(note)))
-    if await _not_read(headers.get(UNREAD_HEADER), note):  # backlog item 35: the flag, else the note's form
+    unread = await _not_read(headers.get(UNREAD_HEADER), note)  # backlog item 35: the flag, else the note's form
+    if unread:
         out["not_read"] = True
+    elif unread is None and not out.get("not_read"):  # backlog item 49: a cut note, no flag
+        out["not_read"], out["not_read_note"] = None, NOTE_CUT_UNREAD
     # Review of the 2026-11-12 backlog work: deleted "only" counts the deleted rows it found, which are short of all of
     # them where cdexp capped the slack names or could not read them; and a folder the index build could not read
     # lists neither its live entries nor them, so a total there is never exact.
@@ -2047,14 +2060,17 @@ def _unread_in_note(note: str) -> bool:
     return False
 
 
-async def _not_read(unread: str | None, note: str | None) -> bool:
+async def _not_read(unread: str | None, note: str | None) -> bool | None:
     """not_read for an ls or find answer: X-Cdexp-Unread where cdexp declares unread-flag (or sends it as 1), else
-    cdexp's note read by `_unread_in_note`."""
+    cdexp's note read by `_unread_in_note`; None (not known) for a note cdexp cut (backlog item 49)."""
     if unread == "1":
         return True
     if not note or await _declared(UNREAD_FLAG):
         return False
-    return _unread_in_note(unquote(note))
+    text = unquote(note)
+    if text.endswith(NOTE_CUT_MARK):
+        return None
+    return _unread_in_note(text)
 
 
 def _slack_counts(headers: Any, listing: bool) -> dict[str, Any]:
@@ -3964,15 +3980,32 @@ def _ranges_logs(arguments: dict[str, Any]) -> tuple[str, ...] | None:
 def _record_number(value: Any) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
-    if isinstance(value, str) and value.isdigit():  # a JSON integer above 2^53 arrives as a decimal string
+    if isinstance(value, str) and DECIMAL_TEXT.fullmatch(value):  # a JSON integer above 2^53: a decimal string
         return int(value)
     return None
 
 
+# cdexp adoptions (2026-11-13), backlog item 49 (cdexp 62ae75c): a ranges row's note says when its numbers may not be
+# the log's: the file cut short (its last chunk partial, or fewer chunks than its header counts), chunks whose last
+# record header is missing (the newest may be later than given), chunks or a file header failing their checksum (not
+# counted), no file header. Such a row is not known, so the shadow hold-back keeps the offer. Matched in cdexp's fixed
+# words (evtx.record_range's problems), never echoed; a dirty log's stale next_record and the out-of-order times say
+# nothing of the numbers compared, and are not among them.
+RANGES_DOUBT_MARKS = ("the file is cut short", "have no record header where their header says",
+                      "fails its checksum", "no EVTX file header")
+
+
+def _ranges_doubt(row: dict[str, Any]) -> bool:
+    """Whether a ranges row's note says its record numbers may not be the log's (RANGES_DOUBT_MARKS)."""
+    note = row.get("note")
+    return note is not None and (not isinstance(note, str) or any(mark in note for mark in RANGES_DOUBT_MARKS))
+
+
 def _still_holds(copy: Any, live: Any) -> bool:
     """Whether the live log still holds every record of the copy's (cdexp 91251e2's rule): the same oldest record
-    number and its same written time, and a newest record number no lower than the copy's. Anything unknown: no."""
-    if not (isinstance(copy, dict) and isinstance(live, dict)):
+    number and its same written time, and a newest record number no lower than the copy's. Anything unknown, or a row
+    whose note doubts its numbers (backlog item 49): no."""
+    if not (isinstance(copy, dict) and isinstance(live, dict)) or _ranges_doubt(copy) or _ranges_doubt(live):
         return False
     oldest, newest = _record_number(copy.get("oldest_record")), _record_number(copy.get("newest_record"))
     written = copy.get("oldest_written")
@@ -3995,6 +4028,15 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
     generation = str(await client.generation())
     key = (generation, disk, volume)
     if key not in _ranges:
+        if await _parse_unsafe():
+            # Backlog item 52: on a cdexp without parse-thread-safe, never started beside another job (both could
+            # lose records): asked again by a later decision, once nothing runs.
+            try:
+                jobs, _ = await client.get("jobs")
+            except (CdexpApiError, CdexpStartError):
+                return None
+            if not isinstance(jobs, list) or any(isinstance(j, dict) and j.get("status") == "running" for j in jobs):
+                return None
         try:
             started = await client.post("disks", disk, "volumes", volume, "analysis", "evtx",
                                         body={"ranges": True, "path": list(RANGES_LOG_PATHS)})
@@ -4033,6 +4075,11 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
         if time.monotonic() >= deadline:
             return None
         await asyncio.sleep(RANGES_POLL_SECONDS)
+    if (await _concurrent(f"{generation}-{number}")).get("concurrent_jobs"):
+        # Backlog item 52: a job started beside it (on a cdexp without parse-thread-safe) may have made its numbers
+        # wrong: not known, and not kept, so that a later decision starts another once nothing runs.
+        _ranges.pop(key, None)
+        return None
     try:
         page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": RESULT_MAX})
     except CdexpApiError as exc:
@@ -4596,10 +4643,51 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
     whole up to 4 KiB. A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
+    began = time.monotonic()
     entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path, "ref": _ref(ref)})
     if isinstance(entry, dict) and isinstance(entry.get("dedup"), dict):  # round r1104, item 1: its error is cdexp's
         entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
-    return _fit_stat({"_untrusted": UNTRUSTED, "entry": entry})
+    gaps = {"details_may_be_gaps": True, "details_gaps_note": STAT_GAPS_NOTE} \
+        if await _stat_gaps(disk, began) else {}  # backlog item 50
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, "entry": entry})
+
+
+# cdexp adoptions (2026-11-13), backlog item 50 (cdexp 3476402, feature source-waiting-all-routes): before it, cdexp
+# answered an entry read during a wait (a read of the disk waiting out an outage of its source) 200 with ntfs,
+# file_type, owner and its other details left out, silently. Where cdexp does not declare the feature, and this
+# server saw cdexp say a read of that disk waited (a poll of GET /api/disks/{disk}, cdexp_disk_info, a 503, a running
+# job's source_waiting) within WAITING_RECENT_SECONDS before the read began or after it (one poll after the read),
+# cdexp_stat says so. A wait seen earlier says nothing of this read: the outage may have ended.
+SOURCE_WAITING_ALL_ROUTES = "source-waiting-all-routes"
+WAITING_RECENT_SECONDS = 30.0
+_waiting_last: dict[str, float] = {}  # disk -> time.monotonic() when cdexp last said a read of it waited
+WAITING_KEPT = 256
+STAT_GAPS_NOTE = ("cdexp was waiting out an outage of this disk's source around this read, and this cdexp (without "
+                  "source-waiting-all-routes) can answer an entry then with some of its details left out (ntfs, "
+                  "file_type, owner and others) instead of refusing it: a null or missing detail here may be a gap, "
+                  "not an absence. Read it again once cdexp_disk_info no longer shows source_waiting")
+
+
+def _saw_waiting(disk: Any) -> None:
+    """Remember that cdexp said a read of this disk waits out an outage (backlog item 50)."""
+    if isinstance(disk, str):
+        _waiting_last.pop(disk, None)
+        _waiting_last[disk] = time.monotonic()
+        while len(_waiting_last) > WAITING_KEPT:
+            del _waiting_last[next(iter(_waiting_last))]
+
+
+async def _stat_gaps(disk: str, began: float) -> bool:
+    """Whether an entry read that began at `began` may have had details left out (backlog item 50); never fails."""
+    try:
+        if await _declared(SOURCE_WAITING_ALL_ROUTES):
+            return False
+        seen = _waiting_last.get(disk)
+        if seen is not None and seen >= began - WAITING_RECENT_SECONDS:
+            return True
+        return await _source_waiting_now(disk)
+    except Exception:  # noqa: BLE001 - a note only
+        return False
 
 
 # cdexp 63b2f70: stat gives each EA's value whole as hex up to 4 KiB (8 KiB of text): many EAs could pass a page.
@@ -4926,9 +5014,12 @@ async def cdexp_find(
             result["noise_limit_note"] = NOISE_LIMIT_NOTE
     if cdexp_notes.get("note"):  # r1110 (cdexp e7a061f, find-unread-note): under lies in a directory not read
         result["note"] = _scrub(_visible(unquote(cdexp_notes["note"])))  # cdexp's error text can name the source
-    if await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note")):  # backlog item 35: the flag, else the form
+    unread = await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note"))  # backlog item 35: the flag, else
+    if unread:  # the note's form
         result["not_read"] = True
-    if result.get("not_read"):
+    if unread is None and not result.get("not_read"):  # backlog item 49: a cut note, no flag: not known, so no
+        result["not_read"], result["not_read_note"] = None, NOTE_CUT_UNREAD  # "nothing in it matches"
+    elif result.get("not_read"):
         # "nothing in it matches" would be wrong: the folder, one above it, or (backlog item 40, cdexp 4fbf780,
         # find-unread-anywhere) one below it or anywhere on the volume, was not read
         result["not_read_note"] = FIND_NOT_READ_NOTE if rows else FIND_NOT_READ_NONE
@@ -5531,6 +5622,8 @@ class _Watch:
             self.waiting = _scrub_all(str(text))[:STALL_TEXT_MAX] if text else None
             self.after = _retry_after(info.get("retry_after"))
             self.said_waiting = self.said_waiting or bool(self.waiting)
+            if self.waiting:
+                _saw_waiting(self.disk)
         except Exception:  # noqa: BLE001 - a poll never fails the call
             pass
 
@@ -5560,6 +5653,7 @@ class _Watch:
         self.waiting = (_scrub_all(str(text))[:STALL_TEXT_MAX] if text else None) or SOURCE_WAITING_UNSAID
         self.after = _retry_after(exc.extra.get("retry_after"))
         self.said_waiting = True
+        _saw_waiting(self.disk)
 
 
 READ_WAITED_NOTE = ("read_waited_seconds: this call's read waited this long, at most, for one piece of the source's "
@@ -7784,8 +7878,9 @@ async def cdexp_search_files(
                                                   notes=cdexp_notes)
     # Backlog item 37: the selection's own find says when under lies in a folder the index build could not read
     # (X-Cdexp-Unread, else cdexp's note): files there are missing from the selection, not absent from the volume.
-    unread = ({"not_read": True, "not_read_note": SEARCH_FILES_NOT_READ}
-              if await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note")) else {})
+    said = await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note"))
+    unread = ({"not_read": True, "not_read_note": SEARCH_FILES_NOT_READ} if said else
+              {"not_read": None, "not_read_note": NOTE_CUT_UNREAD} if said is None else {})  # backlog item 49
     if incomplete:  # round 26: a capped selection was scanned for the whole 300 s, 265 of 5,000 files, nothing found
         raise ToolError((SEARCH_FILES_CAPPED if server_side else SEARCH_FILES_CAPPED_OLD)
                         + await _narrowed_search(given, deleted, under, exclude))
@@ -9325,7 +9420,8 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     A Linux root gives a finding with system "linux" (feature network-linux, cdexp 4256777+): host_name and where it
     is from, interfaces as configured (Debian's interfaces, ifcfg-*, NetworkManager's connections: name, method,
     address, gateway, dns, mac, at_boot, source and line; options show only settings known to hold no key or
-    password, the rest "(not shown: ...)"; a hook naming a key shows its program, not its arguments), interface_names (udev, by
+    password, the rest "(not shown: ...)", unknown names as "(settings whose names are not shown)"; a hook that may
+    name a key shows each command's program and plain absolute paths, not the rest (cdexp f9dcc5d+)), interface_names (udev, by
     MAC), DHCP leases (dhclient's and NetworkManager's, start, renew, rebind and expire as ISO 8601 UTC, oldest first:
     which addresses the machine had, and when), lease_addresses, resolvers, search, hosts and notes."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
@@ -10857,6 +10953,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         _check_free_search(options)
     if kind == "nonzero-map":
         _check_nonzero(options)
+        if not isinstance(options.get("live", False), bool):  # cdexp 167368b refuses "true" or 1 too
+            raise _option_error("nonzero-map live: true or false", options["live"])
     if kind == "sqlite":
         _check_sqlite(options)
     if kind == "ext-deleted":
@@ -11732,6 +11830,10 @@ _help_more("check-times", (
     "before it was created, from the index alone (carried over by a tool, set by hand, or a clock changed), compared "
     "at the access time's resolution (a day on FAT, 2 s on exFAT) and on one clock only; only, history and also are "
     "NTFS's and refused there."))
+_help_more("check-times", (  # cdexp adoptions (2026-11-13), backlog item 50 (cdexp 049a00c, its docs)
+    "On exFAT written by macOS, access times are not kept as files are read: an access time macOS wrote alone (no "
+    "created or modified time in the same minute) is weak evidence of when the file was read, and can fall before "
+    "its creation; its created and modified times read right as UTC."))
 _help_more("ext-deleted", (
     "journal_volume (feature ext-external-journal, cdexp dc90676+, refused without it): the label of this disk's "
     "volume that holds the file system's external journal (mke2fs -O journal_dev; without it a note gives the "
@@ -11884,6 +11986,10 @@ ANALYSIS_HELP["nonzero-map"] = (  # backlog item 12
     "over 4 GiB there it is refused with an estimate and a confirm_cost token. At max_runs it stops (truncated), and "
     "a finished job gives scan_on, the call that goes on from next_offset. A finished job's first page names the raw "
     "tools for its runs (cdexp_read_bytes, cdexp_search_bytes with start and length) and gives read_first.")
+_help_more("nonzero-map", (  # cdexp 167368b (feature nonzero-live), adopted with the 2026-11-13 work
+    "live (true or false; feature nonzero-live, refused without it): each run also gives live_bytes, the bytes of it "
+    "that live files' extents take (from the owner analysis's table: it needs the volume's index), and the summary "
+    "live_bytes, not_live_bytes and files_not_located; checked by cdexp on FAT only."))
 ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
@@ -12295,8 +12401,28 @@ def _exclude_find(pattern: str) -> tuple[str, str]:
 
 
 def _taken_off(value: Any) -> int | None:
-    """A file's bytes as an estimate may take them off: a non-negative integer, never a boolean; None otherwise."""
+    """A file's bytes as an estimate may take them off: a non-negative integer, never a boolean, or (cdexp adoptions,
+    2026-11-13; cdexp f9dcc5d) its decimal text, as cdexp sends a JSON integer above 2^53; None otherwise."""
+    if isinstance(value, str) and DECIMAL_TEXT.fullmatch(value):
+        return int(value)
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+DECIMAL_TEXT = re.compile(r"(?:0|[1-9][0-9]{0,39})")  # ASCII digits only: str.isdigit takes other scripts' digits
+# cdexp adoptions (2026-11-13), backlog item 49 (cdexp f9dcc5d, feature diff-root-unread): diff-root's unread_dirs
+# (folders at or under the root the index build could not read) and unread_dirs_unnamed (more folders not read on the
+# volume, not named, which may be under it). Either above 0 means files and bytes leave out what those folders hold:
+# a total short of what the diff reads, which a cost gate must not take (it needs an upper bound).
+DIFF_ROOT_UNREAD = "diff-root-unread"
+
+
+async def _root_short(answer: dict[str, Any]) -> bool:
+    """Whether a diff-root answer's totals may be short: where cdexp declares diff-root-unread, unread_dirs or
+    unread_dirs_unnamed above 0, or either missing or not a count (not known: short)."""
+    if not await _declared(DIFF_ROOT_UNREAD):
+        return False
+    counts = [_taken_off(answer.get(key)) for key in ("unread_dirs", "unread_dirs_unnamed")]
+    return any(count is None or count > 0 for count in counts)
 
 
 async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/") -> int:
@@ -12361,7 +12487,7 @@ async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | No
     per name, so an upper bound); None where cdexp does not declare it, the answer names another root, or bytes is not a
     non-negative integer."""
     answer = await _root_answer(disk, volume, given, root)
-    return None if answer is None else _taken_off(answer.get("bytes"))
+    return None if answer is None or await _root_short(answer) else _taken_off(answer.get("bytes"))
 
 
 async def _root_answer(disk: str, volume: str, given: Any, root: str) -> dict[str, Any] | None:
@@ -12378,7 +12504,7 @@ async def _root_answer(disk: str, volume: str, given: Any, root: str) -> dict[st
 
 
 def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool = False, off: int = 0,
-                gone: int | None = None) -> str:
+                gone: int | None = None, short: bool = False) -> str:
     """What a hashed diff's refusal counted for a side not compared from its whole volume (backlog item 36), and on
     what basis (backlog item 38): with by_route (cdexp declares diff-root-bytes), cdexp's total for the folder, or the
     whole volume where it gave none; else one find under the folder, or the whole volume where it was cut off."""
@@ -12394,6 +12520,9 @@ def _side_sized(side: str, root: str | None, folder: int | None, by_route: bool 
                 f"it (each hard link's name counted, an upper bound){less}{deleted}.")
     if folder is not None:
         return f" Side {side} is compared from a folder: only that folder's files are counted."
+    if short:  # backlog item 49
+        return (f" Side {side} is compared from a folder whose total cdexp gives short (its index build could not read "
+                "some folders, which may be under it): its whole volume is counted, an upper bound.")
     if by_route:
         return (f" Side {side} is compared from a folder whose total cdexp did not give: its whole volume is counted, "
                 "an upper bound.")
@@ -12514,7 +12643,10 @@ async def _source_waits(disk: str) -> bool:
         info, _ = await client.get("disks", disk)
     except (CdexpApiError, CdexpStartError):
         return False
-    return isinstance(info, dict) and bool(info.get("source_waiting"))
+    waits = isinstance(info, dict) and bool(info.get("source_waiting"))
+    if waits:
+        _saw_waiting(disk)  # backlog item 50
+    return waits
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
@@ -12556,13 +12688,15 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     in_folder: list[int | None] = []
     taken: list[int] = []
     gones: list[int | None] = []
+    shorts: list[bool] = []
     for (d, v), root, g in zip(sides, roots, given):
-        off, gone = 0, None
+        off, gone, short = 0, None, False
         if root in (None, "/"):
             folder = None
         elif by_route:
             answer = await _root_answer(d, v, g, root)
-            folder = None if answer is None else _taken_off(answer.get("bytes"))
+            short = answer is not None and await _root_short(answer)  # backlog item 49: the whole volume, not short
+            folder = None if answer is None or short else _taken_off(answer.get("bytes"))
             if folder is not None and excludes:
                 off = await _excluded_bytes(d, v, excludes, root)
                 folder = max(0, folder - off)
@@ -12574,6 +12708,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         in_folder.append(folder)
         taken.append(off)
         gones.append(gone)
+        shorts.append(short)
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
@@ -12591,8 +12726,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
              for (d, v), place, rate in zip(sides, places, rates)]
     less = (f", less the {left_out[0]} and {left_out[1]} bytes of files the excludes leave out," if any(left_out)
             else "")
-    folders = "".join(_side_sized(side, root, folder, by_route, off, gone)
-                      for side, root, folder, off, gone in zip("AB", roots, in_folder, taken, gones))
+    folders = "".join(_side_sized(side, root, folder, by_route, off, gone, short)
+                      for side, root, folder, off, gone, short in zip("AB", roots, in_folder, taken, gones, shorts))
     if options.get("deleted") and any(folder is not None and gone is None for folder, gone in zip(in_folder, gones)):
         folders += DIFF_DELETED_MORE  # backlog item 41: a folder's total counts its live files only
     return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
@@ -13007,7 +13142,8 @@ async def cdexp_run_analysis(
         "the root, /Users or one user's folder, or prefetch of a Prefetch folder of over 150 files with no name or "
         "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start) over 4 GiB read over a network, is refused as too "
         "slow with a confirm_cost_token: pass that token here to start it with the same options (true is not "
-        "enough). Narrowing is quicker"))] = False,
+        "enough). Narrowing is quicker. On a cdexp without parse-thread-safe, any analysis while another job runs "
+        "is refused the same way"))] = False,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Start one of cdexp's forensic analyses as a background job (the same code and results as the CLI
@@ -13124,6 +13260,8 @@ async def cdexp_run_analysis(
         await _require(CLOCK_CORRECTED_FEATURE, "4d42d62")  # an older cdexp ignores it: times as written
     if kind == "diff" and options.get("into_images"):
         await _require(DIFF_INTO_IMAGES_FEATURE, "be15488")  # an older cdexp ignores it: images named, not opened
+    if kind == "nonzero-map" and options.get("live"):  # an older cdexp ignores it: no live_bytes, nothing said
+        await _require("nonzero-live", "167368b")
     if kind == "lnk" and options.get("all"):  # an older cdexp ignores it: the Recent folders only, read as all
         await _require(LNK_COVERAGE_FEATURE, "98b38d4")
     if kind == "diff" and options.get("older_first"):
@@ -13138,9 +13276,13 @@ async def cdexp_run_analysis(
                            or {"moved", "deleted"} & set(options.get("only") or [])):
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
     refused = await _too_costly(disk, volume, kind, options)
+    binding = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
+    confirmed = isinstance(confirm_cost, str) and _cost_tokens.get(confirm_cost) == binding
+    beside = None if confirmed else await _concurrent_refusal()  # backlog item 52
+    if beside:
+        refused = beside + (". " + refused if refused else CONCURRENT_ANYWAY)
     if refused:
-        binding = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
-        if not (isinstance(confirm_cost, str) and _cost_tokens.get(confirm_cost) == binding):
+        if not confirmed:
             token = _cost_token(binding)
             raise ToolError(f"{_not_this_token(confirm_cost)}{refused}, pass confirm_cost: \"{token}\" "
                             f"(confirm_cost_token: {token}; true is not enough), with the same options"
@@ -13156,8 +13298,8 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in PARTIAL_TOP + READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP + VIDEOS_TOP + STICKY_TOP
-               + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
+        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP
+               + VIDEOS_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
             top.update(await _unread_jobs(but=str(job.get("id"))))
@@ -13239,7 +13381,8 @@ async def cdexp_run_analysis(
         # Complete-lists runs (2026-11-04), item 13: event_ids read as ids went unseen at the end of the result.
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
-        head = {k: started[k] for k in ("_untrusted", *PARTIAL_TOP, *READ_FAILURES_TOP, *STORES_TOP, *STICKY_TOP,
+        head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP, *STORES_TOP,
+                                        *STICKY_TOP,
                                         *BURN_TOP,
                                         *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
@@ -14384,6 +14527,130 @@ def _pace_spoiled(job: Any, summary: Any, spent: float, waits_known: bool = Fals
     return waited > WAITED_SHARE_MAX * spent
 
 
+# cdexp adoptions (2026-11-13), backlog item 52 (cdexp 51afd86; feature parse-thread-safe, 39683b1, listed only when
+# the fix applied). Before it, dissect.cstruct kept a size expression's working state on an object shared by every
+# thread, and cdexp runs each job in a thread of its own: two jobs parsing at the same time in one cdexp gui could
+# lose records (event-log chunks not decoded, structures read short), sometimes with no note. Where cdexp's features
+# are read and lack parse-thread-safe, a finished analysis whose run overlapped another job's (cdexp's job list:
+# started before the other finished, and finished after it started; any kind, since index builds and exports parse
+# too, and this server's own ranges jobs) carries concurrent_jobs and CONCURRENT_NOTE first, and a cdexp_flagged flag.
+# The overlap is final once the job finished (no job starts in its past), so it is kept per job; the spans of the jobs
+# seen are kept across cdexp_clear_jobs, which removes them from cdexp's list. With the feature, or features not read,
+# nothing changes. Not covered: this server's own route reads (stat, the registry, read_file) also parse in cdexp's
+# request threads beside a job; cdexp's reference names analyses.
+PARSE_SAFE_FEATURE = "parse-thread-safe"
+CONCURRENT_TOP = ("concurrent_jobs", "concurrent_jobs_left_out", "concurrent_note")
+CONCURRENT_SHOWN = 10
+CONCURRENT_NOTE = ("concurrent_jobs: this job ran while these other jobs ran in the same cdexp gui, and this cdexp "
+                   "does not declare parse-thread-safe: on such a cdexp, jobs parsing at the same time can lose "
+                   "records with no note (dissect.cstruct's shared state, fixed in cdexp 51afd86). Its results may be "
+                   "missing records: run it again alone (no other job running) before relying on what it did not "
+                   "find or on its counts")
+_job_overlaps: dict[str, list[str]] = {}  # tagged job ID -> the jobs that ran while it ran (kept once it finished)
+_job_spans: dict[str, tuple[Any, float, float | None]] = {}  # tagged job ID -> (kind, started, finished), as last seen
+SPANS_KEPT = 4000
+
+
+async def _parse_unsafe() -> bool:
+    """Whether cdexp's features were read and lack parse-thread-safe (backlog item 52); False when not known."""
+    try:
+        features = await _features()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return False
+    return features is not None and PARSE_SAFE_FEATURE not in features
+
+
+def _time_of(value: Any) -> float | None:
+    """A job's started or finished time (seconds since 1970, a number), never a boolean; None otherwise."""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _note_spans(jobs: Any, generation: Any) -> None:
+    """Keep each listed job's kind, started and finished (tagged), for the overlaps of jobs read later."""
+    for job in jobs if isinstance(jobs, list) else []:
+        if isinstance(job, dict) and job.get("id") is not None and _time_of(job.get("started")) is not None:
+            tagged = f"{generation}-{job['id']}"
+            _job_spans.pop(tagged, None)
+            _job_spans[tagged] = (job.get("kind"), _time_of(job.get("started")), _time_of(job.get("finished")))
+    while len(_job_spans) > SPANS_KEPT:
+        del _job_spans[next(iter(_job_spans))]
+
+
+async def _concurrent(job_id: str) -> dict[str, Any]:
+    """concurrent_jobs and its note for a finished analysis (tagged job_id) that ran beside another job, on a cdexp
+    without parse-thread-safe; {} otherwise, or when not known. Never fails."""
+    try:
+        if job_id in _job_overlaps:
+            others = _job_overlaps[job_id]
+        else:
+            if not await _parse_unsafe():
+                return {}
+            generation = job_id.partition("-")[0]
+            if generation == str(await client.generation()):  # an earlier cdexp gui's job: only what was seen of it
+                jobs, _ = await client.get("jobs")
+                _note_spans(jobs, generation)
+            kind, started, finished = _job_spans.get(job_id, (None, None, None))
+            if kind != "analysis" or started is None or finished is None:
+                return {}
+            others = [tagged for tagged, (_, s, f) in _job_spans.items()
+                      if tagged != job_id and tagged.partition("-")[0] == generation
+                      and s < finished and (f is None or f > started)]
+            _job_overlaps[job_id] = others
+            while len(_job_overlaps) > SPANS_KEPT:
+                del _job_overlaps[next(iter(_job_overlaps))]
+        if not others:
+            return {}
+        return {"concurrent_jobs": others[:CONCURRENT_SHOWN],
+                **({"concurrent_jobs_left_out": len(others) - CONCURRENT_SHOWN}
+                   if len(others) > CONCURRENT_SHOWN else {}), "concurrent_note": CONCURRENT_NOTE}
+    except Exception:  # noqa: BLE001 - a caution only
+        return {}
+
+
+# Backlog item 52, the decision: on a cdexp without parse-thread-safe, cdexp_run_analysis refuses to start an analysis
+# while another job runs in the cdexp gui (an analysis, an index build or an export), with a confirm_cost token bound
+# to the same arguments as a cost refusal's (one token confirms both). Losing records with no note is worse than a
+# second call, and a fixed cdexp (every eval pin since 39683b1) never sees it. This server's own ranges job (a few
+# seconds of header reads) is waited for, up to RANGES_WAIT_SECONDS, instead of refused on. cdexp_index_volume is not
+# refused: the caution covers an analysis an index build ran beside, and index builds are long and few.
+CONCURRENT_REFUSED = ("this cdexp does not declare parse-thread-safe, and on such a cdexp jobs parsing at the same time "
+                      "can lose records with no note (dissect.cstruct's shared state, fixed in cdexp 51afd86): {jobs} "
+                      "running in this cdexp gui. Wait for it to end (cdexp_job_status with wait_seconds), then start "
+                      "this alone; both jobs would get concurrent_jobs if run together")
+CONCURRENT_ANYWAY = ". To start it while they run anyway"
+_JOB_KIND_WORD = re.compile(r"[a-z0-9-]{1,32}")
+
+
+async def _concurrent_refusal() -> str | None:
+    """CONCURRENT_REFUSED naming the jobs running now, on a cdexp without parse-thread-safe; None when none runs, or
+    when that is not known."""
+    if not await _parse_unsafe():
+        return None
+    deadline = time.monotonic() + RANGES_WAIT_SECONDS
+    while True:
+        try:
+            generation = str(await client.generation())
+            jobs, _ = await client.get("jobs")
+        except Exception:  # noqa: BLE001 - not known: started, as before
+            return None
+        _note_spans(jobs, generation)
+        running = [j for j in jobs if isinstance(j, dict) and j.get("status") == "running"] \
+            if isinstance(jobs, list) else []
+        ours = [j for j in running if f"{generation}-{j.get('id')}" in _ranges_jobs]
+        if not running or len(ours) < len(running) or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(RANGES_POLL_SECONDS)  # only this server's own ranges job runs: wait for it
+    if not running:
+        return None
+    named = []
+    for j in running[:CONCURRENT_SHOWN]:
+        what = j.get("analysis") if j.get("kind") == "analysis" else j.get("kind")
+        word = what if isinstance(what, str) and _JOB_KIND_WORD.fullmatch(what) else "job"
+        named.append(f"job {generation}-{j.get('id')} ({word})")
+    more = f" and {len(running) - CONCURRENT_SHOWN} more" if len(running) > CONCURRENT_SHOWN else ""
+    return CONCURRENT_REFUSED.format(jobs=", ".join(named) + more + (" is" if len(running) == 1 else " are"))
+
+
 async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -14492,6 +14759,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE, **out}
+    out = {**await _concurrent(str(job.get("id"))), **out}  # backlog item 52: first of all
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
     later = (await _drive_later(str(job.get("id")), len(rows), page.get("total"))
              if _drive_shadow(out) and isinstance(rows, list) else None)
@@ -14780,6 +15048,7 @@ FLAG_NOTES = {
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
+    "concurrent_jobs": CONCURRENT_NOTE,  # backlog item 52
 }
 FLAGGED_NOTE = ("flagged: for each analysis this server started in this cdexp gui and found done, the one-line findings "
                 "it attached to the job's result (notes holds each flag's words once): this server's own words and "
@@ -14834,6 +15103,9 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
     counted("mail_attachments", "mail_attachments", "mail_attachments_at_least")  # round 38, item 2
     flags += _summary_flags(out.get("analysis"), summary)
+    if isinstance(out.get("concurrent_jobs"), list) and out["concurrent_jobs"]:  # backlog item 52
+        flags.append({"flag": "concurrent_jobs",
+                      "count": len(out["concurrent_jobs"]) + (_count(out.get("concurrent_jobs_left_out")) or 0)})
     if _count(out.get("read_failures")):  # repeated runs (2026-11-03), item 4
         flags.append({"flag": "read_failures", "count": out["read_failures"]})
     if _count(out.get("stores_not_read")):  # complete-lists runs (2026-11-04), item 1
@@ -15911,7 +16183,8 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     job = _shown(await _finished(job))
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
-    failures = {k: job[k] for k in PARTIAL_TOP + READ_FAILURES_TOP if isinstance(job, dict) and k in job}
+    failures = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP
+                if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
@@ -15972,7 +16245,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
     for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
-                   _flag_failed,
+                   _flag_failed, _job_overlaps,
                    _notes_given, _plain_pages):
         for job_id in tagged:
             memory.pop(job_id, None)
@@ -16007,6 +16280,7 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
     before, _ = await client.get("jobs")
     before = [j for j in (before if isinstance(before, list) else []) if isinstance(j, dict) and "id" in j]
     generation = await client.generation()
+    _note_spans(before, generation)  # backlog item 52: a cleared job's span still overlaps the jobs kept
     # Review of bb93d39 (D1): cdexp clears every job not running at the DELETE, so one running at this check that ends
     # before it would be cleared unread: refused while any job runs, unless even_unread.
     # Backlog item 32: this server's own ranges job (_ranges_jobs, a few seconds of header reads) holds nothing to read,
@@ -16449,6 +16723,7 @@ async def cdexp_job_results(
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
         failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"))}
+    failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),
                                                      *([distinct] if distinct is not None else [])]) if known else {}

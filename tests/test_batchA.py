@@ -127,7 +127,7 @@ async def test_a_total_under_the_limit_starts(monkeypatch):
     {"root": BACKUP},  # no bytes
     {"root": BACKUP, "bytes": True},
     {"root": BACKUP, "bytes": -1},
-    {"root": BACKUP, "bytes": "7"},
+    {"root": BACKUP, "bytes": "7 GiB"},  # cdexp adoptions (2026-11-13): a decimal text is a number now
     srv.CdexpApiError(409, "not_indexed", "x"),
 ])
 async def test_no_total_counts_the_whole_volume_and_never_falls_back_to_the_find(monkeypatch, answer):

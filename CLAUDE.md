@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `e326a19` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `bbd1c13` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -2617,6 +2617,68 @@ before relying on it. When it was created, it matched an independent `ast` count
     and matched none still leaves the job unread (round 37's review decided a page with no rows reads nothing); a mail job
     compared by a mail-diff is still unread (mail-diff reads the stores, not that job's rows); offset_read_as's wording
     (no concrete change asked).
+- **cdexp adoptions (2026-11-13)** (backlog items 52, 49 and 50; cdexp 62ae75c..bbd1c13; `tests/test_adopt1113.py`;
+  86 mutants, all killed after seven survivors got cases: two were artifacts of the mutants themselves ("X" is in
+  "EVTX"; a help word the test did not read), and five got stronger cases (cdexp's cut mark as a literal, the waiting
+  list's order, the status's order with unread_jobs, no job-list read once confirmed, a job list not read); the script is `adopt3/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - **Item 52 (cdexp 51afd86; feature parse-thread-safe, 39683b1, listed only when the fix applied).** Before it,
+    dissect.cstruct kept a size expression's working state on an object every thread shared, and cdexp runs each job in
+    a thread: two jobs parsing at once in one cdexp gui could lose records, sometimes with no note. Only where cdexp's
+    features are read and lack it (`_parse_unsafe`; features not read: nothing changes, as on a fixed cdexp):
+    - A finished analysis whose run overlapped another job's (`_concurrent`: cdexp's job list, started before the other
+      finished and finished after it started, strictly; any kind, since index builds, exports and this server's ranges
+      jobs parse too) gets `concurrent_jobs` (up to 10 tagged IDs, `concurrent_jobs_left_out`) and CONCURRENT_NOTE first:
+      on the status, the started result's top (CONCURRENT_TOP), every cdexp_job_results page, and a cdexp_flagged flag
+      `concurrent_jobs` (the count). The overlap is final once the job finished, so it is kept per job (`_job_overlaps`,
+      forgotten by cdexp_clear_jobs); the spans of every job seen (`_job_spans`, by tagged ID, 4,000 kept, the newest
+      kept) survive a clear, which reads its list first, so a cleared partner still counts. A job checked while running
+      keeps nothing. An earlier cdexp gui's job uses only the spans seen of it.
+    - **Decision: refuse.** cdexp_run_analysis refuses to start an analysis while any job runs in the gui
+      (`_concurrent_refusal`, CONCURRENT_REFUSED naming each job and its kind in fixed words), with a confirm_cost token
+      bound like a cost refusal's: one token confirms both, and the two texts are joined. Losing records silently is
+      worse than a second call, and a fixed cdexp (every eval pin from 39683b1) never sees it. This server's own ranges
+      job is waited for (up to RANGES_WAIT_SECONDS) instead. cdexp_index_volume is not refused (index builds are long and
+      few; the caution covers an analysis one ran beside).
+    - `_log_ranges` never starts a ranges job while another job runs on such a cdexp (asked again by a later decision),
+      and a ranges job that overlapped another is not known and not kept.
+    - Not covered: this server's own route reads (stat, registry, read_file) also parse in cdexp's request threads beside
+      a job, and whether an index build that overlapped an analysis lost entries is cdexp's question (asked of CDE).
+  - **Item 49 (cdexp 62ae75c, f9dcc5d).**
+    - diff-root-unread: where declared, a folder total with `unread_dirs` or `unread_dirs_unnamed` above 0, or either
+      missing or not a count, is short (`_root_short`): the hashed diff's gate sizes that side by its whole volume
+      (`_side_sized`'s short wording) and `_root_bytes` gives None.
+    - `_taken_off` reads decimal text (DECIMAL_TEXT, ASCII digits, no leading zero) as cdexp's integers past 2^53, for
+      diff-root's bytes and deleted_bytes and find's sizes; `_record_number` too (it had taken str.isdigit, which takes
+      other scripts' digits and "²", which int() refuses). test_batchA's and test_batchC's "7" cases became "7 GiB"/"7x".
+    - evtx ranges: a row whose note says the file is cut short (its last chunk, or fewer chunks than its header counts),
+      chunks have no last record header, a header fails its checksum, or no file header (RANGES_DOUBT_MARKS, cdexp's
+      fixed words, never echoed), or a note that is not text, is not known (`_ranges_doubt`): the shadow hold-back keeps
+      the offer. The stale next_record, out-of-order and differing chunk-header notes say nothing of the numbers compared.
+      The ranges job sends `ranges` as the JSON boolean true (checked); agents cannot pass ranges.
+    - A cut X-Cdexp-Note ("... (the note is cut here)", NOTE_CUT_MARK) with no unread flag is not known
+      (`_not_read` gives None): ls, find and search_files give `not_read: null` with NOTE_CUT_UNREAD, never over a
+      not_read the index warning set, and find gives no under_note. Only where the features cannot be read: a cdexp that
+      cuts notes sends the flag.
+    - unread-unnamed: ls's X-Cdexp-Unread 1 on an empty folder and the 404's unread are read as before (tested);
+      NOT_FOUND_UNREAD_NOTE now says the path "lies, or may lie," in an unread folder. unread-any-case needs nothing.
+    - cdexp_network's description gives the Linux hook form (each command's program and plain absolute paths) and
+      "(settings whose names are not shown)".
+  - **Item 50 (cdexp 3476402, source-waiting-all-routes; 049a00c).**
+    - Where the feature is absent, cdexp_stat gives `details_may_be_gaps` and STAT_GAPS_NOTE first when cdexp was seen
+      saying a read of the disk waited (`_waiting_last`, set by `_Watch.poll` and `refused`, `_source_waits`,
+      cdexp_disk_info and a running job's source_waiting) within WAITING_RECENT_SECONDS (30) before the read, or one
+      poll after it says so (`_stat_gaps`).
+    - The 503 is read by its code only (checked: `_past_end`'s older text and no_stream are the only message matches).
+      retry_after's new meaning (the soonest wait; 5 while retrying) fits RETRY_GIVEN's words unchanged.
+    - check-times' help: a Mac-written exFAT access time alone is weak evidence of when.
+  - cdexp moved on during the work (167368b, 3570b56, 13cc012, 45a14df, bbd1c13). Adopted only what the tests required:
+    nonzero-map `live` (167368b, feature nonzero-live): a boolean, checked here as cdexp checks it, `_require`d when
+    true (an older cdexp ignores it), with a help sentence (live_bytes, not_live_bytes, files_not_located; it needs the
+    index). Not adopted: download-kind-header (X-Cdexp-Kind, X-Cdexp-Link: read_files could show a link), the
+    browser-history fragment state and ext's shared-inode names (help only).
+  - conftest stubs `_parse_unsafe` as False for the older tests (their mocked features predate the feature) and resets
+    `_job_overlaps`, `_job_spans` and `_waiting_last`. The first full run named the dict `_overlaps`, which conftest's
+    reset then put over the range tools' `_overlaps` function (84 failures): it is `_job_overlaps`.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

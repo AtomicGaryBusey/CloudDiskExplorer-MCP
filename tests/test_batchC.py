@@ -567,7 +567,7 @@ async def test_without_the_feature_the_live_total_and_its_caveat_stay(monkeypatc
     assert "deleted file entries'" not in refused
 
 
-@pytest.mark.parametrize("gone", [None, True, -1, "7"])
+@pytest.mark.parametrize("gone", [None, True, -1, "7x"])  # 2026-11-13: decimal text is a number
 async def test_a_deleted_total_not_given_keeps_the_caveat(monkeypatch, gone):
     a = {"root": BACKUP, "bytes": 5 * GIB, **({} if gone is None else {"deleted_bytes": gone})}
     _bytes_gate(monkeypatch, {**DELETED, "a": a}, features=FEATURES)

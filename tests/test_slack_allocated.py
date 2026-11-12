@@ -204,7 +204,7 @@ async def test_the_excludes_take_off_what_the_files_hold_on_the_volume(monkeypat
     assert asked == [{"allocated": 1}, {"allocated": 1}]
 
 
-@pytest.mark.parametrize("allocated", [None, True, -5, "8589934592", 2.5])
+@pytest.mark.parametrize("allocated", [None, True, -5, "8 GiB", 2.5])  # 2026-11-13: decimal text counts
 async def test_an_allocated_not_known_takes_nothing_off(monkeypatch, allocated):
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     _with(monkeypatch, srv.FIND_ALLOCATED)

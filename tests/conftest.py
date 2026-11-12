@@ -337,6 +337,18 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_ranges", {})  # backlog item 24: evtx ranges kept per volume
     monkeypatch.setattr(srv, "_ranges_jobs", set())
     monkeypatch.setattr(srv, "_probe_failed", {})  # review of 5c4129e: a probe that gave nothing, kept a while
+    # cdexp adoptions (2026-11-13): job overlaps, job spans and the disks seen waiting, kept per job or disk.
+    monkeypatch.setattr(srv, "_job_overlaps", {})
+    monkeypatch.setattr(srv, "_job_spans", {})
+    monkeypatch.setattr(srv, "_waiting_last", {})
+
+    # Backlog item 52: on a cdexp without parse-thread-safe, analyses that ran beside another job are cautioned and a
+    # second one is refused. The older tests' mocked features predate the feature, so they keep the behaviour they were
+    # written for; test_adopt1113 restores the real check.
+    async def parse_safe():
+        return False
+
+    monkeypatch.setattr(srv, "_parse_unsafe", parse_safe)
 
 
     # Backlog item 10: a hashed diff's excludes are sized only on a side cdexp will not root in a Time Machine backup
