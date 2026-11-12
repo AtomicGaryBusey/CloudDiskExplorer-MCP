@@ -396,7 +396,8 @@ LIVE_LOG = {"1": [_file(SYSTEM_LOG)], "1@vss1": [_file(SYSTEM_LOG.upper())]}
     (CDROM, [("1-3", "pc", "1", "evtx", {}, "done")], {"1": [{**_file(SYSTEM_LOG), "size": 1 << 20}],
                                                         "1@vss1": [{**_file(SYSTEM_LOG), "size": 2 << 20}]}, False),
     (CDROM, [("1-3", "pc", "1", "evtx", {}, "done")], {"1": [_file(SYSTEM_LOG)]}, False),  # the copy's not known
-    (BURNS, [("1-3", "pc", "1", "burns", {}, "done")], LIVE_LOG, True),
+    # review of the 2026-11-12 backlog work: burns reads the change journal too, which System.evtx says nothing of
+    (BURNS, [("1-3", "pc", "1", "burns", {}, "done")], LIVE_LOG, False),
     (SI, [("1-3", "pc", "1", "search-index", {}, "done")],
      {"1": [_file(srv.SEARCH_DB_DEFAULT)], "1@vss1": [_file(srv.SEARCH_DB_DEFAULT)]}, True),
     (SI, [("1-3", "pc", "1", "search-index", {}, "done")],
@@ -530,7 +531,7 @@ async def test_a_diffs_start_and_first_page_say_which_side_is_later(call, monkey
                      options={"other_disk": "pc", "other_volume": "1@vss1"})
     assert out["sides_order"] == {"later": "a", "basis": "shadow"}
     srv._remember_run("1-1", "pc", "1", "diff", {"other_disk": "pc", "other_volume": "1@vss1"})
-    _job(monkeypatch, [{"change": "+", "path": "/x"}], "diff", ["diff"])
+    _job(monkeypatch, [{"change": "added", "path": "/x"}], "diff", ["diff"])
     _generation(monkeypatch)
     page = await call("cdexp_job_results", job_id="1-1")
     assert page["sides_order"]["later"] == "a"

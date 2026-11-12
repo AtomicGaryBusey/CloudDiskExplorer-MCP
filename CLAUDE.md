@@ -643,7 +643,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     "/" or was chosen: paths, under and exclude are relative to that side's folder, its path on the volume is the folder
     followed by the row's path (what cdexp_stat, cdexp_read_file and cdexp_hash_files take), and which side's folder
     cdexp chose itself (ROOTS_CHOSEN, fixed words). The diff help names summary.roots.
-  - (c) next_calls from a diff's rows (`_diff_groups`, shared by `_wanted_groups` and the per-file offer memory) put each
+  - (c) (Wrong, undone by the review of the 2026-11-12 backlog work below: cdexp's rows give volume paths.)
+    next_calls from a diff's rows (`_diff_groups`, shared by `_wanted_groups` and the per-file offer memory) put each
     side's root back before its rows' paths (`_on_volume`: root + the relative path, the exact inverse of cdexp's
     relative(), "/" giving the root): a volume path is what the triggers and per-file offers test, so a StickyNotes.snt
     inside a backup folder or /Windows.old gets ELSEWHERE_NOTE (run with path), not a call that would read the live
@@ -950,6 +951,60 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: the probes (`_probe_files`, `_probe_pace`) do not read on from a cut, by design: a cut means the source is
     not answering at its pace, so no pace is kept from it. A read_file whose max_seconds runs out mid-read still returns
     nothing (a time-out, not a cut).
+- **Review of the 2026-11-12 backlog work** (backlog item 47: ab69c53..3cd6726, 20 commits, by four fresh read-only
+  reviewers, one an area, each finding reproduced here before its fix; `tests/test_review1112.py`; 31 mutants: 30
+  killed after one survivor (a still-cut item's error counting the call's reads again) got a case, and one equivalent
+  (burns put back in `_ranges_logs`, which SHADOW_HELD no longer reaches for burns); the script is
+  `review47/mut/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - (HIGH) A diff's next_calls and per-file offers had every row on B's side, and a rooted side's paths with the root
+    twice. cdexp's run_diff writes each entry's path on its volume (the root included; only under, exclude and the
+    matching are relative to the roots) and a change word (A's entry is "removed"), never "-". The tests had invented
+    rows ("-", paths relative to the root), so 50dd2c0's `_on_volume` and 6695436's side split passed them. Now
+    `_diff_groups` puts "removed" on A and the rest on B and changes no path; `_on_volume` is gone. ROOTS_NOTE told the
+    agent to put the folder before a row's path, and DIFF_NARROW_ROOTED said the rows give paths below the folder:
+    both now say a row's path is its volume path, and that an exclude names it less the folder. The old tests' rows are
+    cdexp's shape now. cdexp's own summary note ("paths, under and exclude are relative to those folders") is wrong
+    about rows: asked of CDE.
+  - (MEDIUM) `_excluded_bytes`: 832862c asked allocated=1 (a record read a row, under the volume's lock) of every
+    exclude find, 22 of the 32 for WINDOWS_DIFF_EXCLUDE being "*" under "/", which a real volume's limit always cuts off
+    and whose answer is thrown away. Now a whole-volume find asks no allocated and, where find-allocated is declared,
+    takes nothing off; the same find is asked once; all of a side's finds run within DIFF_EXCLUDES_SECONDS (30 s), past
+    which what was found stands (less taken off). A hard-linked file was taken off once per name: now once by its ref
+    (no ref: by path). Not handled: an APFS clone (separate inodes sharing extents) is still taken off per clone.
+  - (MEDIUM) A hashed diff, a whole journal, a wide exif, prefetch and doc-meta on an at: volume started ungated:
+    `_volume_size` read only listed volumes, and cdexp never lists an at: one. It now reads an at:OFFSET:SIZE label, else
+    a 1-byte read within RANGE_SIZE_ESTIMATE_SECONDS. (LOW) nonzero-map on a source whose 1-byte size read timed out
+    started as "size not known": it is refused with NONZERO_SIZE_SLOW and a token; a cdexp error still starts it.
+  - (MEDIUM) A nonzero-map pace's share not zero was of its span while the pace was of bytes_read (3cd6726): a map cut
+    at max_runs that read gigabytes of zeros past scanned_to kept a share of 1, and a raw search took its pace (errs
+    fast). The share is now of what was read (it errs low: the run left out is not counted, which only withholds the
+    pace).
+  - (MEDIUM) A shadow copy's burns offer was held back by System.evtx (the file rule, and b573deb's ranges rule), but
+    cdexp's run_burns reads the change journal for the staging files first, a ring the copy can hold more of. burns is
+    in neither rule now (README row too): it reverses r1109 item 5 for burns only.
+  - (MEDIUM) RANGES_WAIT_SECONDS bounded each decision, so a cdexp_flagged call waited 8 s per held-back offer while a
+    ranges job ran. The wait is now the job's (its deadline kept with it), shared by every decision. (LOW-MEDIUM) A
+    retryable answer (RANGES_AGAIN_CODES: source_waiting, timeout, unreachable, server_exited, source_unreachable) to
+    the ranges POST or the result read, and a CdexpStartError, are no longer kept as "unknown for the generation"; a
+    refusal still is.
+  - (LOW) cdexp_accounts' sudo_accounts and accounts_line_moved flags were counted after the users list was cut to a
+    page (a user past the cut gave no flag, and a later call dropped one kept): counted before the cut
+    (`_windows_findings(before_trim=...)`).
+  - (LOW) This server's own ranges job, read with cdexp_job_status, got an evtx run's notes, rows_here and a
+    clock-changes offer: `_finished` passes it through. (LOW) `_shadow_only_items` counted a shadow-only folder a
+    contents_info run had typed (contents_type "folder", never hashed), so contents_info was offered again.
+  - (LOW) cdexp_hash_ranges' reads again were capped per item (64 each), not per call: one count (`cuts`) for the call,
+    each item's read_retries and error still its own. (LOW) `_partial_read`'s read_error took cdexp's code unchecked; it
+    is held to `[a-z_]{1,32}` as every other. (LOW) cdexp_ls's total was exact for deleted "only" where the slack names
+    were capped or not read, and for a folder the index build could not read: total_at_least now (the old test asserting
+    none for "only" reversed). (LOW) `retry_after` joined WAITING_KEYS: an export's image record kept the outage state.
+  - Not fixed: COST_WAITING's journal and exif refusals give a token while the layout is skipped although cdexp then
+    answers the start 503 (harmless: the agent is told to wait either way), and its prefetch arm cannot fire (its find
+    meets the same 503); `_select`'s fold while skipped is likewise unreachable. hash_files, read_files and the capture
+    check have no call-level time bound once reading on was added (each file's own); one search_files file can run past
+    max_seconds while it flows. Unverified (not reproduced): `_volume_check` and `_file_state` ignoring X-Cdexp-Truncated;
+    `_past_end` falling back to the older rule when /api/info fails; a cleared ranges job covering an XP evtx offer;
+    two decisions starting two ranges jobs for one volume (a duplicate job only); owner=1 with `full` on a large ext find.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

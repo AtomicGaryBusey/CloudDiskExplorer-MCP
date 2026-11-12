@@ -42,8 +42,11 @@ async def test_an_ext_deleted_type_mismatch_is_flagged_and_a_directory_is_not(ca
 # -- Review of 349f274 (D2): root's stock sudo rule is no flag ------------------------------------------------------------
 
 def _accounts(monkeypatch, users):
-    async def findings(*args, **kwargs):
-        return {"found": [{"system": "linux", "users": json.loads(json.dumps(users))}]}
+    async def findings(*args, before_trim=None, **kwargs):
+        data = {"found": [{"system": "linux", "users": json.loads(json.dumps(users))}]}
+        if before_trim is not None:  # the flags are counted before the page's cut (review of the 2026-11-12 work)
+            before_trim(data)
+        return data
 
     monkeypatch.setattr(srv, "_windows_findings", findings)
     _generation(monkeypatch)

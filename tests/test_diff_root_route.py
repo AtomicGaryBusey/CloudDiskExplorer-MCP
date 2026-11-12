@@ -292,7 +292,7 @@ def test_whole_volumes_keep_the_note(monkeypatch):
 
 
 def _long_diff(monkeypatch, summary: dict) -> None:
-    rows = [{"change": "+", "path": "/x"}]
+    rows = [{"change": "added", "path": "/x"}]
 
     async def job_in(job_id):
         return "1"

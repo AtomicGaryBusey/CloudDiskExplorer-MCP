@@ -600,8 +600,8 @@ def test_older_first_never_narrows_and_is_in_the_help():
 
 
 def _diff_rows():
-    return [{"change": "-", "path": "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/x.txt"},
-            {"change": "+", "path": "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/y.txt"}]
+    return [{"change": "removed", "path": "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/x.txt"},
+            {"change": "added", "path": "/Users/u/AppData/Local/Microsoft/Windows/Burn/Burn/y.txt"}]
 
 
 @pytest.mark.parametrize("swapped, places", [
@@ -644,7 +644,7 @@ async def test_a_cdexp_that_orders_diffs_itself_is_deferred_to(call, monkeypatch
     assert "sides_order" not in out
     srv._remember_run("1-1", "pc", "1", "diff", {"other_disk": "pc", "other_volume": "1@vss1"})
     order = {"older": "B", "basis": "shadow copy", "swapped": False}
-    _job(monkeypatch, [{"change": "+", "path": "/x"}], "diff", ["diff"],
+    _job(monkeypatch, [{"change": "added", "path": "/x"}], "diff", ["diff"],
          summary={"notes": [], "sides_order": order})
     _generation(monkeypatch)
     page = await call("cdexp_job_results", job_id="1-1")

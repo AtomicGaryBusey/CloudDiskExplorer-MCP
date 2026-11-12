@@ -147,7 +147,7 @@ def test_mail_diff_rows_offer_nothing():
                                   "/ProgramData/Microsoft/Search/Data/x"])
 def test_diff_rows_inside_an_image_offer_nothing(path):
     # Each of these paths calls for an analysis wherever it lies; inside a changed image it lies in no volume here.
-    outside = {"change": "+", "path": "/vm.vhd#" + path, "detail": "a file named with #"}
+    outside = {"change": "added", "path": "/vm.vhd#" + path, "detail": "a file named with #"}
     inside = {**outside, "detail": srv.INSIDE_IMAGE + "; modified time"}
     assert srv._wanted_groups([outside], "diff")[1][0]  # "#" alone is part of a name: the row still calls
     assert [g[0] for g in srv._wanted_groups([inside], "diff")] == [[], []]

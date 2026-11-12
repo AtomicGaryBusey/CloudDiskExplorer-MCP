@@ -207,7 +207,9 @@ async def test_the_one_byte_read_is_bounded_in_time(monkeypatch):
     monkeypatch.setattr(srv.client, "get", get)
     monkeypatch.setattr(srv, "RANGE_SIZE_ESTIMATE_SECONDS", 0.1)  # given PRE_STREAM_MIN_SECONDS (1 s) at least
     async with asyncio.timeout(5):
-        assert await srv._too_costly("pc", "at:4096", "nonzero-map", {}) is None
+        # review of the 2026-11-12 backlog work: a size read too slow is refused, not started as "not known"
+        assert await srv._too_costly("pc", "at:4096", "nonzero-map", {}) == srv.NONZERO_SIZE_SLOW.format(
+            seconds=0.1)
 
 
 async def test_while_the_source_waits_it_is_refused_with_the_waiting_words(monkeypatch):

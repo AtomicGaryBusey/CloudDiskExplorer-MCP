@@ -645,7 +645,7 @@ def _folders(n):
 
 @pytest.mark.parametrize("n", [3, 100])
 async def test_by_folder_is_cut_to_twenty_on_the_first_page_only(call, monkeypatch, n):
-    rows = [{"change": "+", "path": f"/r{i}"} for i in range(5)]
+    rows = [{"change": "added", "path": f"/r{i}"} for i in range(5)]
     _job(monkeypatch, rows, "diff", ["diff"], summary={"notes": ["n"], "by_folder": _folders(n)})
     _generation(monkeypatch)
     first = await call("cdexp_job_results", job_id="1-1", limit=2)
@@ -658,7 +658,7 @@ async def test_by_folder_is_cut_to_twenty_on_the_first_page_only(call, monkeypat
 
 
 async def test_by_folder_leaves_room_on_the_page(call, monkeypatch):
-    rows = [{"change": "+", "path": "/r" + "y" * 900 + str(i)} for i in range(60)]
+    rows = [{"change": "added", "path": "/r" + "y" * 900 + str(i)} for i in range(60)]
     big = [{**f, "folder": f["folder"][:500]} for f in _folders(30)]
     _job(monkeypatch, rows, "diff", ["diff"], summary={"by_folder": big})
     _generation(monkeypatch)

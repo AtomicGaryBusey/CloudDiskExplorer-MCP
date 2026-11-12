@@ -199,8 +199,11 @@ LINUX = {"system": "linux", "users": [{"name": "root", "sudo": [{"rule": EVIDENC
 async def test_linux_accounts_with_sudo_are_flagged(call, monkeypatch):
     found = {"found": [LINUX]}
 
-    async def findings(*args, **kwargs):
-        return json.loads(json.dumps(found))
+    async def findings(*args, before_trim=None, **kwargs):
+        data = json.loads(json.dumps(found))
+        if before_trim is not None:  # the flags are counted before the page's cut (review of the 2026-11-12 work)
+            before_trim(data)
+        return data
 
     monkeypatch.setattr(srv, "_windows_findings", findings)
     _generation(monkeypatch)

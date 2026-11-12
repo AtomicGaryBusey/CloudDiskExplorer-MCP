@@ -386,7 +386,7 @@ def test_next_calls_with_older_first_keep_the_places_when_images_older_alone_is_
     srv._job_options["1-1"] = {"other_disk": "old", "other_volume": "3", "older_first": True}
     srv._runs["1-1"] = ("pc", "2", "diff", {})
     summary = {"sides_order": {"older": None, "images_older": "B", "basis": "x", "swapped": False}}
-    groups = srv._wanted_groups([{"change": "-", "path": "/a"}, {"change": "+", "path": "/b"}], "diff", "1-1", summary)
+    groups = srv._wanted_groups([{"change": "removed", "path": "/a"}, {"change": "added", "path": "/b"}], "diff", "1-1", summary)
     assert [place for *_, place, _ in groups] == [None, ("old", "3")]
 
 
@@ -501,8 +501,11 @@ async def test_accounts_with_a_moved_line_are_flagged(call, monkeypatch):
         {"name": EVIDENCE, "line_moved": {"backup_line": 29, "line": 12}, "since_backup": ["line moved (...)"]},
         {"name": "www-data"}]}]}
 
-    async def findings(*args, **kwargs):
-        return json.loads(json.dumps(found))
+    async def findings(*args, before_trim=None, **kwargs):
+        data = json.loads(json.dumps(found))
+        if before_trim is not None:  # the flags are counted before the page's cut (review of the 2026-11-12 work)
+            before_trim(data)
+        return data
 
     monkeypatch.setattr(srv, "_windows_findings", findings)
     _generation(monkeypatch)

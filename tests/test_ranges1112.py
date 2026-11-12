@@ -95,7 +95,8 @@ class Place:
 async def test_a_log_that_grew_is_held_back_with_one_job_per_volume(monkeypatch):
     place = Place(monkeypatch, {"1@vss1": COPY, "1": GROWN})
     assert await place.held(CLOCK) is True
-    assert await place.held(BURNS) is True
+    # review of the 2026-11-12 backlog work: burns reads the change journal too (a ring the logs say nothing of)
+    assert await place.held(BURNS) is False
     assert await place.held(CDROM) is True
     assert sorted(v for v, _ in place.posts) == ["1", "1@vss1"]  # once per volume, kept for every later offer
     assert all(body == {"ranges": True, "path": [SYSTEM, SECURITY]} for _, body in place.posts)
@@ -116,15 +117,15 @@ async def test_a_live_log_that_lost_or_lacks_records_keeps_the_offer(monkeypatch
 
 
 async def test_a_kind_is_judged_by_the_logs_it_reads(monkeypatch):
-    live = [_range(SYSTEM, 100, T0, 1500)]  # Security.evtx missing: burns and cdrom read System.evtx alone
+    live = [_range(SYSTEM, 100, T0, 1500)]  # Security.evtx missing: cdrom reads System.evtx alone
     place = Place(monkeypatch, {"1@vss1": COPY, "1": live})
     assert await place.held(CLOCK) is False
-    assert await place.held(BURNS) is True
+    assert await place.held(BURNS) is False  # never by the logs (review of the 2026-11-12 work)
     assert await place.held(CDROM) is True
     wrapped = [_range(SYSTEM, 100, T0, 1500), _range(SECURITY, 300, T1, 1200)]
     place = Place(monkeypatch, {"1@vss1": COPY, "1": wrapped})
     srv._ranges.clear()
-    assert await place.held(BURNS) is True and await place.held(CLOCK) is False
+    assert await place.held(CDROM) is True and await place.held(CLOCK) is False
 
 
 @pytest.mark.parametrize("copy", [

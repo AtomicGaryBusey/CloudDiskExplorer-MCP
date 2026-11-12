@@ -218,15 +218,15 @@ async def test_a_kinds_file_elsewhere_gets_a_note_and_no_call(call, monkeypatch,
     assert "elsewhere_note" not in await call("cdexp_ls", disk="meta", volume="0", path="/x")
 
 
-# -- review of 6695436: a diff's rows are A's ("-") or B's (the rest) ----------------------------------------------
+# -- review of 6695436: a diff's rows are A's ("removed") or B's (the rest) ----------------------------------------------
 
-DIFF_ROWS = [{"change": "+", "path": "/Users/a/AppData/Local/Microsoft/Windows/Burn/Burn/DAT1.tmp"},
-             {"change": "+", "path": STICKY}]
+DIFF_ROWS = [{"change": "added", "path": "/Users/a/AppData/Local/Microsoft/Windows/Burn/Burn/DAT1.tmp"},
+             {"change": "added", "path": STICKY}]
 
 
 @pytest.mark.parametrize("started", [True, False])
 async def test_a_diffs_next_calls_go_to_the_side_its_rows_are_on(call, monkeypatch, started):
-    _job(monkeypatch, DIFF_ROWS + [{"change": "-", "path": GDRIVE}], "diff", ["evtx", "sticky-notes", "google-drive"],
+    _job(monkeypatch, DIFF_ROWS + [{"change": "removed", "path": GDRIVE}], "diff", ["evtx", "sticky-notes", "google-drive"],
          place=("old", "2"))
     if started:
         srv._job_options["1-1"] = {"other_disk": "new", "other_volume": "1"}
@@ -631,7 +631,7 @@ async def test_diff_noise_only_needs_cdexps_marks(call, monkeypatch):
 
 
 async def test_a_diffs_noise_counts_are_surfaced(call, monkeypatch):
-    rows = [{"change": "+", "path": "/.fseventsd/x", "noise": True}, {"change": "-", "path": "/a", "noise": False}]
+    rows = [{"change": "added", "path": "/.fseventsd/x", "noise": True}, {"change": "removed", "path": "/a", "noise": False}]
 
     async def job_in(job_id):
         return "1"

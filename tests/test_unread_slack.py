@@ -249,6 +249,7 @@ async def test_slack_not_read_and_an_unread_folder_stay_apart(call, monkeypatch)
         [srv.LS_SLACK_COUNTS, srv.UNREAD_FLAG])
     out = await call("cdexp_ls", disk="lin", volume="1", path="/tmp")
     assert out["not_read"] is True and out["slack_state"] == "not-read" and out["total"] == 3
+    assert out["total_at_least"] is True  # review of the 2026-11-12 work: an unread folder's live entries are not listed
     assert "deleted names are not known" in srv.SLACK_NOT_READ_NOTE and "not_read" in srv.SLACK_NOT_READ_NOTE
 
 
@@ -283,7 +284,8 @@ async def test_deleted_only_keeps_its_own_total_and_passes_the_state(call, monke
     rows = [{"path": "/tmp/d", "name": "d", "kind": "file", "ref": 9, "deleted": True}]
     _ls(monkeypatch, {**_counts(state="not-read"), "X-Cdexp-Truncated": "0"}, [srv.LS_SLACK_COUNTS], rows=rows)
     out = await call("cdexp_ls", disk="lin", volume="1", path="/tmp", deleted="only")
-    assert out["total"] == 1 and out["slack_state"] == "not-read" and "total_at_least" not in out
+    # review of the 2026-11-12 backlog work: the deleted names are not known, so the deleted rows found are at least
+    assert out["total"] == 1 and out["slack_state"] == "not-read" and out["total_at_least"] is True
 
 
 async def test_a_files_path_and_a_plain_page_get_no_counts(call, monkeypatch):

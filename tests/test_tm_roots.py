@@ -193,45 +193,36 @@ async def test_the_roots_ride_on_the_results_and_the_finished_job(call, monkeypa
     assert "summary.roots" in srv.ANALYSIS_HELP["diff"]
 
 
-# -- (c) next_calls from a diff's rows take the side's root back, or leave the rows out --------------------------------
+# -- (c) next_calls from a diff's rows: each side's rows at its own place, their paths as cdexp gives them -----------
+# Review of the 2026-11-12 backlog work: cdexp's run_diff writes each entry's path on its volume (the root included)
+# and a change word ("removed" for A's entry); the rows here had been invented ("-", paths relative to the root).
 
-def _sticky(change: str) -> dict:
-    return {"change": change, "path": STICKY, "kind": "file"}
+def _sticky(change: str, path: str = STICKY) -> dict:
+    return {"change": change, "path": path, "kind": "file"}
 
 
-@pytest.mark.parametrize("summary, options, whys_a, whys_b", [
-    ({"roots": {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}}, {}, True, True),
-    ({"roots": {"a": "/Windows.old", "b": "/", "a_chosen": False, "b_chosen": False}}, {}, False, True),
-    ({"roots": {"a": "/", "b": BACKUP, "a_chosen": False, "b_chosen": True}}, {}, True, False),
-    # an older cdexp, without summary.roots: the root options given, and a side given none not known where cdexp's
-    # Time Machine note says a backup folder was compared
-    ({}, {"root_a": "Windows.old/"}, False, True),
-    ({"notes": [srv.TM_COMPARED_NOTE + ": its ACL"]}, {}, None, None),
-    # backlog item 36: a root given as "/" is that side's own, as cdexp's `if given` reads it
-    ({"notes": [srv.TM_COMPARED_NOTE + ": its ACL"]}, {"root_a": "/x", "root_b": "/"}, False, True),
-    ({"notes": ["something else"]}, {}, True, True),
+@pytest.mark.parametrize("summary, options", [
+    ({"roots": {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}}, {}),
+    ({"roots": {"a": "/Windows.old", "b": "/", "a_chosen": False, "b_chosen": False}}, {}),
+    ({"roots": {"a": "/", "b": BACKUP, "a_chosen": False, "b_chosen": True}}, {}),
+    ({}, {"root_a": "Windows.old/"}),
+    ({"notes": [srv.TM_COMPARED_NOTE + ": its ACL"]}, {}),
 ])
-def test_a_rooted_sides_rows_are_offered_on_their_volume_paths(summary, options, whys_a, whys_b):
+def test_a_diffs_rows_are_offered_on_the_paths_cdexp_gives(summary, options):
     srv._job_options["1-1"] = {"other_disk": "b", "other_volume": "1", **options}
-    groups = srv._wanted_groups([_sticky("-"), _sticky("+")], "diff", "1-1", summary)
-    for (whys, elsewhere, _, _), expected in zip(groups, (whys_a, whys_b)):
-        if expected is None:  # not known: the rows are left out
-            assert "sticky-notes" not in whys and not elsewhere
-        else:
-            assert ("sticky-notes" in whys) is expected
-            assert ("sticky-notes" in elsewhere) is not expected  # inside the folder: run it with path
+    rows = [_sticky("removed"), _sticky("added", BACKUP + STICKY)]
+    (whys_a, elsewhere_a, _, _), (whys_b, elsewhere_b, _, _) = srv._wanted_groups(rows, "diff", "1-1", summary)
+    assert "sticky-notes" in whys_a and "sticky-notes" not in elsewhere_a  # A's own default path
+    assert "sticky-notes" not in whys_b and "sticky-notes" in elsewhere_b  # inside the backup folder: run with path
 
 
-def test_the_root_is_put_back_exactly():
+def test_each_change_goes_to_its_side_and_no_path_is_changed():
     srv._job_options["1-1"] = {"other_disk": "b", "other_volume": "1"}
-    rows = [{"change": "-", "path": "/a/b"}, {"change": "-", "path": "/"}, {"change": "-", "path": "rel"},
-            {"change": "-", "path": None}, {"change": "+", "path": "/c", "file": "/d"}]
+    rows = [{"change": c, "path": BACKUP + "/a/" + c} for c in ("removed", "added", "modified", "moved", "deleted")]
     summary = {"roots": {"a": BACKUP, "b": "/Data", "a_chosen": True, "b_chosen": False}}
     (side_a, place_a), (side_b, place_b) = srv._diff_groups(rows, "1-1", summary)
-    assert [r["path"] for r in side_a] == [BACKUP + "/a/b", BACKUP, "rel", None]
-    assert side_b == [{"change": "+", "path": "/Data/c", "file": "/Data/d"}]
+    assert side_a == rows[:1] and side_b == rows[1:]
     assert place_a is None and place_b == ("b", "1")
-    assert rows[0]["path"] == "/a/b"  # the rows shown are not changed
 
 
 def test_an_older_first_swap_takes_the_root_options_with_the_sides():
@@ -265,7 +256,7 @@ async def test_per_file_offers_remember_each_sides_files_on_its_volume(monkeypat
     monkeypatch.setattr(srv, "_runs_known", none)
     monkeypatch.setattr(srv, "_cost_words", no_words)
     monkeypatch.setattr(srv, "_remember_offers", nothing)
-    rows = [_sticky("+"), {**_sticky("-"), "path": "/Users/v/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt"}]
+    rows = [_sticky("added"), _sticky("removed", "/Users/v/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt")]
     summary = {"roots": {"a": "/", "b": "/", "a_chosen": False, "b_chosen": False}}
     out = await srv._next_calls(rows, "a", "1", "diff", job_id="1-1", summary=summary)
     assert {(c["arguments"]["disk"], c["arguments"]["volume"]) for c in out["next_calls"]} == {("a", "1"), ("b", "2")}
@@ -277,5 +268,3 @@ async def test_per_file_offers_remember_each_sides_files_on_its_volume(monkeypat
 def test_a_root_is_read_as_cdexp_reads_it_and_the_whole_volume_changes_nothing():
     assert srv._cdexp_root("Windows.old/") == "/Windows.old" and srv._cdexp_root("//a/b//") == "/a/b"
     assert srv._cdexp_root("/") == srv._cdexp_root("") == srv._cdexp_root(None) == "/"
-    rows = [{"change": "-", "path": "/"}, {"change": "-", "path": "/a"}]
-    assert srv._on_volume(rows, "/") == rows and srv._on_volume(rows, None) == []

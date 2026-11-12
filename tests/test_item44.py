@@ -91,7 +91,8 @@ def test_a_maps_wait_is_judged_by_its_whole_time():
 
 def test_a_maps_pace_is_its_bytes_read_where_declared():
     srv._keep_nonzero_pace(_map_job(), _map_summary(bytes_read=3 * GIB), True)
-    assert srv._nonzero_pace[("pc", "1")] == (3 * GIB / 100, 0.5, 100.0)  # the share stays the span's
+    # review of the 2026-11-12 backlog work: the share is of what was read (it had stayed the span's, 0.5)
+    assert srv._nonzero_pace[("pc", "1")] == (3 * GIB / 100, pytest.approx(1 / 3), 100.0)
     srv._nonzero_pace.clear()
     srv._keep_nonzero_pace(_map_job(), _map_summary(bytes_read=3 * GIB))  # not declared: the span
     assert srv._nonzero_pace[("pc", "1")][0] == 2 * GIB / 100

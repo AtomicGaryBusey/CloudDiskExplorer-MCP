@@ -1969,6 +1969,12 @@ async def cdexp_ls(
         out["note"] = _scrub(_visible(unquote(note)))
     if await _not_read(headers.get(UNREAD_HEADER), note):  # backlog item 35: the flag, else the note's form
         out["not_read"] = True
+    # Review of the 2026-11-12 backlog work: deleted "only" counts the deleted rows it found, which are short of all of
+    # them where cdexp capped the slack names or could not read them; and a folder the index build could not read
+    # lists neither its live entries nor them, so a total there is never exact.
+    if out.get("total") is not None and (out.get("not_read") or (
+            deleted == "only" and counted.get("slack_state") in ("capped", "not-read"))):
+        out["total_at_least"] = True
     if not page and not offset and deleted == "include" and not path.strip("/"):
         fs_type = await _fs_type(disk, volume)
         if fs_type in ("fat", "exfat"):  # an empty root is where a reformat shows: say what reads the free space
@@ -2905,9 +2911,11 @@ def _stores_note(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]
 
 def _shadow_only_items(rows: list[Any]) -> int:
     """Recycle Bin rows whose contents are only in a shadow copy (contents_kind's fixed words, matched, never echoed)
-    and were not hashed (no contents_sha256: a job run without contents_info, cdexp b6e55b3)."""
+    and were not looked at by contents_info (cdexp b6e55b3): no contents_sha256 and no contents_type. Review of the
+    2026-11-12 backlog work: contents_info never hashes a folder (contents_type "folder"), so such a row of a run with
+    it had been counted as not typed or hashed, and the call offered again."""
     return sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("contents_kind"), str)
-               and SHADOW_MARK in r["contents_kind"] and not r.get("contents_sha256"))
+               and SHADOW_MARK in r["contents_kind"] and not r.get("contents_sha256") and not r.get("contents_type"))
 
 
 def _lnk_elsewhere(summary: Any) -> int:
@@ -3444,28 +3452,18 @@ def _diff_roots(summary: Any, options: dict[str, Any]) -> tuple[str | None, str 
     return a, b
 
 
-def _on_volume(rows: list[Any], root: str | None) -> list[Any]:
-    """A diff side's rows with their paths on the volume: the root put back before each path; none where the root is
-    not known."""
-    if root is None:
-        return []
-    if root == "/":
-        return rows
-    head = root.rstrip("/")
-    return [{**r, **{k: head + ("" if r[k] == "/" else r[k]) for k in PATH_FIELDS
-                     if isinstance(r.get(k), str) and r[k].startswith("/")}} if isinstance(r, dict) else r
-            for r in rows]
-
-
 def _diff_groups(rows: list[Any], job_id: str | None, summary: Any) -> list[tuple[list[Any], Any]] | None:
-    """A diff's rows as its two sides, (rows, place): A's ("-") at the job's own place (None), B's at the other_disk
-    and other_volume this server started it with, each with its paths on its volume (_on_volume); None where no row
-    names a place."""
+    """A diff's rows as its two sides, (rows, place): A's ("removed", cdexp's run_diff: the row is A's entry) at the
+    job's own place (None), the rest (added, modified, moved, deleted: B's entry) at the other_disk and other_volume
+    this server started it with; None where no row names a place. Review of the 2026-11-12 backlog work: cdexp's rows
+    give each entry's path on its volume, the root included (its run_diff writes the index row's path; only under,
+    exclude and the matching are relative to the roots), and their change is a word, never "-": every row had gone to
+    B's place, and a rooted side's paths had been given the root twice."""
     options = _job_options.get(job_id or "", {})
     # cdexp be15488: with into_images, rows inside a changed image read IMAGE#PATH, a path of no volume here.
     rows = [r for r in rows if not (isinstance(r, dict) and str(r.get("detail") or "").startswith(INSIDE_IMAGE))]
-    side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "-"]
-    side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "-")]
+    side_a = [r for r in rows if isinstance(r, dict) and r.get("change") == "removed"]
+    side_b = [r for r in rows if not (isinstance(r, dict) and r.get("change") == "removed")]
     groups = [(side_a, None), (side_b, (options.get("other_disk"), options.get("other_volume")))]
     if options.get("older_first"):
         # cdexp fbfe6f8: older_first may have swapped the sides, so that A is the other volume: the places follow
@@ -3478,8 +3476,7 @@ def _diff_groups(rows: list[Any], job_id: str | None, summary: Any) -> list[tupl
                       (side_b, (run[0], run[1]))]
         elif swapped is not False:
             return None
-    roots = _diff_roots(summary, options)
-    return [(_on_volume(group, root), place) for (group, place), root in zip(groups, roots)]
+    return groups
 
 
 def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = None, summary: Any = None,
@@ -3840,8 +3837,10 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
     return False
 
 
-SHADOW_HELD = {"burns": VISTA_LOGS + "/System.evtx", "evtx": VISTA_LOGS + "/System.evtx",
-               "search-index": SEARCH_DB_DEFAULT}
+# Review of the 2026-11-12 backlog work: burns is not held back by its logs. cdexp's run_burns reads the change journal
+# for the staging files first (DAT/FIL/POST?????.tmp) and System.evtx only for the cdrom events beside them; the journal
+# is a ring, so a copy's can hold staging records the live one has overwritten, and nothing here compares the two.
+SHADOW_HELD = {"evtx": VISTA_LOGS + "/System.evtx", "search-index": SEARCH_DB_DEFAULT}
 SHADOW_EXCLUDED = frozenset({"search-index"})  # whose file Windows leaves out of a shadow copy as it makes it
 CLOCK_LOGS = (VISTA_LOGS + "/System.evtx", VISTA_LOGS + "/Security.evtx")  # what clock-changes reads (round r1110b, 4)
 
@@ -3893,6 +3892,8 @@ EVTX_RANGES_FEATURE = "evtx-ranges"
 RANGES_LOG_PATHS = CLOCK_LOGS  # System.evtx and Security.evtx: every log the held-back kinds read
 RANGES_WAIT_SECONDS = 8.0  # how long one decision waits for a ranges job; a job still running is looked at next time
 RANGES_POLL_SECONDS = 0.25
+# cdexp's answers worth asking again later, which are no answer about the logs (source_waiting is cdexp's retry: true)
+RANGES_AGAIN_CODES = frozenset({"source_waiting", "timeout", "unreachable", "server_exited", "source_unreachable"})
 RANGES_KEPT = 256
 RANGES_JOB_NOTE = ("server_check: this server started this evtx job itself (ranges: each log's oldest and newest "
                    "record, from its headers) to decide whether a shadow copy's offer adds anything; nobody asked for "
@@ -3904,13 +3905,11 @@ _ranges_jobs: set[str] = set()  # tagged IDs of the ranges jobs this server star
 
 def _ranges_logs(arguments: dict[str, Any]) -> tuple[str, ...] | None:
     """The logs an offer's kind reads, where the ranges rule may hold it back; None for any other offer. cdexp's
-    run_clock_changes reads System.evtx and Security.evtx, run_burns System.evtx alone (provider cdrom), and the cdrom
-    offer's records are the System log's (cdexp's evtx reads every log in the folder, filtered by provider)."""
+    run_clock_changes reads System.evtx and Security.evtx, and the cdrom offer's records are the System log's (cdexp's
+    evtx reads every log in the folder, filtered by provider). Not burns: see SHADOW_HELD."""
     kind, options = arguments.get("kind"), arguments.get("options") or {}
-    if kind == "clock-changes":  # neither it nor burns takes an option (ANALYSIS_OPTIONS)
+    if kind == "clock-changes":  # it takes no option (ANALYSIS_OPTIONS)
         return CLOCK_LOGS
-    if kind == "burns":
-        return CLOCK_LOGS[:1]
     if kind == "evtx" and set(options) == {"providers"} and isinstance(options["providers"], list) \
             and [str(p).casefold() for p in options["providers"]] == ["cdrom"]:
         return CLOCK_LOGS[:1]
@@ -3954,8 +3953,11 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
         try:
             started = await client.post("disks", disk, "volumes", volume, "analysis", "evtx",
                                         body={"ranges": True, "path": list(RANGES_LOG_PATHS)})
-        except (CdexpApiError, CdexpStartError):
-            _keep_ranges(key, None)
+        except CdexpApiError as exc:
+            if exc.code not in RANGES_AGAIN_CODES:  # review of the 2026-11-12 work: a retryable answer is asked again
+                _keep_ranges(key, None)
+            return None
+        except CdexpStartError:
             return None
         job = started.get("job") if isinstance(started, dict) else None
         number = job.get("id") if isinstance(job, dict) else None
@@ -3963,12 +3965,13 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
             _keep_ranges(key, None)
             return None
         _ranges_jobs.add(f"{generation}-{number}")
-        _keep_ranges(key, ("job", str(number)))
+        # Review of the 2026-11-12 backlog work: RANGES_WAIT_SECONDS is the wait for one job, shared by every decision
+        # (a cdexp_flagged call makes one per offer), never each decision's own.
+        _keep_ranges(key, ("job", str(number), time.monotonic() + RANGES_WAIT_SECONDS))
     held = _ranges.get(key)
     if not isinstance(held, tuple):
         return held
-    number = held[1]
-    deadline = time.monotonic() + RANGES_WAIT_SECONDS
+    number, deadline = held[1], held[2]
     while True:
         try:
             jobs, _ = await client.get("jobs")
@@ -3987,8 +3990,11 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
         await asyncio.sleep(RANGES_POLL_SECONDS)
     try:
         page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": RESULT_MAX})
-    except (CdexpApiError, CdexpStartError):
-        _keep_ranges(key, None)
+    except CdexpApiError as exc:
+        if exc.code not in RANGES_AGAIN_CODES:
+            _keep_ranges(key, None)
+        return None  # a retryable answer: the done job's rows are read next time
+    except CdexpStartError:
         return None
     summary = page.get("summary") if isinstance(page, dict) else None
     rows = page.get("rows") if isinstance(page, dict) else None
@@ -4959,7 +4965,9 @@ def _partial_read(cut: dict[str, Any], start: int, data: bytes, note: str) -> di
         return {}
     if not data:
         raise exc  # nothing of the window asked for came before the cut
-    return {"truncated": None, "partial": True, "read_error": getattr(exc, "code", None) or "unknown",
+    code = getattr(exc, "code", None)  # cdexp's code only, as every other read_error (review of the 2026-11-12 work)
+    return {"truncated": None, "partial": True,
+            "read_error": code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else "unknown",
             "read_error_message": _describe(exc) if isinstance(exc, CdexpApiError) else None,
             "cut_at": start + len(data), "partial_note": note}
 
@@ -6954,7 +6962,12 @@ def _keep_nonzero_pace(job: dict[str, Any], summary: Any, bytes_known: bool = Fa
     if kept is not None and finished <= kept[2]:
         return
     blocks, granularity = summary.get("nonzero_blocks"), summary.get("granularity")
-    share = (min(1.0, blocks * granularity / scanned)
+    # Review of the 2026-11-12 backlog work: the share not zero is of what was read, the pace's own bytes. A map cut at
+    # max_runs read past scanned_to (bytes_read), zeros too, while nonzero_blocks counts the listed runs' blocks only:
+    # over the span, a read almost all of zeros had a share of 1, and a raw search took its pace (errs fast). Over
+    # bytes_read the share errs low (the run left out is not counted), which only withholds the pace. read is at least
+    # PACE_MIN_BYTES here, so a span of 0 divides nothing.
+    share = (min(1.0, blocks * granularity / read)
              if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (blocks, granularity))
              else None)
     _nonzero_pace[(disk, volume)] = (read / spent, share, finished)
@@ -8330,7 +8343,7 @@ async def _range_size(disk: str, volume: str, offset: int, deadline: float | Non
 async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size: int | None, max_seconds: float,
                       progress: dict[str, int], fd: int | None = None, whole: bool = False,
                       watch: _Watch | None = None, deadline: float | None = None,
-                      retry_by: float | None = None) -> dict[str, Any]:
+                      retry_by: float | None = None, cuts: dict[str, int] | None = None) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of the spans (offset, length), read in order and joined (also written to fd), or an
     error: never a hash of part of them. One span may stop at the end of the disk or volume; with `whole` (runs),
     each must give exactly its length. max_seconds bounds them all together. progress["bytes"] counts whole
@@ -8353,7 +8366,10 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     watch = watch if watch is not None else _Watch(disk)
     # No read again is begun past retry_by: the call's own time (hash_ranges bounds each item from outside).
     retry_by = retry_by if retry_by is not None else time.monotonic() + max_seconds if deadline is None else deadline
-    cut: dict[str, Any] = {}
+    # Review of the 2026-11-12 backlog work: cuts, where given, carries the reads again of the whole call (hash_ranges'
+    # items), so RAW_CUTS_MAX bounds one call, not each item; read_retries stays this read's own.
+    seeded = (cuts or {}).get("retries", 0)
+    cut: dict[str, Any] = {"retries": seeded}
 
     async def flush() -> None:
         data = bytes(block)
@@ -8379,13 +8395,15 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
                             await flush()
                 finally:
                     await stream.aclose()
+                    if cuts is not None:
+                        cuts["retries"] = cut["retries"]
                 if "error" in cut:
                     exc = cut["error"]
                     if exc.code in FATAL or exc.code == SOURCE_WAITING:
                         raise exc  # cdexp itself stuck or gone, or the source waiting: as before (hash_ranges stops)
                     code = exc.code if re.fullmatch(r"[a-z_]{1,32}", str(exc.code)) else "unknown"
                     raise ToolError(READ_CUT_ERROR.format(done=progress["bytes"] + len(block), expected=expected,
-                                                          retries=cut["retries"], code=code) + watch.words())
+                                                          retries=cut["retries"] - seeded, code=code) + watch.words())
                 if whole and got != length:
                     raise ToolError(f"runs[{i}] ({offset}+{length}) gave {got} of its {length} bytes: every run "
                                     "must be read whole, and no hash is given for an incomplete read")
@@ -8399,7 +8417,8 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
         raise ToolError(f"the read ended after {progress['bytes']} of the {expected} bytes in the range: no hash "
                         "is given for an incomplete read")
     return {"bytes": progress["bytes"], "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
-            "sha256": digests[2].hexdigest(), **({"read_retries": cut["retries"]} if cut.get("retries") else {})}
+            "sha256": digests[2].hexdigest(),
+            **({"read_retries": cut["retries"] - seeded} if cut["retries"] > seeded else {})}
 
 
 READ_CUT_ERROR = ("the download was cut off after {done} of the {expected} bytes and read again from where it was cut "
@@ -8461,7 +8480,8 @@ async def cdexp_hash_range(
 
 async def _hash_one(disk: str, volume: str, start: int | None, length: int | None,
                     runs_given: list[tuple[int, int]] | None, max_seconds: float,
-                    watch: _Watch | None = None, retry_by: float | None = None) -> dict[str, Any]:
+                    watch: _Watch | None = None, retry_by: float | None = None,
+                    cuts: dict[str, int] | None = None) -> dict[str, Any]:
     """cdexp_hash_range's result (without disk and volume) for one range (start, length) or runs: its hashes, or
     an error, never a hash of part of it."""
     deadline = time.monotonic() + max_seconds  # the size read and the read share max_seconds (items 18 and 22)
@@ -8469,13 +8489,13 @@ async def _hash_one(disk: str, volume: str, start: int | None, length: int | Non
         assert start is not None and length is not None
         size = await _range_size(disk, volume, start, deadline)
         got = await _read_range(disk, volume, [(start, length)], size, max_seconds, {"bytes": 0}, watch=watch,
-                                deadline=deadline, retry_by=retry_by)
+                                deadline=deadline, retry_by=retry_by, cuts=cuts)
         return {"offset": start, "length": length, "size": size, **got,
                 **_short(volume, size, start, length, got["bytes"])}
     size = await _range_size(disk, volume, runs_given[0][0], deadline)
     _check_runs(volume, size, runs_given)
     got = await _read_range(disk, volume, runs_given, size, max_seconds, {"bytes": 0}, whole=True, watch=watch,
-                            deadline=deadline, retry_by=retry_by)
+                            deadline=deadline, retry_by=retry_by, cuts=cuts)
     return {"runs": _run_list(runs_given), "length": sum(n for _, n in runs_given), "size": size, **got,
             **_overlaps(runs_given)}
 
@@ -8536,6 +8556,7 @@ async def cdexp_hash_ranges(
     results: list[dict[str, Any]] = []
     stopped = error = size = None
     watch = _Watch(disk)  # each item's time is bounded below; this says whether the source was waiting at a stop
+    cuts: dict[str, int] = {"retries": 0}  # one count of reads again for the call's items (RAW_CUTS_MAX)
 
     def result() -> dict[str, Any]:
         rest = list(range(len(results), len(items)))
@@ -8568,7 +8589,7 @@ async def cdexp_hash_ranges(
         try:
             async with asyncio.timeout(left):
                 got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch,
-                                      retry_by=deadline)
+                                      retry_by=deadline, cuts=cuts)
         except TimeoutError:
             stopped = "max_seconds"
             break
@@ -9065,7 +9086,8 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
 async def _windows_findings(disk: str, volume: str, route: str, times: frozenset[str],
                             lists: tuple[str, ...], since: str = "2f45384",
                             within: dict[str, frozenset[str]] | None = None,
-                            oversized: dict[str, str] | None = None) -> dict[str, Any]:
+                            oversized: dict[str, str] | None = None,
+                            before_trim: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
     await _require(route, since)
     data, _ = await client.get("disks", disk, "volumes", volume, route)
     found = data.get("found", [])
@@ -9077,6 +9099,8 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
     _utc_times(found, times, within)
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         data["caution"] = LOCATION_CAUTION
+    if before_trim is not None:  # review of the 2026-11-12 backlog work: counts of the whole answer, not of a page
+        before_trim(data)
     # Room for _untrusted, and cdexp_network's where_else. In a thread: each halving serialises the whole result.
     await asyncio.to_thread(_trim_lists, data, lists, PAGE_BUDGET - 2000, oversized)
     return {"_untrusted": UNTRUSTED, **data}
@@ -9102,15 +9126,17 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     file that cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real:
     Windows keeps those logons elsewhere."""
     # A Linux finding's notes (one per account shadow names and passwd does not) and sudoers are lists to trim too.
+    # The flags are counted before the lists are cut to a page (review of the 2026-11-12 backlog work: a user past the
+    # page's half had gone uncounted, and a later trimmed call dropped a flag kept earlier).
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups", "notes", "sudoers"),
-                                  oversized={"linux": LINUX_OVERSIZED_NOTE})
+                                  oversized={"linux": LINUX_OVERSIZED_NOTE},
+                                  before_trim=lambda data: _note_sudo_accounts(disk, volume, data))
     found = out.get("found") or []
     if any(f.get("system") == "linux" and f.get("error") for f in found):
         out["note"] = LINUX_UNREAD_NOTE
     elif not found:
         out["note"] = NO_ACCOUNTS_NOTE if LINUX_ACCOUNTS_FEATURE in (await _features() or []) else NO_SAM_NOTE
         out.update(await _etc_doubt(disk, volume))  # round r1110, item 2
-    _note_sudo_accounts(disk, volume, out)  # round 37, item 1
     return out
 
 
@@ -12069,6 +12095,17 @@ def _whole_journal(options: dict[str, Any]) -> bool:
 
 
 async def _volume_size(disk: str, volume: str) -> int | float | None:
+    """A listed volume's size, or an at: volume's (review of the 2026-11-12 backlog work: cdexp's layout never lists
+    an at: volume, so a hashed diff, a whole journal or a wide exif there had started ungated): its label's SIZE, else
+    a 1-byte read within RANGE_SIZE_ESTIMATE_SECONDS; None where not known."""
+    if volume.startswith("at:"):
+        size = await _volume_extent(disk, volume)
+        if size is None:
+            try:
+                size = await _range_size(disk, volume, 0, time.monotonic() + RANGE_SIZE_ESTIMATE_SECONDS)
+            except (CdexpApiError, CdexpStartError, ToolError):
+                return None
+        return size
     try:
         info, _ = await client.get("disks", disk)
     except CdexpApiError:
@@ -12107,6 +12144,10 @@ async def _evtx_free_refusal(disk: str, volume: str) -> str | None:
 # downloading it does. Over COST_LARGE from start to the volume's end, on a source not known to be local, it is refused
 # with that size and a time at the raw pace measured on the volume, else SEARCH_NETWORK_RATE; while cdexp waits out an
 # outage (the size not known), with COST_WAITING's words. A size not known otherwise starts it, as the other gates do.
+NONZERO_SIZE_SLOW = ("not started: nonzero-map reads every byte of the volume from start to its end, and this volume's "
+                     "size could not be read within {seconds:g} s (a 1-byte read), so its source answers slowly just "
+                     "now: the map could take hours. cdexp_read_bytes and cdexp_search_bytes read or search one range. "
+                     "To map it anyway")
 NONZERO_REFUSED = ("not started: nonzero-map reads every byte of the volume from start to its end, {left} bytes "
                    "({gib:.1f} GiB): about {when} {pace}. It stops sooner only where max_runs runs are listed "
                    "first. A later start reads less; cdexp_read_bytes and cdexp_search_bytes read or search one "
@@ -12124,6 +12165,10 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any]) -> s
             return COST_WAITING["nonzero-map"]
         try:  # an at:OFFSET volume, or one the layout does not list: its size from a 1-byte read
             size = await _range_size(disk, volume, 0, time.monotonic() + RANGE_SIZE_ESTIMATE_SECONDS)
+        except PreStreamTimeout:
+            # Review of the 2026-11-12 backlog work: a source too slow to give one byte in time is the case the gate
+            # is for; it is refused, never started as "size not known".
+            return NONZERO_SIZE_SLOW.format(seconds=RANGE_SIZE_ESTIMATE_SECONDS)
         except (CdexpApiError, CdexpStartError, ToolError):
             return None
     start = _nonzero_number(options.get("start")) or 0
@@ -12154,6 +12199,7 @@ DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in se
 # sizes taken off each side; a pattern whose find cdexp's limit cut off, or that fails, takes nothing off.
 # Review of 30f9016: matched as cdexp's find_filter matches them (D1, D2), and on no side compared from a root (D3).
 DIFF_EXCLUDES_SIZED = 16
+DIFF_EXCLUDES_SECONDS = 30.0  # all of one side's exclude finds (review of the 2026-11-12 backlog work)
 DIFF_DELETED_MORE = (" A folder's total counts its live files only: with deleted, the diff hashes the deleted files "
                      "it can read too, so it can read more than this.")
 DIFF_HASH_WAITING = ("not started: a diff with hash can read every file's data on both sides to hash it, and cdexp is "
@@ -12200,28 +12246,48 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     bring the estimate under what the diff reads."""
     head = "" if root == "/" else root.rstrip("/")
     allocated = not head and await _declared(FIND_ALLOCATED)
-    extra = {"allocated": 1} if allocated else None
-    paths: dict[str, int] = {}
+    # Review of the 2026-11-12 backlog work: (1) allocated makes cdexp read each listed file's runs (one record read a
+    # row, under the volume's lock), so it is asked only of a find narrower than every file of the volume ("*" under
+    # "/", which a real volume's 5000-row limit always cuts off and whose answer is then thrown away); such a wide find,
+    # where allocated is declared, takes nothing off (its sizes could be more than the files take). The same find is
+    # asked once, and all of them within DIFF_EXCLUDES_SECONDS, past which what was found stands (less taken off: still
+    # an upper bound). (2) A file is taken off once, by its ref, not once per name: hard links share their data.
+    deadline = time.monotonic() + DIFF_EXCLUDES_SECONDS
+    answers: dict[tuple[str, str], Any] = {}
+    taken: dict[str, int] = {}
     for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
         under, name = _exclude_find(pattern)
         excluded = _exclude_test(pattern)
-        try:
-            rows, truncated, _ = await _select(disk, volume, name, "exclude", (head + under).rstrip("/") or "/"
-                                               if head else under, ["file"], "", extra=extra)
-        except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
+        where = (head + under).rstrip("/") or "/" if head else under
+        wide = where == "/" and name == "*"
+        extra = {"allocated": 1} if allocated and not wide else None
+        if (where, name) not in answers:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                async with asyncio.timeout(left):
+                    answers[(where, name)] = await _select(disk, volume, name, "exclude", where, ["file"], "",
+                                                           extra=extra)
+            except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
+                answers[(where, name)] = None
+        found = answers[(where, name)]
+        if found is None:
             continue
-        if truncated:
+        rows, truncated, _ = found
+        if truncated or (allocated and wide):
             continue
         for r in rows:
             path = str(r.get("path") or "")  # as cdexp matches it: a backslash is part of a name
-            size = _taken_off(r.get("allocated" if allocated else "size"))  # null allocated: nothing taken off
+            size = _taken_off(r.get("allocated" if extra else "size"))  # null allocated: nothing taken off
             if r.get("stream") or size is None:
                 continue
             if head and not path.startswith(head + "/"):
                 continue  # not under the folder: not in what cdexp's total counts
             if excluded(path[len(head):] if head else path):
-                paths[path] = size
-    return sum(paths.values())
+                ref = r.get("ref")
+                taken["ref:" + str(ref) if ref is not None and not isinstance(ref, bool) else "path:" + path] = size
+    return sum(taken.values())
 
 
 async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | None:
@@ -13329,7 +13395,7 @@ async def cdexp_export(
 
 # Backlog 2026-11-12: what GET /api/disks/{disk} says while a read waits out an outage is no detail of the image, and
 # source_waiting is cdexp's text naming the source's file.
-WAITING_KEYS = frozenset({"volumes", "source_waiting", "layout_skipped"})
+WAITING_KEYS = frozenset({"volumes", "source_waiting", "layout_skipped", "retry_after"})  # retry_after: cdexp f53dd88
 
 
 def _image_header(disk: str, disk_info: dict[str, Any]) -> dict[str, Any]:
@@ -14255,6 +14321,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     (cdexp_flagged's), which counts no note given once per job as given (review of 5c4129e, D2)."""
     if not (isinstance(job, dict) and (job.get("status") == "done" or _partial(job)) and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
+        return job
+    if str(job.get("id")) in _ranges_jobs:  # review of the 2026-11-12 work: this server's own check, no evtx run's notes
         return job
     partial = _partial(job)
     if partial and not await _declared(ANALYSIS_PARTIAL_FEATURE):
@@ -16695,12 +16763,12 @@ DIFF_UNREAD_NOTE = ("the summary's unread_directories (each with the side, A or 
 
 
 # Backlog item 10 (cdexp 47a3235): summary.roots, where each side was compared from ("/" the whole volume) and whether
-# diff chose it itself (a Time Machine backup's folder, with no root_a or root_b). Rows' paths, under and exclude are
+# diff chose it itself (a Time Machine backup's folder, with no root_a or root_b). Under and exclude are
 # relative to those folders, which only a note of cdexp's said; an agent reading a row's file needs its volume path.
 ROOTS_NOTE = ("roots gives the folder each side was compared from (a for side A, b for side B; \"/\" is the whole "
-              "volume). Every row's path, and under and exclude, are relative to that side's folder: a row's path on "
-              "its volume is the folder followed by the row's path, and that is the path cdexp_stat, cdexp_read_file, "
-              "cdexp_hash_files and the other tools take{chosen}")
+              "volume). Each row's path is its path on its volume, the folder included (what cdexp_stat, "
+              "cdexp_read_file, cdexp_hash_files and the other tools take); under and exclude are relative to that "
+              "side's folder: name a path there by the row's path less the folder{chosen}")
 ROOTS_CHOSEN = (". cdexp chose {sides} folder itself (a Time Machine backup's folder, as no root_a or root_b was "
                 "given): an exclude or under for that side names paths inside it")
 ROOTS_SIDES = {("a",): "side A's", ("b",): "side B's", ("a", "b"): "both sides'"}
@@ -17552,8 +17620,8 @@ DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with un
 DIFF_NARROW_ROOTED = ("a diff of thousands of rows: run it again narrowed, with under (one folder, relative to both "
                       "roots), exclude (whole-path patterns, which cdexp matches on each side against paths relative "
                       "to the folder that side was compared from: {rooted} compared from a folder (roots), or from one "
-                      "not known here, so there a pattern names a file by its path below that folder, as the rows give "
-                      "it, never by its path on the volume{whole}; " + APPDATA_EVIDENCE + "), noise \"exclude\" "
+                      "not known here, so there a pattern names a file by its path below that folder (a row's path, "
+                      "which is its path on the volume, less the folder){whole}; " + APPDATA_EVIDENCE + "), noise \"exclude\" "
                       "(Spotlight, fseventsd, System Volume Information, $Extend) or only (for example [\"added\", "
                       "\"removed\"]); cdexp_analysis_help diff gives each")
 DIFF_NARROW_WHOLE = ("; for side {side}, compared from the whole volume, on a Windows volume NTFS's metadata files, "
