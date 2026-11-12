@@ -122,11 +122,14 @@ async def test_a_file_two_patterns_name_is_taken_off_once(monkeypatch):
     assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VM.vmdk", "/VM*"]})
 
 
-async def test_an_excluded_folder_takes_off_what_it_holds(monkeypatch):
+async def test_an_excluded_folder_takes_off_what_it_holds_only_with_a_star(monkeypatch):
+    # Review of 30f9016 (D1): cdexp's "/VMs" leaves out the folder's entry alone; "/VMs*" leaves out what it holds.
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     asked = _found(monkeypatch, [{"path": "/VMs/disk.vmdk", "kind": "file", "size": 8 * GIB}])
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VMs"]}) is None
+    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VMs"]})
     assert asked[0] == ("a", "VMs", "/")
+    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VMs*"]}) is None
+    assert asked[-1] == ("b", "*", "/")
 
 
 async def test_an_exclude_that_fails_takes_nothing_off(monkeypatch):

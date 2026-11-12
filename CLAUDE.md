@@ -1866,14 +1866,34 @@ before relying on it. When it was created, it matched an independent `ast` count
     (continuation rows it matched by the line before's time).
   - (5) The scorer's unread_jobs bug was not one: the job had finished before the longer wait of the other call ended.
   - cdexp adoptions: job-outage-wait (a job's `source_waiting`, scrubbed, with SOURCE_WAITING_NOTE; `reads_recovered`
-    with its note beside read_failures, which also keeps a prefetch pace from such a job); disk-source-waiting
+    with its note beside read_failures; no prefetch pace is kept from such a job); disk-source-waiting
     (cdexp_disk_info's source_waiting and DISK_WAITING_NOTE; `_layout_skipped`: unlock and export refuse with
     DISK_WAITING_ERROR, not "has no volume"; check-image is refused while the source waits, CHECK_IMAGE_WAITING);
     volume-metadata-residue in cdexp_volume_info's description.
-  - **Not yet done (paused by the owner until the Thursday usage reset):** the adversarial review and the mutation check
-    of this change; search_bytes' resume on a ReadError (offset + received - (longest pattern - 1), CDE b5de9ef); a
+  - Review of 30f9016 (`tests/test_r1110c_review.py`; 53 mutants, all killed after three survivors got cases and one
+    equivalent's dead check was removed; the script is `r1110c/mutate.py` in the session scratchpad, run on a copy):
+    - (D1, D2) `_excluded_bytes` matched excludes its own way: the pattern stripped and given a leading /, fnmatch
+      (`[` a class, casefold), and a folder's contents too. cdexp's find_filter fullmatches the pattern as given (* and ?
+      only, IGNORECASE), so "/VMs" leaves out the folder's entry alone and "VM.vmdk" (no /) nothing: such files were
+      taken off, and a large diff could start ungated. Now `_exclude_test` is cdexp's test, on the path as found.
+    - (D3) cdexp matches excludes on paths relative to a side's root_a/root_b: "/backup/*" with root /backup took off
+      every compared file. A side with a root (other than "/") has nothing taken off (`_no_root`). Not handled: a Time
+      Machine backup's automatic root (cdexp's _diff_root), where a pattern written on the absolute path could do the same.
+    - (D4) A side whose size is not known because cdexp waits out its source's outage (layout_skipped) let a hashed diff
+      start ungated; it is refused with DIFF_HASH_WAITING and a token (`_source_waits`), as check-image is.
+    - (D5) The prefetch pace was already not kept from a job with reads_recovered (its waits are in its time), but
+      `_read_failures_only` was dead code and this bullet said the opposite; the split is gone, and a test holds it.
+    - (D6) cdexp_disk_info while the source waits ran `_raw_container`, which reads the source's first bytes and waits
+      on the outage itself; it is skipped then.
+    - Checked and sound: lnk all beside the default run this server started (not covered by it), the first page's counts
+      with a where (read from row 0), waiting texts scrubbed, unlock refused before any dialog.
+    - Not fixed: a sparse or compressed excluded file's logical size can exceed what it holds, so the remainder is no
+      strict bound; a volume's `indexed` left out of a waiting disk_info reads as not indexed where this server offers
+      cdexp_index_volume (compare_with, index-shadow).
+  - **Not yet done:** search_bytes' resume on a ReadError (offset + received - (longest pattern - 1), CDE b5de9ef); a
     raw-read stall (raw-outage-wait, up to ~400 s) against max_seconds and the kept paces; other callers of
-    GET disks/DISK under layout_skipped; scorer's items 6-8; the five r1110c cdexp asks (sent, logged at CDE).
+    GET disks/DISK under layout_skipped (diff's hash gate and disk_info's container check are done); scorer's items
+    6-8; the five r1110c cdexp asks (sent, logged at CDE).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -1520,7 +1520,9 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                             "reads one)")
     if any(isinstance(v, dict) and v.get("fs_type") == "erofs" for v in data.get("volumes") or []):
         data["erofs_note"] = EROFS_NOTE
-    container = await _raw_container(disk, data)
+    # Review of 30f9016 (D6): while the source waits out an outage cdexp's answer reads nothing from it; the container
+    # check would read its first bytes, and wait on the outage itself.
+    container = None if data.get("source_waiting") else await _raw_container(disk, data)
     if container:
         data["container_type"], data["container_note"] = container, _container_note(container)
     return {"_untrusted": UNTRUSTED, **data}
@@ -2590,7 +2592,7 @@ def _lnk_elsewhere(summary: Any) -> int:
     """A default lnk job's summary.elsewhere (cdexp 98b38d4, lnk-coverage): the other .lnk files on the volume it did
     not read; 0 where it is not a positive integer."""
     n = summary.get("elsewhere") if isinstance(summary, dict) else None
-    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+    return max(n, 0) if isinstance(n, int) and not isinstance(n, bool) else 0
 
 
 def _indexed_only(summary: Any) -> int | None:
@@ -10264,7 +10266,22 @@ DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in se
 # Round r1110c, item 2: a diff that excluded the 8.6 GB VM image was still estimated by both volumes' sizes. The
 # files an exclude pattern names are found (one find each, at most DIFF_EXCLUDES_SIZED patterns) and their live
 # sizes taken off each side; a pattern whose find cdexp's limit cut off, or that fails, takes nothing off.
+# Review of 30f9016: matched as cdexp's find_filter matches them (D1, D2), and on no side compared from a root (D3).
 DIFF_EXCLUDES_SIZED = 16
+DIFF_HASH_WAITING = ("not started: a diff with hash can read every file's data on both sides to hash it, and cdexp is "
+                     "waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting), so that "
+                     "side's size, and how long the diff would take, are not known. Try again once the source "
+                     "answers. To hash them anyway")
+
+
+def _exclude_test(pattern: str) -> Callable[[str], bool]:
+    """Whether a diff's exclude pattern leaves a path out, as cdexp's cli.find_filter tests it: the pattern as given
+    (* and ? only; [ is literal), ignoring case (re.IGNORECASE, not casefold), over the whole path. Review of 30f9016
+    (D1, D2): a pattern naming a folder leaves out the folder's entry only, never what it holds, and one without a
+    leading / matches nothing, since every path starts with one."""
+    regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
+                       re.IGNORECASE | re.DOTALL)
+    return lambda path: regex.fullmatch(path) is not None
 
 
 def _exclude_find(pattern: str) -> tuple[str, str]:
@@ -10284,7 +10301,7 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
     paths: dict[str, int] = {}
     for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
         under, name = _exclude_find(pattern)
-        folded = ("/" + pattern.strip().strip("/")).casefold()
+        excluded = _exclude_test(pattern)
         try:
             rows, truncated, _ = await _select(disk, volume, name, "exclude", under, ["file"], "")
         except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
@@ -10292,13 +10309,29 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str]) -> int:
         if truncated:
             continue
         for r in rows:
-            path = str(r.get("path") or "").replace("\\", "/")
+            path = str(r.get("path") or "")  # as cdexp matches it: a backslash is part of a name
             size = r.get("size")
             if r.get("stream") or not isinstance(size, int) or isinstance(size, bool):
                 continue
-            if fnmatch.fnmatchcase(path.casefold(), folded) or fnmatch.fnmatchcase(path.casefold(), folded + "/*"):
-                paths[path.casefold()] = size
+            if excluded(path):
+                paths[path] = size
     return sum(paths.values())
+
+
+def _no_root(root: Any) -> bool:
+    """Whether a diff side's root_a or root_b leaves it compared from the volume's root, as cdexp's _diff_root reads
+    it ("/" + root stripped of /)."""
+    return not (isinstance(root, str) and root.strip("/"))
+
+
+async def _source_waits(disk: str) -> bool:
+    """Whether cdexp is waiting out an outage of the disk's source now (GET /api/disks/{disk}'s source_waiting, cdexp
+    722dce2); False where that is not known."""
+    try:
+        info, _ = await client.get("disks", disk)
+    except (CdexpApiError, CdexpStartError):
+        return False
+    return isinstance(info, dict) and bool(info.get("source_waiting"))
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
@@ -10308,11 +10341,22 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
     sizes = [await _volume_size(d, v) for d, v in sides]
-    if any(size is None for size in sizes) or max(sizes) <= COST_LARGE:
+    if any(size is None for size in sizes):
+        # Review of 30f9016 (D4): a size not known because cdexp is waiting out an outage of that side's source
+        # (layout_skipped) is no reason to start reading all of both sides, as check-image's CHECK_IMAGE_WAITING.
+        for (d, _), size in zip(sides, sizes):
+            if size is None and await _source_waits(d):
+                return DIFF_HASH_WAITING
+        return None
+    if max(sizes) <= COST_LARGE:
         return None
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
-    left_out = [await _excluded_bytes(d, v, excludes) if excludes else 0 for d, v in sides]
+    # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b), so on
+    # such a side an absolute path tells nothing; nothing is taken off there.
+    roots = [options.get("root_a"), options.get("root_b")]
+    left_out = [await _excluded_bytes(d, v, excludes) if excludes and _no_root(root) else 0
+                for (d, v), root in zip(sides, roots)]
     sizes = [max(0, size - out) for size, out in zip(sizes, left_out)]
     if max(sizes) <= COST_LARGE:
         return None
@@ -10391,6 +10435,8 @@ def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any) -> None:
     if not (isinstance(disk, str) and isinstance(count, int) and not isinstance(count, bool)
             and count >= FILES_PACE_MIN and started is not None and finished is not None and finished > started):
         return
+    # Review of 30f9016 (D5): nor from a job whose reads waited out an outage (reads_recovered): each wait, up to
+    # 225 s, is in its time.
     if options is None or options.get("name") or _read_failures(job, summary):
         return
     kept = _prefetch_pace.get(disk)
@@ -11845,18 +11891,14 @@ def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
     reads_recovered (cdexp 5cdea2e), where above 0, adds its note."""
     recovered = next((n for w in (job, summary) if isinstance(w, dict) and (n := _count(w.get("reads_recovered")))),
                      None)
-    extra = {"reads_recovered": recovered, "reads_recovered_note": READS_RECOVERED_NOTE} if recovered else {}
-    return {**_read_failures_only(job, summary), **extra}
-
-
-def _read_failures_only(job: Any, summary: Any) -> dict[str, Any]:
+    out = {"reads_recovered": recovered, "reads_recovered_note": READS_RECOVERED_NOTE} if recovered else {}
     for where in (job, summary):
         count = _count(where.get("read_failures")) if isinstance(where, dict) else None
         if count:
             per_job = any(isinstance(w, dict) and "failed_reads" in w for w in (job, summary))
             return {"read_failures": count, "read_failures_note": READ_FAILURES_JOB_NOTE if per_job
-                    else READ_FAILURES_NOTE}
-    return {}
+                    else READ_FAILURES_NOTE, **out}
+    return out
 
 
 async def _finished(job: Any, shown: bool = True) -> Any:
