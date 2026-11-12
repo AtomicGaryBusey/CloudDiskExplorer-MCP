@@ -4634,6 +4634,138 @@ async def _raw_chunks(disk: str, volume: str, offset: int, length: int) -> Async
         await stream.aclose()
 
 
+# Backlog (2026-11-12), raw-read stalls: cdexp 41cd476 (raw-outage-wait) waits out an outage of the disk's source in
+# the middle of a raw download (15, 30, 60 and 120 s, beginning no wait that would end more than 240 s after the first
+# try), sending nothing meanwhile: up to about 400 s with no byte, under client.TIMEOUT's 600 s. cdexp's own retries of
+# a request take 0.5 to 8 s, so a wait of STALL_SECONDS for one chunk is very likely such a wait. A time limit checked
+# only between chunks waited the whole stall out; _watched bounds each wait. Where cdexp declares disk-source-waiting
+# (722dce2, a2e0d67), GET /api/disks/{disk} says source_waiting while a read of the disk waits, and then reads nothing
+# and waits on no lock: it is polled, at most every STALL_POLL_SECONDS, once a chunk has been awaited that long.
+STALL_SECONDS = 15.0
+STALL_POLL_SECONDS = 5.0
+STALL_POLL_TIMEOUT = 3.0  # a poll never holds a stop longer than this
+STALL_SLICE = 0.5  # how often a wait for a chunk looks at the clock
+STALL_TEXT_MAX = 300  # characters of cdexp's source_waiting text given
+# The waits themselves are timed by this clock, taken at import: a test that drives time.monotonic for a tool's
+# deadline (and so the event loop's clock too) must not make every wait look like a stall.
+_stall_clock = time.monotonic
+STALL_WAITING_NOTE = ("source_waiting: the source of this disk was waiting out an outage (cdexp tries again by itself "
+                      "for about 4 minutes) when this call stopped; source_waiting_text is cdexp's own words. Try "
+                      "again later, once cdexp_disk_info no longer says source_waiting")
+
+
+class _StallStop(Exception):
+    """The time was up while a chunk was awaited (_watched)."""
+
+
+class _Watch:
+    """What the waits of one call's streams saw: the longest wait for one chunk, and cdexp's source_waiting text while
+    the latest poll reported it. `deadline` (time.monotonic) ends a wait once `due` says so."""
+
+    def __init__(self, disk: str, deadline: float | None = None, moved: Callable[[], bool] | None = None):
+        self.disk, self.deadline, self.moved = disk, deadline, moved
+        self.longest = 0.0
+        self.waiting: str | None = None
+        self.polled: float | None = None
+        self.declared: bool | None = None
+
+    @property
+    def stalled(self) -> bool:
+        """Whether a chunk was awaited STALL_SECONDS or more: a pace measured across that is no pace of the disk."""
+        return self.longest >= STALL_SECONDS
+
+    def due(self, waited: float) -> bool:
+        """Whether a wait of `waited` seconds ends the read: the deadline passed, and the read moved on (`moved`), or
+        the wait is a stall (so that a slow first chunk, under STALL_SECONDS, still makes progress)."""
+        if self.deadline is None or time.monotonic() < self.deadline:
+            return False
+        return waited >= STALL_SECONDS or (self.moved is not None and self.moved())
+
+    async def poll(self) -> None:
+        """Ask cdexp whether a read of the disk waits out an outage; never fails, and holds the caller at most
+        STALL_POLL_TIMEOUT. At most every STALL_POLL_SECONDS (a new watch polls at once)."""
+        now = _stall_clock()
+        if self.polled is not None and now - self.polled < STALL_POLL_SECONDS:
+            return
+        self.polled = now
+        try:
+            async with asyncio.timeout(STALL_POLL_TIMEOUT):
+                if self.declared is None:
+                    self.declared = await _declared("disk-source-waiting")
+                if not self.declared:
+                    return
+                info, _ = await client.get("disks", self.disk)
+            text = info.get("source_waiting") if isinstance(info, dict) else None
+            self.waiting = _scrub_all(str(text))[:STALL_TEXT_MAX] if text else None
+        except Exception:  # noqa: BLE001 - a poll never fails the call
+            pass
+
+    def fields(self) -> dict[str, Any]:
+        """For a stop at max_seconds or a timeout while the source waited."""
+        if not self.waiting:
+            return {}
+        return {"source_waiting": True, "source_waiting_text": self.waiting, "source_waiting_note": STALL_WAITING_NOTE}
+
+    def words(self) -> str:
+        """The same, for an error's text."""
+        return f" (source_waiting: true: {self.waiting}; {STALL_WAITING_NOTE})" if self.waiting else ""
+
+
+async def _watched(stream: AsyncIterator[bytes], watch: _Watch) -> AsyncIterator[bytes]:
+    """stream's chunks, read in a task of their own, each wait for one watched: from STALL_SECONDS on, cdexp is polled
+    (watch.poll), and once watch.due the read ends with _StallStop. The stream is closed when this one is. A chunk is
+    asked for only when the reader wants it (no read ahead), so the stream is read exactly as by `async for`."""
+    queue: asyncio.Queue[tuple[bytes | None, BaseException | None]] = asyncio.Queue(maxsize=1)
+    wanted: asyncio.Queue[None] = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            while True:
+                await wanted.get()
+                try:
+                    chunk = await anext(stream)
+                except StopAsyncIteration:
+                    await queue.put((None, None))
+                    return
+                await queue.put((chunk, None))
+        except Exception as exc:  # noqa: BLE001 - given to the reader, as the stream raised it
+            await queue.put((None, exc))
+        finally:
+            await stream.aclose()
+
+    task = asyncio.ensure_future(pump())
+    try:
+        while True:
+            began = _stall_clock()
+            wanted.put_nowait(None)
+            get = asyncio.ensure_future(queue.get())
+            try:
+                while not get.done():
+                    await asyncio.wait({get}, timeout=STALL_SLICE)
+                    if get.done():
+                        break
+                    waited = _stall_clock() - began
+                    watch.longest = max(watch.longest, waited)
+                    if waited >= STALL_SECONDS:
+                        await watch.poll()
+                    if watch.due(waited):
+                        raise _StallStop()
+            finally:
+                if not get.done():
+                    get.cancel()
+            chunk, exc = get.result()
+            watch.longest = max(watch.longest, _stall_clock() - began)
+            if exc is not None:
+                raise exc
+            if chunk is None:
+                return
+            watch.waiting = None  # bytes came: the source answers again
+            yield chunk
+    finally:
+        task.cancel()
+        await asyncio.wait({task})
+
+
 async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str, Any]], room: int) -> Any:
     """Name the file each match falls in (cdexp's owner analysis), in place on the matches while the page has room:
     the matches' offsets are the disk's when the search was (volume empty), else the volume's."""
@@ -5361,7 +5493,8 @@ def _looks_utf16(head: bytes) -> bool:
 
 async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns: list[textutil.Needle], context: int,
                          max_matches: int, scan_max_bytes: int, count_only: bool = False, distinct: bool = False,
-                         groups: bool = False) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
+                         groups: bool = False,
+                         watch: _Watch | None = None) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
     """Search one file's download (body: the download-ticket request) as a stream: bytes scanned, whether the end
     was reached, why the search stopped early (max_matches, scan_max_bytes, or None), the matches, and more:
     `utf16` (the file's start looks like UTF-16LE text), and with count_only the Searcher (its counts, and with
@@ -5376,8 +5509,9 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
             head.extend(chunk[:UTF16_HEAD - len(head)])
         searcher.feed(chunk)
 
-    scanned, reached_end, why = await _scan(client.chunks(("disks", disk, "volumes", volume, "download"), ticket),
-                                            work, scan_max_bytes, lambda: "max_matches" if searcher.full else None)
+    chunks = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+    scanned, reached_end, why = await _scan(chunks if watch is None else _watched(chunks, watch), work,
+                                            scan_max_bytes, lambda: "max_matches" if searcher.full else None)
     stopped = "scan_max_bytes" if why == "cap" else why
     more: dict[str, Any] = {"utf16": _looks_utf16(bytes(head))}
     if count_only or distinct:
@@ -5537,8 +5671,9 @@ RAW_RETRIES = 2
 
 
 def _past_end(exc: CdexpApiError) -> bool:
-    """cdexp's refusal of a raw read at or past the end of the disk or volume (gui/server.py, _past_end)."""
-    return exc.code == "bad_request" and "past its end" in exc.message
+    """cdexp's refusal of a raw read at or past the end of the disk or volume (gui/server.py, _past_end): code
+    past_end since cdexp 9e0c596 (raw-past-end), bad_request with "past its end" before it."""
+    return exc.code == "past_end" or (exc.code == "bad_request" and "past its end" in exc.message)
 
 
 async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadline: float,
@@ -5546,7 +5681,8 @@ async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadlin
     """_raw_chunks, read again from the first byte not received when the download is cut off after bytes arrived
     (cdexp's read_failed), at most RAW_RETRIES times: the chunks are those of one uncut stream. When it is still cut
     (or the time is up), the stream ends with cut["error"] set to cdexp's error, and cut["retries"] counts the reads
-    again. An error before any byte, or one that is not a cut (a timeout: a stall, not a reset), is raised as before."""
+    again. A read timeout after bytes arrived (a stall past client.TIMEOUT) is taken as a cut. An error before any byte,
+    or another code, is raised as before."""
     got = 0
     cut.setdefault("retries", 0)
     stream = _raw_chunks(disk, volume, offset, length)
@@ -5558,7 +5694,8 @@ async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadlin
                     yield chunk
                 return
             except CdexpApiError as exc:
-                if not cut["retries"] and (not got or exc.code != "read_failed"):
+                # A read timeout after bytes came (a stall longer than client.TIMEOUT) ends the stream as a cut does.
+                if not cut["retries"] and (not got or exc.code not in ("read_failed", "timeout")):
                     raise  # nothing received yet, or no cut: as before
                 if _past_end(exc):
                     return  # cdexp: the offset read again is the end, so the cut stream had served it all
@@ -5814,7 +5951,8 @@ async def cdexp_search_bytes(
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
                                 "note": max(SEARCH_BYTES_NOTES.values(), key=len), "not_seen": SEARCH_BYTES_NOT_SEEN,
                                 "recovered_job": "1-" + "9" * 20, "recovered_note": RECOVERED_HINT_NOTE,
-                                "matches": []}) - 200
+                                "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
+                                "source_waiting_note": STALL_WAITING_NOTE, "matches": []}) - 200
     seen = zeros = used = sized = 0
     began = time.monotonic()
     deadline = began + max_seconds
@@ -5840,8 +5978,17 @@ async def cdexp_search_bytes(
         return None
 
     cut: dict[str, Any] = {}
-    fed, ended, why = await _scan(_raw_resumed(disk, volume, begin - history, requested, deadline, cut), work,
-                                  requested, stop)
+    # Backlog (2026-11-12), stalls: a wait for the next chunk ends at max_seconds too, once the search has moved past
+    # start (or the wait is a stall), and what was fed stands, as at a stop between chunks.
+    watch = _Watch(disk, deadline, lambda: min(searcher.next.values()) > begin)
+    try:
+        fed, ended, why = await _scan(_watched(_raw_resumed(disk, volume, begin - history, requested, deadline, cut),
+                                               watch), work, requested, stop)
+    except _StallStop:
+        if min(searcher.next.values()) <= begin:
+            raise ToolError(f"nothing from start on was searched within max_seconds ({max_seconds:g} s): the read "
+                            f"waited {watch.longest:.0f} s for its next bytes{watch.words()}") from None
+        fed, ended, why = seen, False, "max_seconds"
     if "error" in cut:
         # Still cut after the reads again: what was fed stands, as at a max_seconds stop (no final feed: bytes past the
         # cut could change the matches still undecided), so next_start and resume go on exactly. A cut before the
@@ -5890,9 +6037,9 @@ async def cdexp_search_bytes(
     if base is not None:  # offsets here are the volume's; add this for the disk's (check-disk, disk-wide searches)
         result["volume_disk_offset"] = base
     spent = time.monotonic() - began
-    if (scanned >= PACE_MIN_BYTES and spent >= PACE_MIN_SECONDS
+    if (scanned >= PACE_MIN_BYTES and spent >= PACE_MIN_SECONDS and not watch.stalled
             and scanned - zeros >= PACE_NONZERO_MIN * scanned):  # this volume's pace, for the next estimate
-        _search_pace[(disk, volume or "")] = scanned / spent
+        _search_pace[(disk, volume or "")] = scanned / spent  # never one across a stall: it is no pace of the disk
     if stopped == "max_seconds" and scanned:
         # How long the rest would take at this pace: whether to go on, or narrow the range.
         rate = scanned / max(spent, 1e-3)
@@ -5901,9 +6048,11 @@ async def cdexp_search_bytes(
         except (CdexpApiError, CdexpStartError, ToolError):  # an estimate never fails the search
             size = None
         left = (min(range_end, size) if size is not None else range_end) - (begin + scanned)
-        result["bytes_per_second"] = int(rate)
+        if not watch.stalled:  # a rate across a stall says nothing of the rest
+            result["bytes_per_second"] = int(rate)
         if size is not None or length is not None:
-            result["estimated_seconds_left"] = int(max(0, left) / rate) if rate else None
+            if not watch.stalled:
+                result["estimated_seconds_left"] = int(max(0, left) / rate) if rate else None
             # Round 28, item 6: how much of the range this call covered, in numbers only.
             span = (min(range_end, size) if size is not None else range_end) - begin
             result["range_bytes"] = span
@@ -5912,6 +6061,8 @@ async def cdexp_search_bytes(
                                   "are not known yet")
     if stopped:
         result["note"] = SEARCH_BYTES_NOTES[stopped] + (SEARCH_BYTES_COUNT_NOTE if count_only else "")
+    if stopped in ("max_seconds", "read_error"):
+        result.update(watch.fields())
     if owners is not None and matches:
         result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
     if place is not None and matches:
@@ -5977,7 +6128,8 @@ async def _probe_pace(disk: str, volume: str, begin: int, span: int = PROBE_BYTE
             async for chunk in stream:
                 got += len(chunk)
     except TimeoutError:
-        pass
+        if await _source_waiting_now(disk):  # backlog 2026-11-12: cut by an outage's wait, it is no pace
+            return None
     except Exception:  # noqa: BLE001 - an estimate never fails the call
         return None
     finally:
@@ -5987,6 +6139,14 @@ async def _probe_pace(disk: str, volume: str, begin: int, span: int = PROBE_BYTE
             pass
     spent = time.monotonic() - began
     return (got / spent, got) if got >= min(PROBE_MIN_BYTES, length) and spent > 0 else None
+
+
+async def _source_waiting_now(disk: str) -> bool:
+    """Whether cdexp says (disk-source-waiting) that a read of the disk waits out an outage now; never fails. A probe
+    its time cut short then measured the wait, not the disk."""
+    watch = _Watch(disk)
+    await watch.poll()
+    return bool(watch.waiting)
 
 
 # Round 25: under CDEXP_MCP_HIDE_SOURCES an agent could not tell whether "over a network, about 32 minutes" applied to
@@ -6353,6 +6513,9 @@ async def cdexp_search_files(
     next_offset: int | None = None
     fatal: str | None = None
     deadline = time.monotonic() + max_seconds
+    # Backlog (2026-11-12), stalls: a file whose read waits STALL_SECONDS or more for one chunk once max_seconds has
+    # passed stops the run there; that file is not counted, and is read again from next_offset.
+    watch = _Watch(disk, deadline)
 
     def result(stop: str | None) -> dict[str, Any]:
         """The result so far, with its notes as they would read if the run stopped for `stop`."""
@@ -6391,12 +6554,16 @@ async def cdexp_search_files(
         if stop == "max_seconds":  # round 29: how much of the selection the time covered, in numbers only
             out["selection_bytes"] = selection_bytes
             out["coverage"] = _files_coverage(scanned_files, scanned_bytes, len(rows), selection_bytes, offset)
+        if stop == "max_seconds" or fatal:  # a stall stop, or cdexp's read timeout
+            out.update(watch.fields())
         return {**out, "notes": notes} if notes else out
 
     def too_big() -> bool:
         # Sized with the longest stop note, a next_offset and a coverage, any of which the run may still add.
         return _size({**result(LONGEST_STOP), "next_offset": len(rows), "selection_bytes": 1 << 50,
-                      "coverage": _files_coverage(1 << 20, 1 << 50, 1 << 20, 1 << 50, 1 << 20)}) > PAGE_BUDGET
+                      "coverage": _files_coverage(1 << 20, 1 << 50, 1 << 20, 1 << 50, 1 << 20),
+                      "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
+                      "source_waiting_note": STALL_WAITING_NOTE}) > PAGE_BUDGET
 
     for index in range(offset, len(rows)):
         if index >= offset + max_files:
@@ -6429,7 +6596,10 @@ async def cdexp_search_files(
             cap, room = min(scan_max_bytes, left), min(max_matches, max_total_matches - total_matches)
             try:
                 read, reached_end, why, matches, more = await _search_stream(disk, volume, body, patterns, context,
-                                                                             room, cap)
+                                                                             room, cap, watch=watch)
+            except _StallStop:
+                stopped, next_offset = "max_seconds", index
+                break
             except CdexpApiError as exc:
                 if exc.code in FATAL:
                     fatal, stopped, next_offset = _describe(exc), "error", index
@@ -6477,7 +6647,8 @@ async def cdexp_search_files(
             stopped, next_offset = cut_run, index + 1 if index + 1 < len(rows) else None
             break
     spent = time.monotonic() - began
-    if scanned_files >= FILES_PACE_MIN and spent >= PACE_MIN_SECONDS:  # this disk's pace, for the next estimate
+    if (scanned_files >= FILES_PACE_MIN and spent >= PACE_MIN_SECONDS
+            and not watch.stalled):  # this disk's pace, for the next estimate; never one across a stall
         _keep_files_pace(disk, volume, scanned_files, scanned_bytes, spent)
     return result(stopped)
 
@@ -6613,7 +6784,7 @@ async def _probe_files(disk: str, volume: str, rows: list[dict[str, Any]],
                     break
                 files, whole_got, whole_at = files + 1, got, time.monotonic()
     except TimeoutError:
-        pass
+        pass  # a wait the time cut short (an outage's too) is not in `spent`: it ends at the last file read whole
     except Exception:  # noqa: BLE001 - an estimate never fails the call
         return None
     spent = whole_at - began
@@ -6884,7 +7055,8 @@ async def _range_size(disk: str, volume: str, offset: int) -> int | None:
 
 
 async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size: int | None, max_seconds: float,
-                      progress: dict[str, int], fd: int | None = None, whole: bool = False) -> dict[str, Any]:
+                      progress: dict[str, int], fd: int | None = None, whole: bool = False,
+                      watch: _Watch | None = None) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of the spans (offset, length), read in order and joined (also written to fd), or an
     error: never a hash of part of them. One span may stop at the end of the disk or volume; with `whole` (runs),
     each must give exactly its length. max_seconds bounds them all together. progress["bytes"] counts whole
@@ -6897,6 +7069,9 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
         expected = length if size is None else min(length, size - offset)
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
     block = bytearray()
+    # max_seconds already ends a wait for a chunk (asyncio.timeout); the watch polls cdexp during a stall, so that a
+    # timeout can say the source was waiting out an outage (backlog 2026-11-12).
+    watch = watch if watch is not None else _Watch(disk)
 
     async def flush() -> None:
         data = bytes(block)
@@ -6913,7 +7088,7 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     try:
         async with asyncio.timeout(max_seconds):
             for i, (offset, length) in enumerate(spans):
-                stream, got = _raw_chunks(disk, volume, offset, length), 0
+                stream, got = _watched(_raw_chunks(disk, volume, offset, length), watch), 0
                 try:
                     async for chunk in stream:
                         got += len(chunk)
@@ -6930,7 +7105,7 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     except TimeoutError:
         raise ToolError(f"stopped after max_seconds ({max_seconds:g} s) with {progress['bytes'] + len(block)} of "
                         f"{expected} bytes read: a hash of part of a range is not the range's hash, so none is "
-                        "given. Raise max_seconds, or split the range") from None
+                        f"given. Raise max_seconds, or split the range{watch.words()}") from None
     if progress["bytes"] != expected:
         raise ToolError(f"the read ended after {progress['bytes']} of the {expected} bytes in the range: no hash "
                         "is given for an incomplete read")
@@ -6974,24 +7149,26 @@ async def cdexp_hash_range(
 
 
 async def _hash_one(disk: str, volume: str, start: int | None, length: int | None,
-                    runs_given: list[tuple[int, int]] | None, max_seconds: float) -> dict[str, Any]:
+                    runs_given: list[tuple[int, int]] | None, max_seconds: float,
+                    watch: _Watch | None = None) -> dict[str, Any]:
     """cdexp_hash_range's result (without disk and volume) for one range (start, length) or runs: its hashes, or
     an error, never a hash of part of it."""
     if runs_given is None:
         assert start is not None and length is not None
         size = await _range_size(disk, volume, start)
-        got = await _read_range(disk, volume, [(start, length)], size, max_seconds, {"bytes": 0})
+        got = await _read_range(disk, volume, [(start, length)], size, max_seconds, {"bytes": 0}, watch=watch)
         return {"offset": start, "length": length, "size": size, **got,
                 **_short(volume, size, start, length, got["bytes"])}
     size = await _range_size(disk, volume, runs_given[0][0])
     _check_runs(volume, size, runs_given)
-    got = await _read_range(disk, volume, runs_given, size, max_seconds, {"bytes": 0}, whole=True)
+    got = await _read_range(disk, volume, runs_given, size, max_seconds, {"bytes": 0}, whole=True, watch=watch)
     return {"runs": _run_list(runs_given), "length": sum(n for _, n in runs_given), "size": size, **got,
             **_overlaps(runs_given)}
 
 
 HASH_RANGES_MAX, RANGE_LABEL_MAX = 100, 64
-RANGES_ROOM = PAGE_BUDGET - 600  # an item is added only while the page keeps room for the stop note
+# An item is added only while the page keeps room for the stop note, and for source_waiting's (backlog 2026-11-12).
+RANGES_ROOM = PAGE_BUDGET - 600 - len(STALL_WAITING_NOTE) - STALL_TEXT_MAX - 100
 
 
 def _sent_bytes(result: dict[str, Any]) -> int:
@@ -7044,6 +7221,7 @@ async def cdexp_hash_ranges(
     deadline = time.monotonic() + max_seconds
     results: list[dict[str, Any]] = []
     stopped = error = size = None
+    watch = _Watch(disk)  # each item's time is bounded below; this says whether the source was waiting at a stop
 
     def result() -> dict[str, Any]:
         rest = list(range(len(results), len(items)))
@@ -7051,6 +7229,8 @@ async def cdexp_hash_ranges(
                                "items": results, "next_index": len(results) if rest else None, "not_hashed": rest}
         if stopped:
             out["stopped"], out["note"] = stopped, RANGES_STOP[stopped]
+        if stopped in ("max_seconds", "error"):
+            out.update(watch.fields())
         if error:
             out["error"] = error
         return out
@@ -7072,7 +7252,7 @@ async def cdexp_hash_ranges(
             break
         try:
             async with asyncio.timeout(left):
-                got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX)
+                got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch)
         except TimeoutError:
             stopped = "max_seconds"
             break

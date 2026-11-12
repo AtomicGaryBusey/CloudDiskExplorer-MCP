@@ -1286,7 +1286,7 @@ async def test_search_files_stops_when_cdexp_itself_fails(call, monkeypatch):
     _selection(monkeypatch, [{"path": f"/f{i}", "ref": i, "size": 10} for i in range(5)])
     tried = []
 
-    async def stuck(disk, volume, body, *args):
+    async def stuck(disk, volume, body, *args, **_kw):
         tried.append(body["path"])
         raise CdexpApiError(0, "timeout", "cdexp gui did not answer within 600 s")
 
@@ -1301,7 +1301,7 @@ async def test_search_files_starts_no_file_after_max_seconds(call, monkeypatch):
     clock = iter(range(0, 1000, 2))
     monkeypatch.setattr(srv.time, "monotonic", lambda: next(clock))
 
-    async def slow(*args):
+    async def slow(*args, **_kw):
         return 10, True, None, [], {"utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", slow)
@@ -1313,7 +1313,7 @@ async def test_search_files_counts_only_the_matches_it_reports(call, monkeypatch
     _selection(monkeypatch, [{"path": "/a", "ref": 1, "size": 10}, {"path": "/b", "ref": 2, "size": 10}])
     big = {"offset": 0, "encoding": "utf-8", "match": "x", "before": "y" * 6000, "after": "z" * 6000}
 
-    async def many(disk, volume, body, patterns, context, room, cap):
+    async def many(disk, volume, body, patterns, context, room, cap, **_kw):
         return 10, True, None, [dict(big, offset=i) for i in range(room)], {"utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", many)
@@ -1325,7 +1325,7 @@ async def test_search_files_counts_only_the_matches_it_reports(call, monkeypatch
 async def test_a_file_the_total_cut_short_says_its_rest_was_not_searched(call, monkeypatch):
     _selection(monkeypatch, [{"path": "/a", "ref": 1, "size": None}, {"path": "/b", "ref": 2, "size": 10}])
 
-    async def partial(disk, volume, body, patterns, context, room, cap):
+    async def partial(disk, volume, body, patterns, context, room, cap, **_kw):
         return cap, False, "scan_max_bytes", [], {"utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", partial)
@@ -2222,16 +2222,16 @@ async def test_search_bytes_read_errors_that_are_not_a_cut_mid_way_fail_as_befor
         with pytest.raises(srv.ToolError):
             await _search_bytes(pattern="needle")
         assert len(asked) == 1, script
-    # Bytes arrived, then a timeout (a stall, not a reset): not read again.
+    # Bytes arrived, then a timeout (a stall past client.TIMEOUT): since the stall item (backlog 2026-11-12) a cut like
+    # a reset, read again; still cut, the call stops with read_error and goes on from next_start.
     async def stalled(_disk, _volume, offset, length):
         stalled.asked += 1
         yield DISK_CUT[offset:offset + 64]
         raise srv.CdexpApiError(0, "timeout", "cdexp gui did not answer")
     stalled.asked = 0
     monkeypatch.setattr(srv, "_raw_chunks", stalled)
-    with pytest.raises(srv.ToolError, match="did not answer"):
-        await _search_bytes(pattern="needle")
-    assert stalled.asked == 1
+    out = await _search_bytes(pattern="needle")
+    assert stalled.asked == 1 + srv.RAW_RETRIES and out["stopped"] == "read_error" and out["read_error"] == "timeout"
     # Cut again and again before the search got past start (only history read): nothing to go on from, so the error.
     asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [1, 0, 0])
     with pytest.raises(srv.ToolError, match="cut off"):

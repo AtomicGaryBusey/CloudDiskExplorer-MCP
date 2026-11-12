@@ -36,7 +36,7 @@ def _selection(monkeypatch, sizes: list[int], place: str | None = "remote") -> l
     async def select(*_args, **_kwargs):
         return [dict(r) for r in rows], False, True
 
-    async def search_stream(_disk, _volume, body, *_args):
+    async def search_stream(_disk, _volume, body, *_args, **_kw):
         read.append(body["ref"])
         return sizes[body["ref"]], True, None, [], {"utf16": False}
 
@@ -163,7 +163,7 @@ async def test_a_local_run_with_no_raw_pace_is_kept_whole(monkeypatch):
     _selection(monkeypatch, sizes, "local")
     stream = srv._search_stream
 
-    async def timed(disk, volume, body, *args):
+    async def timed(disk, volume, body, *args, **_kw):
         Manual.now += sizes[body["ref"]] / 200e6 + 0.02
         return await stream(disk, volume, body, *args)
 

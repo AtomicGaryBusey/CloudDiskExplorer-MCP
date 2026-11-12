@@ -321,7 +321,7 @@ async def test_usb_portable_devices_pass_through_with_utc_times(call, monkeypatc
 
 
 async def test_a_file_search_carries_the_escape_note(call, monkeypatch):
-    async def stream(*_args):
+    async def stream(*_args, **_kw):
         return 10, True, None, [], {"searcher": None, "utf16": False}
 
     monkeypatch.setattr(srv, "_search_stream", stream)

@@ -167,7 +167,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     not an error but the first of `not_hashed` (their indexes, from `next_index`). A FATAL cdexp error stops
     with `stopped: "error"`. A runs item gives `runs` as a count, and `size` is given once, so 100 items with
     64-character ASCII labels fit in one page (about 36 KB). An item is started only if a hash-sized placeholder
-    fits in `PAGE_BUDGET - 600` (measured as the SDK sends it), and an item whose real result is longer (a
+    fits in `RANGES_ROOM` (`PAGE_BUDGET - 600`, less room for source_waiting since 2026-11-12; measured as the SDK sends it), and an item whose real result is longer (a
     long error) is given back and listed again. Mutation-checked in `tests/test_tools.py`.
   - Not handled: Windows reserved names (`CON`, `NUL.txt`, and so on) in `name` or `folder`. They do not
     matter on macOS or Linux, the only platforms this server runs on.
@@ -386,6 +386,44 @@ before relying on it. When it was created, it matched an independent `ast` count
   (the script is `item2/mutate.py` in the session scratchpad; it restores in `finally`, on SIGTERM too, and compares
   the copy with the intended server.py). The new direct tests are `test_search_bytes_*` beside `_scripted_disk` in
   `tests/test_tools.py`; test_textutil.py needed none (the Searcher is unchanged and fed as one stream).
+- **Backlog (2026-11-12): raw-read stalls** (cdexp 41cd476 raw-outage-wait; 722dce2 and a2e0d67 disk-source-waiting).
+  cdexp now waits out an outage of the source in the middle of a raw download (15, 30, 60, 120 s; no wait begun that
+  would end past 240 s), sending nothing: up to about 400 s with no byte, under client.TIMEOUT's 600 s. Before, only
+  `_read_range` (hash_range, hash_ranges, export_range) bounded a wait for a chunk (asyncio.timeout); search_bytes checked
+  max_seconds between chunks and search_files between files, so both waited a stall out.
+  - `_watched(stream, _Watch)` reads a stream in a task of its own (a queue of one) and looks at each wait for a chunk
+    every `STALL_SLICE` (0.5 s), on `_stall_clock` (time.monotonic taken at import: tests that drive time.monotonic for
+    deadlines drive the event loop's clock too, and every wait looked like a stall). From `STALL_SECONDS` (15) on it
+    polls GET /api/disks/{disk} (`_Watch.poll`: only where cdexp declares disk-source-waiting, at most every
+    `STALL_POLL_SECONDS` (5), each within `STALL_POLL_TIMEOUT` (3 s), any error ignored; the text `_scrub_all`ed and cut
+    to 300 characters, cleared when a chunk comes). `_Watch.due` ends the wait with `_StallStop` once the deadline passed
+    and either the read moved on (`moved`) or the wait is a stall, so a slow first chunk under 15 s still makes progress.
+  - search_bytes: its wait ends at max_seconds once the search moved past start; what was fed stands, as at a stop between
+    chunks (no final feed; next_start and resume exact). A stall before that is an error naming the wait. A read timeout
+    after bytes came is a cut in `_raw_resumed` (read again within the same rules; still cut: `stopped: "read_error"`,
+    `read_error: "timeout"`). A stop at max_seconds or read_error while the poll said so gives `source_waiting: true`,
+    `source_waiting_text` and STALL_WAITING_NOTE; bytes_per_second and estimated_seconds_left are left out after a stall.
+    `_past_end` also reads cdexp 9e0c596's `past_end` code (it had only matched the older bad_request text, so a read again
+    at the disk's end had become a read_error against current cdexp).
+  - search_files: each file's stream is watched with the call's deadline and the stall rule only (a flowing file still
+    finishes past max_seconds, as before); a stall past it stops the run at that file (`max_seconds`, next_offset the
+    file, not counted: read again whole). source_waiting at a max_seconds stop or a FATAL error. `_search_stream` takes
+    `watch` (the tests' fakes of it take `**_kw` now).
+  - hash_range, export_range: the timeout's error text ends with `(source_waiting: true: TEXT; NOTE)` (`_Watch.words`);
+    hash_ranges: one watch for the call, fields at a max_seconds or error stop; RANGES_ROOM keeps their room.
+  - Paces: none kept across a wait of 15 s or more (`watch.stalled`) for `_search_pace`, `_files_run` and `_file_seconds`.
+    `_probe_pace` (at most 3 s, so it never sees a stall) returns None when its time cut it short while cdexp says
+    source_waiting (`_source_waiting_now`). `_probe_files` needed nothing (its time ends at the last file read whole).
+    `_prefetch_pace` already refused a job with reads_recovered (test_r1110c_review).
+  - Tests: `tests/test_stall.py` (real waits, the stall constants patched down; a fake disk route giving source_waiting).
+    Mutation-checked: 57 mutants, all killed (a first run of 58 left 5: four got tests, and `poll`'s `force` was dead,
+    a new watch polling at once anyway, so it was removed; the script is `item3/mutate.py` in the session scratchpad).
+    `_watched` asks the stream for a chunk only when the reader wants one (no read ahead): a first version read one
+    chunk ahead, and a cut that came after max_seconds was taken as a max_seconds stop. test_tools' timeout-after-bytes
+    case now expects read_error (it had asserted no read again).
+  - Not done: `_range_size`'s 1-byte read and the raw-ticket POST before a stream are not bounded by max_seconds (the
+    bytes route does not wait out outages, but can wait on a volume's lock that a waiting raw read holds); cdexp_search_file
+    (no max_seconds) and cdexp_read_file are not watched; hash and export do not read again from a cut.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
