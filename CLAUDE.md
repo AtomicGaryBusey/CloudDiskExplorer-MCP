@@ -917,6 +917,39 @@ before relying on it. When it was created, it matched an independent `ast` count
     read_file and read_files now stream through, instead of `client.download` (test_tools' `_downloads` too).
   - Not done: a read_file or read_files still cut returns the error, not the bytes read before the cut; cdexp_hash_files
     and the type and capture reads do not read on from a cut.
+- **Backlog (2026-11-12): paces and partial reads** (backlog items 44 and 45; cdexp fc58473, features nonzero-bytes-read
+  and outage-waited-seconds; `tests/test_item44.py`; 47 mutants, all killed after one survivor got a case (read_files'
+  unresumable cut) and one was shown equivalent (`_pace_spoiled`'s waited <= spent: a wait past the job's time is past
+  the share too, since every keeper's time is positive), whose dead check was removed; the script is `item44/mutate.py`
+  in the session scratchpad, run on a copy of the repository).
+  - Item 44, bytes_read: where cdexp declares nonzero-bytes-read, `_keep_nonzero_pace` divides the summary's `bytes_read`
+    (a non-negative integer, never a boolean; else the span as before) by the time, and PACE_MIN_BYTES applies to it.
+    The share not zero keeps the span's denominator.
+  - Item 44, waited jobs (**decision**): no pace is taken from time less `outage_waited_seconds`. cdexp counts only the
+    clock time in which a read waited, and the job's other work can go on meanwhile (a prefetch thread waits, the reader
+    does not), so time less waits is a lower bound on the time with no outage, and a pace from it errs fast by a factor
+    no field bounds: wrong for a cost gate. The whole time is an upper bound, so a pace from it errs slow only, by at most
+    time / (time - waited). So where cdexp declares outage-waited-seconds (absent means 0), a prefetch, lnk or
+    nonzero-map job keeps its pace from its whole time where the wait is at most `WAITED_SHARE_MAX` (0.25) of it: slow by
+    at most a third, never fast (`_pace_spoiled`, `waits_known`, asked by `_finished` per kind). A longer wait, a value
+    that is not a non-negative number, or reads_recovered on a cdexp without the feature (waits of unknown length) give
+    no pace, as before; read_failures always gives none.
+  - Item 45: cdexp_read_file and cdexp_read_files still cut after the reads on, or cut where they cannot be read on (no
+    download-range, a variant), give the bytes before the cut (`_partial_read`): `partial`, `read_error` (cdexp's code,
+    else "unknown"), `read_error_message`, `cut_at` (the file offset of the first byte not read) and `truncated` null,
+    with PARTIAL_READ_NOTE (read_file) or PARTIAL_READ_SHORT (an item). A cut before any byte of the window asked for
+    (a skipped offset) is raised as before; an older cdexp's range whose end is not known keeps truncated null and
+    truncated_note, not partial. `raise_cut="always"` had no other caller and is gone.
+  - Item 45: cdexp_hash_files (for at most HASH_RESUME_SECONDS, 3600 s, from each file's start: it has no max_seconds),
+    cdexp_file_types' path items (within the call's max_seconds) and the capture check (`_captures_among`, at most
+    CHECK_RESUME_SECONDS, 30 s) read a cut download on through `_download_resumed` (`read_retries` on hash and type
+    items). Still cut, not resumable, or read on with the end not known (no download-range-to-eof), `cut["error"]` is
+    raised after the stream: no hash or type of part of a file, and an unknown capture check. cdexp_server_info gives
+    `reads_on_note` (SERVER_READS_ON_NOTE) where cdexp's features (a list) lack download-range-to-eof.
+  - Tests updated: test_item42's three still-cut read_file and read_files cases now expect the partial result.
+  - Not done: the probes (`_probe_files`, `_probe_pace`) do not read on from a cut, by design: a cut means the source is
+    not answering at its pace, so no pace is kept from it. A read_file whose max_seconds runs out mid-read still returns
+    nothing (a time-out, not a cut).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

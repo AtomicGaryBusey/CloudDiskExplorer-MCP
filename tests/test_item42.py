@@ -204,17 +204,19 @@ async def test_read_file_cut_without_the_feature_says_the_end_is_not_known(monke
     assert out["data"] == LONGER[:SIZE].decode()
 
 
-async def test_read_file_still_cut_is_an_error(monkeypatch):
+async def test_read_file_still_cut_gives_the_bytes_before_the_cut(monkeypatch):
+    # Backlog item 45: was an error; now the bytes before the cut, marked partial.
     _file(monkeypatch, LONGER, SIZE, 16, [3, 0, 0])
-    with pytest.raises(srv.ToolError, match=r"\[read_failed\]"):
-        await _read_file()
+    out = await _read_file()
+    assert out["bytes"] == 48 and out["partial"] is True and out["read_error"] == "read_failed"
+    assert out["truncated"] is None and out["cut_at"] == 48 and out["data"] == LONGER[:48].decode()
 
 
 @pytest.mark.parametrize("features,variant", [((), ""), (EOF_FEATURES, "raw")])
 async def test_read_file_cut_is_not_read_on_without_download_range_or_with_a_variant(monkeypatch, features, variant):
     asked = _file(monkeypatch, LONGER, SIZE, 16, [3], features=features)
-    with pytest.raises(srv.ToolError, match=r"\[read_failed\]"):
-        await _read_file(variant=variant)
+    out = await _read_file(variant=variant)
+    assert out["partial"] is True and out["bytes"] == 48 and "read_retries" not in out
     assert asked == [(None, None)]
 
 
@@ -272,10 +274,11 @@ async def test_read_files_cut_without_the_feature_says_the_end_is_not_known(monk
     assert item["truncated_note"] == srv.RANGE_END_UNKNOWN_SHORT
 
 
-async def test_read_files_still_cut_is_that_items_error(monkeypatch):
+async def test_read_files_still_cut_gives_that_items_bytes_before_the_cut(monkeypatch):
     _file(monkeypatch, LONGER, SIZE, 16, [3, 0, 0])
     out = await srv.cdexp_read_files(disk="d", volume="0", paths=["/f"], max_bytes_each=4096)
-    assert "error" in out["items"][0]
+    [item] = out["items"]
+    assert "error" not in item and item["partial"] is True and item["bytes"] == 48 and item["cut_at"] == 48
 
 
 # -- search_files -------------------------------------------------------------------------------------------------
