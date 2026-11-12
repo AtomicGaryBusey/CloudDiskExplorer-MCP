@@ -224,6 +224,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "xfs-deleted": frozenset({"no_hash"}),
     "xfs-log": frozenset({"no_hash"}),
     "yara": frozenset({"rules", "name", "under", "exclude", "deleted", "max_size", "max_bytes", "timeout"}),
+    # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
+    "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs"}),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -256,7 +258,8 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "srum": "266f902", "tasks": "f309005", "tcc": "092b70e", "biome": "4a1d6bd", "quarantine": "3af6fff",
                "fsevents": "e2139f7", "persistence": "2f486ad", "installs": "8c37a46", "recent": "10c912a",
                "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
-               "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee"}
+               "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
+               "nonzero-map": "fd6040e"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
@@ -296,7 +299,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "burns": ["csv", "json"], "hashset": ["csv", "json"],
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
-                                          "xfs-log", "yara", "mail-diff")},
+                                          "xfs-log", "yara", "mail-diff", "nonzero-map")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -313,7 +316,7 @@ AnalysisKind = Literal[
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
-    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff",
+    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -9085,6 +9088,11 @@ async def cdexp_triage(disk: Disk, volume: Volume) -> dict[str, Any]:
         suggestions += [line for feature, line in TRIAGE_LINUX_NEWER if feature in declared]
     suggestions += ["check-disk, disk-level (data outside every partition: a reformatted or repartitioned disk "
                     "leaves earlier file systems there)"]
+    try:  # backlog item 12: on any file system, where cdexp declares it
+        if "nonzero-map" in (await _features() or []):
+            suggestions.append(TRIAGE_NONZERO)
+    except (CdexpApiError, CdexpStartError):
+        pass
     # An empty or nearly empty FAT index is where a reformat shows: say so first, not only in suggested_analyses.
     hint: dict[str, str] = {}
     if fs_type == "fat":
@@ -9305,6 +9313,8 @@ TRIAGE_LINUX_NEWER = (
     ("network-linux", "cdexp_network (host name, configured interfaces, DHCP leases with their times, resolvers, "
                       "hosts; a tool, not an analysis)"),
 )
+TRIAGE_NONZERO = ("nonzero-map (where anything is written on the volume at all, in or out of the file system: wiped or "
+                  "never-written space shows as gaps; reads the whole volume, no index needed)")
 TRIAGE_LINUX = ["logins (Linux wtmp, btmp, utmp, lastlog)",
                 "text-logs (syslog, auth.log, Apache: each line's time in UTC; read year_from)",
                 "cdexp_accounts (Linux users, groups, sudo rules; a tool, not an analysis)"]
@@ -9450,6 +9460,54 @@ def _check_free_search(options: dict[str, Any]) -> None:
     limit = options.get("max_bytes")
     if limit is not None and not (isinstance(limit, int) and not isinstance(limit, bool) and limit >= 1):
         raise _option_error("free-search max_bytes: a whole number of bytes, at least 1", limit)
+
+
+# Backlog item 12 (cdexp fd6040e, feature nonzero-map): start, min_run, granularity and max_runs, each a number of bytes
+# or a string (decimal, or hex with 0x), read as cdexp's rawread.parse_number reads them (None or "" is the default);
+# then nonzero.scan's checks, which cdexp makes only once the job runs (the job then fails): granularity a power of two
+# from 512 bytes to 1 MiB, min_run at least it, start a multiple of it. max_runs is not refused: cdexp holds it to 1 to
+# 100,000 itself. start within the volume is left to cdexp, which knows the volume's size.
+NONZERO_DEFAULTS = {"start": 0, "min_run": 1 << 20, "granularity": 4096, "max_runs": 1000}
+NONZERO_GRANULARITY_MIN, NONZERO_GRANULARITY_MAX = 512, 1 << 20  # cdexp's nonzero.MIN_GRANULARITY, MAX_GRANULARITY
+
+
+def _nonzero_number(value: Any) -> int | None:
+    """A nonzero-map option as cdexp's rawread.parse_number reads it (a number, or a string of at most 40 characters
+    once stripped: decimal, or hex with 0x), never negative; None when cdexp would refuse it."""
+    if not isinstance(value, (int, str)):  # a boolean is its text, "True", which int() refuses, as in cdexp
+        return None
+    text = str(value).strip()
+    if len(text) > 40:
+        return None
+    try:
+        number = int(text, 16) if text.lower().startswith("0x") else int(text)
+    except ValueError:
+        return None
+    return number if number >= 0 else None
+
+
+def _check_nonzero(options: dict[str, Any]) -> dict[str, int]:
+    """nonzero-map's options as cdexp checks them; each one's value as a number (its default where not given)."""
+    values: dict[str, int] = {}
+    for key, default in NONZERO_DEFAULTS.items():
+        value = options.get(key)
+        if value is None or value == "":
+            values[key] = default
+            continue
+        number = _nonzero_number(value)
+        if number is None:
+            raise _option_error(f"nonzero-map {key}: a number of bytes, not negative, or a string (decimal, or hex "
+                                "with 0x)", value)
+        values[key] = number
+    granularity = values["granularity"]
+    if not NONZERO_GRANULARITY_MIN <= granularity <= NONZERO_GRANULARITY_MAX or granularity & (granularity - 1):
+        raise ToolError(f"nonzero-map granularity: a power of two from {NONZERO_GRANULARITY_MIN} to "
+                        f"{NONZERO_GRANULARITY_MAX} bytes (1 MiB); default 4096")
+    if values["min_run"] < granularity:
+        raise ToolError("nonzero-map min_run: at least the granularity (default 1 MiB)")
+    if values["start"] % granularity:
+        raise ToolError("nonzero-map start: a multiple of the granularity (a job's next_offset is one)")
+    return values
 
 
 # cdexp 95a06b2 and 5c385bd: hashset takes registered sets by name only (gui/analysis.py; a name is cdexp hashset's
@@ -9818,6 +9876,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             raise _option_error("search-index text: true or false", options["text"])
     if kind == "free-search":
         _check_free_search(options)
+    if kind == "nonzero-map":
+        _check_nonzero(options)
     if kind == "sqlite":
         _check_sqlite(options)
     if kind == "ext-deleted":
@@ -10825,6 +10885,21 @@ _help_more("persistence", (
     "comment and options, for root, every /home user and other homes); all: bool adds the packages' own units; "
     "summary.system linux. Each row has its file's created and modified times: look first for one written at the "
     "time of an intrusion. Commands, keys' comments and options are evidence, shown as written: untrusted."))
+ANALYSIS_HELP["nonzero-map"] = (  # backlog item 12
+    "nonzero-map (feature nonzero-map, cdexp fd6040e+): where anything is written on a volume: the stretches holding "
+    "non-zero bytes. Any volume, with or without a file system, at:OFFSET volumes too, and it needs no index (the "
+    "only analysis that does not). start (default 0, a multiple of granularity), min_run (default 1 MiB), granularity "
+    "(default 4096, a power of two from 512 to 1 MiB, at most min_run), max_runs (default 1000, at most 100,000): each "
+    "a number of bytes, or a string, decimal or hex with 0x. A block of granularity bytes is non-zero when any of its "
+    "bytes is; non-zero blocks are joined across zero gaps shorter than min_run, and a run is listed when it spans at "
+    "least min_run (shorter ones are counted in small_runs and small_bytes, not listed), so a run can hold zeros. "
+    "Columns: offset, length, end (the volume's), disk_offset (null where the volume is not one range of the disk). "
+    "summary: volume_size, volume_disk_offset, scanned_from, scanned_to, runs, run_bytes, small_runs, small_bytes, "
+    "nonzero_blocks, truncated, next_offset. A zero block is never written, wiped, or a file's own zeros alike. It "
+    "reads the whole volume from start: from a source read over a network that costs what downloading it does, so "
+    "over 4 GiB there it is refused with an estimate and a confirm_cost token. At max_runs it stops (truncated), and "
+    "a finished job gives scan_on, the call that goes on from next_offset. A finished job's first page names the raw "
+    "tools for its runs (cdexp_read_bytes, cdexp_search_bytes with start and length) and gives read_first.")
 ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
@@ -11069,6 +11144,7 @@ COST_WAITING = {
                  f"{PREFETCH_MANY} .pf files" + _WAITING_SIZE),
     "doc-meta": ("not started: doc-meta with by_content over the root, /Users or one user's folder reads the first "
                  "bytes of every file there" + _WAITING_SIZE),
+    "nonzero-map": "not started: nonzero-map reads every byte of the volume from start to its end" + _WAITING_SIZE,
 }
 
 
@@ -11132,6 +11208,40 @@ async def _evtx_free_refusal(disk: str, volume: str) -> str | None:
                    else f"at {rate / 1e6:.2f} MB/s over a network"))
     return ("not started: evtx with free: true carves event log chunks from all of the volume's free space" + estimate
             + ". Without free, evtx reads the logs themselves in seconds. To carve them anyway")
+
+
+# Backlog item 12 (cdexp fd6040e): nonzero-map reads the whole volume from start, which over a network costs what
+# downloading it does. Over COST_LARGE from start to the volume's end, on a source not known to be local, it is refused
+# with that size and a time at the raw pace measured on the volume, else SEARCH_NETWORK_RATE; while cdexp waits out an
+# outage (the size not known), with COST_WAITING's words. A size not known otherwise starts it, as the other gates do.
+NONZERO_REFUSED = ("not started: nonzero-map reads every byte of the volume from start to its end, {left} bytes "
+                   "({gib:.1f} GiB): about {when} {pace}. It stops sooner only where max_runs runs are listed "
+                   "first. A later start reads less; cdexp_read_bytes and cdexp_search_bytes read or search one "
+                   "range. To map it anyway")
+
+
+async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
+    """The refusal of nonzero-map over more than COST_LARGE (from start to the volume's end) on a source not known to
+    be local; None otherwise, or when the volume's size is not known (and cdexp is not waiting out an outage)."""
+    if await _disk_place(disk) == "local":
+        return None
+    size = await _volume_extent(disk, volume)
+    if size is None:
+        if await _source_waits(disk):
+            return COST_WAITING["nonzero-map"]
+        try:  # an at:OFFSET volume, or one the layout does not list: its size from a 1-byte read
+            size = await _range_size(disk, volume, 0, time.monotonic() + RANGE_SIZE_ESTIMATE_SECONDS)
+        except (CdexpApiError, CdexpStartError, ToolError):
+            return None
+    start = _nonzero_number(options.get("start")) or 0
+    if size is None or size - start <= COST_LARGE:
+        return None
+    left = size - start
+    measured = _pace(disk, volume)
+    rate = measured or SEARCH_NETWORK_RATE
+    pace = (f"at {rate / 1e6:.2f} MB/s, the pace measured on this volume by an earlier raw search here" if measured
+            else f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
+    return NONZERO_REFUSED.format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
 
 
 LNK_COVERAGE_FEATURE = "lnk-coverage"  # cdexp 98b38d4: lnk all, and the default's covered and elsewhere
@@ -11317,6 +11427,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _diff_hash_refusal(disk, volume, options)
     if kind == "lnk" and options.get("all") is True and volume:
         return await _lnk_all_refusal(disk, volume)
+    if kind == "nonzero-map" and volume:
+        return await _nonzero_refusal(disk, volume, options)
     whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name")
     wide_content = kind == "doc-meta" and options.get("by_content") is True and _exif_wide(options.get("path"))
     if not volume or not ((kind == "journal" and _whole_journal(options))
@@ -11596,7 +11708,7 @@ async def cdexp_run_analysis(
     confirm_cost: Annotated[CostConfirm, Field(description=(
         "A whole journal (none of under, since, until, name, ref, closes_only), exif with no path or over "
         "the root, /Users or one user's folder, or prefetch of a Prefetch folder of over 150 files with no name or "
-        "path, on a volume over 4 GiB, and check-image of a disk over 4 GiB read over a network, is refused as too "
+        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start) over 4 GiB read over a network, is refused as too "
         "slow with a confirm_cost_token: pass that token here to start it with the same options (true is not "
         "enough). Narrowing is quicker"))] = False,
     ctx: Context | None = None,
@@ -11611,7 +11723,7 @@ async def cdexp_run_analysis(
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; srum, tasks (Windows);
     tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS); xfs-deleted,
-    xfs-log (XFS); yara (your rules' text over files); diff (two volumes, required
+    xfs-log (XFS); yara (your rules' text over files); nonzero-map (non-zero ranges of any volume, no index); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
     if kind in NEWER_KINDS:  # an older cdexp has no such kind
@@ -12954,6 +13066,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["execution_note"] = EXECUTION_NOTE
     elif analysis == "zipscan":
         out.update(_zipscan_on(job, page.get("summary")))  # cdexp 46f0ae9, a1f6be6
+    elif analysis == "nonzero-map":  # backlog item 12
+        out.update(_nonzero_next(job.get("disk"), job.get("volume"), rows, page.get("summary")))
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis == "prefetch" and not partial:  # a cancelled job's time a file is not the whole run's
@@ -13045,6 +13159,50 @@ def _zipscan_on(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     return {"scan_on": {"tool": "cdexp_run_analysis",
                         "arguments": {"disk": job["disk"], "volume": job["volume"], "kind": "zipscan", "options": on}},
             "scan_on_note": ZIPSCAN_ON_NOTE}
+
+
+# Backlog item 12 (cdexp fd6040e): nonzero-map's rows are byte ranges of a volume, read by the raw tools: a fixed note
+# naming them, read_first (cdexp_read_bytes on the first run listed, as a hexdump) and, for a map that stopped at
+# max_runs, scan_on (the call that goes on from summary.next_offset, with cdexp's own min_run, granularity and max_runs
+# from the summary: a job started elsewhere gets it too). Never a next_call: a map reads the whole volume.
+NONZERO_NOTE = ("each row is a stretch of the volume holding non-zero bytes: offset and end are the volume's byte "
+                "offsets, disk_offset the disk's (null where the volume is not one range of the disk). A run is "
+                "joined across zero gaps shorter than min_run, so it can hold zeros; a gap says only that its bytes "
+                "are zero (never written, wiped, or a file's own zeros alike). To look inside a run, with this "
+                "volume: cdexp_read_bytes at its offset (64 KiB a call; read_first is that call for the first run "
+                "here), cdexp_file_types with an offset item (what it starts with), cdexp_search_bytes with start its "
+                "offset and length its length (only that run), cdexp_hash_range or cdexp_export_range with the same "
+                "offset and length. With volume empty (the whole disk), give disk_offset instead")
+NONZERO_ON_NOTE = ("this map stopped at max_runs runs (summary.truncated): scan_on goes on from summary.next_offset, "
+                   "where the first run not listed starts, with the same min_run, granularity and max_runs; its rows "
+                   "follow these, none repeated")
+NONZERO_ON_UNKNOWN = ("this map stopped at max_runs runs (summary.truncated): run nonzero-map again with start "
+                      "summary.next_offset and the same min_run, granularity and max_runs")
+NONZERO_READ_FIRST = 4096  # bytes of the first run read_first reads (a hexdump's most)
+
+
+def _nonzero_next(disk: Any, volume: Any, rows: Any, summary: Any) -> dict[str, Any]:
+    """For a nonzero-map job's first page: NONZERO_NOTE, read_first, and scan_on (or its note alone where the place or
+    cdexp's numbers are not known) when the map stopped at max_runs."""
+    out: dict[str, Any] = {"nonzero_note": NONZERO_NOTE}
+    placed = isinstance(disk, str) and isinstance(volume, str) and bool(volume)
+    first = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+    offset, length = _number(first.get("offset")), _number(first.get("length"))
+    if placed and isinstance(offset, int) and offset >= 0 and isinstance(length, int) and length > 0:
+        out["read_first"] = {"tool": "cdexp_read_bytes", "arguments": {
+            "disk": disk, "volume": volume, "offset": offset, "length": min(NONZERO_READ_FIRST, length),
+            "encoding": "hexdump"}}
+    if not (isinstance(summary, dict) and summary.get("truncated") is True):
+        return out
+    numbers = {"start": _number(summary.get("next_offset")),
+               **{key: _number(summary.get(key)) for key in ("min_run", "granularity", "max_runs")}}
+    if placed and all(isinstance(n, int) and n >= 0 for n in numbers.values()):
+        out["scan_on"] = {"tool": "cdexp_run_analysis",
+                          "arguments": {"disk": disk, "volume": volume, "kind": "nonzero-map", "options": numbers}}
+        out["scan_on_note"] = NONZERO_ON_NOTE
+    else:
+        out["scan_on_note"] = NONZERO_ON_UNKNOWN
+    return out
 
 
 # Round 35, item 2: a sticky-notes job's result said it was a finding (sticky_found_note) and the report left it out, as
@@ -15096,6 +15254,14 @@ async def cdexp_job_results(
                                          DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given))
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
     extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
+    if not offset and page.get("analysis") == "nonzero-map":  # backlog item 12: the raw tools for its runs
+        place = _runs.get(tagged)
+        if place is None:
+            try:
+                place = await _job_place(job_id)
+            except (CdexpApiError, CdexpStartError, ToolError):
+                place = (None, None)
+        extra.update(_nonzero_next(place[0], place[1], rows, page.get("summary")))
     if read_as_from is not None and end < count:  # review of the r1110 change (2): where this page goes on from
         _read_as_next.setdefault(_where_page_key(tagged, where, 0)[:2], {})[end] = read_as_from
         while len(_read_as_next) > WHERE_PAGES_MAX:
@@ -16107,7 +16273,8 @@ DIFF_NARROW_NOTE = ("a diff of thousands of rows: run it again narrowed, with un
 
 # Round 20: fat-orphans on an at: volume that check-disk had just named failed as not indexed.
 AT_INDEX_FIRST = ("Index it first (cdexp_index_volume with that volume): cdexp_ls, cdexp_find and every "
-                  "cdexp_run_analysis kind of a volume (fat-orphans included) need its index")
+                  "cdexp_run_analysis kind of a volume (fat-orphans included) need its index, but nonzero-map (where "
+                  "cdexp declares it), which maps the volume's non-zero ranges with no index and no file system")
 # cdexp's notes are written for its CLI and GUI API; what each of their pointers is with this server's tools.
 CLI_WORDS = {
     "--extract": "\"export them with --extract\": cdexp_export_range with a region's offset and length",

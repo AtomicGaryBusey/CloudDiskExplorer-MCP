@@ -578,6 +578,35 @@ before relying on it. When it was created, it matched an independent `ast` count
   pass, and the offer then stands until a later decision finds the job done. Not done: other evtx offers on a copy
   (a whole evtx reads every log; no options) keep the file rule only; an internal job is still listed by
   cdexp_list_jobs (marked, not hidden); the job would block cdexp_clear_jobs for its few seconds while it runs.
+- **Backlog (2026-11-12): nonzero-map** (backlog item 12; cdexp fd6040e, feature nonzero-map; `tests/test_nonzero1112.py`;
+  41 mutants: 40 killed, and one equivalent (no boolean check: a boolean's text, "True", is refused by int()), whose
+  dead check was removed; the script is `item12/mutate.py` in the session scratchpad). A map of the stretches of a volume
+  holding non-zero bytes, on any volume (no file system, at:OFFSET), and the only analysis that needs no index.
+  - The kind: NEWER_KINDS (`_require`d), ANALYSIS_OPTIONS equal to cdexp's KINDS less format and output (the test reads
+    cdexp's analysis.py), RESULT_FORMATS csv and json. `_check_nonzero` checks start, min_run, granularity and max_runs as
+    cdexp does (`_nonzero_number`: rawread.parse_number's reading, None or "" the default, `_given` errors), then
+    nonzero.scan's checks, which cdexp makes only once the job runs: granularity a power of two from 512 to 1 MiB,
+    min_run at least it, start a multiple of it. max_runs is not refused (cdexp holds it to 1..100,000); start within
+    the volume is cdexp's.
+  - No index: nothing here asked for one before an analysis (cdexp's 409 not_indexed only); AT_INDEX_FIRST, which said
+    every volume kind needs the index (and rides on check-disk's next and CLI_WORDS' -v at:), now excepts nonzero-map.
+  - Cost gate (`_nonzero_refusal`, in `_too_costly`): from start to the volume's end over COST_LARGE, on a source not
+    known to be local (`_disk_place` not "local"), refused with a confirm_cost token (bound to the options), the bytes
+    and a time at the raw pace measured on that volume (`_pace`), else SEARCH_NETWORK_RATE (NONZERO_REFUSED). The size
+    is `_volume_extent` (a listed volume, or an at:OFFSET:SIZE label), else a 1-byte read bounded by
+    RANGE_SIZE_ESTIMATE_SECONDS (an at:OFFSET volume); while the source waits, COST_WAITING["nonzero-map"] and no read.
+    A size not known otherwise starts it, as the other gates do.
+  - Next tools (`_nonzero_next`, on the finished job and on cdexp_job_results' page at offset 0, its place from `_runs`
+    else `_job_place`): NONZERO_NOTE (the rows are the volume's offsets, disk_offset the disk's; runs can hold zeros;
+    cdexp_read_bytes, cdexp_file_types, cdexp_search_bytes with start and length, cdexp_hash_range, cdexp_export_range),
+    `read_first` (cdexp_read_bytes on the first row, up to 4096 bytes as a hexdump), and for a map with
+    summary.truncated true, `scan_on` (cdexp_run_analysis from summary.next_offset with cdexp's own min_run, granularity
+    and max_runs from the summary, so a job started elsewhere gets it too; else NONZERO_ON_UNKNOWN), hoisted on the
+    started result through ZIPSCAN_TOP's keys. No next_call to nonzero-map, and none from its rows.
+  - Help (ANALYSIS_HELP), the run_analysis description, the confirm_cost field, a triage line on every file system where
+    declared (TRIAGE_NONZERO), and the README row.
+  - Not done: no search_bytes ready call (it needs a pattern, which is the agent's); a size not known (not waiting) is
+    no refusal; the refusal's pace is the raw search's, not one measured from a finished nonzero-map job (none kept).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
