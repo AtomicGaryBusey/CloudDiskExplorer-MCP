@@ -156,7 +156,8 @@ def test_a_refusal_carries_retry_after_into_the_stall_note(after):
 def test_the_room_kept_for_the_note_is_its_longest():
     longest = srv._stall_note(srv.RETRY_AFTER_MAX)
     assert srv.STALL_WAITING_NOTE_MAX == longest and len(longest) > len(srv.STALL_WAITING_NOTE)
-    assert srv.RANGES_ROOM == srv.PAGE_BUDGET - 600 - len(longest) - srv.STALL_TEXT_MAX - 100
+    assert srv.RANGES_ROOM == (srv.PAGE_BUDGET - 600 - len(longest) - srv.STALL_TEXT_MAX - 100
+                               - len(srv.READ_WAITED_MAX) - 60)  # batch B, item 41: read_waited_seconds too
 
 
 async def test_search_files_stopped_by_a_refusal_says_when(monkeypatch):

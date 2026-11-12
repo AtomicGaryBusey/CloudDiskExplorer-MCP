@@ -202,6 +202,10 @@ def _download(monkeypatch, data: bytes, chunk: int = 16, at: dict | None = None,
     monkeypatch.setattr(srv, "_text_logs_note", no_note)
 
 
+async def _older_cdexp():
+    return []  # no download-range: a cut is not read on (batch B, item 14, reads on where it is declared)
+
+
 async def _search_file(**kw):
     args = dict(disk="d", volume="0", path="/f", pattern="needle", regex=False, multiline=True, dotall=False,
                 case_sensitive=False, encodings=["utf-8"], ref=None, stream="", variant="", max_matches=50, context=4,
@@ -271,6 +275,7 @@ async def test_a_ticket_that_does_not_come_is_bounded(monkeypatch, quick):
 
 @pytest.mark.parametrize("code", ["read_failed", "timeout"])
 async def test_a_cut_after_bytes_gives_what_was_decided(monkeypatch, code):
+    monkeypatch.setattr(srv, "_features", _older_cdexp)
     # The cut comes after chunk 21 (352 bytes): the needle at 341 ends at 347, within the hold of the cut: left out.
     _download(monkeypatch, DISK, cut_at=22, cut=code)
     out = await _search_file()
@@ -280,6 +285,7 @@ async def test_a_cut_after_bytes_gives_what_was_decided(monkeypatch, code):
 
 
 async def test_a_cut_stays_a_read_error_when_the_last_feed_fills_max_matches(monkeypatch):
+    monkeypatch.setattr(srv, "_features", _older_cdexp)
     # The match at 285 waits for its 48 bytes of after-context when the cut comes at 304; the final feed gives it, and
     # fills max_matches: the stop is still the cut's.
     _download(monkeypatch, DISK, cut_at=19)
@@ -288,6 +294,7 @@ async def test_a_cut_stays_a_read_error_when_the_last_feed_fills_max_matches(mon
 
 
 async def test_a_cut_far_from_a_match_keeps_it(monkeypatch):
+    monkeypatch.setattr(srv, "_features", _older_cdexp)
     _download(monkeypatch, DISK, cut_at=24)  # 384 bytes: both needles decided
     out = await _search_file()
     assert out["stopped"] == "read_error" and [m["offset"] for m in out["matches"]] == [285, 341]

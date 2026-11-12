@@ -2016,7 +2016,7 @@ async def _chain(disk_size: int, cut: bool = False, **kw):
         out = await _again_if_cut(cut, start=start, resume=resume, **kw)
         if out is None:
             continue
-        assert out["stopped"] != "read_error" or (cut and out["read_retries"] == srv.RAW_RETRIES)
+        assert out["stopped"] != "read_error" or (cut and srv.RAW_RETRIES <= out["read_retries"] <= srv.RAW_CUTS_MAX)
         assert all(start <= m["offset"] and (length is None or m["offset"] < start + length) for m in out["matches"])
         assert all(m["offset"] % kw.get("align", 1) == 0 for m in out["matches"])
         assert out["bytes_scanned"] <= (length or srv.SEARCH_BYTES_MAX)
@@ -2188,27 +2188,28 @@ async def test_search_bytes_reads_again_from_the_first_byte_not_received(monkeyp
         out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
         assert out["stopped"] == "read_error" and len(asked) == 3 and _found(out) == [(285, "utf-8")], refusal
     # The code is given only as cdexp's identifier: never other text.
-    _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 1, (0, "Not a code", "x")])
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 0, (0, "Not a code", "x")])
     out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
     assert out["stopped"] == "read_error" and "read_error" not in out
 
 
 async def test_search_bytes_still_cut_stops_with_read_error_and_goes_on_exactly(monkeypatch):
-    # Cut every time: after two reads again, the call gives what it found, and next_start and resume go on exactly.
-    asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 1, 1])
+    # Cut every time, before a byte (batch B, item 15: a read again that brings bytes starts the count again): after
+    # two reads again in a row with none, the call gives what it found, and next_start and resume go on exactly.
+    asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 0, 0])
     out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
     assert len(asked) == 1 + srv.RAW_RETRIES and out["stopped"] == "read_error" and not out["reached_end"]
     assert out["read_retries"] == srv.RAW_RETRIES and out["read_error"] == "read_failed"
     assert out["note"] == srv.SEARCH_BYTES_NOTES["read_error"] and "next_start" in out["note"]
-    # 19 + 1 + 1 chunks: 336 bytes. The first needle is decided and reported, the second (at 341) not yet seen.
-    assert _found(out) == [(285, "utf-8")] and out["bytes_scanned"] == 336
-    assert out["next_start"] == 336 - len("needle") + 1 and out["resume"] == f"utf-8={out['next_start']}"
+    # 19 chunks: 304 bytes. The first needle is decided and reported, the second (at 341) not yet seen.
+    assert _found(out) == [(285, "utf-8")] and out["bytes_scanned"] == 304
+    assert out["next_start"] == 304 - len("needle") + 1 and out["resume"] == f"utf-8={out['next_start']}"
     _scripted_disk(monkeypatch, DISK_CUT, 16, [])
     rest = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4, start=out["next_start"],
                                resume=out["resume"])
     assert _found(rest) == [(341, "utf-8")] and rest["reached_end"]
     # Every time, count_only too: the counts summed are the whole disk's.
-    _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 1, 1])
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 0, 0])
     first = await _search_bytes(pattern="needle", encodings=["utf-8"], count_only=True, context=4)
     assert first["stopped"] == "read_error" and first["counts"] == {"utf-8": 1}
     _scripted_disk(monkeypatch, DISK_CUT, 16, [])
@@ -2228,12 +2229,14 @@ async def test_search_bytes_read_errors_that_are_not_a_cut_mid_way_fail_as_befor
     # a reset, read again; still cut, the call stops with read_error and goes on from next_start.
     async def stalled(_disk, _volume, offset, length):
         stalled.asked += 1
-        yield DISK_CUT[offset:offset + 64]
+        yield DISK_CUT[offset:offset + 4]  # batch B, item 15: 4 bytes a read, so RAW_CUTS_MAX ends it first
         raise srv.CdexpApiError(0, "timeout", "cdexp gui did not answer")
     stalled.asked = 0
     monkeypatch.setattr(srv, "_raw_chunks", stalled)
     out = await _search_bytes(pattern="needle")
-    assert stalled.asked == 1 + srv.RAW_RETRIES and out["stopped"] == "read_error" and out["read_error"] == "timeout"
+    # Each read again brought bytes (batch B, item 15): read on until RAW_CUTS_MAX reads again in all.
+    assert stalled.asked == 1 + srv.RAW_CUTS_MAX and out["read_retries"] == srv.RAW_CUTS_MAX
+    assert out["stopped"] == "read_error" and out["read_error"] == "timeout"
     # Cut again and again before the search got past start (only history read): nothing to go on from, so the error.
     asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [1, 0, 0])
     with pytest.raises(srv.ToolError, match="cut off"):

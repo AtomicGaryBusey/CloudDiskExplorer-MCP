@@ -37,7 +37,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
@@ -4870,6 +4870,12 @@ FIND_PAST_END_NOTE = ("offset {offset} is past the last of the {n} entries this 
                       "(exclude, under, pattern, deleted, noise) does not carry over. Start at offset 0")
 
 
+READ_FILE_SECONDS, READ_FILE_SECONDS_MAX = 300, 3600  # backlog item 41
+READ_FILE_TIMEOUT = ("the file was not read within {seconds} s (max_seconds), so nothing is returned: another read of "
+                     "this disk may hold its volume (a cdexp before a8fe9d0 queues a read behind one that waits out an "
+                     "outage of the disk's source). Try again in a few minutes, or raise max_seconds")
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_read_file(
@@ -4896,6 +4902,8 @@ async def cdexp_read_file(
     tail: Annotated[bool, Field(description=(
         "Read the last max_bytes bytes instead (a log's newest lines); offset in the result says where they "
         "start. Not with offset or a variant; cdexp 1f42e31+"))] = False,
+    max_seconds: Annotated[int, Field(ge=1, le=READ_FILE_SECONDS_MAX, description=(
+        "Give up after this many seconds (default 300), with nothing returned"))] = READ_FILE_SECONDS,
 ) -> dict[str, Any]:
     """Read part of a file's contents (or an NTFS alternate data stream). Text that is valid UTF-8 comes back
     as text, anything else as base64, except an executable's start (ELF, PE, Mach-O), which comes back as its
@@ -4919,21 +4927,29 @@ async def cdexp_read_file(
         body["stream"] = stream
     if variant:
         body["variant"] = variant
-    if tail:  # where the last max_bytes start, so offset (and the strings and hex offsets) are the file's own
-        entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
-                                    params={"path": path, "ref": body.get("ref")})
-        size = (entry.get("streams") or {}).get(stream) if stream else entry.get("size")
-        offset = max(0, int(size) - max_bytes) if str(size).isdigit() else 0
-    ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
-    segments = ("disks", disk, "volumes", volume, "download")
     told: dict[str, str] = {}  # the download's response headers, for slack (cdexp 84ef539: X-Cdexp-Slack)
-    if ranged:  # one byte past max_bytes says whether the file goes on
-        data, more = await client.download(segments, ticket, 0, max_bytes,
-                                           params={"offset": offset, "length": max_bytes + 1})
-    else:
-        layout = variant == "slack" and "slack-layout" in (await _features() or [])
-        data, more = await client.download(segments, ticket, offset, max_bytes,
-                                           **({"headers": told} if layout else {}))
+    layout = variant == "slack" and "slack-layout" in (await _features() or [])
+    # Backlog item 41: the entry, the ticket and the download are bounded together by max_seconds, as _bytes_within
+    # bounds a bytes read: a cdexp before a8fe9d0 queues the download behind a raw read that waits out an outage.
+    try:
+        async with asyncio.timeout(max_seconds):
+            if tail:  # where the last max_bytes start, so offset (and the strings and hex offsets) are the file's own
+                entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
+                                            params={"path": path, "ref": body.get("ref")})
+                size = (entry.get("streams") or {}).get(stream) if stream else entry.get("size")
+                offset = max(0, int(size) - max_bytes) if str(size).isdigit() else 0
+            ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+            segments = ("disks", disk, "volumes", volume, "download")
+            if ranged:  # one byte past max_bytes says whether the file goes on
+                data, more = await client.download(segments, ticket, 0, max_bytes,
+                                                   params={"offset": offset, "length": max_bytes + 1})
+            else:
+                data, more = await client.download(segments, ticket, offset, max_bytes,
+                                                   **({"headers": told} if layout else {}))
+    except TimeoutError:
+        watch = _Watch(disk)
+        await watch.poll()
+        raise ToolError(READ_FILE_TIMEOUT.format(seconds=max_seconds) + watch.words()) from None
     # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
     out = {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
            "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more,
@@ -6213,9 +6229,65 @@ SEARCH_FILE_NOTES = {
     "max_seconds": ("stopped at max_seconds after scanned_bytes without reaching the end; raise max_seconds. No match "
                     "in the part read says nothing about the rest"),
     "read_error": ("stopped at a read error: the download was cut off after scanned_bytes (read_error is cdexp's code), "
-                   "and every match decided before the cut is reported; nothing after it is known. Search again (a "
-                   "source read over a network can answer again shortly)"),
+                   "and every match decided before the cut is reported; nothing after it is known. Where cdexp reads a "
+                   "file from an offset (download-range, no variant), it was read on from the cut until reads again in "
+                   "a row brought no byte, the reads again ran out, or max_seconds passed (read_retries). Search again "
+                   "(a source read over a network can answer again shortly)"),
 }
+
+
+async def _ranged_download(disk: str, volume: str, body: dict[str, Any], offset: int) -> AsyncIterator[bytes]:
+    """A file's download from byte `offset` on (cdexp's download-range), through a ticket of its own."""
+    ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+    stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket, params={"offset": str(offset)})
+    try:
+        async for chunk in stream:
+            yield chunk
+    finally:
+        await stream.aclose()
+
+
+async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket: str, deadline: float,
+                            cut: dict[str, Any], resumable: Callable[[], Awaitable[bool]]) -> AsyncIterator[bytes]:
+    """Backlog item 14 (batch B): a file's download (the ticket's), read on from the first byte not received when it is
+    cut off after bytes came (read_failed, or the client's read timeout), with _raw_resumed's rules: the chunks are those
+    of one uncut download, so a Searcher fed them sees the whole file. Only where `resumable()`, asked at the first cut
+    (cdexp declares
+    download-range and no variant is read: cdexp refuses a range with one, and an older cdexp ignores the offset and sends
+    the file from its start, which would feed its first bytes twice). A read again from the file's end gets no byte
+    (cdexp's range stops at the file's size), which is the end. Still cut, or not resumable, the stream ends with
+    cut["error"] set. An error of the first download before any byte, or another code, is raised as before."""
+    got = since = streak = 0
+    again = False
+    can: bool | None = None
+    cut.setdefault("retries", 0)
+    stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+    try:
+        while True:
+            try:
+                async for chunk in stream:
+                    got += len(chunk)
+                    since += len(chunk)
+                    yield chunk
+                return
+            except CdexpApiError as exc:
+                if not again and (not got or exc.code not in ("read_failed", "timeout")):
+                    raise
+                if since:
+                    streak = 0
+                if can is None:
+                    can = await resumable()
+                if not can or exc.code == SOURCE_WAITING or streak >= RAW_RETRIES \
+                        or cut["retries"] >= RAW_CUTS_MAX or time.monotonic() > deadline:
+                    cut["error"] = exc
+                    return
+            await stream.aclose()
+            cut["retries"] += 1
+            streak += 1
+            again, since = True, 0
+            stream = _ranged_download(disk, volume, body, got)
+    finally:
+        await stream.aclose()
 
 
 async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns: list[textutil.Needle], context: int,
@@ -6231,8 +6303,9 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
     POST is given up past it (at least PRE_STREAM_MIN_SECONDS); between chunks, the scan stops once it passed; a wait
     for a chunk ends there too once bytes came, or once it is a stall (_watched). A stop gives what was decided before it
     (stopped "max_seconds"), as at scan_max_bytes. A download cut off after bytes came (cdexp's read_failed, or the
-    client's read timeout) gives the same (stopped "read_error", more["read_error"] its code): no read again from the cut
-    (download-range could do it; a later item). Nothing read by then is the call's error, as before. Without deadline
+    client's read timeout) is read on from the cut where cdexp declares download-range and no variant is read
+    (_download_resumed, backlog item 14; more["read_retries"]); still cut, it gives the same (stopped "read_error",
+    more["read_error"] its code). Nothing read by then is the call's error, as before. Without deadline
     (cdexp_search_files, which bounds its run between files), a stall past the watch's deadline raises _StallStop and
     every cut is raised, as before."""
     post = client.post("disks", disk, "volumes", volume, "download-ticket", body=body)
@@ -6269,10 +6342,20 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
     more: dict[str, Any] = {}
     if deadline is not None and watch is not None:
         watch.deadline, watch.moved = deadline, lambda: fed > 0
-    chunks = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+    cuts: dict[str, Any] = {}
+    if deadline is None:
+        chunks = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+    else:
+        async def resumable() -> bool:  # asked only once a download is cut
+            return not body.get("variant") and await _declared(DOWNLOAD_RANGE_FEATURE)
+
+        chunks = _download_resumed(disk, volume, body, ticket, deadline, cuts, resumable)
     try:
         scanned, reached_end, why = await _scan(chunks if watch is None else _watched(chunks, watch), work,
                                                 scan_max_bytes, stop)
+        if "error" in cuts:  # still cut after the reads again (or none could be made): what was fed stands
+            scanned, reached_end, why = fed, False, "read_error"
+            more["read_error"] = cuts["error"].code
     except _StallStop:
         if deadline is None:
             raise
@@ -6280,11 +6363,10 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
             raise ToolError(SEARCH_FILE_NOTHING_READ.format(waited=watch.longest if watch else 0)
                             + (watch.words() if watch else "")) from None
         scanned, reached_end, why = fed, False, "max_seconds"
-    except CdexpApiError as exc:
-        if deadline is None or not fed or exc.code not in ("read_failed", "timeout"):
-            raise
-        scanned, reached_end, why = fed, False, "read_error"
-        more["read_error"] = exc.code
+    # A cut after bytes no longer raises here: with a deadline, _download_resumed ends the stream and says so in cuts;
+    # without one (cdexp_search_files), every cut is raised, as before.
+    if cuts.get("retries"):
+        more["read_retries"] = cuts["retries"]
     cut = why in CUT_STOPS
     stopped = "scan_max_bytes" if why == "cap" else why
     more["utf16"] = _looks_utf16(bytes(head))
@@ -6388,6 +6470,8 @@ async def cdexp_search_file(
                               **_escape_pattern_note(pattern, regex)}
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
         result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
+    if more.get("read_retries"):
+        result["read_retries"] = more["read_retries"]  # downloads cut off and read on from the first byte not received
     if stopped in SEARCH_FILE_NOTES:
         result.update(watch.fields())
     result.update(watch.waited())  # backlog item 20: a wait of STALL_SECONDS or more, however the search ended
@@ -6457,6 +6541,11 @@ _AGAIN = "call again with start=next_start and resume=resume"
 # this many times a call. What the client received is always a prefix of the range asked for, and the raw route takes
 # any offset, so the rest from that byte on is exactly the bytes the cut stream would have gone on with.
 RAW_RETRIES = 2
+# Backlog item 15 (batch B): a source that cuts the download every few KB used both reads again up at once, so a long
+# range never got past its first cuts. RAW_RETRIES now counts the reads again in a row that brought no byte: one that
+# brought bytes before it was cut starts the count again. RAW_CUTS_MAX bounds the reads again of one call in all, and
+# none is begun once its time is up, so a source that keeps cutting still ends the call.
+RAW_CUTS_MAX = 64
 
 
 RAW_PAST_END_FEATURE = "raw-past-end"
@@ -6479,11 +6568,14 @@ async def _past_end(exc: CdexpApiError, at: int) -> bool:
 async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadline: float,
                        cut: dict[str, Any]) -> AsyncIterator[bytes]:
     """_raw_chunks, read again from the first byte not received when the download is cut off after bytes arrived
-    (cdexp's read_failed), at most RAW_RETRIES times: the chunks are those of one uncut stream. When it is still cut
-    (or the time is up), the stream ends with cut["error"] set to cdexp's error, and cut["retries"] counts the reads
-    again. A read timeout after bytes arrived (a stall past client.TIMEOUT) is taken as a cut. An error before any byte,
-    or another code, is raised as before."""
-    got = 0
+    (cdexp's read_failed): the chunks are those of one uncut stream. Reads again go on while fewer than RAW_RETRIES in
+    a row brought no byte (backlog item 15: one that brought bytes starts that count again), at most RAW_CUTS_MAX in
+    all (cut["retries"], which a caller can share across several ranges), and none once `deadline` (time.monotonic)
+    has passed. When it is still cut, the stream ends with cut["error"] set to cdexp's error. A read timeout after bytes
+    arrived (a stall past client.TIMEOUT) is taken as a cut. An error of the first stream before any byte, or another
+    code, is raised as before."""
+    got = since = streak = 0  # bytes received in all, and since the last read again; reads again in a row with none
+    again = False
     cut.setdefault("retries", 0)
     stream = _raw_chunks(disk, volume, offset, length)
     try:
@@ -6491,34 +6583,40 @@ async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadlin
             try:
                 async for chunk in stream:
                     got += len(chunk)
+                    since += len(chunk)
                     yield chunk
                 return
             except CdexpApiError as exc:
                 # A read timeout after bytes came (a stall longer than client.TIMEOUT) ends the stream as a cut does.
-                if not cut["retries"] and (not got or exc.code not in ("read_failed", "timeout")):
+                if not again and (not got or exc.code not in ("read_failed", "timeout")):
                     raise  # nothing received yet, or no cut: as before
                 if await _past_end(exc, offset + got):
                     return  # cdexp: the offset read again is the end, so the cut stream had served it all
                 if got >= length:
                     return  # everything asked for arrived before the reset
+                if since:
+                    streak = 0  # this stream brought bytes before it was cut: progress
                 # A past_end that is not the end (its size below the offset read again) is not read again: it would
                 # be refused the same way. It stops the call as a cut that could not be read on. So does a read again
-                # refused as source_waiting (items 18 and 22): it used up its retry, and another read now, a second
-                # later, would meet the same wait, which lasts minutes.
-                if exc.code in ("past_end", SOURCE_WAITING) or cut["retries"] >= RAW_RETRIES \
-                        or time.monotonic() > deadline:
+                # refused as source_waiting (items 18 and 22): another read now, a second later, would meet the same
+                # wait, which lasts minutes.
+                if exc.code in ("past_end", SOURCE_WAITING) or streak >= RAW_RETRIES \
+                        or cut["retries"] >= RAW_CUTS_MAX or time.monotonic() > deadline:
                     cut["error"] = exc
                     return
             await stream.aclose()
             cut["retries"] += 1
+            streak += 1
+            again, since = True, 0
             stream = _raw_chunks(disk, volume, offset + got, length - got)
     finally:
         await stream.aclose()
 
 SEARCH_BYTES_NOTES = {
-    "read_error": (f"stopped at a read error: the download was cut off, and read again from where it was cut "
-                   f"{RAW_RETRIES} times at most; every match before next_start is reported, and nothing from it on "
-                   f"is known: {_AGAIN} (a source read over a network can answer again shortly)"),
+    "read_error": (f"stopped at a read error: the download was cut off, and read again from where it was cut until "
+                   f"{RAW_RETRIES} reads again in a row brought no byte, {RAW_CUTS_MAX} in all, or max_seconds; every "
+                   f"match before next_start is reported, and nothing from it on is known: {_AGAIN} (a source read "
+                   "over a network can answer again shortly)"),
     "max_matches": f"stopped at max_matches: {_AGAIN} for the matches after these",
     "max_seconds": f"stopped at max_seconds: nothing from next_start on was searched; {_AGAIN}",
     "page_budget": f"stopped at the page budget (about 40 KB): {_AGAIN} for the matches after these, or lower context",
@@ -7400,6 +7498,7 @@ async def cdexp_search_files(
             out["coverage"] = _files_coverage(scanned_files, scanned_bytes, len(rows), selection_bytes, offset)
         if stop in ("max_seconds", SOURCE_WAITING) or fatal:  # a stall stop, cdexp's read timeout, or its refusal
             out.update(watch.fields())
+        out.update(watch.waited())  # backlog item 41: a file's read waited out an outage, however the run ended
         return {**out, "notes": notes} if notes else out
 
     def too_big() -> bool:
@@ -7407,7 +7506,8 @@ async def cdexp_search_files(
         return _size({**result(LONGEST_STOP), "next_offset": len(rows), "selection_bytes": 1 << 50,
                       "coverage": _files_coverage(1 << 20, 1 << 50, 1 << 20, 1 << 50, 1 << 20),
                       "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
-                      "source_waiting_note": STALL_WAITING_NOTE_MAX}) > PAGE_BUDGET
+                      "source_waiting_note": STALL_WAITING_NOTE_MAX, "read_waited_seconds": 1 << 20,
+                      "read_waited_note": READ_WAITED_MAX}) > PAGE_BUDGET
 
     for index in range(offset, len(rows)):
         if index >= offset + max_files:
@@ -7925,12 +8025,18 @@ async def _range_size(disk: str, volume: str, offset: int, deadline: float | Non
 
 async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size: int | None, max_seconds: float,
                       progress: dict[str, int], fd: int | None = None, whole: bool = False,
-                      watch: _Watch | None = None, deadline: float | None = None) -> dict[str, Any]:
+                      watch: _Watch | None = None, deadline: float | None = None,
+                      retry_by: float | None = None) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of the spans (offset, length), read in order and joined (also written to fd), or an
     error: never a hash of part of them. One span may stop at the end of the disk or volume; with `whole` (runs),
     each must give exactly its length. max_seconds bounds them all together. progress["bytes"] counts whole
     blocks hashed (and written) so far; with fd, progress["written"] counts every byte written, a failed
-    block's too."""
+    block's too.
+
+    Backlog item 13 (batch B): a span's download cut off after bytes came is read on from the first byte not received
+    (_raw_resumed's rules, one count of reads again for all the spans), so the hashes go on over exactly the bytes of
+    one uncut read and the file, written through the same descriptor, gets them in order; `read_retries` says how many
+    reads again it took. Still cut, the call fails (READ_CUT_ERROR), never with a hash of part of the range."""
     if whole:
         expected = sum(n for _, n in spans)
     else:
@@ -7941,6 +8047,9 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     # max_seconds already ends a wait for a chunk (asyncio.timeout); the watch polls cdexp during a stall, so that a
     # timeout can say the source was waiting out an outage (backlog 2026-11-12).
     watch = watch if watch is not None else _Watch(disk)
+    # No read again is begun past retry_by: the call's own time (hash_ranges bounds each item from outside).
+    retry_by = retry_by if retry_by is not None else time.monotonic() + max_seconds if deadline is None else deadline
+    cut: dict[str, Any] = {}
 
     async def flush() -> None:
         data = bytes(block)
@@ -7957,7 +8066,7 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     try:  # deadline: max_seconds from the call's start, less what its size read took (backlog items 18 and 22)
         async with asyncio.timeout(max_seconds if deadline is None else max(0.0, deadline - time.monotonic())):
             for i, (offset, length) in enumerate(spans):
-                stream, got = _watched(_raw_chunks(disk, volume, offset, length), watch), 0
+                stream, got = _watched(_raw_resumed(disk, volume, offset, length, retry_by, cut), watch), 0
                 try:
                     async for chunk in stream:
                         got += len(chunk)
@@ -7966,6 +8075,13 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
                             await flush()
                 finally:
                     await stream.aclose()
+                if "error" in cut:
+                    exc = cut["error"]
+                    if exc.code in FATAL or exc.code == SOURCE_WAITING:
+                        raise exc  # cdexp itself stuck or gone, or the source waiting: as before (hash_ranges stops)
+                    code = exc.code if re.fullmatch(r"[a-z_]{1,32}", str(exc.code)) else "unknown"
+                    raise ToolError(READ_CUT_ERROR.format(done=progress["bytes"] + len(block), expected=expected,
+                                                          retries=cut["retries"], code=code) + watch.words())
                 if whole and got != length:
                     raise ToolError(f"runs[{i}] ({offset}+{length}) gave {got} of its {length} bytes: every run "
                                     "must be read whole, and no hash is given for an incomplete read")
@@ -7979,7 +8095,13 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
         raise ToolError(f"the read ended after {progress['bytes']} of the {expected} bytes in the range: no hash "
                         "is given for an incomplete read")
     return {"bytes": progress["bytes"], "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
-            "sha256": digests[2].hexdigest()}
+            "sha256": digests[2].hexdigest(), **({"read_retries": cut["retries"]} if cut.get("retries") else {})}
+
+
+READ_CUT_ERROR = ("the download was cut off after {done} of the {expected} bytes and read again from where it was cut "
+                  "{retries} times, until reads again in a row brought no byte, the reads again of one call ran out, "
+                  "or max_seconds passed (read_error: {code}): a hash of part of a range is not the range's hash, so "
+                  "none is given. Try again (a source read over a network can answer again shortly)")
 
 
 class PreStreamTimeout(ToolError):
@@ -8028,13 +8150,14 @@ async def cdexp_hash_range(
     await _require("raw-read", "415b92b")
     runs_given = _spans(offset, length, runs)
     start = None if runs_given else _offset(offset)  # type: ignore[arg-type]
-    return {"disk": disk, "volume": volume or None,
-            **await _hash_one(disk, volume, start, length, runs_given, max_seconds)}
+    watch = _Watch(disk)  # backlog item 41: whether a read waited out an outage, though the hash came
+    got = await _hash_one(disk, volume, start, length, runs_given, max_seconds, watch)
+    return {"disk": disk, "volume": volume or None, **got, **watch.waited()}
 
 
 async def _hash_one(disk: str, volume: str, start: int | None, length: int | None,
                     runs_given: list[tuple[int, int]] | None, max_seconds: float,
-                    watch: _Watch | None = None) -> dict[str, Any]:
+                    watch: _Watch | None = None, retry_by: float | None = None) -> dict[str, Any]:
     """cdexp_hash_range's result (without disk and volume) for one range (start, length) or runs: its hashes, or
     an error, never a hash of part of it."""
     deadline = time.monotonic() + max_seconds  # the size read and the read share max_seconds (items 18 and 22)
@@ -8042,20 +8165,20 @@ async def _hash_one(disk: str, volume: str, start: int | None, length: int | Non
         assert start is not None and length is not None
         size = await _range_size(disk, volume, start, deadline)
         got = await _read_range(disk, volume, [(start, length)], size, max_seconds, {"bytes": 0}, watch=watch,
-                                deadline=deadline)
+                                deadline=deadline, retry_by=retry_by)
         return {"offset": start, "length": length, "size": size, **got,
                 **_short(volume, size, start, length, got["bytes"])}
     size = await _range_size(disk, volume, runs_given[0][0], deadline)
     _check_runs(volume, size, runs_given)
     got = await _read_range(disk, volume, runs_given, size, max_seconds, {"bytes": 0}, whole=True, watch=watch,
-                            deadline=deadline)
+                            deadline=deadline, retry_by=retry_by)
     return {"runs": _run_list(runs_given), "length": sum(n for _, n in runs_given), "size": size, **got,
             **_overlaps(runs_given)}
 
 
 HASH_RANGES_MAX, RANGE_LABEL_MAX = 100, 64
 # An item is added only while the page keeps room for the stop note, and for source_waiting's (backlog 2026-11-12).
-RANGES_ROOM = PAGE_BUDGET - 600 - len(STALL_WAITING_NOTE_MAX) - STALL_TEXT_MAX - 100
+RANGES_ROOM = PAGE_BUDGET - 600 - len(STALL_WAITING_NOTE_MAX) - STALL_TEXT_MAX - 100 - len(READ_WAITED_MAX) - 60
 
 
 def _sent_bytes(result: dict[str, Any]) -> int:
@@ -8118,6 +8241,7 @@ async def cdexp_hash_ranges(
             out["stopped"], out["note"] = stopped, RANGES_STOP[stopped]
         if stopped in ("max_seconds", "error", SOURCE_WAITING):
             out.update(watch.fields())
+        out.update(watch.waited())  # backlog item 41: a read that waited out an outage, however the call ended
         if error:
             out["error"] = error
         return out
@@ -8139,7 +8263,8 @@ async def cdexp_hash_ranges(
             break
         try:
             async with asyncio.timeout(left):
-                got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch)
+                got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch,
+                                      retry_by=deadline)
         except TimeoutError:
             stopped = "max_seconds"
             break
@@ -11723,6 +11848,8 @@ DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in se
 # sizes taken off each side; a pattern whose find cdexp's limit cut off, or that fails, takes nothing off.
 # Review of 30f9016: matched as cdexp's find_filter matches them (D1, D2), and on no side compared from a root (D3).
 DIFF_EXCLUDES_SIZED = 16
+DIFF_DELETED_MORE = (" A folder's total counts its live files only: with deleted, the diff hashes the deleted files "
+                     "it can read too, so it can read more than this.")
 DIFF_HASH_WAITING = ("not started: a diff with hash can read every file's data on both sides to hash it, and cdexp is "
                      "waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting), so that "
                      "side's size, and how long the diff would take, are not known. Try again once the source "
@@ -12011,6 +12138,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             else "")
     folders = "".join(_side_sized(side, root, folder, by_route, off)
                       for side, root, folder, off in zip("AB", roots, in_folder, taken))
+    if options.get("deleted") and any(folder is not None for folder in in_folder):
+        folders += DIFF_DELETED_MORE  # backlog item 41: a folder's total counts its live files only
     return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
@@ -12906,6 +13035,7 @@ async def cdexp_export_range(
     destination = target / file_name
     progress = {"bytes": 0, "written": 0}
     status, error, created, ended = "failed", "", False, False
+    watch = _Watch(disk)  # backlog item 41: whether a read waited out an outage, though the export finished
 
     def opened(fd: int) -> None:  # the file was made, but the caller was cancelled before it got the descriptor
         nonlocal created
@@ -12934,7 +13064,7 @@ async def cdexp_export_range(
         deadline = began + max_seconds
         try:
             got = await _read_range(disk, volume, spans, size, max_seconds, progress, fd, whole=bool(runs_given),
-                                    deadline=deadline)
+                                    watch=watch, deadline=deadline)
             await _to_end(os.fsync, fd)
         finally:
             os.close(fd)
@@ -12955,10 +13085,12 @@ async def cdexp_export_range(
             "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, **where,
                        "size": size},
             "destination": str(destination), "bytes": got["bytes"],
-            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short, **noted}])
+            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short, **noted,
+            # Backlog item 13: the download was cut off and read on from the first byte not received, this many times.
+            **({"read_retries": got["read_retries"]} if got.get("read_retries") else {})}])
         status = "done" if verified else "not_verified"
         result = {"status": status, "folder": str(target), "file": str(destination), **where, **got,
-                  "check": check, **short, **noted, "provenance_logs": [str(p) for p in logs]}
+                  "check": check, **short, **noted, "provenance_logs": [str(p) for p in logs], **watch.waited()}
         if unlogged := await end_record():
             result["provenance_error"] = f"the end record could not be written to every log ({unlogged})"
         return result

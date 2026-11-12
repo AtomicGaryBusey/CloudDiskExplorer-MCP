@@ -795,6 +795,41 @@ before relying on it. When it was created, it matched an independent `ast` count
     under_note says UNDER_UNREAD_NOTE instead of "no such folder", and `_etc_doubt` gives etc_note (ETC_UNREAD_WHY).
   - Not done: find-based offer checks (vista, search-db, outlook, sticky-file, xp-evt) cannot see unread folders (find
     without `under` carries no flag), so an absence there on an index with gaps still decides an offer.
+- **Backlog (2026-11-12): batch B** (backlog items 13, 14, 15 and 41; `tests/test_batchB.py`; 51 mutants, all killed after five survivors got cases (the cap's value, the watch's words in a still-cut error, reads again timed from the call's start, search_files' room for read_waited, search_file's cap); the script
+  is `batchB/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - Item 15 (`_raw_resumed`, and so search_bytes too): RAW_RETRIES (2) now counts reads again in a row that brought no
+    byte; one that brought bytes before it was cut starts that count again. `RAW_CUTS_MAX` (64) bounds the reads again of
+    one call in all (`cut["retries"]`, shared by a call's spans), and none is begun once the call's time is up. A source
+    that cuts every few KB is read on to the end; one that keeps cutting still ends the call. The first stream's own
+    error before any byte (`again` is per stream, not the call's count) is raised as before. SEARCH_BYTES_NOTES' read_error
+    says so. The older tests that cut every read again after one chunk now cut it before any byte (`[19, 0, 0]`).
+  - Item 13: `_read_range` reads each span through `_raw_resumed` (`retry_by`: the call's time from its start; hash_ranges
+    passes its call deadline, since each item runs with RANGE_SECONDS_MAX inside the call's timeout). The hash state goes
+    on over the bytes of one uncut read, and export_range's file gets them through the same descriptor, in order: no
+    byte twice, none skipped, so `end.bytes_written`, the 1 GiB free-space check per block and the re-hash are unchanged.
+    `read_retries` on a hash (hash_range, each hash_ranges item, export_range's result and its `file` record). Still cut:
+    a FATAL code or source_waiting is raised as before (hash_ranges stops); any other is `READ_CUT_ERROR` (bytes read of
+    the range, reads again, `read_error: CODE`, cdexp's identifier only, else "unknown"; `_Watch.words()`), an item's
+    `error` in hash_ranges, the export's `end` record and its kept partial file. A past_end at the end (size equal to the
+    offset read again) is a whole read; runs must still be whole.
+  - Item 14: cdexp_search_file reads one file's download on from the cut (`_download_resumed`, `_ranged_download`: a new
+    download-ticket with the same body, then `download?offset=RECEIVED`), with the same Searcher, so no match is lost or
+    doubled. Only where cdexp declares download-range (asked once, at the first cut) and no variant is read: cdexp refuses
+    a range with a variant, and an older cdexp ignores the offset and sends the file from its start. A read again from
+    the file's end gets no byte (cdexp's range stops at the size): the end. A source_waiting refusal stops at once. Still
+    cut: batch A's read_error stop, with `read_retries`. cdexp_search_files is unchanged (no deadline: every cut raised,
+    a files_skipped item).
+  - Item 41: `read_waited_seconds` and its note on cdexp_hash_range, cdexp_hash_ranges (RANGES_ROOM keeps room),
+    cdexp_export_range and cdexp_search_files (its page check keeps room: without it a full page went 76 bytes over),
+    however the call ended. cdexp_read_file takes `max_seconds` (default 300, at most 3600): the tail's entry read, the
+    ticket and the download are bounded together (`READ_FILE_TIMEOUT` with `_Watch.words()`), always, not only for an
+    older cdexp. A hashed diff's refusal adds `DIFF_DELETED_MORE` where deleted is asked for and a side was sized by a
+    folder's total (cdexp's diff-root bytes, or the older find, count live files only).
+  - Tests: seeded random cuts (300 hash_range cases, single ranges and runs, against hashlib; 200 search_file cases
+    against re.finditer, count_only too), the export's file and records, and the older search_bytes chained cut tests run
+    under the new rule.
+  - Not done: cdexp_search_files does not read a file on from a cut (it has no deadline per file; a cut file is a
+    files_skipped item); cdexp_read_file and cdexp_read_files do not read on from a cut.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

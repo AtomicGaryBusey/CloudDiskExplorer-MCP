@@ -199,7 +199,7 @@ def _cutting(monkeypatch, code: str, first: int, rest: int | None, wait: float =
 
 async def test_search_bytes_read_timeout_after_bytes_stops_with_read_error(monkeypatch):
     _route(monkeypatch)
-    _cutting(monkeypatch, "timeout", 19, 1)  # each read again times out after one chunk
+    _cutting(monkeypatch, "timeout", 19, 0)  # each read again times out before a byte (batch B, item 15)
     out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
     assert out["stopped"] == "read_error" and out["read_error"] == "timeout" and _found(out) == [285]
     assert out["read_retries"] == srv.RAW_RETRIES and out["next_start"] is not None
@@ -225,7 +225,7 @@ async def test_search_bytes_says_the_source_waits_only_at_a_stop_for_time_or_a_r
     monkeypatch.setattr(srv, "_raw_chunks", raw)
     out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
     assert out["reached_end"] and "source_waiting" not in out
-    _cutting(monkeypatch, "read_failed", 19, 1, wait=0.3)  # cdexp waited, then reset the stream, every time
+    _cutting(monkeypatch, "read_failed", 19, 0, wait=0.3)  # cdexp waited, then reset the stream, every time
     out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
     assert out["stopped"] == "read_error" and out["source_waiting"] is True and _found(out) == [285]
 
