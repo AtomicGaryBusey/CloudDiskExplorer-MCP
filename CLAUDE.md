@@ -2637,12 +2637,13 @@ before relying on it. When it was created, it matched an independent `ast` count
       (`_concurrent_refusal`, CONCURRENT_REFUSED naming each job and its kind in fixed words), with a confirm_cost token
       bound like a cost refusal's: one token confirms both, and the two texts are joined. Losing records silently is
       worse than a second call, and a fixed cdexp (every eval pin from 39683b1) never sees it. This server's own ranges
-      job is waited for (up to RANGES_WAIT_SECONDS) instead. cdexp_index_volume is not refused (index builds are long and
-      few; the caution covers an analysis one ran beside).
+      job is waited for (up to RANGES_WAIT_SECONDS) instead. cdexp_index_volume was not refused (index builds are long and
+      few; the caution covers an analysis one ran beside) until backlog item 56 (below).
     - `_log_ranges` never starts a ranges job while another job runs on such a cdexp (asked again by a later decision),
       and a ranges job that overlapped another is not known and not kept.
-    - Not covered: this server's own route reads (stat, registry, read_file) also parse in cdexp's request threads beside
-      a job, and whether an index build that overlapped an analysis lost entries is cdexp's question (asked of CDE).
+    - Not covered here: this server's own route reads (stat, registry, read_file) also parse in cdexp's request threads
+      beside a job, and an index build that overlapped an analysis can lose entries: CDE said yes to both, backlog item 56
+      (below).
   - **Item 49 (cdexp 62ae75c, f9dcc5d).**
     - diff-root-unread: where declared, a folder total with `unread_dirs` or `unread_dirs_unnamed` above 0, or either
       missing or not a count, is short (`_root_short`): the hashed diff's gate sizes that side by its whole volume
@@ -2723,6 +2724,56 @@ before relying on it. When it was created, it matched an independent `ast` count
     (the why is wanted only with them: it is now `update(counts.get(why) or {})`) and `_map_live` reading live_bytes
     with `_number` got cases (-1, 1.5). The second run: 59 of 59 killed (the dead guard's mutant replaced by one on the
     new line), and the repository's sources matched the intended copies.
+- **Backlog (2026-11-13): parses beside jobs on an unfixed cdexp** (backlog item 56, from 52; `tests/test_concur56.py`;
+  76 mutants, 70 killed; of the 6 survivors four got cases (ls of a disk that cannot be listed, a POST that parses, no
+  probe on a fixed cdexp without rebuild, the index caution before unread_jobs) and two were equivalent, their dead
+  checks removed (the inner call's state, the index kind in `_index_beside`); the rerun killed all 75; the script is `concur2/mutate.py` in the session scratchpad, run on a copy of the repository). CDE's answer:
+  on a cdexp without parse-thread-safe, route reads that parse share dissect.cstruct's state with every job (measured
+  with the fix removed: ext walks raised in 14 of 24 runs; NTFS walks came out different in 15 of 24 with no error).
+  - Which requests parse (`_parse_route`, `PARSE_ROUTES`): a volume's entry, metadata, timezone, accounts, network,
+    system, registry, download-ticket, download, open-inner and unlock, and a disk's unlock-image; ls only on ext or
+    where GET disks/{disk} lists no file system for the volume (`_ls_parses`: its deleted names come from directory
+    blocks). find and diff-root read the index's database, bytes and raw read bytes: none parse. GET disks/{disk} is
+    left out (cdexp opens a disk once and serves it from memory after; asked of CDE).
+  - **Decision: caution, measured, with a hold only for this server's own short jobs.** Holding every stat, ls and
+    registry read behind an analysis or index build that runs for minutes or hours would stop an agent's work for that
+    long, and refusing them would too; the overlap is measured, so a caution is never a guess. `client.watch`
+    (`_watch_parse`, an async context manager around get, post and chunks, for as long as a download streams) times
+    each parsing request of the outermost tool call (`_ParseCall`, in the `_parse_call` contextvar the wrapper sets;
+    spans within PARSE_MERGE_SECONDS merged, at most PARSE_SPANS_MAX a call, PARSES_KEPT calls kept in
+    `_route_parses`). Only where cdexp's features are read and lack the feature (decided once per call, at its first
+    parsing request): with the feature, or features not read, nothing changes and the job list is never read.
+    - After the call, a result (a dict) whose parsing spans overlapped a job of its cdexp gui (cdexp's job list,
+      strictly, as item 52's spans; `_span_overlaps`) gets `parsed_beside_jobs` (up to 10, with `_left_out`) and
+      PARSED_BESIDE_NOTE first (after `_untrusted`), and a cdexp_flagged tool flag `parsed_beside_jobs` per tool, disk
+      and volume (calls counted, job IDs merged; the place from the first parse where the arguments were positional).
+      Job tools (`PARSE_QUIET_TOOLS`: status, results, result text, lists, flagged, cancel, clear, run_analysis,
+      index_volume) are never cautioned: their parses only decide offers, but are still timed.
+    - The jobs they overlapped: `_concurrent` counts this server's calls whose parsing spans overlapped a finished job
+      (`_reads_during`, same generation) as `concurrent_reads` with CONCURRENT_READS_NOTE (in CONCURRENT_TOP, so first
+      wherever concurrent_jobs is), kept per job (`_job_read_overlaps`, forgotten by cdexp_clear_jobs), and a flag
+      `concurrent_reads`. An evtx ranges job with reads beside it is not kept, as one with jobs beside it.
+    - The hold: a parsing request waits (up to RANGES_WAIT_SECONDS for the whole call, `hold_until`) only while one of
+      this server's ranges jobs runs (`_ranges_running`, cleaned from cdexp's job list as it polls). A failed job list
+      reads at once (and is cautioned after if it overlapped).
+    - Starting jobs: cdexp_run_analysis and cdexp_index_volume wait (`_await_parses`, up to PARSE_WAIT_SECONDS) for
+      other calls' parsing requests in flight to end before they post; a ranges job is not started while one is.
+  - **Index builds: refuse, with a token** (as 028cd41 refuses analyses): an index is the base of every later ls, find
+    and analysis. `_index_refusal`: where a build would start (rebuild, or a find of the volume that answers neither
+    rows nor not_indexed naming a running build), CONCURRENT_REFUSED plus INDEX_BESIDE_REFUSED, with a confirm_cost token
+    bound to ("index", disk, volume, rebuild) (cdexp_index_volume's new `confirm_cost`; CostConfirm moved above it).
+    A done build that overlapped a job or a parsing read (`_index_beside`, `_concurrent(kinds=("index",))`) gets
+    `index_beside_jobs`, `index_beside_reads` and INDEX_BESIDE_NOTE, or INDEX_BESIDE_GAPS_NOTE where it ended with
+    unreadable_dirs (rebuild it alone, first), on cdexp_job_status (first, INDEX_BESIDE_TOP) and cdexp_index_volume's
+    result, and a tool flag `index_beside_jobs` (count of jobs and reads, unreadable_dirs), kept after a clear (the
+    index stays built). item 52's test of an index build getting no analysis caution still holds (`_concurrent`'s
+    default kinds).
+  - conftest resets `_job_read_overlaps`, `_route_parses` and `_ranges_running`; its `_parse_unsafe` stub keeps the older
+    tests' calls unwatched. Tests go through the real client.get, post and chunks, with `request` and `_stream` mocked.
+    The first full run met item 52's trap again: `_overlaps` was already the range tools' function; it is
+    `_span_overlaps`.
+  - Not done: a volume-level index_warning on ls and find after a build that ran beside a job (the flag and the job's
+    status carry it); route reads that parse inside job tools are timed but not cautioned.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

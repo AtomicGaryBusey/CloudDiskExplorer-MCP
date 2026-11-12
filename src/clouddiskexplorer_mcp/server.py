@@ -370,12 +370,24 @@ def cdexp_errors(fn):
         named = kwargs.get("disk") if isinstance(kwargs.get("disk"), str) else None
         # Review of the r1109 change (2): a tool that calls another (cdexp_owner's cdexp_run_analysis) counted itself:
         # only the outermost call is counted, and an inner one's error says what the outer count holds, less it.
-        disk = named if not _in_tool.get() else None
+        outer = not _in_tool.get()
+        disk = named if outer else None
         token = _in_tool.set(True)
+        # Backlog item 56: the outermost call's requests that parse are timed (_watch_parse), on a cdexp without
+        # parse-thread-safe, and a result that parsed beside a job says so first.
+        call = _ParseCall(fn.__name__, kwargs.get("disk"), kwargs.get("volume"))
+        parse_token = _parse_call.set(call) if outer else None
         if disk is not None:
             _in_flight[disk] = _in_flight.get(disk, 0) + 1
         try:
-            return _once(await fn(*args, **kwargs))
+            result = await fn(*args, **kwargs)
+            if parse_token is not None and call.spans and isinstance(result, dict) \
+                    and fn.__name__ not in PARSE_QUIET_TOOLS:
+                beside = await _parsed_beside(call)
+                if beside:
+                    result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}), **beside,
+                              **result}
+            return _once(result)
         except CdexpApiError as exc:
             if exc.code not in LEARN_SKIPPED:
                 await _learn_sources(force=True)
@@ -389,6 +401,8 @@ def cdexp_errors(fn):
             raise ToolError(_scrub(str(exc))) from None
         finally:
             _in_tool.reset(token)
+            if parse_token is not None:
+                _parse_call.reset(parse_token)
             if disk is not None:
                 _in_flight[disk] -= 1
                 if not _in_flight[disk]:
@@ -1774,6 +1788,10 @@ async def _volume_start(disk: str, volume: str) -> int | None:
 
 # -- index and browsing -----------------------------------------------------------------------
 
+# confirm_cost tokens (search_bytes, run_analysis; cdexp_index_volume since backlog item 56, so defined here).
+COST_TOKEN_PATTERN = r"^cost-[0-9a-f]{12}$"
+CostConfirm = StrictBool | Annotated[str, Field(pattern=COST_TOKEN_PATTERN)]
+
 INDEX_REUSED_NOTE = ("a complete index already existed and was kept, not built again (so no job and no build time); "
                      "rebuild: true builds it anew. A job's build time is always a new build: a quick one read a "
                      "small volume, or disk data cdexp had already cached")
@@ -1783,10 +1801,23 @@ INDEX_REUSED_NOTE = ("a complete index already existed and was kept, not built a
 @cdexp_errors
 async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool, Field(
         description="Rebuild an existing complete index")] = False, wait_seconds: WaitSeconds = 0,
+        confirm_cost: Annotated[CostConfirm, Field(description=(
+            "On a cdexp without parse-thread-safe, a build while another job runs is refused with a "
+            "confirm_cost_token: pass that token here to start it anyway (true is not enough)"))] = False,
         ctx: Context | None = None) -> dict[str, Any]:
     """Build a volume's file index, which ls, stat, find and read_file need. Runs in the background and
     returns a job (or indexed: true if a complete index exists); follow it with cdexp_job_status. Writes
     only cdexp's cache, but a large volume can take minutes and hundreds of MB."""
+    # Backlog item 56: on a cdexp without parse-thread-safe, a build is not started beside another job.
+    binding = ("index", disk, volume, bool(rebuild))
+    if not (isinstance(confirm_cost, str) and _cost_tokens.get(confirm_cost) == binding):
+        refused = await _index_refusal(disk, volume, rebuild)
+        if refused:
+            token = _cost_token(binding)
+            raise ToolError(f"{_not_this_token(confirm_cost)}{refused}{CONCURRENT_ANYWAY}, pass confirm_cost: "
+                            f"\"{token}\" (confirm_cost_token: {token}; true is not enough), with the same arguments")
+    if await _parse_unsafe():
+        await _await_parses()  # nor beside another call's parsing request
     started = await _with_job(await client.post("disks", disk, "volumes", volume, "index",
                                                 body={"rebuild": True} if rebuild else {}))
     if isinstance(started, dict) and started.get("indexed") and not started.get("job"):
@@ -1796,7 +1827,8 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         if isinstance(job, dict) and job.get("status") == "running" and job.get("id") not in _index_followers:
             _index_followers[job["id"]] = asyncio.create_task(_follow_index(job["id"]))
-        started = {"_untrusted": UNTRUSTED, **started, "job": job, **_wait_report(job, waited)}
+        beside = await _index_beside(job)  # backlog item 56: first, beside the job it is about
+        started = {"_untrusted": UNTRUSTED, **beside, **started, "job": job, **_wait_report(job, waited)}
         container = await _raw_container_or_none(disk) if isinstance(job, dict) and job.get("status") == "error" else None
         if container:
             started["container_note"] = _container_note(container)
@@ -4079,6 +4111,8 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
                 return None
             if not isinstance(jobs, list) or any(isinstance(j, dict) and j.get("status") == "running" for j in jobs):
                 return None
+            if _parses_active():  # backlog item 56: nor beside another call's route read that parses
+                return None
         try:
             started = await client.post("disks", disk, "volumes", volume, "analysis", "evtx",
                                         body={"ranges": True, "path": list(RANGES_LOG_PATHS)})
@@ -4094,6 +4128,7 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
             _keep_ranges(key, None)
             return None
         _ranges_jobs.add(f"{generation}-{number}")
+        _ranges_running.add(f"{generation}-{number}")  # backlog item 56: route parses wait for it
         # Review of the 2026-11-12 backlog work: RANGES_WAIT_SECONDS is the wait for one job, shared by every decision
         # (a cdexp_flagged call makes one per offer), never each decision's own.
         _keep_ranges(key, ("job", str(number), time.monotonic() + RANGES_WAIT_SECONDS))
@@ -4117,7 +4152,9 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
         if time.monotonic() >= deadline:
             return None
         await asyncio.sleep(RANGES_POLL_SECONDS)
-    if (await _concurrent(f"{generation}-{number}")).get("concurrent_jobs"):
+    _ranges_running.discard(f"{generation}-{number}")
+    beside = await _concurrent(f"{generation}-{number}")
+    if beside.get("concurrent_jobs") or beside.get("concurrent_reads"):  # item 56: a route read's parse too
         # Backlog item 52: a job started beside it (on a cdexp without parse-thread-safe) may have made its numbers
         # wrong: not known, and not kept, so that a later decision starts another once nothing runs.
         _ranges.pop(key, None)
@@ -7144,8 +7181,6 @@ def _resume_after(searcher: textutil.Searcher, order: list[int], reported: int,
 
 # Round 24: confirm_cost: true was passed on the first call, so the estimate (4.9 hours for 32.8 GB) was never seen
 # and 600 s covered 1.7%. A large search or slow analysis is confirmed only by the token its refusal gives.
-COST_TOKEN_PATTERN = r"^cost-[0-9a-f]{12}$"
-CostConfirm = StrictBool | Annotated[str, Field(pattern=COST_TOKEN_PATTERN)]
 COST_TOKENS_MAX = 256
 _cost_tokens: dict[str, tuple[Any, ...]] = {}  # token -> what it confirms; the oldest dropped past COST_TOKENS_MAX
 # Complete-lists runs (2026-11-04), item 3: a search of a near-empty swap volume (3.2 MB of 805 MB not zero) measured
@@ -13425,6 +13460,8 @@ async def cdexp_run_analysis(
                             f"(confirm_cost_token: {token}; true is not enough), with the same options"
                             + await _source_place(disk))
     segments =("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
+    if await _parse_unsafe():
+        await _await_parses()  # backlog item 56: not started beside another call's parsing request
     started = await _with_job(await client.post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
         if isinstance(started["job"], dict) and started["job"].get("id") is not None:
@@ -14680,10 +14717,11 @@ def _pace_spoiled(job: Any, summary: Any, spent: float, waits_known: bool = Fals
 # too, and this server's own ranges jobs) carries concurrent_jobs and CONCURRENT_NOTE first, and a cdexp_flagged flag.
 # The overlap is final once the job finished (no job starts in its past), so it is kept per job; the spans of the jobs
 # seen are kept across cdexp_clear_jobs, which removes them from cdexp's list. With the feature, or features not read,
-# nothing changes. Not covered: this server's own route reads (stat, the registry, read_file) also parse in cdexp's
-# request threads beside a job; cdexp's reference names analyses.
+# nothing changes. This server's own route reads (stat, the registry, read_file), which parse in cdexp's request threads
+# beside a job, are backlog item 56's (below).
 PARSE_SAFE_FEATURE = "parse-thread-safe"
-CONCURRENT_TOP = ("concurrent_jobs", "concurrent_jobs_left_out", "concurrent_note")
+CONCURRENT_TOP = ("concurrent_jobs", "concurrent_jobs_left_out", "concurrent_note", "concurrent_reads",
+                  "concurrent_reads_note")
 CONCURRENT_SHOWN = 10
 CONCURRENT_NOTE = ("concurrent_jobs: this job ran while these other jobs ran in the same cdexp gui, and this cdexp "
                    "does not declare parse-thread-safe: on such a cdexp, jobs parsing at the same time can lose "
@@ -14691,6 +14729,7 @@ CONCURRENT_NOTE = ("concurrent_jobs: this job ran while these other jobs ran in 
                    "missing records: run it again alone (no other job running) before relying on what it did not "
                    "find or on its counts")
 _job_overlaps: dict[str, list[str]] = {}  # tagged job ID -> the jobs that ran while it ran (kept once it finished)
+_job_read_overlaps: dict[str, int] = {}  # tagged job ID -> this server's calls that parsed while it ran (item 56)
 _job_spans: dict[str, tuple[Any, float, float | None]] = {}  # tagged job ID -> (kind, started, finished), as last seen
 SPANS_KEPT = 4000
 
@@ -14720,12 +14759,14 @@ def _note_spans(jobs: Any, generation: Any) -> None:
         del _job_spans[next(iter(_job_spans))]
 
 
-async def _concurrent(job_id: str) -> dict[str, Any]:
+async def _concurrent(job_id: str, kinds: tuple[str, ...] = ("analysis",)) -> dict[str, Any]:
     """concurrent_jobs and its note for a finished analysis (tagged job_id) that ran beside another job, on a cdexp
-    without parse-thread-safe; {} otherwise, or when not known. Never fails."""
+    without parse-thread-safe; {} otherwise, or when not known. Never fails. Backlog item 56: concurrent_reads too, the
+    count of this server's calls whose route reads parsed while it ran."""
     try:
         if job_id in _job_overlaps:
             others = _job_overlaps[job_id]
+            reads = _job_read_overlaps.get(job_id, 0)
         else:
             if not await _parse_unsafe():
                 return {}
@@ -14734,19 +14775,26 @@ async def _concurrent(job_id: str) -> dict[str, Any]:
                 jobs, _ = await client.get("jobs")
                 _note_spans(jobs, generation)
             kind, started, finished = _job_spans.get(job_id, (None, None, None))
-            if kind != "analysis" or started is None or finished is None:
+            if kind not in kinds or started is None or finished is None:
                 return {}
             others = [tagged for tagged, (_, s, f) in _job_spans.items()
                       if tagged != job_id and tagged.partition("-")[0] == generation
                       and s < finished and (f is None or f > started)]
+            reads = _reads_during(generation, started, finished)
             _job_overlaps[job_id] = others
+            _job_read_overlaps[job_id] = reads
             while len(_job_overlaps) > SPANS_KEPT:
                 del _job_overlaps[next(iter(_job_overlaps))]
-        if not others:
-            return {}
-        return {"concurrent_jobs": others[:CONCURRENT_SHOWN],
-                **({"concurrent_jobs_left_out": len(others) - CONCURRENT_SHOWN}
-                   if len(others) > CONCURRENT_SHOWN else {}), "concurrent_note": CONCURRENT_NOTE}
+            while len(_job_read_overlaps) > SPANS_KEPT:
+                del _job_read_overlaps[next(iter(_job_read_overlaps))]
+        out: dict[str, Any] = {}
+        if others:
+            out = {"concurrent_jobs": others[:CONCURRENT_SHOWN],
+                   **({"concurrent_jobs_left_out": len(others) - CONCURRENT_SHOWN}
+                      if len(others) > CONCURRENT_SHOWN else {}), "concurrent_note": CONCURRENT_NOTE}
+        if reads:
+            out.update(concurrent_reads=reads, concurrent_reads_note=CONCURRENT_READS_NOTE)
+        return out
     except Exception:  # noqa: BLE001 - a caution only
         return {}
 
@@ -14755,8 +14803,8 @@ async def _concurrent(job_id: str) -> dict[str, Any]:
 # while another job runs in the cdexp gui (an analysis, an index build or an export), with a confirm_cost token bound
 # to the same arguments as a cost refusal's (one token confirms both). Losing records with no note is worse than a
 # second call, and a fixed cdexp (every eval pin since 39683b1) never sees it. This server's own ranges job (a few
-# seconds of header reads) is waited for, up to RANGES_WAIT_SECONDS, instead of refused on. cdexp_index_volume is not
-# refused: the caution covers an analysis an index build ran beside, and index builds are long and few.
+# seconds of header reads) is waited for, up to RANGES_WAIT_SECONDS, instead of refused on. cdexp_index_volume is refused
+# the same way since backlog item 56 (cdexp's developer: a build beside other parsing can miss entries too).
 CONCURRENT_REFUSED = ("this cdexp does not declare parse-thread-safe, and on such a cdexp jobs parsing at the same time "
                       "can lose records with no note (dissect.cstruct's shared state, fixed in cdexp 51afd86): {jobs} "
                       "running in this cdexp gui. Wait for it to end (cdexp_job_status with wait_seconds), then start "
@@ -14793,6 +14841,269 @@ async def _concurrent_refusal() -> str | None:
         named.append(f"job {generation}-{j.get('id')} ({word})")
     more = f" and {len(running) - CONCURRENT_SHOWN} more" if len(running) > CONCURRENT_SHOWN else ""
     return CONCURRENT_REFUSED.format(jobs=", ".join(named) + more + (" is" if len(running) == 1 else " are"))
+
+
+# Backlog item 56 (cdexp's answer to item 52's question): on a cdexp without parse-thread-safe, cdexp's route reads parse
+# in its request threads with the same shared dissect.cstruct state as its jobs, so a route read that parses while any
+# job parses in the same cdexp gui can fail or come out wrong with no note (cdexp's developer, with the fix removed: ext
+# walks raised in 14 of 24 runs, NTFS walks came out different in 15 of 24 with no error). Those that parse: an entry's
+# details (entry), ls on ext (its deleted names come from directory blocks), registry values (registry, and timezone,
+# accounts, network and system, which read hives), a volume's own metadata, a download's ticket and bytes (the extent
+# lookup that locates a file on ext and NTFS, and a parsed file), open-inner and the unlocks; FAT, exFAT and XFS are
+# treated the same. find and diff-root read the index's database; bytes and raw read bytes and parse nothing.
+#
+# The decision: caution, with a hold only for this server's own short jobs. Analyses and index builds run for minutes
+# to hours; holding every stat, ls and registry read behind one would stop an agent's work for that long, and refusing
+# them would too. Each overlap is measured (the job list's started and finished against the times this call's parsing
+# requests were in flight), so a caution is never a guess: a call whose parsing reads overlapped a job gets
+# parsed_beside_jobs and PARSED_BESIDE_NOTE first, and a cdexp_flagged flag; the job, which the reads may have
+# disturbed as much, gets concurrent_reads. A route parse waits (up to RANGES_WAIT_SECONDS) only while this server's
+# own evtx ranges job runs (seconds of header reads), and this server starts an analysis, an index build or a ranges
+# job only once other calls' parsing requests have ended (up to PARSE_WAIT_SECONDS). An index build is the base of
+# every later ls, find and analysis, so, like an analysis (item 52), it is refused while a job runs, with a
+# confirm_cost token, unless cdexp would keep a complete index (no build) or a build of it already runs; one that
+# overlapped a job or a parsing read anyway gets index_beside_jobs and INDEX_BESIDE_NOTE (the stronger
+# INDEX_BESIDE_GAPS_NOTE when it ended with unreadable_dirs), and a cdexp_flagged flag. With the feature, or features
+# not read, nothing changes and the job list is not read. Job tools (status, results, lists, flagged) are never
+# cautioned: their parses only decide offers.
+PARSE_ROUTES = frozenset({"entry", "ls", "metadata", "timezone", "accounts", "network", "system", "registry",
+                          "download-ticket", "download", "open-inner", "unlock"})
+PARSE_DISK_ROUTES = frozenset({"unlock-image"})
+PARSE_QUIET_TOOLS = frozenset({"cdexp_job_status", "cdexp_job_results", "cdexp_job_result_text", "cdexp_list_jobs",
+                               "cdexp_flagged", "cdexp_cancel_job", "cdexp_clear_jobs", "cdexp_run_analysis",
+                               "cdexp_index_volume"})
+PARSE_WAIT_SECONDS = 10.0  # how long a job's start waits for other calls' parsing requests to end
+PARSE_POLL_SECONDS = 0.1
+PARSE_MERGE_SECONDS = 0.5  # a call's parsing requests this close together are kept as one span
+PARSE_SPANS_MAX = 256  # spans kept per call; past it the last one is stretched
+PARSES_KEPT = 4000  # calls whose parsing spans are kept, for the jobs read later
+PARSED_BESIDE_TOP = ("parsed_beside_jobs", "parsed_beside_jobs_left_out", "parsed_beside_note")
+PARSED_BESIDE_NOTE = ("parsed_beside_jobs: while this call read structures cdexp parses (an entry's details, a "
+                      "folder's deleted names, registry values, a volume's own metadata, where a file lies before its "
+                      "bytes are read), these jobs ran in the same cdexp gui, and this cdexp does not declare "
+                      "parse-thread-safe: on such a cdexp a parse beside a job's can fail or come out wrong with no "
+                      "note (dissect.cstruct's shared state, fixed in cdexp 51afd86). Before relying on this answer, "
+                      "above all on an absence, an error or an odd value, ask again once no job runs "
+                      "(cdexp_list_jobs). The jobs named may be disturbed too: their status says concurrent_reads")
+PARSED_BESIDE_FLAG_NOTE = ("parsed_beside_jobs: count calls of this tool on this disk and volume read structures cdexp "
+                           "parses while the jobs named ran, on a cdexp without parse-thread-safe: what they read may "
+                           "be wrong or missing with no note. Ask again what the report relies on once no job runs")
+CONCURRENT_READS_NOTE = ("concurrent_reads: this many of this server's own calls (stat, ls, the registry, file reads "
+                         "and the like) read structures cdexp parses while this job ran, and this cdexp does not "
+                         "declare parse-thread-safe: on such a cdexp those parses and this job's can disturb each "
+                         "other with no note (dissect.cstruct's shared state, fixed in cdexp 51afd86). Its results may "
+                         "be missing records or hold wrong ones: run it again while no other call or job works before "
+                         "relying on what it did not find or on its counts")
+INDEX_BESIDE_TOP = ("index_beside_jobs", "index_beside_jobs_left_out", "index_beside_reads", "index_beside_note")
+INDEX_BESIDE_NOTE = ("index_beside_jobs: this index was built while these jobs ran in the same cdexp gui "
+                     "(index_beside_reads: this server's calls whose reads parsed then), and this cdexp does not "
+                     "declare parse-thread-safe: on such a cdexp a build beside other parsing can miss entries or "
+                     "record wrong details with no note (dissect.cstruct's shared state, fixed in cdexp 51afd86). "
+                     "Rebuild it alone (cdexp_index_volume rebuild: true, with no job running and no other call "
+                     "until it is done) before relying on an absence, a count or an entry's details")
+INDEX_BESIDE_GAPS_NOTE = ("index_beside_jobs: this index was built while these jobs ran in the same cdexp gui "
+                          "(index_beside_reads: this server's calls whose reads parsed then), on a cdexp that does not "
+                          "declare parse-thread-safe, and it ended with unreadable_dirs: on such a cdexp a directory "
+                          "read that failed beside other parsing is the usual sign (dissect.cstruct's shared state, "
+                          "fixed in cdexp 51afd86), not only a source that did not answer, and on other file systems "
+                          "entries can be missed or wrong with no note. Rebuild it alone first (cdexp_index_volume "
+                          "rebuild: true, with no job running and no other call until it is done): until then ls, find "
+                          "and every analysis that reads the index miss what it missed")
+INDEX_BESIDE_FLAG_NOTE = ("index_beside_jobs: an index build (job_ids) ran beside count other jobs or parsing reads on "
+                          "a cdexp without parse-thread-safe, so it may have missed entries or details with no note "
+                          "(unreadable_dirs, where given, is its count of directories not read): rebuild it alone "
+                          "(cdexp_index_volume rebuild: true) before relying on that volume's absences or counts")
+INDEX_BESIDE_REFUSED = ("; an index build beside them can miss entries or details the same way, and every ls, find "
+                        "and analysis of this volume reads the index")
+_ranges_running: set[str] = set()  # this server's evtx ranges jobs (tagged) that may still run: route parses wait
+
+
+def _now() -> float:
+    """Seconds since 1970, as cdexp's job list gives started and finished (the same machine's clock)."""
+    return time.time()
+
+
+class _ParseCall:
+    """One outermost tool call's requests that parse, on a cdexp without parse-thread-safe: when they were in flight."""
+
+    def __init__(self, tool: str, disk: Any, volume: Any):
+        self.tool, self.disk, self.volume = tool, disk, volume
+        self.unsafe: bool | None = None  # decided at the call's first parsing request, once
+        self.generation: str | None = None
+        self.spans: list[list[float | None]] = []  # [start, end]; end None while a request is in flight
+        self.active = 0
+        self.hold_until: float | None = None
+
+
+_parse_call: contextvars.ContextVar[_ParseCall | None] = contextvars.ContextVar("cdexp_mcp_parse_call", default=None)
+_route_parses: list[_ParseCall] = []  # the calls that parsed, oldest first
+
+
+def _parse_route(segments: tuple[Any, ...]) -> tuple[Any, Any, str] | None:
+    """(disk, volume, route) of a request to a route that parses; None for any other."""
+    if len(segments) >= 5 and segments[0] == "disks" and segments[2] == "volumes" and segments[4] in PARSE_ROUTES:
+        return segments[1], segments[3], segments[4]
+    if len(segments) == 3 and segments[0] == "disks" and segments[2] in PARSE_DISK_ROUTES:
+        return segments[1], None, segments[2]
+    return None
+
+
+async def _ls_parses(disk: Any, volume: Any) -> bool:
+    """Whether ls of this volume parses: on ext (its deleted names), or where the file system is not listed."""
+    try:
+        info, _ = await client.get("disks", disk)
+        fs_type = next((v.get("fs_type") for v in info.get("volumes", []) if v.get("label") == volume), None)
+    except Exception:  # noqa: BLE001 - not known: parses
+        return True
+    return not isinstance(fs_type, str) or fs_type.startswith("ext")
+
+
+def _span_overlaps(spans: list[list[float | None]], started: float, finished: float | None) -> bool:
+    """Whether any span was in flight between a job's started and finished (None: still running)."""
+    return any(s is not None and (finished is None or s < finished) and (e is None or e > started) for s, e in spans)
+
+
+def _reads_during(generation: str, started: float, finished: float) -> int:
+    """This server's calls of that cdexp gui whose parsing requests were in flight while a job ran."""
+    return sum(1 for call in _route_parses if call.generation == generation and _span_overlaps(call.spans, started, finished))
+
+
+def _parses_active(but: _ParseCall | None = None) -> bool:
+    """Whether another call's parsing request is in flight now."""
+    return any(call.active > 0 and call is not but for call in _route_parses)
+
+
+async def _await_parses() -> None:
+    """Before this server starts a job on a cdexp without parse-thread-safe: wait for other calls' parsing requests to
+    end, up to PARSE_WAIT_SECONDS (one still in flight then is counted on both sides once the job is read)."""
+    deadline = time.monotonic() + PARSE_WAIT_SECONDS
+    while _parses_active(_parse_call.get()) and time.monotonic() < deadline:
+        await asyncio.sleep(PARSE_POLL_SECONDS)
+
+
+async def _hold_for_ranges(call: _ParseCall) -> None:
+    """Wait while one of this server's own ranges jobs runs, up to RANGES_WAIT_SECONDS in all for the call."""
+    if call.hold_until is None:
+        call.hold_until = time.monotonic() + RANGES_WAIT_SECONDS
+    while _ranges_running and time.monotonic() < call.hold_until:
+        try:
+            jobs, _ = await client.get("jobs")
+        except Exception:  # noqa: BLE001 - not known: read now, and cautioned after if it overlapped
+            return
+        running = {f"{call.generation}-{j.get('id')}" for j in jobs if isinstance(j, dict)
+                   and j.get("status") == "running"} if isinstance(jobs, list) else set()
+        _ranges_running.intersection_update(running)
+        if _ranges_running:
+            await asyncio.sleep(RANGES_POLL_SECONDS)
+
+
+@asynccontextmanager
+async def _watch_parse(method: str, segments: tuple[Any, ...]) -> AsyncIterator[None]:
+    """client.watch: times each request of a tool call that parses, on a cdexp without parse-thread-safe."""
+    call = _parse_call.get()
+    route = _parse_route(segments) if call is not None else None
+    if call is None or route is None:
+        yield
+        return
+    if call.unsafe is None:  # deciding asks only info and the generation, which are not watched as parses
+        try:
+            call.unsafe = await _parse_unsafe()
+            call.generation = str(await client.generation()) if call.unsafe else None
+        except Exception:  # noqa: BLE001 - not known: nothing changes
+            call.unsafe = False
+    if not call.unsafe or (route[2] == "ls" and not await _ls_parses(route[0], route[1])):
+        yield
+        return
+    await _hold_for_ranges(call)
+    if call.disk is None:  # a tool given its arguments by position: the place its first parse read
+        call.disk, call.volume = route[0], route[1]
+    now = _now()
+    if not call.spans:
+        _route_parses.append(call)
+        while len(_route_parses) > PARSES_KEPT:
+            del _route_parses[0]
+    if call.active == 0:
+        last = call.spans[-1] if call.spans else None
+        if last is not None and (len(call.spans) >= PARSE_SPANS_MAX or now - (last[1] or now) <= PARSE_MERGE_SECONDS):
+            last[1] = None
+        else:
+            call.spans.append([now, None])
+    call.active += 1
+    try:
+        yield
+    finally:
+        call.active -= 1
+        if call.active == 0:
+            call.spans[-1][1] = _now()
+
+
+client.watch = _watch_parse
+
+
+async def _parsed_beside(call: _ParseCall) -> dict[str, Any]:
+    """parsed_beside_jobs and its note for a call whose parsing requests were in flight while a job ran in its cdexp gui,
+    and the flag kept for cdexp_flagged; {} otherwise. Never fails."""
+    try:
+        if call.generation is None or str(await client.generation()) != call.generation:  # the wrapper: spans
+            return {}
+        jobs, _ = await client.get("jobs")
+        _note_spans(jobs, call.generation)
+        others = [f"{call.generation}-{j['id']}" for j in jobs if isinstance(jobs, list) and isinstance(j, dict)
+                  and j.get("id") is not None and _time_of(j.get("started")) is not None
+                  and _span_overlaps(call.spans, _time_of(j.get("started")), _time_of(j.get("finished")))] \
+            if isinstance(jobs, list) else []
+        if not others:
+            return {}
+        key = ("parsed_beside", call.tool, call.disk, call.volume)
+        kept = _tool_flags.get(key) or {}
+        ids = list(dict.fromkeys([*kept.get("job_ids", []), *others]))[-CONCURRENT_SHOWN:]
+        _keep_tool_flag(key, {"tool": call.tool, "disk": call.disk, "volume": call.volume, "job_ids": ids,
+                              "flag": "parsed_beside_jobs", "count": (_count(kept.get("count")) or 0) + 1})
+        return {"parsed_beside_jobs": others[:CONCURRENT_SHOWN],
+                **({"parsed_beside_jobs_left_out": len(others) - CONCURRENT_SHOWN}
+                   if len(others) > CONCURRENT_SHOWN else {}), "parsed_beside_note": PARSED_BESIDE_NOTE}
+    except Exception:  # noqa: BLE001 - a caution only
+        return {}
+
+
+async def _index_beside(job: Any) -> dict[str, Any]:
+    """index_beside_jobs and its note for a done index build (tagged ID) that ran beside another job or a parsing read,
+    on a cdexp without parse-thread-safe, and its flag; {} otherwise. Never fails."""
+    if not (isinstance(job, dict) and job.get("status") == "done"):  # an index build: _concurrent's kinds
+        return {}
+    job_id = str(job.get("id"))
+    beside = await _concurrent(job_id, kinds=("index",))
+    others, reads = beside.get("concurrent_jobs") or [], beside.get("concurrent_reads") or 0
+    count = len(others) + (_count(beside.get("concurrent_jobs_left_out")) or 0)
+    if not count and not reads:
+        return {}
+    gaps = _count(job.get("unreadable_dirs")) or 0
+    _keep_tool_flag(("index_beside", job_id), {"tool": "cdexp_index_volume", "disk": job.get("disk"),
+                                               "volume": job.get("volume"), "job_ids": [job_id],
+                                               "flag": "index_beside_jobs", "count": count + reads,
+                                               **({"unreadable_dirs": gaps} if gaps else {})})
+    return {"index_beside_jobs": others,
+            **({"index_beside_jobs_left_out": beside["concurrent_jobs_left_out"]}
+               if "concurrent_jobs_left_out" in beside else {}),
+            "index_beside_reads": reads, "index_beside_note": INDEX_BESIDE_GAPS_NOTE if gaps else INDEX_BESIDE_NOTE}
+
+
+async def _index_refusal(disk: str, volume: str, rebuild: bool) -> str | None:
+    """On a cdexp without parse-thread-safe, CONCURRENT_REFUSED for an index build that would start while a job runs;
+    None where cdexp would keep a complete index or answer with a build of it already running, or nothing runs."""
+    if not await _parse_unsafe():
+        return None
+    if not rebuild:
+        try:
+            await client.get("disks", disk, "volumes", volume, "find", params={"pattern": "*", "limit": 1})
+            return None  # a complete index exists: cdexp keeps it, no build starts
+        except CdexpApiError as exc:
+            if exc.code == "not_indexed" and exc.extra.get("job") is not None:
+                return None  # a build of it runs: cdexp answers with that job
+        except Exception:  # noqa: BLE001 - not known: as a build
+            pass
+    refused = await _concurrent_refusal()
+    return refused + INDEX_BESIDE_REFUSED if refused else None
 
 
 async def _finished(job: Any, shown: bool = True) -> Any:
@@ -15261,6 +15572,9 @@ FLAG_NOTES = {
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
     "concurrent_jobs": CONCURRENT_NOTE,  # backlog item 52
+    "concurrent_reads": CONCURRENT_READS_NOTE,  # backlog item 56
+    "parsed_beside_jobs": PARSED_BESIDE_FLAG_NOTE,
+    "index_beside_jobs": INDEX_BESIDE_FLAG_NOTE,
 }
 FLAGGED_NOTE = ("flagged: for each analysis this server started in this cdexp gui and found done, the one-line findings "
                 "it attached to the job's result (notes holds each flag's words once): this server's own words and "
@@ -15318,6 +15632,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     if isinstance(out.get("concurrent_jobs"), list) and out["concurrent_jobs"]:  # backlog item 52
         flags.append({"flag": "concurrent_jobs",
                       "count": len(out["concurrent_jobs"]) + (_count(out.get("concurrent_jobs_left_out")) or 0)})
+    if _count(out.get("concurrent_reads")):  # backlog item 56
+        flags.append({"flag": "concurrent_reads", "count": out["concurrent_reads"]})
     if _count(out.get("read_failures")):  # repeated runs (2026-11-03), item 4
         flags.append({"flag": "read_failures", "count": out["read_failures"]})
     if _count(out.get("stores_not_read")):  # complete-lists runs (2026-11-04), item 1
@@ -16393,9 +16709,11 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     provenance summary."""
     job, waited = await _waited(await _job(job_id), wait_seconds, ctx)
     job = _shown(await _finished(job))
+    if isinstance(job, dict) and job.get("kind") == "index":
+        job = {**await _index_beside(job), **job}  # backlog item 56
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
-    failures = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP
+    failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if job.get("status") != "running":
@@ -16457,7 +16775,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
     for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
-                   _flag_failed, _job_overlaps,
+                   _flag_failed, _job_overlaps, _job_read_overlaps,
                    _notes_given, _plain_pages):
         for job_id in tagged:
             memory.pop(job_id, None)

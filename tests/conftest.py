@@ -341,6 +341,10 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_job_overlaps", {})
     monkeypatch.setattr(srv, "_job_spans", {})
     monkeypatch.setattr(srv, "_waiting_last", {})
+    # Backlog item 56: the calls that parsed, the reads each job overlapped and this server's ranges jobs still running.
+    monkeypatch.setattr(srv, "_job_read_overlaps", {})
+    monkeypatch.setattr(srv, "_route_parses", [])
+    monkeypatch.setattr(srv, "_ranges_running", set())
 
     # Backlog item 52: on a cdexp without parse-thread-safe, analyses that ran beside another job are cautioned and a
     # second one is refused. The older tests' mocked features predate the feature, so they keep the behaviour they were

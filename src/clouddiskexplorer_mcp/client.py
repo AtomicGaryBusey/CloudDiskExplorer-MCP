@@ -12,9 +12,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import logging
-from typing import Any, AsyncIterator
+from typing import Any, AsyncContextManager, AsyncIterator, Callable
 from urllib.parse import quote
 
 import httpx
@@ -61,6 +62,12 @@ def api_path(*segments: str) -> str:
 class CdexpClient:
     def __init__(self, server: CdexpServer):
         self.server = server
+        # Backlog item 56: what the server watches each route request with (an async context manager for METHOD and
+        # the path's segments, around the request, or around a download as long as it streams); None watches nothing.
+        self.watch: Callable[[str, tuple[str, ...]], AsyncContextManager[None]] | None = None
+
+    def _watching(self, method: str, segments: tuple[str, ...]) -> AsyncContextManager[Any]:
+        return self.watch(method, segments) if self.watch is not None else contextlib.nullcontext()
 
     async def _connection(self) -> tuple[str, str, int]:
         return await asyncio.to_thread(self.server.connection)
@@ -98,14 +105,24 @@ class CdexpClient:
                                 "than JSON") from None
 
     async def get(self, *segments: str, params: dict[str, Any] | None = None) -> tuple[Any, httpx.Headers]:
-        return await self.request("GET", *segments, params=params)
+        async with self._watching("GET", segments):
+            return await self.request("GET", *segments, params=params)
 
     async def post(self, *segments: str, body: dict[str, Any] | None = None) -> Any:
-        data, _ = await self.request("POST", *segments, body=body if body is not None else {})
+        async with self._watching("POST", segments):
+            data, _ = await self.request("POST", *segments, body=body if body is not None else {})
         return data
 
     async def chunks(self, segments: tuple[str, ...], ticket: str, params: dict[str, Any] | None = None,
                      headers: dict[str, str] | None = None) -> AsyncIterator[bytes]:
+        """_stream's bytes, watched for as long as they stream (backlog item 56)."""
+        async with self._watching("GET", segments):
+            async with contextlib.aclosing(self._stream(segments, ticket, params, headers)) as stream:
+                async for chunk in stream:
+                    yield chunk
+
+    async def _stream(self, segments: tuple[str, ...], ticket: str, params: dict[str, Any] | None = None,
+                      headers: dict[str, str] | None = None) -> AsyncIterator[bytes]:
         """A ticketed download's bytes as they arrive (params: more query parameters, such as a range). Stopping early closes the connection, which ends the
         download server-side. The response has no Content-Length by design: the end is known only by
         reading to it, and a reset after the headers is an error, never a short file."""
