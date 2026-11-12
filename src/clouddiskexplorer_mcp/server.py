@@ -5529,7 +5529,54 @@ SEARCH_BYTES_NOT_SEEN = ("nothing found in the bytes as stored: text inside comp
                          "base64 in mail). For files, cdexp_search_files reads each file's data as the file system "
                          "gives it; an archive opened with cdexp_open_inner is searched member by member")
 _AGAIN = "call again with start=next_start and resume=resume"
+# Backlog (2026-11-12): a raw download cut mid-stream (cdexp resets the connection on a source read failure, and never
+# sends the final chunk, so a cut stream is never taken for a whole one) is read again from where it was cut, at most
+# this many times a call. What the client received is always a prefix of the range asked for, and the raw route takes
+# any offset, so the rest from that byte on is exactly the bytes the cut stream would have gone on with.
+RAW_RETRIES = 2
+
+
+def _past_end(exc: CdexpApiError) -> bool:
+    """cdexp's refusal of a raw read at or past the end of the disk or volume (gui/server.py, _past_end)."""
+    return exc.code == "bad_request" and "past its end" in exc.message
+
+
+async def _raw_resumed(disk: str, volume: str, offset: int, length: int, deadline: float,
+                       cut: dict[str, Any]) -> AsyncIterator[bytes]:
+    """_raw_chunks, read again from the first byte not received when the download is cut off after bytes arrived
+    (cdexp's read_failed), at most RAW_RETRIES times: the chunks are those of one uncut stream. When it is still cut
+    (or the time is up), the stream ends with cut["error"] set to cdexp's error, and cut["retries"] counts the reads
+    again. An error before any byte, or one that is not a cut (a timeout: a stall, not a reset), is raised as before."""
+    got = 0
+    cut.setdefault("retries", 0)
+    stream = _raw_chunks(disk, volume, offset, length)
+    try:
+        while True:
+            try:
+                async for chunk in stream:
+                    got += len(chunk)
+                    yield chunk
+                return
+            except CdexpApiError as exc:
+                if not cut["retries"] and (not got or exc.code != "read_failed"):
+                    raise  # nothing received yet, or no cut: as before
+                if _past_end(exc):
+                    return  # cdexp: the offset read again is the end, so the cut stream had served it all
+                if got >= length:
+                    return  # everything asked for arrived before the reset
+                if cut["retries"] >= RAW_RETRIES or time.monotonic() > deadline:
+                    cut["error"] = exc
+                    return
+            await stream.aclose()
+            cut["retries"] += 1
+            stream = _raw_chunks(disk, volume, offset + got, length - got)
+    finally:
+        await stream.aclose()
+
 SEARCH_BYTES_NOTES = {
+    "read_error": (f"stopped at a read error: the download was cut off, and read again from where it was cut "
+                   f"{RAW_RETRIES} times at most; every match before next_start is reported, and nothing from it on "
+                   f"is known: {_AGAIN} (a source read over a network can answer again shortly)"),
     "max_matches": f"stopped at max_matches: {_AGAIN} for the matches after these",
     "max_seconds": f"stopped at max_seconds: nothing from next_start on was searched; {_AGAIN}",
     "page_budget": f"stopped at the page budget (about 40 KB): {_AGAIN} for the matches after these, or lower context",
@@ -5717,7 +5764,8 @@ async def cdexp_search_bytes(
     metadata. Read-only, no index needed. Each match's absolute byte offset (on the disk, or from the volume's
     first byte), the form it was found in, and context; read around it with cdexp_read_bytes. Case folding covers
     ASCII letters only. Matches that start in the range (start, for length bytes) are reported; `stopped` says why
-    the search ended before the end of the disk or volume. Then every match before `next_start` has been reported,
+    the search ended before the end of the disk or volume (read_error: the download was cut off, even when read
+    again from the cut). Then every match before `next_start` has been reported,
     and calling again with start=next_start and resume=resume reports each later match exactly once, as
     re.finditer would over the whole disk (without resume, a self-overlapping literal such as "aa" can be found
     overlapping a match already reported, in place of the next one). `bytes_scanned` counts the bytes of the range
@@ -5750,7 +5798,9 @@ async def cdexp_search_bytes(
             raise ToolError(refused + ("" if not pointer or refused.endswith(".") else ".") + pointer)
     range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
-    history = min(begin, max(context, textutil.REGEX_SPAN if regex else 0))
+    # At least one byte (backlog 2026-11-12): a next_start can be the disk's end (a stop at max_matches or a cut just
+    # there), and cdexp refuses a read that starts at the end; from the byte before it, the read ends at once.
+    history = min(begin, max(context, textutil.REGEX_SPAN if regex else 0, 1))
     # One more match per encoding than reported, so that the first one left out is known, ties included.
     searcher = textutil.Searcher(patterns, context, max_matches + len(patterns), origin=begin - history,
                                  search_from=begin, resume=states, align=align, bound=range_end,
@@ -5789,7 +5839,16 @@ async def cdexp_search_bytes(
             return "max_seconds"
         return None
 
-    fed, ended, why = await _scan(_raw_chunks(disk, volume, begin - history, requested), work, requested, stop)
+    cut: dict[str, Any] = {}
+    fed, ended, why = await _scan(_raw_resumed(disk, volume, begin - history, requested, deadline, cut), work,
+                                  requested, stop)
+    if "error" in cut:
+        # Still cut after the reads again: what was fed stands, as at a max_seconds stop (no final feed: bytes past the
+        # cut could change the matches still undecided), so next_start and resume go on exactly. A cut before the
+        # search moved past start gives nothing to go on from: cdexp's error, as before.
+        if min(searcher.next.values()) <= begin:
+            raise cut["error"]
+        ended, why = False, "read_error"
     if ended and fed < history:  # cdexp did not see start past the end: the read began before it
         raise ToolError(f"start {begin} is past the end of the {'volume' if volume else 'disk'} "
                         f"({begin - history + fed} bytes)")
@@ -5799,7 +5858,7 @@ async def cdexp_search_bytes(
     if ended and fed < requested:  # the disk or volume ended: every match in what was read is decided
         await asyncio.to_thread(searcher.feed, b"", True)
     reached_end = ended and fed <= history + want  # the range reached the end of the disk or volume
-    stopped: str | None = None if reached_end else "max_seconds" if why == "max_seconds" else "length"
+    stopped: str | None = None if reached_end else why if why in ("max_seconds", "read_error") else "length"
     order = sorted(range(len(searcher.matches)), key=lambda i: searcher.matches[i]["offset"])
     in_range = [searcher.matches[i] for i in order if searcher.matches[i]["offset"] < range_end]
     # A match past the range (such as an empty one at the very end of a disk the range ends at) is for the next call.
@@ -5823,6 +5882,10 @@ async def cdexp_search_bytes(
                               "resume": token}
     if align > 1:
         result["align"] = align
+    if cut.get("retries"):
+        result["read_retries"] = cut["retries"]  # downloads cut off and read again from the first byte not received
+    if stopped == "read_error" and re.fullmatch(r"[a-z_]{1,32}", str(cut["error"].code)):
+        result["read_error"] = cut["error"].code  # cdexp's code only: its message can name the source
     base = await _volume_start(disk, volume)
     if base is not None:  # offsets here are the volume's; add this for the disk's (check-disk, disk-wide searches)
         result["volume_disk_offset"] = base

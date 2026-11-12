@@ -362,6 +362,30 @@ before relying on it. When it was created, it matched an independent `ast` count
   that forces `max_seconds`). Mutation-checked (removing `at_bound`, its crossing case, its first-only rule, the
   filter, counting unaligned matches towards `max_matches`, counting past the range, the past-the-range stop: each
   fails a test). One equivalent mutant: not advancing the state past an unaligned match only re-searches it.
+- **Backlog (2026-11-12): search_bytes after a read error mid-stream.** A raw download cut partway (cdexp resets the
+  connection on a source read failure and never sends the final chunk; client.chunks' `read_failed`) had ended the call
+  with a bare error. `_raw_resumed` wraps `_raw_chunks`: after bytes arrived, a `read_failed` is read again from the
+  first byte not received (offset + bytes received, for the rest of the length), at most `RAW_RETRIES` (2) times a call,
+  and not once max_seconds has passed. The same Searcher is fed on: cdexp's bytes are always a prefix of the range asked
+  for and the raw route takes any offset, so it sees exactly the bytes of one uncut stream, chunked differently, and its
+  buffer already holds the history, the hold and every undecided match. So the restart is the cut byte itself, with no
+  overlap (offset + received - (longest - 1) is the rule for a new Searcher, which is not made). A read again that cdexp
+  refuses as past the end (`_past_end`: bad_request, "past its end") is the disk's end, a whole read. Still cut, the call
+  gives what it found, as at a max_seconds stop (no final feed; `_resume_after`), with `stopped: "read_error"`, the fixed
+  note, `read_retries`, and `read_error` (cdexp's code only, never its text); if the search had not moved past start, it
+  raises cdexp's error, as an error before any byte does. A timeout (a stall: raw-outage-wait's waits are under it), or
+  another code before or after bytes, is raised as before. The history read before start is now at least 1 byte: a
+  next_start can be the disk's end (a max_matches stop with context 0, or a cut there), and cdexp refuses a read that
+  starts at the end (the old in-memory fake did not, which hid it; test_round20's and test_round24's sized disks,
+  which served nothing past a few bytes, now serve that byte). The seeded chained tests (literals, several
+  literals, regex, align, count_only) run again with a source that resets streams at random points and refuses some
+  before any byte. Not changed: cdexp_search_files (a file's error is already a files_skipped item, and the run goes on);
+  cdexp_search_file (one file; it fails as before); cdexp_hash_range(s) and cdexp_export_range (a hash is never of part
+  of a range: a cut fails the item; reading again from the cut, with the hash state carried, would give the whole hash
+  and is a possible later item); a ReadTimeout mid-stream (the stall item). Mutation-checked: 30 mutants, all killed
+  (the script is `item2/mutate.py` in the session scratchpad; it restores in `finally`, on SIGTERM too, and compares
+  the copy with the intended server.py). The new direct tests are `test_search_bytes_*` beside `_scripted_disk` in
+  `tests/test_tools.py`; test_textutil.py needed none (the Searcher is unchanged and fed as one stream).
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
@@ -1890,7 +1914,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     - Not fixed: a sparse or compressed excluded file's logical size can exceed what it holds, so the remainder is no
       strict bound; a volume's `indexed` left out of a waiting disk_info reads as not indexed where this server offers
       cdexp_index_volume (compare_with, index-shadow).
-  - **Not yet done:** search_bytes' resume on a ReadError (offset + received - (longest pattern - 1), CDE b5de9ef); a
+  - **Not yet done:** search_bytes' resume on a ReadError (CDE b5de9ef; done 2026-11-12, the backlog bullet under search_bytes); a
     raw-read stall (raw-outage-wait, up to ~400 s) against max_seconds and the kept paces; other callers of
     GET disks/DISK under layout_skipped (diff's hash gate and disk_info's container check are done); scorer's items
     6-8; the five r1110c cdexp asks (sent, logged at CDE).

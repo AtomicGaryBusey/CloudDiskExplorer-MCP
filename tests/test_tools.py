@@ -1956,6 +1956,35 @@ def _disk_in_memory(monkeypatch, disk: bytes, chunk: int):
     monkeypatch.setattr(srv, "_raw_chunks", raw)
 
 
+CUT = "the download was cut off (ReadError)"  # client.chunks' text for a reset mid-stream
+
+
+def _disk_in_memory_cut(monkeypatch, disk: bytes, chunk: int, rng: random.Random, p: float = 0.5) -> list:
+    """_disk_in_memory as cdexp serves a source that fails now and then: each stream, with probability p, is reset
+    (read_failed) after 0 to 5 of its chunks, or refused before any byte (source_unreachable); an offset at or past
+    the end is cdexp's 400. The streams asked for, (offset, length), are listed in the list given back."""
+    asked: list = []
+
+    async def raw(_disk, _volume, offset, length):
+        asked.append((offset, length))
+        if offset >= len(disk) and length:
+            raise srv.CdexpApiError(400, "bad_request", f"the disk has {len(disk)} bytes; offset {offset} is past "
+                                    "its end")
+        cut_after = rng.randint(0, 5) if rng.random() < p else None
+        if cut_after == 0 and rng.random() < 0.3:
+            raise srv.CdexpApiError(503, "source_unreachable", "the source did not answer")
+        data = disk[offset:offset + length]
+        for n, i in enumerate(range(0, len(data), chunk)):
+            if n == cut_after:
+                raise srv.CdexpApiError(0, "read_failed", CUT)
+            yield data[i:i + chunk]
+        if cut_after is not None and cut_after >= -(-len(data) // chunk) and rng.random() < 0.5:
+            raise srv.CdexpApiError(0, "read_failed", CUT)  # reset after the last byte, before the final chunk
+
+    monkeypatch.setattr(srv, "_raw_chunks", raw)
+    return asked
+
+
 async def _search_bytes(**kw):
     args = dict(disk="d", pattern="a", start=0, length=None, volume="", regex=False, multiline=True, dotall=False,
                 case_sensitive=False, encodings=None, resume=None, max_matches=50, context=48, max_seconds=300,
@@ -1963,12 +1992,29 @@ async def _search_bytes(**kw):
     return await srv.cdexp_search_bytes(**{**args, **kw})
 
 
-async def _chain(disk_size: int, **kw):
-    """Every match of a search chained from offset 0 with next_start and resume, checking each call's promises."""
+async def _again_if_cut(cut: bool, **kw):
+    """_search_bytes; with cut, a call refused by an injected source failure (before the search moved past start) is
+    made again, as an agent would, and None given back."""
+    try:
+        return await _search_bytes(**kw)
+    except srv.ToolError as exc:
+        if cut and ("cut off" in str(exc) or "did not answer" in str(exc)):
+            return None
+        raise
+
+
+async def _chain(disk_size: int, cut: bool = False, **kw):
+    """Every match of a search chained from offset 0 with next_start and resume, checking each call's promises. With
+    cut (a source that fails now and then: _disk_in_memory_cut), a refused call is made again."""
     got, start, resume, calls = [], 0, None, 0
     length = kw.get("length")
     while start is not None:
-        out = await _search_bytes(start=start, resume=resume, **kw)
+        calls += 1
+        assert calls <= (60 if cut else 3) * disk_size + 3
+        out = await _again_if_cut(cut, start=start, resume=resume, **kw)
+        if out is None:
+            continue
+        assert out["stopped"] != "read_error" or (cut and out["read_retries"] == srv.RAW_RETRIES)
         assert all(start <= m["offset"] and (length is None or m["offset"] < start + length) for m in out["matches"])
         assert all(m["offset"] % kw.get("align", 1) == 0 for m in out["matches"])
         assert out["bytes_scanned"] <= (length or srv.SEARCH_BYTES_MAX)
@@ -1978,8 +2024,7 @@ async def _chain(disk_size: int, **kw):
         assert all(("pattern_index" in m) == isinstance(kw.get("pattern"), list) for m in out["matches"])
         got += [(m["offset"], m["encoding"], *([m["pattern_index"]] if "pattern_index" in m else []))
                 for m in out["matches"]]
-        start, resume, calls = out["next_start"], out["resume"], calls + 1
-        assert calls <= 3 * disk_size + 3
+        start, resume = out["next_start"], out["resume"]
     return got
 
 
@@ -2019,19 +2064,24 @@ def _cut_literals(rng: random.Random) -> list[str]:
 DRAWN_ENCODINGS = [None, None, ["utf-8"], ["utf-16le"], ["latin-1"], ["utf-8", "latin-1"], ["utf-16le", "latin-1"]]
 
 
-async def _count_chain(disk_size: int, **kw) -> dict[str, int]:
-    """count_only chained from offset 0 with next_start and resume: the counts summed per encoding."""
+async def _count_chain(disk_size: int, cut: bool = False, **kw) -> dict[str, int]:
+    """count_only chained from offset 0 with next_start and resume: the counts summed per encoding. With cut, as
+    _chain's."""
     total: dict[str, int] = {}
     start, resume, calls = 0, None, 0
     while start is not None:
-        out = await _search_bytes(start=start, resume=resume, count_only=True, **kw)
+        calls += 1
+        assert calls <= (60 if cut else 3) * disk_size + 3
+        out = await _again_if_cut(cut, start=start, resume=resume, count_only=True, **kw)
+        if out is None:
+            continue
         assert "matches" not in out and out["count"] == sum(out["counts"].values())
-        assert out["stopped"] in (None, "length", "max_seconds")  # never max_matches nor the page
+        # never max_matches nor the page
+        assert out["stopped"] in (None, "length", "max_seconds") + (("read_error",) if cut else ())
         assert out["next_start"] is None or (out["next_start"], out["resume"]) != (start, resume)  # progress
         for enc, n in out["counts"].items():
             total[enc] = total.get(enc, 0) + n
-        start, resume, calls = out["next_start"], out["resume"], calls + 1
-        assert calls <= 3 * disk_size + 3
+        start, resume = out["next_start"], out["resume"]
     return total
 
 
@@ -2080,17 +2130,177 @@ async def test_search_bytes_refuses_a_resume_it_did_not_give(monkeypatch):
             await _search_bytes(pattern="aa", max_matches=2, start=start, resume=resume)
 
 
+def _scripted_disk(monkeypatch, disk: bytes, chunk: int, script: list) -> list:
+    """cdexp's raw stream from `disk`, each stream (in order) following one item of script: None serves it whole,
+    an int N resets it (read_failed) after N chunks, a str is a code refusing it before any byte; past the script,
+    each stream is served whole; a tuple is the error (status, code, message) refusing it. An offset at or past the end is cdexp's 400. Lists (offset, length) asked for."""
+    asked: list = []
+
+    async def raw(_disk, _volume, offset, length):
+        asked.append((offset, length))
+        if offset >= len(disk) and length:
+            raise srv.CdexpApiError(400, "bad_request", f"the disk has {len(disk)} bytes; offset {offset} is past "
+                                    "its end")
+        step = script[len(asked) - 1] if len(asked) <= len(script) else None
+        if isinstance(step, str):
+            raise srv.CdexpApiError(503 if step != "read_failed" else 0, step, "refused")
+        if isinstance(step, tuple):
+            raise srv.CdexpApiError(*step)
+        data = disk[offset:offset + length]
+        for n, i in enumerate(range(0, len(data), chunk)):
+            if n == step:
+                raise srv.CdexpApiError(0, "read_failed", CUT)
+            yield data[i:i + chunk]
+        if step is not None and step >= -(-len(data) // chunk):
+            raise srv.CdexpApiError(0, "read_failed", CUT)  # every byte sent, then the reset
+
+    monkeypatch.setattr(srv, "_raw_chunks", raw)
+    return asked
+
+
+DISK_CUT = bytes(range(32, 127)) * 3 + b"needle" + bytes(50) + b"needle" + b"x" * 100  # 285 and 341
+
+
+async def test_search_bytes_reads_again_from_the_first_byte_not_received(monkeypatch):
+    # Backlog (2026-11-12): a download reset mid-way ended the call with a bare read failure. It is read again from
+    # the first byte not received, with the same Searcher: the matches are those of an uncut read.
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [])
+    want = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
+    asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [18])  # 18 chunks of 16: 288 bytes, inside the first needle
+    once = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
+    assert _found(once) == _found(want) == [(285, "utf-8"), (341, "utf-8")] and once["matches"] == want["matches"]
+    assert once["reached_end"] and once["read_retries"] == 1 and "read_retries" not in want
+    assert asked[1][0] == 288 and asked[0][1] - asked[1][1] == 288  # the rest, from the byte the reset stopped at
+    # From start, the read begins history bytes before it: the read again goes on from where the cut was.
+    asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [3, 2])
+    later = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4, start=200)
+    assert _found(later) == _found(want) and later["read_retries"] == 2
+    assert [a for a, _ in asked] == [196, 196 + 48, 196 + 48 + 32] and asked[0][1] - asked[2][1] == 80
+    # A read again refused before any byte (the source not answering) is one of the two: the next one goes on.
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [5, "source_unreachable"])
+    assert _found(await _search_bytes(pattern="needle", encodings=["utf-8"])) == _found(want)
+    # Only cdexp's past-the-end refusal ends a read again as the disk's end; another 400, or another code naming the
+    # end, is a failed read again.
+    for refusal in [(400, "bad_request", "length must be at most 1 bytes"), (0, "read_failed", "past its end")]:
+        asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [19, refusal, refusal])
+        out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
+        assert out["stopped"] == "read_error" and len(asked) == 3 and _found(out) == [(285, "utf-8")], refusal
+    # The code is given only as cdexp's identifier: never other text.
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 1, (0, "Not a code", "x")])
+    out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
+    assert out["stopped"] == "read_error" and "read_error" not in out
+
+
+async def test_search_bytes_still_cut_stops_with_read_error_and_goes_on_exactly(monkeypatch):
+    # Cut every time: after two reads again, the call gives what it found, and next_start and resume go on exactly.
+    asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 1, 1])
+    out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4)
+    assert len(asked) == 1 + srv.RAW_RETRIES and out["stopped"] == "read_error" and not out["reached_end"]
+    assert out["read_retries"] == srv.RAW_RETRIES and out["read_error"] == "read_failed"
+    assert out["note"] == srv.SEARCH_BYTES_NOTES["read_error"] and "next_start" in out["note"]
+    # 19 + 1 + 1 chunks: 336 bytes. The first needle is decided and reported, the second (at 341) not yet seen.
+    assert _found(out) == [(285, "utf-8")] and out["bytes_scanned"] == 336
+    assert out["next_start"] == 336 - len("needle") + 1 and out["resume"] == f"utf-8={out['next_start']}"
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [])
+    rest = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4, start=out["next_start"],
+                               resume=out["resume"])
+    assert _found(rest) == [(341, "utf-8")] and rest["reached_end"]
+    # Every time, count_only too: the counts summed are the whole disk's.
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [19, 1, 1])
+    first = await _search_bytes(pattern="needle", encodings=["utf-8"], count_only=True, context=4)
+    assert first["stopped"] == "read_error" and first["counts"] == {"utf-8": 1}
+    _scripted_disk(monkeypatch, DISK_CUT, 16, [])
+    second = await _search_bytes(pattern="needle", encodings=["utf-8"], count_only=True, context=4,
+                                 start=first["next_start"], resume=first["resume"])
+    assert second["counts"] == {"utf-8": 1} and second["reached_end"]
+
+
+async def test_search_bytes_read_errors_that_are_not_a_cut_mid_way_fail_as_before(monkeypatch):
+    # Before any byte: cdexp's error, as before, and no read again.
+    for script in (["read_failed"], [0], ["source_unreachable"]):
+        asked = _scripted_disk(monkeypatch, DISK_CUT, 16, script)
+        with pytest.raises(srv.ToolError):
+            await _search_bytes(pattern="needle")
+        assert len(asked) == 1, script
+    # Bytes arrived, then a timeout (a stall, not a reset): not read again.
+    async def stalled(_disk, _volume, offset, length):
+        stalled.asked += 1
+        yield DISK_CUT[offset:offset + 64]
+        raise srv.CdexpApiError(0, "timeout", "cdexp gui did not answer")
+    stalled.asked = 0
+    monkeypatch.setattr(srv, "_raw_chunks", stalled)
+    with pytest.raises(srv.ToolError, match="did not answer"):
+        await _search_bytes(pattern="needle")
+    assert stalled.asked == 1
+    # Cut again and again before the search got past start (only history read): nothing to go on from, so the error.
+    asked = _scripted_disk(monkeypatch, DISK_CUT, 16, [1, 0, 0])
+    with pytest.raises(srv.ToolError, match="cut off"):
+        await _search_bytes(pattern="needle", encodings=["utf-8"], start=200, context=48)
+    assert len(asked) == 3
+
+
+async def test_search_bytes_cut_at_the_disk_end_is_a_whole_read(monkeypatch):
+    # Every byte sent, then the reset: the read again starts at the end, which cdexp refuses as past it. The disk
+    # ended there, so the search is whole: the last matches are decided, and no read_error.
+    asked = _scripted_disk(monkeypatch, b"x" * 40 + b"ab", 8, [6])
+    out = await _search_bytes(pattern="ab", encodings=["utf-8"], context=0)
+    assert asked[1][0] == 42 and len(asked) == 2
+    assert _found(out) == [(40, "utf-8")] and out["reached_end"] and out["stopped"] is None
+    # Everything asked for arrived before the reset (a range shorter than the disk): no read again, nothing lost.
+    asked = _scripted_disk(monkeypatch, b"ab" * 40, 4, [10 ** 6])
+    out = await _search_bytes(pattern="ab", encodings=["utf-8"], context=0, length=10)
+    assert len(asked) == 1 and out["stopped"] == "length" and len(out["matches"]) == 5
+
+
+async def test_search_bytes_next_start_at_the_disk_end_reads_from_the_byte_before(monkeypatch):
+    # max_matches stopped with next_start the disk's end (literal, context 0: no history); cdexp refuses a read that
+    # starts at the end, so the next call failed. Its read starts a byte before start, and ends at once.
+    disk = b"a\x00a\x00baaaaaaa\x00a\x00"
+    asked = _scripted_disk(monkeypatch, disk, 3, [])
+    out = await _search_bytes(pattern="a", max_matches=1, context=0, start=13, resume="utf-16le=13,utf-8=13")
+    assert out["next_start"] == len(disk) and out["stopped"] == "length"
+    end = await _search_bytes(pattern="a", max_matches=1, context=0, start=out["next_start"], resume=out["resume"])
+    assert end["reached_end"] and end["matches"] == [] and end["bytes_scanned"] == 0 and asked[-1][0] == 14
+    with pytest.raises(srv.ToolError, match="past"):
+        await _search_bytes(pattern="a", context=0, start=len(disk) + 1)
+
+
+async def test_search_bytes_cut_after_max_seconds_is_not_read_again(monkeypatch):
+    import types
+    now = {"t": 0.0}
+    monkeypatch.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: now["t"]))
+    asked = []
+
+    async def raw(_disk, _volume, offset, length):
+        asked.append(offset)
+        for i in range(offset, offset + 19 * 16, 16):
+            yield DISK_CUT[i:i + 16]
+        now["t"] = 2000.0  # the reset comes after max_seconds
+        raise srv.CdexpApiError(0, "read_failed", CUT)
+
+    monkeypatch.setattr(srv, "_raw_chunks", raw)
+    out = await _search_bytes(pattern="needle", encodings=["utf-8"], context=4, max_seconds=1000)
+    assert asked == [0] and out["stopped"] == "read_error" and "read_retries" not in out
+    assert _found(out) == [(285, "utf-8")]
+
+
+@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("seed", range(4))
-async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkeypatch, seed):
+async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkeypatch, seed, cut):
     """Seeded random disks, patterns (literals in either or both encodings, regexes that can match empty), chunk
     sizes, max_matches, context and lengths: every match once, in order, exactly as re.finditer finds them. The last
-    40 cases search a list of literals: re.finditer over their escaped alternation, with the literal it chose."""
+    40 cases search a list of literals: re.finditer over their escaped alternation, with the literal it chose. With
+    cut (backlog 2026-11-12), the source's downloads are reset at random points, read again from the cut, and a call
+    still cut stops with read_error: the chain is still re.finditer's."""
     rng = random.Random(seed)
     for case in range(140):
         # Every other disk is only a, NUL and b: UTF-8 and UTF-16LE matches of a self-overlapping literal then
         # interleave, as in the review's failing case.
         disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(1, 100)))
-        _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
+        if cut:
+            _disk_in_memory_cut(monkeypatch, disk, rng.randint(1, 20), random.Random(rng.random()))
+        else:
+            _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
         if case >= 100:
             kw = dict(pattern=(_cut_literals if case % 2 else _literals)(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         elif case % 2:
@@ -2105,11 +2315,12 @@ async def test_search_bytes_chained_with_resume_is_finditer_over_the_disk(monkey
                   length=rng.choice([None, rng.randint(1, 40)]), align=rng.choice([1, 1, 2, 3, 4, 8]))
         if case >= 100 and case % 2:  # cut literals: the read's end (range + hold + context) often inside a long one
             kw.update(context=rng.choice([0, 0, 1]), length=rng.randint(1, 6))
-        assert await _chain(len(disk), **kw) == _finditer(disk, **kw), (disk, kw)
+        assert await _chain(len(disk), cut, **kw) == _finditer(disk, **kw), (disk, kw)
 
 
+@pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("seed", range(4))
-async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, seed):
+async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, seed, cut):
     """count_only over the same kind of seeded cases, stopped by length or (on a clock that jumps) by max_seconds:
     the counts summed across the chain are re.finditer's, per encoding, at multiples of align (the last 40 cases:
     over a list of literals' alternation)."""
@@ -2118,7 +2329,10 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
     rng = random.Random(seed)
     for case in range(140):
         disk = bytes(rng.choice(b"a\x00b" if case % 2 else b"aAb\x00\n \xc3\xa9\xe9") for _ in range(rng.randint(1, 100)))
-        _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
+        if cut:
+            _disk_in_memory_cut(monkeypatch, disk, rng.randint(1, 20), random.Random(rng.random()))
+        else:
+            _disk_in_memory(monkeypatch, disk, rng.randint(1, 20))
         if case >= 100:
             kw = dict(pattern=(_cut_literals if case % 2 else _literals)(rng), encodings=rng.choice(DRAWN_ENCODINGS))
         elif case % 2:
@@ -2136,7 +2350,7 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
         clock = itertools.count(0, rng.choice([0, 10]))  # 10: every chunk after the first is past max_seconds
         with monkeypatch.context() as m:
             m.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
-            got = await _count_chain(len(disk), **kw)
+            got = await _count_chain(len(disk), cut, **kw)
         want: dict[str, int] = {}
         for _, enc, *_ in _finditer(disk, **kw):
             want[enc] = want.get(enc, 0) + 1

@@ -335,7 +335,9 @@ def _sized(monkeypatch, size: int, data: bytes = b"xx hello xx"):
         return size
 
     async def raw(_disk, _volume, offset, length):
-        yield data[offset:offset + length]
+        # Past its few bytes, the disk of this size goes on: at least the byte read before start (the search's history,
+        # backlog 2026-11-12) comes, so a start inside it is not taken for one past its end.
+        yield data[offset:offset + length] or bytes(min(1, length))
 
     async def start(_disk, _volume):
         return None
