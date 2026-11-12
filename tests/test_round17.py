@@ -124,8 +124,8 @@ async def test_reading_or_searching_a_linux_log_points_to_text_logs(call, monkey
     async def post(*segments, body=None):
         return {"ticket": "t"}
 
-    async def download(segments, ticket, offset, max_bytes, params=None):
-        return b"Mar  1 10:00:00 host sshd[1]: Accepted\n", False
+    async def chunks(segments, ticket, params=None, headers=None):
+        yield b"Mar  1 10:00:00 host sshd[1]: Accepted\n"
 
     async def stream(disk, volume, body, *args, **kwargs):
         return 40, True, None, [], {}
@@ -134,7 +134,7 @@ async def test_reading_or_searching_a_linux_log_points_to_text_logs(call, monkey
         return [{"path": p, "kind": "file", "size": 40} for p in paths], False, True
 
     monkeypatch.setattr(srv.client, "post", post)
-    monkeypatch.setattr(srv.client, "download", download)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
     monkeypatch.setattr(srv, "_search_stream", stream)
     monkeypatch.setattr(srv, "_select", select)
     for path in ("/var/log/syslog", "/var/log/apache2/access.log"):

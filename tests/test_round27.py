@@ -609,14 +609,14 @@ async def test_the_slack_header_is_asked_for_only_where_declared(call, monkeypat
     async def post(*segments, body=None):
         return {"ticket": "t", "expires_in": 60}
 
-    async def download(segments, ticket, offset, max_bytes, params=None, headers=None):
+    async def chunks(segments, ticket, params=None, headers=None):
         asked.append(headers is not None)
         if headers is not None:
             headers["x-cdexp-slack"] = '{"file_end": 10, "slack_bytes": 3}'
-        return b"\x00\x01\x00", False
+        yield b"\x00\x01\x00"
 
     monkeypatch.setattr(srv.client, "post", post)
-    monkeypatch.setattr(srv.client, "download", download)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
     _features(monkeypatch, ["slack-layout"] if declared else [])
     out = await call("cdexp_read_file", disk="ntfs", volume="0", path="/a", variant="slack")
     assert asked == [declared] and (out.get("slack") == {"file_end": 10, "slack_bytes": 3}) == declared

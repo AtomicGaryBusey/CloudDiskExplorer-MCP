@@ -339,7 +339,8 @@ class _Asked(list):
     posts: list
 
 
-def _download(monkeypatch, data: bytes, chunk: int, script: list, features=("download-range",)) -> _Asked:
+def _download(monkeypatch, data: bytes, chunk: int, script: list,
+              features=("download-range", "download-range-to-eof")) -> _Asked:
     """cdexp's download of one file; download k follows script[k] (past it: whole): None whole, an int N reset after N
     chunks, a str a code refusing the ticket's POST. A download with an offset sends the file from there (an offset
     past its end: nothing), as cdexp's download-range does. Lists the offsets downloaded (None: no offset)."""

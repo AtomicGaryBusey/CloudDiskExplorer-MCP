@@ -872,6 +872,51 @@ before relying on it. When it was created, it matched an independent `ast` count
     total is still of live files (no feature, an older cdexp's find, or no deleted_bytes given).
   - Not done: the sticky-file check's file count (`_has_facts`, in the sticky-notes cost words) can be short where the
     flag is set; the paces kept here are not forgotten by cdexp_clear_jobs (the prefetch pace is not either).
+- **Backlog (2026-11-12): downloads to EOF and resumes** (backlog items 42 and 43; cdexp 8ad316b, feature
+  download-range-to-eof; `tests/test_item42.py`; 52 mutants, all killed (two of them run again after the first download's params went by keyword, so older fakes of `client.chunks` taking two arguments still serve); the script is `item42/mutate.py` in the session
+  scratchpad, run on a copy of the repository).
+  - **Correctness fix (item 42).** Before cdexp 8ad316b a whole download read the file's handle to its end, past its
+    recorded size where the handle gives more, while a range was clamped to the recorded size. So batch B's resume took
+    a read again that ended without an error (an empty one at the recorded size too) for the file's end, and missed
+    the bytes past it. **The rule** (`_download_resumed`): a whole download's clean end is the file's end; a range's
+    (the first one, where a ranged read starts with `params`, or any read again) is the file's end only where cdexp
+    declares download-range-to-eof (asked at that end, `DOWNLOAD_TO_EOF_FEATURE`). Without it the range may have
+    stopped at the recorded size with more after it, which no read of that cdexp can reach (a range from there is empty,
+    tail counts back from the recorded size), so it sets `end_unknown` and, after a cut, `error`: search_file stops
+    `read_error` with `read_end_unknown` and RANGE_END_UNKNOWN_NOTE; read_file gives `truncated` null with
+    `truncated_note`; read_files `truncated` null with RANGE_END_UNKNOWN_SHORT. It is exact on both: every byte given
+    is the whole download's (a range of either cdexp gives the whole download's bytes up to where it stops), and no
+    end is claimed that the whole download would not have had. It does not need the recorded size, and a cut at or past
+    it is the same case (an empty range, no end). The cost: on an older cdexp every read on from a cut ends in
+    read_error, even for a file whose handle gives exactly its size (most files), since the two cannot be told apart.
+  - A ranged cdexp_read_file (`offset`, `tail`) on an older cdexp is the same case without a cut: a range that came back
+    short of max_bytes + 1 gives `truncated` null, never false. `tail` computes its offset from the entry's recorded
+    size (cdexp's own `tail` is never sent); with the feature, a file giving more past it comes back `truncated` true
+    with TAIL_PAST_SIZE_NOTE (not its last bytes). Checked: no other code sends offset, length or tail on a file
+    download (search_file and read_files read whole downloads; the type, capture, hash and probe reads read whole files
+    or their heads and do not resume).
+  - cdexp_search_files passes `retry_by` (its own deadline, what is left of max_seconds) and `raise_codes` (FATAL and
+    source_waiting): a file cut off after bytes with read_failed is read on through download-range, a code in
+    raise_codes ends the read at once (`final`) and is raised, so the run stops as before, and "timeout" is not read on
+    (`codes`, it stays FATAL). A cut it cannot read on (no download-range, a variant) is raised as before (a
+    files_skipped error, `raise_cut="unresumable"`); a file still cut, or ended with the end unknown, is a `files` item
+    with `stopped: "read_error"`, `read_error` (cdexp's code only, else "unknown"), `read_retries`, `read_end_unknown`,
+    and the run's notes SEARCH_FILES_READ_ERROR and RANGE_END_UNKNOWN_NOTE.
+  - cdexp_read_file and cdexp_read_files read on from a cut (`_take` over `_download_resumed`, `_resumable_for`:
+    download-range, no variant), within max_seconds (read_file) or READ_FILE_SECONDS from each file's start
+    (read_files); still cut, or not resumable, the error is raised as before (`raise_cut="always"`). `read_retries` on
+    both. read_file's max_seconds description says the 300 s default holds on every cdexp version, and that a cut is
+    read on within it; its description says truncated null means not known.
+  - Item 43: cdexp_clear_jobs keeps the paces (prefetch, lnk, nonzero-map, search): each is a fact about the disk and
+    volume, not the job, and holds no job ID (`_forget_jobs`' docstring). cdexp_run_analysis's result for a job still
+    running after wait_seconds carries `estimated_seconds_left` (`_time_left`, analyses only; index builds never). The
+    sticky-file check keeps whether its find had the unread flag (`_has_facts`, key plus "floor"), and the sticky-notes
+    cost words then say "at least N" with STICKY_FLOOR_WORDS.
+  - Tests updated: batch B's search_file helper now declares download-range-to-eof (its fake range ran to the end, as
+    the feature does); the slack-header, text-logs and read_files source_waiting tests fake `client.chunks`, which
+    read_file and read_files now stream through, instead of `client.download` (test_tools' `_downloads` too).
+  - Not done: a read_file or read_files still cut returns the error, not the bytes read before the cut; cdexp_hash_files
+    and the type and capture reads do not read on from a cut.
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

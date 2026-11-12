@@ -152,11 +152,11 @@ async def test_a_batch_of_files_gives_the_refused_file_its_error_with_the_note(m
             raise _waiting()
         return {"ticket": "t"}
 
-    async def download(segments, ticket, offset, max_bytes, params=None, headers=None):
-        return b"hello", False
+    async def chunks(segments, ticket, params=None, headers=None):
+        yield b"hello"
 
     monkeypatch.setattr(srv.client, "post", post)
-    monkeypatch.setattr(srv.client, "download", download)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
     out = await srv.cdexp_read_files(disk="d", volume="0", paths=["/a", "/b", "/c"])
     errors = {i["path"]: i.get("error") for i in out["items"]}
     assert posted == ["/a", "/b", "/c"] and errors["/a"] is None and errors["/c"] is None

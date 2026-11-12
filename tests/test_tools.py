@@ -5073,14 +5073,15 @@ def _downloads(monkeypatch, files: dict[str, bytes]) -> None:
     async def post(*segments, body=None):
         return {"ticket": body["path"], "expires_in": 60}
 
-    async def download(segments, ticket, offset, max_bytes, params=None, headers=None):
+    async def chunks(segments, ticket, params=None, headers=None):  # cdexp's download, ranged with params
         data = files[ticket]
         if params:
-            offset, max_bytes = int(params["offset"]), int(params["length"]) - 1
-        return data[offset:offset + max_bytes], offset + max_bytes < len(data)
+            start = int(params["offset"])
+            data = data[start:start + int(params["length"])] if "length" in params else data[start:]
+        yield data
 
     monkeypatch.setattr(srv.client, "post", post)
-    monkeypatch.setattr(srv.client, "download", download)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
 
 
 async def test_read_file_and_read_files_give_an_executable_as_strings(call, monkeypatch):
