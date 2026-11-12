@@ -45,7 +45,7 @@ def test_the_new_options_are_cdexps():
     kinds = _cdexp_kinds()
     assert "journal_volume" in kinds["ext-deleted"] and "journal_volume" in kinds["ext-journal"]
     assert {"journal_volume"} == srv.ANALYSIS_OPTIONS["ext-journal"]
-    assert "path" in kinds["recycle-bin"] and srv.ANALYSIS_OPTIONS["recycle-bin"] == {"path"}
+    assert "path" in kinds["recycle-bin"] and "path" in srv.ANALYSIS_OPTIONS["recycle-bin"]  # contents_info: 2026-11-12
     assert "clock_corrected" in kinds["timeline"] and "clock_corrected" in srv.ANALYSIS_OPTIONS["timeline"]
     assert "into_images" in kinds["diff"] and "into_images" in srv.ANALYSIS_OPTIONS["diff"]
     assert set(kinds["mail-diff"]) - {"format", "output"} == {"path"}

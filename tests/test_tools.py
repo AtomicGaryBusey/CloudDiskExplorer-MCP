@@ -5041,7 +5041,9 @@ async def test_job_results_where_prefix_and_exists(call, monkeypatch):
 
 def test_ls_and_find_fields_say_owner_comes_from_stat():
     import typing
-    assert "owner (ext) is null here" in typing.get_args(srv.Fields)[1].description
+    # cdexp 26779b6 (2026-11-12 adoptions): owner is read on ls and find rows where declared; stat on an older cdexp.
+    text = typing.get_args(srv.Fields)[1].description
+    assert "with an older cdexp it is null here and cdexp_stat gives it" in text and "ext-deleted-entries" in text
 
 
 ELF = b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + b"\x02\x00\x3e\x00" + b"\x00" * 3000 + b"GLIBC_2.2.5\x00" + b"\x00" * 3000

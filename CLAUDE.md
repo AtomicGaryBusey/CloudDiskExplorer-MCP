@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `6a189ec` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `e326a19` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -1987,6 +1987,51 @@ before relying on it. When it was created, it matched an independent `ast` count
     raw-read stall (raw-outage-wait, up to ~400 s) against max_seconds and the kept paces; other callers of
     GET disks/DISK under layout_skipped (diff's hash gate and disk_info's container check are done); scorer's items
     6-8; the five r1110c cdexp asks (sent, logged at CDE).
+- **cdexp adoptions (2026-11-12)** (backlog items 5 and 17: cdexp 46f0ae9..e326a19, read with a1f6be6's and 6215081's
+  semantics; `tests/test_adopt1112.py`; 66 mutants, all killed after seven survivors: five got cases, and one showed a dead check in `_narrows` (a false
+  search_once), which was removed; one test that paged forever under a mutant is bounded now; the script is `item5/mutate.py` in the session scratchpad):
+  - Options, each `_require`d when true (false needs no feature), checked as booleans: browser-history `search_once`
+    (browser-search-once) and recycle-bin `contents_info` (recycle-bin-contents-info). Both are in COVERING_EXTRAS and
+    NOT_NARROWING; `_narrows` makes search_once narrowing (NARROWED_BY "to one row per search") only with kinds that
+    leave visits out, in `_covered` and `_narrower_note` (`_wider_run` reads only WHERE_FOR_OPTION options, none of
+    browser-history's, so it needs no such test). contents_info over a network gets CONTENTS_INFO_COST_NOTE, and
+    recycle-bin rows whose contents are only in a shadow copy and not hashed offer recycle-bin `{contents_info: true}`
+    (why `recycle-bin-contents`, an OWN_KIND_WHYS like lnk-all). contents_sha256 and attachment_sha256 were already
+    never cut (`_sha256` ends CELL_KEEP_ENDS); tests hold it.
+  - zipscan: a finished job cut at 256 MiB (summary.next_offset) gives `scan_on` (cdexp_run_analysis with the job's own
+    options, offset or disk_offset at next_offset, the rest of a given length), first on the started result
+    (ZIPSCAN_TOP), with ZIPSCAN_ON_NOTE (the 136 KiB overlap: drop repeats by offset); options unknown give the note
+    alone. Help: implausible, "not confirmed", end_records_implausible.
+  - prefetch: help names executable_path, loaded_only_here, prefetch_hash and file; a `path` column asked of a job with
+    file and executable_path names both (`COLUMN_HINTS`, no alias); a running prefetch says its rows come only once
+    every .pf is read (`rows_note`, where prefetch-only-here is declared). The pace (`_keep_prefetch_pace`) is
+    unchanged: time over files read, and a cancelled job keeps none.
+  - journal: DELETED_AS_KINDS adds "recycled" and "no delete record"; "deleted: not from the Recycle Bin; ..." is
+    cdexp's deleted (keyed by the text before the first colon). DELETED_AS_NOTE and the help say so, and that a ref-only
+    rerun shows whether the journal holds the delete record.
+  - clock-changes: each large_jumps record carries its own log's `already_past_old`, `slow_since` and `stamped_early`
+    (`_slow_clock`: numbers, never booleans or negatives, and cdexp's ISO time only), on the job and the flag.
+    LARGE_JUMPS_NOTE ends with SLOW_CLOCK_SENTENCE, which names only stamped_early as about seconds early and
+    already_past_old as right-clock records whose times stand (a test reads its sentences apart).
+  - text-logs: a where (rows, count_only or distinct) whose matches include "message repeated" lines gives
+    repeated_lines, repeated_events and events_counted with REPEATED_NOTE; a whole count_only reads the summary's.
+  - diff: a summary.sides_order with older null and images_older gives IMAGES_OLDER_NOTE; next_calls with older_first
+    keep each side's place (cdexp swaps only for older B). Help names acquired_from and images_older.
+  - ext (ext-deleted-entries): cdexp_ls caps a page at limit (cdexp adds up to 4096 slack names to its last page),
+    and an offset past the indexed entries skips the slack names before it (`_past_slack`: the indexed count from the
+    page that showed it, else counted page by page; `_ls_indexed`), so paging never repeats them; the brief keeps
+    carved and ext_recovery. ls and find send owner=1 when fields name owner, or with full, where declared
+    (`_owner_param`). The Fields help, cdexp_ls's description and STAT_PATH_TEXT (@N of a deleted inode; reserved
+    inodes 1 and 3 to 10 refused) say so. Carved rows with ref null raise no per-file offer (they are deleted).
+  - Linux: cdexp_accounts' description names line_moved and duplicate names, and moved lines are a tool flag
+    (`accounts_line_moved`); cdexp_network's description names the Linux finding, whose lists are trimmed
+    (NETWORK_LISTS, NETWORK_LINUX_OVERSIZED); it has no adapters, so evtx-dhcp never fires on it. Linux triage names
+    persistence and cdexp_network where declared (TRIAGE_LINUX_NEWER); persistence's help names cdexp's Linux kinds.
+  - Help only: mail's attachment_sha256 ("-" cases), doc-meta's .xls and .ppt text, search_once's columns.
+  - Not done: cdexp's own ls paging (an offset past the indexed entries gives every slack name again: asked of CDE,
+    worked around by `_past_slack`); item 17's job progress lines (item 9's estimate) and source_waiting cleared on a
+    give-up (cdexp's; this server reads the field as it is, so nothing changed here); network options, at_boot and lease
+    forms are cdexp's own (description only).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

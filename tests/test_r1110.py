@@ -666,4 +666,4 @@ async def test_older_first_needs_its_feature(call, monkeypatch):
 
 def test_doc_meta_help_names_word_97_2003_previews():
     help_ = srv.ANALYSIS_HELP["doc-meta"]
-    assert "doc-meta-doc-text" in help_ and "Word 97-2003 .doc" in help_ and ".xls and .ppt text is not read" in help_
+    assert "doc-meta-doc-text" in help_ and "Word 97-2003 .doc" in help_ and "doc-meta-xls-ppt-text" in help_  # 2026-11-12: .xls and .ppt read too

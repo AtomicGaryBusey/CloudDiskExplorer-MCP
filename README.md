@@ -93,7 +93,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, iOS and Android settings, exFAT timestamp offsets (cdexp ff8be84+) |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_accounts` | Windows local accounts and groups from each SAM hive: SIDs, last logon, logon counts, flags, groups, password hint. Password hashes are never read (cdexp 2f45384+) |
-| `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+) |
+| `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+); a Linux root's host name, interfaces, DHCP leases, resolvers and hosts (cdexp 4256777+) |
 | `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password, held by cdexp in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `transient-disks`) |
 | `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault or archive volume, or an Apple disk image, with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
@@ -225,7 +225,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `21acf2e`.
+It was last checked against cdexp `e326a19`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -330,6 +330,20 @@ It was last checked against cdexp `21acf2e`.
 | in the help: doc-meta's `text_preview` for Word 97-2003 `.doc` files (none for an encrypted or Word 6/95 one) | `5a112bb` (feature `doc-meta-doc-text`) |
 | lnk `all` (every .lnk on the volume, live and deleted; not with `path`); the default's summary `covered` and `elsewhere` | `98b38d4` (feature `lnk-coverage`) |
 | diff `older_first` (swap the sides when the other volume is the earlier; refused without the feature) and cdexp's own `summary.sides_order`, shown in place of this server's reading; moves by a reused record left out (`records_reused`) | `fbfe6f8` (features `diff-sides-order`, `diff-record-reuse`) |
+| zipscan's `implausible` end records (and "not confirmed" EOCDs), `summary.end_records_implausible`; a scan cut at 256 MiB gives `scan_on`, the call that goes on from `summary.next_offset` (repeats in the 136 KiB overlap dropped by offset) | `46f0ae9` (feature `zipscan-implausible`) |
+| in the help: prefetch's `executable_path` and `loaded_only_here` (every .pf read before the first row: a running job says so, `rows_note`); a `path` column asked of prefetch names `file` and `executable_path` | `aa3445d` (feature `prefetch-only-here`) |
+| browser-history `search_once` (one search row per terms, `times_seen`, `last_time`; refused without the feature; narrower only with `kinds` that leave visits out) | `977e830` (feature `browser-search-once`) |
+| the journal's `deleted_as` "recycled" and "no delete record", counted in `deleted_as_counts` | `1231a02`, `707e224` (feature `journal-recycled`) |
+| clock-changes' `already_past_old`, `slow_since` and `stamped_early` on each large jump's records, with a note that keeps the two counts apart | `7946010` (feature `clock-changes-slow`) |
+| recycle-bin `contents_info` (each item's contents typed and hashed; refused without the feature; offered where items are only in a shadow copy; a cost note over a network) | `b6e55b3` (feature `recycle-bin-contents-info`) |
+| in the help: mail's `attachment_sha256` (never cut by `max_cell_chars`) | `f7d61f4` (feature `mail-attachment-hashes`) |
+| ext: cdexp_ls lists the deleted names a folder's blocks still hold after its indexed entries, paged on from an offset past them; `owner` on ls and find rows when fields name it (or full); `@N` of a deleted inode | `26779b6`, `5b8e2c2` (feature `ext-deleted-entries`) |
+| text-logs' `repeated`: a count or distinct over such lines gives `events_counted` | `8447789` |
+| a diff's `images_older` (an inner disk's image acquired first, no order of the sides), `acquired_from` | `dc50113`, `a1f6be6` |
+| in the help: doc-meta's `text_preview` for `.xls` and `.ppt` files | `8c92515` (feature `doc-meta-xls-ppt-text`) |
+| Linux accounts' `line_moved` (flagged as `accounts_line_moved` in cdexp_flagged) | `440c9e8` (feature `accounts-line-moved`) |
+| cdexp_network on a Linux root (host name, interfaces, DHCP leases, resolvers, hosts), named in Linux triage | `4256777`, `a6fed61` (feature `network-linux`) |
+| persistence on a Linux root (cron, systemd, init scripts, rc.local, ld.so.preload, authorized keys), named in Linux triage | `d0478a2` (feature `persistence-linux`) |
 
 ## Changes that break older callers
 
