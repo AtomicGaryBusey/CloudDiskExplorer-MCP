@@ -14,6 +14,13 @@ images without downloading the whole disk.
   `git push origin <branch>` after each commit. Hooks are not versioned, so a fresh clone needs the hook
   added again, and needs `git remote set-url --add --push origin` for both URLs.
 - `github` is a fetch-only convenience remote for GitHub alone. Never push to it on its own.
+- **Commit trailers.** Every commit message here ends with the trailer lines the coordinating session gives, copied
+  exactly. Never copy them from another commit, least of all cdexp's: its commits carry the Cloud Disk Explorer
+  session's own `Claude-Session` line. A brief to a subagent that commits must quote the two lines and say "exactly".
+- **Known record errors, left in place (owner decision, 2026-11-13: history is not rewritten).** Commits `028cd41`
+  and `4ac1c3f` carry `Claude-Session: .../session_016YZEeqxidxLYS8puNTsMrV`, copied from a cdexp commit (that is the
+  Cloud Disk Explorer session). Both were written by session `session_016YZEeodnZGTfMi4Qoy6Bep`, as their neighbours
+  say. Nothing else in them is affected.
 
 ## CodeGraph
 
