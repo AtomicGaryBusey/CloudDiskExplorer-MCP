@@ -94,7 +94,7 @@ def test_the_note_says_the_hash_is_not_the_files_and_names_its_where():
     note = srv.UNREAD_BYTES_NOTE
     assert "never the file's own" in note and json.dumps(srv.UNREAD_BYTES_WHERE) in note and EVIDENCE not in note
     assert srv.UNREAD_BYTES_WHERE == {"unread_bytes": {"gt": 0}}
-    assert set(srv.UNREAD_BYTES_TOP) == {"unread_bytes_rows", "unread_bytes_note"}
+    assert set(srv.UNREAD_BYTES_TOP) == {"unread_bytes_rows", "unread_bytes_rows_at_least", "unread_bytes_note"}
 
 
 async def test_a_finished_job_leads_with_the_count_and_is_flagged(monkeypatch):
@@ -134,7 +134,7 @@ async def test_each_page_names_its_rows_with_unread_sectors(call, monkeypatch):
     # columns that leave unread_bytes out still name the rows (from the rows' every column)
     narrow = await call("cdexp_job_results", job_id="1-1", columns=["path", "sha256"])
     assert narrow["unread_bytes_shown"] == [0]
-    assert srv._unread_shown("fat-orphans", UDF_ROWS) == {}
+    assert srv._unread_shown("doc-meta", UDF_ROWS) == {}  # backlog item 73: every recovery kind marks them
 
 
 async def test_match_hashes_marks_the_groups_and_keeps_them_out_of_the_same_file_counts(call, monkeypatch):
@@ -272,6 +272,7 @@ async def test_hash_range_carries_the_check(call, monkeypatch):
     monkeypatch.setattr(srv, "_require", require)
     monkeypatch.setattr(srv, "_hash_one", hash_one)
     monkeypatch.setattr(srv, "_unread_overlap", overlap)
+    _declares(monkeypatch)  # an older cdexp, without unread-route (backlog item 73): the rows' overlap
     out = await call("cdexp_hash_range", disk="pc", volume="1", offset="4096", length=10)
     assert out["unread_rows_overlapped"] == 1 and seen == [("pc", "1", [(4096, 10)])]
     await call("cdexp_hash_range", disk="pc", volume="1", runs="4096+10;8192+5")
@@ -281,7 +282,7 @@ async def test_hash_range_carries_the_check(call, monkeypatch):
 def test_export_range_records_the_check_in_its_logs():
     import inspect
     source = inspect.getsource(srv.cdexp_export_range)
-    assert "noted.update(await _unread_overlap(disk, volume, spans))" in source
+    assert "noted.update(await _range_unread(disk, volume, spans))" in source
     # noted rides in the export record, the file record and the result
     assert source.count("**noted") == 3
 

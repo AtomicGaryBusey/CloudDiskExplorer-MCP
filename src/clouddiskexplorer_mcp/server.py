@@ -2982,12 +2982,17 @@ VIDEOS_TOP = ("videos_not_read", "videos_not_read_note")
 # The summary's rows_with_unread_bytes counts them (no such field where the image keeps no record).
 UNREAD_BYTES_WHERE = {"unread_bytes": {"gt": 0}}
 UNREAD_BYTES_NOTE = ("unread_bytes_rows counts this job's rows whose runs hold sectors the disk image says its "
-                     "acquisition could not read (unread_bytes above 0): the image holds zeros there, not the disc's "
-                     "bytes, so such a row's sha256, and any hash or export of its runs, is of the image with those "
+                     "acquisition could not read (unread_bytes above 0): the image holds zeros there, not the source "
+                     "medium's bytes, so such a row's sha256, and any hash or export of its runs, is of the image with those "
                      "zeros in it, whatever runs_complete says, and never the file's own. Do not report it as the "
                      "file's hash, nor a match of it as the same file. cdexp_job_results with where "
                      + json.dumps(UNREAD_BYTES_WHERE) + " reads them")
-UNREAD_BYTES_TOP = ("unread_bytes_rows", "unread_bytes_note")
+UNREAD_BYTES_TOP = ("unread_bytes_rows", "unread_bytes_rows_at_least", "unread_bytes_note")
+# Backlog item 73 (cdexp 5032cd3, feature recovery-unread-bytes): fat-orphans', ext-deleted's, f2fs-deleted's and
+# reiserfs-deleted's rows carry unread_bytes as udf-history's do, with no summary count: their rows are counted here
+# (ROW_COUNTERS, as type_mismatches), giving unread_bytes_rows (or _at_least) and UNREAD_BYTES_NOTE.
+UNREAD_ROW_KINDS = ("udf-history", "fat-orphans", "ext-deleted", "f2fs-deleted", "reiserfs-deleted")
+UNREAD_COUNTED_KINDS = UNREAD_ROW_KINDS[1:]  # udf-history's summary counts its own (rows_with_unread_bytes)
 
 
 UNREAD_SHOWN_NOTE = ("unread_bytes_shown lists the rows on this page (their places on it, from 0) with unread_bytes "
@@ -2995,8 +3000,9 @@ UNREAD_SHOWN_NOTE = ("unread_bytes_shown lists the rows on this page (their plac
 
 
 def _unread_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
-    """For a udf-history page, the places of its rows with unread_bytes above 0 (UNREAD_SHOWN_NOTE); {} for none."""
-    if analysis != "udf-history":
+    """For a recovery job's page (UNREAD_ROW_KINDS), the places of its rows with unread_bytes above 0
+    (UNREAD_SHOWN_NOTE); {} for none."""
+    if analysis not in UNREAD_ROW_KINDS:
         return {}
     places = [i for i, r in enumerate(shown) if isinstance(r, dict) and _unread_bytes(r.get("unread_bytes"))]
     return {"unread_bytes_shown": places, "unread_bytes_shown_note": UNREAD_SHOWN_NOTE} if places else {}
@@ -5698,6 +5704,7 @@ async def cdexp_read_bytes(
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
     if asked > length and len(raw) == length:
         out["next_offset"] = start + length
+    out.update(await _image_unread(disk, volume, [(start, len(raw))]) or {})  # backlog item 73
     base = await _volume_start(disk, volume)
     if base is not None:
         out["volume_disk_offset"] = base
@@ -5737,6 +5744,7 @@ async def _fat_entries(disk: str, volume: str, offset: str, length: int, encodin
                            "fat_entries_total": len(entries), "fat_entries": [], "fat_entries_note": FAT_ENTRIES_NOTE}
     if len(raw) % FAT_SLOT:
         out["partial_slot_bytes"] = len(raw) % FAT_SLOT  # cdexp decodes whole slots only
+    out.update(await _image_unread(disk, volume, [(start, len(raw))]) or {})  # backlog item 73: unused slots there
     base = await _volume_start(disk, volume)
     if base is not None:
         out["volume_disk_offset"] = base
@@ -5819,7 +5827,7 @@ async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encod
     raw = b"".join(pieces)
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "runs_total": len(spans),
                            "length": total, "read": len(raw), "size": size, "nonzero": len(raw) - raw.count(0),
-                           **_overlaps(spans)}
+                           **_overlaps(spans), **(await _image_unread(disk, volume, spans) or {})}  # backlog item 73
     base = await _volume_start(disk, volume)
     if base is not None:
         out["volume_disk_offset"] = base
@@ -6470,6 +6478,98 @@ async def _unread_overlap(disk: str, volume: str, spans: list[tuple[int, int]]) 
     if out:
         out["unread_rows_note"] = RANGE_UNREAD_NOTE
     return {**out, **_unread_left(index)}
+
+
+# Backlog item 73 (cdexp 5032cd3, feature unread-route): GET disks/{disk}/unread?volume=&offset=&length= gives the parts
+# of any range that the disk image records as not read by its acquisition (EWF's error2, AFF, AFF4), from that record
+# alone (it reads no evidence). Where cdexp declares it, cdexp_hash_range, cdexp_hash_ranges, cdexp_export_range,
+# cdexp_read_bytes and cdexp_search_bytes ask it for their exact range (their runs too) and say when the range holds
+# the image's zeros, in fixed words; this replaces the udf-history row overlap above, kept for an older cdexp. known
+# false (a raw image, LVM, a storage space, a shadow copy) says nothing either way, and gives nothing; a failure of the
+# route is not known either, and never fails the call. Runs are asked as the one span from their first byte to their
+# last (cdexp lists its first 1,000 parts, joined), and each run's share counted here; where cdexp cut that list, each
+# run is asked on its own (at most UNREAD_RUNS_ASKED; past them, or past the time, the count is unread_bytes_at_least).
+UNREAD_ROUTE_FEATURE = "unread-route"
+UNREAD_ROUTE_SECONDS = 5.0
+UNREAD_RANGES_SHOWN = 20
+UNREAD_RUNS_ASKED = 64
+IMAGE_UNREAD_NOTE = ("unread_bytes: that many bytes of this range (of its runs, for runs) lie in sectors the disk image "
+                     "says its acquisition could not read (unread_ranges lists the first of them, as offsets of the disk "
+                     "or volume read; unread_range_count counts them): the image holds zeros there, not the source "
+                     "medium's bytes. So a hash of this range, and bytes read, exported or searched in it, are of the "
+                     "image with those zeros in it, never the medium's or a file's own: do not report them as such, nor "
+                     "a match of such a hash as the same file, nor a pattern not found there as absent")
+
+
+async def _unread_ask(disk: str, volume: str, offset: int, length: int) -> tuple[list[tuple[int, int]], int, int,
+                                                                                   bool] | None:
+    """cdexp's answer for one range, read strictly: (its parts, clipped to the range; unread_bytes; range_count;
+    truncated), or None where it is not known (known false, or an answer of other values); an answer of other types
+    raises, which _image_unread takes as not known."""
+    params = {"offset": str(offset), "length": str(length), **({"volume": volume} if volume else {})}
+    data, _ = await client.get("disks", disk, "unread", params=params)
+    if data.get("known") is not True or not isinstance(data.get("truncated"), bool):
+        return None
+    total, count, listed = _taken_off(data.get("unread_bytes")), _taken_off(data.get("range_count")), data.get("ranges")
+    if not isinstance(count, int):  # (_taken_off: never negative, never a boolean; a total that is none fails below)
+        return None
+    parts = []
+    for part in listed:
+        # a part that is no count raises below (None in max or +); one of 0 bytes is clipped away
+        start, size = _taken_off(part.get("offset")), _taken_off(part.get("length"))
+        a, b = max(start, offset), min(start + size, offset + length)
+        if b > a:
+            parts.append((a, b - a))
+    if not data["truncated"] and sum(n for _, n in parts) != total:
+        return None  # a list that does not add up to its own count is no answer to rely on
+    return parts, total, count, data["truncated"]
+
+
+async def _image_unread(disk: str, volume: str, spans: list[tuple[int, int]], shown: int = UNREAD_RANGES_SHOWN
+                        ) -> dict[str, Any] | None:
+    """The image's unread bytes in a range's spans [(offset, length)] of a volume, or of the disk (volume ""), with
+    IMAGE_UNREAD_NOTE; {} where there are none, it is not known, or the route failed; None where cdexp does not declare
+    unread-route (an older cdexp: the caller falls back to _unread_overlap)."""
+    if not await _declared(UNREAD_ROUTE_FEATURE):
+        return None
+    wanted = [(a, n) for a, n in spans if n > 0]
+    try:  # (no span to ask: min() of none raises, and nothing is known)
+        async with asyncio.timeout(UNREAD_ROUTE_SECONDS):
+            lo = min(a for a, _ in wanted)
+            whole = await _unread_ask(disk, volume, lo, max(a + n for a, n in wanted) - lo)
+            if whole is None:
+                return {}
+            parts, total, count, cut = whole
+            partial = False
+            if not cut:  # each run's share of the span's parts, in the runs' order (one range: all of them)
+                parts = [(max(a, s), min(a + n, s + m) - max(a, s)) for a, n in wanted for s, m in parts
+                         if max(a, s) < min(a + n, s + m)]
+                total, count = sum(n for _, n in parts), len(parts)
+            elif len(wanted) > 1:
+                parts, total, count = [], 0, 0
+                for a, n in wanted[:UNREAD_RUNS_ASKED]:
+                    got = await _unread_ask(disk, volume, a, n)
+                    if got is None:
+                        return {}
+                    parts += got[0]
+                    total, count = total + got[1], count + got[2]
+                partial = len(wanted) > UNREAD_RUNS_ASKED
+    except Exception:  # noqa: BLE001 - a pointer only (a timeout too): a failure of the route is not known, and never fails the call
+        return {}
+    if not total:
+        return {}
+    return {("unread_bytes_at_least" if partial else "unread_bytes"): total,
+            "unread_ranges": [{"offset": a, "length": n} for a, n in parts[:shown]],
+            "unread_range_count": count, "image_unread_note": IMAGE_UNREAD_NOTE}
+
+
+UNREAD_ITEM_KEYS = ("unread_bytes", "unread_bytes_at_least", "unread_range_count")  # a cdexp_hash_ranges item's
+
+
+async def _range_unread(disk: str, volume: str, spans: list[tuple[int, int]]) -> dict[str, Any]:
+    """_image_unread where cdexp declares unread-route, else (an older cdexp) _unread_overlap's udf-history rows."""
+    got = await _image_unread(disk, volume, spans)
+    return await _unread_overlap(disk, volume, spans) if got is None else got
 
 
 UNREAD_NOTE_ROOM = len(RECOVERED_UNREAD_NOTE) + 40  # the summary's room for it, beside the room kept before it
@@ -7757,7 +7857,7 @@ async def cdexp_search_bytes(
                                 "recovered_job": "1-" + "9" * 20, "recovered_note": RECOVERED_HINT_NOTE,
                                 "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
                                 "source_waiting_note": STALL_WAITING_NOTE_MAX, "read_waited_seconds": 1 << 20,
-                                "read_waited_note": READ_WAITED_MAX, "matches": []}) - 200
+                                "read_waited_note": READ_WAITED_MAX, **SEARCH_UNREAD_ROOM, "matches": []}) - 200
     seen = zeros = used = sized = 0
     began = time.monotonic()
     deadline = began + max_seconds
@@ -7836,6 +7936,8 @@ async def cdexp_search_bytes(
                               "resume": token}
     if align > 1:
         result["align"] = align
+    # Backlog item 73: the bytes of the range read that the image holds as zeros, where cdexp records them
+    result.update(await _image_unread(disk, volume, [(begin, scanned)], shown=SEARCH_UNREAD_SHOWN) or {})
     if cut.get("retries"):
         result["read_retries"] = cut["retries"]  # downloads cut off and read again from the first byte not received
     if stopped == "read_error" and re.fullmatch(r"[a-z_]{1,32}", str(cut["error"].code)):
@@ -7886,6 +7988,10 @@ async def cdexp_search_bytes(
     return {**result, "matches": matches}
 
 
+SEARCH_UNREAD_SHOWN = 5  # unread_ranges a search result lists (backlog item 73), within its page room
+SEARCH_UNREAD_ROOM = {"unread_bytes_at_least": 1 << 50, "unread_range_count": 1 << 50,
+                      "unread_ranges": [{"offset": 1 << 50, "length": 1 << 50}] * SEARCH_UNREAD_SHOWN,
+                      "image_unread_note": IMAGE_UNREAD_NOTE}
 SEARCH_COUNT_IGNORED_NOTE = ("count_only keeps no match, so owners, which names the file each match falls in, was left "
                              "aside: search without count_only to place the matches")
 
@@ -9118,13 +9224,14 @@ async def cdexp_hash_range(
     runs are read in the order given and hashed as one file. Each must be read whole; a run past the end is
     refused, one that ends short fails, and neither gives a hash. `overlapping_runs` notes runs that share bytes.
     data_runs can total more than the file's size (the last run counted in whole blocks): cdexp's sha256 covers
-    `size` bytes, so to compare with it, shorten the last run until the runs total `size`."""
+    `size` bytes, so to compare with it, shorten the last run until the runs total `size`. unread_bytes (cdexp
+    5032cd3+) counts the range's bytes in sectors the disk image says its acquisition could not read: its zeros."""
     await _require("raw-read", "415b92b")
     runs_given = _spans(offset, length, runs)
     start = None if runs_given else _offset(offset)  # type: ignore[arg-type]
     watch = _Watch(disk)  # backlog item 41: whether a read waited out an outage, though the hash came
     got = await _hash_one(disk, volume, start, length, runs_given, max_seconds, watch)
-    unread = await _unread_overlap(disk, volume, runs_given or [(start, length)])  # backlog item 65
+    unread = await _range_unread(disk, volume, runs_given or [(start, length)])  # backlog items 65 and 73
     return {"disk": disk, "volume": volume or None, **got, **unread, **watch.waited()}
 
 
@@ -9189,8 +9296,8 @@ async def cdexp_hash_ranges(
     hash of part of it. A runs item gives `runs` as a count, not the list. Items are read in order; when
     max_seconds or the page budget stops the call, the items from `next_index` on are listed in `not_hashed`
     (their indexes): none of them was hashed in part. A malformed item, or more than 64 GiB in all, refuses the
-    call before anything is read. A hashed item in a udf-history row with unread sectors says so, as
-    cdexp_hash_range does (unread_rows_overlapped)."""
+    call before anything is read. A hashed item holding sectors the disk image could not read says so, as
+    cdexp_hash_range does (unread_bytes; on an older cdexp, unread_rows_overlapped)."""
     await _require("raw-read", "415b92b")
     planned = []
     for i, item in enumerate(items):
@@ -9207,6 +9314,7 @@ async def cdexp_hash_ranges(
     # Backlog item 72: the jobs' unread rows, read once for every item, after the first hash (not from its time)
     unread: UnreadIndex | None = None
     unread_read = False
+    routed: bool | None = None  # backlog item 73: whether cdexp declares unread-route, read at the first hash
     results: list[dict[str, Any]] = []
     stopped = error = size = None
     watch = _Watch(disk)  # each item's time is bounded below; this says whether the source was waiting at a stop
@@ -9223,6 +9331,8 @@ async def cdexp_hash_ranges(
         out.update(watch.waited())  # backlog item 41: a read that waited out an outage, however the call ended
         if error:
             out["error"] = error
+        if any(k in item for item in results for k in UNREAD_ITEM_KEYS[:2]):
+            out["image_unread_note"] = IMAGE_UNREAD_NOTE
         if unread is not None:
             if any("unread_rows_overlapped" in item for item in results):
                 out["unread_rows_note"] = RANGE_UNREAD_NOTE
@@ -9271,8 +9381,14 @@ async def cdexp_hash_ranges(
             got = {"runs": len(runs_given), **got}
         elif "offset" not in got:
             got = {"offset": start, "length": length, **got}
-        if not unread_read and "sha256" in got:
-            unread, unread_read = await _unread_index(disk, volume), True
+        if "sha256" in got:
+            if routed is None:
+                routed = await _declared(UNREAD_ROUTE_FEATURE)
+            if routed:  # backlog item 73: cdexp asked of each item's own range
+                image = await _image_unread(disk, volume, runs_given or [(start, length)])  # type: ignore[list-item]
+                got.update({k: v for k, v in (image or {}).items() if k in UNREAD_ITEM_KEYS})
+            elif not unread_read:
+                unread, unread_read = await _unread_index(disk, volume), True
         if unread is not None and "sha256" in got:
             got.update(_unread_hits(unread, runs_given or [(start, length)]))  # type: ignore[list-item]
         results.append({**head, **got})
@@ -9923,7 +10039,8 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     a9fb3b4+) the SSID as name, bssid, mode, active, and the adapter's guid. NetworkList times are LOCAL time as Windows writes them (read the zone with
     cdexp_timezone). An adapter with no lease recorded has no address here: look for it in other artifacts.
     A Linux root gives a finding with system "linux" (feature network-linux, cdexp 4256777+): host_name and where it
-    is from, interfaces as configured (Debian's interfaces, ifcfg-*, NetworkManager's connections: name, method,
+    is from, interfaces as configured (Debian's interfaces, ifcfg-*, NetworkManager's connections, systemd-networkd's
+    .network files: name, method,
     address, gateway, dns, mac, at_boot, source and line; options show only settings known to hold no key or
     password, the rest "(not shown: ...)", unknown names as "(settings whose names are not shown)"; a hook that may
     name a key shows each command's program and plain absolute paths, not the rest (cdexp f9dcc5d+)), interface_names (udev, by
@@ -11634,7 +11751,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'browser\'s partial-download name, .crdownload, .part, .partial or .download: a download given up, failed or '
         'finished under another name), "replaced: ..." (another file took its name within 60 s), else "deleted"; '
         'summary.deleted_as counts each. The journal does not record who or what deleted a file: "deleted" is not '
-        '"deleted by the user", and the first two rest on the file\'s name, which any program can choose. '
+        '"deleted by the user", and the first two rest on the file\'s name, which any program can choose. "recycled: '
+        'deleted from inside a Recycle Bin" (cdexp 25494a6+) is a file deleted where it lay inside a bin, with no '
+        'rename of its own into it among the records (a recycled folder\'s files, or the bin\'s own $I records when it '
+        'was emptied): an inference from where it lay, and counted as recycled. '
         'max_cell_chars never cuts deleted_as.'
     ),
     "evtx": (
@@ -12543,6 +12663,14 @@ _help_more("udf-history", (
     "runs_complete says; null where the image keeps no such record (a raw image), and summary.rows_with_unread_bytes "
     "counts the rows with some. The finished job gives unread_bytes_rows first, and cdexp_match_hashes keeps such "
     "rows' groups out of groups_across_jobs."))
+# Backlog item 73: cdexp 5032cd3 (recovery-unread-bytes).
+for _kind in UNREAD_COUNTED_KINDS:
+    _help_more(_kind, (
+        "With feature recovery-unread-bytes (cdexp 5032cd3+), unread_bytes as udf-history's: how many bytes of a row's "
+        "runs lie in sectors the disk image says its acquisition could not read, which the image holds as zeros: such a "
+        "row's sha256, and a hash or export of its runs, is of those zeros, never the file's; null where the image "
+        "keeps no such record. The finished job counts those rows (unread_bytes_rows), cdexp_job_results marks them "
+        "(unread_bytes_shown), and cdexp_match_hashes keeps their groups out of groups_across_jobs."))
 _help_more("doc-meta", (
     "cdexp 452ecab+: an editing_time Office stored as a negative total wrapped in 32 bits is shown as that negative "
     "number of minutes, and said (the clock was earlier at a save than when the editing began, or the property was "
@@ -14384,7 +14512,7 @@ async def cdexp_export_range(
     where: dict[str, Any] = {"runs": _run_list(runs_given), "length": total} if runs_given else {
         "offset": start, "length": length}
     noted = _overlaps(runs_given) if runs_given else {}
-    noted.update(await _unread_overlap(disk, volume, spans))  # backlog item 65: in the records and the result
+    noted.update(await _range_unread(disk, volume, spans))  # backlog items 65, 73: in the records and the result
     try:
         base = export.root()
         file_name = (export.file_name(name) if name
@@ -16618,6 +16746,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
         flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
     if _count(out.get("unread_bytes_rows")):  # backlog item 65 (cdexp f84b8b8)
         flags.append({"flag": "unread_bytes_rows", "count": out["unread_bytes_rows"]})
+    elif _count(out.get("unread_bytes_rows_at_least")):  # backlog item 73: counted over the rows read
+        flags.append({"flag": "unread_bytes_rows", "count_at_least": out["unread_bytes_rows_at_least"]})
     # cdexp 2f07dd5: a cancelled job's rows are a part, flags too. Review of 9ea2e5c (D4): one that kept no rows has
     # nothing to flag (PARTIAL_NONE says so where its rows are asked for).
     if isinstance(out.get("partial_rows"), int) and out["partial_rows"] > 0:
@@ -17005,7 +17135,9 @@ DELETED_AS_NOTE = ("deleted_as_counts: cdexp's count of this job's deleted files
                    "each deletion (summary.deleted_as): \"download placeholder\" (deleted under a browser's "
                    "partial-download name), \"replaced\" (another file took its name within 60 s), \"recycled\" "
                    "(moved into a Recycle Bin, and deleted from it or not, as its text says; seen though an exclude of "
-                   "the bin left that record out), \"no delete record\" (gone from the volume, with no FILE_DELETE "
+                   "the bin left that record out; or, as \"recycled: deleted from inside a Recycle Bin\", a file "
+                   "deleted where it lay inside a bin with no rename of its own among the records, which is an "
+                   "inference from where it lay), \"no delete record\" (gone from the volume, with no FILE_DELETE "
                    "among the records listed: when it was deleted is not known from them, only that it was after its "
                    "last record; a rerun with ref \"SEGMENT-SEQUENCE\" alone shows whether the journal holds one) or "
                    "\"deleted\" (a file restored from the bin and deleted later is one too, its text saying so). "
@@ -17157,8 +17289,16 @@ ROW_COUNTERS = {
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows))},
     "recycle-bin": lambda rows: _bin_purged(rows),
-    **{kind: (lambda rows: {"type_mismatches": sum(map(_mismatch_row, rows))}) for kind in TYPE_MISMATCH_KINDS},
+    **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
+                                       **({"unread_bytes_rows": sum(map(_unread_row, rows))}
+                                          if kind in UNREAD_COUNTED_KINDS else {})})
+       for kind in TYPE_MISMATCH_KINDS},
 }
+
+
+def _unread_row(row: Any) -> bool:
+    """A recovered file's row whose runs hold the image's unread sectors (backlog item 73)."""
+    return isinstance(row, dict) and bool(_unread_bytes(row.get("unread_bytes")))
 
 
 async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
@@ -17228,10 +17368,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
         if not (groups and declared):
             return {}
         return {"bin_emptied" + suffix: groups, "bin_emptied_note": BIN_EMPTIED_NOTE}
-    name = next(iter(counts))
-    if not counts[name]:
-        return {}
-    return {name + suffix: counts[name], f"{name}_note": ROW_COUNT_NOTES[name]}
+    # Backlog item 73: a recovery job counts type_mismatches and unread_bytes_rows, each given where not nothing
+    return {key: value for name, n in counts.items() if n
+            for key, value in ((name + suffix, n), (ROW_COUNT_NOTE_KEYS.get(name, f"{name}_note"), ROW_COUNT_NOTES[name]))}
 
 
 # cdexp 979739e: recycle-bin's removed (when an item whose contents are gone left the bin, from the change journal)
@@ -17349,7 +17488,9 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
 ROW_COUNT_NOTES = {"login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
-                   "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE}
+                   "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
+                   "unread_bytes_rows": UNREAD_BYTES_NOTE}
+ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
 FLAG_NOTES["explorer_searches"] = EXPLORER_SEARCHES_NOTE
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
 

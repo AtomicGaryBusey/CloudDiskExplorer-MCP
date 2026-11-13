@@ -398,6 +398,7 @@ async def test_hash_ranges_reads_the_jobs_once_after_its_first_hash(monkeypatch)
         return [], []
 
     monkeypatch.setattr(srv, "_unread_index", index)
+    _declares(monkeypatch)  # an older cdexp, without unread-route (backlog item 73)
     _ranges(monkeypatch, errors=(0, 10))
     items = [srv.RangeItem(offset="0", length=10), srv.RangeItem(offset="10", length=10)]
     await srv.cdexp_hash_ranges(disk="pc", volume="1", items=items)

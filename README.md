@@ -389,6 +389,10 @@ It was last checked against cdexp `8302027`.
 | prefetch `list: true` lists the .pf files from the index, reading none, never refused for its cost (not with `files`); the prefetch refusal and cost note point at it; a list run covers no read | `910128a` (feature `prefetch-list`; refused without it) |
 | nonzero-map's live is not offered on APFS, nor where a map's summary says `live_not_available`, and not_recovered gives no live bounds there; on a cdexp before it an APFS map's live 0 gets `live_note`; XFS folders count as live | `d6f6a47` (before it, an APFS map's live bytes were 0 and said nothing) |
 | the help names doc-meta's wrapped editing time and a blank document's counts, browser-history's IE local time with its UTC, and Dhcp 1007's MAC with no adapter | `452ecab`, `86b90b8`, `7e4b69f` (text only) |
+| cdexp_hash_range, cdexp_hash_ranges' items, cdexp_export_range (its result and its `export` and `file` records), cdexp_read_bytes and cdexp_search_bytes ask cdexp for the image's unread sectors in their exact range (runs too) and give `unread_bytes`, `unread_ranges` and `unread_range_count` with a fixed note: such a hash or such bytes are of the image, not the source medium; nothing where the image keeps no record, and a failure of the route never fails the call. The udf-history row overlap is kept for an older cdexp | `5032cd3` (feature `unread-route`) |
+| fat-orphans', ext-deleted's, f2fs-deleted's and reiserfs-deleted's rows with `unread_bytes` are counted (`unread_bytes_rows`, first on the job), marked on each page (`unread_bytes_shown`), flagged, and kept out of cdexp_match_hashes' `groups_across_jobs`, as udf-history's are | `5032cd3` (feature `recovery-unread-bytes`) |
+| the journal help and deleted_as' note say that "recycled: deleted from inside a Recycle Bin" is an inference from where the file lay, counted as recycled; cdexp_network names systemd-networkd's .network files | `25494a6`, `414e485` (text only) |
+| udf-history's read phase "B of T bytes" is estimated by bytes, as fat-orphans' is (the form without T gets no estimate) | `4e9c049` (no feature: told by the line's shape) |
 
 ## Changes that break older callers
 

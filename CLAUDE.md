@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `259157f` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `4e9c049` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 - **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
   edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
@@ -3004,8 +3004,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     never once the count reaches the total, and never from cdexp's `started`. In the scan it counts clusters or blocks and
     gives `estimate_covers: "scan"` and ESTIMATE_SCAN_NOTE (the scan only; a second phase follows, its size not known
     until it starts) whether or not an estimate is given; in the read it counts bytes where cdexp gives "B of T bytes"
-    (ESTIMATE_BYTES_NOTE), and gives no estimate where it does not (ESTIMATE_NO_BYTES_NOTE: udf-history always, and
-    fat-orphans with no_hash). Before the second point, ESTIMATE_LATER_NOTE. Other kinds keep b598a0f's estimate from
+    (ESTIMATE_BYTES_NOTE), and gives no estimate where it does not (ESTIMATE_NO_BYTES_NOTE: udf-history before cdexp 4e9c049 or without
+    hashing, and fat-orphans with no_hash). Before the second point, ESTIMATE_LATER_NOTE. Other kinds keep b598a0f's estimate from
     `started`, except after their fraction fell: then the pace since the fall (ESTIMATE_RESTART_NOTE). test_batchC's
     item 9 cases now use a one-phase kind (diff).
   - **72.** `_unread_overlap` is split into `_unread_index` (the done udf-history jobs' unread rows' runs, read once
@@ -3021,6 +3021,48 @@ before relying on it. When it was created, it matched an independent `ast` count
     `_time_left` and gives no estimate, though `_job_out` saw the raw one (fail closed). udf-history's read phase has no
     byte total (cdexp passes none to `_reading_progress`), so it never gets an estimate: an ask for CDE. A `_phases` entry
     is not moved to the newest when a stretch goes on, only when one starts.
+- **cdexp adoptions (2026-11-13, 4)** (backlog items 73 and 74, and cdexp 4e9c049; cdexp 5032cd3..4e9c049;
+  `tests/test_adopt1113d.py`; mutation script `adopt6/mutate.py` in the session scratchpad, run on a copy of the
+  repository: 55 mutants, all killed in the third run (the first two reported survivors that
+  were a stale bytecode cache, now PYTHONDONTWRITEBYTECODE, and five dead checks: a total, a count and a part's type
+  and sign that `_taken_off`, the sum check or the caught exception already refuse, and an empty-spans return that
+  min() of none already gives; each removed, and the clip tests widened); the repository's source matched the
+  intended copy).
+  - **73, unread-route.** GET disks/{disk}/unread?volume=&offset=&length= (cdexp 5032cd3) gives the parts of a range the
+    disk image records as not read by its acquisition (EWF's error2, AFF, AFF4), reading no evidence. Where cdexp
+    declares `unread-route`, `_image_unread` asks it for a tool's exact range: cdexp_hash_range, each hashed item of
+    cdexp_hash_ranges (unread_bytes and unread_range_count on the item, IMAGE_UNREAD_NOTE once at the top; no list),
+    cdexp_export_range (its result and its `export` and `file` records), cdexp_read_bytes (the bytes read: plain, runs
+    and decode fat) and cdexp_search_bytes (from start for bytes_scanned; its page room kept, `SEARCH_UNREAD_ROOM`,
+    five ranges). It gives `unread_bytes`, `unread_ranges` (the first 20, offsets of the disk or volume read) and
+    `unread_range_count`, with IMAGE_UNREAD_NOTE (fixed words: such a hash or such bytes are of the image, not the
+    source medium), only where the count is above 0. Runs are asked as one span from the first run's byte to the last
+    and each run's share counted here, in the runs' order (a run given twice counts twice, as it is hashed twice);
+    where cdexp cut that span's list (truncated), each run is asked on its own, at most UNREAD_RUNS_ASKED (64), past
+    which the count is `unread_bytes_at_least`. The answer is read strictly (`_unread_ask`: known exactly true, a
+    boolean truncated, counts of at least 0, parts of positive length clipped to the range asked, decimal text past
+    2^53 read, and an uncut list that does not add up to its own unread_bytes refused): known false, any other answer,
+    an error (past_end too) or UNREAD_ROUTE_SECONDS (5 s) gives nothing, never the call's failure. `_range_unread`
+    falls back to `_unread_overlap` (the udf-history rows, ce01195/3c06e9e) only where the feature is not declared,
+    never where the route answered nothing. Two older tests now say they test an older cdexp (`_declares` with no
+    features), as the live cdexp declares the route.
+  - **73, recovery-unread-bytes.** fat-orphans', ext-deleted's, f2fs-deleted's and reiserfs-deleted's rows carry
+    unread_bytes (cdexp 5032cd3), with no summary count: `ROW_COUNTERS` counts them (`_unread_row`) beside
+    type_mismatches for those kinds (`UNREAD_COUNTED_KINDS`; udf-history keeps its summary's count), and `_row_counts`
+    now gives every count of a counter that is not 0, each with its note (`ROW_COUNT_NOTE_KEYS`: unread_bytes_rows'
+    note keeps ce01195's key, unread_bytes_note). So `unread_bytes_rows` (or `_at_least`, also in UNREAD_BYTES_TOP and
+    flagged as count_at_least) comes first on the finished job and the started result, `unread_bytes_shown` marks each
+    page's rows (`UNREAD_ROW_KINDS`), and cdexp_match_hashes already kept any row's unread_bytes out of
+    groups_across_jobs. The help of each kind says so. Not on those kinds' first results page (only their status and
+    started result): a recovery job can be large, and FIRST_PAGE_COUNTS is for small ones. UNREAD_BYTES_NOTE says "the
+    source medium's bytes", not "the disc's".
+  - **74.** cdexp counts deleted_as by the text before its first colon, so "recycled: deleted from inside a Recycle Bin"
+    (cdexp 25494a6) is counted as recycled here with no change (tested); DELETED_AS_NOTE and the journal help say it is
+    an inference from where the file lay. cdexp_network's description names systemd-networkd's .network files
+    (414e485).
+  - **cdexp 4e9c049:** udf-history's read phase gives "B of T bytes" when it hashes or extracts. `PHASE_SHAPES` already
+    took the optional total for udf-history, so it is estimated by bytes as fat-orphans' is, and the form without T
+    keeps ESTIMATE_NO_BYTES_NOTE; a test now holds it. Item 72's "never gets an estimate" no longer holds.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
