@@ -154,8 +154,10 @@ def _lnk_place(monkeypatch, count, place="remote"):
     async def where(disk):
         return place
 
-    async def listing(disk, volume):  # round r1113: the paths behind the folder kinds, not known here
-        return None
+    async def listing(disk, volume):  # backlog item 70: the count and the kinds share one listing; Recent's .lnk
+        # files (the default's own) add no folder kind, so the words are the count's alone
+        return None if count is None else [f"/Users/a/AppData/Roaming/Microsoft/Windows/Recent/{n}.lnk"
+                                           for n in range(count)]
 
     monkeypatch.setattr(srv, "_lnk_files", files)
     monkeypatch.setattr(srv, "_lnk_listing", listing)
@@ -222,7 +224,7 @@ async def test_a_failing_cost_never_fails_the_offer(monkeypatch):
     async def broken(disk, volume):
         raise RuntimeError("x")
 
-    monkeypatch.setattr(srv, "_lnk_files", broken)
+    monkeypatch.setattr(srv, "_lnk_listing", broken)  # backlog item 70: the cost reads the listing alone
     assert await srv._cost_words("lnk-all", "pc", "1", 13) == ""
 
 

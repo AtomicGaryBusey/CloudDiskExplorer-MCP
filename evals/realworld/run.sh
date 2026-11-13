@@ -4,7 +4,8 @@
 # (nothing is downloaded whole, and no image is copied into this repository). Each ends with answers, what
 # the tools could not do, and a friction log. Score the answers against each case's published questions.
 #
-#   CDEXP_EVAL_MODEL=MODEL picks the agents' model (default claude-opus-5-5).
+#   CDEXP_EVAL_MODEL=MODEL picks the agents' model (default claude-opus-5-5); OUTDIR/model.txt names it, and
+#   OUTDIR/cdexp-commit.txt the cdexp commit the cases run on.
 #   evals/realworld/run.sh [OUTDIR]     (needs: claude, uv, network; no cost cap: the owner's plan is not billed per run)
 #   CASES="linux-webserver data-leakage-pc" evals/realworld/run.sh [OUTDIR]     (only those cases)
 #
@@ -121,6 +122,12 @@ if [ -n "$(echo $CASES)" ]; then
   [ -x "$CDEXP_PY" ] || CDEXP_PY=$(head -n 1 "$CDEXP" | sed 's/^#!//')
   (cd / && "$CDEXP_PY" -I -c 'import pypff, yara_x, zstandard, indexed_gzip') 2>/dev/null || {
     echo "cdexp at $CDEXP lacks an optional reader (pypff, yara_x, zstandard, indexed_gzip): install its extras" >&2; exit 2; }
+  # The cdexp build the cases run on, beside the model (backlog item 65: cdexp 452ecab's about.commit, which its
+  # /api/info gives as commit): 40 hex digits, else "unknown" (an installed package, or a cdexp before 452ecab).
+  commit=$(cd / && "$CDEXP_PY" -I -c 'from cdexp import about; print(about.commit() or "")' 2>/dev/null) || commit=""
+  case "$commit" in *[!0-9a-f]*|"") commit=unknown ;; esac
+  [ ${#commit} -eq 40 ] || commit=unknown
+  printf '%s\n' "$commit" > "$OUT/cdexp-commit.txt"
 fi
 setup hacking-case laptop https://cfreds-archive.nist.gov/images/hacking-dd/SCHARDT.001
 setup usb-drive-diff \

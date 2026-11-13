@@ -368,7 +368,9 @@ async def test_slow_analyses_come_with_a_cost_note(call, monkeypatch, kind, opti
     monkeypatch.setattr(srv, "_require", require)
     # confirm_cost (round 20): a whole journal or a wide exif on a large volume is otherwise refused before it starts.
     out = await confirmed(call, "cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
-    assert out.get("cost_note") == (srv.COST_NOTES[note] if note else None)
+    # Backlog item 68: where cdexp declares prefetch-list (the live one does), prefetch's note also points at the list.
+    assert out.get("cost_note") == (srv.COST_NOTES[note] + (srv.PREFETCH_LIST_COST if note == "prefetch" else "")
+                                    if note else None)
     assert all(w in srv.COST_NOTES["journal"] for w in ("under", "since", "until", "name", "ref", "closes_only",
                                                         "minutes", "hundreds of thousands"))
     assert all("cdexp_cancel_job" in n and "minutes" in n for n in srv.COST_NOTES.values())

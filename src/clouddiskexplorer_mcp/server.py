@@ -190,7 +190,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
-    "prefetch": frozenset({"path", "files", "name"}),
+    "prefetch": frozenset({"path", "files", "name", "list"}),
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
@@ -972,10 +972,18 @@ async def _with_job(response: Any) -> Any:
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_server_info() -> dict[str, Any]:
-    """The cdexp version and the server's limits (find_limit, ls_limit); missing_readers: the optional readers this
-    cdexp install lacks, and what it reads less without each."""
+    """The cdexp version, and the git commit it runs from where cdexp says (commit), and the server's limits
+    (find_limit, ls_limit); missing_readers: the optional readers this cdexp install lacks, and what it reads less
+    without each."""
     data, _ = await client.get("info")
     out = {k: data.get(k) for k in ("version", "find_limit", "ls_limit")}
+    # Backlog item 65 (cdexp 452ecab, feature info-commit): the commit cdexp runs from, 40 hex digits, or null for an
+    # installed package; anything else is not shown.
+    commit = data.get("commit") if isinstance(data, dict) else None
+    if isinstance(commit, str) and _COMMIT.fullmatch(commit):
+        out["commit"] = commit
+    elif isinstance(data, dict) and "commit" in data:
+        out["commit"] = None
     missing = _missing_readers(data.get("optional_readers") if isinstance(data, dict) else None)
     if missing:
         out.update(missing_readers=missing, missing_readers_note=SERVER_READERS_NOTE)
@@ -983,6 +991,9 @@ async def cdexp_server_info() -> dict[str, Any]:
     if not (isinstance(features, list) and DOWNLOAD_TO_EOF_FEATURE in features):  # backlog item 45
         out["reads_on_note"] = SERVER_READS_ON_NOTE
     return out
+
+
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
 # Backlog item 45: without download-range-to-eof (cdexp 8ad316b) a range of a file stops at its recorded size, so no read
@@ -2668,7 +2679,9 @@ XP_W32TIME_WHY = ("The time service's entries (provider W32Time) may name the ti
                   "it reached it from. ")
 # cdexp 03bdf7e: XP's Dhcp 1007 holds its MAC in its strings, not its binary data; decoded now gives it.
 XP_DHCP_1007_WHY = ("Where cdexp decodes it (03bdf7e+), a DHCP 1007 entry's decoded column gives the network card's "
-                    "MAC and the address it gave itself (169.254: APIPA, when no DHCP server answered). ")
+                    "MAC and the address it gave itself (169.254: APIPA, when no DHCP server answered); the event "
+                    "names no adapter, only that MAC (cdexp 7e4b69f+ says so): match the MAC to an adapter, not the "
+                    "time. ")
 XP_WHERE = {"provider": {"any": ["dhcp", "w32time"]}}
 XP_ADDRESS_WHERE = json.dumps(XP_WHERE)
 # cdexp b4b950b (feature evtx-decoded-logons): XP's time source, workgroup join and computer rename decoded too.
@@ -2962,6 +2975,36 @@ VIDEOS_NOT_READ_NOTE = ("videos_not_read counts video files in formats exif does
                         "cdexp's first note names them (deleted ones marked); cdexp_file_types and cdexp_read_bytes "
                         "read their headers")
 VIDEOS_TOP = ("videos_not_read", "videos_not_read_note")
+# Backlog item 65 (cdexp f84b8b8, feature udf-history-unread-bytes): a udf-history row's unread_bytes counts the bytes of
+# its runs in sectors the disk image says its acquisition could not read (EWF's error2, AFF, AFF4). The image holds
+# zeros there, so such a row's contents and sha256 are of those zeros, whatever runs_complete says: never the file's.
+# The summary's rows_with_unread_bytes counts them (no such field where the image keeps no record).
+UNREAD_BYTES_WHERE = {"unread_bytes": {"gt": 0}}
+UNREAD_BYTES_NOTE = ("unread_bytes_rows counts this job's rows whose runs hold sectors the disk image says its "
+                     "acquisition could not read (unread_bytes above 0): the image holds zeros there, not the disc's "
+                     "bytes, so such a row's sha256, and any hash or export of its runs, is of the image with those "
+                     "zeros in it, whatever runs_complete says, and never the file's own. Do not report it as the "
+                     "file's hash, nor a match of it as the same file. cdexp_job_results with where "
+                     + json.dumps(UNREAD_BYTES_WHERE) + " reads them")
+UNREAD_BYTES_TOP = ("unread_bytes_rows", "unread_bytes_note")
+
+
+UNREAD_SHOWN_NOTE = ("unread_bytes_shown lists the rows on this page (their places on it, from 0) with unread_bytes "
+                     "above 0: their sha256 is of the image's zeros where sectors were never read, not the file's own")
+
+
+def _unread_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
+    """For a udf-history page, the places of its rows with unread_bytes above 0 (UNREAD_SHOWN_NOTE); {} for none."""
+    if analysis != "udf-history":
+        return {}
+    places = [i for i, r in enumerate(shown) if isinstance(r, dict) and _unread_bytes(r.get("unread_bytes"))]
+    return {"unread_bytes_shown": places, "unread_bytes_shown_note": UNREAD_SHOWN_NOTE} if places else {}
+
+
+def _unread_bytes(value: Any) -> int | None:
+    """A row's unread_bytes as a count above 0 (cdexp's integer, or decimal text past 2^53), else None."""
+    n = _taken_off(value)
+    return n if isinstance(n, int) and n > 0 else None
 
 
 def _clients_unread(summary: Any) -> tuple[int | None, dict[str, int]]:
@@ -3015,6 +3058,8 @@ def _unread_other(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any
         return {**_stores_note(analysis, summary, job), **clients}
     if analysis == "exif" and isinstance(summary, dict) and _count(summary.get("videos_not_read")):
         return {"videos_not_read": summary["videos_not_read"], "videos_not_read_note": VIDEOS_NOT_READ_NOTE}
+    if analysis == "udf-history" and isinstance(summary, dict) and _count(summary.get("rows_with_unread_bytes")):
+        return {"unread_bytes_rows": summary["rows_with_unread_bytes"], "unread_bytes_note": UNREAD_BYTES_NOTE}
     return {}
 
 
@@ -3243,7 +3288,7 @@ NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-d
          "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
          "clock-changes-zone": ("vista",), "clock-changes": ("vista",), "clock-changes-system": ("vista",),
          "sticky-notes-present": ("sticky-file",), "explorer-system": ("user-hive",), "burns": ("ntfs",), "burns-read": ("ntfs", "vista"),
-         "nonzero-live": ("indexed",)}
+         "nonzero-live": ("indexed", "locatable")}
 XP_EVT_FOLDER = "/windows/system32/config/"  # casefolded: where XP keeps SysEvent.Evt and the others
 IE_HISTORY = "/history.ie5/"  # casefolded: a folder of IE 4-9's history index.dat files
 # cdexp's pcap reads live captures only (ops.run_pcap): offered where the volume holds one. .dmp is left out here: it
@@ -3334,6 +3379,14 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                           else folder in p for p in paths)
                 if not has and _find_partial(headers):
                     return None  # backlog items 40 and 48
+        elif need == "locatable":
+            # Backlog item 69: where cdexp's reader places files (live_bytes not null). A file system not known here
+            # is no reason to withhold the offer (the index check passed, and cdexp d6f6a47 says so itself where it
+            # cannot place them): yes, not cached.
+            fs_type = await _fs_type(disk, volume)
+            if fs_type is None:
+                return True
+            has = fs_type not in NO_FILE_PLACES
         elif need in ("recovery-fs", "linux-packages", "ntfs"):
             fs_type = await _fs_type(disk, volume)
             if fs_type is None:
@@ -4748,6 +4801,7 @@ NARROWED_BY = {
     "table": "to one table", "state": "to some states", "sources": "to some sources", "recovered": "to recovered files",
     "by_content": "to files typed by their content", "targets": "to some targets",
     "search_once": "to one row per search",  # cdexp 977e830, with kinds that leave visits out (_narrows)
+    "list": "to only the file list, reading no file",  # backlog item 68: prefetch's list
 }
 # Review of 7298a72: search-index's text: true adds each item's text, and selects nothing away: never named as a limit
 # (NOT_NARROWING's options neither: summary, lifecycles and the rest change what a row says, not which are read).
@@ -6232,7 +6286,7 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
     """Put `recovered` (and recovered_more) on each match, in offset order, until one does not fit `room`; the rest
     are counted in `left`. Run in a thread: up to 50,000 rows of up to 4096 runs each."""
     extents, counts = [], {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0,
-                           "left": 0}
+                           "left": 0, "unread": 0}
     whole: set[int] = set()  # rows whose place in the file is known: a data_map, or runs that are the whole file
     partial: set[int] = set()  # rows whose runs, cdexp says, leave part of the file out (runs_complete false)
     for index, row in enumerate(rows):
@@ -6295,9 +6349,13 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                 pass
             if index in partial:
                 item["partial"] = True
+            unread = _unread_bytes(row.get("unread_bytes"))  # backlog item 65: the image's zeros among its runs
+            if unread:
+                item["unread_bytes"] = unread
             found.append({k: v for k, v in item.items() if v is not None or k == "offset_in_file"})
             counts["unknown_offset"] += not known
             counts["partial"] += index in partial
+            counts["unread"] += bool(unread)
         shown: dict[str, Any] = {"recovered": found, **({"recovered_more": len(active) - len(found)}
                                                          if len(active) > len(found) else {})}
         if room - _size(shown) < 0:  # nothing more is placed once one does not fit
@@ -6306,6 +6364,78 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
         match.update(shown)
         room -= _size(shown) + 16
     return counts
+
+
+RECOVERED_UNREAD_NOTE = ("unread_bytes on a recovered row: that many bytes of its runs lie in sectors the disk image "
+                         "says its acquisition could not read, which the image holds as zeros: the file's own bytes "
+                         "there are not known, and its sha256, or a hash or export of its runs, is of those zeros, "
+                         "never the file's. A match placed in such a row is in the image's bytes, which are the disc's "
+                         "only outside those sectors")
+
+
+# Backlog item 65: cdexp_hash_range and cdexp_export_range of a volume's runs that a finished udf-history job's row with
+# unread_bytes above 0 names (its data_runs, else data_offset and size): the image holds zeros for some of those
+# sectors, and the hash (or file) is of them. The rows of each such job on the disk and volume are read once (within
+# UNREAD_CHECK_SECONDS, at most RECOVERED_ROWS_MAX) and their runs kept per job; the result counts the rows whose runs
+# share a byte with the range, by job ID, in fixed words.
+UDF_UNREAD_FEATURE = "udf-history-unread-bytes"
+UNREAD_CHECK_SECONDS = 10.0
+UNREAD_EXTENTS_KEPT = 64
+_unread_extents: dict[str, list[list[tuple[int, int]]]] = {}  # tagged job ID -> each unread row's (start, end) runs
+RANGE_UNREAD_NOTE = ("unread_rows_overlapped counts rows of the udf-history jobs named (unread_rows_jobs) whose runs "
+                     "share bytes with this range and whose unread_bytes is above 0: some of their sectors are ones the "
+                     "disk image says its acquisition could not read, held in the image as zeros. Where this range "
+                     "covers them, its bytes and hashes are the image's zeros there, not the disc's: never report them "
+                     "as the file's own")
+RANGE_UNREAD_UNCHECKED = ("unread_rows_unchecked: udf-history jobs of this volume whose rows could not all be read in "
+                          "time (or are over 50,000) to check whether this range lies in a row with unread_bytes: "
+                          "check by hand, cdexp_job_results with where " + json.dumps(UNREAD_BYTES_WHERE))
+
+
+async def _unread_overlap(disk: str, volume: str, spans: list[tuple[int, int]]) -> dict[str, Any]:
+    """For a volume range's spans [(offset, length)], the rows of finished udf-history jobs on the disk and volume
+    whose runs share a byte with them and whose unread_bytes is above 0 (RANGE_UNREAD_NOTE); {} where there are none,
+    the range is of the disk, cdexp does not declare the feature, or on an error (a pointer only)."""
+    # A disk range (volume "") matches no job: every job lists its volume (mutation check: a test of volume here was
+    # dead code).
+    if not await _declared(UDF_UNREAD_FEATURE):
+        return {}
+    try:
+        jobs = [run[0] for run in await _runs_known()
+                if run[5] == "done" and run[1] == disk and run[2] == volume and run[3] == "udf-history"]
+        deadline = time.monotonic() + UNREAD_CHECK_SECONDS
+        hit, rows_hit, unchecked = [], 0, []
+        wanted = [(a, a + n) for a, n in spans if n > 0]
+        for job_id in jobs:
+            kept = _unread_extents.get(job_id)
+            if kept is None:
+                try:
+                    rows = await _rows_whole(job_id, deadline)
+                except _RowsCapped:
+                    rows = None
+                if rows is None:
+                    unchecked.append(job_id)
+                    continue
+                kept = [[(a, a + n) for a, n in _row_extents(row) or [] if n > 0] for row in rows
+                        if isinstance(row, dict) and _unread_bytes(row.get("unread_bytes"))]
+                _unread_extents[job_id] = kept
+                while len(_unread_extents) > UNREAD_EXTENTS_KEPT:
+                    del _unread_extents[next(iter(_unread_extents))]
+            n = sum(1 for runs in kept if any(s < e2 and s2 < e for s, e in runs for s2, e2 in wanted))
+            if n:
+                hit.append(job_id)
+                rows_hit += n
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+    out: dict[str, Any] = {}
+    if hit:
+        out.update(unread_rows_overlapped=rows_hit, unread_rows_jobs=hit, unread_rows_note=RANGE_UNREAD_NOTE)
+    if unchecked:
+        out.update(unread_rows_unchecked=unchecked, unread_rows_unchecked_note=RANGE_UNREAD_UNCHECKED)
+    return out
+
+
+UNREAD_NOTE_ROOM = len(RECOVERED_UNREAD_NOTE) + 40  # the summary's room for it, beside the room kept before it
 
 
 async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int,
@@ -6342,6 +6472,8 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         out["offset_in_file_note"] = RECOVERED_OFFSET_NOTE
     if placed["partial"]:
         out["partial_note"] = RECOVERED_PARTIAL_NOTE
+    if placed["unread"]:
+        out["unread_bytes_note"] = RECOVERED_UNREAD_NOTE  # backlog item 65
     left = placed["left"]
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
@@ -7706,7 +7838,7 @@ async def cdexp_search_bytes(
         result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
     if place is not None and matches:
         result["recovered"] = await _recovered_in(place, matches, room - _size(matches) - _size(result.get("owners"))
-                                                  - 2000)  # the summary itself
+                                                  - 2000 - UNREAD_NOTE_ROOM)  # the summary itself
     if not (sum(searcher.counts.values()) if count_only else matches):
         result["not_seen"] = SEARCH_BYTES_NOT_SEEN
     elif recovered is None and not count_only:
@@ -8955,7 +9087,8 @@ async def cdexp_hash_range(
     start = None if runs_given else _offset(offset)  # type: ignore[arg-type]
     watch = _Watch(disk)  # backlog item 41: whether a read waited out an outage, though the hash came
     got = await _hash_one(disk, volume, start, length, runs_given, max_seconds, watch)
-    return {"disk": disk, "volume": volume or None, **got, **watch.waited()}
+    unread = await _unread_overlap(disk, volume, runs_given or [(start, length)])  # backlog item 65
+    return {"disk": disk, "volume": volume or None, **got, **unread, **watch.waited()}
 
 
 async def _hash_one(disk: str, volume: str, start: int | None, length: int | None,
@@ -11256,12 +11389,14 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
             raise _option_error(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}", sources, _is_str)
-    for flag_kind, key, default in (("prefetch", "files", False), ("mail", "bodies", False),
+    for flag_kind, key, default in (("prefetch", "files", False), ("prefetch", "list", False), ("mail", "bodies", False),
                                     ("ext-deleted", "hash", True), ("f2fs-deleted", "hash", True),
                                     ("f2fs-deleted", "earlier", False),
                                     ("reiserfs-deleted", "hash", True)):
         if kind == flag_kind and not isinstance(options.get(key, default), bool):
             raise _option_error(f"{kind} {key}: true or false", options[key])
+    if kind == "prefetch" and options.get("list") is True and options.get("files") is True:
+        raise ToolError(PREFETCH_LIST_FILES)  # cdexp's own 400 (backlog item 68)
     if kind == "search-index":
         stores = options.get("stores", [])
         if not (isinstance(stores, list) and all(isinstance(t, str) and t.casefold() in SEARCH_STORES for t in stores)):
@@ -11580,10 +11715,15 @@ ANALYSIS_HELP: dict[str, str] = {
         'else null, keeping pages small) and files_total, file, compressed. path: a path or a list of them (.pf '
         'files, or folders; default /Windows/Prefetch); files: bool; name (prefetch-names, cdexp f0b1ecb+): an '
         'executable name pattern or a list of them (* and ?, any case, such as "powershell*"): only the .pf files '
-        'named NAME.EXE-HASH.pf for them are read. cdexp has no mode that lists them without reading: cdexp_find '
+        'named NAME.EXE-HASH.pf for them are read. Without prefetch-list (below) cdexp has no mode that lists them without reading: cdexp_find '
         'with pattern "*.pf" under /Windows/Prefetch (limit 1000, deleted "exclude", streams false) names them (which '
         'programs have one), then name reads '
-        'those that matter. Windows Server keeps none by default.'
+        'those that matter. Windows Server keeps none by default. With feature prefetch-list (cdexp 910128a+), list: '
+        'true (a boolean, not with files) lists them from the index instead, reading no file and never refused for its '
+        'cost: executable and prefetch_hash (the .pf name\'s two parts, the name cut at 29 characters), file, size, '
+        'file_created and file_modified (the .pf file\'s own times: a guide to the first and last run, as Windows '
+        'sets them as a rule, not run times; copying or restoring the file changes them). Run counts and run times '
+        'are only in the files: read the ones that matter with name.'
     ),
     "execution": (
         'execution (any file system, cdexp ab27b9e+): program execution evidence, one row per entry: source, path, '
@@ -12198,7 +12338,10 @@ _help_more("diff", (
     "into_images: bool (feature diff-into-images, cdexp be15488+, refused without it): a disk image file (VHD, VMDK, "
     "E01, ...) that changed is opened on each side where it lies, its largest file system indexed, and the two "
     "compared, one level deep, up to 8 images: rows IMAGE#PATH with detail \"inside the image\", and "
-    "summary.inside_images per image (or why it could not be opened). No next_calls come from those rows."))
+    "summary.inside_images per image (or why it could not be opened). No next_calls come from those rows. With "
+    "feature diff-likely-older (cdexp f3a15af+), where older is null, sides_order.likely_older (A or B) names the side "
+    "its file times say is the earlier (the later image's side holds entries dated after the other image was acquired): "
+    "an inference from file times, which can be set, never older, and older_first does not swap on it."))
 _help_more("pcap", (
     "With feature pcap-local (cdexp cff9188+): local_side, which end of a row is the capturing machine's (source, "
     "destination or both), and local_from why: the capture's own interface record (a pcapng block's address), or an "
@@ -12326,8 +12469,9 @@ ANALYSIS_HELP["nonzero-map"] = (  # backlog item 12
 _help_more("nonzero-map", (  # cdexp 167368b (feature nonzero-live), adopted with the 2026-11-13 work
     "live (true or false; feature nonzero-live, refused without it): each run also gives live_bytes, the bytes of it "
     "that live files' extents take, a file's blocks whole (so the slack after its end is live), with live folders' "
-    "own blocks on NTFS, UDF and ext (ext from cdexp 8302027; on FAT, exFAT, XFS, APFS and HFS+ only files', so "
-    "folders' blocks are in no live file there), from the owner analysis's table, and the summary live_bytes, "
+    "own blocks on NTFS, UDF, ext and XFS (ext from cdexp 8302027, XFS from d6f6a47; on FAT, exFAT and HFS+ only "
+    "files', so folders' blocks are in no live file there; on APFS cdexp places no file, so with d6f6a47+ live_bytes "
+    "is null and summary.live false with live_not_available, and no live is offered there), from the owner analysis's table, and the summary live_bytes, "
     "not_live_bytes and files_not_located; checked by cdexp on FAT only. It needs the volume's index (cdexp answers "
     "not_indexed without it), and its first use on a volume builds that table from every indexed entry's runs, so it "
     "takes longer than the map alone (and again once a volume's table is rebuilt by a newer cdexp). not_live_bytes is not all remnants: the file system's own structures that are not "
@@ -12342,6 +12486,23 @@ _help_more("nonzero-map", (  # backlog item 58 (cdexp 69ad3b8, feature nonzero-n
     "With nonzero-not-live-ranges (cdexp 69ad3b8+) each row with live also gives not_live, the run's parts in no live "
     "file as volume OFFSET+LENGTH joined by ; (the first 256; summary.not_live_ranges_not_listed counts those left "
     "out), and not_live_ranges, how many there are; not_recovered's not_live is then exact for each run listed whole."))
+# Backlog item 65: cdexp f84b8b8 (udf-history-unread-bytes), 452ecab (doc-meta), 86b90b8 (browser-history).
+_help_more("udf-history", (
+    "With feature udf-history-unread-bytes (cdexp f84b8b8+), unread_bytes: how many bytes of a row's runs lie in "
+    "sectors the disk image says its acquisition could not read (EWF, AFF, AFF4), which the image holds as zeros: "
+    "such a row's sha256, and a hash or export of its runs, is of those zeros, never the file's, whatever "
+    "runs_complete says; null where the image keeps no such record (a raw image), and summary.rows_with_unread_bytes "
+    "counts the rows with some. The finished job gives unread_bytes_rows first, and cdexp_match_hashes keeps such "
+    "rows' groups out of groups_across_jobs."))
+_help_more("doc-meta", (
+    "cdexp 452ecab+: an editing_time Office stored as a negative total wrapped in 32 bits is shown as that negative "
+    "number of minutes, and said (the clock was earlier at a save than when the editing began, or the property was "
+    "edited); a Word document whose main text is empty beside words and characters says those are the counts Word "
+    "last stored, and names the other parts (footnotes, headers and footers, comments, endnotes, text boxes) its own "
+    "counts put text in."))
+_help_more("browser-history", (
+    "cdexp 86b90b8+: an Internet Explorer row whose state gives a local time (WebCache's daily and weekly containers) "
+    "adds its UTC by the zone of record, or says there is none: it is the same visit's time, not a second event."))
 ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
@@ -12441,7 +12602,7 @@ async def cdexp_owner(
         kept = _fit(out["rows"], PAGE_BUDGET - _sent_bytes({**out, "rows": [], "next_offset": 1 << 50}) - 200)
         out["rows"], out["next_offset"] = kept, len(kept)
     if place is not None:
-        room = PAGE_BUDGET - _sent_bytes(out) - OWNER_RECOVERED_ROOM
+        room = PAGE_BUDGET - _sent_bytes(out) - OWNER_RECOVERED_ROOM - UNREAD_NOTE_ROOM
         # Placement counts each list's size as it adds it (_size, which overstates the nesting here): with the
         # summary's room kept, results measured 38,839 bytes at most over 33 shapes of up to 1,000 offsets.
         out["recovered"] = (await _recovered_owner_rows(place, out["rows"], room) if room > 0 else
@@ -12721,11 +12882,24 @@ NONZERO_LIVE_COST_NOTE = ("live needs the volume's index, and its first use on a
                           "longer than the map alone. Follow the job with cdexp_job_status")
 
 
+# Backlog item 69 (cdexp d6f6a47): on a file system whose reader gives no file's place on the volume (APFS), a map with
+# live has null live fields, and its summary live false and live_not_available (the fs_type, or "no file system"). A
+# cdexp before d6f6a47 gave every run 0 live bytes there instead, which says the opposite of what is known. So no live
+# offer on APFS, nor from a map whose summary says live_not_available, and not_recovered gives no live bounds there.
+NO_FILE_PLACES = frozenset({"apfs"})
+NONZERO_LIVE_UNPLACED_NOTE = ("live_note: this volume's file system is one whose reader in cdexp gives no file's place "
+                              "on the volume (APFS), and this map's summary does not say live_not_available (a cdexp "
+                              "before d6f6a47): its live_bytes of 0 and its not_live_bytes are not findings, since no "
+                              "file was located at all, not none found in the runs. not_recovered gives no live bounds "
+                              "for it")
+
+
 def _nonzero_live_numbers(summary: Any) -> dict[str, int] | None:
     """For a finished nonzero-map without live, its start (scanned_from), min_run, granularity and max_runs, as
-    nonzero-map with live would take them for the same runs; None for a map with live (or a summary not read)."""
+    nonzero-map with live would take them for the same runs; None for a map with live, one whose summary says live
+    is not available on its volume (backlog item 69), or a summary not read."""
     if not isinstance(summary, dict) or summary.get("live") is True or "live_bytes" in summary \
-            or "not_live_bytes" in summary:
+            or "not_live_bytes" in summary or "live_not_available" in summary:
         return None
     numbers = {"start": _number(summary.get("scanned_from")),
                **{key: _number(summary.get(key)) for key in ("min_run", "granularity", "max_runs")}}
@@ -13284,8 +13458,9 @@ async def _lnk_all_cost(disk: str, volume: str, n: Any) -> str:
     """The lnk-all next_call's cost (backlog item 27): the index's .lnk files (else the job's other ones, n, as a
     least count) at lnk's time a file, as the refusal counts them, and whether that call would be refused first; ""
     where neither count is known."""
-    count, about = await _lnk_files(disk, volume), ""
-    kinds = _lnk_kinds(await _lnk_listing(disk, volume) or [])
+    paths = await _lnk_listing(disk, volume)  # backlog item 70: one listing for the count and the kinds
+    count, about = (None if paths is None else len(paths)), ""
+    kinds = _lnk_kinds(paths or [])
     added = LNK_KINDS_WORDS.format(kinds=", ".join(f"{name} {n}" for name, n in kinds.items())) if kinds else ""
     if not count:
         if not (isinstance(n, int) and not isinstance(n, bool) and n > 0):
@@ -13315,7 +13490,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _lnk_all_refusal(disk, volume)
     if kind == "nonzero-map" and volume:
         return await _nonzero_refusal(disk, volume, options)
-    whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name")
+    whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name") \
+        and options.get("list") is not True  # backlog item 68: a list reads no file
     wide_content = kind == "doc-meta" and options.get("by_content") is True and _exif_wide(options.get("path"))
     if not volume or not ((kind == "journal" and _whole_journal(options))
                           or (kind == "exif" and _exif_wide(options.get("path"))) or whole_prefetch or wide_content):
@@ -13335,7 +13511,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         count = await _prefetch_files(disk, volume)
         if count is None or count <= PREFETCH_MANY:
             return None
-        return COST_REFUSED[kind] + _prefetch_estimate(disk, count, volume) + PREFETCH_ANYWAY
+        return COST_REFUSED[kind] + _prefetch_estimate(disk, count, volume, await _declared(PREFETCH_LIST_FEATURE)) \
+            + PREFETCH_ANYWAY
     return COST_REFUSED[kind]
 
 
@@ -13352,6 +13529,20 @@ PREFETCH_FILE_SECONDS = 3.0
 # FILES_PACE_MIN files, with no read_failures, and finished later than the job the kept time came from: reading an
 # older job's status again does not replace a newer measurement. A job started elsewhere (options unknown) is not used.
 _prefetch_pace: dict[str, tuple[float, float]] = {}  # disk -> (seconds a file, finished) of the prefetch job it came from
+# Backlog item 68 (cdexp 910128a, feature prefetch-list): prefetch with list: true gives one row per .pf from the
+# index (executable, prefetch_hash, file, size, file_created, file_modified) and reads no file, so the cost gate lets it
+# start, and where cdexp declares it, the refusal and the cost note point at it in place of cdexp_find. It is not with
+# files (cdexp refuses that pair). A list run covers no read of the files: list is not in COVERING_EXTRAS, and
+# NARROWED_BY names it.
+PREFETCH_LIST_FEATURE = "prefetch-list"
+PREFETCH_LIST_FILES = ("prefetch list reads no file, so it cannot give files: leave one out (list: true names the .pf "
+                       "files; then name with files: true reads the ones that matter)")
+PREFETCH_LIST_ONLY = (" To see first which programs have a Prefetch file, prefetch with options {\"list\": true} lists "
+                      "them from the index, reading none (executable, prefetch_hash, file, size, file_created, "
+                      "file_modified). Then prefetch with name reads only those that matter; give files: true in the "
+                      "same call where the files each program loaded matter, rather than a second run for them.")
+PREFETCH_LIST_COST = ("; or prefetch with {\"list\": true} first lists which programs have one (feature "
+                      "prefetch-list), reading none")
 PREFETCH_NAMES_ONLY = (" To see first which programs have a Prefetch file, cdexp_find with pattern \"*.pf\", under "
                        "\"/Windows/Prefetch\", limit 1000, deleted \"exclude\" and streams false lists them, reading "
                        "none: each is named EXECUTABLE-HASH.pf. Then prefetch with name reads only those that matter; give "
@@ -13374,6 +13565,9 @@ def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any, waits_kno
     # 225 s, is in its time. Backlog item 44: where cdexp says how long they were, a short share is kept (slow side).
     if options is None or options.get("name") or _pace_spoiled(job, summary, finished - started, waits_known):
         return
+    # Backlog item 68: a list job reads no file, so its time a file is no reading's
+    if options.get("list") or (isinstance(summary, dict) and summary.get("listed_only") is True):
+        return
     kept = _prefetch_pace.get(disk)
     if kept is not None and finished <= kept[1]:
         return
@@ -13386,11 +13580,12 @@ PREFETCH_TINY = 0.1  # seconds a file below which the time is given as "under 0.
 LNK_ALL_LONG = PREFETCH_MANY * PREFETCH_FILE_SECONDS  # seconds of lnk all past which it is refused (above)
 
 
-def _prefetch_estimate(disk: str, count: int, volume: str | None = None) -> str:
+def _prefetch_estimate(disk: str, count: int, volume: str | None = None, listed: bool = False) -> str:
     """The time a whole prefetch would take, estimated: its .pf files (the index's find) at the time a file an earlier
     prefetch job took on this disk (_prefetch_pace), else one measured here by an earlier search_files
     (_file_seconds), else PREFETCH_FILE_SECONDS, a typical time over a network. Review of 1085ac1 (D1): a measured
-    time is used however small (a local image's), and one under PREFETCH_TINY is written "under 0.1 s a file"."""
+    time is used however small (a local image's), and one under PREFETCH_TINY is written "under 0.1 s a file".
+    listed: cdexp declares prefetch-list, so the pointer is prefetch with list: true, not cdexp_find (backlog item 68)."""
     kept = _prefetch_pace.get(disk)
     if kept is not None:
         each, pace = kept[0], "measured on this disk by an earlier prefetch job here"
@@ -13403,7 +13598,7 @@ def _prefetch_estimate(disk: str, count: int, volume: str | None = None) -> str:
     rate = "under 0.1 s" if each < PREFETCH_TINY else f"{each:.1f} s"
     when = "under a minute" if seconds < 60 else _minutes(seconds / 60)
     return (f" The Prefetch folder holds {count} .pf files: at {rate} a file ({pace}), an estimated "
-            f"{when}; a local image is quicker." + PREFETCH_NAMES_ONLY)
+            f"{when}; a local image is quicker." + (PREFETCH_LIST_ONLY if listed else PREFETCH_NAMES_ONLY))
 
 
 # Round 30, item 1: W10 started check-image on a network-read E01 as its third call; it sat at chunk 0 of 1,638,400 for
@@ -13544,8 +13739,9 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
         return COST_NOTES["f2fs-deleted"]
     if kind == "nonzero-map" and options.get("live") is True:  # backlog item 53
         return NONZERO_LIVE_COST_NOTE
-    if kind == "prefetch" and _no_path(options.get("path")) and not options.get("name"):
-        return COST_NOTES["prefetch"]
+    if kind == "prefetch" and _no_path(options.get("path")) and not options.get("name") \
+            and options.get("list") is not True:
+        return COST_NOTES["prefetch"] + (PREFETCH_LIST_COST if await _declared(PREFETCH_LIST_FEATURE) else "")
     if kind == "doc-meta" and options.get("recovered") and volume:
         fs_type = await _fs_type(disk, volume)
         if isinstance(fs_type, str) and fs_type.startswith("ext"):
@@ -13646,6 +13842,8 @@ async def cdexp_run_analysis(
     if kind == "check-archive" and "path" in options \
             and CHECK_ARCHIVE_PATH_FEATURE not in (await _features() or []):
         raise ToolError(CHECK_ARCHIVE_NO_PATH)  # an older cdexp ignores path and checks the whole archive volume
+    if kind == "prefetch" and options.get("list") is True:
+        await _require(PREFETCH_LIST_FEATURE, "910128a")  # an older cdexp ignores it and reads every file
     if kind == "prefetch" and "files" in options:
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
     if kind == "installs" and {"files", "check"} & set(options):
@@ -13758,7 +13956,7 @@ async def cdexp_run_analysis(
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP
-               + VIDEOS_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
+               + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
             top.update(await _unread_jobs(but=str(job.get("id"))))
@@ -13769,7 +13967,8 @@ async def cdexp_run_analysis(
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
             started["cost_note"] = cost
-        if kind == "prefetch" and isinstance(job, dict) and job.get("status") == "running":  # r1109 (9)
+        if kind == "prefetch" and isinstance(job, dict) and job.get("status") == "running" \
+                and options.get("list") is not True:  # r1109 (9); a list reads no file (backlog item 68)
             try:
                 declared = await _features() or []
                 if not options.get("files") and PREFETCH_FILES_FEATURE in declared:
@@ -14136,6 +14335,7 @@ async def cdexp_export_range(
     where: dict[str, Any] = {"runs": _run_list(runs_given), "length": total} if runs_given else {
         "offset": start, "length": length}
     noted = _overlaps(runs_given) if runs_given else {}
+    noted.update(await _unread_overlap(disk, volume, spans))  # backlog item 65: in the records and the result
     try:
         base = export.root()
         file_name = (export.file_name(name) if name
@@ -14549,7 +14749,8 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "summary.clearings_checked: every record read, before ids, providers, after and before, so a filtered "
                  "run still checked them all, and its note says when none was a clearing. On Windows XP, Dhcp 1007 "
                  "(cdexp 03bdf7e+): decoded gives the network card's MAC and the address it gave itself (169.254: "
-                 "APIPA, when no DHCP server answered). " + EVTX_LOGONS_SENTENCE)
+                 "APIPA, when no DHCP server answered); it names no adapter, only that MAC: match the MAC to an "
+                 "adapter, not the time. " + EVTX_LOGONS_SENTENCE)
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "
@@ -15642,6 +15843,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_zipscan_on(job, page.get("summary")))  # cdexp 46f0ae9, a1f6be6
     elif analysis == "nonzero-map":  # backlog item 12
         out.update(_nonzero_next(job.get("disk"), job.get("volume"), rows, page.get("summary")))
+        out.update(await _live_unplaced_note(job.get("disk"), job.get("volume"), page.get("summary")))  # item 69
         out.update(await _not_recovered(job, page.get("summary")))  # round r1112, item 2
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
@@ -15881,6 +16083,30 @@ def _uncovered(runs: list[tuple[int, int]], covered: list[tuple[int, int]]) -> l
     return out
 
 
+async def _live_unplaced(disk: Any, volume: Any, summary: Any) -> bool:
+    """Whether a nonzero-map's live counts say nothing of its runs (backlog item 69): its summary says
+    live_not_available, or live false, or the volume's file system is one cdexp places no file on (a cdexp before
+    d6f6a47 gave 0 live bytes there)."""
+    if isinstance(summary, dict) and ("live_not_available" in summary or summary.get("live") is False):
+        return True
+    try:
+        return await _fs_type(disk, volume) in NO_FILE_PLACES
+    except Exception:  # noqa: BLE001 - a file system not known is not one cdexp places no file on
+        return False
+
+
+async def _live_unplaced_note(disk: Any, volume: Any, summary: Any) -> dict[str, str]:
+    """NONZERO_LIVE_UNPLACED_NOTE for a map run with live (live_bytes in its summary) on a volume cdexp places no file
+    on, whose summary lacks live_not_available (a cdexp before d6f6a47); {} otherwise, or on an error."""
+    try:
+        if isinstance(summary, dict) and "live_bytes" in summary and "live_not_available" not in summary \
+                and await _fs_type(disk, volume) in NO_FILE_PLACES:
+            return {"live_note": NONZERO_LIVE_UNPLACED_NOTE}
+    except Exception:  # noqa: BLE001 - a note only
+        pass
+    return {}
+
+
 async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     """For a finished nonzero-map job, the non-zero bytes no finished recovery job of its disk and volume places a file
     in (NOT_RECOVERED_NOTE), or a note that they could not be compared; {} where there is no such job, or on an
@@ -15916,6 +16142,8 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             return {}
 
         live = _map_live(mapped or [])  # backlog item 53: each run's live_bytes, where the map was run with live
+        if live is not None and await _live_unplaced(disk, volume, summary):
+            live = None  # backlog item 69: no file was located on this volume, so its live counts say nothing
         # Backlog item 58 (cdexp 69ad3b8): where each run's parts in no live file lie, where its list is whole.
         listed = _map_not_live(mapped or []) if live is not None and await _declared(NOT_LIVE_RANGES_FEATURE) \
             else None
@@ -15959,7 +16187,7 @@ NOT_LIVE_NOTE = ("not_recovered.not_live: of the bytes not_recovered counts, tho
                  "is exact (runs_by_ranges counts them); a list cut at 256 ranges keeps the bounds. Each listed run's "
                  "live_bytes is its count where that is known, else null. Bytes in no live file are not all "
                  "remnants: file system structures and the zero gaps a run joins across are among them, and a folder's "
-                 "own blocks on FAT, exFAT, XFS, APFS and HFS+ (and on ext before cdexp 8302027), where only files' "
+                 "own blocks on FAT, exFAT and HFS+ (and on ext before cdexp 8302027, XFS before d6f6a47), where only files' "
                  "blocks count as live: there not_live is an upper bound that includes them. A file's blocks count "
                  "whole, so the slack after its end is live, not in not_live")
 
@@ -16107,6 +16335,7 @@ FLAG_NOTES = {
     "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
+    "unread_bytes_rows": UNREAD_BYTES_NOTE,  # backlog item 65
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
     "concurrent_jobs": CONCURRENT_NOTE,  # backlog item 52
     "concurrent_reads": CONCURRENT_READS_NOTE,  # backlog item 56
@@ -16185,6 +16414,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       **({"by": out["clients_not_read_by"]} if out.get("clients_not_read_by") else {})})
     if _count(out.get("videos_not_read")):  # cdexp adoptions (2026-11-04), item 5
         flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
+    if _count(out.get("unread_bytes_rows")):  # backlog item 65 (cdexp f84b8b8)
+        flags.append({"flag": "unread_bytes_rows", "count": out["unread_bytes_rows"]})
     # cdexp 2f07dd5: a cancelled job's rows are a part, flags too. Review of 9ea2e5c (D4): one that kept no rows has
     # nothing to flag (PARTIAL_NONE says so where its rows are asked for).
     if isinstance(out.get("partial_rows"), int) and out["partial_rows"] > 0:
@@ -17331,7 +17562,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
     for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
-                   _flag_failed, _job_overlaps, _job_read_overlaps,
+                   _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
                    _notes_given, _plain_pages):
         for job_id in tagged:
             memory.pop(job_id, None)
@@ -18084,25 +18315,36 @@ async def cdexp_job_results(
         extra["stopped"] = "page_budget"
         extra["stopped_note"] = PAGE_BUDGET_STOP_NOTE.format(shown=len(rows), asked=asked_rows)
     shown = whole[:len(rows)]  # _fit keeps a prefix: review of 6695436 (400 notes counted, 38 rows shown)
-    if hives is not None:
-        extra["artifacts"] = _execution_artifacts(shown) or []
-    if entries_cut := [i for i in entries_cut if i < len(rows)]:
-        extra["entries_cut_rows"] = entries_cut
-        extra["entries_cut_note"] = ENTRIES_CUT_NOTE
-    if lists_cut := [c for c in lists_cut or [] if c["row"] < len(rows)]:
-        extra["lists_cut"] = lists_cut
-        extra["lists_cut_note"] = LISTS_CUT_NOTE
-    if columns and "note" in known and "note" not in columns:
-        # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed copy.
-        hidden = sum(1 for r in shown if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
-        if hidden:
-            extra["notes_left_out"] = hidden
-            extra["notes_left_out_note"] = NOTES_LEFT_OUT_NOTE
-    if columns:
-        extra.update(_substance_left_out(page.get("analysis"), known, columns, shown, page.get("summary")))
-        extra.update(_continued_left_out(page.get("analysis"), columns, shown))
-    extra.update(_continued_in_where(page.get("analysis"), where, shown))
-    extra.update(_sticky_rows_note(page.get("analysis"), shown))
+
+    def shown_notes(kept: int) -> dict[str, Any]:
+        """What is said of the first `kept` rows shown (backlog item 70: said again for fewer, after a refit)."""
+        shown = whole[:kept]
+        notes: dict[str, Any] = {}
+        if hives is not None:
+            notes["artifacts"] = _execution_artifacts(shown) or []
+        if cut_rows := [i for i in entries_cut if i < kept]:
+            notes["entries_cut_rows"] = cut_rows
+            notes["entries_cut_note"] = ENTRIES_CUT_NOTE
+        if cut_lists := [c for c in lists_cut or [] if c["row"] < kept]:
+            notes["lists_cut"] = cut_lists
+            notes["lists_cut_note"] = LISTS_CUT_NOTE
+        if columns and "note" in known and "note" not in columns:
+            # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed
+            # copy.
+            hidden = sum(1 for r in shown if isinstance(r, dict) and r.get("note") not in (None, "", [], {}))
+            if hidden:
+                notes["notes_left_out"] = hidden
+                notes["notes_left_out_note"] = NOTES_LEFT_OUT_NOTE
+        if columns:
+            notes.update(_substance_left_out(page.get("analysis"), known, columns, shown, page.get("summary")))
+            notes.update(_continued_left_out(page.get("analysis"), columns, shown))
+        notes.update(_continued_in_where(page.get("analysis"), where, shown))
+        notes.update(_sticky_rows_note(page.get("analysis"), shown))
+        notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
+        return notes
+
+    said_of_shown = shown_notes(len(rows))
+    extra.update(said_of_shown)
     if page.get("analysis") == "prefetch":  # round r1104, item 8
         extra.update(await _prefetch_files_note(job_id, known, columns, shown))
     if page.get("analysis") == "pcap" and offset == 0 and columns and "http" not in columns \
@@ -18205,16 +18447,9 @@ async def cdexp_job_results(
             except (CdexpApiError, CdexpStartError, ToolError):
                 place = (None, None)
         extra.update(_nonzero_next(place[0], place[1], rows, page.get("summary")))
+        extra.update(await _live_unplaced_note(place[0], place[1], page.get("summary")))  # backlog item 69
         extra.update(await _not_recovered({"id": tagged, "disk": place[0], "volume": place[1]},
                                           page.get("summary")))  # round r1112, item 2
-    if read_as_from is not None and end < count:  # review of the r1110 change (2): where this page goes on from
-        _read_as_next.setdefault(_where_page_key(tagged, where, 0)[:2], {})[end] = read_as_from
-        while len(_read_as_next) > WHERE_PAGES_MAX:
-            del _read_as_next[next(iter(_read_as_next))]
-    if not scan and not count_only and end < count:  # round r1110, item 1: a row's place, given on a page without where
-        _plain_pages.setdefault(tagged, set()).add(end)
-        while len(_plain_pages) > WHERE_PAGES_MAX:
-            del _plain_pages[next(iter(_plain_pages))]
     out = {"_untrusted": UNTRUSTED, **{k: failures[k] for k in PARTIAL_TOP if k in failures}, **skipped, **failures,
            **ahead, **burn, **counted, **page, "offset": offset, "rows": rows,
            **extra, "next_offset": end if end < count else None}
@@ -18240,6 +18475,36 @@ async def cdexp_job_results(
                      and isinstance(page["summary"].get("sides_order"), dict)):  # round r1109, item 7; cdexp fbfe6f8
         disk_a, volume_a, _, options_a = _runs[tagged]
         out.update(await _sides_order(disk_a, volume_a, options_a.get("other_disk"), options_a.get("other_volume")))
+    # Backlog item 70: the notes added after the rows were fitted (next_calls, the summary's, the job's own) were not in
+    # fit_budget, and took pages a few hundred bytes past PAGE_BUDGET. Where they do, rows are given back from the
+    # page's end, never a note, and what was said of the rows shown is said again of those kept.
+    if len(rows) > 1 and _sent_bytes(out) > PAGE_BUDGET:
+        keep = len(rows)
+        while keep > 1:
+            over = _sent_bytes(out) - PAGE_BUDGET
+            if over <= 0:
+                break
+            while keep > 1 and over > 0:
+                keep -= 1
+                over -= _sent_bytes(rows[keep])
+            out = {k: v for k, v in out.items() if k not in said_of_shown and k not in ("next_page", "next_page_note")}
+            out["rows"] = rows[:keep]
+            out["next_offset"] = offset + keep if offset + keep < count else None
+            out.update(stopped="page_budget", stopped_note=PAGE_BUDGET_STOP_NOTE.format(shown=keep, asked=asked_rows))
+            said_of_shown = shown_notes(keep)
+            out.update(said_of_shown)
+            out.update(_next_page(job_id, asked, out["next_offset"], extra.get("next_rows_from") if scan else None,
+                                  rows_from, limit, max_cell_chars))
+        rows = out["rows"]
+        end = offset + len(rows)
+    if read_as_from is not None and end < count:  # review of the r1110 change (2): where this page goes on from
+        _read_as_next.setdefault(_where_page_key(tagged, where, 0)[:2], {})[end] = read_as_from
+        while len(_read_as_next) > WHERE_PAGES_MAX:
+            del _read_as_next[next(iter(_read_as_next))]
+    if not scan and not count_only and end < count:  # round r1110, item 1: a row's place, given on a page without where
+        _plain_pages.setdefault(tagged, set()).add(end)
+        while len(_plain_pages) > WHERE_PAGES_MAX:
+            del _plain_pages[next(iter(_plain_pages))]
     return out
 
 
@@ -18252,12 +18517,28 @@ IMAGES_OLDER_NOTE = ("sides_order: older is null, so which side shows the earlie
                      "what happened between them")
 
 
+# Backlog item 67 (cdexp f3a15af, feature diff-likely-older): with older null, likely_older names the earlier side
+# where the side whose image was acquired later holds entries dated after the other side's image was acquired. It is
+# shown with fixed words saying it is an inference from file times; older_first and next_calls never read it (cdexp
+# swaps only for older B, and _diff_groups and _diff_roots go by swapped).
+LIKELY_OLDER_NOTE = ("likely_older ({side}) is cdexp's inference from the sides' own file times, not an order it knows: "
+                     "the side whose image was acquired later holds entries dated after the other side's image was "
+                     "acquired, so it was likely written to after that. File times can be set, and a guest's clock can "
+                     "be wrong: weigh it with other evidence, and say it is an inference where you rely on it. older "
+                     "stays null, and older_first swaps nothing on it")
+
+
 def _images_older(analysis: Any, summary: Any) -> dict[str, str]:
-    """IMAGES_OLDER_NOTE for a diff whose summary.sides_order has older null and images_older A or B; {} otherwise."""
+    """IMAGES_OLDER_NOTE for a diff whose summary.sides_order has older null and images_older A or B, and
+    likely_older with LIKELY_OLDER_NOTE where cdexp gives it beside older null; {} otherwise."""
     order = summary.get("sides_order") if analysis == "diff" and isinstance(summary, dict) else None
+    out: dict[str, str] = {}
     if isinstance(order, dict) and order.get("older") is None and order.get("images_older") in ("A", "B"):
-        return {"images_older_note": IMAGES_OLDER_NOTE}
-    return {}
+        out["images_older_note"] = IMAGES_OLDER_NOTE
+    if isinstance(order, dict) and order.get("older") is None and order.get("likely_older") in ("A", "B"):
+        out.update(likely_older=order["likely_older"],
+                   likely_older_note=LIKELY_OLDER_NOTE.format(side=order["likely_older"]))
+    return out
 
 
 def _diff_noise_counts(analysis: Any, summary: Any) -> dict[str, Any]:
@@ -19548,6 +19829,9 @@ async def cdexp_match_hashes(
                             **{k: row[k] for k in MATCH_TRACE if row.get(k) is not None}}
                     if row.get("local_times"):
                         item["local_times"] = True
+                    unread = _unread_bytes(row.get("unread_bytes"))  # backlog item 65: a hash of the image's zeros
+                    if unread:
+                        item["unread_bytes"] = unread
                     times = row.get("times")
                     if isinstance(times, dict):  # cdexp's basis per time, where a row carries one
                         bases = {k: t["basis"] for k, t in times.items() if isinstance(t, dict)
@@ -19573,13 +19857,21 @@ async def cdexp_match_hashes(
         bases = [r.pop("_basis") for r in group["rows"]]
         if len({b for b in bases if b}) > 1:
             group["time_bases"] = bases
+        unread = sum(1 for r in group["rows"] if "unread_bytes" in r)
+        if unread:  # backlog item 65: such a group is not shown to be one file (UNREAD_HASH_NOTE)
+            group["unread_rows"] = unread
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
     offset_found = _time_offset(groups, [str(j) for j in job_ids])
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "sha256_short_note": HASH_SHORT_NOTE,
                            "hashed_rows": sum(len(v) for v in seen.values()),
                            "groups_total": len(groups), "groups_shown": 0,
-                           "groups_across_jobs": sum(g["jobs"] > 1 for g in groups), "group_offset": group_offset,
-                           "next_group_offset": None, "groups": []}
+                           "groups_across_jobs": sum(g["jobs"] > 1 and "unread_rows" not in g for g in groups),
+                           "group_offset": group_offset, "next_group_offset": None, "groups": []}
+    with_unread = sum("unread_rows" in g for g in groups)
+    if with_unread:  # backlog item 65: kept out of groups_across_jobs (and its flag), and said
+        out.update(groups_with_unread_bytes=with_unread,
+                   groups_across_jobs_with_unread_bytes=sum(g["jobs"] > 1 and "unread_rows" in g for g in groups),
+                   unread_bytes_note=UNREAD_HASH_NOTE)
     _note_hashes_across(list(job_ids), out["groups_across_jobs"])  # round 37, item 1
     if wanted:
         out["not_found"] = sorted(wanted - set(seen))
@@ -19645,6 +19937,19 @@ async def cdexp_match_hashes(
                        + (f"call again with group_offset {out['next_group_offset']} for the rest"
                           if out["next_group_offset"] is not None else "the groups before it are on earlier pages"))
     return out
+
+
+# Backlog item 65 (cdexp f84b8b8): a udf-history row with unread_bytes above 0 has the image's zeros where sectors were
+# never read, so its sha256 is of those zeros. A group holding such a row is marked (unread_rows, each row's
+# unread_bytes) and kept out of groups_across_jobs and the hashes_across_jobs flag: equal hashes there are not shown to
+# be one file's.
+UNREAD_HASH_NOTE = ("groups_with_unread_bytes counts the groups holding a row with unread_bytes above 0 (unread_rows "
+                    "in each, and unread_bytes on the row): that row's runs hold sectors the disk image says its "
+                    "acquisition could not read, which it holds as zeros, so its sha256 is of the image with those "
+                    "zeros, not the file's own. Equal hashes there are not shown to be the same file (two files whose "
+                    "unread sectors are all zeros hash alike): such groups are left out of groups_across_jobs "
+                    "(groups_across_jobs_with_unread_bytes counts them). Never report one as the same file on two "
+                    "media")
 
 
 # Round r1113, item 5: two runs shortened SHA-256 values by hand for a table and got three tails wrong. Each group gives

@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `8302027` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `259157f` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 - **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
   edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
@@ -2925,6 +2925,59 @@ before relying on it. When it was created, it matched an independent `ast` count
     (already first on that page, at offset 0); cdexp_network's pointer at an XP evtx job (read_instead already points
     there when the DHCP offer is covered); marking each shared-inode row (rows are evidence, left as cdexp gives them);
     a search_once pointer and `_once` for cdexp_owner's per-row notes (low, not cheap to make exact).
+- **cdexp adoptions (2026-11-13, 3)** (backlog items 65, 67, 68, 69 and 70; cdexp 452ecab..d6f6a47, verified at
+  259157f; `tests/test_adopt1113c.py`; mutation script `adopt5/mutate.py` in the session scratchpad, run on a copy of
+  the repository; 66 mutants, 63 killed in the first run; of the 3 left, one was
+  missing (its line had moved into `shown_notes`, where another mutant covers it), one got a case (a zero-length span
+  inside a run), and one was equivalent (`_unread_overlap`'s volume test: a disk range matches no job), its dead check
+  removed; the second run killed all 64, and the repository's sources matched the intended copies).
+  - **65 (cdexp f84b8b8, feature udf-history-unread-bytes).** A udf-history row's `unread_bytes` above 0 (`_unread_bytes`:
+    cdexp's integer or decimal text, never a boolean) means the image holds zeros for sectors its acquisition could not
+    read, so the row's sha256 is of those zeros, never the file's. The summary's `rows_with_unread_bytes` gives
+    `unread_bytes_rows` and UNREAD_BYTES_NOTE (with its where) first on the finished job, the started result
+    (UNREAD_BYTES_TOP) and the first results page (`_unread_other`), and a cdexp_flagged flag `unread_bytes_rows`; each
+    udf-history page names its rows with some (`unread_bytes_shown`, from every column, whatever columns show).
+    cdexp_match_hashes gives such a row `unread_bytes` and its group `unread_rows`, keeps those groups out of
+    groups_across_jobs (so out of the hashes_across_jobs flag), and counts them (`groups_with_unread_bytes`,
+    `groups_across_jobs_with_unread_bytes`, UNREAD_HASH_NOTE). `recovered` placements (search_bytes, owner) give a row's
+    unread_bytes and RECOVERED_UNREAD_NOTE, with room kept (UNREAD_NOTE_ROOM). cdexp_hash_range and cdexp_export_range
+    of a volume's range (`_unread_overlap`, where the feature is declared) count the rows of done udf-history jobs on that
+    disk and volume whose runs share a byte with it and have unread_bytes (`unread_rows_overlapped`, `unread_rows_jobs`,
+    RANGE_UNREAD_NOTE); each job's unread rows' runs are read once within UNREAD_CHECK_SECONDS and kept per job
+    (`_unread_extents`, forgotten by a clear); a job not read in time or over 50,000 rows is `unread_rows_unchecked`;
+    export_range puts the fields in its export and file records too. Not done: cdexp_hash_ranges' items (one check per
+    item would cost a job read per call; left for the backlog), and disk-wide ranges (the rows' offsets are the volume's).
+  - **65, info-commit (cdexp 452ecab).** cdexp_server_info gives `commit` (40 lower-case hex digits, else null where
+    cdexp sends one). evals/realworld/run.sh writes OUTDIR/cdexp-commit.txt beside model.txt: cdexp's Python's
+    `about.commit()` (the function /api/info reads), checked as 40 hex digits, else "unknown" (an installed package, a
+    cdexp before 452ecab, or no answer). Help: doc-meta's wrapped editing time and a blank document's counts (452ecab),
+    browser-history's IE local time with its UTC (86b90b8), and Dhcp 1007 naming no adapter (7e4b69f, in
+    XP_DHCP_1007_WHY and EVTX_IDS_NOTE; evtx's help stays under 1,300).
+  - **67 (cdexp f3a15af, feature diff-likely-older).** `_images_older` gives `likely_older` (A or B, only beside older
+    null) and LIKELY_OLDER_NOTE (an inference from file times, which can be set; older_first swaps nothing on it), on
+    the finished diff and its pages. Nothing else reads it: `_diff_groups` and `_diff_roots` go by `swapped` (tested
+    with likely_older B and swapped false). The diff help names it.
+  - **68 (cdexp 910128a, feature prefetch-list).** prefetch `list` (ANALYSIS_OPTIONS): a boolean, refused with files
+    true (PREFETCH_LIST_FILES, as cdexp's 400), `_require`d when true. A list run is never refused for its cost
+    (`whole_prefetch`), gets no cost note, no files_note or rows_note while running, and keeps no prefetch pace (its
+    options or summary.listed_only). Where declared, the prefetch refusal ends with PREFETCH_LIST_ONLY in place of
+    PREFETCH_NAMES_ONLY's find recipe, and the cost note adds PREFETCH_LIST_COST. A list run covers no read (list is not
+    in COVERING_EXTRAS or NOT_NARROWING; NARROWED_BY "to only the file list, reading no file"). The help names its
+    columns and that file_created and file_modified are a guide, not run times. test_round18's cost-note case expects
+    the list pointer (the live cdexp declares it).
+  - **69 (cdexp d6f6a47).** nonzero-map's live offer needs `locatable` (NEEDS: the volume's fs_type not in
+    NO_FILE_PLACES, apfs; a file system not known is yes, not cached), and a map whose summary has live_not_available
+    offers none (`_nonzero_live_numbers`). not_recovered drops the live bounds where `_live_unplaced` (live_not_available,
+    live false, or an APFS volume). A map run with live on APFS whose summary lacks live_not_available (a cdexp before
+    d6f6a47, live 0) gets `live_note` (NONZERO_LIVE_UNPLACED_NOTE) on the finished job and its first page. The help and
+    NOT_LIVE_NOTE: folders count live on NTFS, UDF, ext and XFS (XFS from d6f6a47); only files on FAT, exFAT and HFS+;
+    on APFS no file is placed. test_lows' wording test follows.
+  - **70.** cdexp_job_results refits a page whose notes, added after the rows were fitted, take it past PAGE_BUDGET:
+    rows are given back from its end (at least one kept, never a note), and next_offset, stopped, next_page and what is
+    said of the rows shown (`shown_notes`: artifacts, entries_cut_rows, lists_cut, notes_left_out, substance and
+    continuation notes, sticky and unread rows) are given again for the rows kept; the plain-page and read-as offsets are
+    recorded after it. `_lnk_all_cost` reads one listing for the count and the folder kinds (test_batchC's `_lnk_place`
+    lists Recent paths, which add no kind; test_r1113's two cases follow the one listing).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

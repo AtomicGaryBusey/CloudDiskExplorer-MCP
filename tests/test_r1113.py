@@ -179,8 +179,9 @@ async def test_lnk_alls_cost_words_name_the_kinds_it_adds(monkeypatch):
 
     monkeypatch.setattr(srv, "_lnk_listing", listing)
     words = await srv._lnk_all_cost("pc", "1", 13)
+    # Backlog item 70: the count is the listing's own (one find for both), not a second find's
     assert words.startswith("; the shortcuts it adds, by folder: Desktop 2, Start Menu 1, network shortcuts "
-                            "(NetHood) 2, Quick Launch and taskbar 1, other 3; cost: 300 .lnk file(s)")
+                            f"(NetHood) 2, Quick Launch and taskbar 1, other 3; cost: {len(LNK_PATHS)} .lnk file(s)")
     monkeypatch.setattr(srv, "_disk_place", lambda disk: _local())
     assert (await srv._lnk_all_cost("pc", "1", 13)).startswith("; the shortcuts it adds, by folder: Desktop 2")
     assert "quick" in await srv._lnk_all_cost("pc", "1", 13)
@@ -197,7 +198,8 @@ async def test_lnk_alls_cost_words_name_no_kinds_where_the_listing_is_not_known(
         return None
 
     monkeypatch.setattr(srv, "_lnk_listing", listing)
-    assert (await srv._lnk_all_cost("pc", "1", 13)).startswith("; cost: 300")
+    # Backlog item 70: with no listing the count is not known either, so the job's own count is a least one
+    assert (await srv._lnk_all_cost("pc", "1", 13)).startswith("; cost: at least 13")
 
 
 async def test_lnk_listing_gives_the_finds_paths_and_files_counts_them(monkeypatch):

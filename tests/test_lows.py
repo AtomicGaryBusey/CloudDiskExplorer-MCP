@@ -831,6 +831,7 @@ def test_the_volumes_kept_are_few(monkeypatch):
 def test_the_live_words_follow_cdexp_8302027():
     note, help_ = srv.NOT_LIVE_NOTE, srv.ANALYSIS_HELP["nonzero-map"]
     assert "slack after its end is live, not in not_live" in note and "8302027" in note
-    assert "FAT, exFAT, XFS, APFS and HFS+" in note and "upper bound" in note
-    assert "slack after its end is live" in help_ and "NTFS, UDF and ext" in help_
+    # Backlog item 69 (cdexp d6f6a47): XFS folders count live now, and APFS places no file at all.
+    assert "FAT, exFAT and HFS+" in note and "XFS before d6f6a47" in note and "upper bound" in note
+    assert "slack after its end is live" in help_ and "NTFS, UDF, ext and XFS" in help_
     assert "slack" not in srv.NEXT_WHY["nonzero-live"]
