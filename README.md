@@ -225,7 +225,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `e326a19`.
+It was last checked against cdexp `8302027`.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -377,6 +377,12 @@ It was last checked against cdexp `e326a19`.
 | nonzero-map without `live` offers itself with `live` in next_calls; with `live`, not_recovered bounds the bytes in no live file (`not_live`) | `167368b` (feature `nonzero-live`) |
 | max_cell_chars cuts a URL in its middle, keeping its fragment (a search actually run); browser-history's `url` column brings `state` | `13cc012` (state names a search kept in the fragment) |
 | ls, find and job pages count deleted ext names that share an inode (`shared_inode_rows`) | `45a14df` (`ext_recovery.inode_names`) |
+| with `live`, not_recovered's `not_live` is exact for each run whose parts in no live file cdexp lists whole (`runs_by_ranges`); a list cut at 256 ranges keeps the bounds | `69ad3b8` (feature `nonzero-not-live-ranges`) |
+| nonzero-map's help and not_recovered's note say what counts as live: a file's blocks whole (its slack is live), folders' own blocks on NTFS, UDF and ext; elsewhere `not_live` includes folders' blocks (an upper bound) | `8302027` (ext folders; before it, ext as FAT) |
+| a link target cut at 4,000 characters is said by cdexp (`link_cut`), not guessed from its length (`link_may_be_cut`) | `69ad3b8` (feature `download-link-cut`; before it, the guess by length) |
+| the help names cdexp's newer words: a volume's MBR type in hex with its meaning, mail-diff's two kinds of deleted copy, doc-meta's text not read for a large document and a .ppt master's text last, check-archive's `folders`, prefetch's program started from another volume | `38da9a0`, `4a01e1a`, `2ff1dda`, `233c123`, `680fa33` (text only; nothing here reads those words) |
+| cdexp_read_file whose `max_seconds` runs out mid-read gives the bytes so far (`partial`, `stopped: "max_seconds"`, `cut_at`); cdexp_hash_files and cdexp_read_files take `max_seconds` for the whole call, the files not reached listed for another call; the capture check is bounded for the whole check; a cdexp_search_files file still flowing at `max_seconds` stops there | any |
+| a whole-volume hashed diff side whose total from cdexp is more than its volume (hard links counted per name) is sized by the volume; on APFS, Btrfs, XFS and ReFS (shared extents) its excludes take nothing off; a find cut off by cdexp's limit decides no offer; ls and find carry `index_warning` while the volume's last index build ran beside other parsing | any (the last one before `51afd86`, where cdexp's features lack `parse-thread-safe`) |
 
 ## Changes that break older callers
 

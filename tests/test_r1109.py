@@ -368,7 +368,8 @@ def _shadow_place(monkeypatch, files: dict, runs: list):
 
 
 def _file(path, deleted=False):
-    return {"path": path, "kind": "file", "deleted": deleted}
+    # Backlog item 58: a size or time not known is never the same file's: these fakes give both.
+    return {"path": path, "kind": "file", "deleted": deleted, "size": 1 << 20, "mtime": "2015-03-20T08:00:00Z"}
 
 
 CDROM = {"disk": "pc", "volume": "1@vss1", "kind": "evtx", "options": {"providers": ["cdrom"]}}

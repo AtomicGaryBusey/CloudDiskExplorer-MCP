@@ -251,8 +251,8 @@ async def test_hash_files_reads_on_within_its_time(monkeypatch):
 
     _file(monkeypatch, LONGER, SIZE, 16, [])
     monkeypatch.setattr(srv, "_download_resumed", spy)
-    await _hash()
-    assert srv.HASH_RESUME_SECONDS - 5 < seen["left"] <= srv.HASH_RESUME_SECONDS == 3600
+    await _hash(max_seconds=900)  # backlog item 46: the call's max_seconds, not a fixed time a file
+    assert 895 < seen["left"] <= 900 and srv.HASH_SECONDS == 3600
 
 
 # -- 45: file types and the capture check ----------------------------------------------------------------------------------
@@ -299,7 +299,7 @@ async def test_a_capture_check_reads_on_within_its_time(monkeypatch):
     _file(monkeypatch, PCAP, len(PCAP), 4, [])
     monkeypatch.setattr(srv, "_download_resumed", spy)
     await srv._captures_among("d", "0", ["/f"])
-    assert srv.CHECK_RESUME_SECONDS - 5 < seen["left"] <= srv.CHECK_RESUME_SECONDS == 30
+    assert srv.CHECK_SECONDS - 5 < seen["left"] <= srv.CHECK_SECONDS == 30  # backlog item 48: the whole check's
 
 
 # -- 45: cdexp_server_info -------------------------------------------------------------------------------------------------

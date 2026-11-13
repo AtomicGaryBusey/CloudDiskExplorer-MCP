@@ -33,7 +33,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `bbd1c13` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `8302027` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 
 ## Assessment (2026-10-20, upstream main d80131e)
@@ -2774,6 +2774,88 @@ before relying on it. When it was created, it matched an independent `ast` count
     `_span_overlaps`.
   - Not done: a volume-level index_warning on ls and find after a build that ran beside a job (the flag and the job's
     status carry it); route reads that parse inside job tools are timed but not cautioned.
+- **Backlog (2026-11-13): last low items** (backlog items 46, 48, 58, 59 and 60; cdexp 69ad3b8..4a01e1a;
+  `tests/test_lows.py`; 107 mutants in the first run, 94 killed; of the 13 survivors 11 got cases (three where a time-out's own stop, not the next loop's time check, keeps the next file from being begun: a half-speed clock; the sticky floor; a held start lock; a boolean count, a list with no text, a part matched only in part, other scripts' digits; a build beside a read only; the kept volumes' bound) and two were equivalent, their dead code removed (read_file's truncated set again where it was already null; search_files' run stop for a cut first file, which the loop's time check already made, and which after the last file now gives stopped null); the rerun of 106 (one added for cdexp 8302027's wording) killed all; the script is `lows/mutate.py` in the session scratchpad, run on a copy of the
+  repository).
+  - **Item 46.** cdexp_read_file whose max_seconds runs out mid-read, after bytes of the window came, gives them
+    (`_take`'s `kept`, filled as they come): `partial`, `stopped: "max_seconds"`, `cut_at` (the file offset of the
+    first byte not read), `truncated` null and READ_FILE_TIME_PARTIAL with the waiting words; before any byte, the error
+    as before. cdexp_hash_files takes `max_seconds` (default HASH_SECONDS 3600, at most 24 h) for the **whole call**,
+    reads on from a cut included (HASH_RESUME_SECONDS, a fixed 3,600 s from each file's start, is gone): a file not
+    hashed by then is never hashed in part; it and the files after it are `not_hashed`, `stopped: "max_seconds"`, and
+    `_batch`'s note says max_seconds ran out (`timed_out`). Not done: CDE's per-job busy time with no read waiting.
+  - **Item 48.**
+    - cdexp_read_files takes `max_seconds` (default 300, at most 3600) for the whole call: a file still being read then
+      gives its bytes (`partial`, `stopped`, `cut_at`, PARTIAL_TIME_SHORT), one with none is left with the rest in
+      `not_read`; reads on from a cut use the call's deadline (READ_FILE_SECONDS from each file's start is gone there).
+      The capture check (`_captures_among`) has CHECK_SECONDS (30) for the whole check (it was each file's read on):
+      past it, or a file timed out in it, the answer is None (unknown, not cached).
+    - cdexp_search_files: `_search_stream(flow_by=deadline)` stops a file still flowing at max_seconds between chunks
+      (stopped max_seconds, only what was decided, as a cut). The run's first file searched is kept, cut, and the run's
+      own time check stops it before the next file (next_offset that file; after the last, stopped None: the selection
+      was done and the file's own stopped says it was cut), so one file longer than max_seconds cannot stop every call
+      at itself; a later one is not counted and is read again whole from next_offset, as a stall is. The
+      files note names max_seconds beside scan_max_bytes. test_item42's cut-after-max_seconds case now moves its clock
+      with the cut (a flowing file stops itself first).
+    - APFS clones: a clone is a file of its own with its own ref (separate inodes sharing extents), so "once per ref"
+      cannot take one off once, and find says nothing of shared extents. On a file system where files can share
+      extents (`SHARED_EXTENT_FS`: apfs, btrfs, xfs, refs; `_shares_extents`, by `_fs_type`, unknown read as no), a
+      whole-volume side's excludes take **nothing** off (an upper bound kept). cdexp's logical total for "/" and a
+      folder side are taken off per file as before: their totals count each clone too. conftest stubs
+      `_shares_extents` as False for the older tests.
+    - Verified, and fixed: (1) a find with X-Cdexp-Truncated 1 (cdexp's 5,000-row limit, which these unlimited finds
+      can meet: index.dat, *.evt) decided "absent" in `_volume_check` and a whole state in `_file_state` and
+      `_sticky_files`. `_find_partial` (unread or truncated) makes each unknown; the sticky-file floor stays the unread
+      flag's alone; a found answer stands. (2) Two decisions at once (two tool calls, cdexp_flagged's offers) both
+      passed `key not in _ranges` before either's POST answered and started two ranges jobs for one volume (reproduced
+      in the test). The start (`_start_ranges`) runs under a per-volume asyncio.Lock (`_ranges_starting`, at most
+      RANGES_KEPT, idle ones dropped first) and looks again inside it. conftest resets the locks per test.
+  - **Item 58.**
+    - A whole-volume diff side sized by cdexp's total for "/" is capped at the volume's size (hard links counted per
+      name can pass it), and `_side_sized` says so (capped).
+    - `_file_state` and `_sticky_files` compared a null size or time as equal (two deleted files, sizes cleared):
+      `_known_or_unequal` gives each value not known (a size not an integer or a boolean; a time null or empty) as an
+      object equal to nothing, so such files never read as the same and a hold-back is not made on them; the deleted
+      flag (SHADOW_EXCLUDED's test) is unchanged. test_r1109's fake files now carry a size and a time.
+    - cdexp 69ad3b8, feature nonzero-not-live-ranges: `_map_not_live` reads each row's `not_live` strictly
+      (`_NOT_LIVE_PART`, ASCII, no leading zero, lengths above 0; in order, apart, inside the run; exactly
+      `not_live_ranges` parts, at most 256; summing to the run's length less its live_bytes; a run listed twice is not
+      known). Where a run's list is whole, `_not_live` counts its unplaced pieces' bytes in no live file exactly
+      (`_overlap`), and each listed piece's live_bytes; a list cut short or not cdexp's keeps the bounds.
+      `runs_by_ranges` counts the runs read so (only where the feature is declared); NOT_LIVE_NOTE and the nonzero-map
+      help say so; `not_live` is never cut by max_cell_chars.
+    - cdexp's developer's correction (cdexp 8302027, no feature): a file's blocks count whole as live, so the slack
+      after its end is in live_bytes, never in not_live (abcb413's help and the nonzero-live why said slack was among the
+      bytes in no live file: corrected); live folders' own blocks count on NTFS, UDF and, from 8302027, ext, but on FAT,
+      exFAT, XFS, APFS and HFS+ (and ext before 8302027) only files' do, so not_live there is an upper bound that
+      includes folders' blocks (NOT_LIVE_NOTE and the help say so). The table is rebuilt once per volume by the newer
+      cdexp: the help says a first use after an update takes the build time again. abb8b4b (a download of an entry with
+      no link field gave a 500) needed nothing here.
+    - cdexp 69ad3b8, feature download-link-cut: X-Cdexp-Link-Cut "1" gives `link_cut` (LINK_CUT_SAID), "0" no flag;
+      a header missing or of another value keeps the guess by length (`link_may_be_cut`). Without the feature the
+      header is not read.
+  - **Item 59** (cdexp 38da9a0, 2ff1dda, 233c123, 4a01e1a, 680fa33): nothing here reads the changed texts (checked:
+    no code matches "type=", "(deleted)", "no text preview", a master's text, check-archive's members or prefetch's
+    path note; volume descriptions are only shown). Help: cdexp_disk_info's description (the MBR type in hex), the
+    doc-meta help (a large OOXML document's "no text preview: its text was not read (...)"; a .ppt master's text last,
+    after its label), check-archive's `folders`, prefetch's started-from-another-volume note, and mail-diff's two
+    kinds of deleted copy (help and MAIL_DIFF_MEANING).
+  - **Item 60.** `_index_beside_keep` (from `_index_beside`) keeps per volume the newest done build seen that ran
+    beside a job or a parsing read (`_index_beside_seen`), and `_index_warning` gives ls, find, a reused index and a
+    diff's sides `index_warning` INDEX_BESIDE_WARNING with its `index_job`, or, beside another warning,
+    `index_beside_warning` and `index_beside_job`. Only a later (or as new) build seen done and alone clears it:
+    checked (its overlaps computed, `_job_overlaps`) or built by a cdexp that declares parse-thread-safe
+    (`_parse_fixed`); an older build, or one whose overlaps are not known, changes nothing. A clear keeps it.
+    **Review, job tools and the parse caution (decided: none needed).** Their own results are cdexp's job records and
+    rows (the result routes, which parse nothing). Their parsing requests (the volume checks' entry reads and the
+    capture check's downloads, `_fs_type`'s metadata for an at: volume, cdexp_index_volume's metadata on an empty
+    index) only decide pointers: next_calls, read_instead, notes keyed on a file system, a gate's refusal. A failed
+    parse makes the check unknown, which offers nothing; a wrong one can offer or withhold a call, whose own run is
+    cautioned (concurrent_jobs) when it overlaps. The one parsed text shown, an empty index's volume notes, rides on a
+    build that already carries index_beside_jobs when it overlapped. So they stay in PARSE_QUIET_TOOLS.
+  - Not done: `_file_state`'s frozenset still folds two identical rows into one (a copy with two deleted copies of a
+    file and a live volume with one read the same); asked of CDE: a find field naming shared extents (an APFS clone's
+    or a reflink's), so excludes could take a clone off once.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

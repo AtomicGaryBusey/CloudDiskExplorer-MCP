@@ -399,9 +399,14 @@ async def test_search_files_reads_again_end_at_the_runs_max_seconds(monkeypatch)
     real = srv.client.chunks
 
     async def late(segments, ticket, params=None, headers=None):
-        async for chunk in real(segments, ticket, params, headers):
-            yield chunk
-            now["t"] = 1000.0  # the cut comes after max_seconds
+        try:
+            async for chunk in real(segments, ticket, params, headers):
+                yield chunk
+        except srv.CdexpApiError:
+            # The cut comes after max_seconds. Backlog item 48: a file still flowing past it stops there itself, so the
+            # clock moves only with the cut.
+            now["t"] = 1000.0
+            raise
 
     monkeypatch.setattr(srv.client, "chunks", late)
     out = await _search_files(max_seconds=500)

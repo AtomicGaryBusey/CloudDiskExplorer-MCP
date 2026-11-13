@@ -345,6 +345,17 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_job_read_overlaps", {})
     monkeypatch.setattr(srv, "_route_parses", [])
     monkeypatch.setattr(srv, "_ranges_running", set())
+    # Backlog items 48 and 60: the ranges jobs' start locks (bound to a test's event loop), and the volumes whose index
+    # was last built beside a job.
+    monkeypatch.setattr(srv, "_ranges_starting", {})
+    monkeypatch.setattr(srv, "_index_beside_seen", {})
+
+    # Backlog item 48: a hashed diff's whole-volume excludes take nothing off where files can share extents, which
+    # the gate learns from the volume's file system. The older tests' volumes share none; test_lows reads it.
+    async def no_shared(*_args):
+        return False
+
+    monkeypatch.setattr(srv, "_shares_extents", no_shared)
 
     # Backlog item 52: on a cdexp without parse-thread-safe, analyses that ran beside another job are cautioned and a
     # second one is refused. The older tests' mocked features predate the feature, so they keep the behaviour they were
