@@ -2978,6 +2978,49 @@ before relying on it. When it was created, it matched an independent `ast` count
     continuation notes, sticky and unread rows) are given again for the rows kept; the plain-page and read-as offsets are
     recorded after it. `_lnk_all_cost` reads one listing for the count and the folder kinds (test_batchC's `_lnk_place`
     lists Recent paths, which add no kind; test_r1113's two cases follow the one listing).
+- **Backlog (2026-11-13): two-phase estimates and unread ranges** (backlog items 71 and 72; cdexp 259157f;
+  `tests/test_backlog7172.py`; mutation script `code7172/mutate.py` in the session scratchpad, run on a copy of the
+  repository: 53 mutants, all killed in the last run (a first run of 50 killed all; the full suite then found the
+  index read taking item 0's time and the clock read on every job, and the three mutants of their fixes were added); two
+  dead checks found while writing them were removed first (a
+  `done <= 0` test that the 5% share already refuses, and a no-total test in `_segment_left` that the no-bytes return
+  before it makes unreachable); the repository's source matched the intended copy).
+  - **Where round r1113's "390 s against about 2 minutes" came from:** this server's own `estimated_seconds_left`
+    (b598a0f's `_time_left`), not cdexp's. The data-leakage case's run 1 started fat-orphans on rm2 with wait_seconds 120;
+    the result said `checked 61440 of 261119 free clusters` (progress 0.235) after 120 s, so 120 x 0.765 / 0.235 = 390.
+    The job, started at cdexp's 1794533130.1, finished at 1794533258.4: 128 s in all, 8 s after the estimate, both
+    phases included. The time from cdexp's `started` also held what comes before the scan's first line (the index's
+    known directories and the FAT's census), and the scan's pace was not even.
+  - **71.** fat-orphans and udf-history (`PHASE_SHAPES`) are estimated by phase, from cdexp's own message, matched
+    whole (`_phase_of`: re.ASCII, N within M, B within T, a total of 0 refused; anything else gives nothing, never cdexp's
+    text): the scan ("checked N of M free clusters, K directories found"; "read N of M blocks of partition P: K file
+    entries", each partition its own stretch) and the read ("read N of M entries of the directories found, B[ of T]
+    bytes"; "read N of M file entries found, B[ of T] bytes"). Every read of a running analysis is a point
+    (`_observe_phase`, called from `_job_out` on the raw message before it is scrubbed, so `_waited`'s polls each second
+    count, and from `_time_left`; the clock is read only for a running analysis), kept per tagged job in `_phases` (PHASES_KEPT 256; dropped once the job is not
+    running, and by `_forget_jobs`). A stretch starts anew when the phase (or partition) changes, when the count falls,
+    and after a `source_waiting` read. Its estimate (`_segment_left`) is the pace since this server first saw the stretch
+    (a "read 0 of M" line, when it is seen): at least ESTIMATE_MIN_SECONDS and ESTIMATE_MIN_PROGRESS of its total apart,
+    never once the count reaches the total, and never from cdexp's `started`. In the scan it counts clusters or blocks and
+    gives `estimate_covers: "scan"` and ESTIMATE_SCAN_NOTE (the scan only; a second phase follows, its size not known
+    until it starts) whether or not an estimate is given; in the read it counts bytes where cdexp gives "B of T bytes"
+    (ESTIMATE_BYTES_NOTE), and gives no estimate where it does not (ESTIMATE_NO_BYTES_NOTE: udf-history always, and
+    fat-orphans with no_hash). Before the second point, ESTIMATE_LATER_NOTE. Other kinds keep b598a0f's estimate from
+    `started`, except after their fraction fell: then the pace since the fall (ESTIMATE_RESTART_NOTE). test_batchC's
+    item 9 cases now use a one-phase kind (diff).
+  - **72.** `_unread_overlap` is split into `_unread_index` (the done udf-history jobs' unread rows' runs, read once
+    within UNREAD_CHECK_SECONDS and kept per job as before) and `_unread_hits` (one range's spans). cdexp_hash_ranges
+    reads the index once per call, after its first hash (so never from the first item's time, and not at all when
+    nothing was hashed; its read, at most UNREAD_CHECK_SECONDS, does come out of the later items' max_seconds), and gives each hashed item (never an item that failed) `unread_rows_overlapped` and
+    `unread_rows_jobs`, with RANGE_UNREAD_NOTE and `unread_rows_unchecked` once at the top, inside the page checks. A range
+    of the whole disk (volume "") is checked against every volume's jobs, each row moved by where its volume starts
+    (`_volume_start`). A job with unread rows whose start is not known, fails, or whose label holds "@" (a view, such as a
+    shadow copy, that is no place on the disk) is `unread_rows_unchecked` (RANGE_UNREAD_UNCHECKED says why); a job with
+    none needs no start. cdexp_export_range of a disk range gets the same check through `_unread_overlap`.
+  - Not done: a scrubbed message (under HIDE_SOURCES, a source stem equal to one of the shapes' words) fails the match in
+    `_time_left` and gives no estimate, though `_job_out` saw the raw one (fail closed). udf-history's read phase has no
+    byte total (cdexp passes none to `_reading_progress`), so it never gets an estimate: an ask for CDE. A `_phases` entry
+    is not moved to the newest when a stretch goes on, only when one starts.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

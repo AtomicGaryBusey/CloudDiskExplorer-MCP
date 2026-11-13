@@ -34,7 +34,8 @@ def _now(monkeypatch, now: float = 1000.0):
 # -- 9: a running analysis's time left ---------------------------------------------------------------------------------
 
 def _running(progress, started=960.0, **more):
-    return {"id": "1-4", "kind": "analysis", "analysis": "fat-orphans", "status": "running", "progress": progress,
+    # A one-phase kind: fat-orphans and udf-history are estimated by phase (backlog item 71, tests/test_backlog7172.py)
+    return {"id": "1-4", "kind": "analysis", "analysis": "diff", "status": "running", "progress": progress,
             "started": started, **more}
 
 

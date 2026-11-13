@@ -221,7 +221,9 @@ async def test_the_range_check_needs_the_feature_a_volume_and_a_done_job_there(m
     _declares(monkeypatch)
     assert await srv._unread_overlap("pc", "1", [(4096, 10)]) == {}
     _declares(monkeypatch, srv.UDF_UNREAD_FEATURE)
-    assert await srv._unread_overlap("pc", "", [(4096, 10)]) == {}  # a disk range: not the rows' volume offsets
+    # a disk range: the rows' volume offsets need their volume's start (tests/test_backlog7172.py); not known here
+    assert await srv._unread_overlap("pc", "", [(4096, 10)]) == {
+        "unread_rows_unchecked": ["1-2"], "unread_rows_unchecked_note": srv.RANGE_UNREAD_UNCHECKED}
     assert await srv._unread_overlap("pc", "2", [(4096, 10)]) == {}  # another volume
     assert await srv._unread_overlap("other", "1", [(4096, 10)]) == {}
     _cdexp_jobs(monkeypatch, {"1-2": {**UNREAD_JOBS["1-2"], "status": "running"}})

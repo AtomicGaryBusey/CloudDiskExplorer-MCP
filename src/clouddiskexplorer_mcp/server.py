@@ -695,6 +695,7 @@ async def _skipped_info(disk: str) -> dict[str, Any] | None:
 def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
+        _observe_phase(job)  # backlog item 71: each read of a running job, on cdexp's own message
         message = job.get("message")
         if isinstance(message, str) and "the file header" in message:  # an evtx job's message holds its notes
             message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
@@ -6383,30 +6384,36 @@ UNREAD_CHECK_SECONDS = 10.0
 UNREAD_EXTENTS_KEPT = 64
 _unread_extents: dict[str, list[list[tuple[int, int]]]] = {}  # tagged job ID -> each unread row's (start, end) runs
 RANGE_UNREAD_NOTE = ("unread_rows_overlapped counts rows of the udf-history jobs named (unread_rows_jobs) whose runs "
-                     "share bytes with this range and whose unread_bytes is above 0: some of their sectors are ones the "
+                     "share bytes with this range (for a range of the whole disk, the rows' volume offsets moved by "
+                     "where each volume starts) and whose unread_bytes is above 0: some of their sectors are ones the "
                      "disk image says its acquisition could not read, held in the image as zeros. Where this range "
                      "covers them, its bytes and hashes are the image's zeros there, not the disc's: never report them "
                      "as the file's own")
-RANGE_UNREAD_UNCHECKED = ("unread_rows_unchecked: udf-history jobs of this volume whose rows could not all be read in "
-                          "time (or are over 50,000) to check whether this range lies in a row with unread_bytes: "
-                          "check by hand, cdexp_job_results with where " + json.dumps(UNREAD_BYTES_WHERE))
+RANGE_UNREAD_UNCHECKED = ("unread_rows_unchecked: udf-history jobs whose rows could not all be read in time (or are "
+                          "over 50,000), or, for a range of the whole disk, whose volume's start on the disk is not "
+                          "known, to check whether this range lies in a row with unread_bytes: check by hand, "
+                          "cdexp_job_results with where " + json.dumps(UNREAD_BYTES_WHERE))
 
 
-async def _unread_overlap(disk: str, volume: str, spans: list[tuple[int, int]]) -> dict[str, Any]:
-    """For a volume range's spans [(offset, length)], the rows of finished udf-history jobs on the disk and volume
-    whose runs share a byte with them and whose unread_bytes is above 0 (RANGE_UNREAD_NOTE); {} where there are none,
-    the range is of the disk, cdexp does not declare the feature, or on an error (a pointer only)."""
-    # A disk range (volume "") matches no job: every job lists its volume (mutation check: a test of volume here was
-    # dead code).
+# Backlog item 72: the jobs' unread rows are read once per call (cdexp_hash_ranges checks each of its items against
+# them), and a range of the whole disk (volume "") is checked against every volume's jobs, each row's volume offsets
+# moved by where its volume starts on the disk (_volume_start). A job whose volume's start is not known, or is a view
+# that is no place on the disk (a label with @, as a shadow copy's), is unread_rows_unchecked.
+UnreadIndex = tuple[list[tuple[str, int, list[list[tuple[int, int]]]]], list[str]]
+
+
+async def _unread_index(disk: str, volume: str) -> UnreadIndex | None:
+    """([(job ID, its volume's start on the range's disk or volume, its unread rows' (start, end) runs)], the jobs not
+    checked) for the finished udf-history jobs a range of this disk and volume can share bytes with; None where cdexp
+    does not declare the feature, or on an error (a pointer only)."""
     if not await _declared(UDF_UNREAD_FEATURE):
-        return {}
+        return None
     try:
-        jobs = [run[0] for run in await _runs_known()
-                if run[5] == "done" and run[1] == disk and run[2] == volume and run[3] == "udf-history"]
+        jobs = [run[:3] for run in await _runs_known()
+                if run[5] == "done" and run[1] == disk and (not volume or run[2] == volume) and run[3] == "udf-history"]
         deadline = time.monotonic() + UNREAD_CHECK_SECONDS
-        hit, rows_hit, unchecked = [], 0, []
-        wanted = [(a, a + n) for a, n in spans if n > 0]
-        for job_id in jobs:
+        checked, unchecked = [], []
+        for job_id, _, label in jobs:
             kept = _unread_extents.get(job_id)
             if kept is None:
                 try:
@@ -6421,18 +6428,48 @@ async def _unread_overlap(disk: str, volume: str, spans: list[tuple[int, int]]) 
                 _unread_extents[job_id] = kept
                 while len(_unread_extents) > UNREAD_EXTENTS_KEPT:
                     del _unread_extents[next(iter(_unread_extents))]
-            n = sum(1 for runs in kept if any(s < e2 and s2 < e for s, e in runs for s2, e2 in wanted))
-            if n:
-                hit.append(job_id)
-                rows_hit += n
+            base = 0
+            if not volume and kept:
+                try:  # a label that is no text fails its "@" test here, and is not placed
+                    base = None if not label or "@" in label else await _volume_start(disk, label)
+                except Exception:  # noqa: BLE001 - not known: that job is not checked, the others still are
+                    base = None
+                if base is None:
+                    unchecked.append(job_id)
+                    continue
+            checked.append((job_id, base, kept))
     except Exception:  # noqa: BLE001 - a pointer only
+        return None
+    return checked, unchecked
+
+
+def _unread_hits(index: UnreadIndex, spans: list[tuple[int, int]]) -> dict[str, Any]:
+    """unread_rows_overlapped and unread_rows_jobs for one range's spans [(offset, length)]; {} where none."""
+    wanted = [(a, a + n) for a, n in spans if n > 0]
+    hit, rows_hit = [], 0
+    for job_id, base, kept in index[0]:
+        n = sum(1 for runs in kept if any(s + base < e2 and s2 < e + base for s, e in runs for s2, e2 in wanted))
+        if n:
+            hit.append(job_id)
+            rows_hit += n
+    return {"unread_rows_overlapped": rows_hit, "unread_rows_jobs": hit} if hit else {}
+
+
+def _unread_left(index: UnreadIndex) -> dict[str, Any]:
+    return {"unread_rows_unchecked": index[1], "unread_rows_unchecked_note": RANGE_UNREAD_UNCHECKED} if index[1] else {}
+
+
+async def _unread_overlap(disk: str, volume: str, spans: list[tuple[int, int]]) -> dict[str, Any]:
+    """For a range's spans [(offset, length)] of a volume, or of the disk (volume ""), the rows of finished udf-history
+    jobs whose runs share a byte with them and whose unread_bytes is above 0 (RANGE_UNREAD_NOTE); {} where there are
+    none, cdexp does not declare the feature, or on an error (a pointer only)."""
+    index = await _unread_index(disk, volume)
+    if index is None:
         return {}
-    out: dict[str, Any] = {}
-    if hit:
-        out.update(unread_rows_overlapped=rows_hit, unread_rows_jobs=hit, unread_rows_note=RANGE_UNREAD_NOTE)
-    if unchecked:
-        out.update(unread_rows_unchecked=unchecked, unread_rows_unchecked_note=RANGE_UNREAD_UNCHECKED)
-    return out
+    out = _unread_hits(index, spans)
+    if out:
+        out["unread_rows_note"] = RANGE_UNREAD_NOTE
+    return {**out, **_unread_left(index)}
 
 
 UNREAD_NOTE_ROOM = len(RECOVERED_UNREAD_NOTE) + 40  # the summary's room for it, beside the room kept before it
@@ -9152,7 +9189,8 @@ async def cdexp_hash_ranges(
     hash of part of it. A runs item gives `runs` as a count, not the list. Items are read in order; when
     max_seconds or the page budget stops the call, the items from `next_index` on are listed in `not_hashed`
     (their indexes): none of them was hashed in part. A malformed item, or more than 64 GiB in all, refuses the
-    call before anything is read."""
+    call before anything is read. A hashed item in a udf-history row with unread sectors says so, as
+    cdexp_hash_range does (unread_rows_overlapped)."""
     await _require("raw-read", "415b92b")
     planned = []
     for i, item in enumerate(items):
@@ -9166,6 +9204,9 @@ async def cdexp_hash_ranges(
         raise ToolError(f"the items total {total} bytes: at most {RANGE_MAX} (64 GiB) are hashed in one call")
     deadline = time.monotonic() + max_seconds
     await _range_size(disk, volume, 0, deadline)  # an unknown disk, or a locked volume, fails the call, not each item
+    # Backlog item 72: the jobs' unread rows, read once for every item, after the first hash (not from its time)
+    unread: UnreadIndex | None = None
+    unread_read = False
     results: list[dict[str, Any]] = []
     stopped = error = size = None
     watch = _Watch(disk)  # each item's time is bounded below; this says whether the source was waiting at a stop
@@ -9182,6 +9223,10 @@ async def cdexp_hash_ranges(
         out.update(watch.waited())  # backlog item 41: a read that waited out an outage, however the call ended
         if error:
             out["error"] = error
+        if unread is not None:
+            if any("unread_rows_overlapped" in item for item in results):
+                out["unread_rows_note"] = RANGE_UNREAD_NOTE
+            out.update(_unread_left(unread))
         return out
 
     for i, (start, length, runs_given) in enumerate(planned):
@@ -9226,6 +9271,10 @@ async def cdexp_hash_ranges(
             got = {"runs": len(runs_given), **got}
         elif "offset" not in got:
             got = {"offset": start, "length": length, **got}
+        if not unread_read and "sha256" in got:
+            unread, unread_read = await _unread_index(disk, volume), True
+        if unread is not None and "sha256" in got:
+            got.update(_unread_hits(unread, runs_given or [(start, length)]))  # type: ignore[list-item]
         results.append({**head, **got})
         if _sent_bytes(result()) > RANGES_ROOM:  # longer than the placeholder (a note, an error): given again next call
             results.pop()
@@ -14489,8 +14538,8 @@ def _wait_report(job: Any, waited: float) -> dict[str, Any]:
 
 # Backlog item 9 (cdexp a1f6be6, 63bdb55, 2eaf942): an analysis's progress is a fraction (0 to 1, clamped to 1), and
 # fat-orphans, udf-history and diff report it every 2 s. A running analysis's status gives estimated_seconds_left from
-# cdexp's `progress` field alone (never its message's words) and the time since `started`: the time run, times what is
-# left over what is done. Only once progress is at least ESTIMATE_MIN_PROGRESS and the job has run ESTIMATE_MIN_SECONDS
+# cdexp's `progress` field alone (never its message's words; fat-orphans and udf-history: item 71, below) and the time
+# since `started`: the time run, times what is left over what is done. Only once progress is at least ESTIMATE_MIN_PROGRESS and the job has run ESTIMATE_MIN_SECONDS
 # (a first few percent say little of the pace), never on an index build (its chunks are not even: a directory-heavy
 # stretch is slow), and never while the job waits out an outage of its source (source_waiting: the wait is no pace).
 ESTIMATE_MIN_PROGRESS, ESTIMATE_MIN_SECONDS = 0.05, 10.0
@@ -14501,16 +14550,169 @@ ESTIMATE_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: the time t
                  "newer one")
 
 
+# Backlog item 71 (cdexp 259157f): fat-orphans and udf-history run in two phases, each with its own "N of M" line, so
+# cdexp's progress fraction starts again from 0 at the second: a scan (fat-orphans' "checked N of M free clusters, K
+# directories found"; udf-history's "read N of M blocks of partition P: K file entries", once for each partition), then
+# a read of what the scan found ("read N of M entries of the directories found, B bytes" or "file entries found, B
+# bytes"), whose time goes with the bytes, not the entries (one large file among many small ones). Since 259157f a
+# hashing fat-orphans gives the bytes there are to read too ("B of T bytes"). The round r1113 figure (an estimate of
+# 390 s for a job that ended 8 s later) was this server's own: at 120 s, 23.5% of the scan, from the job's start, which
+# also held the FAT's census before any scan line. So for these kinds the estimate is a phase's own pace between this
+# server's first read of the phase (a "read 0 of M" line, when it is seen) and now: from cdexp's clusters or blocks in
+# the scan (covering the scan only, said so), from the bytes in the read where cdexp gives their total, and none where
+# it does not. A message is cdexp's fixed shape, matched whole (ASCII digits, N within M, B within T), and only numbers
+# and fixed words are given; a message that is not one of the shapes gives nothing. For any other kind, a fraction that
+# fell (a stage starting again) is never extrapolated across: the pace since this server first saw it fall.
+PHASE_SHAPES: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
+    "fat-orphans": (
+        ("scan", re.compile(r"checked (\d{1,18}) of (\d{1,18}) free clusters, \d{1,18} directories found", re.ASCII)),
+        ("read", re.compile(r"read (\d{1,18}) of (\d{1,18}) entries of the directories found, (\d{1,18})"
+                            r"(?: of (\d{1,18}))? bytes", re.ASCII)),
+    ),
+    "udf-history": (
+        ("scan", re.compile(r"read (\d{1,18}) of (\d{1,18}) blocks of partition (\d{1,18}): \d{1,18} file entries",
+                            re.ASCII)),
+        ("read", re.compile(r"read (\d{1,18}) of (\d{1,18}) file entries found, (\d{1,18})(?: of (\d{1,18}))? bytes",
+                            re.ASCII)),
+    ),
+}
+PHASES_KEPT = 256
+# tagged job ID -> the stretch of its progress this server is following: key (what is counted, and of what), phase,
+# t0 and u0 (when and where this server first saw it), last (the latest count), total, fell (a stretch ended before it)
+_phases: dict[str, dict[str, Any]] = {}
+ESTIMATE_PACE_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: this phase's pace between this server's first "
+                      "read of it and now, as if the rest went at that pace. It can be far off where the pace changes "
+                      "(a read that waits out an outage, zero-filled or compressible stretches that read faster); "
+                      "cdexp_job_status again gives a newer one")
+ESTIMATE_SCAN_NOTE = ("this job runs in two phases, and its progress is the first one's, the scan: the estimate, where "
+                      "one is given, covers the scan only. A second phase follows, reading what the scan found; its "
+                      "size is not known until it starts, and its progress then starts again from 0. A scan of more "
+                      "than one partition starts its progress again for each")
+ESTIMATE_BYTES_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: this job is in its second phase, reading what "
+                       "its scan found, whose time goes with the bytes read, so it is from cdexp's count of the bytes "
+                       "read of those there are, at the pace since this server first saw that phase, as if the rest "
+                       "went at that pace; cdexp_job_status again gives a newer one")
+ESTIMATE_NO_BYTES_NOTE = ("no estimated_seconds_left: this job is in its second phase, reading what its scan found, whose "
+                          "time goes with the bytes read (the files are uneven), and cdexp gives no total of the bytes "
+                          "to read here, so its progress (entries read) is no guide to the time left")
+ESTIMATE_LATER_NOTE = ("no estimated_seconds_left yet: this server estimates this phase from its own reads of the job, "
+                       "at least 10 s and a few percent of the phase apart (cdexp_job_status with wait_seconds reads it "
+                       "each second)")
+ESTIMATE_RESTART_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: this job's progress fell back (a new stage "
+                         "started), so it is the pace since this server first saw the new stage, as if the rest went at "
+                         "that pace; a later stage can follow")
+
+
+def _phase_of(kind: str, message: Any) -> tuple[str, tuple[Any, ...], int, int | None] | None:
+    """(phase, key, count, total) of a two-phase job's message in cdexp's fixed shape; None for any other. The key
+    names the phase (and a scan's partition): a new key, or a count that fell, is a new stretch."""
+    if not isinstance(message, str):
+        return None
+    for phase, shape in PHASE_SHAPES[kind]:
+        found = shape.fullmatch(message)
+        if found is None:
+            continue
+        done, of = int(found[1]), int(found[2])
+        if done > of:
+            return None
+        if phase == "scan":
+            if not of:
+                return None
+            return phase, (phase, *found.groups()[2:]), done, of  # udf-history's partition: each its own scan
+        read, total = int(found[3]), found[4]
+        if total is None:
+            return phase, (phase,), read, None
+        if int(total) < read or not int(total):
+            return None
+        return phase, (phase,), read, int(total)
+    return None
+
+
+def _observe_phase(job: Any, now: float | None = None) -> dict[str, Any] | None:
+    """Follow a running analysis's progress at each of this server's reads of it (_job_out, _time_left): the stretch
+    it is in, started anew where what is counted changes or the count falls, or after a wait for its source."""
+    if not isinstance(job, dict):
+        return None
+    job_id = str(job.get("id"))
+    if job.get("status") != "running" or job.get("kind") != "analysis":
+        _phases.pop(job_id, None)
+        return None
+    if job.get("source_waiting"):  # a wait is no pace: the next read starts a new stretch
+        if job_id in _phases:
+            _phases[job_id]["key"] = None
+        return None
+    if now is None:  # the clock read only for a running analysis (a test's stand-in clock may have only monotonic)
+        now = time.time()
+    kind = job.get("analysis")
+    if isinstance(kind, str) and kind in PHASE_SHAPES:
+        parsed = _phase_of(kind, job.get("message"))
+        if parsed is None:
+            return None
+        phase, key, units, total = parsed
+    else:
+        progress = job.get("progress")
+        if isinstance(progress, bool) or not isinstance(progress, (int, float)) or not 0 <= progress <= 1:
+            return None
+        phase, key, units, total = None, ("progress",), progress, 1
+    state = _phases.get(job_id)
+    if state is None or state["key"] != key or units < state["last"]:
+        fell = state is not None and (state["fell"] or state["key"] is not None)
+        state = {"key": key, "phase": phase, "t0": now, "u0": units, "last": units, "total": total, "fell": fell}
+        _phases.pop(job_id, None)
+        _phases[job_id] = state
+        while len(_phases) > PHASES_KEPT:
+            del _phases[next(iter(_phases))]
+    else:
+        state["last"] = units
+    return state
+
+
+def _segment_left(state: dict[str, Any], now: float) -> int | None:
+    """The seconds left of a stretch at its pace since this server first saw it; None until it has run
+    ESTIMATE_MIN_SECONDS and moved ESTIMATE_MIN_PROGRESS of its total (a read with no total never comes here)."""
+    total = state["total"]
+    span, done = now - state["t0"], state["last"] - state["u0"]
+    # (nothing done since is under ESTIMATE_MIN_PROGRESS, which is above 0)
+    if span < ESTIMATE_MIN_SECONDS or done / total < ESTIMATE_MIN_PROGRESS or state["last"] >= total:
+        return None
+    return round(span * (total - state["last"]) / done)
+
+
+def _phase_time_left(job: dict[str, Any], now: float) -> dict[str, Any]:
+    """_time_left for fat-orphans and udf-history (backlog item 71)."""
+    state = _observe_phase(job, now)
+    if state is None:
+        return {}
+    out: dict[str, Any] = {}
+    if state["phase"] == "scan":
+        out = {"estimate_covers": "scan", "estimate_phase_note": ESTIMATE_SCAN_NOTE}
+    elif state["total"] is None:
+        return {"estimate_phase_note": ESTIMATE_NO_BYTES_NOTE}
+    left = _segment_left(state, now)
+    if left is None:
+        return {**out, "estimate_later_note": ESTIMATE_LATER_NOTE}
+    note = ESTIMATE_PACE_NOTE if state["phase"] == "scan" else ESTIMATE_BYTES_NOTE
+    return {"estimated_seconds_left": left, "estimate_note": note, **out}
+
+
 def _time_left(job: Any) -> dict[str, Any]:
-    """estimated_seconds_left and its note for a running analysis (backlog item 9); {} otherwise."""
+    """estimated_seconds_left and its note for a running analysis (backlog item 9; two-phase jobs, item 71); {}
+    otherwise."""
     if not (isinstance(job, dict) and job.get("status") == "running" and job.get("kind") == "analysis"
             and not job.get("source_waiting")):
         return {}
+    now = time.time()
+    if job.get("analysis") in PHASE_SHAPES:
+        return _phase_time_left(job, now)
     progress, started = job.get("progress"), _number(job.get("started"))
     # A boolean is an int, but True is 1 and False 0: neither passes the bounds below.
     if not isinstance(progress, (int, float)) or started is None:
         return {}
-    elapsed = time.time() - started
+    state = _observe_phase(job, now)
+    if state is not None and state["fell"]:  # backlog item 71: never across a fraction that fell
+        left = _segment_left(state, now)
+        return {"estimated_seconds_left": left, "estimate_note": ESTIMATE_RESTART_NOTE} if left is not None else {}
+    elapsed = now - started
     if not (ESTIMATE_MIN_PROGRESS <= progress < 1) or elapsed < ESTIMATE_MIN_SECONDS:
         return {}
     return {"estimated_seconds_left": round(elapsed * (1 - progress) / progress), "estimate_note": ESTIMATE_NOTE}
@@ -17563,7 +17765,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
     for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
                    _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
-                   _notes_given, _plain_pages):
+                   _notes_given, _plain_pages, _phases):
         for job_id in tagged:
             memory.pop(job_id, None)
     for key in [k for k in _read_as_next if k[0] in tagged]:
