@@ -11,13 +11,13 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import ToolFailed, _indexed
+from conftest import CDEXP_SRC, ToolFailed, _indexed
 from test_round26 import _features, _post
 from test_round28 import _real_features
 
 import clouddiskexplorer_mcp.server as srv
 
-CDEXP_ANALYSIS = Path("/Users/aharmon/AzureVhdExplorer/cdexp/gui/analysis.py")
+CDEXP_ANALYSIS = CDEXP_SRC / "cdexp" / "gui" / "analysis.py"
 PARITY = ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent", "ds-store",
           "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara")
 COMMITS = {"srum": "266f902", "tasks": "f309005", "tcc": "092b70e", "biome": "4a1d6bd", "quarantine": "3af6fff",

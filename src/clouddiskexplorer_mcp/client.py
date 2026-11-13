@@ -64,10 +64,14 @@ class CdexpClient:
         self.server = server
         # Backlog item 56: what the server watches each route request with (an async context manager for METHOD and
         # the path's segments, around the request, or around a download as long as it streams); None watches nothing.
-        self.watch: Callable[[str, tuple[str, ...]], AsyncContextManager[None]] | None = None
+        # Backlog item 61: it is given the query too, and may yield a dict, which a GET fills with cdexp's answer
+        # ("data") once it came, so the watch can tell what the request did (GET disks/{disk}'s layout_skipped).
+        self.watch: Callable[[str, tuple[str, ...], dict[str, Any] | None],
+                             AsyncContextManager[dict[str, Any] | None]] | None = None
 
-    def _watching(self, method: str, segments: tuple[str, ...]) -> AsyncContextManager[Any]:
-        return self.watch(method, segments) if self.watch is not None else contextlib.nullcontext()
+    def _watching(self, method: str, segments: tuple[str, ...],
+                  params: dict[str, Any] | None = None) -> AsyncContextManager[Any]:
+        return self.watch(method, segments, params) if self.watch is not None else contextlib.nullcontext()
 
     async def _connection(self) -> tuple[str, str, int]:
         return await asyncio.to_thread(self.server.connection)
@@ -105,8 +109,11 @@ class CdexpClient:
                                 "than JSON") from None
 
     async def get(self, *segments: str, params: dict[str, Any] | None = None) -> tuple[Any, httpx.Headers]:
-        async with self._watching("GET", segments):
-            return await self.request("GET", *segments, params=params)
+        async with self._watching("GET", segments, params) as seen:
+            data, headers = await self.request("GET", *segments, params=params)
+            if isinstance(seen, dict):
+                seen["data"] = data
+            return data, headers
 
     async def post(self, *segments: str, body: dict[str, Any] | None = None) -> Any:
         async with self._watching("POST", segments):
@@ -116,7 +123,7 @@ class CdexpClient:
     async def chunks(self, segments: tuple[str, ...], ticket: str, params: dict[str, Any] | None = None,
                      headers: dict[str, str] | None = None) -> AsyncIterator[bytes]:
         """_stream's bytes, watched for as long as they stream (backlog item 56)."""
-        async with self._watching("GET", segments):
+        async with self._watching("GET", segments, params):
             async with contextlib.aclosing(self._stream(segments, ticket, params, headers)) as stream:
                 async for chunk in stream:
                     yield chunk

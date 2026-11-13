@@ -4009,9 +4009,17 @@ SHADOW_EXCLUDED = frozenset({"search-index"})  # whose file Windows leaves out o
 CLOCK_LOGS = (VISTA_LOGS + "/System.evtx", VISTA_LOGS + "/Security.evtx")  # what clock-changes reads (round r1110b, 4)
 
 
-async def _file_state(disk: str, volume: str, path: str) -> frozenset[tuple[Any, ...]] | None:
+def _multiset(states: Any) -> tuple[tuple[Any, ...], ...]:
+    """Files' states as a multiset (backlog item 62): sorted, each kept as often as it is found, so two identical copies
+    (two deleted files of one size and time) never compare equal to one. Sorted by repr, since a state not known holds
+    an object (_known_or_unequal) that does not order: equal states have equal reprs, and such an object equals none."""
+    return tuple(sorted(states, key=repr))
+
+
+async def _file_state(disk: str, volume: str, path: str) -> tuple[tuple[Any, ...], ...] | None:
     """The volume's files at path (any case, as the volume checks compare: cdexp reads its defaults ignoring case; the
-    entry route does not), each as (path casefolded, size, modified time, deleted); None when that is not known."""
+    entry route does not), each as (path casefolded, size, modified time, deleted), as a multiset (_multiset); None
+    when that is not known."""
     try:
         found, headers = await client.get("disks", disk, "volumes", volume, "find",
                                           params={"pattern": path.rsplit("/", 1)[-1], "deleted": True})
@@ -4019,7 +4027,7 @@ async def _file_state(disk: str, volume: str, path: str) -> frozenset[tuple[Any,
         return None
     if not isinstance(found, list) or _find_partial(headers):  # backlog items 40, 48: what it lists may not be all
         return None
-    return frozenset((path.casefold(), *_known_or_unequal(r), bool(r.get("deleted"))) for r in found
+    return _multiset((path.casefold(), *_known_or_unequal(r), bool(r.get("deleted"))) for r in found
                      if isinstance(r, dict) and r.get("kind") == "file" and not r.get("stream")
                      and str(r.get("path") or "").replace("\\", "/").casefold() == path.casefold())
 
@@ -4033,9 +4041,9 @@ def _known_or_unequal(row: dict[str, Any]) -> tuple[Any, Any]:
             mtime if mtime is not None and mtime != "" else object())
 
 
-async def _sticky_files(disk: str, volume: str) -> frozenset[tuple[Any, ...]] | None:
-    """The StickyNotes.snt files where sticky-notes reads them, as (path casefolded, size, mtime, deleted); None on an
-    error."""
+async def _sticky_files(disk: str, volume: str) -> tuple[tuple[Any, ...], ...] | None:
+    """The StickyNotes.snt files where sticky-notes reads them, as (path casefolded, size, mtime, deleted), as a
+    multiset (_multiset); None on an error."""
     try:
         found, headers = await client.get("disks", disk, "volumes", volume, "find",
                                           params={"pattern": "StickyNotes.snt", "deleted": True})
@@ -4043,7 +4051,7 @@ async def _sticky_files(disk: str, volume: str) -> frozenset[tuple[Any, ...]] | 
         return None
     if not isinstance(found, list) or _find_partial(headers):  # backlog items 40, 48: what it lists may not be all
         return None
-    return frozenset((str(r.get("path") or "").replace("\\", "/").casefold(), *_known_or_unequal(r),
+    return _multiset((str(r.get("path") or "").replace("\\", "/").casefold(), *_known_or_unequal(r),
                       bool(r.get("deleted"))) for r in found
                      if isinstance(r, dict) and r.get("kind") == "file" and not r.get("stream")
                      and _STICKY_DEFAULT.search(str(r.get("path") or "").replace("\\", "/").casefold()))
@@ -10105,6 +10113,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
     if not matching or not all(d.get("transient") for d in matching):
         raise ToolError(f"{disk!r} is not a transient disk (from cdexp_open_inner or cdexp_open_secret_disk); "
                         "saved disks are removed by a person with cdexp remove")
+    _forget_layout(disk)  # backlog item 61 (b): opened again, it is read again (before: an answer lost still closed it)
     removed, _ = await client.request("DELETE", "disks", disk)
     if disk in _secret_urls:  # its jobs stay listed, and their messages can quote its URL
         _retired_secrets[disk] = (client.server.generation, _secret_disks.get(disk, "1Password"), _secret_urls[disk])
@@ -15196,11 +15205,91 @@ async def _hold_for_ranges(call: _ParseCall) -> None:
             await asyncio.sleep(RANGES_POLL_SECONDS)
 
 
+# Backlog item 61 (b), cdexp's answer to item 56's question: GET /api/disks/{disk} parses (cdexp reads the disk's
+# layout: its partitions, file systems, shadow copies and snapshots) on its first call for a disk, and again after the
+# layout was dropped: a volume's unlock or the image's (which close or invalidate it), refresh=1 (counted on that call
+# itself), a volume opened at an offset (at:OFFSET), and a disk closed and opened again. Other calls answer from the
+# layout cdexp keeps, and are not counted. This server cannot see a disk opened by a job's or another route's request,
+# so a GET after one is still counted: an overcount, which never misses a parse.
+_layouts_read: dict[tuple[Any, Any], None] = {}  # (cdexp gui generation, disk) whose layout cdexp keeps, oldest first
+LAYOUTS_KEPT = 4000
+
+
+def _generation_now() -> Any:
+    """The cdexp gui generation as it stands, without starting cdexp (0 before its first start)."""
+    return getattr(client.server, "generation", None)
+
+
+def _refresh_asked(params: dict[str, Any] | None) -> bool:
+    """Whether a query asks cdexp to refresh, as cdexp reads it (any refresh but "" and "0", as the client sends it)."""
+    value = (params or {}).get("refresh")
+    if value is None:
+        return False
+    sent = ("1" if value else "0") if isinstance(value, bool) else str(value)
+    return sent not in ("", "0")
+
+
+def _disk_get_parses(method: str, segments: tuple[Any, ...], params: dict[str, Any] | None) -> bool:
+    """Whether a request is a GET disks/{disk} that makes cdexp read the disk's layout (see _layouts_read)."""
+    if method != "GET" or len(segments) != 2 or segments[0] != "disks":
+        return False
+    return _refresh_asked(params) or (_generation_now(), segments[1]) not in _layouts_read
+
+
+def _drops_layout(segments: tuple[Any, ...]) -> bool:
+    """Whether a request makes cdexp drop or change its kept layout of the disk: an unlock, or a volume at an offset."""
+    if len(segments) == 5 and segments[0] == "disks" and segments[2] == "volumes" and segments[4] == "unlock":
+        return True
+    if len(segments) == 3 and segments[0] == "disks" and segments[2] == "unlock-image":
+        return True
+    return len(segments) >= 4 and segments[0] == "disks" and segments[2] == "volumes" \
+        and str(segments[3]).startswith("at:")
+
+
+def _forget_layout(disk: Any) -> None:
+    """cdexp no longer keeps this disk's layout (it was closed, unlocked or opened at an offset)."""
+    _layouts_read.pop((_generation_now(), disk), None)
+
+
+def _layout_after(segments: tuple[Any, ...], seen: dict[str, Any]) -> None:
+    """What a request left of cdexp's kept layout: dropped after an unlock or an at: volume (whether it succeeded or
+    not), kept after a GET disks/{disk} that answered with the volumes (not layout_skipped, which read nothing). Only
+    a GET that answered fills seen's data (client.get), so a failed request or a POST keeps nothing."""
+    if len(segments) < 2 or segments[0] != "disks":
+        return
+    if _drops_layout(segments):
+        _forget_layout(segments[1])
+        return
+    data = seen.get("data")
+    if len(segments) != 2 or not isinstance(data, dict) or data.get("layout_skipped"):
+        return
+    key = (_generation_now(), segments[1])
+    _layouts_read.pop(key, None)
+    _layouts_read[key] = None
+    while len(_layouts_read) > LAYOUTS_KEPT:
+        del _layouts_read[next(iter(_layouts_read))]
+
+
 @asynccontextmanager
-async def _watch_parse(method: str, segments: tuple[Any, ...]) -> AsyncIterator[None]:
-    """client.watch: times each request of a tool call that parses, on a cdexp without parse-thread-safe."""
+async def _watch_parse(method: str, segments: tuple[Any, ...],
+                       params: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
+    """client.watch: times each request of a tool call that parses, on a cdexp without parse-thread-safe, and keeps
+    which disks' layouts cdexp has read (backlog item 61 (b))."""
+    seen: dict[str, Any] = {}
+    try:
+        async with _watch_route(method, segments, params):
+            yield seen
+    finally:
+        _layout_after(segments, seen)
+
+
+@asynccontextmanager
+async def _watch_route(method: str, segments: tuple[Any, ...], params: dict[str, Any] | None) -> AsyncIterator[None]:
+    """Times one request of a tool call that parses (an empty context for any other)."""
     call = _parse_call.get()
     route = _parse_route(segments) if call is not None else None
+    if call is not None and route is None and _disk_get_parses(method, segments, params):
+        route = (segments[1], None, "disk")
     if call is None or route is None:
         yield
         return

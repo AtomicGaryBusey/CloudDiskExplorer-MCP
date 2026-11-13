@@ -35,6 +35,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
 - Last verified against cdexp `8302027` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
+- **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
+  edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
+  `git worktree add --detach` of cdexp at COMMIT, a pushed one; it writes only into cdexp's .git) and DIR/venv (the
+  live venv's base Python, with one .pth putting DIR/src before the live venv's site-packages, so cdexp comes from the
+  pin even under `-I` and the live editable install does not come in), and prints the two variables:
+  `eval "$(tests/pin-cdexp.sh --env DIR)"`, then run pytest as usual. conftest reads `CDEXP_TEST_CDEXP_SRC` (the
+  checkout whose fixtures, hivewriter.py and source the tests read: `conftest.CDEXP_SRC`), `CDEXP_MCP_CDEXP` (its CLI;
+  default SRC/.venv/bin/cdexp) and `CDEXP_TEST_CDEXP_PYTHON` (cdexp's own test helpers' Python; default beside the
+  CLI), and stops the run (exit 4) when that Python imports cdexp from anywhere but SRC. A commit needing a dependency
+  the live venv lacks needs a full install instead, as the eval pins have. Remove with
+  `git -C ~/AzureVhdExplorer worktree remove DIR/src`.
 
 ## Assessment (2026-10-20, upstream main d80131e)
 
@@ -2856,6 +2867,29 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: `_file_state`'s frozenset still folds two identical rows into one (a copy with two deleted copies of a
     file and a live volume with one read the same); asked of CDE: a find field naming shared extents (an APFS clone's
     or a reflink's), so excludes could take a clone off once.
+- **Backlog (2026-11-13): test pin and multisets** (backlog items 61 and 62; `tests/test_item61.py`; 40 mutants, 36
+  killed in the first run; of the 4 survivors one got a case (an unlock route not under volumes) and three were
+  equivalent, their dead code removed (`_layout_after`'s failed and method checks: only a GET that answered fills its
+  data; pytest.exit's returncode: raised while conftest loads, pytest ends with 4 whatever it is); the second run's new mutant on the length check survived and got a case (a volume route's dict answer marks nothing), and the third run killed all 39 (the mutant of the removed failed flag retired); the
+  script is `item61/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - **61 (a).** The opt-in pin (Upstream section above): `tests/pin-cdexp.sh`, `CDEXP_TEST_CDEXP_SRC`,
+    `CDEXP_TEST_CDEXP_PYTHON`, `conftest.CDEXP_SRC` in place of the five hard-coded `/Users/aharmon/AzureVhdExplorer`
+    paths (test_cdexp1104, test_round28, test_parity, test_adopt1109, test_adopt1112), and a run stopped when the pin's
+    Python imports another cdexp. Proved on a worktree at cdexp 754258ef (origin/main): test_tools, test_parity,
+    test_cdexp1104, test_round28, test_adopt1112 and test_item61, 800 passed, with the cdexp gui running from the pin's
+    venv; the worktree was removed after.
+  - **61 (b).** GET /api/disks/{disk} joins item 56's parsing set where cdexp reads the layout (`_disk_get_parses`):
+    the disk's first GET in a cdexp gui generation (`_layouts_read`, keyed by `client.server.generation`, at most
+    LAYOUTS_KEPT), every refresh (as cdexp reads the query: not "" or "0"), and the first after a volume's unlock or the
+    image's, a request to an at:OFFSET volume (each whether it succeeded or not), or cdexp_close_inner (forgotten
+    before its DELETE). A GET that failed or answered layout_skipped keeps nothing. `client.watch` now takes the query
+    and yields a dict that client.get fills with the answer. A disk opened first by a job's or another route's request
+    (any volume route reads the layout) is not seen, so the GET after it is still counted: an overcount, never a missed
+    parse; those other routes' own first read of the layout is not counted (not asked). test_concur56's ls case marks
+    its disk's layout read first.
+  - **62.** `_file_state` and `_sticky_files` give a multiset (`_multiset`: a tuple sorted by repr, since
+    `_known_or_unequal`'s objects do not order), so two identical deleted copies are not one; a shadow copy with two
+    identical StickyNotes.snt files beside a live volume with one is offered. test_batchC's expectations are tuples.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

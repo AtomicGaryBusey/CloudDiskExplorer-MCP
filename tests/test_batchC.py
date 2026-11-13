@@ -497,8 +497,8 @@ async def test_a_file_state_with_unread_is_unknown(monkeypatch, unread):
     if unread == "1":
         assert state is None and files is None  # what it lists may not be all
     else:
-        assert state == frozenset({(srv.VISTA_LOGS.casefold() + "/system.evtx", 5, 7, False)})
-        assert files == frozenset({(sticky["path"].casefold(), 3, 1, False)})
+        assert state == ((srv.VISTA_LOGS.casefold() + "/system.evtx", 5, 7, False),)  # a multiset (backlog item 62)
+        assert files == ((sticky["path"].casefold(), 3, 1, False),)
 
 
 async def _find(monkeypatch, rows, unread, under="/", **more):

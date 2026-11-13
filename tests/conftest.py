@@ -25,12 +25,48 @@ from mcp import Client
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp.process import CdexpServer
 
-CDEXP = Path(os.environ.get("CDEXP_MCP_CDEXP", "~/AzureVhdExplorer/.venv/bin/cdexp")).expanduser()
-FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP.parents[2] / "tests" / "fixtures")).expanduser()
+# Which cdexp the tests run against (backlog item 61). By default cdexp's live working tree and its editable venv, as
+# CLAUDE.md's Upstream section says. CDEXP_TEST_CDEXP_SRC names another checkout instead (a git worktree at a pushed
+# commit, so a half-made edit in the live tree cannot fail a run): its source is what the tests read (fixtures,
+# hivewriter.py, the ast and text checks of cdexp's code), and its cdexp is CDEXP_MCP_CDEXP, else SRC/.venv/bin/cdexp.
+# CDEXP_TEST_CDEXP_PYTHON is the Python that runs cdexp's own test helpers (default: the one beside cdexp).
+_PIN_SRC = os.environ.get("CDEXP_TEST_CDEXP_SRC") or None
+CDEXP = Path(os.environ.get("CDEXP_MCP_CDEXP")
+             or (Path(_PIN_SRC) / ".venv" / "bin" / "cdexp" if _PIN_SRC else "~/AzureVhdExplorer/.venv/bin/cdexp")
+             ).expanduser()
+CDEXP_SRC = Path(_PIN_SRC).expanduser() if _PIN_SRC else CDEXP.parents[2]
+CDEXP_PYTHON = Path(os.environ.get("CDEXP_TEST_CDEXP_PYTHON") or CDEXP.parent / "python").expanduser()
+FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP_SRC / "tests" / "fixtures")).expanduser()
 
 if not CDEXP.is_file() or not FIXTURES.is_dir():
     pytest.skip(f"needs cdexp ({CDEXP}) and its test fixtures ({FIXTURES}); set CDEXP_MCP_CDEXP and "
                 "CDEXP_FIXTURES", allow_module_level=True)
+
+
+def _imported_from(python: Path) -> Path | None:
+    """Where `python -I` imports cdexp from (the folder holding the cdexp package), or None."""
+    try:
+        out = subprocess.run([str(python), "-I", "-c", "import cdexp, os; print(os.path.dirname(cdexp.__file__))"],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return Path(out.stdout.strip()).resolve().parent if out.returncode == 0 and out.stdout.strip() else None
+
+
+def _pin_mismatch(src: Path, imported: Path | None) -> str | None:
+    """Why a pinned run would not test the pin: its Python imports cdexp from elsewhere (or not at all)."""
+    if imported is None:
+        return f"CDEXP_TEST_CDEXP_SRC is set, but {CDEXP_PYTHON} cannot import cdexp"
+    if imported != src.resolve():
+        return f"CDEXP_TEST_CDEXP_SRC is {src}, but {CDEXP_PYTHON} imports cdexp from {imported}"
+    return None
+
+
+if _PIN_SRC:
+    # A pin that silently ran the live tree would prove nothing: refuse the whole run instead.
+    _why = _pin_mismatch(CDEXP_SRC, _imported_from(CDEXP_PYTHON))
+    if _why:
+        pytest.exit(_why)  # raised while conftest loads: pytest ends with exit code 4 (a usage error)
 
 
 def _zip(members: dict[str, tuple[bytes, int]]) -> bytes:
@@ -83,7 +119,7 @@ def _hive_archive(dest: Path) -> Path | None:
         return None
     config = dest / "tree" / "Windows" / "System32" / "config"
     config.mkdir(parents=True)
-    subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", HIVE_SCRIPT, str(config / "SYSTEM"), str(helper.parent)],
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", HIVE_SCRIPT, str(config / "SYSTEM"), str(helper.parent)],
                    check=True, capture_output=True)
     archive = dest / "winreg.tar"
     with tarfile.open(archive, "w") as tar:
@@ -108,7 +144,7 @@ def _winsys_archive(dest: Path) -> Path | None:
         return None
     config = dest / "winsys" / "Windows" / "System32" / "config"
     config.mkdir(parents=True)
-    subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", WINSYS_SCRIPT, str(config), str(FIXTURES.parent)],
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", WINSYS_SCRIPT, str(config), str(FIXTURES.parent)],
                    check=True, capture_output=True)
     logs = dest / "winsys" / "Windows" / "System32" / "winevt" / "Logs"
     logs.mkdir(parents=True)
@@ -159,7 +195,7 @@ def _artifacts_archive(dest: Path) -> Path | None:
         return None
     tree = dest / "artifacts"
     tree.mkdir()
-    subprocess.run([str(CDEXP.parent / "python"), "-I", "-c", ARTIFACTS_SCRIPT, str(tree), str(FIXTURES.parent)],
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", ARTIFACTS_SCRIPT, str(tree), str(FIXTURES.parent)],
                    check=True, capture_output=True)
     archive = dest / "artifacts.tar"
     with tarfile.open(archive, "w") as tar:
@@ -345,6 +381,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_job_read_overlaps", {})
     monkeypatch.setattr(srv, "_route_parses", [])
     monkeypatch.setattr(srv, "_ranges_running", set())
+    monkeypatch.setattr(srv, "_layouts_read", {})  # backlog item 61 (b): the disks whose layout cdexp keeps
     # Backlog items 48 and 60: the ranges jobs' start locks (bound to a test's event loop), and the volumes whose index
     # was last built beside a job.
     monkeypatch.setattr(srv, "_ranges_starting", {})

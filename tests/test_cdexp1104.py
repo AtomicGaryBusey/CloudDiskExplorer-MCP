@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import CDEXP_SRC
 from test_round26 import EVIDENCE, Volume, _done, _job
 from test_round28 import _real_features
 from test_round30 import SYSEVENT
@@ -18,7 +19,7 @@ from test_round36 import XP_FEATURES, _flag_job
 
 import clouddiskexplorer_mcp.server as srv
 
-CDEXP_OPS = Path("/Users/aharmon/AzureVhdExplorer/cdexp/ops.py")
+CDEXP_OPS = CDEXP_SRC / "cdexp" / "ops.py"
 NEW_FEATURES = ("ext-likely-basis", "evtx-decoded-logons", "mail-owner", "browser-host-same-as", "exif-video",
                 "journal-deleted-as")
 

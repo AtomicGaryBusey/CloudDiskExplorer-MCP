@@ -208,6 +208,7 @@ async def test_a_later_cdexp_gui_says_nothing(monkeypatch):
                                                 ("ntfs", "at:512", True), ("ntfs", "9", True)])
 async def test_ls_parses_on_ext_or_where_the_file_system_is_not_listed(monkeypatch, fs, volume, parses):
     Cdexp(monkeypatch, RUNNING, fs=fs, routes={"ls": {"entries": []}})
+    srv._layouts_read[(srv._generation_now(), "pc")] = None  # backlog item 61 (b): the disk's layout already read
     call = srv._ParseCall("cdexp_ls", "pc", volume)
     token = srv._parse_call.set(call)
     try:

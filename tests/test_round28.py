@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import test_round27b
-from conftest import ToolFailed
+from conftest import CDEXP_SRC, ToolFailed
 from test_round20 import _search
 from test_round26 import BURN, EVIDENCE, Volume, _done, _features, _job, _kinds
 from test_round27 import FsVolume
@@ -20,7 +20,7 @@ from test_round27 import FsVolume
 import clouddiskexplorer_mcp.server as srv
 
 
-CDEXP_SERVER = Path("/Users/aharmon/AzureVhdExplorer/cdexp/gui/server.py")
+CDEXP_SERVER = CDEXP_SRC / "cdexp" / "gui" / "server.py"
 
 
 def _real_features(burns: bool = False) -> list[str]:

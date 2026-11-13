@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import ToolFailed, _indexed
+from conftest import CDEXP_SRC, ToolFailed, _indexed
 from test_parity import _cdexp_kinds, _run
 from test_round26 import EVIDENCE, _done, _features, _job, _post
 from test_round28 import _generation, _jobs_listed, _real_features
@@ -566,7 +566,7 @@ def test_the_help_names_the_linux_persistence_kinds():
 
 
 def test_the_kinds_are_cdexps():
-    source = Path("/Users/aharmon/AzureVhdExplorer/cdexp/linuxpersist.py")
+    source = CDEXP_SRC / "cdexp" / "linuxpersist.py"
     if not source.exists():
         pytest.skip("cdexp's source is not here")
     text = source.read_text()
