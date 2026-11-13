@@ -37,8 +37,9 @@ EVIDENCE = "secretword"  # a word from the rows' own text that must never reach 
 class Volume:
     """What the volume's index holds, as the entry and find routes answer, and which of them were asked."""
 
-    def __init__(self, entries=(), files=(), volumes=("2",), unindexed=(), broken=False):
+    def __init__(self, entries=(), files=(), volumes=("2",), unindexed=(), broken=False, nameless=False):
         self.entries, self.files, self.volumes = set(entries), list(files), list(volumes)
+        self.nameless = nameless
         self.unindexed, self.broken = set(unindexed), broken
         self.asked: list[tuple] = []
 
@@ -51,6 +52,8 @@ class Volume:
             raise srv.CdexpApiError(500, "internal", "no")
         if label in self.unindexed:
             raise srv.CdexpApiError(409, "not_indexed", "not indexed")
+        if segments[-1] == "ls":  # round r1113, item 7: the root of an index with names lists one
+            return ([] if self.nameless else [{"path": "/a", "kind": "file"}]), {}
         if segments[-1] == "entry":  # only the shadow copies' index check reads it
             if params["path"] == "/":
                 return {"path": params["path"], "kind": "dir"}, {}

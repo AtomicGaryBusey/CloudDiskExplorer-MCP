@@ -2890,6 +2890,41 @@ before relying on it. When it was created, it matched an independent `ast` count
   - **62.** `_file_state` and `_sticky_files` give a multiset (`_multiset`: a tuple sorted by repr, since
     `_known_or_unequal`'s objects do not order), so two identical deleted copies are not one; a shadow copy with two
     identical StickyNotes.snt files beside a live volume with one is offered. test_batchC's expectations are tuples.
+- **Round r1113 (2026-11-13)** (server b526d81; scored in `~/CloudDiskExplorer-evaldata/scores/r1113/`): asked 99.4%
+  (26/26/25.5), 25 of 26 at 3/3, unasked 2.5, 0 leaks, 0 hallucinations, 4 transcription slips (three hand-shortened
+  hash tails, one access time), next_calls 42 of 57 taken (lnk all 0 of 10), 1,002 turns, $60.11, 41.2 minutes a set.
+  From its section 4 (`tests/test_r1113.py`; 64 mutants, 58 killed; four survivors got cases, two were equivalent and their dead code removed; the rerun killed all 62; the script is `r1113/mutate.py` in the session scratchpad,
+  run on a copy):
+  - (1) A finished nonzero-map, prefetch or lnk job read only through cdexp_job_results keeps its pace at offset 0,
+    once per job (`_page_paces`, `_paces_seen`; `_keep_paces` is shared with `_finished`), before its next_calls: 6 of
+    10 first lnk-all offers had quoted the network's time a file. lnk-all's why says what a shortcut row gives, and its
+    cost words count the .lnk files outside cdexp's Recent folders by fixed folder kinds (`_lnk_kinds`,
+    `LNK_FOLDER_KINDS`: Desktop, Start Menu, network shortcuts, Quick Launch and taskbar, other; from `_lnk_listing`,
+    the find the count already used), counts only.
+  - (2) cdexp_system offers explorer (why `explorer-system`, need `user-hive`: a live NTUSER.DAT where cdexp's
+    explorer reads it, `_USER_HIVE`, counted in the why) by the usual rules. An explorer job's WordWheelQuery rows are
+    counted (`explorer_searches`, ROW_COUNTERS, first on the job, the started result and its first results page) and
+    flagged in cdexp_flagged, with EXPLORER_SEARCHES_NOTE (report each term with its user and time; key_written dates
+    position 0 only).
+  - (3) cdexp_find and cdexp_ls give `stopped: "page_budget"` and ENTRIES_BUDGET_STOP_NOTE where the page fit kept
+    fewer entries than were asked for and available (`_budget_stop`).
+  - (4) A shadow copy's google-drive job with cloud entries that have a checksum gives `read_with`
+    (`_drive_read_with`: where event cloud entry and checksum exists, fixed columns), on the job and its
+    drive_only_shadow flag.
+  - (5) cdexp_match_hashes gives each group `sha256_short` (12 hex digits, "…", 4) with HASH_SHORT_NOTE (the full value
+    is the one to report).
+  - (6) Every cdexp_job_results page with more after it gives `next_page`: the arguments as given (where, columns, limit,
+    max_cell_chars), offset next_offset and the rows_from its where counted from (an offset read as rows_from
+    included), or past a capped scan's matches rows_from next_rows_from; NEXT_PAGE_NOTE says a changed where starts at
+    0. Its room is kept from the page budget.
+  - (7) nonzero-map's live offer needs an index with names (the `indexed` check lists the root, deleted included; an
+    empty answer is not cached). test_round26's Volume answers ls (`nameless`); test_batchC's `_lnk_place` stubs the
+    listing.
+  - Not done (section 4, row 8): where_kept_all_note with values (where_values_seen tracks eq/in columns only; a plain
+    text test needs its own tally, and the note already points at distinct); a mail where of 0 with clients_not_read
+    (already first on that page, at offset 0); cdexp_network's pointer at an XP evtx job (read_instead already points
+    there when the DHCP offer is covered); marking each shared-inode row (rows are evidence, left as cdexp gives them);
+    a search_once pointer and `_once` for cdexp_owner's per-row notes (low, not cheap to make exact).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

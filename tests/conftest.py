@@ -337,6 +337,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_probed_pace", {})
     monkeypatch.setattr(srv, "_lnk_pace", {})  # backlog items 27 and 33: paces kept from finished jobs
     monkeypatch.setattr(srv, "_nonzero_pace", {})
+    monkeypatch.setattr(srv, "_paces_seen", set())  # round r1113, item 1: paces kept from a results page
     # Round 36: which jobs' rows were read or given in rows_here, and the row counts behind the new flags.
     monkeypatch.setattr(srv, "_results_read", {})
     monkeypatch.setattr(srv, "_rows_here_given", {})

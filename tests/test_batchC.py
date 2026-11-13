@@ -154,7 +154,11 @@ def _lnk_place(monkeypatch, count, place="remote"):
     async def where(disk):
         return place
 
+    async def listing(disk, volume):  # round r1113: the paths behind the folder kinds, not known here
+        return None
+
     monkeypatch.setattr(srv, "_lnk_files", files)
+    monkeypatch.setattr(srv, "_lnk_listing", listing)
     monkeypatch.setattr(srv, "_disk_place", where)
 
 
