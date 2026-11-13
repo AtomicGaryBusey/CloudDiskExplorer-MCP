@@ -3070,6 +3070,29 @@ before relying on it. When it was created, it matched an independent `ast` count
   - **cdexp 4e9c049:** udf-history's read phase gives "B of T bytes" when it hashes or extracts. `PHASE_SHAPES` already
     took the optional total for udf-history, so it is estimated by bytes as fat-orphans' is, and the form without T
     keeps ESTIMATE_NO_BYTES_NOTE; a test now holds it. Item 72's "never gets an estimate" no longer holds.
+- **Superseded unread jobs (owner decision, 2026-11-13)** (option 2; `tests/test_superseded.py`; 23 mutants, 22
+  killed, 1 equivalent; the script is `item25/mutate.py` in the session scratchpad). An unread job J (one
+  `_unread_of` would list) is superseded by a later job K when this server started both (`_runs`: options known),
+  K is done (not cancelled, failed, running or partial), K has the same disk, volume and kind, K's cdexp job number is
+  higher, K's rows were read (`_results_read`), and K covers J by next_calls' rules with J as the offer: `_covered`
+  (J's options, its empty ones dropped, all K's own, and K's others COVERING_EXTRAS or empty) or `_wider_run` (K
+  leaves out an option of J's that where reads). The server decides; there is no option and no dismissal.
+  `_unread_split` gives (unread, superseded). J then leaves cdexp_flagged's `unread`, `unread_jobs` and
+  `unread_jobs_listed`, and cdexp_clear_jobs' unread refusal counts it as read. cdexp_flagged lists it in
+  `superseded` (`{job_id, kind, rows, superseded_by}`, SUPERSEDED_NOTE). A job ID that is not an integer is no link.
+  - A partial J (cancelled with kept rows) stays unread: the conservative reading of "partial-row jobs stay unread".
+  - **Chains** need no walk: covering is transitive (K is J less some where-able options plus extras, and L is K's
+    likewise, so L covers J directly, and L is later than J). A walk through unread K's gave the same answer on 40,000
+    random option sets (`item25/chains.py`), so `_superseding` checks direct covers only. superseded_by names the first
+    read job that covers J, which is not always the end of a chain.
+  - `_flagged_fitted` cuts `superseded` first (before unreadable, not_checked, offered_not_run, unread and flagged),
+    down to nothing if need be, with `superseded_left_out`. It now keeps FLAGGED_AFTER_ROOM for the next_offset or
+    paging_note added after it: with the longer notes, a 400-job page went one byte past PAGE_BUDGET once next_offset
+    was added. `offset` pages flagged only, as before.
+  - Equivalent mutant: K's number `< start` for `<= start`. J itself is never read (it is unread), so it never
+    supersedes itself.
+  - Not done: a superseded job's own flags stay in `flagged` (they are its rows' findings, and K carries its own);
+    nothing tells the agent mid-session, on unread_jobs, that a job was superseded (only cdexp_flagged lists them).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
