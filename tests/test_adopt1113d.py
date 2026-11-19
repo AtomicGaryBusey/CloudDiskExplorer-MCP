@@ -196,13 +196,14 @@ async def test_ranges_shown_are_cut_and_counted(monkeypatch):
 
 # -- 73: runs ------------------------------------------------------------------------------------------------------
 
-async def test_runs_are_asked_as_one_span_and_each_runs_share_counted_in_their_order(monkeypatch):
+async def test_runs_are_asked_as_one_span_and_each_runs_share_counted(monkeypatch):
     _declares(monkeypatch, srv.UNREAD_ROUTE_FEATURE)
     asked = _route(monkeypatch, _image([(100, 50), (500, 1000)]))
     out = await srv._image_unread("pc", "1", [(1000, 100), (120, 10), (2000, 10)])
     assert asked == [("pc", "1", 120, 1890)]  # from the first byte of any run to the last
     assert out["unread_bytes"] == 110 and out["unread_range_count"] == 2
-    assert out["unread_ranges"] == [{"offset": 1000, "length": 100}, {"offset": 120, "length": 10}]
+    # backlog item 76: the ranges are the volume's, in its order
+    assert out["unread_ranges"] == [{"offset": 120, "length": 10}, {"offset": 1000, "length": 100}]
     # unread bytes between the runs are no run's
     _route(monkeypatch, _image([(200, 50)]))
     assert await srv._image_unread("pc", "1", [(100, 50), (300, 50)]) == {}
@@ -214,38 +215,7 @@ async def test_a_run_given_twice_counts_twice_as_it_is_hashed_twice(monkeypatch)
     assert (await srv._image_unread("pc", "1", [(0, 10), (0, 10)]))["unread_bytes"] == 20
 
 
-async def test_runs_whose_span_list_was_cut_are_asked_one_by_one(monkeypatch):
-    _declares(monkeypatch, srv.UNREAD_ROUTE_FEATURE)
-
-    def answer(offset, length, volume):
-        if length > 100:  # the span: a list cut by cdexp
-            return _answer([(0, 1)], total=9999, truncated=True, count=5000)
-        return _answer([(offset, 3)], count=7)
-
-    asked = _route(monkeypatch, answer)
-    out = await srv._image_unread("pc", "1", [(0, 10), (1000, 10)])
-    assert asked == [("pc", "1", 0, 1010), ("pc", "1", 0, 10), ("pc", "1", 1000, 10)]
-    assert out["unread_bytes"] == 6 and out["unread_range_count"] == 14
-    assert out["unread_ranges"] == [{"offset": 0, "length": 3}, {"offset": 1000, "length": 3}]
-    _route(monkeypatch, lambda o, n, v: answer(o, n, v) if n > 100 or o == 0 else {"known": False})
-    assert await srv._image_unread("pc", "1", [(0, 10), (1000, 10)]) == {}  # one run not known: none
-
-
-async def test_past_the_runs_asked_one_by_one_the_count_is_at_least(monkeypatch):
-    _declares(monkeypatch, srv.UNREAD_ROUTE_FEATURE)
-    monkeypatch.setattr(srv, "UNREAD_RUNS_ASKED", 2)
-
-    def answer(offset, length, volume):
-        if length > 100:
-            return _answer([(0, 1)], total=9999, truncated=True)
-        return _answer([(offset, 1)])
-
-    asked = _route(monkeypatch, answer)
-    out = await srv._image_unread("pc", "1", [(0, 10), (200, 10), (400, 10)])
-    assert len(asked) == 3 and out["unread_bytes_at_least"] == 2 and "unread_bytes" not in out
-    _route(monkeypatch, answer)
-    out = await srv._image_unread("pc", "1", [(0, 10), (200, 10)])
-    assert out["unread_bytes"] == 2 and "unread_bytes_at_least" not in out
+# (Backlog item 76: a span's cut list is read on, no longer asked run by run: tests/test_items7678.py.)
 
 
 # -- 73: the tools ---------------------------------------------------------------------------------------------------
@@ -359,9 +329,10 @@ async def test_hash_ranges_items_each_ask_their_own_range(monkeypatch):
     out = await srv.cdexp_hash_ranges(disk="pc", volume="1", items=items)
     assert asked == [("pc", "1", 4096, 100), ("pc", "1", 8192, 10), ("pc", "1", 4000, 150)]  # an error: not asked
     assert [{k: v for k, v in item.items() if "unread" in k} for item in out["items"]] == [
-        {"unread_bytes": 10, "unread_range_count": 1}, {}, {"unread_bytes": 10, "unread_range_count": 2}, {}]
+        {"unread_bytes": 10, "unread_range_count": 1}, {}, {"unread_bytes": 10, "unread_range_count": 1}, {}]
+    # (backlog item 76: one range of the volume, though it crosses from the first run into the second)
     assert out["image_unread_note"] == srv.IMAGE_UNREAD_NOTE and index == []  # the rows' overlap only when older
-    assert srv.UNREAD_ITEM_KEYS == ("unread_bytes", "unread_bytes_at_least", "unread_range_count")
+    assert srv.UNREAD_ITEM_KEYS[:3] == ("unread_bytes", "unread_bytes_at_least", "unread_range_count")
 
 
 async def test_hash_ranges_says_nothing_where_no_item_holds_unread_bytes(monkeypatch):

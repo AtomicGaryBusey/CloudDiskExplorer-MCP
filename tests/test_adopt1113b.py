@@ -282,7 +282,7 @@ async def test_not_recovered_bounds_the_bytes_in_no_live_file(monkeypatch):
     # run 3: 250 not placed of 400, 100 live: 150 to 250 in no live file; run 4: 30 exactly
     assert found["not_live"] == {"at_least": 60 + 0 + 150 + 30, "at_most": 60 + 0 + 250 + 30, "exact": False}
     assert [r.get("live_bytes", "missing") for r in found["runs"]] == [0, 400, None, 20]
-    assert out["not_live_note"] == srv.NOT_LIVE_NOTE
+    assert out["not_live_note"] == srv.NOT_LIVE_NOTE.format(folders=srv.NOT_LIVE_FOLDERS[False])  # item 77
 
 
 async def test_exact_where_every_run_is(monkeypatch):

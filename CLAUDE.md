@@ -40,7 +40,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `4e9c049` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `f24224f` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 - **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
   edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
@@ -3093,6 +3093,109 @@ before relying on it. When it was created, it matched an independent `ast` count
     supersedes itself.
   - Not done: a superseded job's own flags stay in `flagged` (they are its rows' findings, and K carries its own);
     nothing tells the agent mid-session, on unread_jobs, that a job was superseded (only cdexp_flagged lists them).
+- **Backlog (2026-11-19): unread ranges, APFS places, shared extents, busy time** (backlog items 76, 77, 78 and 79; cdexp
+  382a1f8..f24224f; `tests/test_items7678.py`; 93 mutants: the first run killed 91, and the two survivors got cases (a file the find lists but the pattern does not leave out; the group's file that adds most, whatever the order); the rerun on the final source killed all 93. Before it, guards the outer handler already made were removed, as were `shared or` on the allocated test (a cdexp with find-shared has find-allocated) and `shared and` on the extents_not_built test (only a find that asked shared is refused so); the script is `items7678/mutate.py` (its list `mutants.py`)
+  in the session scratchpad, run on a copy of the repository).
+  - **76 and 79 (unread-many, cdexp f24224f): `_image_unread`.**
+    - One range is asked as before: cdexp's `unread_bytes` and `range_count` are of the whole range even where it cut
+      its list (it lists the first 1,000 parts, ascending and joined: ops.unread_ranges, checked), so it is never read
+      on.
+    - Runs, where cdexp declares unread-many: `GET .../unread?ranges=OFFSET:LENGTH,...` (`_unread_many`), in requests
+      of UNREAD_MANY_ASKED (256, cdexp's limit), each result read as one answer is (`_unread_read`). Each run's
+      `unread_bytes` is then cdexp's own, so the runs' bytes are exact whatever was cut. cdexp counts a byte in two
+      asked ranges twice; so do we (a run given twice is hashed twice): consistent.
+    - Runs, without it: the one span from their first byte to their last, as before, each run's share of its parts
+      counted here.
+    - A cut list (the span's, or one run's) is read on (`_unread_on`): each request asks from the end of the last part
+      listed to the range's end, until cdexp says it is not cut; at most UNREAD_PAGES_MAX (16) such requests a call,
+      all within the call's UNREAD_ROUTE_SECONDS; the list must then add up to cdexp's count for the range. Where it
+      could not be read whole (no request left, the time, a page not known or listing nothing, a sum that differs),
+      what was listed stands: the span's bytes are `unread_bytes_at_least`, and the count is
+      `unread_range_count_at_least` (new; in UNREAD_ITEM_KEYS). The run-by-run asks (UNREAD_RUNS_ASKED, 64) are gone.
+      A first answer not known, failed or late still gives nothing, never the call's failure.
+    - **Decision, what a range is:** `unread_ranges` and `unread_range_count` are places on the disk or volume, so each
+      is listed and counted once, in the disk's order, clipped to the runs and joined where two pieces touch or overlap
+      (`_joined`). Before, a part crossing from one run into a run that follows it on the disk was two, and the list
+      was in the runs' order. `unread_bytes` is of what is read, so with runs that share bytes it can be more than the
+      ranges' lengths; IMAGE_UNREAD_NOTE says both.
+    - Guards the outer handler already made were not written (a mutant of each was equivalent): an answer not known is
+      None, and reading it raises, which `_image_unread` takes as nothing known (first answers) or as a list not read
+      whole (reading on).
+  - **79 (recovery-unread-rows, cdexp f24224f).** A finished fat-orphans, ext-deleted, f2fs-deleted or reiserfs-deleted
+    job's `summary.rows_with_unread_bytes` (`_summary_unread`: an integer of at least 0, never a boolean) is the
+    `unread_bytes_rows` given (`_unread_other`, as udf-history's), so also on the first results page, and `_row_counts`
+    (given the summary) leaves its own count out, 0 included: cdexp counted every row, this server at most 50,000. With
+    no such field (an older cdexp, an image with no record of unread sectors, a job whose rows are not all produced)
+    the rows are counted here as before. The field is its own signal (a cdexp without the feature never sends it for
+    those kinds), so the feature is not asked. UNREAD_BYTES_NOTE's words hold for both counts.
+  - **77 (cdexp 382a1f8, 56881b9; features apfs-extents and fat-folders-live, declared from 50f94aa).**
+    - `_no_file_places(fs_type)`: APFS (NO_FILE_PLACES) unless cdexp declares apfs-extents. With the feature APFS is
+      `locatable` (the nonzero-map live offer), `_live_unplaced` keeps not_recovered's live bounds, and no `live_note`
+      is added. `summary.live_not_available` (and `live` false) still decide wherever cdexp gives them. Without the
+      feature nothing changes; a cdexp from 382a1f8 to before 50f94aa places APFS files but cannot say so and is
+      treated as one that does not, so NONZERO_LIVE_UNPLACED_NOTE no longer names a version: it says this cdexp does
+      not declare apfs-extents and that this server cannot tell whether any file was located.
+    - NOT_LIVE_NOTE is a template: `NOT_LIVE_FOLDERS[fat-folders-live declared]` says either that FAT and exFAT
+      folders' clusters are among the bytes in no live file (an upper bound, as before) or that live folders' blocks
+      count on NTFS, UDF, ext, XFS, FAT and exFAT (FAT12 and FAT16's root region too). HFS+ left the upper-bound list
+      in both: HFS+ and APFS folders have no blocks of their own, so files only is complete there (CDE's words, with
+      its hedge that HFS+ was not checked against an independent walk). The nonzero-map help says the same, and that
+      an APFS file compressed inside its own attribute has no place and that on an encrypted volume the places are of
+      the encrypted bytes.
+    - Checked, nothing to change: no other code assumed an APFS `allocated` is null (the gate takes nothing off for a
+      null one, on any file system); c45bfe7 (UDF `allocated` under 2 KiB blocks) changes no reading here.
+  - **78, find-shared (cdexp 50f94aa).**
+    - `shared` is an EntryField of cdexp_ls and cdexp_find (`_shared_param`: shared=1 sent only when fields name it,
+      refused without find-shared); `_shape` shows `shared_bytes`, `shared_with` and `shared_with_more` for it
+      (SHARED_KEYS). shared_with is evidence, under the result's `_untrusted` as every entry is. cdexp's
+      `409 extents_not_built` passes through with EXTENTS_NOT_BUILT_NOTE (`_describe`: cdexp_owner builds the table).
+    - **The hashed diff's gate** (`_excluded_bytes`, a whole-volume side on SHARED_EXTENT_FS; item 48 took nothing off
+      there). Where find-shared is declared each exclude find asks `allocated=1&shared=1`, and `_shared_off` takes off a
+      lower bound on the volume's bytes that only excluded live entries hold, so the volume less it stays an upper bound
+      on what the diff reads. Reasoning:
+      1. A file's bytes that no other live entry holds are that file's alone: `allocated - shared_bytes` (never under
+         0) for each excluded file found, summed; no two files' such bytes are the same bytes.
+      2. A file is **closed** where `shared_with_more` is 0 and every path in `shared_with` is itself left out by one
+         of the diff's excludes (every pattern, not only the 16 sized; cdexp's own test, `_exclude_test`): then all its
+         bytes are held by excluded entries only. Closed files are grouped by who lists whom (sharing is symmetric,
+         and a closed file's list is whole, so two closed files of different groups share no byte). Of each group one
+         file is taken whole (the one that adds most: `min(allocated, shared_bytes)` more than rule 1 gave it); the
+         others keep rule 1. The whole file's bytes are not the others' unshared bytes, so nothing is counted twice.
+         Two excluded clones of one file come off once; a clone with a copy the diff still reads takes off only its own
+         bytes. Each name of a hard-linked file is an entry (cdexp lists the other names as sharers), so files are
+         keyed by path here, not by ref.
+      3. More was not taken (not provable from per-file numbers): the union of three or more partly overlapping closed
+         files beyond one whole file and the others' own bytes.
+      Checked against brute force over random block sets (300 seeds): never more than the bytes only excluded entries
+      hold, never less than the bytes one excluded file holds alone, exact for wholly excluded pairs.
+    - Nothing is taken off, as before: without find-shared; on `extents_not_built` (the gate never starts an owner
+      job; the first such answer ends the finds); for a find of every file or one cdexp's limit cut; for a row whose
+      shared_bytes or allocated is null; and, with the diff's `deleted`, on a file system whose deleted entries cdexp
+      indexes (not in NO_DELETED_FS: Btrfs, ReFS), since shared counts live entries only and the diff then hashes
+      deleted files whose extents may be an excluded file's. Another error fails that find only. cdexp's logical
+      totals (a folder side, or "/" by diff-root-bytes) are untouched: they ask no shared.
+    - Limits, stated: cdexp's owner.shared stops looking after 100,000 extents for one entry
+      (MAX_SHARED_EXTENTS) with no word that it did, so a file of that many extents can have shared_bytes short and
+      too much taken off (asked of CDE: a flag); a file whose own extents overlap each other counts those bytes twice in
+      `allocated`; CDE verified shared on an APFS clone image only (XFS and Btrfs reflinks not tried).
+  - **78, job-busy-seconds (cdexp 50f94aa). Decision: estimates only.** `_time_left`'s one-phase estimate takes
+    `busy_seconds` for the time run where cdexp gives it (a number of at least 0, never a boolean; NaN refused), and
+    ESTIMATE_BUSY_NOTE where the job's `outage_waited_seconds` is above 0. Why it is better there: a wait is no
+    progress, and the time from `started` scales the wait up by what is left over what is done; it errs short only
+    by work that went on during a wait, and the note says so. **The kept paces do not use it**: item 44's decision
+    stands unchanged, since busy_seconds is the time less the waits, a lower bound on the time with no outage, so a
+    pace from it errs fast, which a cost gate must not. `busy_seconds` and `outage_waited_seconds` pass through on the
+    job as cdexp gives them (`_job_out` touches neither).
+  - Older tests changed: test_adopt1113d's two run-by-run tests are gone (replaced here), its span test expects the
+    volume's order and its hash_ranges item one range across two touching runs; test_adopt1113c's APFS tests pin a
+    cdexp without apfs-extents (the live one declares it) and its summary case for fat-orphans now gives the count;
+    test_adopt1113b and test_lows read the note's template.
+  - Not done: the two-phase kinds' estimates (`_segment_left`) do not use busy_seconds (a wait this server did not see
+    between two reads is still in the stretch's time); on a file system outside SHARED_EXTENT_FS a hard-linked file is
+    still taken off once by ref even where another name of it is not excluded (find-shared could tell, where the
+    table is built); the gate does not say in its refusal that the owner analysis would let it take clones off;
+    `unread_bytes_at_least` for a span is of the runs below the last part listed only (cdexp's total for the rest is
+    known, its split among the runs is not).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

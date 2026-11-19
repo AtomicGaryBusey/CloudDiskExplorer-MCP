@@ -141,7 +141,7 @@ Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
-                     "owner", "carved", "ext_recovery", "allocated"]
+                     "owner", "carved", "ext_recovery", "allocated", "shared"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -161,7 +161,12 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
     "volume: the sum of its data runs, a sparse file's holes taking none, a compressed file's runs compressed; 0 "
     "for an empty file; null for a directory and where not known, such as contents kept in the file's own record) "
     "is asked for only when fields name it, never with full alone: cdexp reads each listed file's runs, one "
-    "record read per row (feature find-allocated, cdexp f29c0fd+; refused without it)"))]
+    "record read per row (feature find-allocated, cdexp f29c0fd+; refused without it). shared, asked for the same "
+    "way (feature find-shared, cdexp 50f94aa+; refused without it), gives shared_bytes (the file's bytes on the "
+    "volume that another live entry's extents hold too, each once: a clone, a reflink, another hard link, a "
+    "cross-link), shared_with (up to 5 of those entries' paths: evidence) and shared_with_more; null for a "
+    "directory, a stream row and an entry not in the index. It needs the volume's extent table, which cdexp_owner "
+    "builds (any offset): refused with extents_not_built until then"))]
 
 # The options each analysis may take here: the read-only subset of gui-api.md's table. Options that
 # write files (extract*, output) are absent, as is anything not listed there yet.
@@ -490,6 +495,8 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + _source_waiting_note(exc.extra.get("retry_after"))
     elif _unread_404(exc):  # cdexp 52aa865, unread-flag
         text += "; " + NOT_FOUND_UNREAD_NOTE
+    elif exc.code == EXTENTS_NOT_BUILT:  # cdexp 50f94aa, find-shared
+        text += "; " + EXTENTS_NOT_BUILT_NOTE
     return text
 
 
@@ -1937,10 +1944,14 @@ def _typed_fields(fields: list[str] | None) -> list[str] | None:
     return [*fields, *(f for f in TYPE_FIELDS if f not in fields)] if fields else fields
 
 
+SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more")  # what the field "shared" shows (backlog item 78)
+
+
 def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[str, Any]:
     """An entry as asked for: just `fields` (path always), else every field, else the summary."""
     if fields:
-        keys = ["path", *(["stream"] if entry.get("stream") else []), *fields]
+        keys = ["path", *(["stream"] if entry.get("stream") else []),
+                *(key for f in fields for key in (SHARED_KEYS if f == "shared" else (f,)))]
         return {k: entry.get(k) for k in dict.fromkeys(keys)}
     return entry if full else _brief(entry)
 
@@ -2005,6 +2016,7 @@ async def cdexp_ls(
         fields = _typed_fields(fields)
     typed.update(await _owner_param(full, fields))
     typed.update(await _allocated_param(fields))
+    typed.update(await _shared_param(fields))
     if deleted == "only":
         rows: list[dict[str, Any]] = []
         scanned = 0
@@ -2103,6 +2115,16 @@ SLACK_NOT_READ_NOTE = ("cdexp could not read this folder's own directory blocks 
                        "none. The live entries are listed as indexed; a folder the index build could not read is "
                        "another gap, which not_read says")
 FIND_ALLOCATED = "find-allocated"  # backlog item 11, cdexp f29c0fd: allocated=1 on find and ls
+# Backlog item 78 (cdexp 50f94aa, feature find-shared): shared=1 on find and ls gives each file's shared_bytes (its
+# bytes on the volume that other live entries' extents hold too, each once), shared_with (up to 5 of their paths,
+# sorted) and shared_with_more; all three null for a directory, a stream row and an entry not in the index. Read from
+# the volume's extent table, which only the owner analysis builds: 409 extents_not_built until then (or once the
+# index was built again).
+FIND_SHARED = "find-shared"
+EXTENTS_NOT_BUILT = "extents_not_built"
+EXTENTS_NOT_BUILT_NOTE = ("shared is read from the volume's extent table, which cdexp builds only for its owner "
+                          "analysis: call cdexp_owner on this volume once (any offset; on a large volume it returns a "
+                          "job to follow), then ask again. A volume indexed again needs it again")
 _ls_indexed: dict[tuple[str, str, str], int] = {}  # (disk, volume, folder) -> its indexed entries (deleted included)
 LS_INDEXED_MAX = 1000
 
@@ -2177,6 +2199,15 @@ async def _allocated_param(fields: list[str] | None) -> dict[str, int]:
         return {}
     await _require(FIND_ALLOCATED, "f29c0fd")
     return {"allocated": 1}
+
+
+async def _shared_param(fields: list[str] | None) -> dict[str, int]:
+    """shared=1 for ls and find where fields name shared (backlog item 78); refused on a cdexp without find-shared,
+    which would leave it out of every row; {} otherwise."""
+    if not (fields and "shared" in fields):
+        return {}
+    await _require(FIND_SHARED, "50f94aa")
+    return {"shared": 1}
 
 
 async def _past_slack(rows: list[dict[str, Any]], segments: tuple[str, ...], path: str,
@@ -3065,9 +3096,22 @@ def _unread_other(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any
         return {**_stores_note(analysis, summary, job), **clients}
     if analysis == "exif" and isinstance(summary, dict) and _count(summary.get("videos_not_read")):
         return {"videos_not_read": summary["videos_not_read"], "videos_not_read_note": VIDEOS_NOT_READ_NOTE}
-    if analysis == "udf-history" and isinstance(summary, dict) and _count(summary.get("rows_with_unread_bytes")):
+    if _count(_summary_unread(analysis, summary)):
         return {"unread_bytes_rows": summary["rows_with_unread_bytes"], "unread_bytes_note": UNREAD_BYTES_NOTE}
     return {}
+
+
+def _summary_unread(analysis: Any, summary: Any) -> int | None:
+    """A finished recovery job's own count of its rows with unread_bytes above 0 (summary.rows_with_unread_bytes:
+    udf-history's since cdexp f84b8b8; fat-orphans', ext-deleted's, f2fs-deleted's and reiserfs-deleted's since
+    f24224f, feature recovery-unread-rows, backlog item 79), 0 included; None where the summary gives none (an older
+    cdexp, an image that keeps no record of unread sectors, or a job still running: cdexp sets it once every row is
+    produced), or it is no count. The field is its own signal: a cdexp without the feature never sends it for those
+    four kinds, so the feature is not asked."""
+    if analysis not in UNREAD_ROW_KINDS or not isinstance(summary, dict):
+        return None
+    n = summary.get("rows_with_unread_bytes")
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
 
 
 def _stores_unread(summary: Any, job: Any = None) -> tuple[int | None, list[str], bool]:
@@ -3393,7 +3437,7 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
             fs_type = await _fs_type(disk, volume)
             if fs_type is None:
                 return True
-            has = fs_type not in NO_FILE_PLACES
+            has = not await _no_file_places(fs_type)  # backlog item 77: APFS is, where cdexp declares apfs-extents
         elif need in ("recovery-fs", "linux-packages", "ntfs"):
             fs_type = await _fs_type(disk, volume)
             if fs_type is None:
@@ -5244,6 +5288,7 @@ async def cdexp_find(
         extra.update(changed)
     extra.update(await _owner_param(full, fields))  # cdexp 26779b6: owner on ext rows, asked for
     extra.update(await _allocated_param(fields))  # cdexp f29c0fd: each file's on-disk bytes, asked for
+    extra.update(await _shared_param(fields))  # cdexp 50f94aa: what of its extents other live entries hold too
     cdexp_notes: dict[str, Any] = {}
     rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
                                                   utc_offset, extra, cdexp_notes)
@@ -6486,28 +6531,42 @@ async def _unread_overlap(disk: str, volume: str, spans: list[tuple[int, int]]) 
 # cdexp_read_bytes and cdexp_search_bytes ask it for their exact range (their runs too) and say when the range holds
 # the image's zeros, in fixed words; this replaces the udf-history row overlap above, kept for an older cdexp. known
 # false (a raw image, LVM, a storage space, a shadow copy) says nothing either way, and gives nothing; a failure of the
-# route is not known either, and never fails the call. Runs are asked as the one span from their first byte to their
-# last (cdexp lists its first 1,000 parts, joined), and each run's share counted here; where cdexp cut that list, each
-# run is asked on its own (at most UNREAD_RUNS_ASKED; past them, or past the time, the count is unread_bytes_at_least).
+# route is not known either, and never fails the call.
+# Backlog items 76 and 79 (cdexp f24224f, feature unread-many: GET .../unread?ranges=OFFSET:LENGTH,..., up to 256 a
+# request, each answered as a request of its own would be). One range is asked as it is: cdexp's unread_bytes and
+# range_count are of the whole range even where it cut its list (it lists the first 1,000 parts, ascending and
+# joined: ops.unread_ranges). Runs, where unread-many is declared, are asked in requests of UNREAD_MANY_ASKED, so
+# each run's own unread_bytes is cdexp's (a byte in two runs counts twice there, as here: it is hashed twice); else as
+# the one span from their first byte to their last, each run's share of its parts counted here. A list cdexp cut is
+# read on from the end of its last part (at most UNREAD_PAGES_MAX more requests a call, within the call's
+# UNREAD_ROUTE_SECONDS), and must then add up to cdexp's own count for the range. Where it could not be read whole,
+# the span's bytes are unread_bytes_at_least (what the parts listed show), and the ranges' count is
+# unread_range_count_at_least (the runs' bytes stay exact with unread-many: they are cdexp's).
+# unread_ranges and unread_range_count (decided with item 76): the ranges are places on the disk or volume, so each
+# is listed and counted once, in the disk's order, clipped to the runs and joined where two pieces touch or overlap
+# (a part that crosses from one run into a run that follows it on the disk was two before). unread_bytes is of what is
+# read: a byte in two runs counts twice, so with runs that share bytes it can be more than the ranges' lengths.
 UNREAD_ROUTE_FEATURE = "unread-route"
+UNREAD_MANY_FEATURE = "unread-many"
 UNREAD_ROUTE_SECONDS = 5.0
 UNREAD_RANGES_SHOWN = 20
-UNREAD_RUNS_ASKED = 64
+UNREAD_MANY_ASKED = 256  # cdexp's MAX_UNREAD_ASKED
+UNREAD_PAGES_MAX = 16  # requests that read cut lists on, in one call
 IMAGE_UNREAD_NOTE = ("unread_bytes: that many bytes of this range (of its runs, for runs) lie in sectors the disk image "
                      "says its acquisition could not read (unread_ranges lists the first of them, as offsets of the disk "
-                     "or volume read; unread_range_count counts them): the image holds zeros there, not the source "
+                     "or volume read, each once, in its order there; unread_range_count counts them; a byte that two "
+                     "runs share counts twice in unread_bytes, as it is read twice; a count ending _at_least is of the "
+                     "part of cdexp's list that could be read): the image holds zeros there, not the source "
                      "medium's bytes. So a hash of this range, and bytes read, exported or searched in it, are of the "
                      "image with those zeros in it, never the medium's or a file's own: do not report them as such, nor "
                      "a match of such a hash as the same file, nor a pattern not found there as absent")
+UnreadAnswer = tuple[list[tuple[int, int]], int, int, bool]
 
 
-async def _unread_ask(disk: str, volume: str, offset: int, length: int) -> tuple[list[tuple[int, int]], int, int,
-                                                                                   bool] | None:
+def _unread_read(data: Any, offset: int, length: int) -> UnreadAnswer | None:
     """cdexp's answer for one range, read strictly: (its parts, clipped to the range; unread_bytes; range_count;
     truncated), or None where it is not known (known false, or an answer of other values); an answer of other types
     raises, which _image_unread takes as not known."""
-    params = {"offset": str(offset), "length": str(length), **({"volume": volume} if volume else {})}
-    data, _ = await client.get("disks", disk, "unread", params=params)
     if data.get("known") is not True or not isinstance(data.get("truncated"), bool):
         return None
     total, count, listed = _taken_off(data.get("unread_bytes")), _taken_off(data.get("range_count")), data.get("ranges")
@@ -6525,6 +6584,80 @@ async def _unread_ask(disk: str, volume: str, offset: int, length: int) -> tuple
     return parts, total, count, data["truncated"]
 
 
+async def _unread_ask(disk: str, volume: str, offset: int, length: int) -> UnreadAnswer | None:
+    """cdexp's answer for one range (_unread_read)."""
+    params = {"offset": str(offset), "length": str(length), **({"volume": volume} if volume else {})}
+    data, _ = await client.get("disks", disk, "unread", params=params)
+    return _unread_read(data, offset, length)
+
+
+async def _unread_many(disk: str, volume: str, runs: list[tuple[int, int]]) -> list[UnreadAnswer]:
+    """cdexp's answers for up to UNREAD_MANY_ASKED ranges in one request (unread-many), each read as _unread_read
+    reads one, in the order asked (one not known is None there: _unread_held raises on it, and nothing is known);
+    an answer for another number of ranges raises too."""
+    params = {"ranges": ",".join(f"{a}:{n}" for a, n in runs), **({"volume": volume} if volume else {})}
+    data, _ = await client.get("disks", disk, "unread", params=params)
+    results = data["results"]
+    if len(results) != len(runs):
+        raise ValueError("another number of ranges than asked")
+    return [_unread_read(result, a, n) for result, (a, n) in zip(results, runs)]  # type: ignore[misc]
+
+
+async def _unread_on(disk: str, volume: str, held: dict[str, Any], left: list[int]) -> None:
+    """Reads a range's cut list on, in place (held: start, end, parts, total, cut, whole): each request asks from the
+    end of the last part listed to the range's end, until cdexp says the list is not cut, and whole is set where the
+    parts then add up to cdexp's count for the range. No request left (left[0]) leaves it as it is, not whole; a page
+    that lists nothing, or an answer not known (None), raises here, which ends the reading on with every list as it
+    is."""
+    page = held["parts"]
+    while held["cut"]:
+        if left[0] <= 0:
+            return
+        left[0] -= 1
+        at = page[-1][0] + page[-1][1]
+        got: Any = await _unread_ask(disk, volume, at, held["end"] - at)
+        page, held["cut"] = got[0], got[3]
+        held["parts"] += page
+    held["whole"] = sum(n for _, n in held["parts"]) == held["total"]
+
+
+def _unread_held(start: int, length: int, got: Any) -> dict[str, Any]:
+    """A range's first answer, to be read on (an answer not known, None, raises: nothing is known)."""
+    return {"start": start, "end": start + length, "parts": list(got[0]), "total": got[1], "count": got[2],
+            "cut": got[3], "whole": not got[3]}
+
+
+async def _unread_gather(disk: str, volume: str, wanted: list[tuple[int, int]], state: dict[str, Any]) -> None:
+    """Asks cdexp for the ranges wanted, filling state: nothing until every first answer is known (state["held"],
+    one per run with unread-many, else the one span's), then each cut list read on, in place."""
+    if len(wanted) > 1 and await _declared(UNREAD_MANY_FEATURE):
+        held = []
+        for at in range(0, len(wanted), UNREAD_MANY_ASKED):
+            asked = wanted[at:at + UNREAD_MANY_ASKED]
+            got = await _unread_many(disk, volume, asked)
+            held += [_unread_held(a, n, one) for (a, n), one in zip(asked, got)]
+        state.update(held=held, many=True)
+    else:  # (no span to ask: min() of none raises, and nothing is known)
+        lo = min(a for a, _ in wanted)
+        length = max(a + n for a, n in wanted) - lo
+        state.update(held=[_unread_held(lo, length, await _unread_ask(disk, volume, lo, length))], many=False)
+    if len(wanted) > 1:  # one range's count and bytes are cdexp's own, cut list or not
+        left = [UNREAD_PAGES_MAX]
+        for one in state["held"]:
+            await _unread_on(disk, volume, one, left)
+
+
+def _joined(pieces: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Ranges [(offset, length)] in order, each byte once, joined where they touch or overlap."""
+    out: list[list[int]] = []
+    for a, n in sorted(pieces):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], a + n)
+        else:
+            out.append([a, a + n])
+    return [(a, b - a) for a, b in out]
+
+
 async def _image_unread(disk: str, volume: str, spans: list[tuple[int, int]], shown: int = UNREAD_RANGES_SHOWN
                         ) -> dict[str, Any] | None:
     """The image's unread bytes in a range's spans [(offset, length)] of a volume, or of the disk (volume ""), with
@@ -6533,37 +6666,37 @@ async def _image_unread(disk: str, volume: str, spans: list[tuple[int, int]], sh
     if not await _declared(UNREAD_ROUTE_FEATURE):
         return None
     wanted = [(a, n) for a, n in spans if n > 0]
-    try:  # (no span to ask: min() of none raises, and nothing is known)
+    state: dict[str, Any] = {}
+    try:
         async with asyncio.timeout(UNREAD_ROUTE_SECONDS):
-            lo = min(a for a, _ in wanted)
-            whole = await _unread_ask(disk, volume, lo, max(a + n for a, n in wanted) - lo)
-            if whole is None:
-                return {}
-            parts, total, count, cut = whole
-            partial = False
-            if not cut:  # each run's share of the span's parts, in the runs' order (one range: all of them)
-                parts = [(max(a, s), min(a + n, s + m) - max(a, s)) for a, n in wanted for s, m in parts
-                         if max(a, s) < min(a + n, s + m)]
-                total, count = sum(n for _, n in parts), len(parts)
-            elif len(wanted) > 1:
-                parts, total, count = [], 0, 0
-                for a, n in wanted[:UNREAD_RUNS_ASKED]:
-                    got = await _unread_ask(disk, volume, a, n)
-                    if got is None:
-                        return {}
-                    parts += got[0]
-                    total, count = total + got[1], count + got[2]
-                partial = len(wanted) > UNREAD_RUNS_ASKED
-    except Exception:  # noqa: BLE001 - a pointer only (a timeout too): a failure of the route is not known, and never fails the call
+            await _unread_gather(disk, volume, wanted, state)
+    except Exception:  # noqa: BLE001 - a pointer only (a timeout too): a failure of the route is not known
+        pass  # never the call's failure; one while a cut list was read on leaves what the first answers gave
+    held = state.get("held")
+    if held is None:
         return {}
+    if len(wanted) == 1:
+        parts, total, count, whole, exact = held[0]["parts"], held[0]["total"], held[0]["count"], True, True
+    else:
+        whole = all(one["whole"] for one in held)
+        if state["many"]:
+            pieces, total, exact = [part for one in held for part in one["parts"]], sum(one["total"] for one in held), True
+        else:  # each run's share of the span's parts
+            pieces = [(max(a, s), min(a + n, s + m) - max(a, s)) for a, n in wanted for s, m in held[0]["parts"]
+                      if max(a, s) < min(a + n, s + m)]
+            total, exact = sum(n for _, n in pieces), whole
+        parts = _joined(pieces)
+        count = len(parts)
     if not total:
         return {}
-    return {("unread_bytes_at_least" if partial else "unread_bytes"): total,
+    return {("unread_bytes" if exact else "unread_bytes_at_least"): total,
             "unread_ranges": [{"offset": a, "length": n} for a, n in parts[:shown]],
-            "unread_range_count": count, "image_unread_note": IMAGE_UNREAD_NOTE}
+            ("unread_range_count" if whole else "unread_range_count_at_least"): count,
+            "image_unread_note": IMAGE_UNREAD_NOTE}
 
 
-UNREAD_ITEM_KEYS = ("unread_bytes", "unread_bytes_at_least", "unread_range_count")  # a cdexp_hash_ranges item's
+UNREAD_ITEM_KEYS = ("unread_bytes", "unread_bytes_at_least", "unread_range_count",  # a cdexp_hash_ranges item's
+                    "unread_range_count_at_least")
 
 
 async def _range_unread(disk: str, volume: str, spans: list[tuple[int, int]]) -> dict[str, Any]:
@@ -12638,10 +12771,14 @@ ANALYSIS_HELP["nonzero-map"] = (  # backlog item 12
 _help_more("nonzero-map", (  # cdexp 167368b (feature nonzero-live), adopted with the 2026-11-13 work
     "live (true or false; feature nonzero-live, refused without it): each run also gives live_bytes, the bytes of it "
     "that live files' extents take, a file's blocks whole (so the slack after its end is live), with live folders' "
-    "own blocks on NTFS, UDF, ext and XFS (ext from cdexp 8302027, XFS from d6f6a47; on FAT, exFAT and HFS+ only "
-    "files', so folders' blocks are in no live file there; on APFS cdexp places no file, so with d6f6a47+ live_bytes "
-    "is null and summary.live false with live_not_available, and no live is offered there), from the owner analysis's table, and the summary live_bytes, "
-    "not_live_bytes and files_not_located; checked by cdexp on FAT only. It needs the volume's index (cdexp answers "
+    "own blocks on NTFS, UDF, ext and XFS (ext from cdexp 8302027, XFS from d6f6a47), and on FAT and exFAT where "
+    "cdexp declares fat-folders-live (56881b9+; without it only files' count there, so folders' clusters are in no "
+    "live file). HFS+ and APFS folders have no blocks of their own, so files' are all there is to count there (HFS+ "
+    "not checked by cdexp against an independent walk). APFS files are placed where cdexp declares apfs-extents "
+    "(382a1f8+; an APFS file compressed inside its own attribute has no place, and on an encrypted volume the places "
+    "are of the encrypted bytes); without it no live is offered on APFS, and a cdexp that places no file there says "
+    "live_bytes null and summary.live false with live_not_available (d6f6a47+). They come from the owner analysis's "
+    "table, with the summary live_bytes, not_live_bytes and files_not_located. It needs the volume's index (cdexp answers "
     "not_indexed without it), and its first use on a volume builds that table from every indexed entry's runs, so it "
     "takes longer than the map alone (and again once a volume's table is rebuilt by a newer cdexp). not_live_bytes is not all remnants: the file system's own structures that are not "
     "files (boot sectors, bitmaps, inode tables, journals), deleted files' data, folders' blocks where they do not "
@@ -12671,6 +12808,9 @@ for _kind in UNREAD_COUNTED_KINDS:
         "row's sha256, and a hash or export of its runs, is of those zeros, never the file's; null where the image "
         "keeps no such record. The finished job counts those rows (unread_bytes_rows), cdexp_job_results marks them "
         "(unread_bytes_shown), and cdexp_match_hashes keeps their groups out of groups_across_jobs."))
+    _help_more(_kind, (  # backlog item 79 (cdexp f24224f, feature recovery-unread-rows)
+        "With recovery-unread-rows (cdexp f24224f+) the finished job's summary.rows_with_unread_bytes counts them "
+        "itself, over every row, and unread_bytes_rows is that count; absent where the image keeps no such record."))
 _help_more("doc-meta", (
     "cdexp 452ecab+: an editing_time Office stored as a negative total wrapped in 32 bits is shown as that negative "
     "number of minutes, and said (the clock was earlier at a save than when the editing began, or the property was "
@@ -13063,12 +13203,26 @@ NONZERO_LIVE_COST_NOTE = ("live needs the volume's index, and its first use on a
 # live has null live fields, and its summary live false and live_not_available (the fs_type, or "no file system"). A
 # cdexp before d6f6a47 gave every run 0 live bytes there instead, which says the opposite of what is known. So no live
 # offer on APFS, nor from a map whose summary says live_not_available, and not_recovered gives no live bounds there.
+# Backlog item 77 (cdexp 382a1f8: APFS files' places, from their file extent records; feature apfs-extents, declared
+# from 50f94aa): where cdexp declares apfs-extents, APFS is a file system like the others here (the offer, the bounds,
+# no live_note). Without the feature nothing changes: a cdexp from 382a1f8 to before 50f94aa places APFS files and
+# cannot say so, and is treated as one that does not, so the note claims no version: only that this server cannot tell.
+# summary.live_not_available still decides wherever cdexp gives it.
 NO_FILE_PLACES = frozenset({"apfs"})
-NONZERO_LIVE_UNPLACED_NOTE = ("live_note: this volume's file system is one whose reader in cdexp gives no file's place "
-                              "on the volume (APFS), and this map's summary does not say live_not_available (a cdexp "
-                              "before d6f6a47): its live_bytes of 0 and its not_live_bytes are not findings, since no "
-                              "file was located at all, not none found in the runs. not_recovered gives no live bounds "
-                              "for it")
+APFS_EXTENTS_FEATURE = "apfs-extents"
+FAT_FOLDERS_FEATURE = "fat-folders-live"  # cdexp 56881b9: FAT and exFAT folders' own clusters count as live
+NONZERO_LIVE_UNPLACED_NOTE = ("live_note: this volume's file system is APFS, this cdexp does not declare apfs-extents "
+                              "(that it places APFS files on the volume), and this map's summary does not say "
+                              "live_not_available: this server cannot tell whether any file was located. A cdexp that "
+                              "located none gave live_bytes 0 for every run, which is not none found in the runs. So "
+                              "do not report this map's live_bytes and not_live_bytes as findings: update cdexp and "
+                              "run the map again. not_recovered gives no live bounds for it")
+
+
+async def _no_file_places(fs_type: Any) -> bool:
+    """Whether fs_type is a file system this cdexp is not known to place files on: APFS (NO_FILE_PLACES) unless cdexp
+    declares apfs-extents (features not read: not declared)."""
+    return fs_type in NO_FILE_PLACES and not await _declared(APFS_EXTENTS_FEATURE)
 
 
 def _nonzero_live_numbers(summary: Any) -> dict[str, int] | None:
@@ -13162,7 +13316,39 @@ async def _shares_extents(disk: str, volume: str) -> bool:
     return await _fs_type(disk, volume) in SHARED_EXTENT_FS
 
 
-async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/", logical: bool = False) -> int:
+def _shared_off(files: dict[str, tuple[int, int, list[str] | None]]) -> int:
+    """Backlog item 78: what a whole-volume side's excluded files take off the volume where files can share extents,
+    from find's allocated and shared (files: path -> (allocated, shared_bytes, its sharers' paths where every one of
+    them is excluded too and the list is whole, else None)). A lower bound on the volume's bytes that only excluded
+    live entries hold, so the volume less it stays an upper bound on what the diff reads:
+    - every file's bytes that no other live entry holds (allocated less shared_bytes, never under 0): they are in
+      that one excluded file only, and no two files' such bytes are the same bytes;
+    - and, for files whose every sharer is excluded too ("closed": all their bytes are held by excluded entries only),
+      grouped by who shares with whom, one file of each group whole (the one that adds most: the lesser of its
+      allocated and its shared_bytes more than the first rule gave it). Its bytes are not the other members' unshared
+      bytes, and two closed files of different groups share none (each one's list of sharers is whole)."""
+    total = sum(max(0, size - held) for size, held, _ in files.values())
+    closed = {path for path, (_, _, sharers) in files.items() if sharers is not None}
+    group = {path: path for path in closed}
+
+    def top(path: str) -> str:
+        while group[path] != path:
+            path = group[path]
+        return path
+
+    for path in closed:
+        for other in files[path][2]:  # type: ignore[union-attr] - a closed file's sharers are a list
+            if other in closed:
+                group[top(other)] = top(path)
+    most: dict[str, int] = {}
+    for path in closed:
+        size, held, _ = files[path]
+        most[top(path)] = max(most.get(top(path), 0), min(size, held))
+    return total + sum(most.values())
+
+
+async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/", logical: bool = False,
+                          deleted: bool = False) -> int:
     """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
     each shows them; 0 where none is known. Backlog item 11: where cdexp declares find-allocated, each file's
     allocated (the bytes its runs take on the volume, which is what hashing it reads), asked for only in these finds,
@@ -13174,12 +13360,21 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     bring the estimate under what the diff reads. Backlog item 53: logical, the same for a whole-volume side sized by
     cdexp's total for "/" (a sum of logical sizes too)."""
     head = "" if root == "/" else root.rstrip("/")
+    shared = False
     if not head and not logical and await _shares_extents(disk, volume):
         # Backlog item 48: there a clone (APFS's cp -c, a reflink) is a file of its own, with its own ref, whose
-        # extents another file holds too, and find says nothing of it: taken off per file, two excluded clones of one
-        # file would take its bytes off the volume twice, below what the diff reads. Nothing is taken off.
-        return 0
-    allocated = not head and not logical and await _declared(FIND_ALLOCATED)
+        # extents another file holds too: taken off per file, two excluded clones of one file would take its bytes
+        # off the volume twice, below what the diff reads. Backlog item 78: where cdexp declares find-shared, each
+        # find also asks shared (cdexp 50f94aa: the file's bytes that other live entries hold too, and who), and
+        # _shared_off takes off only what excluded entries alone hold. Nothing is taken off without the feature; nor
+        # where the volume's extent table is not built (409 extents_not_built: only the owner analysis builds it, and
+        # this gate never starts one); nor, with deleted, on a file system whose deleted entries cdexp indexes (shared
+        # counts live entries only, and the diff then hashes deleted files whose extents may be an excluded file's).
+        if not await _declared(FIND_SHARED) \
+                or (deleted and await _fs_type(disk, volume) not in NO_DELETED_FS):
+            return 0
+        shared = True
+    allocated = not head and not logical and await _declared(FIND_ALLOCATED)  # (a cdexp with find-shared has it)
     # Review of the 2026-11-12 backlog work: (1) allocated makes cdexp read each listed file's runs (one record read a
     # row, under the volume's lock), so it is asked only of a find narrower than every file of the volume ("*" under
     # "/", which a real volume's 5000-row limit always cuts off and whose answer is then thrown away); such a wide find,
@@ -13189,12 +13384,14 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     deadline = time.monotonic() + DIFF_EXCLUDES_SECONDS
     answers: dict[tuple[str, str], Any] = {}
     taken: dict[str, int] = {}
+    files: dict[str, tuple[int, int, list[str] | None]] = {}
+    tests = [_exclude_test(x) for x in excludes] if shared else []  # every pattern: what the diff leaves out
     for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
         under, name = _exclude_find(pattern)
         excluded = _exclude_test(pattern)
         where = (head + under).rstrip("/") or "/" if head else under
         wide = where == "/" and name == "*"
-        extra = {"allocated": 1} if allocated and not wide else None
+        extra = ({"allocated": 1, "shared": 1} if shared else {"allocated": 1}) if allocated and not wide else None
         if (where, name) not in answers:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -13203,7 +13400,9 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
                 async with asyncio.timeout(left):
                     answers[(where, name)] = await _select(disk, volume, name, "exclude", where, ["file"], "",
                                                            extra=extra)
-            except Exception:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
+            except Exception as exc:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
+                if getattr(exc, "code", None) == EXTENTS_NOT_BUILT:  # (only a find that asked shared is refused so)
+                    return 0  # no table: every find would say so
                 answers[(where, name)] = None
         found = answers[(where, name)]
         if found is None:
@@ -13218,10 +13417,17 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
                 continue
             if head and not path.startswith(head + "/"):
                 continue  # not under the folder: not in what cdexp's total counts
-            if excluded(path[len(head):] if head else path):
+            if shared:
+                held = _taken_off(r.get("shared_bytes"))  # null (not in the index): nothing taken off
+                if held is not None and excluded(path):
+                    sharers = r.get("shared_with")
+                    whole = _taken_off(r.get("shared_with_more")) == 0 and isinstance(sharers, list) and all(
+                        isinstance(other, str) and any(test(other) for test in tests) for other in sharers)
+                    files[path] = (size, held, sharers if whole else None)  # each name is an entry: by path
+            elif excluded(path[len(head):] if head else path):
                 ref = r.get("ref")
                 taken["ref:" + str(ref) if ref is not None and not isinstance(ref, bool) else "path:" + path] = size
-    return sum(taken.values())
+    return _shared_off(files) if shared else sum(taken.values())
 
 
 async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | None:
@@ -13475,7 +13681,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         gones.append(gone)
         shorts.append(short)
         capped.append(cap)
-    left_out = [await _excluded_bytes(d, v, excludes) if excludes and root == "/" and folder is None else 0
+    left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")))
+                if excludes and root == "/" and folder is None else 0
                 for (d, v), root, folder in zip(sides, roots, in_folder)]
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
@@ -14708,6 +14915,11 @@ PHASES_KEPT = 256
 # tagged job ID -> the stretch of its progress this server is following: key (what is counted, and of what), phase,
 # t0 and u0 (when and where this server first saw it), last (the latest count), total, fell (a stretch ended before it)
 _phases: dict[str, dict[str, Any]] = {}
+ESTIMATE_BUSY_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: the time this job has run, less the time its "
+                      "reads waited out an outage of the source (cdexp's busy_seconds), times what cdexp's progress "
+                      "says is left over what it says is done, as if the rest went at the pace so far with no wait. "
+                      "Another outage adds its whole wait, and work that went on during a wait makes it err short; "
+                      "cdexp_job_status again gives a newer one")
 ESTIMATE_PACE_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: this phase's pace between this server's first "
                       "read of it and now, as if the rest went at that pace. It can be far off where the pace changes "
                       "(a read that waits out an outage, zero-filled or compressible stretches that read faster); "
@@ -14840,10 +15052,18 @@ def _time_left(job: Any) -> dict[str, Any]:
     if state is not None and state["fell"]:  # backlog item 71: never across a fraction that fell
         left = _segment_left(state, now)
         return {"estimated_seconds_left": left, "estimate_note": ESTIMATE_RESTART_NOTE} if left is not None else {}
-    elapsed = now - started
+    # Backlog item 78 (cdexp 50f94aa, feature job-busy-seconds): the job's time less the time a read of it waited
+    # out an outage, where cdexp gives it (a number of at least 0, never a boolean). A wait is no work: the time from
+    # started counts it as if the rest would wait as long, in proportion.
+    busy = job.get("busy_seconds")
+    given = isinstance(busy, (int, float)) and not isinstance(busy, bool) and busy >= 0  # NaN fails it too
+    elapsed = busy if given else now - started
     if not (ESTIMATE_MIN_PROGRESS <= progress < 1) or elapsed < ESTIMATE_MIN_SECONDS:
         return {}
-    return {"estimated_seconds_left": round(elapsed * (1 - progress) / progress), "estimate_note": ESTIMATE_NOTE}
+    waited = job.get("outage_waited_seconds")  # with the feature, while the job runs too; absent: no read waited
+    less = given and isinstance(waited, (int, float)) and not isinstance(waited, bool) and waited > 0
+    return {"estimated_seconds_left": round(elapsed * (1 - progress) / progress),
+            "estimate_note": ESTIMATE_BUSY_NOTE if less else ESTIMATE_NOTE}
 
 
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
@@ -16204,7 +16424,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out = {**_read_failures(job, page.get("summary")), **_unread_note(analysis, page.get("summary"), job),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
-           **await _row_counts(str(job.get("id")), analysis, rows, page.get("total")), **out}  # round 36, items 1-2
+           **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
+           **out}  # round 36, items 1-2
     if out.get("same_as_copies") and "login_names_note" in out:  # its where then keeps each visit once
         out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
@@ -16415,22 +16636,22 @@ def _uncovered(runs: list[tuple[int, int]], covered: list[tuple[int, int]]) -> l
 
 async def _live_unplaced(disk: Any, volume: Any, summary: Any) -> bool:
     """Whether a nonzero-map's live counts say nothing of its runs (backlog item 69): its summary says
-    live_not_available, or live false, or the volume's file system is one cdexp places no file on (a cdexp before
-    d6f6a47 gave 0 live bytes there)."""
+    live_not_available, or live false, or the volume's file system is one this cdexp is not known to place files on
+    (_no_file_places: a cdexp before d6f6a47 gave 0 live bytes there)."""
     if isinstance(summary, dict) and ("live_not_available" in summary or summary.get("live") is False):
         return True
     try:
-        return await _fs_type(disk, volume) in NO_FILE_PLACES
+        return await _no_file_places(await _fs_type(disk, volume))
     except Exception:  # noqa: BLE001 - a file system not known is not one cdexp places no file on
         return False
 
 
 async def _live_unplaced_note(disk: Any, volume: Any, summary: Any) -> dict[str, str]:
-    """NONZERO_LIVE_UNPLACED_NOTE for a map run with live (live_bytes in its summary) on a volume cdexp places no file
-    on, whose summary lacks live_not_available (a cdexp before d6f6a47); {} otherwise, or on an error."""
+    """NONZERO_LIVE_UNPLACED_NOTE for a map run with live (live_bytes in its summary) on a volume this cdexp is not
+    known to place files on (_no_file_places), whose summary lacks live_not_available; {} otherwise, or on an error."""
     try:
         if isinstance(summary, dict) and "live_bytes" in summary and "live_not_available" not in summary \
-                and await _fs_type(disk, volume) in NO_FILE_PLACES:
+                and await _no_file_places(await _fs_type(disk, volume)):
             return {"live_note": NONZERO_LIVE_UNPLACED_NOTE}
     except Exception:  # noqa: BLE001 - a note only
         pass
@@ -16497,7 +16718,8 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
                     compared[key] = _number(summary.get(key))
         out = {"not_recovered": {**found, "compared": compared}, "not_recovered_note": NOT_RECOVERED_NOTE}
         if "not_live" in found:
-            out["not_live_note"] = NOT_LIVE_NOTE
+            out["not_live_note"] = NOT_LIVE_NOTE.format(
+                folders=NOT_LIVE_FOLDERS[await _declared(FAT_FOLDERS_FEATURE)])
         _keep_not_recovered((map_id, jobs), out)
         return out
     except Exception:  # noqa: BLE001 - a pointer only
@@ -16516,10 +16738,18 @@ NOT_LIVE_NOTE = ("not_recovered.not_live: of the bytes not_recovered counts, tho
                  "each map row lists where its parts in no live file lie (not_live), and a run whose list is whole "
                  "is exact (runs_by_ranges counts them); a list cut at 256 ranges keeps the bounds. Each listed run's "
                  "live_bytes is its count where that is known, else null. Bytes in no live file are not all "
-                 "remnants: file system structures and the zero gaps a run joins across are among them, and a folder's "
-                 "own blocks on FAT, exFAT and HFS+ (and on ext before cdexp 8302027, XFS before d6f6a47), where only files' "
-                 "blocks count as live: there not_live is an upper bound that includes them. A file's blocks count "
-                 "whole, so the slack after its end is live, not in not_live")
+                 "remnants: file system structures and the zero gaps a run joins across are among them. {folders} "
+                 "HFS+ and APFS folders have no blocks of their own, so only files' count there (HFS+ not checked by "
+                 "cdexp against an independent walk). A file's blocks count whole, so the slack after its end is "
+                 "live, not in not_live")
+# Backlog item 77 (cdexp 56881b9, feature fat-folders-live): by whether cdexp declares it (False, True).
+NOT_LIVE_FOLDERS = {
+    False: ("A folder's own blocks are among them on FAT and exFAT (this cdexp does not declare fat-folders-live, so "
+            "only files' clusters count as live there), and on ext before cdexp 8302027 and XFS before d6f6a47: "
+            "there not_live is an upper bound that includes them."),
+    True: ("A live folder's own blocks count as live on NTFS, UDF, ext, XFS, FAT and exFAT (FAT12 and FAT16's root "
+           "directory region too), so they are not among them."),
+}
 
 
 def _map_live(rows: list[Any]) -> dict[tuple[int, int], int] | None:
@@ -17302,7 +17532,7 @@ def _unread_row(row: Any) -> bool:
     return isinstance(row, dict) and bool(_unread_bytes(row.get("unread_bytes")))
 
 
-async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -> dict[str, Any]:
+async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, summary: Any = None) -> dict[str, Any]:
     """For a finished clock-changes, browser-history or pcap job: clock_jumps (large jumps forward and back, and
     Security 4616 records), login_names or form_posts, with its note, where the count is not nothing (*_at_least
     where not every row could be read); {} otherwise."""
@@ -17369,7 +17599,11 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any) -
         if not (groups and declared):
             return {}
         return {"bin_emptied" + suffix: groups, "bin_emptied_note": BIN_EMPTIED_NOTE}
-    # Backlog item 73: a recovery job counts type_mismatches and unread_bytes_rows, each given where not nothing
+    # Backlog item 73: a recovery job counts type_mismatches and unread_bytes_rows, each given where not nothing.
+    # Backlog item 79: where the job's summary counts its rows with unread bytes itself (_summary_unread), that count
+    # is the one given (_unread_other: every row, not the first JOB_ROWS_READ_MAX), and this one is left out.
+    if _summary_unread(analysis, summary) is not None:
+        counts = {name: n for name, n in counts.items() if name != "unread_bytes_rows"}
     return {key: value for name, n in counts.items() if n
             for key, value in ((name + suffix, n), (ROW_COUNT_NOTE_KEYS.get(name, f"{name}_note"), ROW_COUNT_NOTES[name]))}
 

@@ -83,7 +83,8 @@ def test_unread_bytes_are_a_count_above_0(value, n):
     ("udf-history", {"rows_with_unread_bytes": 0}, False),
     ("udf-history", {"rows_with_unread_bytes": True}, False),
     ("udf-history", {}, False),
-    ("fat-orphans", {"rows_with_unread_bytes": 2}, False),
+    ("fat-orphans", {"rows_with_unread_bytes": 2}, True),  # backlog item 79 (cdexp f24224f): its summary's too
+    ("journal", {"rows_with_unread_bytes": 2}, False),
 ])
 def test_the_job_says_how_many_rows_hold_unread_sectors(analysis, summary, given):
     out = srv._unread_note(analysis, summary)
@@ -493,6 +494,7 @@ def test_a_map_saying_live_is_not_available_offers_no_live(summary, numbers):
 
 @pytest.mark.parametrize("fs_type, has", [("apfs", False), ("ntfs", True), ("xfs", True), (None, True)])
 async def test_the_locatable_need_is_every_file_system_but_apfs(monkeypatch, fs_type, has):
+    _declares(monkeypatch)  # a cdexp that does not declare apfs-extents (backlog item 77: with it, APFS too)
     _generation(monkeypatch)
     _fs(monkeypatch, fs_type)
     assert await srv._volume_check("pc", "1", "locatable") is has
@@ -543,6 +545,7 @@ async def test_a_broken_file_system_lookup_keeps_the_bounds(monkeypatch):
     (None, "apfs", False),
 ])
 async def test_an_older_cdexps_live_0_on_apfs_is_said_to_be_no_finding(monkeypatch, summary, fs_type, noted):
+    _declares(monkeypatch)  # no apfs-extents (backlog item 77)
     _fs(monkeypatch, fs_type)
     out = await srv._live_unplaced_note("pc", "1", summary)
     assert out == ({"live_note": srv.NONZERO_LIVE_UNPLACED_NOTE} if noted else {})
@@ -563,8 +566,8 @@ async def test_the_note_rides_on_the_finished_map_and_its_first_page(call, monke
 
 def test_the_map_help_says_where_folders_count_live():
     help_ = srv.ANALYSIS_HELP["nonzero-map"]
-    assert "NTFS, UDF, ext and XFS" in help_ and "on FAT, exFAT and HFS+ only files'" in help_
-    assert "live_not_available" in help_ and "no live is offered there" in help_
+    assert "NTFS, UDF, ext and XFS" in help_ and "without it only files' count there" in help_  # item 77: FAT, exFAT
+    assert "live_not_available" in help_ and "no live is offered on APFS" in help_
 
 
 # -- 70: pages within the budget; one .lnk listing ------------------------------------------------------------------------
