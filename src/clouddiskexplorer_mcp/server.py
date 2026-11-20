@@ -2007,7 +2007,8 @@ async def cdexp_ls(
     On ext (feature ext-deleted-entries, cdexp 26779b6+) the entries end with the deleted names the folder's own
     directory blocks still hold, deleted and carved (what is known): ref is the inode where it is a deleted one, else
     null (in use by another file, or live here under another name: renamed, or a deleted file's number given again;
-    the entries alone do not say which). They page with offset and limit like the rest (cdexp 34eda16+ pages them
+    the entries alone do not say which). On XFS (cdexp 759d82d+) the same, but ref and size are null and no inode is
+    given (xfs_slack_rows says so). They page with offset and limit like the rest (cdexp 34eda16+ pages them
     itself; with an older cdexp this server places them), and note says how many there are. With cdexp 52aa865+ total
     counts them on every page past the indexed entries (total_at_least where cdexp capped them), slack_state says
     whether the folder's blocks were read, and not_read comes from cdexp's own flag."""
@@ -2035,6 +2036,7 @@ async def cdexp_ls(
         page, next_offset = _page(rows, offset, limit, full, fields)
         stop = _budget_stop(len(page), len(rows[offset:offset + limit]))
         total = len(rows)
+        shown = rows[offset:offset + len(page)]  # the rows the page shows (rows holds every deleted one found)
     else:
         rows, headers = await client.get(*segments, params={"path": path, "deleted": deleted == "include",
                                                             "limit": limit, "offset": offset, **typed})
@@ -2042,6 +2044,7 @@ async def cdexp_ls(
             # A file's path: cdexp answers with the entry itself, whatever the offset.
             page, next_offset, total = _fit([_shape(rows[0], full, fields)]), None, 1
             stop = {}
+            shown = rows[:1]
         else:
             if headers.get("X-Cdexp-Truncated") != "1" and any(r.get("carved") for r in rows) \
                     and not await _declared(LS_SLACK_PAGED):
@@ -2054,11 +2057,12 @@ async def cdexp_ls(
             next_offset = offset + len(page) if more else None
             # Past the end (an offset beyond the last entry) the count is not known from this page.
             total = None if more or (not rows and offset) else offset + len(page)
+            shown = rows[:len(page)]
     counted = (_slack_counts(headers, deleted == "include")
                if any(headers.get(h) is not None for h in SLACK_HEADERS) and await _declared(LS_SLACK_COUNTS) else {})
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
-           **_shared_inodes(rows[:len(page)]),
+           **_shared_inodes(shown), **await _xfs_slack(shown, disk, volume),
            **await _burn_note_at(rows, disk, volume),
            **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
@@ -2100,6 +2104,7 @@ EXT_ENTRIES_FEATURE = "ext-deleted-entries"
 # Backlog item 23 (cdexp 34eda16): the slack names take the offsets after the indexed entries, no page holds more than
 # limit, and X-Cdexp-Truncated is 1 while more follow; `_past_slack` is the workaround for a cdexp without it.
 LS_SLACK_PAGED = "ls-slack-paged"
+XFS_SLACK_FEATURE = "xfs-slack-names"  # backlog item 85, cdexp 759d82d
 # cdexp's ls note on the slack names, always at the note's end (cdexp joins "FOLDER NOTE; SLACK NOTE", and gives the
 # count alone where the folder has no note): cli.ext_slack_entries' cap or read error (str(exc)[:200]), or the count.
 # Matched whole (fullmatch) on what follows a "; ", or on the whole note.
@@ -2384,6 +2389,37 @@ def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
     n = sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("ext_recovery"), dict)
             and (_taken_off(r["ext_recovery"].get("inode_names")) or 0) > 1)
     return {"shared_inode_rows": n, "shared_inode_note": SHARED_INODE_NOTE} if n else {}
+
+
+# Backlog item 85 (cdexp 759d82d, feature xfs-slack-names): on XFS, ls of a live folder kept in blocks ends with the
+# deleted names left in the free regions of its directory blocks, paged and counted as ext's (X-Cdexp-Indexed,
+# X-Cdexp-Slack-Names, X-Cdexp-Slack-State). Unlike ext's, cdexp's API row carries no carved and no inode number (its
+# entry_json gives carved and ext_recovery on ext only; the number stays in cdexp's own index-row JSON), ref and size are
+# null, and the times are the inode's while it is free with extents (the last file to hold that number), else null; the
+# path is in no index, so cdexp_stat and cdexp_read_file of it answer not found. Counted here (the rows only, never a
+# name), with fixed words. A cdexp without the feature gives no deleted row on XFS (its index lists live entries only).
+XFS_SLACK_NOTE = ("xfs_slack_rows counts the deleted entries on this page with ref and size null: on XFS these are "
+                  "names left in the free regions of this folder's own directory blocks, after its indexed entries. "
+                  "cdexp gives no inode number or contents for them here, and their paths are in no index, so "
+                  "cdexp_stat or cdexp_read_file of one answers not found, which does not mean the name was never "
+                  "there. Their times, where given, are the free inode's, as the last file to hold its number left "
+                  "them, so they may be another file's. cdexp_run_analysis kind xfs-deleted lists the volume's free "
+                  "inodes that keep their extents, with names, and reads a free inode's old blocks while they are free")
+
+
+async def _xfs_slack(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
+    """xfs_slack_rows and XFS_SLACK_NOTE where rows hold deleted entries with ref null and no carved on an XFS volume;
+    {} otherwise, and never the reason a call fails. The file system is asked only when such a row is there."""
+    n = sum(1 for r in rows if isinstance(r, dict) and r.get("deleted") and r.get("ref") is None
+            and not r.get("carved"))  # ext's slack rows carry carved: no request for them
+    if not n:
+        return {}
+    try:
+        if await _fs_type(disk, volume) != "xfs":
+            return {}
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+    return {"xfs_slack_rows": n, "xfs_slack_note": XFS_SLACK_NOTE}
 
 
 def _mail_note(rows: list[Any]) -> dict[str, str]:
@@ -5211,6 +5247,13 @@ NO_DELETED_REISERFS_NOTE = ("cdexp's index of ReiserFS 3.6 lists live entries on
 # ext has its own (cdexp a91f4c8): round 15's agent tried find first.
 NO_DELETED_EXT_NOTE = NO_DELETED_NOTE + ("; on ext, cdexp_run_analysis kind ext-deleted lists deleted inodes, with their "
                                          "names and earlier extents from the journal")
+# Backlog item 85: XFS has its own where cdexp declares xfs-deleted (c8cb279), and with xfs-slack-names (759d82d) ls
+# lists the deleted names a folder's directory blocks still hold, which find (the index) never does.
+NO_DELETED_XFS_NOTE = NO_DELETED_NOTE + ("; on XFS, cdexp_run_analysis kind xfs-deleted lists the free inodes that "
+                                         "keep their extents, with names, and reads a free inode's old blocks while "
+                                         "they are free")
+NO_DELETED_XFS_LS = ("; cdexp_ls of a folder also lists the deleted names left in its directory blocks, after its "
+                     "indexed entries (a folder kept in its inode keeps none)")
 # NTFS lists deleted entries from MFT records not in use, but a deleted file's record is soon reused (round 16).
 NO_DELETED_NTFS_NOTE = ("no MFT record not in use matches: a deleted file's record is often reused soon after, which "
                         "leaves no deleted entry to find. cdexp_run_analysis kind journal ($UsnJrnl: FILE_DELETE and "
@@ -5341,6 +5384,8 @@ async def cdexp_find(
         fs_type = await _fs_type(disk, volume)
         features = await _features() or []
         result["deleted_note"] = (NO_DELETED_EXT_NOTE if fs_type == "ext" and "ext-deleted" in features else
+                                  NO_DELETED_XFS_NOTE + (NO_DELETED_XFS_LS if XFS_SLACK_FEATURE in features else "")
+                                  if fs_type == "xfs" and "xfs-deleted" in features else
                                   NO_DELETED_F2FS_NOTE if fs_type == "f2fs" and "f2fs-deleted" in features else
                                   NO_DELETED_REISERFS_NOTE if fs_type == "reiserfs" and "reiserfs-deleted" in features
                                   else NO_DELETED_NOTE)

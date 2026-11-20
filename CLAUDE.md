@@ -40,7 +40,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `f24224f` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `759d82d` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 - **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
   edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
@@ -3244,6 +3244,65 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: a deleted entry's clusters that an excluded live file now holds (NTFS, FAT, exFAT: the diff with
     `deleted` hashes it) are still taken off with that file (backlog item 86); a FAT cross-link (corruption) is two
     entries sharing clusters, read as one name each; NTFS metafiles (one name by design) are not special-cased.
+- **Backlog (2026-11-19): XFS slack names, and deleted entries under excluded files** (backlog items 85 and 86; cdexp
+  759d82d; `tests/test_items8586.py`; 16 mutants (14 of item 85, 2 of the existing guards item 86 rests on), all killed
+  in the first run, none equivalent or missing; the script is `items8586/mutate.py` in the session scratchpad, run on a
+  copy of the repository).
+  - **85, checked in cdexp first** (its code at 759d82d, and its API run from a pin on its xfs-deleted fixture): on XFS,
+    ls of a live folder kept in blocks ends with the deleted names in its directory blocks' free regions, paged within
+    limit and counted by the same three headers as ext (X-Cdexp-Indexed 598, X-Cdexp-Slack-Names 2, Slack-State read
+    on /leaf); the note ends "(xfs-deleted reads its old blocks)"; the cap note is "more deleted names than 4096: the
+    rest are not listed" (no directory-block count); a short-form folder gives none (Slack-Names 0). **What the brief
+    had wrong: the API row has no carved and no inode.** cdexp's `inode`, `inode_low32` and carved text are in its
+    index row's ntfs JSON, which `entry_json` lifts to the API only on FAT, ext and UDF, so an XFS slack row is path,
+    deleted true, ref and size null, the times (the free inode's, or null) and nothing else; and cdexp_stat of its path
+    answers 404 not_found (no `unread`). Asked of CDE (below).
+  - **What changed.** `_xfs_slack` (on cdexp_ls): rows the page shows that are deleted, with ref null and no carved
+    (ext's always carry carved, so no request for them) are counted where `_fs_type` says xfs: `xfs_slack_rows` and
+    XFS_SLACK_NOTE (fixed words: names left in this folder's directory blocks; no inode or contents given; their paths
+    in no index, so not found from cdexp_stat or cdexp_read_file is not an absence; times the free inode's, maybe
+    another file's; xfs-deleted lists free inodes that keep their extents and reads their old blocks). Asked only when
+    such a row is on the page; a failure gives nothing. cdexp_find's deleted "only" on XFS gives NO_DELETED_XFS_NOTE
+    (xfs-deleted) where declared, plus NO_DELETED_XFS_LS (ls lists a folder's deleted names; find never does) where
+    xfs-slack-names is: it had said only "search the raw bytes". The ls description names XFS. **Found on the way:**
+    with deleted "only", shared_inode_rows (item 55) read the scan's first rows, not the page's (`shown` now; the case
+    failed before: offset 1 counted the first row's shared inode).
+  - **Checked and not changed (each would duplicate what is there).** `_past_slack` runs only without ls-slack-paged,
+    which every cdexp with xfs-slack-names declares, and keys on carved, which XFS rows lack. `_slack_counts`, total,
+    total_at_least and slack_state read cdexp's headers with no file system test: XFS's are read as ext's (tested).
+    **SLACK_NOTE_FORM takes no XFS form, decided:** the matcher is reached only where X-Cdexp-Unread is not "1" and
+    unread-flag is not declared, and the only cdexp that writes XFS notes sends the flag on every ls answer (its
+    `told["X-Cdexp-Unread"]`, a test reads it), so an XFS cap form there would be dead; the security fix's guarantee
+    holds through the flag: CRAFTED folder names under three XFS tails, with features and without, give not_read true
+    (`_before_slack_note` and SLACK_NOTE_TAIL, named in the brief, were removed by that fix). The count form never
+    follows "; " (cdexp gives it only where the folder has no other note). Per-file offers: `_per_file_paths` reads live
+    rows only (tested again with XFS rows: none). `_shape`, `_typed_fields`, `_brief`: no XFS field to show. Empty-root
+    notes are FAT's and exFAT's. `_ls_parses` (item 56) still reads XFS ls as not parsing: it matters only without
+    parse-thread-safe, which every cdexp with xfs-slack-names declares. free-search, owner links and doc-meta's ext
+    tests are about other kinds.
+  - **86, measured: no failing case; nothing changed.** cdexp reads a deleted FAT entry's clusters only where every one
+    of the run is free in the first FAT (fatdeleted.run_is_free over the whole run; "clusters in use again" otherwise),
+    and an exFAT one only while the allocation bitmap marks each cluster free (exfat._still_free); a live file's
+    clusters are never free, so a deleted entry the diff hashes never reads an excluded live file's bytes there. Shown
+    with cdexp's own reader on a crafted FAT12 image (a deleted entry naming X.BIN's clusters: not read, "its clusters
+    are held now by /X.BIN"; one on a free cluster: read), a test. NTFS does read a deleted record's runs wherever they
+    point, but there (and on UDF, ReFS and any file system not known) `_excluded_bytes` already takes nothing off with
+    deleted: items 78 and 81 use shared only without deleted where deleted entries are indexed, and nothing else takes
+    a file off outside FAT, exFAT and ext (whose index lists no deleted entry). Tests pin both; two mutants of those
+    guards are killed. cdexp's logical totals (diff-root) count deleted_bytes beside the live sizes, file by file, so a
+    deleted entry over an excluded file's clusters is counted there too. The previous bullet's "Not done" was wrong for
+    NTFS.
+  - Not handled, with the reason: a FAT cross-link (two live entries' chains sharing clusters), FAT copies that differ,
+    and an exFAT volume with no allocation bitmap (cdexp then reads a deleted file's clusters without the free check):
+    each is corruption, and the only safe rule would take nothing off on every FAT or exFAT volume (any could hold it;
+    finding one is check-volume's job, a job reading the whole FAT). A volume's size is no bound either way where
+    entries share clusters. Also: on a cdexp with diff-root-bytes but not diff-root-deleted (d99a49b to before 4fbf780)
+    a whole-volume side with deleted is sized by live files only; every pin has both.
+  - Asked of CDE (not sent: this session does not message others; the owner relays): give XFS slack rows `carved` and
+    an `xfs_recovery` ({inode, inode_low32, offset_in_directory}) in entry_json, as ext's get carved and ext_recovery;
+    and a 404 for such a path saying it is a slack name, not an absence.
+  - Not done: the inode number of an XFS slack row (cdexp does not give it); a note on cdexp_stat's 404 for such a path.
+  - Full suite: 6346 tests in 18.5 minutes (load 1.8 to 3.0, no other pytest).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
