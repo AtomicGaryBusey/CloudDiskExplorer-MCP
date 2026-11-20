@@ -406,7 +406,7 @@ def test_the_nonzero_help_names_both_features_and_what_apfs_and_hfs_count():
 def test_the_field_shared_shows_its_three_keys():
     entry = {"path": "/a", "size": 3, "shared_bytes": 4096, "shared_with": ["/b"], "shared_with_more": 0, "ref": 9}
     assert srv._shape(entry, False, ["shared", "size"]) == {
-        "path": "/a", "shared_bytes": 4096, "shared_with": ["/b"], "shared_with_more": 0, "size": 3}
+        "path": "/a", "shared_bytes": 4096, "shared_with": ["/b"], "shared_with_more": 0, "shared_cut": None, "size": 3}
     assert srv._shape(entry, False, ["size"]) == {"path": "/a", "size": 3}
     assert "shared_bytes" not in srv._shape(entry, False, None)  # the summary: only when asked for
 
@@ -513,10 +513,10 @@ def test_what_is_taken_off_never_passes_what_only_excluded_entries_hold(seed):
 
 def _shared_row(path, allocated, held, sharers, more=0):
     return {**_row(path, 1, allocated=allocated), "shared_bytes": held, "shared_with": sharers,
-            "shared_with_more": more}
+            "shared_with_more": more, "shared_cut": False}
 
 
-def _shared_gate(monkeypatch, listings, fs="apfs", features=("find-shared",)):
+def _shared_gate(monkeypatch, listings, fs="apfs", features=("find-shared", "find-shared-cut")):
     monkeypatch.setattr(srv, "_shares_extents", REAL_SHARES)
     _fs(monkeypatch, fs)
     return _bytes_gate(monkeypatch, {}, listings, features=features)[0]
@@ -568,16 +568,19 @@ async def test_each_name_of_a_hard_linked_file_is_an_entry_of_its_own(monkeypatc
     assert await srv._excluded_bytes("a", "1", ["/vm/*"]) == 0
 
 
+CUT = ("find-shared", "find-shared-cut")  # backlog item 84: shared is read only with shared_cut
+
+
 @pytest.mark.parametrize("listing, features, fs, deleted, off", [
-    (srv.CdexpApiError(409, "extents_not_built", "not built"), ("find-shared",), "apfs", False, 0),
-    (srv.CdexpApiError(503, "source_waiting", "x"), ("find-shared",), "apfs", False, 9),  # that find only
-    (RuntimeError("anything"), ("find-shared",), "apfs", False, 9),
+    (srv.CdexpApiError(409, "extents_not_built", "not built"), CUT, "apfs", False, 0),
+    (srv.CdexpApiError(503, "source_waiting", "x"), CUT, "apfs", False, 9),  # that find only
+    (RuntimeError("anything"), CUT, "apfs", False, 9),
     (None, (), "apfs", False, 0),  # no find-shared: nothing, as before
-    (None, ("find-shared",), "apfs", True, 109),  # APFS has no deleted entries indexed
-    (None, ("find-shared",), "xfs", True, 109),
-    (None, ("find-shared",), "btrfs", True, 0), (None, ("find-shared",), "refs", True, 0),
-    (None, ("find-shared",), "btrfs", False, 109),
-    (None, ("find-shared",), "ntfs", False, 109),  # files share no extents: by ref, allocated alone
+    (None, CUT, "apfs", True, 109),  # APFS has no deleted entries indexed
+    (None, CUT, "xfs", True, 109),
+    (None, CUT, "btrfs", True, 0), (None, CUT, "refs", True, 0),
+    (None, CUT, "btrfs", False, 109),
+    (None, CUT, "ntfs", False, 109),  # files share no extents: by ref, allocated alone
 ])
 async def test_nothing_is_taken_off_without_the_table_the_feature_or_with_deleted_entries(monkeypatch, listing,
                                                                                           features, fs, deleted, off):
@@ -609,7 +612,7 @@ async def test_the_gate_says_whether_the_diff_hashes_deleted_files(monkeypatch):
     _bytes_gate(monkeypatch, {}, features=())
     seen = []
 
-    async def excluded(disk, volume, excludes, root="/", logical=False, deleted=False):
+    async def excluded(disk, volume, excludes, root="/", logical=False, deleted=False, no_table=None):
         seen.append((disk, deleted))
         return 0
 

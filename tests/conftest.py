@@ -396,6 +396,13 @@ def _per_test_memory(monkeypatch):
 
     monkeypatch.setattr(srv, "_shares_extents", no_shared)
 
+    # Backlog item 81: a whole-volume side takes a file off where every name of it is excluded, which outside FAT and
+    # exFAT needs find's shared or ext's link count. The older tests' files have one name each; test_items8183 reads it.
+    async def one_name(*_args):
+        return True
+
+    monkeypatch.setattr(srv, "_one_name", one_name)
+
     # Backlog item 52: on a cdexp without parse-thread-safe, analyses that ran beside another job are cautioned and a
     # second one is refused. The older tests' mocked features predate the feature, so they keep the behaviour they were
     # written for; test_adopt1113 restores the real check.

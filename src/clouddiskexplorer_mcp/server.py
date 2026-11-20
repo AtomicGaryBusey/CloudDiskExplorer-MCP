@@ -164,7 +164,8 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
     "record read per row (feature find-allocated, cdexp f29c0fd+; refused without it). shared, asked for the same "
     "way (feature find-shared, cdexp 50f94aa+; refused without it), gives shared_bytes (the file's bytes on the "
     "volume that another live entry's extents hold too, each once: a clone, a reflink, another hard link, a "
-    "cross-link), shared_with (up to 5 of those entries' paths: evidence) and shared_with_more; null for a "
+    "cross-link), shared_with (up to 5 of those entries' paths: evidence), shared_with_more and shared_cut (true: "
+    "cdexp stopped looking, so the others can be short; cdexp 759d82d+); null for a "
     "directory, a stream row and an entry not in the index. It needs the volume's extent table, which cdexp_owner "
     "builds (any offset): refused with extents_not_built until then"))]
 
@@ -1944,7 +1945,8 @@ def _typed_fields(fields: list[str] | None) -> list[str] | None:
     return [*fields, *(f for f in TYPE_FIELDS if f not in fields)] if fields else fields
 
 
-SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more")  # what the field "shared" shows (backlog item 78)
+# What the field "shared" shows (backlog item 78; shared_cut, backlog item 84: cdexp 759d82d, find-shared-cut).
+SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more", "shared_cut")
 
 
 def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[str, Any]:
@@ -2121,6 +2123,10 @@ FIND_ALLOCATED = "find-allocated"  # backlog item 11, cdexp f29c0fd: allocated=1
 # the volume's extent table, which only the owner analysis builds: 409 extents_not_built until then (or once the
 # index was built again).
 FIND_SHARED = "find-shared"
+# Backlog item 84 (cdexp 759d82d, feature find-shared-cut): every shared=1 row carries shared_cut, true where owner.shared
+# stopped after MAX_SHARED_EXTENTS overlapping extents (shared_bytes and shared_with can then be short), false otherwise,
+# null with the other three. Before it, a short shared_bytes had no sign, so the gate reads shared only with it.
+FIND_SHARED_CUT = "find-shared-cut"
 EXTENTS_NOT_BUILT = "extents_not_built"
 EXTENTS_NOT_BUILT_NOTE = ("shared is read from the volume's extent table, which cdexp builds only for its owner "
                           "analysis: call cdexp_owner on this volume once (any offset; on a large volume it returns a "
@@ -13326,7 +13332,10 @@ def _shared_off(files: dict[str, tuple[int, int, list[str] | None]]) -> int:
     - and, for files whose every sharer is excluded too ("closed": all their bytes are held by excluded entries only),
       grouped by who shares with whom, one file of each group whole (the one that adds most: the lesser of its
       allocated and its shared_bytes more than the first rule gave it). Its bytes are not the other members' unshared
-      bytes, and two closed files of different groups share none (each one's list of sharers is whole)."""
+      bytes, and two closed files of different groups share none (each one's list of sharers is whole).
+    Backlog item 84: files holds no file whose shared_cut is not exactly false (_excluded_bytes leaves it out), so a
+    file cdexp stopped looking at adds nothing and is never a group's whole file. A file that lists it keeps its own
+    numbers (its own look, whole), and its group's whole file is still held by excluded entries only."""
     total = sum(max(0, size - held) for size, held, _ in files.values())
     closed = {path for path, (_, _, sharers) in files.items() if sharers is not None}
     group = {path: path for path in closed}
@@ -13347,8 +13356,30 @@ def _shared_off(files: dict[str, tuple[int, int, list[str] | None]]) -> int:
     return total + sum(most.values())
 
 
+# Backlog item 81: file systems where a file has one name only (no hard links), so a file taken off by one excluded
+# name is read by no other name. Everywhere else (NTFS, ext, HFS+, UDF, ...) a file can have more names, and the diff
+# still reads one that no exclude names.
+ONE_NAME_FS = frozenset({"fat", "exfat"})
+EXTENTS_OFF_SENTENCE = (" On {sides}, cdexp has not built the volume's extent table, so which excluded files share "
+                        "their data with entries the diff still reads (clones, hard links) is not known, and they were "
+                        "not taken off: running cdexp_owner on that volume once (any offset) builds the table, and lets "
+                        "the excludes take off what only excluded entries hold.")
+
+
+async def _shared_known() -> bool:
+    """Whether find's shared can decide what excludes take off: find-shared and find-shared-cut both declared (backlog
+    item 84: without the second, a shared_bytes cut short says nothing, and too much would come off)."""
+    return await _declared(FIND_SHARED) and await _declared(FIND_SHARED_CUT)
+
+
+async def _one_name(disk: str, volume: str) -> bool:
+    """Backlog item 81: whether the volume's file system gives a file one name only (ONE_NAME_FS); False where not
+    known."""
+    return await _fs_type(disk, volume) in ONE_NAME_FS
+
+
 async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/", logical: bool = False,
-                          deleted: bool = False) -> int:
+                          deleted: bool = False, no_table: list[bool] | None = None) -> int:
     """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
     each shows them; 0 where none is known. Backlog item 11: where cdexp declares find-allocated, each file's
     allocated (the bytes its runs take on the volume, which is what hashing it reads), asked for only in these finds,
@@ -13358,9 +13389,14 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     against each path relative to the folder (path[len(root):]), and each file's logical size is taken off, never its
     allocated: what it is taken off is cdexp's sum of logical sizes, so taking off more than a file adds to it could
     bring the estimate under what the diff reads. Backlog item 53: logical, the same for a whole-volume side sized by
-    cdexp's total for "/" (a sum of logical sizes too)."""
+    cdexp's total for "/" (a sum of logical sizes too).
+    Backlog item 81: on a file system where a file can have more names (not ONE_NAME_FS), a whole-volume side takes a
+    file off only where every name of it is excluded: from find's shared where cdexp declares find-shared and has built
+    the extent table (each name is an entry, and hard links share all their extents), else on ext from each inode's
+    link count (owner's links: taken off once its excluded names seen are as many), else nothing. no_table, where
+    given, gets True when cdexp answered extents_not_built."""
     head = "" if root == "/" else root.rstrip("/")
-    shared = False
+    shared = links = False
     if not head and not logical and await _shares_extents(disk, volume):
         # Backlog item 48: there a clone (APFS's cp -c, a reflink) is a file of its own, with its own ref, whose
         # extents another file holds too: taken off per file, two excluded clones of one file would take its bytes
@@ -13370,10 +13406,19 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
         # where the volume's extent table is not built (409 extents_not_built: only the owner analysis builds it, and
         # this gate never starts one); nor, with deleted, on a file system whose deleted entries cdexp indexes (shared
         # counts live entries only, and the diff then hashes deleted files whose extents may be an excluded file's).
-        if not await _declared(FIND_SHARED) \
+        if not await _shared_known() \
                 or (deleted and await _fs_type(disk, volume) not in NO_DELETED_FS):
             return 0
         shared = True
+    elif not head and not logical and not await _one_name(disk, volume):
+        # Backlog item 81: cdexp's find gives no link count but ext's (owner), and a ref seen twice among the excluded
+        # names says nothing of a third name no exclude names. With deleted, shared is not used where deleted entries
+        # are indexed, as above (it counts live entries only).
+        fs = await _fs_type(disk, volume)
+        shared = await _shared_known() and not (deleted and fs not in NO_DELETED_FS)
+        links = fs == "ext" and await _declared(EXT_ENTRIES_FEATURE)
+        if not (shared or links):
+            return 0
     allocated = not head and not logical and await _declared(FIND_ALLOCATED)  # (a cdexp with find-shared has it)
     # Review of the 2026-11-12 backlog work: (1) allocated makes cdexp read each listed file's runs (one record read a
     # row, under the volume's lock), so it is asked only of a find narrower than every file of the volume ("*" under
@@ -13385,14 +13430,20 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     answers: dict[tuple[str, str], Any] = {}
     taken: dict[str, int] = {}
     files: dict[str, tuple[int, int, list[str] | None]] = {}
+    named: dict[str, tuple[int, int, set[str]]] = {}  # ext ref -> (its link count, its bytes, its excluded names seen)
     tests = [_exclude_test(x) for x in excludes] if shared else []  # every pattern: what the diff leaves out
     for pattern in excludes[:DIFF_EXCLUDES_SIZED]:
         under, name = _exclude_find(pattern)
         excluded = _exclude_test(pattern)
         where = (head + under).rstrip("/") or "/" if head else under
         wide = where == "/" and name == "*"
-        extra = ({"allocated": 1, "shared": 1} if shared else {"allocated": 1}) if allocated and not wide else None
-        if (where, name) not in answers:
+        while (where, name) not in answers:
+            if wide:
+                extra = None
+            elif shared:
+                extra = {"allocated": 1, "shared": 1} if allocated else None
+            else:  # backlog item 81: on ext, each inode's link count (owner) where shared is not read
+                extra = {**({"allocated": 1} if allocated else {}), **({"owner": 1} if links else {})} or None
             left = deadline - time.monotonic()
             if left <= 0:
                 break
@@ -13402,8 +13453,15 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
                                                            extra=extra)
             except Exception as exc:  # noqa: BLE001 - an estimate only: a pattern not sized takes nothing off
                 if getattr(exc, "code", None) == EXTENTS_NOT_BUILT:  # (only a find that asked shared is refused so)
-                    return 0  # no table: every find would say so
+                    if no_table is not None:
+                        no_table.append(True)  # backlog item 81 (b): the refusal says what builds it
+                    if not links:
+                        return 0  # no table: every find would say so
+                    shared = False  # ext: each inode's link count instead (backlog item 81), this find again
+                    continue
                 answers[(where, name)] = None
+        if (where, name) not in answers:
+            break
         found = answers[(where, name)]
         if found is None:
             continue
@@ -13412,22 +13470,34 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
             continue
         for r in rows:
             path = str(r.get("path") or "")  # as cdexp matches it: a backslash is part of a name
-            size = _taken_off(r.get("allocated" if extra else "size"))  # null allocated: nothing taken off
+            size = _taken_off(r.get("allocated" if allocated and not wide else "size"))  # null: nothing taken off
             if r.get("stream") or size is None:
                 continue
             if head and not path.startswith(head + "/"):
                 continue  # not under the folder: not in what cdexp's total counts
             if shared:
                 held = _taken_off(r.get("shared_bytes"))  # null (not in the index): nothing taken off
-                if held is not None and excluded(path):
+                # Backlog item 84: a file cdexp stopped looking at (shared_cut not exactly false) is never taken off,
+                # nor taken whole for its group; it still counts as excluded where another file lists it (that file's
+                # own numbers are its own look, whole where its shared_cut is false).
+                if held is not None and r.get("shared_cut") is False and excluded(path):
                     sharers = r.get("shared_with")
                     whole = _taken_off(r.get("shared_with_more")) == 0 and isinstance(sharers, list) and all(
                         isinstance(other, str) and any(test(other) for test in tests) for other in sharers)
                     files[path] = (size, held, sharers if whole else None)  # each name is an entry: by path
+            elif links:
+                owner, ref = r.get("owner"), r.get("ref")
+                count = _taken_off(owner.get("links")) if isinstance(owner, dict) else None
+                if excluded(path) and count and ref is not None and not isinstance(ref, bool):
+                    named.setdefault(str(ref), (count, size, set()))[2].add(path)
             elif excluded(path[len(head):] if head else path):
                 ref = r.get("ref")
                 taken["ref:" + str(ref) if ref is not None and not isinstance(ref, bool) else "path:" + path] = size
-    return _shared_off(files) if shared else sum(taken.values())
+    if shared:
+        return _shared_off(files)
+    if links:
+        return sum(size for count, size, seen in named.values() if len(seen) >= count)
+    return sum(taken.values())
 
 
 async def _root_bytes(disk: str, volume: str, given: Any, root: str) -> int | None:
@@ -13681,9 +13751,10 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         gones.append(gone)
         shorts.append(short)
         capped.append(cap)
-    left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")))
+    no_tables: list[list[bool]] = [[], []]  # backlog item 81 (b): the sides whose finds met extents_not_built
+    left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")), no_table=met)
                 if excludes and root == "/" and folder is None else 0
-                for (d, v), root, folder in zip(sides, roots, in_folder)]
+                for (d, v), root, folder, met in zip(sides, roots, in_folder, no_tables)]
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
@@ -13706,6 +13777,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
                       in zip("AB", roots, in_folder, taken, gones, shorts, capped))
     if options.get("deleted") and any(folder is not None and gone is None for folder, gone in zip(in_folder, gones)):
         folders += DIFF_DELETED_MORE  # backlog item 41: a folder's total counts its live files only
+    if any(no_tables):
+        folders += EXTENTS_OFF_SENTENCE.format(sides="sides A and B" if all(no_tables) else
+                                               "side A" if no_tables[0] else "side B")
     return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
@@ -14994,24 +15068,52 @@ def _observe_phase(job: Any, now: float | None = None) -> dict[str, Any] | None:
         if isinstance(progress, bool) or not isinstance(progress, (int, float)) or not 0 <= progress <= 1:
             return None
         phase, key, units, total = None, ("progress",), progress, 1
+    busy = _busy_seconds(job)  # backlog item 82: cdexp's busy time at this point, where it gives one
     state = _phases.get(job_id)
     if state is None or state["key"] != key or units < state["last"]:
         fell = state is not None and (state["fell"] or state["key"] is not None)
-        state = {"key": key, "phase": phase, "t0": now, "u0": units, "last": units, "total": total, "fell": fell}
+        state = {"key": key, "phase": phase, "t0": now, "u0": units, "last": units, "total": total, "fell": fell,
+                 "b0": busy, "busy": busy}
         _phases.pop(job_id, None)
         _phases[job_id] = state
         while len(_phases) > PHASES_KEPT:
             del _phases[next(iter(_phases))]
     else:
-        state["last"] = units
+        state["last"], state["busy"] = units, busy
     return state
+
+
+def _busy_seconds(job: dict[str, Any]) -> float | None:
+    """cdexp's busy_seconds (job-busy-seconds: the job's time less its reads' outage waits), read strictly: a number of
+    at least 0, never a boolean (NaN fails the bound); None otherwise."""
+    busy = job.get("busy_seconds")
+    return busy if isinstance(busy, (int, float)) and not isinstance(busy, bool) and busy >= 0 else None
+
+
+def _stretch_seconds(state: dict[str, Any], now: float) -> tuple[float, bool]:
+    """Backlog item 82: a stretch's time, and whether it is cdexp's busy time: the change in busy_seconds between its
+    first point and its latest where both carry one (a wait this server did not see is not in it), else the wall time
+    since its first point."""
+    first, last = state.get("b0"), state.get("busy")
+    if first is not None and last is not None and last >= first:
+        return last - first, True
+    return now - state["t0"], False
+
+
+ESTIMATE_STRETCH_BUSY = (". The pace's time is cdexp's busy_seconds over that stretch, so the time a read waited out an "
+                         "outage of the source is not in it")
+
+
+def _stretch_words(state: dict[str, Any], now: float) -> str:
+    """ESTIMATE_STRETCH_BUSY where a stretch's time is cdexp's busy time (backlog item 82); "" otherwise."""
+    return ESTIMATE_STRETCH_BUSY if _stretch_seconds(state, now)[1] else ""
 
 
 def _segment_left(state: dict[str, Any], now: float) -> int | None:
     """The seconds left of a stretch at its pace since this server first saw it; None until it has run
     ESTIMATE_MIN_SECONDS and moved ESTIMATE_MIN_PROGRESS of its total (a read with no total never comes here)."""
     total = state["total"]
-    span, done = now - state["t0"], state["last"] - state["u0"]
+    span, done = _stretch_seconds(state, now)[0], state["last"] - state["u0"]
     # (nothing done since is under ESTIMATE_MIN_PROGRESS, which is above 0)
     if span < ESTIMATE_MIN_SECONDS or done / total < ESTIMATE_MIN_PROGRESS or state["last"] >= total:
         return None
@@ -15032,7 +15134,7 @@ def _phase_time_left(job: dict[str, Any], now: float) -> dict[str, Any]:
     if left is None:
         return {**out, "estimate_later_note": ESTIMATE_LATER_NOTE}
     note = ESTIMATE_PACE_NOTE if state["phase"] == "scan" else ESTIMATE_BYTES_NOTE
-    return {"estimated_seconds_left": left, "estimate_note": note, **out}
+    return {"estimated_seconds_left": left, "estimate_note": note + _stretch_words(state, now), **out}
 
 
 def _time_left(job: Any) -> dict[str, Any]:
@@ -15051,12 +15153,13 @@ def _time_left(job: Any) -> dict[str, Any]:
     state = _observe_phase(job, now)
     if state is not None and state["fell"]:  # backlog item 71: never across a fraction that fell
         left = _segment_left(state, now)
-        return {"estimated_seconds_left": left, "estimate_note": ESTIMATE_RESTART_NOTE} if left is not None else {}
+        return {"estimated_seconds_left": left, "estimate_note": ESTIMATE_RESTART_NOTE + _stretch_words(state, now)} \
+            if left is not None else {}
     # Backlog item 78 (cdexp 50f94aa, feature job-busy-seconds): the job's time less the time a read of it waited
     # out an outage, where cdexp gives it (a number of at least 0, never a boolean). A wait is no work: the time from
     # started counts it as if the rest would wait as long, in proportion.
-    busy = job.get("busy_seconds")
-    given = isinstance(busy, (int, float)) and not isinstance(busy, bool) and busy >= 0  # NaN fails it too
+    busy = _busy_seconds(job)
+    given = busy is not None
     elapsed = busy if given else now - started
     if not (ESTIMATE_MIN_PROGRESS <= progress < 1) or elapsed < ESTIMATE_MIN_SECONDS:
         return {}

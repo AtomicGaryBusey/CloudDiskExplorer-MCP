@@ -3196,6 +3196,54 @@ before relying on it. When it was created, it matched an independent `ast` count
     table is built); the gate does not say in its refusal that the owner analysis would let it take clones off;
     `unread_bytes_at_least` for a span is of the runs below the last part listed only (cdexp's total for the rest is
     known, its split among the runs is not).
+- **Backlog (2026-11-19): hard links in the hashed diff's gate, shared_cut, busy time in two-phase estimates, the
+  suite's time** (backlog items 81, 82, 83 and 84; cdexp 759d82d; `tests/test_items8183.py`; 37 mutants, all killed in
+  the first run; the script is `items8183/mutate.py` in the session scratchpad, run on a copy of the repository).
+  - **81 (a), the failing case first.** On NTFS (any file system but SHARED_EXTENT_FS), a whole-volume side excluding
+    "/Windows/WinSxS/*" took off a hard-linked a.dll by its ref (100 bytes) though its System32 name, which no exclude
+    names, is still read by the diff: the estimate fell below what the diff reads (shown with HEAD's server: 100; now 0).
+    WinSxS and System32 share most of their files this way. **Decision: a file is taken off only where every name of it
+    is shown excluded.** cdexp's find gives no link count except ext's owner `links`, and a ref seen twice among the
+    excluded names says nothing of a third name no exclude names, so outside ONE_NAME_FS (fat, exfat: no hard links;
+    `_one_name`, by `_fs_type`, unknown read as no) `_excluded_bytes` takes off: (1) where cdexp declares find-shared and find-shared-cut (item 84),
+    each find asks `allocated=1&shared=1` and `_shared_off` decides, as item 78 on shared-extent volumes (each name is
+    an entry and hard links share all their extents, so a name the diff reads makes the file not closed: nothing; both
+    names left out: once); not with the diff's `deleted` where deleted entries are indexed (not NO_DELETED_FS), as 78;
+    (2) else on ext, where cdexp declares ext-deleted-entries, each find asks `owner=1` too and a file (by ref) is taken
+    off once its excluded names seen (distinct paths, across every find) are as many as its inode's link count; a
+    count or ref not known, a boolean, or 0 takes nothing; (3) else nothing (no find is asked). On ext with find-shared,
+    an `extents_not_built` answer asks that find again for link counts; elsewhere it ends the finds, as before. Cost:
+    at most one find asked again; owner's inode read a row, within DIFF_EXCLUDES_SECONDS as every find; a find of every
+    file asks neither. cdexp's logical totals (a folder side, "/" by diff-root-bytes) are untouched: they count each
+    name, so a name excluded comes off them by ref as before. conftest stubs `_one_name` as True for the older tests.
+  - **81 (b).** `_excluded_bytes(no_table=...)` records an `extents_not_built` answer; the refusal then ends with
+    EXTENTS_OFF_SENTENCE (fixed words, "side A", "side B" or "sides A and B"): which excluded files share their data
+    with entries the diff still reads is not known, and running cdexp_owner on that volume once builds the table. Only a
+    cdexp with find-shared answers so (only a find asking shared is refused that way).
+  - **82.** `_observe_phase` keeps each stretch's first and latest `busy_seconds` (`b0`, `busy`; `_busy_seconds`
+    reads it strictly, shared with the one-phase estimate), and `_stretch_seconds` gives a stretch's time as the change
+    between them where both are numbers and it did not fall, else the wall time as before; `_segment_left` (the
+    two-phase kinds and another kind's restarted fraction) uses it, ESTIMATE_MIN_SECONDS included, and the note adds
+    ESTIMATE_STRETCH_BUSY. The kept paces are untouched (item 44's decision).
+  - **84 (cdexp 759d82d, feature find-shared-cut).** Every shared=1 row carries `shared_cut`: true where cdexp's
+    owner.shared stopped after MAX_SHARED_EXTENTS overlapping extents, so shared_bytes and shared_with can be short
+    (and the file's later extents were not looked at). **Decisions:** (1) a file whose shared_cut is not exactly false
+    is never taken off, neither its own bytes nor as its group's whole file (`_excluded_bytes` leaves it out of what
+    `_shared_off` reads); (2) it still counts as excluded where another file lists it: that file's shared_bytes and
+    shared_with are its own look, whole where its own shared_cut is false, so its unshared bytes are its alone and, if
+    closed, its whole bytes are held by excluded entries only (two closed files that share a byte list each other and
+    are one group; checked with 200 random block sets, cut files left out: never more than only excluded entries hold);
+    (3) **without find-shared-cut (cdexp 50f94aa to before 759d82d) shared takes nothing off** (`_shared_known`): a
+    shared_bytes cut short had no sign, and too much would come off; on ext the link counts still serve. `shared_cut`
+    is one of the field shared's keys (SHARED_KEYS) and in the Fields help.
+  - **83, closed: no slowdown.** `tests/test_tools.py` alone with `--durations=25`, in two scratch worktrees, one after
+    the other, no cdexp pytest running: ca22169 926.5 s (load 3.0 falling to 1.8; this session's small test runs beside
+    it), 9deaa4a 843.9 s (load 1.8 to 1.7). The same 16 seeded search_bytes chains are the slowest 16 in both (27 to
+    60 s each). So 9deaa4a's 27.6 minutes was the machine's load (cdexp's own suite), not the code. This batch's full
+    suite: 6260 tests in 18.5 minutes (load about 2, no other pytest).
+  - Not done: a deleted entry's clusters that an excluded live file now holds (NTFS, FAT, exFAT: the diff with
+    `deleted` hashes it) are still taken off with that file (backlog item 86); a FAT cross-link (corruption) is two
+    entries sharing clusters, read as one name each; NTFS metafiles (one name by design) are not special-cased.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
