@@ -141,7 +141,7 @@ Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
-                     "owner", "carved", "ext_recovery", "allocated", "shared"]
+                     "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -496,6 +496,8 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + _source_waiting_note(exc.extra.get("retry_after"))
     elif _unread_404(exc):  # cdexp 52aa865, unread-flag
         text += "; " + NOT_FOUND_UNREAD_NOTE
+    elif _slack_404(exc):  # backlog item 87 (cdexp 4c06bef6, slack-name-404)
+        text += "; " + _slack_404_note(exc)
     elif exc.code == EXTENTS_NOT_BUILT:  # cdexp 50f94aa, find-shared
         text += "; " + EXTENTS_NOT_BUILT_NOTE
     return text
@@ -505,6 +507,22 @@ def _unread_404(exc: Any) -> bool:
     """Whether cdexp's error is a 404 not_found for a path under a folder its index build could not read (cdexp
     52aa865, df59af5: "unread": true): the path is missing from the index, not known to be absent from the volume."""
     return isinstance(exc, CdexpApiError) and exc.code == "not_found" and exc.extra.get("unread") is True
+
+
+def _slack_404(exc: Any) -> bool:
+    """Backlog item 87 (cdexp 4c06bef6, feature slack-name-404): whether cdexp's error is a 404 not_found for the path
+    of a deleted name that its folder's own directory blocks still hold (ext and XFS: "slack_name": true, exactly), which
+    is in no index: not an absence."""
+    return isinstance(exc, CdexpApiError) and exc.code == "not_found" and exc.extra.get("slack_name") is True
+
+
+def _slack_404_note(exc: CdexpApiError) -> str:
+    """SLACK_404_NOTE, with a pointer built from the inode number alone (never cdexp's text): @N where cdexp gives one,
+    the words for none where it gives null, nothing more where it gives neither."""
+    inode = _inode_given(exc.extra.get("inode"))
+    if inode is not None:
+        return SLACK_404_NOTE + SLACK_404_INODE.format(inode=inode)
+    return SLACK_404_NOTE + (SLACK_404_NO_INODE if "inode" in exc.extra and exc.extra["inode"] is None else "")
 
 
 # Backlog (2026-11-12), items 18 and 22: cdexp a8fe9d0 (raw-lock-per-chunk: a volume's bytes, and raw with a volume, the
@@ -580,7 +598,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     out = {k: entry.get(k) for k in BRIEF_FIELDS}
     # local_times: a FAT entry's times are its writer's wall clock, not UTC, despite the Z (cdexp 2257396+).
     for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery", "file_type",
-                "type_mismatch", "carved", "ext_recovery"):  # cdexp 26779b6: an ext name or inode read where it is
+                "type_mismatch", "carved", "ext_recovery",  # cdexp 26779b6: an ext name or inode read where it is
+                "xfs_recovery"):  # backlog item 87 (cdexp 4c06bef6, xfs-slack-recovery): an XFS slack name's inode
         if entry.get(key):
             out[key] = entry[key]
     times = entry.get("times")
@@ -768,6 +787,18 @@ UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the 
 NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
                          "the path is not known to be absent from the volume, only from the index; rebuild the index "
                          "with cdexp_index_volume rebuild: true before taking it as missing")
+# Backlog item 87 (cdexp 4c06bef6, slack-name-404): a 404 for a slack name's path (ext and XFS; entry, ls of the path,
+# download-ticket, download and open-inner) carries slack_name: true and inode (the number it named, or null). On ext
+# that inode may be another file's now (cdexp gives the slack row a ref only while the inode is a deleted one), so the
+# pointer to @N says how to tell; on XFS cdexp opens no free inode by @N.
+SLACK_404_NOTE = ("cdexp says this path is a deleted name that its folder's own directory blocks still hold "
+                  "(slack_name; cdexp_ls of the folder lists it, deleted, after the indexed entries): such a name is in "
+                  "no index, so this is not an absence")
+SLACK_404_INODE = ("; it named inode {inode}. On ext, path @{inode} (cdexp_stat, cdexp_read_file) opens that inode, "
+                   "which is this name's file only where cdexp_ls lists the name with ref {inode} (with ref null the "
+                   "inode is another file's now, or free); on XFS, cdexp_run_analysis kind xfs-deleted reads a free "
+                   "inode's old blocks while they are free")
+SLACK_404_NO_INODE = "; cdexp gives no inode number for it"
 # Backlog item 49 (cdexp f9dcc5d): cdexp cuts its X-Cdexp-Note at 4,000 characters and ends it so. A cdexp that cuts
 # its notes sends X-Cdexp-Unread too (unread-flag came first), so the older matcher meets a cut note only where the
 # features could not be read; then whether the folder went unread is not known, never "no".
@@ -876,6 +907,15 @@ FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read could 
 UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
                      "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
                      "index with cdexp_index_volume rebuild: true")
+# Backlog item 87 (cdexp 4c06bef6, slack-name-404): a 404 with slack_name true for /etc, or for find's under.
+UNDER_SLACK_NOTE = ("cdexp says this folder is a deleted name that its parent's own directory blocks still hold "
+                    "(slack_name): it is in no index, so nothing was searched under it, and it is not known to be "
+                    "absent; cdexp_ls of the parent lists it, and on ext cdexp_run_analysis kind ext-deleted (on XFS, "
+                    "xfs-deleted) lists deleted inodes with their names")
+ETC_SLACK_NOTE = ("cdexp says /etc is a deleted name that the root's own directory blocks still hold (slack_name), not a "
+                  "folder of the index: this answer reads the live tree only, so none found here does not mean the "
+                  "volume never held them; cdexp_run_analysis kind ext-deleted (on XFS, xfs-deleted) lists deleted "
+                  "inodes with their names")
 ETC_WAITING_NOTE = ("cdexp is waiting out an outage of this disk's source just now (cdexp_disk_info's source_waiting), "
                     "so this volume's file system and what this answer could read are not known: an absence here is "
                     "not known to be the volume's. Ask again once the source answers")
@@ -899,6 +939,8 @@ async def _etc_doubt(disk: str, volume: str) -> dict[str, Any]:
         try:
             entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": "/etc"})
         except CdexpApiError as exc:
+            if _slack_404(exc):  # backlog item 87: /etc is a deleted name the root's blocks hold, not absent
+                return {"etc_note": ETC_SLACK_NOTE}
             if not _unread_404(exc):
                 return {}
             # Backlog item 39: /etc is missing from the index under a folder its build could not read.
@@ -2007,8 +2049,8 @@ async def cdexp_ls(
     On ext (feature ext-deleted-entries, cdexp 26779b6+) the entries end with the deleted names the folder's own
     directory blocks still hold, deleted and carved (what is known): ref is the inode where it is a deleted one, else
     null (in use by another file, or live here under another name: renamed, or a deleted file's number given again;
-    the entries alone do not say which). On XFS (cdexp 759d82d+) the same, but ref and size are null and no inode is
-    given (xfs_slack_rows says so). They page with offset and limit like the rest (cdexp 34eda16+ pages them
+    the entries alone do not say which). On XFS (cdexp 759d82d+) the same, but ref and size are null; cdexp 4c06bef6+
+    gives the inode number in xfs_recovery (xfs_slack_rows says so). They page with offset and limit like the rest (cdexp 34eda16+ pages them
     itself; with an older cdexp this server places them), and note says how many there are. With cdexp 52aa865+ total
     counts them on every page past the indexed entries (total_at_least where cdexp capped them), slack_state says
     whether the folder's blocks were read, and not_read comes from cdexp's own flag."""
@@ -2063,6 +2105,7 @@ async def cdexp_ls(
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
            **_shared_inodes(shown), **await _xfs_slack(shown, disk, volume),
+           **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume),
            **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
@@ -2407,19 +2450,103 @@ XFS_SLACK_NOTE = ("xfs_slack_rows counts the deleted entries on this page with r
                   "inodes that keep their extents, with names, and reads a free inode's old blocks while they are free")
 
 
+# Backlog item 87 (cdexp 4c06bef6, feature xfs-slack-recovery): the rows now carry carved and xfs_recovery (inode, null
+# where no number is left; inode_low32, its low 32 bits; offset_in_directory), so they are counted by xfs_recovery (an
+# XFS row's own field: no request for the file system) and XFS_SLACK_NOTE's "no inode number" is said only of rows
+# without it. ref stays null (cdexp opens no free XFS inode as a file), and the path's 404 says it is a slack name.
+XFS_SLACK_RECOVERY_NOTE = ("xfs_slack_rows counts the deleted entries on this page that are names left in the free "
+                           "regions of this folder's own XFS directory blocks, after its indexed entries. Their "
+                           "xfs_recovery gives the inode number each name gave (inode: null where none is left; "
+                           "inode_low32 is its low 32 bits, all that is left where freeing the region overwrote the "
+                           "high ones) and offset_in_directory its place in the folder's directory data; carved says "
+                           "what is known. ref and size are null: cdexp opens no free XFS inode as a file, and the "
+                           "path is in no index, so cdexp_stat or cdexp_read_file of one answers not found, which does "
+                           "not mean the name was never there. Their times, where given, are the free inode's, as the "
+                           "last file to hold its number left them, so they may be another file's. cdexp_run_analysis "
+                           "kind xfs-deleted lists the free inodes that keep their extents, with names, and reads such "
+                           "an inode's old blocks while they are free: look for the row's inode there")
+XFS_NO_INODE_NOTE = ("xfs_slack_without_inode counts those of them whose xfs_recovery gives no inode number: nothing on "
+                     "the volume can be tied to such a name")
+
+
 async def _xfs_slack(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
-    """xfs_slack_rows and XFS_SLACK_NOTE where rows hold deleted entries with ref null and no carved on an XFS volume;
-    {} otherwise, and never the reason a call fails. The file system is asked only when such a row is there."""
-    n = sum(1 for r in rows if isinstance(r, dict) and r.get("deleted") and r.get("ref") is None
-            and not r.get("carved"))  # ext's slack rows carry carved: no request for them
-    if not n:
+    """xfs_slack_rows and its note where rows hold an XFS volume's deleted slack names: rows with xfs_recovery (cdexp
+    4c06bef6+), or deleted with ref null and no carved on an XFS volume (cdexp 759d82d, which gave no inode); {}
+    otherwise, and never the reason a call fails. The file system is asked only for rows of the second kind."""
+    slack = [r for r in rows if isinstance(r, dict) and r.get("deleted") and r.get("ref") is None]
+    known = [r for r in slack if isinstance(r.get("xfs_recovery"), dict)]
+    # ext's slack rows carry carved (and ext_recovery): no request for them
+    bare = sum(1 for r in slack if not isinstance(r.get("xfs_recovery"), dict) and not r.get("carved"))
+    if bare:
+        try:
+            if await _fs_type(disk, volume) != "xfs":
+                bare = 0
+        except Exception:  # noqa: BLE001 - a pointer only
+            bare = 0
+    if not (known or bare):
         return {}
+    out: dict[str, Any] = {"xfs_slack_rows": len(known) + bare,
+                           "xfs_slack_note": XFS_SLACK_NOTE if bare else XFS_SLACK_RECOVERY_NOTE}
+    without = sum(1 for r in known if _inode_given(r["xfs_recovery"].get("inode")) is None)
+    if without:
+        out.update(xfs_slack_without_inode=without, xfs_slack_without_inode_note=XFS_NO_INODE_NOTE)
+    return out
+
+
+# Backlog item 88 (cdexp 4c06bef6, exfat-no-bitmap): on an exFAT volume with no allocation bitmap cdexp could read, a
+# deleted contiguous file is read with no free check, and its contents say so (cdexp's fixed words, counted here, never
+# echoed). An index built before it keeps the old label, "clusters in use again", which the server's instructions read as
+# "not read", while cdexp reads such a file all the same: counted where the volume's metadata says allocation_bitmap
+# false (asked only for such rows, and kept per cdexp gui generation).
+EXFAT_UNCHECKED_MARK = "read with no free check"
+EXFAT_IN_USE = "clusters in use again"
+EXFAT_UNCHECKED_NOTE = ("exfat_unchecked_rows counts the deleted exFAT entries here whose contents cdexp read with no free "
+                        "check (the volume has no allocation bitmap it could read): their bytes come from the clusters "
+                        "they started at, which may belong to another file now, so they are not this file's contents "
+                        "unless something else shows they are")
+EXFAT_RELABEL_NOTE = ("exfat_relabel_rows counts the deleted exFAT files here labelled \"clusters in use again\" on a "
+                      "volume whose metadata says no allocation bitmap could be read: that label is from an index built "
+                      "before cdexp 4c06bef6, and cdexp reads such a file all the same, with no free check, so its bytes "
+                      "may be another file's. Rebuild the index (cdexp_index_volume rebuild: true) for the current label")
+_exfat_bitmap: dict[tuple[Any, str, str], bool] = {}  # (generation, disk, volume) -> metadata's allocation_bitmap
+
+
+async def _exfat_unchecked(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
+    """exfat_unchecked_rows and exfat_relabel_rows, with their notes, for deleted exFAT rows read with no free check;
+    {} otherwise, and never the reason a call fails."""
+    def contents(row: Any) -> str:
+        found = row.get("exfat_recovery") if isinstance(row, dict) and row.get("deleted") else None
+        said = found.get("contents") if isinstance(found, dict) else None
+        return said if isinstance(said, str) else ""
+
+    out: dict[str, Any] = {}
+    unchecked = sum(1 for r in rows if contents(r).startswith(EXFAT_UNCHECKED_MARK))
+    if unchecked:
+        out.update(exfat_unchecked_rows=unchecked, exfat_unchecked_note=EXFAT_UNCHECKED_NOTE)
+    old = sum(1 for r in rows if contents(r) == EXFAT_IN_USE and r.get("kind") == "file")
+    if old and isinstance(disk, str) and isinstance(volume, str) and await _no_bitmap(disk, volume):
+        out.update(exfat_relabel_rows=old, exfat_relabel_note=EXFAT_RELABEL_NOTE)
+    return out
+
+
+async def _no_bitmap(disk: str, volume: str) -> bool:
+    """Whether the volume's metadata says exactly allocation_bitmap false (cdexp 4c06bef6, fat-active-copy); False where
+    it cannot be read (not kept then)."""
     try:
-        if await _fs_type(disk, volume) != "xfs":
-            return {}
+        key = (await client.generation(), disk, volume)
+        if key not in _exfat_bitmap:
+            meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+            _exfat_bitmap[key] = meta["fields"].get("allocation_bitmap") is False  # another shape: not kept
+        return _exfat_bitmap[key]
     except Exception:  # noqa: BLE001 - a pointer only
-        return {}
-    return {"xfs_slack_rows": n, "xfs_slack_note": XFS_SLACK_NOTE}
+        return False
+
+
+def _inode_given(value: Any) -> int | None:
+    """An inode number cdexp gave (an integer, or decimal text past 2^53), at least 1; None otherwise (null, a
+    boolean, 0, anything else). Backlog item 87: the only form of it this server puts in its own words."""
+    number = _taken_off(value)
+    return number if number is not None and number >= 1 else None
 
 
 def _mail_note(rows: list[Any]) -> dict[str, str]:
@@ -4987,7 +5114,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
     gaps = {"details_may_be_gaps": True, "details_gaps_note": STAT_GAPS_NOTE} \
         if await _stat_gaps(disk, began) else {}  # backlog item 50
-    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, "entry": entry})
+    exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, "entry": entry})
 
 
 # cdexp adoptions (2026-11-13), backlog item 50 (cdexp 3476402, feature source-waiting-all-routes): before it, cdexp
@@ -5378,6 +5506,8 @@ async def cdexp_find(
         except CdexpApiError as exc:
             if _unread_404(exc):  # backlog item 39: missing from the index, not known to be absent
                 result["under_note"] = UNDER_UNREAD_NOTE
+            elif _slack_404(exc):  # backlog item 87: a deleted folder's name its parent's blocks hold, not "no such"
+                result["under_note"] = UNDER_SLACK_NOTE
             elif exc.code == "not_found":
                 result["under_note"] = "there is no such folder on this volume: nothing was searched"
     if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
@@ -5428,6 +5558,7 @@ async def cdexp_find(
     if noise == "exclude":
         result.update(_defender_kept(page))
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
+    result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
     if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
     return {**result, "offset": offset, "next_offset": next_offset, "entries": page}
@@ -9939,7 +10070,10 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
     not where the volume is (formatted elsewhere, copied or moved), a backup boot sector that differs (edited
     after formatting), a bad checksum, a dirty flag (in use when imaged). Labels and ids are the volume's own
     text. KEY_residue (volume-metadata-residue: ext's label and last_mounted_on, XFS's label) is what follows the
-    value's first NUL: the tail of an earlier, longer value written there."""
+    value's first NUL: the tail of an earlier, longer value written there. With fat-active-copy (cdexp 4c06bef6+):
+    FAT32's fat_mirroring and active_fat (null while mirrored), exFAT's allocation_bitmap beside active_fat. cdexp
+    reads the first FAT only, and a note says when another copy is the current one, or no bitmap could be read
+    (then a deleted contiguous exFAT file is read with no free check)."""
     await _require("volume-metadata", "558571e")
     data, _ = await client.get("disks", disk, "volumes", volume, "metadata")
     return {"_untrusted": UNTRUSTED, **data}
@@ -13423,8 +13557,45 @@ async def _one_name(disk: str, volume: str) -> bool:
     return await _fs_type(disk, volume) in ONE_NAME_FS
 
 
+# Backlog item 88 (cdexp 4c06bef6, fat-active-copy and exfat-no-bitmap): cdexp reads FAT 1 (and exFAT's first
+# allocation bitmap) only. A whole-volume side is sized by the volume less its excluded files, which is an upper bound on
+# what the diff reads only where the entries cdexp reads are the volume's own and a deleted file's clusters are free (so
+# in no live chain, excluded or not: item 86). Where FAT 1 is not the current copy (FAT32 with mirroring off and another
+# FAT active; exFAT's TexFAT, active_fat 1), folders and chains are read from a stale table, so entries and clusters
+# may not be the volume's own: nothing is taken off, deleted or not. Where exFAT has no allocation bitmap cdexp could
+# read, a deleted contiguous file is read with no free check (its clusters may be an excluded live file's): nothing is
+# taken off with deleted (live chains do not use the bitmap). Read from the volume's metadata; where it cannot be read,
+# or gives none of these fields (an older cdexp), as before. Not handled: cross-links and FAT copies that differ while
+# mirrored (only check-volume reads the whole FAT); a deleted FAT file is read only from clusters FAT 1 marks free, so
+# by FAT 1 they are in no live chain.
+FAT_COPY_SENTENCE = (" On {sides}, cdexp's volume metadata says it reads a FAT (or, with deleted, an exFAT volume with no "
+                     "allocation bitmap) that is not the volume's current one, so what it reads there may not be the "
+                     "volume's own files and clusters, and the excluded files were not taken off.")
+
+
+async def _fat_copy_doubt(disk: str, volume: str, deleted: bool) -> bool:
+    """Backlog item 88: whether a FAT or exFAT side's excludes must take nothing off (FAT_COPY_SENTENCE's cases);
+    False where the file system is another, or the metadata cannot be read or says none of them."""
+    fs = await _fs_type(disk, volume)
+    if fs not in ONE_NAME_FS:
+        return False
+    try:
+        meta, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+    except Exception:  # noqa: BLE001 - an estimate only: as before
+        return False
+    fields = meta.get("fields") if isinstance(meta, dict) else None
+    if not isinstance(fields, dict):
+        return False
+    active = fields.get("active_fat")
+    active = active if isinstance(active, int) and not isinstance(active, bool) else None
+    if fs == "fat":  # FAT32 (BPB_ExtFlags): mirroring off and a FAT other than the first kept current
+        return fields.get("fat_mirroring") is False and active is not None and active != 0
+    return active == 1 or (deleted and fields.get("allocation_bitmap") is False)
+
+
 async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str = "/", logical: bool = False,
-                          deleted: bool = False, no_table: list[bool] | None = None) -> int:
+                          deleted: bool = False, no_table: list[bool] | None = None,
+                          fat_doubt: list[bool] | None = None) -> int:
     """The bytes of the live files on the volume that the exclude patterns leave out of a diff, as far as one find
     each shows them; 0 where none is known. Backlog item 11: where cdexp declares find-allocated, each file's
     allocated (the bytes its runs take on the volume, which is what hashing it reads), asked for only in these finds,
@@ -13439,8 +13610,14 @@ async def _excluded_bytes(disk: str, volume: str, excludes: list[str], root: str
     file off only where every name of it is excluded: from find's shared where cdexp declares find-shared and has built
     the extent table (each name is an entry, and hard links share all their extents), else on ext from each inode's
     link count (owner's links: taken off once its excluded names seen are as many), else nothing. no_table, where
-    given, gets True when cdexp answered extents_not_built."""
+    given, gets True when cdexp answered extents_not_built. Backlog item 88: nothing on a FAT or exFAT whole-volume side
+    whose metadata says cdexp reads a stale FAT, or (with deleted) an exFAT volume with no allocation bitmap (fat_doubt,
+    where given, then gets True)."""
     head = "" if root == "/" else root.rstrip("/")
+    if not head and not logical and await _fat_copy_doubt(disk, volume, deleted):
+        if fat_doubt is not None:
+            fat_doubt.append(True)
+        return 0
     shared = links = False
     if not head and not logical and await _shares_extents(disk, volume):
         # Backlog item 48: there a clone (APFS's cp -c, a reflink) is a file of its own, with its own ref, whose
@@ -13797,9 +13974,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         shorts.append(short)
         capped.append(cap)
     no_tables: list[list[bool]] = [[], []]  # backlog item 81 (b): the sides whose finds met extents_not_built
-    left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")), no_table=met)
+    fat_doubts: list[list[bool]] = [[], []]  # backlog item 88: the sides whose metadata says a stale FAT is read
+    left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")), no_table=met,
+                                      fat_doubt=doubt)
                 if excludes and root == "/" and folder is None else 0
-                for (d, v), root, folder, met in zip(sides, roots, in_folder, no_tables)]
+                for (d, v), root, folder, met, doubt in zip(sides, roots, in_folder, no_tables, fat_doubts)]
     sizes = [max(0, size - out) if folder is None else folder
              for size, out, folder in zip(sizes, left_out, in_folder)]
     if max(sizes) <= COST_LARGE:
@@ -13825,6 +14004,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     if any(no_tables):
         folders += EXTENTS_OFF_SENTENCE.format(sides="sides A and B" if all(no_tables) else
                                                "side A" if no_tables[0] else "side B")
+    if any(fat_doubts):
+        folders += FAT_COPY_SENTENCE.format(sides="sides A and B" if all(fat_doubts) else
+                                            "side A" if fat_doubts[0] else "side B")
     return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "

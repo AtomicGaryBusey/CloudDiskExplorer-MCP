@@ -612,7 +612,7 @@ async def test_the_gate_says_whether_the_diff_hashes_deleted_files(monkeypatch):
     _bytes_gate(monkeypatch, {}, features=())
     seen = []
 
-    async def excluded(disk, volume, excludes, root="/", logical=False, deleted=False, no_table=None):
+    async def excluded(disk, volume, excludes, root="/", logical=False, deleted=False, no_table=None, fat_doubt=None):
         seen.append((disk, deleted))
         return 0
 

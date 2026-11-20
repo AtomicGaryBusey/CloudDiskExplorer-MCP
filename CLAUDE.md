@@ -40,7 +40,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `759d82d` (the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `ff679557` (the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 - **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
   edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
@@ -3303,6 +3303,62 @@ before relying on it. When it was created, it matched an independent `ast` count
     and a 404 for such a path saying it is a slack name, not an absence.
   - Not done: the inode number of an XFS slack row (cdexp does not give it); a note on cdexp_stat's 404 for such a path.
   - Full suite: 6346 tests in 18.5 minutes (load 1.8 to 3.0, no other pytest).
+- **Backlog (2026-11-19): XFS slack inodes, slack-name 404s, stale FATs** (backlog items 87, 88 and 89; cdexp 4c06bef6
+  and ff679557; `tests/test_items8789.py`; 40 mutants. A first run reported all killed but was void: its unmutated copy
+  already failed a test (conftest's stub below was missing), so every mutant "failed"; the script now refuses to run on a
+  failing baseline. The second run killed 39; the survivor (find's exFAT pointer, untested) got a case; the third, on the
+  final source, killed all 40; none equivalent or missing. The script is `items8789/mutate.py` in the session
+  scratchpad, run on a copy of the repository, PYTHONDONTWRITEBYTECODE).
+  - **87, xfs-slack-recovery.** cdexp's XFS slack rows now carry `carved` and `xfs_recovery` (inode, null where no
+    number is left; inode_low32; offset_in_directory); ref stays null; live rows carry neither (checked in entry_json
+    and through cdexp on its xfs-deleted fixture, a live test). d289cae's `_xfs_slack` counted rows with no carved, so
+    every such row had stopped being counted (the failing case). Now rows with an `xfs_recovery` object are counted
+    with no file-system request and XFS_SLACK_RECOVERY_NOTE (the inode is in xfs_recovery; xfs-deleted reads such an
+    inode's old blocks; no number echoed), rows without it as before (XFS_SLACK_NOTE's "no inode" only there), and
+    `xfs_slack_without_inode` counts rows whose inode is not a number (`_inode_given`: an integer or decimal text, at
+    least 1, never a boolean). `xfs_recovery` is an EntryField and in the summary (`_brief`), as ext_recovery.
+  - **87, slack-name-404** (and ff679557's slack-name-404-hive, the registry's hive route). `_slack_404` (404
+    not_found, slack_name exactly true) adds SLACK_404_NOTE in `_describe`, after the unread case, so every tool that
+    passes cdexp's errors through it gets it (stat, read_file(s), hash_files, file_types, open_inner, registry: tested
+    per tool). The pointer is built from the integer alone (`SLACK_404_INODE`, @N); null gives SLACK_404_NO_INODE; any
+    other value nothing. **Where CDE's description did not match the code:** on ext the 404's inode is the number the
+    name gave, which may be another file's now (cdexp gives the row a ref only while that inode is a deleted one, and
+    @N of a live inode opens that live file), so the pointer says @N is the name's only where cdexp_ls lists it with
+    that ref; cdexp's own text names @N only then, and otherwise, on ext too, says "xfs-deleted reads the blocks of the
+    inode it named" (cli.slack_name's wording: a cdexp bug, asked below). open-inner also gives the slack 404 (CDE named
+    entry, ls, the downloads). Decisions, per place that read a 404 as an absence: find's under_note says
+    UNDER_SLACK_NOTE (it had said "no such folder"); `_etc_doubt` gives ETC_SLACK_NOTE (a deleted /etc: none found is of
+    the live tree); the linux-packages check and `_captures_among` keep it as an absence, decided: each asks for a live
+    file, and a slack name is a deleted one (pinned by tests). `_volume_check`'s other needs and `_file_state` use find,
+    which never answers a slack 404; the root's entry ("indexed", shadow copies) is never one.
+  - **88, fat-active-copy and exfat-no-bitmap.** `_fat_copy_doubt` (FAT and exFAT only, one metadata read; an error or
+    no fields dict: as before): FAT32 with fat_mirroring exactly false and active_fat an integer other than 0, or exFAT
+    with active_fat 1 (TexFAT), take nothing off a whole-volume side's excludes, **with or without deleted** (CDE
+    suggested with deleted only): with FAT 1 not the current copy, folders are walked through a stale table too, so the
+    entries listed may not be the volume's own, and the volume less the excluded files is no bound. exFAT with
+    allocation_bitmap exactly false takes nothing off with deleted only (a deleted contiguous file is read with no free
+    check, cdexp's _still_free; live chains do not use the bitmap). Only the non-logical path: cdexp's logical totals
+    (diff-root) and folder sides are matched file by file and read no chain. The refusal adds FAT_COPY_SENTENCE.
+    Rows: `_exfat_unchecked` on cdexp_ls, cdexp_find and cdexp_stat counts deleted exFAT rows whose contents start
+    "read with no free check" (`exfat_unchecked_rows`), and, where the metadata says allocation_bitmap false (asked only
+    for such rows, kept per generation in `_exfat_bitmap`, an error not kept), files labelled "clusters in use again"
+    (`exfat_relabel_rows`): an index from before 4c06bef6 keeps that label though cdexp reads the file (the
+    instructions read it as not read); rebuild. Counted, never echoed. A live test flips the exFAT fixture's bitmap
+    entry as cdexp's own test does. Reasoning kept for what is not handled: a deleted FAT file is read only from
+    clusters FAT 1 marks free, so by FAT 1 they are in no live chain; cross-links and FAT copies that differ while
+    mirrored need the whole FAT read (check-volume).
+  - Tests: conftest stubs `_fat_copy_doubt` as False for the older tests (their mocked gets answer no metadata, and
+    `_fs_type` raises an AssertionError from them); test_items8789 restores it. The live tests `cdexp add` their images
+    and remove them after (the `added` fixture): the first full run left them saved, and test_disks_and_layout, which
+    lists the session's disks, failed.
+  - **89.** cdexp_volume_info's description names fat_mirroring, active_fat and allocation_bitmap; cdexp_ls's names
+    xfs_recovery; "Last verified" is ff679557 (the rest of it is CLI-only: find --allocated/--shared, stat/cat wording).
+  - Not handled: metadata that cannot be read, or a cdexp before 4c06bef6 (no fields), keeps the old estimate; exFAT's
+    second allocation bitmap under TexFAT is covered only through active_fat. Not done: the instructions (13
+    characters left) do not name "read with no free check"; the rows' pointers carry it.
+  - Asked of CDE (not sent): cli.slack_name says "xfs-deleted reads the blocks of the inode it named" on ext where the
+    slack row's ref is null (its inode is another file's now, or free).
+  - Full suite: 6418 tests in 18.7 minutes (load 2.9 at the start, 2.0 at the end; nothing else running).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

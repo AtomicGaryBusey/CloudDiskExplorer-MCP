@@ -198,7 +198,7 @@ def _refusing_gate(monkeypatch, met):
     async def root(disk, volume, given=None):
         return "/"
 
-    async def excluded(disk, volume, excludes, root="/", logical=False, deleted=False, no_table=None):
+    async def excluded(disk, volume, excludes, root="/", logical=False, deleted=False, no_table=None, fat_doubt=None):
         if disk in met:
             no_table.append(True)
         return 0

@@ -384,6 +384,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_route_parses", [])
     monkeypatch.setattr(srv, "_ranges_running", set())
     monkeypatch.setattr(srv, "_layouts_read", {})  # backlog item 61 (b): the disks whose layout cdexp keeps
+    monkeypatch.setattr(srv, "_exfat_bitmap", {})  # backlog item 88: exFAT volumes' allocation_bitmap, per generation
     # Backlog items 48 and 60: the ranges jobs' start locks (bound to a test's event loop), and the volumes whose index
     # was last built beside a job.
     monkeypatch.setattr(srv, "_ranges_starting", {})
@@ -402,6 +403,13 @@ def _per_test_memory(monkeypatch):
         return True
 
     monkeypatch.setattr(srv, "_one_name", one_name)
+
+    # Backlog item 88: a FAT or exFAT whole-volume side reads the volume's metadata for a stale FAT or no bitmap. The
+    # older tests' volumes have neither; test_items8789 reads it.
+    async def no_fat_doubt(*_args):
+        return False
+
+    monkeypatch.setattr(srv, "_fat_copy_doubt", no_fat_doubt)
 
     # Backlog item 52: on a cdexp without parse-thread-safe, analyses that ran beside another job are cautioned and a
     # second one is refused. The older tests' mocked features predate the feature, so they keep the behaviour they were
