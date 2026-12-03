@@ -30,7 +30,7 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
   later: before it, a cdexp started with `--exit-on-stdin-eof` could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its main at
-  `ff679557` or later: the v0.1.0 release is too old. The "cdexp versions" table below says which feature needs
+  `ff679557` or later (on Windows `9e298b74` or later): the v0.1.0 release is too old. The "cdexp versions" table below says which feature needs
   which commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
 - For secrets only: macOS with someone logged in (each use is approved in an `osascript` dialog), and
@@ -51,7 +51,18 @@ claude mcp add --scope user clouddiskexplorer \
   -- uv run --directory /path/to/CloudDiskExplorer-MCP clouddiskexplorer-mcp
 ```
 
-Any other MCP client can run the same command over stdio.
+On Windows, in PowerShell (a backtick continues a line there; or give it all on one line, which also works in cmd).
+Naming uv by its full path (winget puts it in `%LOCALAPPDATA%\Microsoft\WinGet\Links\uv.exe`) starts the server
+whatever PATH Claude Code was launched with:
+
+```powershell
+claude mcp add --scope user clouddiskexplorer `
+  -e CDEXP_MCP_CDEXP=C:\path\to\CloudDiskExplorer\.venv\Scripts\cdexp.exe `
+  -- C:\path\to\uv.exe run --directory C:\path\to\CloudDiskExplorer-MCP clouddiskexplorer-mcp
+```
+
+Then `claude mcp get clouddiskexplorer` should say Connected. Any other MCP client can run the same command over
+stdio.
 
 A person adds disks with the cdexp CLI or GUI, for example `cdexp add web01 /cases/web01.vhd`, or
 `cdexp azure open ...`. Agents then use the saved names. This server never accepts a URL or a local

@@ -3550,6 +3550,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   quarantine, installs, tcc and recent (`MACOS_SYSTEM_WHYS`, whys macos-*, no options), each where cdexp declares the
   kind and no run covers it, by _next_calls' rules; a Windows finding, or an errored macOS one beside it, offers none of
   them. unified-log, spotlight and fsevents are left to triage's lines: each reads a great deal and wants narrowing.
+- **Own backlog item 3 (2026-12-03): one long-lived httpx client, not done, decided.** Measured on loopback after item
+  f (53eafab): about 2.0 ms a request with a client per request, 0.95 ms with one shared client, so a few ms per tool
+  call, small beside cdexp's own work. A shared client would bring a pool limit (100 connections by default, which
+  long streams could reach), binding to one event loop (tests run many), and a change in how a cancelled request
+  ends. Revisit only with a measured need.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
