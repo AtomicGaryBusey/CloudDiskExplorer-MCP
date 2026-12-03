@@ -75,7 +75,7 @@ saved disk, for `cdexp_open_inner`.
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
-| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` and `cdexp_export_range` may write into. Unset (the default): export is off. On Windows its access list is what the exported files get |
+| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` and `cdexp_export_range` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://Agents/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
 | `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), a split image's part file names, an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
@@ -168,9 +168,10 @@ the export's folder are read); cdexp's notes (EFS ciphertext, WOF decompressed);
 
 Records are written as each file is copied and flushed to disk. A log with no `end` record belongs to an
 export that was interrupted, for example when the server was killed. The log is ASCII: names keep their
-escapes, so reading it in a terminal cannot run control sequences hidden in them. Files are mode 0600 on macOS and
-Linux; on Windows they take the export root's own access list (inherited), so set the root's permissions as the
-evidence needs.
+escapes, so reading it in a terminal cannot run control sequences hidden in them. Files are mode 0600 and folders
+0700 on macOS and Linux; on Windows each folder and file this server makes gets a private access list (you, SYSTEM
+and Administrators, nothing inherited), as cdexp gives its own private files, and what cdexp's export writes inside
+such a folder inherits it.
 
 `cdexp_export_range` writes a byte range (for example a document carved by offset and size, which has no
 indexed file), or a list of runs joined in order (`runs`, for example udf-history's `data_runs`), as one file,
@@ -179,8 +180,8 @@ in a new folder made by the same rules, and logs it the same way:
   agent's `name`. A name is refused, never altered, unless
   it holds only letters, digits, `.`, `_`, `-` and spaces, does not start with a dot or end in a dot or space,
   and is not the log's or the manifest's name;
-- it is created new (`O_EXCL`; on Windows by handle inside its folder), mode 0600 (on Windows the root's
-  inherited access list), and flushed to disk; the hashes are computed as it is written;
+- it is created new (`O_EXCL`; on Windows by handle inside its folder), mode 0600 (on Windows the private access
+  list), and flushed to disk; the hashes are computed as it is written;
 - the `export` record has the purpose, the requested range, the image and volume details, the versions and
   the examiner; the `file` record has the source range (or every run, in order, and their total) and the disk's size, the bytes written, the
   destination, the hashes, `check` (a re-hash of the written file) and `short` when the range ran past the end;

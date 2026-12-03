@@ -3555,6 +3555,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   call, small beside cdexp's own work. A shared client would bring a pool limit (100 connections by default, which
   long streams could reach), binding to one event loop (tests run many), and a change in how a cancelled request
   ends. Revisit only with a measured need.
+- **Own backlog item 4 (2026-12-03): Windows export folders and files are private** (`winfs.private_sddl`,
+  `_descriptor`; tests `tests/test_backlog_acl.py` everywhere and three more in `tests/test_winfs.py` on Windows only).
+  RTX's run of 6e39d83 found exported files took the root's inherited access list, where POSIX makes them 0600 and
+  folders 0700. Each folder winfs makes (mkdir_at) is created by NtCreateFile with cdexp's own private list
+  (cdexp/private.py's _sddl): D:P, protected from inheritance, full access for this user's SID, SYSTEM and
+  Administrators, the folder's entries inherited by what is made inside it (OI, CI: cdexp's export writes there by
+  path); each file it makes (create_file_at) gets the same without the inheritance flags. A folder that already exists
+  (the examiner's) keeps its own list. A test holds that the text still matches cdexp's _sddl. Not changed: the root's
+  own .cdexp-mcp folder and log (the root belongs to a person). **Not yet run on Windows**: until the Windows sessions
+  run test_winfs.py at this commit, this is untested on the platform it serves.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

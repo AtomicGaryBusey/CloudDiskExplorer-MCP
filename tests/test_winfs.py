@@ -92,3 +92,58 @@ def test_a_root_log_by_path_appends(tmp_path):
     log = export.root_log(tmp_path)
     export.append([log], [{"record": "x"}])
     assert log.read_text() == '{"record": "x"}\n'
+
+
+# -- own backlog item 4 (2026-12-03): what this server makes is private, as cdexp's own private files are ------------
+
+def _sddl(path) -> str:
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Acl -LiteralPath '{path}').Sddl"],
+                         capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def _trustees(sddl: str) -> tuple[str, set[str]]:
+    """The DACL's flags (after D:, before the first entry) and the SIDs it allows; no deny entry may be there."""
+    import re
+    dacl = sddl[sddl.index("D:") + 2:].split("S:", 1)[0]
+    flags = dacl.split("(", 1)[0]
+    assert "(D;" not in dacl, sddl
+    return flags, set(re.findall(r"\(A;[^;]*;[^;]*;[^;]*;[^;]*;([^)]+)\)", dacl))
+
+
+def _private_to_this_user(trustees: set[str]) -> bool:
+    from clouddiskexplorer_mcp import winfs
+    allowed = {winfs.user_sid(), "SY", "BA"}
+    return bool(trustees) and trustees <= allowed and winfs.user_sid() in trustees
+
+
+def test_a_folder_made_here_is_private_and_passes_it_on(tmp_path):
+    target, folder = export.open_folder(tmp_path, "case/usb")
+    try:
+        for made in (tmp_path / "case", target):  # every part this server made
+            flags, trustees = _trustees(_sddl(made))
+            assert "P" in flags and _private_to_this_user(trustees), _sddl(made)
+        flags, trustees = _trustees(_sddl(target / export.LOG_NAME))  # made by handle, with its own list
+        assert "P" in flags and _private_to_this_user(trustees), _sddl(target / export.LOG_NAME)
+        (target / "by-cdexp.txt").write_text("x")  # what cdexp's export writes there, by path: inherited
+        flags, trustees = _trustees(_sddl(target / "by-cdexp.txt"))
+        assert _private_to_this_user(trustees), _sddl(target / "by-cdexp.txt")
+    finally:
+        export.close_dir(folder)
+
+
+def test_a_file_made_by_handle_is_private(tmp_path):
+    target, folder = export.open_folder(tmp_path, "r")
+    try:
+        os.close(export.create_file_at(folder, "range.bin"))
+        flags, trustees = _trustees(_sddl(target / "range.bin"))
+        assert "P" in flags and _private_to_this_user(trustees), _sddl(target / "range.bin")
+    finally:
+        export.close_dir(folder)
+
+
+def test_an_existing_parent_keeps_its_own_list(tmp_path):
+    (tmp_path / "shared").mkdir()
+    before = _sddl(tmp_path / "shared")
+    export.close_dir(export.open_folder(tmp_path, "shared/new")[1])
+    assert _sddl(tmp_path / "shared") == before  # the examiner's folder is not changed

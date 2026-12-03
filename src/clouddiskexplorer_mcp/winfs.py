@@ -12,6 +12,10 @@ cannot open a folder at all. This module does the same with the native API, thro
   link itself, which is then refused.
 - A file's handle becomes an ordinary descriptor (msvcrt.open_osfhandle), so os.write, os.fsync and os.close work on
   it as on POSIX. A folder's handle stays a handle (Dir), closed with close_dir.
+- Each folder and file made here is created with a private access list (own backlog item 4, 2026-12-03), as cdexp
+  gives its own private files (cdexp/private.py): protected from inheritance, full control for this user (by SID),
+  SYSTEM and the Administrators group, nobody else; a folder's entries are inherited by what is made inside it (cdexp's
+  export writes there). POSIX's 0700 and 0600, on Windows. A volume with no access lists (FAT, exFAT) keeps none.
 
 Used only on Windows (export.py imports it there); it imports on any platform, so that the package's own checks can
 read it, but every function needs Windows. Its tests run on the Windows machines (tests/test_winfs.py).
@@ -77,9 +81,24 @@ class FILE_ATTRIBUTE_TAG_INFO_T(ctypes.Structure):
 
 # Every function declares argtypes and restype: a handle left to ctypes' default int conversion overflows on 64-bit
 # Windows (Cloud Disk Explorer (RTX)'s note, 2026-12-02).
-def _declare() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:  # type: ignore[name-defined]
+def _declare() -> tuple[ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL]:  # type: ignore[name-defined]
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     ntdll = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    k32.GetCurrentProcess.argtypes = []
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.DWORD)]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.ULONG)]
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    k32.LocalFree.argtypes = [ctypes.c_void_p]
+    k32.LocalFree.restype = ctypes.c_void_p
     k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                                  wintypes.DWORD, wintypes.HANDLE]
     k32.CreateFileW.restype = wintypes.HANDLE
@@ -98,11 +117,61 @@ def _declare() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:  # type: ignore[name-defi
     ntdll.NtCreateFile.restype = wintypes.LONG
     ntdll.RtlNtStatusToDosError.argtypes = [wintypes.LONG]
     ntdll.RtlNtStatusToDosError.restype = wintypes.ULONG
-    return k32, ntdll
+    return k32, ntdll, advapi32
 
 
 if WINDOWS:
-    _k32, _ntdll = _declare()
+    _k32, _ntdll, _advapi32 = _declare()
+
+
+_SID: list[str] = []
+
+
+def user_sid() -> str:
+    """This process's user, as a SID string (S-1-5-21-...): TOKEN_USER of the process's token."""
+    if _SID:
+        return _SID[0]
+    token = wintypes.HANDLE()
+    if not _advapi32.OpenProcessToken(_k32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        size = wintypes.DWORD()
+        _advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))  # TokenUser: its size first
+        buffer = ctypes.create_string_buffer(size.value)
+        if not _advapi32.GetTokenInformation(token, 1, buffer, size, ctypes.byref(size)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]  # TOKEN_USER.User.Sid
+        text = wintypes.LPWSTR()
+        if not _advapi32.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            _SID.append(text.value)
+        finally:
+            _k32.LocalFree(text)
+    finally:
+        _k32.CloseHandle(token)
+    return _SID[0]
+
+
+def private_sddl(folder: bool) -> str:
+    """cdexp's private access list (cdexp/private.py's _sddl): D:P, protected from inheritance; full access (FA) for
+    this user, SYSTEM (SY) and Administrators (BA); a folder's entries inherited by files (OI) and folders (CI)."""
+    inherit = "OICI" if folder else ""
+    return f"D:P(A;{inherit};FA;;;{user_sid()})(A;{inherit};FA;;;SY)(A;{inherit};FA;;;BA)"
+
+
+_DESCRIPTORS: dict[bool, ctypes.c_void_p] = {}
+
+
+def _descriptor(folder: bool) -> ctypes.c_void_p:
+    """The private security descriptor (self-relative), made once per kind and kept for the process's life."""
+    if folder not in _DESCRIPTORS:
+        pointer = ctypes.c_void_p()
+        if not _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(private_sddl(folder), 1,  # SDDL_REVISION_1
+                                                                               ctypes.byref(pointer), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        _DESCRIPTORS[folder] = pointer
+    return _DESCRIPTORS[folder]
 
 
 class Dir:
@@ -159,13 +228,15 @@ def _single(name: str) -> str:
     return name
 
 
-def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: int) -> int:
-    """NtCreateFile of `name` relative to the folder `parent`: a handle, or an OSError."""
+def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: int,
+               descriptor: ctypes.c_void_p | None = None) -> int:
+    """NtCreateFile of `name` relative to the folder `parent`: a handle, or an OSError. `descriptor`, when given, is
+    the security a new file or folder is created with (an existing one keeps its own)."""
     name = _single(name)
     buffer = ctypes.create_unicode_buffer(name)
     text = UNICODE_STRING(len(name) * 2, (len(name) + 1) * 2, ctypes.cast(buffer, wintypes.LPWSTR))
     attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), parent.handle, ctypes.pointer(text),
-                                   OBJ_CASE_INSENSITIVE, None, None)
+                                   OBJ_CASE_INSENSITIVE, descriptor, None)
     handle = wintypes.HANDLE()
     status_block = IO_STATUS_BLOCK()
     status = _ntdll.NtCreateFile(ctypes.byref(handle), access, ctypes.byref(attributes), ctypes.byref(status_block),
@@ -188,7 +259,7 @@ def open_root(path: str | os.PathLike[str]) -> Dir:
 def mkdir_at(parent: Dir, name: str) -> None:
     """A new folder `name` in `parent`: FileExistsError if anything of that name (in any case) is there."""
     handle = _nt_create(parent, name, FILE_LIST_DIRECTORY | SYNCHRONIZE, FILE_CREATE,
-                        FILE_DIRECTORY_FILE | OPTIONS)
+                        FILE_DIRECTORY_FILE | OPTIONS, _descriptor(folder=True))
     _k32.CloseHandle(handle)
 
 
@@ -219,7 +290,8 @@ def _fd(handle: int, flags: int) -> int:
 
 def create_file_at(parent: Dir, name: str) -> int:
     """A new file `name` in `parent`, open for writing, as a descriptor; never an existing file or a link."""
-    handle = _nt_create(parent, name, GENERIC_WRITE | SYNCHRONIZE, FILE_CREATE, FILE_NON_DIRECTORY_FILE | OPTIONS)
+    handle = _nt_create(parent, name, GENERIC_WRITE | SYNCHRONIZE, FILE_CREATE, FILE_NON_DIRECTORY_FILE | OPTIONS,
+                        _descriptor(folder=False))
     return _fd(handle, os.O_WRONLY)
 
 
