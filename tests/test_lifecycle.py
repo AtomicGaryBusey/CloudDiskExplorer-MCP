@@ -19,10 +19,67 @@ from clouddiskexplorer_mcp import process
 
 WINDOWS = sys.platform == "win32"
 SCRIPT = Path(sys.executable).parent / ("clouddiskexplorer-mcp.exe" if WINDOWS else "clouddiskexplorer-mcp")
-# These find the server's cdexp child with pgrep and test it with signal 0. On Windows the gui is a tree of three
-# processes (cdexp.exe, the venv's redirector, the interpreter) with no such tools: Cloud Disk Explorer (RTX)
-# checked every way of stopping by hand on Windows 11 ARM64 (2026-12-02), and none left a cdexp gui running.
-POSIX_TREE = pytest.mark.skipif(WINDOWS, reason="finds the cdexp child with pgrep and signal 0 (POSIX only)")
+
+if WINDOWS:
+    # The process table from a Toolhelp snapshot (by Cloud Disk Explorer (RTX), 2026-12-02): no process is started
+    # to read it. Every function declares argtypes and restype (a handle left to ctypes' default int conversion
+    # overflows on 64-bit Windows).
+    import ctypes
+    from ctypes import wintypes
+
+    class _ProcessEntry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    _k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for _name in ("Process32FirstW", "Process32NextW"):
+        getattr(_k32, _name).argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
+        getattr(_k32, _name).restype = wintypes.BOOL
+    _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _k32.CloseHandle.restype = wintypes.BOOL
+    _TH32CS_SNAPPROCESS = 0x2
+    _INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+
+def _processes_win() -> dict[int, int]:
+    """{pid: parent pid} of every process now."""
+    snapshot = _k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+    if snapshot in (None, _INVALID_HANDLE):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry = _ProcessEntry()
+        entry.dwSize = ctypes.sizeof(_ProcessEntry)
+        table = {}
+        more = _k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            table[entry.th32ProcessID] = entry.th32ParentProcessID
+            more = _k32.Process32NextW(snapshot, ctypes.byref(entry))
+        return table
+    finally:
+        _k32.CloseHandle(snapshot)
+
+
+def _children_win(pid: int) -> list[int]:
+    """Every descendant of `pid` now, children first. On Windows the server is a tree (the console script's
+    trampoline, the venv's redirector, the interpreter), and so is its cdexp gui (cdexp.exe, redirector,
+    interpreter): what must be gone is all of it, not one pid."""
+    table = _processes_win()
+    found, frontier = [], [pid]
+    while frontier:
+        frontier = [child for child, parent in table.items() if parent in frontier and child not in found
+                    and child != pid]
+        found += frontier
+    return found
+
+
+def _alive_win(pid: int) -> bool:
+    """Whether `pid` is still in the process table. (Windows reuses pids; within a test's 10 s that is rare.)"""
+    return pid in _processes_win()
 
 
 @pytest.fixture
@@ -42,8 +99,9 @@ async def test_stdio_session_end_to_end(server_env):
                                                           "path": "/big/renamed-201.txt"})
         assert not read.is_error and read.structured_content["data"] == "file 201"
 
-
 def _alive(pid: int) -> bool:
+    if WINDOWS:
+        return _alive_win(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -51,10 +109,24 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _start_with_cdexp(env) -> tuple[subprocess.Popen, int]:
-    """The server over raw stdio, after a call that starts its cdexp gui; and the gui's pid."""
-    proc = subprocess.Popen([str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env=env, start_new_session=True)  # its own group: a signal reaches only the server
+def _end(pid: int) -> None:
+    """Stop a process the test left running: TerminateProcess on Windows (os.kill's SIGTERM there), else SIGKILL."""
+    try:
+        os.kill(pid, signal.SIGTERM if WINDOWS else signal.SIGKILL)
+    except OSError:
+        pass  # gone meanwhile
+
+
+def _start_with_cdexp(env) -> tuple[subprocess.Popen, list[int]]:
+    """The server over raw stdio, after a call that starts its cdexp gui; and the pids that must be gone once the
+    server stops: the gui's pid on POSIX, every descendant of the server on Windows."""
+    if WINDOWS:  # its own process group: a CTRL_BREAK_EVENT reaches only the server
+        proc = subprocess.Popen([str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env,
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    else:  # its own group: a signal reaches only the server
+        proc = subprocess.Popen([str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env, start_new_session=True)
 
     def send(message):
         proc.stdin.write((json.dumps(message) + "\n").encode())
@@ -66,46 +138,68 @@ def _start_with_cdexp(env) -> tuple[subprocess.Popen, int]:
     send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "cdexp_list_disks", "arguments": {}}})
     assert not json.loads(proc.stdout.readline())["result"].get("isError")
+    if WINDOWS:
+        tree = _children_win(proc.pid)
+        # the server's own redirector and interpreter, and the gui's three: cdexp.exe among them
+        assert len(tree) >= 3, tree
+        return proc, tree
     children = subprocess.run(["pgrep", "-P", str(proc.pid)], capture_output=True, text=True).stdout.split()
     assert len(children) == 1, children
-    return proc, int(children[0])
+    return proc, [int(children[0])]
 
 
-@POSIX_TREE
+def _stop(proc: subprocess.Popen, how: str) -> None:
+    if how == "stdin-eof":
+        proc.stdin.close()
+    elif not WINDOWS:
+        os.kill(proc.pid, getattr(signal, how))
+    elif how == "SIGTERM":
+        proc.terminate()  # TerminateProcess: no handler runs, as SIGKILL
+        proc.stdin.close()  # a client that stops a server so also closes its end of the pipe
+    else:  # SIGINT and SIGHUP: a console's Ctrl+Break, which the server handles as SIGBREAK
+        os.kill(proc.pid, signal.CTRL_BREAK_EVENT)
+
+
+def _wait_gone(pids: list[int], how: str) -> None:
+    deadline = time.monotonic() + 10
+    while any(_alive(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    left = [pid for pid in pids if _alive(pid)]
+    assert not left, f"still running after {how}: {left} of {pids}"
+
+
 @pytest.mark.parametrize("how", ["stdin-eof", "SIGTERM", "SIGHUP", "SIGINT"])
 def test_cdexp_gui_is_not_left_running(server_env, how):
-    proc, gui = _start_with_cdexp(server_env)
+    proc, pids = _start_with_cdexp(server_env)
     try:
-        if how == "stdin-eof":
-            proc.stdin.close()
-        else:
-            os.kill(proc.pid, getattr(signal, how))
+        _stop(proc, how)
         proc.wait(timeout=15)
-        deadline = time.monotonic() + 10
-        while _alive(gui) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert not _alive(gui), f"cdexp gui {gui} still running after {how}"
+        _wait_gone(pids, how)
     finally:
-        for pid in (proc.pid, gui):
+        for pid in [proc.pid, *pids]:
             if _alive(pid):
-                os.kill(pid, signal.SIGKILL)
+                _end(pid)
 
 
-@POSIX_TREE
 @pytest.mark.skipif(not process.exits_on_stdin_eof(str(CDEXP)), reason="cdexp before ff519d1 has no "
                                                                       "--exit-on-stdin-eof")
 def test_cdexp_gui_stops_even_when_the_server_is_killed(server_env):
-    proc, gui = _start_with_cdexp(server_env)
+    proc, pids = _start_with_cdexp(server_env)
     try:
-        os.kill(proc.pid, signal.SIGKILL)  # no handler runs: only the closed pipe can tell cdexp
+        if WINDOWS:
+            # TerminateProcess of the console script only: no handler runs. uv's trampoline then ends its own
+            # children (RTX: a mutant keeping the pipe open still passed); the pipe goes too, as with a dying client
+            proc.kill()
+            proc.stdin.close()
+            proc.stdout.close()
+        else:
+            os.kill(proc.pid, signal.SIGKILL)  # no handler runs: only the closed pipe can tell cdexp
         proc.wait(timeout=15)
-        deadline = time.monotonic() + 10
-        while _alive(gui) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert not _alive(gui), f"cdexp gui {gui} still running after SIGKILL"
+        _wait_gone(pids, "kill")
     finally:
-        if _alive(gui):
-            os.kill(gui, signal.SIGKILL)
+        for pid in pids:
+            if _alive(pid):
+                _end(pid)
 
 
 def test_startup_timeout_is_a_total_not_per_line(tmp_path, monkeypatch):
