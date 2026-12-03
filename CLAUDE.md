@@ -40,7 +40,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   with SendMessage, and include the failing command and its output.
 - The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
-- Last verified against cdexp `fd99f6ab` (2026-12-03, overnight; the tests run against its live main). The README's "cdexp versions" table says which feature
+- Last verified against cdexp `1af1abe5` (2026-12-03, overnight; the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
 - **Tests against a pinned cdexp (opt-in; the live tree stays the default, an owner's call to change).** Another session
   edits the live tree, and a half-made edit there once failed a run. `tests/pin-cdexp.sh COMMIT DIR` makes DIR/src (a
