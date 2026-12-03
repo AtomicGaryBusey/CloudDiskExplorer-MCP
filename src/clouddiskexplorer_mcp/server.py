@@ -504,7 +504,24 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + _slack_404_note(exc)
     elif exc.code == EXTENTS_NOT_BUILT:  # cdexp 50f94aa, find-shared
         text += "; " + EXTENTS_NOT_BUILT_NOTE
+    elif exc.code == KNOWN_BAD:  # overnight item b (cdexp known-bad-confirm)
+        text += "; " + KNOWN_BAD_NOTE
     return text
+
+
+# Overnight item b (cdexp TODO item 15, feature known-bad-confirm): once a finished hashset job matched a file to a
+# known-bad set, cdexp refuses its download (every route that reads a file's bytes: download-ticket, so read_file(s),
+# hash_files, file_types' path items, search_file(s)) with 409 known_bad until the request confirms it, a setting on by
+# default that asks a person in the GUI. This server sends no confirmation (whether agents may give one is the owner's
+# to decide), so the refusal stands, with these fixed words; ls and find rows of such files carry known_bad (the sets).
+KNOWN_BAD = "known_bad"
+KNOWN_BAD_NOTE = ("a finished hashset job matched this file to a known-bad hash set, and cdexp asks a person to confirm "
+                  "before such a file's bytes are read: this server does not confirm it, so its contents are not read "
+                  "here. The match is the finding: report it with the set named. cdexp_stat still gives its "
+                  "metadata, and the hashset job's rows its hashes; a person can read the file in cdexp")
+KNOWN_BAD_ROWS_NOTE = ("known_bad_rows counts the entries on this page that a finished hashset job matched to a "
+                       "known-bad set (known_bad names the sets): report each. cdexp refuses to read such a file's "
+                       "bytes until a person confirms, which this server does not do; cdexp_stat gives its metadata")
 
 
 def _unread_404(exc: Any) -> bool:
@@ -603,7 +620,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     # local_times: a FAT entry's times are its writer's wall clock, not UTC, despite the Z (cdexp 2257396+).
     for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery", "file_type",
                 "type_mismatch", "carved", "ext_recovery",  # cdexp 26779b6: an ext name or inode read where it is
-                "xfs_recovery"):  # backlog item 87 (cdexp 4c06bef6, xfs-slack-recovery): an XFS slack name's inode
+                "xfs_recovery",  # backlog item 87 (cdexp 4c06bef6, xfs-slack-recovery): an XFS slack name's inode
+                "known_bad"):  # overnight item b (known-bad-confirm): the sets a hashset job matched it to
         if entry.get(key):
             out[key] = entry[key]
     times = entry.get("times")
@@ -1999,6 +2017,7 @@ def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[
     """An entry as asked for: just `fields` (path always), else every field, else the summary."""
     if fields:
         keys = ["path", *(["stream"] if entry.get("stream") else []),
+                *(["known_bad"] if entry.get("known_bad") else []),  # overnight item b: a match is always shown
                 *(key for f in fields for key in (SHARED_KEYS if f == "shared" else (f,)))]
         return {k: entry.get(k) for k in dict.fromkeys(keys)}
     return entry if full else _brief(entry)
@@ -2432,11 +2451,14 @@ SHARED_INODE_NOTE = ("shared_inode_rows counts the deleted ext names on this pag
 
 
 def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
-    """shared_inode_rows and SHARED_INODE_NOTE where rows hold ext entries whose inode_names is over 1; and
-    live_namesake_rows (_live_namesakes) on the same pages."""
+    """shared_inode_rows and SHARED_INODE_NOTE where rows hold ext entries whose inode_names is over 1; and on the same
+    pages, known_bad_rows (a hashset job's known-bad matches) and live_namesake_rows (_live_namesakes)."""
     n = sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("ext_recovery"), dict)
             and (_taken_off(r["ext_recovery"].get("inode_names")) or 0) > 1)
     out = {"shared_inode_rows": n, "shared_inode_note": SHARED_INODE_NOTE} if n else {}
+    bad = sum(1 for r in rows if isinstance(r, dict) and r.get("known_bad"))  # overnight item b (known-bad-confirm)
+    if bad:
+        out.update(known_bad_rows=bad, known_bad_note=KNOWN_BAD_ROWS_NOTE)
     return {**out, **_live_namesakes(rows)}
 
 
@@ -12841,6 +12863,10 @@ def _help_more(kind: str, more: str, drop: str = "") -> None:
     ANALYSIS_HELP[kind] = text + " " + more
 
 
+_help_more("dedup", (  # overnight item b (cdexp TODO item 14)
+    "Each chunk store stream's status: in use, unused, or (feature dedup-in-delete-log) in delete log: Windows' "
+    "delete log lists the stream, whose file was deleted or rewritten (its new data in another stream); which is not "
+    "recorded. An older cdexp says deleted there, which claims more than is known."))
 _help_more("recycle-bin", (
     "path (feature recycle-bin-paths, cdexp 928ad14+, refused without it): a record file or a folder, or a list of "
     "them: $I and INFO2 files read anywhere, every one under a folder, and a file named directly but renamed read as "

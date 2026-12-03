@@ -3400,6 +3400,17 @@ before relying on it. When it was created, it matched an independent `ast` count
     declares `info-build` (6a2d5cdd), the first feature declared after it (`XFS_LOG_VOLUME_PROXY`).
   - test_items8789 compared cdexp's xfs_recovery key tuple as text; it now checks the keys as a set (b28f61cd added
     live_namesake). With test_parity passing again, the suite has no failure from cdexp's drift.
+- **Overnight item b (2026-12-03): dedup's "in delete log", and 409 known_bad** (cdexp TODO items 14 and 15, features
+  dedup-in-delete-log and known-bad-confirm; `tests/test_overnight_b.py`; 7 mutants, all killed; `mut_b.py` in the
+  session scratchpad). dedup's help names the status values (in use, unused, in delete log; an older cdexp's
+  "deleted" claims more than is known); nothing here matched on the value. Once a finished hashset job matched a file
+  to a known-bad set, cdexp refuses its download (download-ticket: read_file(s), hash_files, file_types' path items,
+  search_file(s)) with 409 known_bad until the request confirms it: `_describe` adds KNOWN_BAD_NOTE (fixed words: the
+  match is the finding, cdexp_stat gives the metadata, the hashset job's rows the hashes, a person can read it in
+  cdexp). This server never sends `confirm_known_bad` (**owner decision pending**: whether agents may). ls and find
+  rows' `known_bad` (the sets) is kept in the summary and with `fields`, and counted where shared_inode_rows is
+  (`known_bad_rows`, KNOWN_BAD_ROWS_NOTE). Not done: the internal file reads (capture check, probes) take a known_bad
+  refusal as an unknown answer, as any other error.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
