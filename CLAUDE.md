@@ -3504,7 +3504,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   **Verified on Windows 11 ARM64 (RTX, ae0d783, cdexp e992a158):** test_winfs, test_export, test_overnight_e and
   test_windows give 77 passed, 6 skipped (the fcntl flush test and the five stand-ins), test_lifecycle 7 passed; the
   two Windows-only mutants (create_file falling back to os.open; close_dir without its closed check) are killed there.
-  Windows 11 x64 (Cloud Disk Explorer (Windows x86)) still to run.
+  **Verified on Windows 11 x64 (Cloud Disk Explorer (Windows x86), 53eafab, cdexp 488b2004, Developer Mode off, not
+  elevated):** the same four files give 74 passed, 9 skipped (the three symlink tests on WinError 1314, the fcntl test,
+  the five stand-ins), 0 failed, in 31.49 s (148.76 s at e97fd1e, before item f's client fix).
 - **Overnight item c5 (2026-12-03): the last small items** (`tests/test_overnight_c5.py`; mutants all killed). A running
   job's `source_waiting_left` (job-source-waiting-left: seconds until its soonest waiting read tries the source again,
   read strictly as retry_after is) is added to its source_waiting_note (JOB_WAITING_LEFT: when its status can next
