@@ -153,7 +153,8 @@ async def _ea_variant(variant: str, stream: str) -> None:
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
-                     "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note"]
+                     "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
+                     "attribute_history"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -179,7 +180,9 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
     "cross-link), shared_with (up to 5 of those entries' paths: evidence), shared_with_more and shared_cut (true: "
     "cdexp stopped looking, so the others can be short; cdexp 759d82d+); null for a "
     "directory, a stream row and an entry not in the index. It needs the volume's extent table, which cdexp_owner "
-    "builds (any offset): refused with extents_not_built until then"))]
+    "builds (any offset): refused with extents_not_built until then. attribute_history (JFFS2, jffs2-xattr): extended "
+    "attributes the flash still holds that are no longer in effect, removed or replaced, each {name, value, state}; "
+    "those in effect are the entry's streams, read as PATH:NAME"))]
 
 # The options each analysis may take here: the read-only subset of gui-api.md's table. Options that
 # write files (extract*, output) are absent, as is anything not listed there yet.
@@ -1088,7 +1091,7 @@ async def cdexp_server_info() -> dict[str, Any]:
         out["reads_on_note"] = SERVER_READS_ON_NOTE
     out.update(_build_info(data))
     if isinstance(features, list) and CASE_FEATURE in features:
-        out.update(await _case_open())
+        out.update(await _case_open(features))
     return out
 
 
@@ -1097,6 +1100,9 @@ async def cdexp_server_info() -> dict[str, Any]:
 # boolean: the case's name and authority are the examiner's words and can name a case (blind examinations hide that),
 # and the record's path is the examiner's machine's. Any error answers nothing.
 CASE_FEATURE = "case-status"
+DOWNLOAD_HASHES_FEATURE = "download-hashes"
+CASE_DOWNLOADS_HASHED = ("; each file or byte range read is recorded there with the sha256 and size of the bytes "
+                         "cdexp sent")
 CASE_OPEN_NOTE = ("case_open: a case is open in cdexp (cdexp case open, in a terminal), so what this server reads and "
                   "exports is recorded in that case's examination record")
 
@@ -1114,14 +1120,19 @@ def _build_info(data: Any) -> dict[str, Any]:
     return {"build": out} if out else {}
 
 
-async def _case_open() -> dict[str, Any]:
+async def _case_open(features: list[str] | None = None) -> dict[str, Any]:
     try:
         case, _ = await client.get("case")
     except CdexpApiError:
         return {}
     if not isinstance(case, dict) or not isinstance(case.get("open"), bool):
         return {}
-    return {"case_open": True, "case_open_note": CASE_OPEN_NOTE} if case["open"] else {"case_open": False}
+    if not case["open"]:
+        return {"case_open": False}
+    # cdexp feature download-hashes (noted 2026-12-03): each download's record line gives the sha256 and size of the
+    # bytes sent, so what this server read from the evidence is checkable against the record.
+    hashes = DOWNLOAD_HASHES_FEATURE in (features or [])
+    return {"case_open": True, "case_open_note": CASE_OPEN_NOTE + (CASE_DOWNLOADS_HASHED if hashes else "")}
 
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -13213,6 +13224,9 @@ _help_more("text-logs", (
     "With feature text-logs-utc-year (cdexp 7e675fa+), when the volume's zone is not known a syslog line takes its "
     "year from the file's last write in UTC: time_local is given and year_from says so, but time (UTC) stays null "
     "until a zone is known (cdexp_timezone; the examiner sets one with cdexp zone)."))
+_help_more("recycle-bin", (  # cdexp feature recycle-bin-shadow-records, noted 2026-12-03
+    "Without path, on NTFS, records found only in a shadow copy are listed after the volume's: their record_file is "
+    "LABEL@vssN:/path, read with that copy's volume label."))
 _help_more("check-times", (
     "With feature check-times-fat (cdexp 8ce3442+) also on FAT and exFAT: every entry, deleted ones too, accessed "
     "before it was created, from the index alone (carried over by a tool, set by hand, or a clock changed), compared "

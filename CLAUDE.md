@@ -3593,6 +3593,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   examiner. The text mark is kept beside it: it covers an older cdexp and anything that reads the text alone.
   written_by is sent only where the feature is declared. Live: the record's two lines carry it. 5 mutants, all
   killed.
+- **cdexp features no note named (2026-12-03; `tests/test_feature_gaps.py`; 5 mutants, all killed).** cdexp's FEATURES
+  (259) compared with this server, CLAUDE.md and README: 94 are never named in the code (most are fields or answers read
+  as they come, each recorded here), and four nowhere. volume-at is the at:OFFSET label this server takes. The other
+  three: download-hashes (an open case's record gives each download's sha256 and size of the bytes sent):
+  cdexp_server_info's case_open_note says so where declared (CASE_DOWNLOADS_HASHED); jffs2-xattr: attribute_history
+  (a JFFS2 entry's extended attributes no longer in effect) is an EntryField, named in the Fields help with its
+  streams; recycle-bin-shadow-records: the recycle-bin help says records only in a shadow copy have record_file
+  LABEL@vssN:/path. A check worth repeating after each batch of cdexp work.
 - **Own backlog item 2 (2026-12-03): macOS offers from cdexp_system** (`tests/test_backlog_macos_offers.py`; 5
   mutants, all killed after one survivor got a case). A readable macOS finding (macos-system) offers kinds persistence,
   quarantine, installs, tcc and recent (`MACOS_SYSTEM_WHYS`, whys macos-*, no options), each where cdexp declares the
