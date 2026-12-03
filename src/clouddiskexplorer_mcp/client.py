@@ -95,7 +95,7 @@ class CdexpClient:
         base, token, _ = await self._connection()
         headers = {"X-Cdexp-Token": token}
         try:
-            async with httpx.AsyncClient(base_url=base, timeout=TIMEOUT) as http:
+            async with _http(base) as http:
                 response = await http.request(method, api_path(*segments), params=_query(params), headers=headers,
                                               json=body)
         except httpx.HTTPError as exc:
@@ -135,7 +135,7 @@ class CdexpClient:
         reading to it, and a reset after the headers is an error, never a short file."""
         base, _, _ = await self._connection()
         try:
-            async with httpx.AsyncClient(base_url=base, timeout=TIMEOUT) as http:
+            async with _http(base) as http:
                 async with http.stream("GET", api_path(*segments), params={**(_query(params) or {}),
                                                                        "ticket": ticket}) as response:
                     if response.status_code >= 400:
@@ -172,6 +172,16 @@ class CdexpClient:
         finally:
             await stream.aclose()
         return bytes(kept), False
+
+
+def _http(base: str) -> httpx.AsyncClient:
+    """A client for one request to the cdexp gui. Its base is the plain-http loopback URL cdexp prints, so no TLS is
+    used: verify=False keeps httpx from building a verifying SSL context (certifi's whole bundle) for every request,
+    about 0.3 s each under OpenSSL 3.0 on Windows x64, which had used up a 1 s budget before any byte was read
+    (Cloud Disk Explorer (Windows x86), 2026-12-03). trust_env=False: a loopback request never goes through a proxy
+    or .netrc taken from the environment. An https base, were cdexp ever to print one, keeps verification."""
+    plain = base.startswith("http://")
+    return httpx.AsyncClient(base_url=base, timeout=TIMEOUT, verify=not plain, trust_env=not plain)
 
 
 def _query(params: dict[str, Any] | None) -> dict[str, str | list[str]] | None:

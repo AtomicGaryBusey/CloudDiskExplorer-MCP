@@ -3512,6 +3512,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   severity otherwise, reads Tcpip 4201). **Not adopted, decided:** diff-root-allocated (diff-root's on-disk bytes): the
   hashed diff's gate keeps logical sizes, because the diff reads a compressed file's whole contents and its estimate
   must stay an upper bound; on-disk bytes can be fewer than what is hashed.
+- **Overnight item f (2026-12-03, from Cloud Disk Explorer (Windows x86)'s x64 run of e97fd1e: 6 failed, 71 passed;
+  `tests/test_overnight_f.py`; 7 mutants, all killed).** (1) A latency bug: client.py made a new httpx.AsyncClient for
+  every request, and each built a verifying SSL context from certifi's bundle although cdexp is plain http on loopback:
+  about 0.3 s a request under OpenSSL 3.0 on Windows x64 (13 ms on this Mac), which used up a max_seconds of 1 before
+  any byte was read (3 failures). `client._http(base)` gives the one client: verify=False and trust_env=False for an
+  http:// base (no TLS context; no proxy or .netrc from the environment for a loopback request), verification kept
+  for an https base. Every request and stream goes through it. Not done: one long-lived client per cdexp generation
+  (it would change how a cancelled request ends). (2) Three tests that make symbolic links skip where Windows refuses
+  the privilege (WinError 1314: Developer Mode off, not elevated), as cdexp's own tests do (`_symlink` in
+  test_export.py); junctions, which need none, are tested on Windows in test_winfs.py.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

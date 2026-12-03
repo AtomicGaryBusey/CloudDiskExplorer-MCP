@@ -19,6 +19,17 @@ def _private(path: Path) -> bool:
     return WINDOWS or (path.stat().st_mode & 0o777) == 0o600
 
 
+def _symlink(link: Path, target: Path, directory: bool = False) -> None:
+    """A symbolic link, or a skip where Windows refuses one (WinError 1314: Developer Mode off, not elevated), as
+    cdexp's own tests skip it. The unprivileged case there, a junction, is tested in test_winfs.py."""
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("symbolic links need Developer Mode or an administrator on Windows (junctions: test_winfs)")
+        raise
+
+
 def _records(log: Path) -> list[dict]:
     return [json.loads(line) for line in log.read_text().splitlines()]
 
@@ -36,7 +47,7 @@ def export_root(tmp_path, monkeypatch) -> Path:
 def test_folder_stays_inside_the_root(tmp_path):
     base = tmp_path.resolve()
     outside = tmp_path.parent / "outside-the-root"
-    (base / "link").symlink_to(outside, target_is_directory=True)
+    _symlink(base / "link", outside, directory=True)
     for name in ("../x", "/etc", "a/../../b", "a/./b", "", "a//b", "link/x", "link", "bad\x1bname", ".cdexp-mcp",
                  "x/.hidden", "C:", "a/C:x", "a:b"):
         with pytest.raises(export.ExportError):
@@ -264,7 +275,7 @@ def test_range_file_names_are_plain_and_never_ours():
 def test_range_file_is_new_and_private(tmp_path):
     existing, link, outside = tmp_path / "e", tmp_path / "l", tmp_path / "outside"
     existing.write_bytes(b"keep")
-    link.symlink_to(outside)
+    _symlink(link, outside)
     for path in (existing, link):
         with pytest.raises(OSError):
             export.create_file(path)
@@ -729,7 +740,7 @@ async def test_a_folder_swapped_for_a_link_does_not_redirect_the_export(call, ex
 def test_folder_never_passes_through_a_link_even_one_inside_the_root(tmp_path):
     base = tmp_path.resolve()
     (base / "real").mkdir()
-    (base / "link").symlink_to(base / "real", target_is_directory=True)  # resolves inside: only the walk refuses it
+    _symlink(base / "link", base / "real", directory=True)  # resolves inside: only the walk refuses it
     with pytest.raises(export.ExportError, match="symbolic link"):
         export.folder(base, "link/x")
     assert list((base / "real").iterdir()) == []
