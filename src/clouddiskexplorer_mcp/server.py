@@ -15651,6 +15651,7 @@ def _observe_phase(job: Any, now: float | None = None) -> dict[str, Any] | None:
             del _phases[next(iter(_phases))]
     else:
         state["last"], state["busy"] = units, busy
+        _phases[job_id] = _phases.pop(job_id)  # still read: the newest, so the bound drops one no longer read
     return state
 
 

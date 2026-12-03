@@ -419,3 +419,15 @@ def test_only_a_running_analysis_reads_the_clock(monkeypatch):
 
 def test_the_hash_ranges_description_is_read_whole():
     assert len(srv.cdexp_hash_ranges.__doc__ or "") < 1848
+
+
+def test_a_stretch_that_goes_on_is_the_newest_and_kept_past_the_bound(clock):
+    """A job still read is the newest kept, not only where its stretch starts anew: past PHASES_KEPT the oldest
+    dropped is one no longer read, never the job whose estimate is under way."""
+    srv._observe_phase({**_job(_scan(10)), "id": "1-0"}, 1.0)
+    for n in range(1, srv.PHASES_KEPT):
+        srv._observe_phase({**_job(_scan(10)), "id": f"1-{n}"}, 1.0)
+    srv._observe_phase({**_job(_scan(20)), "id": "1-0"}, 2.0)  # the same stretch, gone on
+    assert list(srv._phases)[-1] == "1-0" and srv._phases["1-0"]["u0"] == 10
+    srv._observe_phase({**_job(_scan(10)), "id": "1-new"}, 3.0)
+    assert "1-0" in srv._phases and "1-1" not in srv._phases and len(srv._phases) == srv.PHASES_KEPT

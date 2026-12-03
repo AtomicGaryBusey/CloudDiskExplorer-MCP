@@ -3025,8 +3025,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     none needs no start. cdexp_export_range of a disk range gets the same check through `_unread_overlap`.
   - Not done: a scrubbed message (under HIDE_SOURCES, a source stem equal to one of the shapes' words) fails the match in
     `_time_left` and gives no estimate, though `_job_out` saw the raw one (fail closed). udf-history's read phase has no
-    byte total (cdexp passes none to `_reading_progress`), so it never gets an estimate: an ask for CDE. A `_phases` entry
-    is not moved to the newest when a stretch goes on, only when one starts.
+    byte total (cdexp passes none to `_reading_progress`), so it never gets an estimate: an ask for CDE. (Since 2026-12-03 a
+    `_phases` entry is moved to the newest at every read of its job, not only when a stretch starts: past PHASES_KEPT
+    the entry dropped is one no longer read; a test, and its mutant killed.)
 - **cdexp adoptions (2026-11-13, 4)** (backlog items 73 and 74, and cdexp 4e9c049; cdexp 5032cd3..4e9c049;
   `tests/test_adopt1113d.py`; mutation script `adopt6/mutate.py` in the session scratchpad, run on a copy of the
   repository: 55 mutants, all killed in the third run (the first two reported survivors that
@@ -3587,6 +3588,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   usual one. Not changed, decided: case variants are not refused where the filesystem keeps them apart (an export
   folder copied later to a folding filesystem is the examiner's copy, not this server's). Everything else passed
   there: dir_fd and O_NOFOLLOW export on ext4, lifecycle and the POSIX stand-ins, the vault's op-agents stub.
+  **Rerun there at 15efdfe:** test_export 42 passed on ext4 (cdexp 3200b643). **Windows 11 x64 at 15efdfe** (Cloud
+  Disk Explorer (Windows x86), cdexp 699c47e7, standard user): test_winfs, test_lifecycle and test_export 58 passed,
+  0 failed, 4 skipped (3 symlink tests, Developer Mode off; the POSIX-only O_APPEND test); the SDDL read through
+  GetNamedSecurityInfoW passes there. RTX's PowerShell 7 rerun at ecf3bbc is outstanding (the machine is offline).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
