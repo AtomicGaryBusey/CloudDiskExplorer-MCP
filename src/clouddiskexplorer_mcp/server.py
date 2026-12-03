@@ -2531,8 +2531,8 @@ LIVE_NAMESAKE_NOTE = ("live_namesake_rows counts the deleted names on this page 
                       "live file, so cdexp_stat and cdexp_read_file by that path alone give the live file's details "
                       "and bytes, not the deleted name's. Call them with deleted: true (and no ref) to read only a "
                       "deleted entry there; such a name has no index entry, so that answers that it is a slack name. "
-                      "Other tools that take a path (read_files, hash_files, file_types, search_file, export) read the "
-                      "live file")
+                      "cdexp_read_files, cdexp_hash_files and cdexp_search_file take deleted too, cdexp_file_types "
+                      "an item's deleted, and cdexp_export deleted_names")
 
 
 def _live_namesakes(rows: list[Any]) -> dict[str, Any]:
@@ -7169,10 +7169,16 @@ async def cdexp_read_files(
     max_seconds: Annotated[int, Field(ge=1, le=READ_FILE_SECONDS_MAX, description=(
         "For the whole call (default 300): a file still being read then gives the bytes read so far (partial), "
         "and the files not begun are left for another call (not_read, stopped max_seconds)"))] = READ_FILE_SECONDS,
+    deleted: Annotated[bool, Field(description=(
+        "True when every path is a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's "
+        "directory blocks): only a deleted entry at each path is read, never a live file of the same name (cdexp "
+        "b28f61cd+, slack-live-namesake). Give other paths in another call"))] = False,
 ) -> dict[str, Any]:
     """Read the start of many files at once (for example every recovered deleted file), within one page of
     about 40 KB in all, each file cut to its share of it. Each item has its own error instead of failing the batch; paths that did not fit
     are listed in not_read, to read in another call. For one file, or more of it, use cdexp_read_file."""
+    if deleted:
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
     items: list[dict[str, Any]] = []
     # Each item's own share of the page, so that one large file (a 64 KB PDF) cannot push the others out.
     share = min(PAGE_BUDGET // 2, max(READ_FILES_SHARE_MIN, (PAGE_BUDGET - 2000) // len(paths)))
@@ -7188,7 +7194,7 @@ async def cdexp_read_files(
             break
         kept = bytearray()
         try:
-            body = {"path": path, **({"stream": stream} if stream else {})}
+            body = {"path": path, **({"stream": stream} if stream else {}), **({"deleted": True} if deleted else {})}
             # Backlog item 42: a download cut off after bytes is read on from the cut (download-range), with
             # _download_resumed's end rule, until the call's max_seconds; still cut, the bytes before the cut, marked
             # partial (backlog item 45), or an error where none came.
@@ -7250,6 +7256,10 @@ class TypeItem(BaseModel):
     volume: Annotated[str | None, Field(description=(
         "With offset: the volume to read instead of the call's; \"\" for the disk itself"))] = None
 
+    deleted: Annotated[bool, Field(description=(
+        "With path: a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's directory blocks): "
+        "only a deleted entry there is read, never a live file of the same name (cdexp b28f61cd+)"))] = False
+
     @model_validator(mode="after")
     def _one_kind(self) -> TypeItem:
         if (self.path is None) == (self.offset is None):
@@ -7258,6 +7268,8 @@ class TypeItem(BaseModel):
             raise ValueError("name, length and volume go with offset; a path item is named by its path")
         if self.offset is not None and self.ref is not None:
             raise ValueError("ref goes with path, not offset")
+        if self.offset is not None and self.deleted:
+            raise ValueError("deleted goes with path, not offset")
         return self
 
 
@@ -7314,6 +7326,8 @@ async def cdexp_file_types(
     audio, video, archives, documents, databases, Windows event logs, hives and shortcuts, executables, packet
     captures, boot sectors."""
     out: list[dict[str, Any]] = []
+    if any(i.deleted for i in items):
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and types the live file
     typed = any(i.path is not None for i in items) and "file-types" in (await _features() or [])
     deadline, timed_out = time.monotonic() + max_seconds, False  # backlog item 28: raw items' reads are bounded
     for item in items:
@@ -7335,6 +7349,8 @@ async def cdexp_file_types(
                 body: dict[str, Any] = {"path": item.path}
                 if item.ref is not None:
                     body["ref"] = _ref(item.ref)
+                if item.deleted:  # the entry's deleted=1 (client: True is "1") and the ticket's deleted: true
+                    body["deleted"] = True
                 if typed:  # cdexp's verdict first; its type_mismatch quotes the extension: data, under _untrusted
                     stat, _ = await client.get("disks", disk, "volumes", volume, "entry", params=body)
                     cdexp_says = {"file_type": stat.get("file_type"), "type_mismatch": stat.get("type_mismatch")}
@@ -7853,6 +7869,7 @@ async def cdexp_search_file(
     max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
         "Stop reading after this many seconds (default 300), with what was decided by then"))]
         = SEARCH_FILES_SECONDS_DEFAULT,
+    deleted: DeletedOnly = False,
 ) -> dict[str, Any]:
     """Search inside one file (a log, a registry hive, a pagefile, a mailbox, a virtual disk) for text,
     reading it as a stream: each match's byte offset, the form it was found in, and context. Read around an
@@ -7867,6 +7884,8 @@ async def cdexp_search_file(
         raise ToolError(f"the pattern has {patterns[0].pattern.groups} capture groups: groups gives at most "
                         f"{textutil.GROUPS_MAX}; make the others non-capturing with (?:...)")
     await _ea_variant(variant, stream)
+    if deleted:
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and searches the live file
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
@@ -7874,6 +7893,8 @@ async def cdexp_search_file(
         body["stream"] = stream
     if variant:
         body["variant"] = variant
+    if deleted:
+        body["deleted"] = True
     # Backlog item 19: bounded by max_seconds from here, the ticket's POST and each wait for a chunk too (_watched).
     watch = _Watch(disk)
     scanned, reached_end, stopped, matches, more = await _search_stream(
@@ -9354,10 +9375,16 @@ async def cdexp_hash_files(
     max_seconds: Annotated[int, Field(ge=1, le=HASH_SECONDS_MAX, description=(
         "For the whole call (default 3600): a file not hashed by then is not hashed (never a hash of part), and it "
         "and the files after it are left for another call (not_hashed, stopped max_seconds)"))] = HASH_SECONDS,
+    deleted: Annotated[bool, Field(description=(
+        "True when every path is a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's "
+        "directory blocks): only a deleted entry at each path is read, never a live file of the same name (cdexp "
+        "b28f61cd+, slack-live-namesake). Give other paths in another call"))] = False,
 ) -> dict[str, Any]:
     """MD5, SHA-1 and SHA-256 of whole files, as read from the disk (to confirm that a file is unchanged
     between two images, or to look it up), and with crc32 their CRC-32. Each file has its own error instead
     of failing the batch."""
+    if deleted:
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and hashes the live file
     items: list[dict[str, Any]] = []
     # Backlog items 46 and 48: max_seconds bounds the whole call, reads on from a cut included (it had been a fixed
     # HASH_RESUME_SECONDS from each file's start, with no bound on the call).
@@ -9381,10 +9408,11 @@ async def cdexp_hash_files(
             cut: dict[str, Any] = {}
             try:
                 async with asyncio.timeout(left):
-                    entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path})
+                    entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
+                                                params={"path": path, **({"deleted": "1"} if deleted else {})})
                     if isinstance(entry.get("size"), int) and entry["size"] > max_bytes:
                         raise ToolError(f"{entry['size']} bytes, larger than max_bytes ({max_bytes}); not hashed")
-                    body = {"path": path}
+                    body = {"path": path, **({"deleted": True} if deleted else {})}
                     ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket",
                                                        body=body))
                     # Backlog item 45: a download cut off after bytes is read on from the first byte not received
@@ -15169,6 +15197,10 @@ async def cdexp_export(
         "false: cdexp's cp --no-streams: only the files' main data, without what is copied beside them as NAME[...]: "
         "NTFS and ReFS alternate data streams, UDF named streams, NTFS extended attributes ($EA), a directory's "
         "hidden $DATA, and a deduplicated file's before-recall copy. Default: cdexp's, which copies them"))] = None,
+    deleted_names: Annotated[bool, Field(description=(
+        "True when every path is a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's "
+        "directory blocks): only a deleted entry at each path is copied, never a live file of the same name (cdexp "
+        "b28f61cd+). Not deleted, which takes deleted files found under folders"))] = False,
     wait_seconds: WaitSeconds = 0,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
@@ -15190,6 +15222,8 @@ async def cdexp_export(
     if volume_info is None:
         raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
+    if deleted_names:  # before any folder is made: an older cdexp ignores it, and copies the live file
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")
     try:
         base = export.root()
         everything = await asyncio.to_thread(export.root_log, base)
@@ -15200,7 +15234,7 @@ async def cdexp_export(
         raise ToolError(f"cannot create the export folder or its log ({type(exc).__name__})") from None
     logs = [target / export.LOG_NAME, everything]
     started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
-        "paths": paths, "output": str(target), "recursive": recursive, "deleted": deleted,
+        "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target), "recursive": recursive, "deleted": deleted,
         **({} if streams is None else {"streams": streams})}))
     job = started.get("job") if isinstance(started, dict) else None
     if not isinstance(job, dict) or "id" not in job:
@@ -15208,7 +15242,8 @@ async def cdexp_export(
     header = {
         "record": "export", "job": job["id"], "started_at": _utc_now(), "purpose": purpose,
         "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted,
-                      **({} if streams is None else {"streams": streams})},
+                      **({} if streams is None else {"streams": streams}),
+                      **({"deleted_names": True} if deleted_names else {})},
         "folder": str(target), "disk_source": sources.get(disk),
         "image": _image_header(disk, disk_info), "volume": volume_info,
         "cdexp_version": info.get("version"),

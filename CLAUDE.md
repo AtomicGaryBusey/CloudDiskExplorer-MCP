@@ -3392,8 +3392,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     job results, finished jobs: wherever shared_inode_rows is counted) give `live_namesake_rows` and LIVE_NAMESAKE_NOTE.
     cdexp_stat and cdexp_read_file take `deleted` (`DeletedOnly`; the entry's deleted=1, the ticket body's deleted:
     true, which the ticket binds; the tail's entry read too), refused without the feature (an older cdexp ignores it
-    and gives the live file). Not done: read_files, hash_files, file_types, search_file and export take no `deleted`
-    (the note says they read the live file).
+    and gives the live file). Own backlog item 1 (2026-12-03, `tests/test_backlog_namesake.py`, 12 mutants, all
+    killed): cdexp_read_files, cdexp_hash_files (its size check's entry read too) and cdexp_search_file take `deleted`
+    (every path in the call), cdexp_file_types an item's `deleted` (path items only), and cdexp_export
+    `deleted_names` (each path sent as cdexp's {"path", "deleted": true}; not `deleted`, which takes deleted files
+    under folders; in the log's `requested`), each refused without the feature before anything is read or made.
+    LIVE_NAMESAKE_NOTE names them. cdexp_search_files selects by find, which lists no slack names: nothing to do.
   - xfs-log `log_volume`: this disk's volume holding an external log, checked as journal_volume is, and not narrowing.
     caf9494b declared no feature; an older cdexp ignores the option and reads no log, so it is refused unless cdexp
     declares `info-build` (6a2d5cdd), the first feature declared after it (`XFS_LOG_VOLUME_PROXY`).
