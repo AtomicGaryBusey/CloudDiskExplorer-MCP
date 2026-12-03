@@ -139,3 +139,32 @@ async def test_log_volume_needs_a_cdexp_that_has_it(call, monkeypatch, features,
         except Exception as exc:  # anything after the post is not this test's
             assert "caf9494b" not in str(exc)
         assert posted and posted[0]["log_volume"] == "2"
+
+
+@pytest.mark.parametrize("features", [["xfs-log", "xfs-log-volume"], ["xfs-log", "info-build"]])
+async def test_log_volume_is_taken_by_its_own_feature_or_the_proxy(call, monkeypatch, features):
+    posted = []
+
+    async def feats():
+        return features
+
+    async def get(*segments, params=None, **_kw):
+        if segments == ("jobs",):
+            return [], {}
+        if segments[:2] == ("disks", "d") and len(segments) == 2:
+            return {"volumes": [{"label": "1", "fs_type": "xfs"}, {"label": "2"}]}, {}
+        return {"fs_type": "xfs"}, {}
+
+    async def post(*segments, body=None):
+        posted.append(body)
+        raise srv.CdexpApiError(400, "bad_request", "stop here")
+
+    monkeypatch.setattr(srv, "_features", feats)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    try:
+        await call("cdexp_run_analysis", disk="d", volume="1", kind="xfs-log", options={"log_volume": "2"},
+                   wait_seconds=0)
+    except Exception as exc:
+        assert "caf9494b" not in str(exc)
+    assert posted and posted[0]["log_volume"] == "2"

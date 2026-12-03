@@ -3467,6 +3467,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   3. Export on Windows: port the folder protections natively (not left off). Opening and creating by handle, never
      by path, as dir_fd does on POSIX; tested on the Windows machines (RTX and the Windows laptop).
   4. cdexp's limits, validation and result-provenance routes: left out for now.
+- **Overnight item d (2026-12-03, owner decision 2): several unlock passwords** (cdexp 30413110, feature
+  unlock-passwords; `tests/test_overnight_d.py`; 12 mutants, all killed; `mut_d.py` in the session scratchpad).
+  cdexp_unlock takes `secret_refs` (1 to 16 references, cdexp's limit) instead of `secret_ref` (exactly one of the
+  two), for method password (an archive) or passphrase (an encrypted APFS volume) only, refused before any dialog
+  without the feature. A reference given twice is asked once. Every reference is checked against
+  CDEXP_MCP_SECRET_PREFIX first (`_approved_secrets`), then one dialog lists them all ("these N 1Password secrets,
+  tried in order", `vault.approve` takes a list) under the same lock, cooldown and Deny default; only after Approve is
+  each read by op-agents. cdexp gets `{"passwords": [...], "save": false}`, and its answer and errors are redacted of
+  every value, the longest first (`_post_secret` takes a list). An archive's passwords are tried on its members, an
+  APFS volume's each in turn (each wrong one counts against cdexp's rate limit). Also: xfs-log's log_volume is taken
+  where cdexp declares `xfs-log-volume` (b5ae1a48, asked overnight), else on info-build as before.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

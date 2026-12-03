@@ -300,6 +300,7 @@ EXT_JOURNAL_VOLUME_FEATURE = "ext-external-journal"  # cdexp dc90676: an externa
 # an older cdexp ignores it and reads no log. info-build (6a2d5cdd) is the first feature declared after it, so a cdexp
 # that declares it has log_volume (as check-archive's path was once gated on burns).
 XFS_LOG_VOLUME_PROXY = "info-build"
+XFS_LOG_VOLUME_FEATURE = "xfs-log-volume"  # cdexp b5ae1a48 declares it (asked overnight): the exact test
 RECYCLE_PATHS_FEATURE = "recycle-bin-paths"  # cdexp 928ad14: $I and INFO2 files read anywhere
 CLOCK_CORRECTED_FEATURE = "clock-corrected"  # cdexp 4d42d62: timeline's times on a fast clock corrected
 DIFF_INTO_IMAGES_FEATURE = "diff-into-images"  # cdexp be15488: changed images compared inside, one level
@@ -10998,37 +10999,60 @@ UNLOCK_FIELDS = {"recovery_password": "recovery_password", "passphrase": "passph
 SecretRef = Annotated[str, Field(max_length=300, description=(
     "The secret's 1Password reference, for example op://Agents/cdexp-web01/password; only references starting "
     "with the prefix a person configured are accepted. Never the secret itself"))]
+UNLOCK_PASSWORDS_FEATURE = "unlock-passwords"
+UNLOCK_PASSWORDS_MAX = 16  # cdexp's limit
+SecretRefs = Annotated[list[Annotated[str, Field(max_length=300)]] | None, Field(
+    min_length=1, max_length=UNLOCK_PASSWORDS_MAX, description=(
+        "Instead of secret_ref, for an archive (password) or an encrypted APFS volume (passphrase): up to 16 "
+        "1Password references, tried in order (cdexp 30413110+, unlock-passwords). One dialog asks for them all"))]
 Purpose = Annotated[str, Field(min_length=3, max_length=600, description=(
     "Why, in a sentence: shown to the person who approves it"))]
 
 
 async def _approved_secret(operation: str, ref: str, purpose: str) -> str:
     """The secret's value, once the person at the Mac approved this use of it."""
+    return (await _approved_secrets(operation, [ref], purpose))[0]
+
+
+async def _approved_secrets(operation: str, refs: list[str], purpose: str) -> list[str]:
+    """Each secret's value, in order, once the person at the Mac approved this use of them all in one dialog (owner
+    decision 2026-12-03: several unlock passwords). Every reference is checked before the dialog; none is read
+    unless the person approves."""
     try:
-        ref = vault.check_ref(ref)
+        refs = [vault.check_ref(ref) for ref in refs]
         async with _approval:
-            if not await asyncio.to_thread(vault.approve, operation, ref, purpose):
+            if not await asyncio.to_thread(vault.approve, operation, refs[0] if len(refs) == 1 else refs, purpose):
                 raise ToolError("not approved: the person at the Mac denied it, or nobody answered within two "
                                 "minutes. Do not retry unless the person asks you to")
-            value = await asyncio.to_thread(vault.read, ref)
+            values = [await asyncio.to_thread(vault.read, ref) for ref in refs]
     except vault.SecretError as exc:
         raise ToolError(str(exc)) from None
-    try:
-        secret = value.decode("utf-8").strip()
-    except UnicodeDecodeError:
-        raise ToolError(f"the secret at {ref} is not text (store files base64, with store-secret --file)") from None
-    if not secret:
-        raise ToolError(f"the secret at {ref} is empty")
-    return secret
+    secrets = []
+    for ref, value in zip(refs, values):
+        try:
+            secret = value.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            raise ToolError(f"the secret at {ref} is not text (store files base64, with store-secret --file)") from None
+        if not secret:
+            raise ToolError(f"the secret at {ref} is empty")
+        secrets.append(secret)
+    return secrets
 
 
-async def _post_secret(secret: str, *segments: str, body: dict[str, Any]) -> Any:
-    """POST with a secret in the body. cdexp scrubs its answers too; ours are scrubbed of the value again."""
+async def _post_secret(secret: str | list[str], *segments: str, body: dict[str, Any]) -> Any:
+    """POST with a secret (or several) in the body. cdexp scrubs its answers too; ours are scrubbed of each value
+    again, the longest first (one value can hold another)."""
+    secrets = sorted([secret] if isinstance(secret, str) else secret, key=len, reverse=True)
     try:
         response = await client.post(*segments, body=body)
     except CdexpApiError as exc:
-        raise ToolError(vault.redact(_describe(exc), secret)) from None
-    return vault.redact_all(response, secret)
+        text = _describe(exc)
+        for one in secrets:
+            text = vault.redact(text, one)
+        raise ToolError(text) from None
+    for one in secrets:
+        response = vault.redact_all(response, one)
+    return response
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
@@ -11073,8 +11097,9 @@ async def cdexp_unlock(
         "encrypted zip, 7z or RAR archive), bek (a BitLocker .BEK file) or keyfile (a LUKS key file), both "
         "stored base64, or image_password (an encrypted Apple disk image, a LUKS-encrypted qcow2 image, or an "
         "encrypted AFF4 container's password; its certificate key bags are not offered)"))],
-    secret_ref: SecretRef,
     purpose: Purpose,
+    secret_ref: SecretRef = "",
+    secret_refs: SecretRefs = None,
 ) -> dict[str, Any]:
     """Unlock an encrypted volume (BitLocker, LUKS, FileVault, an archive), or an encrypted Apple disk image,
     LUKS qcow2 image or AFF4 container (volume "image"; an AFF4 container that only a certificate's private key
@@ -11082,6 +11107,14 @@ async def cdexp_unlock(
     you never see the key. cdexp checks it and holds it in memory only: nothing is saved, and after cdexp gui
     restarts the volume is locked again. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
     await _require("unlock-unsaved", SECRETS_SINCE)
+    if bool(secret_ref) == bool(secret_refs):
+        raise ToolError("give secret_ref (one key) or secret_refs (several passwords), not both or neither")
+    if secret_refs:
+        if method not in ("password", "passphrase"):
+            raise ToolError("secret_refs (several passwords, tried in order) unlock an archive (method password) or "
+                            "an encrypted APFS volume (method passphrase) only")
+        await _require(UNLOCK_PASSWORDS_FEATURE, "30413110")  # before any dialog
+        secret_refs = list(dict.fromkeys(ref.strip() for ref in secret_refs))  # a reference named twice: once
     image = method == "image_password"
     if image != (volume == "image"):
         raise ToolError("image_password unlocks volume \"image\" (a whole encrypted Apple disk image, LUKS "
@@ -11096,11 +11129,20 @@ async def cdexp_unlock(
         if not any(v.get("label") == volume for v in info.get("volumes", [])):
             raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     what = f"the disk image \"{disk}\"" if image else f"volume {volume} of disk \"{disk}\""
+    if secret_refs:  # owner decision 2026-12-03: several passwords, approved together, sent as cdexp's passwords
+        secrets = await _approved_secrets(f"unlock {what} ({method}) with", secret_refs, purpose)
+        segments = ("disks", disk, "volumes", volume, "unlock")
+        unlocked = await _post_secret(secrets, *segments, body={"passwords": secrets, "save": False})
+        return _unlock_answer(unlocked)
     secret = await _approved_secret(f"unlock {what} ({method.replace('_', ' ')}) with", secret_ref, purpose)
     if method in ("bek", "keyfile") and not re.fullmatch(r"[A-Za-z0-9+/=\s]+", secret):
         raise ToolError(f"the secret at {secret_ref} is not base64: store key files with store-secret --file")
     segments = ("disks", disk, "unlock-image") if image else ("disks", disk, "volumes", volume, "unlock")
     unlocked = await _post_secret(secret, *segments, body={UNLOCK_FIELDS[method]: secret, "save": False})
+    return _unlock_answer(unlocked)
+
+
+def _unlock_answer(unlocked: Any) -> dict[str, Any]:
     if unlocked.get("saved") is not False:  # cdexp 34b9ca2 says, for every unlock, whether it saved the key
         return {**unlocked, "warning": "cdexp did not confirm that the key was left unsaved: a person should check "
                                        "cdexp's key files (cdexp unlock --help) and remove it if it was saved"}
@@ -14797,7 +14839,8 @@ async def cdexp_run_analysis(
     if kind in ("ext-deleted", "ext-journal") and "journal_volume" in options:
         await _require(EXT_JOURNAL_VOLUME_FEATURE, "dc90676")  # an older cdexp ignores it: "no journal read"
     if kind == "xfs-log" and "log_volume" in options:
-        await _require(XFS_LOG_VOLUME_PROXY, "caf9494b (the first feature after it, info-build, 6a2d5cdd)")
+        if not await _declared(XFS_LOG_VOLUME_FEATURE):  # else the proxy, for builds from caf9494b to b5ae1a48
+            await _require(XFS_LOG_VOLUME_PROXY, "caf9494b (the first feature after it, info-build, 6a2d5cdd)")
     if kind == "recycle-bin" and not _no_path(options.get("path")):
         await _require(RECYCLE_PATHS_FEATURE, "928ad14")  # an older cdexp ignores it: the Recycle Bin folders only
     if kind == "timeline" and options.get("clock_corrected"):

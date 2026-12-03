@@ -78,12 +78,15 @@ _DIALOG = """on run argv
 end run"""
 
 
-def approve(operation: str, ref: str, purpose: str) -> bool:
+def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     """Ask the person at the Mac. True only for a click on Approve."""
     global _denied_at
     if time.monotonic() - _denied_at < DENY_COOLDOWN:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
-    message = (f"An AI agent asks to {_shown(operation, 300)}, using the 1Password secret\n\n{ref}\n\n"
+    # Owner decision 2026-12-03 (unlock-passwords): several references, each already checked (check_ref), in one dialog.
+    refs = [ref] if isinstance(ref, str) else list(ref)
+    named = ("the 1Password secret" if len(refs) == 1 else f"these {len(refs)} 1Password secrets, tried in order")
+    message = (f"An AI agent asks to {_shown(operation, 300)}, using {named}\n\n" + "\n".join(refs) + "\n\n"
                f"Its stated purpose (its own words, not verified):\n{_shown(purpose)}\n\n"
                "Approve only if you expected this. The agent never sees the secret.")
     try:
