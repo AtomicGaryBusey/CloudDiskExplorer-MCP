@@ -8918,6 +8918,11 @@ async def _grep_pointer(given: dict[str, Any], deleted: str) -> str:
     texts = [pattern] if isinstance(pattern, str) else list(pattern) if isinstance(pattern, list) else []
     if not 0 < len(texts) <= FREE_PATTERNS_MAX or not all(isinstance(t, str) and 0 < len(t) for t in texts):
         return ""
+    # Review of 15efdfe..d2445e5 (finding 1): grep matches name and exclude with fnmatch, where [ ] make a class, and
+    # cdexp's find (search_files' selection) reads them as literal; so no pointer where either holds one.
+    excludes = _excludes(given.get("exclude") or "")
+    if any(c in pat for pat in [given.get("name") or "", *excludes] for c in "[]"):
+        return ""
     options: dict[str, Any] = {}
     if regex:  # (one pattern, utf-8 only: _needles refuses a regex list or another encoding before any find)
         flags = ("m" if given.get("multiline") else "") + ("" if given.get("dotall") else "-s")
@@ -8934,13 +8939,19 @@ async def _grep_pointer(given: dict[str, Any], deleted: str) -> str:
     options["ignore_case"] = not given.get("case_sensitive")
     if given.get("name") not in (None, "", "*"):
         options["name"] = given["name"]
-    if given.get("under") not in (None, "", "/"):
-        options["under"] = given["under"]
-    excludes = _excludes(given.get("exclude") or "")
+    under = "/" + str(given.get("under") or "").strip("/")  # as cdexp's find reads it; grep takes it as given
+    if under != "/":
+        options["under"] = under
+    if isinstance(given.get("scan_max_bytes"), int):  # finding 4: search_files' larger files are skipped too
+        options["max_size"] = given["scan_max_bytes"]
     if excludes:
         options["exclude"] = list(excludes)
     if deleted != "include":
         options["deleted"] = deleted
+    try:
+        _check_grep_patterns(dict(options))  # finding 2: never a call grep would refuse
+    except ToolError:
+        return ""
     try:
         if not await _declared("grep"):
             return ""
@@ -10423,7 +10434,9 @@ CASE_NOTES_LIMIT = 200
 
 
 def _case_write_on() -> bool:
-    return os.environ.get(CASE_WRITE_ENV, "") not in ("", "0")
+    # Review of 15efdfe..d2445e5 (finding 3): "false", "no" or "off" had turned writing on. Off is the default, and a
+    # line written cannot be taken back, so only "1" turns it on.
+    return os.environ.get(CASE_WRITE_ENV, "").strip() == "1"
 
 
 def _case_line(line: Any) -> Any:
@@ -12121,6 +12134,34 @@ XFS_ONLY = ("{kind} reads XFS volumes only, as cdexp does (it refuses the kind e
 INSTALLS_FILES_FEATURE = "installs-files"  # cdexp 1245cf3: installs' files and check (an older cdexp ignores them)
 
 
+# Review of 15efdfe..d2445e5 (finding 2): cdexp's grep.compile_search puts each regex in a named group of its own,
+# after one group per literal form (two a text, one a hex), joins them with |, and compiles the whole with DOTALL (and
+# IGNORECASE where ignore_case and a regex); a re.error there is no ValueError, so cdexp answered 500. A regex is now
+# compiled here in that joined form. Numeric references are refused: the groups before it renumber the regex's own
+# groups, so (a)(b)\2 would compile and refer to (a). A backslash and a digit after an even run of backslashes, or
+# (?(N), is read as one (an octal escape inside a [class] is refused with them).
+_NUMERIC_REF = re.compile(r"(?:^|[^\\])(?:\\\\)*\\[1-9]|\(\?\(\d")
+GREP_NUMERIC_REF = ("grep regex: numeric group references (\\1, (?(1)...)) are refused: cdexp puts each regex in a "
+                    "group of its own, after the other patterns' groups, which renumbers yours; name the group, "
+                    "(?P<name>...), and refer to it as (?P=name)")
+
+
+def _grep_joined(options: dict[str, Any]) -> None:
+    """The regexes compiled as cdexp's grep.compile_search compiles them, each in a group of its own, joined. (The
+    literals' groups before them matter only to numeric references, refused before this.)"""
+    regexes = options.get("regex") or []
+    if not regexes:
+        return
+    parts = [b"(?P<r%d>" % n + r.encode("utf-8") + b")" for n, r in enumerate(regexes)]
+    flags = re.DOTALL | (re.IGNORECASE if options.get("ignore_case") else 0)
+    try:
+        re.compile(b"|".join(parts), flags)
+    except re.error:
+        raise ToolError("grep regex: not a regular expression cdexp can compile: it compiles each regex with Python's "
+                        "re over the file's bytes as UTF-8, inside a group of its own joined to the others, so global "
+                        "flags such as (?i) are refused there (use ignore_case)") from None
+
+
 def _check_grep_patterns(options: dict[str, Any]) -> None:
     """grep's patterns as cdexp's grep.compile_search takes them: text, hex and regex lists (one string read as a list
     of it), 1 to 64 in all, each 1 to 4096 characters (text, regex) or bytes (hex, in pairs of digits, spaces allowed);
@@ -12142,16 +12183,13 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
                                     f"between allowed), 1 to {FREE_PATTERN_MAX} bytes")
             elif not 0 < len(v) <= FREE_PATTERN_MAX:
                 raise ToolError(f"grep {key}: each 1 to {FREE_PATTERN_MAX} characters")
-            if key == "regex":
-                try:
-                    re.compile(v.encode("utf-8"), re.IGNORECASE if options.get("ignore_case") else 0)
-                except re.error:
-                    raise ToolError("grep regex: not a regular expression Python reads (cdexp compiles it with "
-                                    "Python's re, over the file's bytes as UTF-8)") from None
+            if key == "regex" and _NUMERIC_REF.search(v):
+                raise ToolError(GREP_NUMERIC_REF)
         options[key] = value
         total += len(value)
     if not 0 < total <= FREE_PATTERNS_MAX:
         raise ToolError(f"grep needs 1 to {FREE_PATTERNS_MAX} patterns in text, hex and regex together")
+    _grep_joined(options)
 
 
 def _check_parity(kind: str, options: dict[str, Any]) -> None:

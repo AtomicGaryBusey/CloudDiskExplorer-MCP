@@ -3612,6 +3612,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   group of its own (a test compiles it so and compares matches with search_files' own flags); a pattern past grep's
   4,096 characters gives none. noise "exclude" is not carried (GREP_POINTER_NOISE says so). The guards for a regex in
   utf-16le or a regex list were dead (`_needles` refuses both before any find) and were removed.
+- **Review of 15efdfe..d2445e5 (2026-12-03, a fresh read-only reviewer; 4 findings, each confirmed here against cdexp's
+  code; 9 mutants, all killed after one, the literals' groups in the joined compile, showed them dead and they were
+  removed).** (MEDIUM) The grep pointer was not the same search: grep matches name and exclude with fnmatch, where [ ]
+  make a class, and cdexp's find reads them literally, so no pointer is given where either holds one; and grep takes
+  under as given, so "Users/bob" selected nothing: it is sent as find reads it, "/" + under.strip("/"). (MEDIUM) A regex
+  compiled alone here could fail in cdexp's joined compile (each in a named group, joined), a re.error cdexp does not
+  catch (a 500): (?i)abc, (a)\1. `_grep_joined` compiles the joined form, and numeric references are refused
+  (`_NUMERIC_REF`, GREP_NUMERIC_REF: the groups before a regex renumber its own, so (a)(b)\2 would compile and refer to
+  (a)); named ones pass. A test runs cdexp's own compile_search on the cases. The pointer is never a call grep would
+  refuse (it runs the same check). (LOW) CDEXP_MCP_CASE_WRITE "false", "no" or "off" had turned writing on: only "1"
+  does now. (LOW) The pointer carries scan_max_bytes as grep's max_size (grep's default is 256 MiB). Nothing found in
+  the case notes, `_past_end`, `_raw_messages`, the cleared ranges job or the feature-gap notes.
 - **cdexp features no note named (2026-12-03; `tests/test_feature_gaps.py`; 5 mutants, all killed).** cdexp's FEATURES
   (259) compared with this server, CLAUDE.md and README: 94 are never named in the code (most are fields or answers read
   as they come, each recorded here), and four nowhere. volume-at is the at:OFFSET label this server takes. The other

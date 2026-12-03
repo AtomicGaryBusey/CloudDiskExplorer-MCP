@@ -87,7 +87,7 @@ async def test_reading_needs_the_feature(call, monkeypatch):
     assert got == []
 
 
-@pytest.mark.parametrize("env", [None, "", "0"])
+@pytest.mark.parametrize("env", [None, "", "0", "false", "no", "off", "true", "yes"])  # only "1" turns it on
 async def test_writing_is_off_unless_the_examiner_turned_it_on(call, monkeypatch, features, env):
     if env is None:
         monkeypatch.delenv(srv.CASE_WRITE_ENV, raising=False)
