@@ -431,3 +431,30 @@ def test_a_stretch_that_goes_on_is_the_newest_and_kept_past_the_bound(clock):
     assert list(srv._phases)[-1] == "1-0" and srv._phases["1-0"]["u0"] == 10
     srv._observe_phase({**_job(_scan(10)), "id": "1-new"}, 3.0)
     assert "1-0" in srv._phases and "1-1" not in srv._phases and len(srv._phases) == srv.PHASES_KEPT
+
+
+def test_a_message_the_scrub_changed_is_still_estimated_from_the_raw_one(clock, monkeypatch):
+    # Backlog item 72's "not done": under HIDE_SOURCES a source stem is hidden anywhere in cdexp's text, so a word of
+    # the progress line (here "free") could be replaced, and no PHASE_SHAPES form matched the job as shown.
+    monkeypatch.setattr(srv, "_scrub", lambda text: text.replace("free", "(hidden)"))
+    raw = {"id": 4, "kind": "analysis", "analysis": "fat-orphans", "status": "running", "progress": 0.2,
+           "message": _scan(20000), "started": 0.0}
+    srv._job_out(raw, 1)
+    clock.now = 1020.0
+    seen = srv._job_out({**raw, "message": _scan(40000)}, 1)
+    assert "free" not in seen["message"]  # shown scrubbed
+    out = srv._time_left(seen)
+    assert out["estimated_seconds_left"] == 60 and "free" not in str(out) and "(hidden)" not in str(out)
+    srv._job_out({**raw, "status": "done"}, 1)  # not running: the raw message is not kept
+    assert "1-4" not in srv._raw_messages
+
+
+def test_the_raw_messages_kept_are_bounded_and_forgotten_with_the_job(monkeypatch):
+    monkeypatch.setattr(srv, "PHASES_KEPT", 3)
+    for n in range(5):
+        srv._job_out({"id": n, "kind": "analysis", "analysis": "diff", "status": "running", "message": "m"}, 1)
+    assert list(srv._raw_messages) == ["1-2", "1-3", "1-4"]
+    srv._job_out({"id": 9, "kind": "index", "status": "running", "message": "m"}, 1)
+    assert "1-9" not in srv._raw_messages
+    srv._forget_jobs({"1-3"})
+    assert list(srv._raw_messages) == ["1-2", "1-4"]

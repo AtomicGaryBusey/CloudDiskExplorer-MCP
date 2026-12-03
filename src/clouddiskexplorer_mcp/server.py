@@ -764,6 +764,7 @@ def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
         _observe_phase(job)  # backlog item 71: each read of a running job, on cdexp's own message
+        _keep_raw_message(job)  # before the scrub below: _time_left reads the same message (never shown)
         message = job.get("message")
         if isinstance(message, str) and "the file header" in message:  # an evtx job's message holds its notes
             message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
@@ -15810,9 +15811,27 @@ def _segment_left(state: dict[str, Any], now: float) -> int | None:
     return round(span * (total - state["last"]) / done)
 
 
+# Backlog item 72's "not done", 2026-12-03: _time_left is given the job as shown, its message scrubbed (_job_out). Under
+# HIDE_SOURCES the error text's scrub hides a source's stem anywhere, so an image named file.E01 turned "read N of M file
+# entries found" into text no PHASE_SHAPES form matches, and a two-phase job got no estimate though _job_out had read the
+# raw message. The raw message of each running analysis is kept from that same read (bounded as _phases), read only to
+# parse the progress, and never shown: _time_left gives back only the estimate and its fixed note.
+_raw_messages: dict[str, str] = {}
+
+
+def _keep_raw_message(job: dict[str, Any]) -> None:
+    job_id, message = str(job.get("id")), job.get("message")
+    _raw_messages.pop(job_id, None)
+    if job.get("status") == "running" and job.get("kind") == "analysis" and isinstance(message, str):
+        _raw_messages[job_id] = message
+        while len(_raw_messages) > PHASES_KEPT:
+            del _raw_messages[next(iter(_raw_messages))]
+
+
 def _phase_time_left(job: dict[str, Any], now: float) -> dict[str, Any]:
     """_time_left for fat-orphans and udf-history (backlog item 71)."""
-    state = _observe_phase(job, now)
+    raw = _raw_messages.get(str(job.get("id")))
+    state = _observe_phase(job if raw is None else {**job, "message": raw}, now)
     if state is None:
         return {}
     out: dict[str, Any] = {}
@@ -18999,7 +19018,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
     for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
                    _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
-                   _notes_given, _plain_pages, _phases):
+                   _notes_given, _plain_pages, _phases, _raw_messages):
         for job_id in tagged:
             memory.pop(job_id, None)
     for key in [k for k in _read_as_next if k[0] in tagged]:

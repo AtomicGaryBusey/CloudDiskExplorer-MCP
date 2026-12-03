@@ -3044,7 +3044,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     `_time_left` and gives no estimate, though `_job_out` saw the raw one (fail closed). udf-history's read phase has no
     byte total (cdexp passes none to `_reading_progress`), so it never gets an estimate: an ask for CDE. (Since 2026-12-03 a
     `_phases` entry is moved to the newest at every read of its job, not only when a stretch starts: past PHASES_KEPT
-    the entry dropped is one no longer read; a test, and its mutant killed.)
+    the entry dropped is one no longer read; a test, and its mutant killed.) (Since 2026-12-03 too, the scrubbed message
+    is done: `_job_out` keeps each running analysis's raw message (`_raw_messages`, bounded as `_phases`, forgotten with
+    the job and once it is not running) before its scrub, and `_phase_time_left` parses that, so a stem that the scrub
+    hides inside the progress line no longer loses the estimate; the raw text is never shown, only the estimate and its
+    fixed note. Two tests; 5 mutants, all killed.)
 - **cdexp adoptions (2026-11-13, 4)** (backlog items 73 and 74, and cdexp 4e9c049; cdexp 5032cd3..4e9c049;
   `tests/test_adopt1113d.py`; mutation script `adopt6/mutate.py` in the session scratchpad, run on a copy of the
   repository: 55 mutants, all killed in the third run (the first two reported survivors that
