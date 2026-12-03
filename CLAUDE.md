@@ -3578,6 +3578,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   the user, SYSTEM and Administrators, the folder cdexp made inside inherits it, cdexp's own files carry its own private
   list, and the log matches the file SDDL; reserved and odd names sanitized as cdexp cp does (CON to _CON, a stream
   a:b to a[b]).
+- **Linux ARM64 (2026-12-03, Cloud Disk Explorer (Linux ARM64) on the ZGX, Ubuntu 24.04.5, ecf3bbc, cdexp 3200b643,
+  basetemp on ext4):** 2 failed, 6,591 passed, 16 skipped (all Windows only). Both failures were tests that assumed
+  the filesystem folds case: on ext4 "case/ONE" and "TWICE" are new folders of their own, beside "one" and "twice",
+  as the exclusive mkdir intends (another case is the same folder, and refused, only where the filesystem folds it).
+  test_export's two tests now use `_folds_case` as the range test already did, and on a case-sensitive filesystem
+  check that the other case is made as a new folder. Checked here on a case-sensitive APFS image (42 passed) and the
+  usual one. Not changed, decided: case variants are not refused where the filesystem keeps them apart (an export
+  folder copied later to a folding filesystem is the examiner's copy, not this server's). Everything else passed
+  there: dir_fd and O_NOFOLLOW export on ext4, lifecycle and the POSIX stand-ins, the vault's op-agents stub.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

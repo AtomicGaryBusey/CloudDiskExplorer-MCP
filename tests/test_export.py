@@ -61,9 +61,12 @@ def test_folder_stays_inside_the_root(tmp_path):
 def test_each_export_gets_a_new_folder_never_inside_another(tmp_path):
     base = tmp_path.resolve()
     export.folder(base, "case/one")
-    for name in ("case/one", "case/ONE", "case/one/inner", "case/one/x/y"):
+    folds = _folds_case(base)  # "ONE" is the same folder only where the filesystem folds case (not ext4)
+    for name in ("case/one", *(("case/ONE",) if folds else ()), "case/one/inner", "case/one/x/y"):
         with pytest.raises(export.ExportError):
             export.folder(base, name)
+    if not folds:
+        assert export.folder(base, "case/ONE") == base / "case" / "ONE"  # a new folder of its own there
     assert not (base / "case" / "one" / "inner").exists()
     (base / "plain").mkdir()
     (base / "plain" / export.MANIFEST_NAME).write_text("")  # a folder holding a manifest is an export's
@@ -197,7 +200,8 @@ async def test_a_blind_examination_still_logs_the_real_source(call, indexed_ntfs
 async def test_export_never_reuses_a_folder(call, indexed_ntfs, export_root):
     await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                                      purpose="first", folder="twice", wait_seconds=30))
-    for folder in ("twice", "TWICE", "twice/inner"):
+    # "TWICE" is the same folder only where the filesystem folds case (APFS and NTFS by default; not ext4).
+    for folder in ("twice", *(("TWICE",) if _folds_case(export_root.parent) else ()), "twice/inner"):
         with pytest.raises(ToolFailed, match="new folder|earlier export"):
             await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                        purpose="again", folder=folder)
