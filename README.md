@@ -25,7 +25,8 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 ## Requirements
 
 - macOS or Linux. Windows is new (run on Windows 11 ARM64 and Windows 11 x64, 2026-12-02 and 03): the server
-  starts and its read-only tools work, but export is refused and secrets are not available. On Windows, use cdexp `9e298b74` or
+  starts and its read-only tools work; secrets are not available. Export runs there by Windows' own folder handles
+  (since 2026-12-03, its tests still to be run on the Windows machines). On Windows, use cdexp `9e298b74` or
   later: before it, a cdexp started with `--exit-on-stdin-eof` could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its main at

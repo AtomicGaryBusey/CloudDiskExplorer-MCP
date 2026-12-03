@@ -187,8 +187,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     64-character ASCII labels fit in one page (about 36 KB). An item is started only if a hash-sized placeholder
     fits in `RANGES_ROOM` (`PAGE_BUDGET - 600`, less room for source_waiting since 2026-11-12; measured as the SDK sends it), and an item whose real result is longer (a
     long error) is given back and listed again. Mutation-checked in `tests/test_tools.py`.
-  - Not handled: Windows reserved names (`CON`, `NUL.txt`, and so on) in `name` or `folder`. They do not
-    matter on macOS or Linux, the only platforms this server runs on.
+  - Windows reserved names (`CON`, `NUL.txt`, COM1-9, LPT1-9, CONIN$, CONOUT$, with any extension, any case) and folder parts ending in a dot or a space are refused in `name` and `folder` on every platform (overnight item e, 2026-12-03: export now runs on Windows).
   - Mutation-checked: removing each of these fails a test in `tests/test_export.py`.
 - **Raw reads (cdexp 415b92b):** `cdexp_read_bytes` uses the JSON `bytes` route only (64 KiB, read-only). Longer
   ranges are hashed or exported (above), or searched by `cdexp_search_bytes`, which returns matches, never the
@@ -3478,6 +3477,24 @@ before relying on it. When it was created, it matched an independent `ast` count
   every value, the longest first (`_post_secret` takes a list). An archive's passwords are tried on its members, an
   APFS volume's each in turn (each wrong one counts against cdexp's rate limit). Also: xfs-log's log_volume is taken
   where cdexp declares `xfs-log-volume` (b5ae1a48, asked overnight), else on info-build as before.
+- **Overnight item e (2026-12-03, owner decision 3): export on Windows, by handle** (`winfs.py`; tests
+  `tests/test_overnight_e.py` everywhere and `tests/test_winfs.py` on Windows only; mutants of the shared code all
+  killed, the junction check's only by the Windows tests). Export had been refused on Windows since 3c21019 (no
+  dir_fd). `winfs` does natively what dir_fd and O_NOFOLLOW do on POSIX: a folder is opened by CreateFileW with
+  FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT and held without FILE_SHARE_DELETE (nobody renames or
+  deletes it while held); a reparse point (junction, symbolic link) is refused, never followed; each child is made or
+  opened by NtCreateFile relative to its parent's handle by its name alone (FILE_CREATE fails if the name exists, in
+  any case); a file's handle becomes a descriptor (msvcrt.open_osfhandle), so os.write, os.fsync and os.close work as
+  on POSIX; logs are opened with FILE_APPEND_DATA alone (every write at the end, as O_APPEND); free space by the
+  file's final path (GetDiskFreeSpaceExW). Every ctypes function declares argtypes and restype. export.py keeps one
+  interface (`_open_dir`, `_mkdir_at`, `_open_dir_at`, `_exists`, `create_file_at`, `rehash_at`, `_append_one`,
+  `close_dir`), POSIX code unchanged; `HANDLES_SUPPORTED` (dir_fd, or Windows) decides `root()`; server.py closes the
+  folder with `export.close_dir`. `root_log` refuses a junction at `.cdexp-mcp` too. winfs imports on any platform
+  (the package's own checks read every module) and needs Windows to run. Differences from POSIX, stated: files take
+  the folder's inherited ACL, not mode 0600 (cdexp 3aa611a8 warns when exporting onto a volume without access lists);
+  the root's own log is opened by path, a link at its last part refused, as on POSIX. **Not yet run on Windows**: the
+  Windows sessions run test_winfs.py and test_export.py; until they pass there, this is untested on the platform it
+  serves.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

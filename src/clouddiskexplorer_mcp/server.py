@@ -15312,7 +15312,7 @@ async def cdexp_export_range(
         export.room_for(base, total if runs_given or size is None else min(total, size - start))
         everything = await asyncio.to_thread(export.root_log, base)
         target, folder_fd = await _to_end(_new_folder, base, folder, disk, volume or "disk", export.open_folder,
-                                          undo=lambda made: os.close(made[1]))
+                                          undo=lambda made: export.close_dir(made[1]))
     except export.ExportError as exc:
         raise ToolError(str(exc)) from None
     except OSError as exc:
@@ -15399,7 +15399,7 @@ async def cdexp_export_range(
             if not ended:
                 await end_record()
         finally:
-            os.close(folder_fd)
+            export.close_dir(folder_fd)
 
 
 # -- jobs -------------------------------------------------------------------------------------

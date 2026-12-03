@@ -40,8 +40,18 @@ BACKOFF_LINES = 64  # an unfinished quoted row is looked for this many lines bac
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
-# Windows supports none of these with dir_fd, and cannot open a folder at all: export is refused there (root()).
+# POSIX: every part is made and opened with dir_fd. Windows has no dir_fd and Python cannot open a folder: there
+# winfs does the same by handle, natively (owner decision 2026-12-03). Anywhere else export is refused (root()).
 DIR_FD_SUPPORTED = {os.open, os.mkdir, os.stat} <= os.supports_dir_fd
+if os.name == "nt":
+    from . import winfs as _win
+else:
+    _win = None  # type: ignore[assignment]
+HANDLES_SUPPORTED = DIR_FD_SUPPORTED or _win is not None
+# Names Windows reserves for devices, with or without an extension: refused in every folder part and file name, on
+# every platform, so an export folder copied to Windows opens there (CLAUDE.md had left them out while no export ran
+# on Windows).
+_RESERVED = re.compile(r"(?i)(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\..*)?")
 FREE_RESERVE = 1 << 30  # as cdexp's own export: a range export never leaves less than this free where it writes
 
 
@@ -55,7 +65,7 @@ def root() -> Path:
     if not value:
         raise ExportError(f"export is off: a person turns it on by setting {ROOT_ENV} to a folder for exports "
                           "in this MCP server's configuration")
-    if not DIR_FD_SUPPORTED:
+    if not HANDLES_SUPPORTED:
         raise ExportError("export is not offered on this platform: it makes and writes each folder through an open "
                           "descriptor of the one before it (dir_fd), which this operating system does not support")
     path = Path(value).expanduser()
@@ -76,7 +86,7 @@ RESERVED = frozenset({LOG_NAME.casefold(), MANIFEST_NAME.casefold()})  # casefol
 
 def file_name(name: str) -> str:
     """An agent's name for a range export's file, refused unless it is plainly safe (never altered silently)."""
-    if not _FILE_NAME.fullmatch(name) or name.endswith((".", " ")):
+    if not _FILE_NAME.fullmatch(name) or name.endswith((".", " ")) or _RESERVED.fullmatch(name):
         raise ExportError("name must be a plain file name: letters, digits, '.', '_', '-' and spaces, not starting "
                           f"with a dot or ending in a dot or space, at most 200 characters: {name!r}")
     if name.casefold() in RESERVED:
@@ -104,14 +114,40 @@ def _parts(name: str) -> list[str]:
     # A drive ("C:") or a colon would leave the root on Windows; macOS shows ":" as "/" in Finder.
     if any(":" in p or PureWindowsPath(p).anchor for p in parts):
         raise ExportError(f"folder parts may not hold a colon or a drive: {name!r}")
+    if any(_RESERVED.fullmatch(p) or p.endswith((".", " ")) for p in parts):
+        raise ExportError(f"folder parts may not be a name Windows reserves (CON, NUL, COM1, ...) or end in a dot or "
+                          f"a space: {name!r}")
     return parts
 
 
 def folder(base: Path, name: str) -> Path:
     """`name` as a new folder, as `open_folder` makes it, by its path (cdexp_export hands cdexp a path)."""
     target, fd = open_folder(base, name)
-    os.close(fd)
+    close_dir(fd)
     return target
+
+
+def close_dir(folder: Any) -> None:
+    """Close what open_folder returned: a descriptor on POSIX, a handle on Windows."""
+    if _win is not None and isinstance(folder, _win.Dir):
+        _win.close_dir(folder)
+    else:
+        os.close(folder)
+
+
+def _open_dir(base: Path) -> Any:
+    return _win.open_root(base) if _win is not None else os.open(base, _DIRECTORY)
+
+
+def _mkdir_at(fd: Any, part: str) -> None:
+    if _win is not None:
+        _win.mkdir_at(fd, part)
+    else:
+        os.mkdir(part, 0o700, dir_fd=fd)
+
+
+def _open_dir_at(fd: Any, part: str) -> Any:
+    return _win.open_dir_at(fd, part) if _win is not None else os.open(part, _DIRECTORY, dir_fd=fd)
 
 
 def open_folder(base: Path, name: str) -> tuple[Path, int]:
@@ -124,19 +160,19 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
     parts = _parts(name)
     if not base.joinpath(*parts).resolve().is_relative_to(base):  # before anything is created
         raise ExportError(f"folder resolves outside the export root: {name!r}")
-    fd = os.open(base, _DIRECTORY)
+    fd = _open_dir(base)
     try:
         for n, part in enumerate(parts, 1):
             try:
-                os.mkdir(part, 0o700, dir_fd=fd)
+                _mkdir_at(fd, part)
             except FileExistsError:
                 if n == len(parts):
                     raise ExportError(f"folder already exists: each export needs a new folder ({name!r})") from None
             try:
-                inner = os.open(part, _DIRECTORY, dir_fd=fd)
-            except OSError:  # ELOOP: a symbolic link; ENOTDIR: a file
+                inner = _open_dir_at(fd, part)
+            except OSError:  # ELOOP: a symbolic link (on Windows a junction too); ENOTDIR: a file
                 raise ExportError(f"folder passes through a symbolic link or a file: {name!r}") from None
-            os.close(fd)
+            close_dir(fd)
             fd = inner
             if n < len(parts) and (_exists(fd, LOG_NAME) or _exists(fd, MANIFEST_NAME)):
                 raise ExportError(f"folder is inside an earlier export's folder ({part}): choose a new folder")
@@ -146,11 +182,13 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
         os.close(create_file_at(fd, LOG_NAME))
         return target, fd
     except BaseException:
-        os.close(fd)
+        close_dir(fd)
         raise
 
 
-def _exists(dir_fd: int, name: str) -> bool:
+def _exists(dir_fd: Any, name: str) -> bool:
+    if _win is not None:
+        return _win.exists_at(dir_fd, name)
     try:
         os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
         return True
@@ -161,7 +199,7 @@ def _exists(dir_fd: int, name: str) -> bool:
 @dataclass(frozen=True)
 class At:
     """A file named inside an open folder: reached through the folder's descriptor, never through its path."""
-    dir_fd: int
+    dir_fd: Any  # a descriptor on POSIX, a winfs.Dir on Windows
     name: str
     path: Path
 
@@ -172,7 +210,7 @@ class At:
 def root_log(base: Path) -> Path:
     """The log of every export, in the root's private folder (created if needed, never through a link)."""
     private = base / PRIVATE
-    if private.is_symlink():
+    if private.is_symlink() or private.is_junction():  # a junction: Windows' link to a folder
         raise ExportError(f"{private} is a symbolic link")
     private.mkdir(mode=0o700, exist_ok=True)
     log = private / LOG_NAME
@@ -186,8 +224,10 @@ def create_file(path: Path) -> int:
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
 
 
-def create_file_at(dir_fd: int, name: str) -> int:
+def create_file_at(dir_fd: Any, name: str) -> int:
     """`create_file`, for a name inside an open folder."""
+    if _win is not None:
+        return _win.create_file_at(dir_fd, name)
     return os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600, dir_fd=dir_fd)
 
 
@@ -205,8 +245,10 @@ def free_space(where: Path | int) -> int | None:
     """Free bytes (for an unprivileged writer) on the filesystem of a path or an open file, None if unknown."""
     statvfs = getattr(os, "statvfs", None)
     try:
-        if statvfs is None:  # Windows: a path only (an open file's filesystem is not known there)
-            return None if isinstance(where, int) else shutil.disk_usage(where).free
+        if statvfs is None:  # Windows: a path by disk_usage, an open file by its handle's final path
+            if isinstance(where, int):
+                return _win.free_space_of_fd(where) if _win is not None else None
+            return shutil.disk_usage(where).free
         stats = statvfs(where)
     except OSError:
         return None
@@ -274,11 +316,13 @@ def rehash(path: str) -> dict[str, Any]:
         return _hash(f)
 
 
-def rehash_at(dir_fd: int, name: str, deadline: float | None = None,
+def rehash_at(dir_fd: Any, name: str, deadline: float | None = None,
               stop: threading.Event | None = None) -> dict[str, Any]:
     """`rehash` of a file inside an open folder (never through a symbolic link). TimeoutError once
     time.monotonic() passes deadline, or once stop is set."""
-    with open(os.open(name, os.O_RDONLY | _NOFOLLOW, dir_fd=dir_fd), "rb") as f:
+    fd = _win.open_read_at(dir_fd, name) if _win is not None else os.open(name, os.O_RDONLY | _NOFOLLOW,
+                                                                           dir_fd=dir_fd)
+    with open(fd, "rb") as f:
         return _hash(f, deadline, stop)
 
 
@@ -345,7 +389,10 @@ def append(logs: list[Path | At], records: list[dict[str, Any]]) -> None:
 
 def _append_one(log: Path | At, data: bytes) -> None:
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW
-    fd = os.open(log.name, flags, 0o600, dir_fd=log.dir_fd) if isinstance(log, At) else os.open(log, flags, 0o600)
+    if _win is not None:  # appends only (FILE_APPEND_DATA), a link at the name refused, as O_NOFOLLOW does
+        fd = _win.open_append_at(log.dir_fd, log.name) if isinstance(log, At) else _win.open_append(log)
+    else:
+        fd = os.open(log.name, flags, 0o600, dir_fd=log.dir_fd) if isinstance(log, At) else os.open(log, flags, 0o600)
     try:
         written = os.write(fd, data)
         if written != len(data):

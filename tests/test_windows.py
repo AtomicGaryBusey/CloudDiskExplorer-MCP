@@ -105,10 +105,12 @@ def test_free_space_without_statvfs(monkeypatch, tmp_path):
 
 
 @STAND_IN
-def test_export_refused_without_dir_fd(monkeypatch, tmp_path):
+def test_export_refused_without_dir_fd_or_handles(monkeypatch, tmp_path):
+    # Since the owner's decision of 2026-12-03 Windows exports by handle (winfs): only a platform with neither is
+    # refused.
     monkeypatch.setenv(export.ROOT_ENV, str(tmp_path))
     assert export.root() == tmp_path.resolve()
-    monkeypatch.setattr(export, "DIR_FD_SUPPORTED", False)
+    monkeypatch.setattr(export, "HANDLES_SUPPORTED", False)
     with pytest.raises(export.ExportError, match="not offered on this platform"):
         export.root()
     assert list(tmp_path.iterdir()) == []
@@ -116,7 +118,8 @@ def test_export_refused_without_dir_fd(monkeypatch, tmp_path):
 
 @STAND_IN
 def test_dir_fd_supported_here():
-    assert export.DIR_FD_SUPPORTED  # macOS and Linux: export stays on
+    assert export.DIR_FD_SUPPORTED and export.HANDLES_SUPPORTED  # macOS and Linux: export stays on, by dir_fd
+    assert export._win is None
 
 
 @ON_WINDOWS
@@ -125,12 +128,10 @@ def test_windows_stop_signals():
 
 
 @ON_WINDOWS
-def test_windows_refuses_export_before_making_anything(monkeypatch, tmp_path):
-    assert not export.DIR_FD_SUPPORTED
+def test_windows_exports_by_handle(monkeypatch, tmp_path):
+    assert not export.DIR_FD_SUPPORTED and export.HANDLES_SUPPORTED and export._win is not None
     monkeypatch.setenv(export.ROOT_ENV, str(tmp_path))
-    with pytest.raises(export.ExportError, match="not offered on this platform"):
-        export.root()
-    assert list(tmp_path.iterdir()) == []
+    assert export.root() == tmp_path.resolve()
 
 
 @ON_WINDOWS

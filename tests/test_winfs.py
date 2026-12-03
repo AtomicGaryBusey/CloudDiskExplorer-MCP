@@ -1,0 +1,94 @@
+"""Overnight item e (owner decision 2026-12-03): the export folder rules on Windows, by handle (winfs). Windows only:
+run by the Windows machines (Cloud Disk Explorer (RTX), (Windows x86))."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+import pytest
+
+from clouddiskexplorer_mcp import export
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only: the handle layer (winfs)")
+
+
+def _junction(link, target):
+    # A junction needs no privilege (a file symbolic link does without Developer Mode).
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+
+
+def test_a_new_folder_is_made_and_held(tmp_path):
+    target, folder = export.open_folder(tmp_path, "case/usb")
+    try:
+        assert target.is_dir() and (target / export.LOG_NAME).is_file()
+        with pytest.raises(PermissionError):  # held without FILE_SHARE_DELETE: not renamed while open
+            os.rename(target, tmp_path / "case" / "moved")
+    finally:
+        export.close_dir(folder)
+    os.rename(target, tmp_path / "case" / "moved")  # free once closed
+
+
+@pytest.mark.parametrize("again", ["case/usb", "CASE/USB", "case/Usb"])
+def test_a_folder_is_never_reused_in_any_case(tmp_path, again):
+    export.close_dir(export.open_folder(tmp_path, "case/usb")[1])
+    with pytest.raises(export.ExportError, match="already exists"):
+        export.open_folder(tmp_path, again)
+
+
+def test_a_junction_on_the_way_is_refused(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _junction(tmp_path / "case", elsewhere)
+    with pytest.raises(export.ExportError, match="symbolic link or a file"):
+        export.open_folder(tmp_path, "case/usb")
+    assert list(elsewhere.iterdir()) == []  # nothing made through it
+
+
+def test_a_file_on_the_way_is_refused(tmp_path):
+    (tmp_path / "case").write_bytes(b"x")
+    with pytest.raises(export.ExportError, match="symbolic link or a file"):
+        export.open_folder(tmp_path, "case/usb")
+
+
+def test_an_earlier_exports_folder_is_not_entered(tmp_path):
+    export.close_dir(export.open_folder(tmp_path, "case")[1])
+    with pytest.raises(export.ExportError, match="earlier export"):
+        export.open_folder(tmp_path, "case/more")
+
+
+def test_files_by_handle_create_append_rehash(tmp_path):
+    target, folder = export.open_folder(tmp_path, "r")
+    try:
+        fd = export.create_file_at(folder, "range.bin")
+        export.write_all(fd, b"hello world")
+        os.fsync(fd)
+        assert isinstance(export.free_space(fd), int)
+        os.close(fd)
+        with pytest.raises(FileExistsError):
+            export.create_file_at(folder, "range.bin")  # never an existing file
+        found = export.rehash_at(folder, "range.bin")
+        assert found["bytes"] == 11
+        log = export.At(folder, export.LOG_NAME, target / export.LOG_NAME)
+        export.append([log], [{"record": "a"}])
+        export.append([log], [{"record": "b"}])
+        assert (target / export.LOG_NAME).read_text().splitlines() == ['{"record": "a"}', '{"record": "b"}']
+    finally:
+        export.close_dir(folder)
+
+
+def test_a_junction_at_the_roots_private_folder_is_refused(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    root = tmp_path / "root"
+    root.mkdir()
+    _junction(root / export.PRIVATE, elsewhere)
+    with pytest.raises(export.ExportError, match="symbolic link"):
+        export.root_log(root)
+
+
+def test_a_root_log_by_path_appends(tmp_path):
+    log = export.root_log(tmp_path)
+    export.append([log], [{"record": "x"}])
+    assert log.read_text() == '{"record": "x"}\n'
