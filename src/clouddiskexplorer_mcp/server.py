@@ -10316,6 +10316,119 @@ async def cdexp_zone(disk: Disk, volume: Volume) -> dict[str, Any]:
     return {"_untrusted": UNTRUSTED, **data}
 
 
+# -- the examiner's case record: notes and bookmarks (cdexp cf346834, feature case-notes) ---------------------------------
+# Owner decision, 2026-12-03: agents may read the open case's notes and bookmarks by default; writing them (a note, a
+# bookmark) is off until the examiner turns it on with CDEXP_MCP_CASE_WRITE=1 in this server's environment. Every line
+# this server writes is marked as an agent's (CASE_AGENT_MARK leads its text: cdexp records the examiner's user name on
+# every line, so without the mark an agent's words would read as the examiner's). A blind examination
+# (CDEXP_MCP_HIDE_SOURCES) is not shown the record: the examiner's notes and the lines' case, authority and host can name
+# the case. Each line is shown without the chain and the examiner's machine (CASE_LINE_HIDDEN): what was noted or
+# bookmarked, and when.
+CASE_NOTES_FEATURE = "case-notes"
+CASE_NOTES_SINCE = "cf346834"
+CASE_WRITE_ENV = "CDEXP_MCP_CASE_WRITE"
+CASE_AGENT_MARK = "[written by an AI agent through the cdexp MCP server] "
+CASE_NOTE_MAX = 65_536  # cdexp's limit on a note's text, the mark included
+CASE_LINE_HIDDEN = frozenset({"prev", "case", "authority", "examiner", "host", "pid", "build", "libraries"})
+CASE_WRITE_OFF = (f"writing to the case's examination record is off: an examiner turns it on by setting "
+                  f"{CASE_WRITE_ENV}=1 in this server's environment. cdexp_case_notes reads the record's notes and "
+                  "bookmarks")
+CASE_BLIND = ("the case's notes and bookmarks are not shown in a blind examination (CDEXP_MCP_HIDE_SOURCES): the "
+              "examiner's notes and the record can name the case")
+CASE_NOTES_NOTE = ("lines: the open case's notes and bookmarks, in the record's order (cdexp case notes). A text that "
+                   "starts with the agent mark was written by an agent through this server; any other was written by the "
+                   "examiner. An item is where a bookmarked entry was and what it was when bookmarked: its times_ns are "
+                   "nanoseconds since 1970 (times_local: the writer's local clock, FAT), sha256 where it was hashed")
+CASE_WRITTEN_NOTE = ("written to the open case's examination record (hash-chained; cdexp case verify checks it), marked "
+                     "as an agent's. It cannot be taken back: a later line can only add to it")
+CASE_NOTES_LIMIT = 200
+
+
+def _case_write_on() -> bool:
+    return os.environ.get(CASE_WRITE_ENV, "") not in ("", "0")
+
+
+def _case_line(line: Any) -> Any:
+    """A record line as shown: without the chain's hash and the examiner's machine (CASE_LINE_HIDDEN)."""
+    return {k: v for k, v in line.items() if k not in CASE_LINE_HIDDEN} if isinstance(line, dict) else line
+
+
+async def _case_write_check() -> None:
+    if not _case_write_on():
+        raise ToolError(CASE_WRITE_OFF)
+    await _require(CASE_NOTES_FEATURE, CASE_NOTES_SINCE)
+
+
+CASE_WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
+
+
+@mcp.tool(annotations=LOCAL_READ)
+@cdexp_errors
+async def cdexp_case_notes(offset: Annotated[int, Field(ge=0)] = 0,
+                           limit: Annotated[int, Field(ge=1, le=CASE_NOTES_LIMIT)] = CASE_NOTES_LIMIT
+                           ) -> dict[str, Any]:
+    """The notes and bookmarks in the open case's examination record (cdexp case notes): the examiner's, and an
+    agent's where the examiner let agents write (cdexp_case_note, cdexp_bookmark). Paged by offset. cdexp answers
+    no_case when no case is open (cdexp_server_info's case_open). Not shown in a blind examination."""
+    if _hide_sources():
+        raise ToolError(CASE_BLIND)
+    await _require(CASE_NOTES_FEATURE, CASE_NOTES_SINCE)
+    data, _ = await client.get("case", "notes")
+    lines = [_case_line(line) for line in (data if isinstance(data, list) else [])]
+    page = _fit(lines[offset:offset + limit], PAGE_BUDGET - 2_000)
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "total": len(lines), "lines": page,
+                           "lines_note": CASE_NOTES_NOTE}
+    if offset + len(page) < len(lines):
+        out["next_offset"] = offset + len(page)
+    return out
+
+
+@mcp.tool(annotations=CASE_WRITE)
+@cdexp_errors
+async def cdexp_case_note(text: Annotated[str, Field(description=(
+        "The note, in your own words: what you found, where and why it matters. Marked as an agent's in the record"))]
+                          ) -> dict[str, Any]:
+    """Add a note to the open case's examination record (cdexp case note), marked as written by an agent. Off unless
+    the examiner set CDEXP_MCP_CASE_WRITE=1; the record is the examiner's, hash-chained, and a line cannot be taken
+    back. cdexp answers no_case when no case is open."""
+    await _case_write_check()
+    if not text.strip():
+        raise ToolError("text is empty")
+    note = CASE_AGENT_MARK + text
+    if len(note) > CASE_NOTE_MAX:
+        raise ToolError(f"text is too long: at most {CASE_NOTE_MAX - len(CASE_AGENT_MARK)} characters")
+    line = await client.post("case", "note", body={"text": note})
+    return {"_untrusted": UNTRUSTED, "line": _case_line(line), "written_note": CASE_WRITTEN_NOTE}
+
+
+@mcp.tool(annotations=CASE_WRITE)
+@cdexp_errors
+async def cdexp_bookmark(disk: Disk, volume: Volume,
+                         path: Annotated[str, Field(description=STAT_PATH_TEXT)],
+                         ref: Ref = None, deleted: DeletedOnly = False,
+                         note: Annotated[str | None, Field(description=(
+                             "Why it matters, in your own words; marked as an agent's in the record"))] = None,
+                         hash: Annotated[bool, Field(description=(
+                             "Read the file and record its sha256 (files only)"))] = False) -> dict[str, Any]:
+    """Bookmark one entry of the evidence in the open case's examination record (cdexp case bookmark): where it is and
+    what it was now (path, ref, kind, size, deleted, its times; with hash, its sha256), with a note marked as an
+    agent's. Off unless the examiner set CDEXP_MCP_CASE_WRITE=1; a line cannot be taken back. cdexp answers no_case
+    when no case is open, before reading the evidence."""
+    await _case_write_check()
+    if deleted:
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and bookmarks the live file
+    text = CASE_AGENT_MARK + (note or "").strip()
+    if len(text) > CASE_NOTE_MAX:
+        raise ToolError(f"note is too long: at most {CASE_NOTE_MAX - len(CASE_AGENT_MARK)} characters")
+    body: dict[str, Any] = {"path": path, "note": text.rstrip(), "hash": bool(hash)}
+    if ref is not None:
+        body["ref"] = ref
+    if deleted:
+        body["deleted"] = True
+    line = await client.post("disks", disk, "volumes", volume, "bookmark", body=body)
+    return {"_untrusted": UNTRUSTED, "line": _case_line(line), "written_note": CASE_WRITTEN_NOTE}
+
+
 # -- Windows accounts and network settings (cdexp 2f45384 and later) -----------------------------
 
 # Overnight item c2 (feature macos-system, cdexp macsys.py): a macOS finding of accounts, network or system, read from

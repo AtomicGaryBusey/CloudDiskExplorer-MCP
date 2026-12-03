@@ -3551,6 +3551,20 @@ before relying on it. When it was created, it matched an independent `ast` count
   reported to the cdexp lead). **Verified on Windows 11 x64 (Cloud Disk Explorer (Windows x86), 0ddb067, cdexp
   48aca71d):** the full suite gives 6,562 passed, 0 failed, 23 skipped (the 9 of the export run and the 14 tests
   posix_shell_only skips), in 759.68 s.
+- **The examiner's case record (owner decision, 2026-12-03; cdexp cf346834, feature case-notes;
+  `tests/test_case_notes.py`, live on a real case; 17 mutants, all killed after two survivors got cases).** Cloud Disk
+  Explorer (Mac) offered cdexp's new routes (POST /api/case/note, POST .../bookmark, GET /api/case/notes), which write
+  the examiner's notes and bookmarks into the open case's hash-chained examination record. The owner decided: reading
+  on by default, writing only where an examiner turns it on. `cdexp_case_notes` (read, paged) lists the record's note
+  and bookmark lines without the chain's hash and the examiner's machine (CASE_LINE_HIDDEN: prev, case, authority,
+  examiner, host, pid, build, libraries), and is refused in a blind examination (the notes and the record can name the
+  case). `cdexp_case_note` and `cdexp_bookmark` (path, ref, deleted, note, hash) are refused unless
+  `CDEXP_MCP_CASE_WRITE` is set (not "" or "0"), and without the feature, before anything is posted; every text they
+  write starts with CASE_AGENT_MARK (cdexp records the examiner's user name on every line, so without it an agent's
+  words would read as the examiner's), a bookmark's too when no note is given; a note longer than cdexp's 65,536
+  characters with the mark is refused here. cdexp's 409 no_case passes through. README: the variable, the tools, the
+  security list and the versions row. The live test uses the suite's shared indexed NTFS disk: indexing floppy there
+  broke test_tools' test that expects floppy not indexed (the first full run, 1 failed; not committed).
 - **Own backlog item 2 (2026-12-03): macOS offers from cdexp_system** (`tests/test_backlog_macos_offers.py`; 5
   mutants, all killed after one survivor got a case). A readable macOS finding (macos-system) offers kinds persistence,
   quarantine, installs, tcc and recent (`MACOS_SYSTEM_WHYS`, whys macos-*, no options), each where cdexp declares the

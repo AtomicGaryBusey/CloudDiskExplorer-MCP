@@ -78,6 +78,7 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` and `cdexp_export_range` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://Agents/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
+| `CDEXP_MCP_CASE_WRITE` | `1`: agents may write notes and bookmarks into the open case's examination record (`cdexp_case_note`, `cdexp_bookmark`), each marked as an agent's. Unset (the default): they may only read them (`cdexp_case_notes`) |
 | `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), a split image's part file names, an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
 
 To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above, and for
@@ -97,6 +98,8 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_read_file` | Read part of a file or NTFS stream; text is decoded (UTF-8, UTF-16, cp1252), binary comes as base64, or ask for hex or a strings view; `variant` reads slack, record slack, raw data past the valid length, ... |
 | `cdexp_read_bytes` | Raw bytes at a byte offset of a disk or a volume (up to 64 KiB; a hexdump up to 4 KiB): partition tables, boot sectors, unallocated space. Every volume tool also takes `at:OFFSET` for a file system the partition table does not list |
 | `cdexp_volume_info` | What a volume records about itself, without an index: serial and labels, UUIDs, what formatted and last wrote it and when, last mount path, dirty flags, hidden sectors; notes on what disagrees (formatted elsewhere, an edited boot sector). FAT, exFAT, NTFS, ext, XFS, UDF, ISO 9660, HFS+, APFS |
+| `cdexp_case_notes` | The notes and bookmarks in the open case's examination record (cdexp `case notes`), without the chain's hashes or the examiner's machine. Not shown in a blind examination |
+| `cdexp_case_note`, `cdexp_bookmark` | Add a note, or a bookmark of one entry (with its sha256 if asked), to the open case's record, marked as an agent's. Off unless `CDEXP_MCP_CASE_WRITE` is set; a line cannot be taken back |
 | `cdexp_zone` | The zone of record behind entries' `times` (each time in UTC and local, with its basis), read-only: setting one is the examiner's, with `cdexp zone` |
 | `cdexp_triage` | A first look at an indexed volume in one call: counts and sample paths for each anomaly the index shows (NTFS metadata; truncated timestamps on any filesystem), the deleted entries, and the analyses to run next |
 | `cdexp_read_files` | Read the start of up to 100 files at once, each with its own error |
@@ -232,6 +235,8 @@ secrets in the vault. This needs macOS with someone logged in.
   and contents can hold terminal escapes or text written to look like instructions.
 - **Export** writes only inside `CDEXP_MCP_EXPORT_ROOT`, which only a person can set, and is off without it.
   Every file it writes is in the provenance log.
+- **The case record** is the examiner's. Agents read its notes and bookmarks; they write to it only where a
+  person set `CDEXP_MCP_CASE_WRITE`, and every line they write starts with a mark saying an agent wrote it.
 - **Secrets** are named by reference, approved per use by a person at the Mac, and held by cdexp in memory only.
 - **Analysis options** are allowlisted per kind. This server refuses:
   - options that write files (`extract*`, `output`);
@@ -432,6 +437,7 @@ It was last checked against cdexp `8302027`.
 | XFS slack rows carry `carved` and `xfs_recovery` (`inode`, null where no number is left; `inode_low32`; `offset_in_directory`), shown as a field and in the summary; `xfs_slack_rows` counts them with a note that names the inode (and `xfs_slack_without_inode` where none is left) | `4c06bef6` (feature `xfs-slack-recovery`); before it, the older note (no inode) |
 | A 404 for a deleted slack name's path (ext and XFS: cdexp_stat, cdexp_read_file(s), cdexp_hash_files, cdexp_file_types, cdexp_open_inner, cdexp_registry's hive) says it is not an absence, with a pointer to `@N` built from the inode number (on ext that inode is the name's only where cdexp_ls lists it with that ref); cdexp_find's `under` and the /etc doubt of cdexp_accounts and cdexp_timezone read it so too | `4c06bef6` (feature `slack-name-404`); the registry's hive `ff679557` (`slack-name-404-hive`) |
 | A hashed diff's whole-volume excludes take nothing off on a FAT32 volume whose current FAT is not the first (mirroring off), on exFAT TexFAT (the second FAT active), and, with `deleted`, on an exFAT volume with no allocation bitmap cdexp could read; the refusal says so. cdexp_ls, cdexp_find and cdexp_stat count deleted exFAT entries read with no free check (`exfat_unchecked_rows`), and, on a volume with no bitmap, files an older index labels "clusters in use again" (`exfat_relabel_rows`: rebuild the index) | `4c06bef6` (features `fat-active-copy`, `exfat-no-bitmap`); without them as before |
+| cdexp_case_notes reads the open case's notes and bookmarks; cdexp_case_note and cdexp_bookmark write them where `CDEXP_MCP_CASE_WRITE` is set | `cf346834` (feature `case-notes`; refused without it) |
 
 ## Changes that break older callers
 
