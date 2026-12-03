@@ -8898,6 +8898,60 @@ SEARCH_FILES_NARROWED = ("; live files only (deleted \"exclude\") are under the 
                          "run, is these same arguments with that added (deleted files are then not searched): ")
 
 
+# 2026-12-03, after adopting kind grep (cdexp 40d285db): a cdexp_search_files refusal (a selection over cdexp's find
+# limit, which grep does not have, since it selects from the index itself; or a cost refusal) ends with the same search
+# as a grep job, which runs in cdexp and is followed and cancelled. The call is built from the caller's own arguments
+# (patterns, name, under, exclude, deleted), never evidence, as the free-search pointer is, and only where it searches
+# what search_files would: literals in utf-8 and utf-16le (grep searches both; asked for one, it searches a superset),
+# or a regex in utf-8 alone, its multiline and dotall carried in a scoped flag group (grep compiles every regex with
+# DOTALL, inside a group of its own). latin-1 gives none. noise "exclude" is not carried (grep has no noise): said so.
+GREP_POINTER = (" The same search runs in cdexp as a job with no find limit, followed with cdexp_job_status and "
+                "cancelled with cdexp_cancel_job (each match: path, offset, context; see cdexp_analysis_help kind grep): ")
+GREP_POINTER_NOISE = (" (noise \"exclude\" is not applied there: add exclude patterns for the folders to leave out)")
+GREP_LITERAL_ENCODINGS = frozenset({"utf-8", "utf-16le"})
+
+
+async def _grep_pointer(given: dict[str, Any], deleted: str) -> str:
+    """GREP_POINTER and the grep call, as JSON (ASCII only), where cdexp declares grep and the search maps onto it;
+    "" otherwise. Never the reason a refusal fails."""
+    pattern, regex, encodings = given.get("pattern"), given.get("regex"), given.get("encodings")
+    texts = [pattern] if isinstance(pattern, str) else list(pattern) if isinstance(pattern, list) else []
+    if not 0 < len(texts) <= FREE_PATTERNS_MAX or not all(isinstance(t, str) and 0 < len(t) for t in texts):
+        return ""
+    options: dict[str, Any] = {}
+    if regex:  # (one pattern, utf-8 only: _needles refuses a regex list or another encoding before any find)
+        flags = ("m" if given.get("multiline") else "") + ("" if given.get("dotall") else "-s")
+        body = f"(?{flags}:{texts[0]})" if flags else texts[0]
+        if len(body) > FREE_PATTERN_MAX:
+            return ""
+        options["regex"] = [body]
+    else:
+        if encodings is not None and not set(encodings) <= GREP_LITERAL_ENCODINGS:
+            return ""
+        if not all(len(t) <= FREE_PATTERN_MAX for t in texts):
+            return ""
+        options["text"] = texts
+    options["ignore_case"] = not given.get("case_sensitive")
+    if given.get("name") not in (None, "", "*"):
+        options["name"] = given["name"]
+    if given.get("under") not in (None, "", "/"):
+        options["under"] = given["under"]
+    excludes = _excludes(given.get("exclude") or "")
+    if excludes:
+        options["exclude"] = list(excludes)
+    if deleted != "include":
+        options["deleted"] = deleted
+    try:
+        if not await _declared("grep"):
+            return ""
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return ""
+    call = {"tool": "cdexp_run_analysis", "arguments": {"disk": given["disk"], "volume": given["volume"],
+                                                        "kind": "grep", "options": options}}
+    return (GREP_POINTER + json.dumps(call)
+            + (GREP_POINTER_NOISE if given.get("noise") == "exclude" else ""))
+
+
 async def _narrowed_search(given: dict[str, Any], deleted: str, under: str, exclude: str | list[str]) -> str:
     """The capped refusal's narrowed call (SEARCH_FILES_NARROWED), or nothing where none is derived."""
     if deleted != "include":  # exclude has nothing left to narrow; only asks for what exclude leaves out
@@ -9001,7 +9055,7 @@ async def cdexp_search_files(
               {"not_read": None, "not_read_note": NOTE_CUT_UNREAD} if said is None else {})  # backlog item 49
     if incomplete:  # round 26: a capped selection was scanned for the whole 300 s, 265 of 5,000 files, nothing found
         raise ToolError((SEARCH_FILES_CAPPED if server_side else SEARCH_FILES_CAPPED_OLD)
-                        + await _narrowed_search(given, deleted, under, exclude))
+                        + await _narrowed_search(given, deleted, under, exclude) + await _grep_pointer(given, deleted))
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
@@ -9009,7 +9063,7 @@ async def cdexp_search_files(
     refused = await _search_files_too_costly(disk, volume, rows, offset, max_files, scan_max_bytes, total_max_bytes,
                                              max_seconds, confirm_cost, selection)
     if refused:
-        raise ToolError(refused)
+        raise ToolError(refused + await _grep_pointer(given, deleted))
     selection_bytes = sum(r["size"] for r in rows if isinstance(r.get("size"), int))
     began = time.monotonic()
     name_note = "; ".join(filter(None, [_pattern_note("name", name, *_excludes(exclude)),

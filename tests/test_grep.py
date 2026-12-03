@@ -95,3 +95,109 @@ async def test_grep_finds_a_files_bytes_on_a_real_volume(call, indexed_ntfs):
     assert job["status"] == "done", job
     rows = await call("cdexp_job_results", job_id=job["id"])
     assert rows["rows"] and rows["rows"][0]["path"] == entry["path"] and rows["rows"][0]["offset"] == 0
+
+
+# -- the pointer from a cdexp_search_files refusal ------------------------------------------------------------------------
+
+import json  # noqa: E402
+import re  # noqa: E402
+
+
+def _capped(monkeypatch, features):
+    async def select(*args, **kwargs):
+        return [], True, True
+
+    monkeypatch.setattr(srv, "_select", select)
+    _features(monkeypatch, features)
+
+
+def _pointer(text: str) -> dict:
+    return json.loads(text.split(srv.GREP_POINTER, 1)[1].split(srv.GREP_POINTER_NOISE)[0])
+
+
+async def test_a_capped_selection_points_at_grep_with_the_callers_own_arguments(call, monkeypatch):
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern=["secret", "key"], name="*.txt",
+                   under="/Users", exclude=["*/Cache/*", "/tmp/*"], deleted="only", case_sensitive=True)
+    text = str(refused.value)
+    assert srv.SEARCH_FILES_CAPPED in text
+    assert _pointer(text) == {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": "meta", "volume": "0", "kind": "grep",
+        "options": {"text": ["secret", "key"], "ignore_case": False, "name": "*.txt", "under": "/Users",
+                    "exclude": ["*/Cache/*", "/tmp/*"], "deleted": "only"}}}
+    assert srv.GREP_POINTER_NOISE not in text
+
+
+async def test_the_pointer_is_a_call_grep_takes(call, monkeypatch):
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="a.b", regex=True, multiline=True,
+                   dotall=False)
+    pointed = _pointer(str(refused.value))
+    assert pointed["arguments"]["options"] == {"regex": ["(?m-s:a.b)"], "ignore_case": True}
+    sent = _post(monkeypatch)
+    _features(monkeypatch, _real_features())
+    await _fs(monkeypatch, "ntfs")
+    await call(pointed["tool"], **pointed["arguments"])  # accepted as it is
+    assert sent[-1][1]["regex"] == ["(?m-s:a.b)"]
+
+
+@pytest.mark.parametrize("multiline, dotall, body", [(True, False, "(?m-s:^x.y$)"), (False, False, "(?-s:^x.y$)"),
+                                                     (True, True, "(?m:^x.y$)"), (False, True, "^x.y$")])
+async def test_a_regex_keeps_its_lines_and_dots_as_search_files_reads_them(call, monkeypatch, multiline, dotall, body):
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="^x.y$", regex=True, multiline=multiline,
+                   dotall=dotall)
+    assert _pointer(str(refused.value))["arguments"]["options"]["regex"] == [body]
+    # as cdexp compiles it: inside a group of its own, with DOTALL (and IGNORECASE here)
+    compiled = re.compile(b"(?P<r0>" + body.encode() + b")", re.DOTALL | re.IGNORECASE)
+    expected = re.compile(rb"^x.y$", (re.MULTILINE if multiline else 0) | (re.DOTALL if dotall else 0) | re.IGNORECASE)
+    for sample in (b"x\ny", b"q\nxzy\nr", b"xzy", b"XZY\n", b"a xzy"):
+        assert bool(compiled.search(sample)) == bool(expected.search(sample)), (sample, body)
+
+
+@pytest.mark.parametrize("kwargs", [{"encodings": ["latin-1"]}, {"encodings": ["utf-8", "latin-1"]}])
+async def test_no_pointer_where_grep_would_search_something_else(call, monkeypatch, kwargs):
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", **{"pattern": "a", **kwargs})
+    assert srv.GREP_POINTER not in str(refused.value)
+
+
+async def test_no_pointer_without_the_feature_and_noise_is_named(call, monkeypatch):
+    _capped(monkeypatch, ["find-filters"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="a")
+    assert srv.GREP_POINTER not in str(refused.value)
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="a", noise="exclude")
+    assert str(refused.value).endswith(srv.GREP_POINTER_NOISE)
+
+
+async def test_a_cost_refusal_points_at_grep_too(call, monkeypatch):
+    async def select(*args, **kwargs):
+        return [{"path": "/a", "kind": "file", "size": 1}], False, True
+
+    async def costly(*args, **kwargs):
+        return "refused for its cost."
+
+    monkeypatch.setattr(srv, "_select", select)
+    monkeypatch.setattr(srv, "_search_files_too_costly", costly)
+    _features(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="a")
+    text = str(refused.value)
+    assert "refused for its cost." in text and _pointer(text)["arguments"]["options"] == {"text": ["a"],
+                                                                                           "ignore_case": True}
+
+
+@pytest.mark.parametrize("kwargs", [{"pattern": "x" * 4092, "regex": True},  # 4,092 + "(?m-s:" + ")" is past 4,096
+                                    {"pattern": ["a", "x" * 4097]}])
+async def test_no_pointer_for_a_pattern_longer_than_grep_takes(call, monkeypatch, kwargs):
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", **kwargs)
+    assert srv.GREP_POINTER not in str(refused.value)

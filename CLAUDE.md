@@ -3602,6 +3602,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   hex in pairs, each regex compiled as cdexp compiles it, over UTF-8 bytes); `_require`d by its feature; a cost_note
   (GREP_COST_NOTE, GREP_WIDE with no name, under or max_bytes, and the network sentence); help (it names
   cdexp_search_files as the call-at-a-time way); README row. Matches and paths are evidence, as every row is.
+  **The pointer from cdexp_search_files (`tests/test_grep.py`; 14 mutants, all killed after two dead guards were
+  removed and two cases added).** Both of its refusals (a selection cdexp's find capped at 5,000 files, which grep does
+  not meet: it selects from the index itself; and a cost refusal) end, where cdexp declares grep, with GREP_POINTER and
+  the same search as a grep call in ASCII JSON (`_grep_pointer`), built from the caller's own arguments only (patterns,
+  name, under, exclude, deleted, case), as the free-search pointer is. Literals map to text where the encodings are
+  utf-8 and utf-16le (grep searches both: asked for one, a superset); latin-1 gives none; a regex maps to regex with its
+  multiline and dotall in a scoped flag group, `(?m-s:...)`, since cdexp compiles every regex with DOTALL inside a
+  group of its own (a test compiles it so and compares matches with search_files' own flags); a pattern past grep's
+  4,096 characters gives none. noise "exclude" is not carried (GREP_POINTER_NOISE says so). The guards for a regex in
+  utf-16le or a regex list were dead (`_needles` refuses both before any find) and were removed.
 - **cdexp features no note named (2026-12-03; `tests/test_feature_gaps.py`; 5 mutants, all killed).** cdexp's FEATURES
   (259) compared with this server, CLAUDE.md and README: 94 are never named in the code (most are fields or answers read
   as they come, each recorded here), and four nowhere. volume-at is the at:OFFSET label this server takes. The other
