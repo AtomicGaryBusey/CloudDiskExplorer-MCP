@@ -1032,6 +1032,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     it was read as a run started elsewhere, options unknown, which covers any evtx offer with no options (evtx-evt,
     evtx-dhcp), and a clear dropped such an offer from offered_not_run though no evtx was run. A ranges job is now left
     out there, as `_runs_known` leaves it out. A test in `tests/test_small2_1112.py`, its mutant killed.)
+    (2026-12-03, the last two: "two decisions starting two ranges jobs" was fixed by backlog item 48's per-volume
+    lock, `_ranges_starting`, reproduced in `tests/test_lows.py`'s two decisions at once. "owner=1 with `full` on a
+    large ext find" is real in shape and left as it is: cdexp's find reads each ext row's inode for owner
+    (`_add_owners`, one `get_inode` a row) over every row it returns, up to its 5,000-row limit, and `_select` runs the
+    find again for each page, so a full find of a large ext volume reads up to 5,000 inodes a page. Cheap on a local
+    image; not measured on a remote one. `full` means every field, and owner is one; narrowing it would change what
+    agents get, so it waits for a measured cost on a remote ext image.)
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
