@@ -21118,10 +21118,17 @@ def _stop_and_exit(signum, _frame) -> None:
     os._exit(128 + signum)
 
 
+def _stop_signals() -> list[int]:
+    """The signals that stop the server, as this platform has them: Windows has no SIGHUP, and SIGBREAK
+    (Ctrl+Break) only there."""
+    return [sig for sig in (getattr(signal, name, None) for name in ("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK"))
+            if sig is not None]
+
+
 def main() -> None:
     import sys
     if sys.argv[1:2] == ["store-secret"]:
         raise SystemExit(vault.store_main(sys.argv[2:]))
-    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for signum in _stop_signals():
         signal.signal(signum, _stop_and_exit)
     mcp.run("stdio")

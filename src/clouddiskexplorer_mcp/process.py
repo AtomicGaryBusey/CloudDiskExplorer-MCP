@@ -159,11 +159,23 @@ def _end(proc: subprocess.Popen[str] | None) -> None:
     if proc is None or proc.poll() is not None:
         return
     # SIGINT first: cdexp catches KeyboardInterrupt, and its finally block closes the disks, ends the
-    # analyses and removes their result files. SIGTERM would skip that.
-    for send in (lambda: proc.send_signal(signal.SIGINT), proc.terminate, proc.kill):
-        send()
+    # analyses and removes their result files. SIGTERM would skip that. Windows has no SIGINT for a child
+    # (Popen.send_signal takes only SIGTERM and the console events, and raises ValueError otherwise), so
+    # there the first step closes cdexp's stdin: with --exit-on-stdin-eof it then cleans up and exits.
+    first = _close_stdin if os.name == "nt" else (lambda p: p.send_signal(signal.SIGINT))
+    for send in (first, subprocess.Popen.terminate, subprocess.Popen.kill):
+        try:
+            send(proc)
+        except (ValueError, OSError):  # a step this platform refuses, or a child that has just gone
+            continue
         try:
             proc.wait(timeout=5)
             return
         except subprocess.TimeoutExpired:
             continue
+
+
+def _close_stdin(proc: subprocess.Popen[str]) -> None:
+    """End cdexp's stdin: a child started with --exit-on-stdin-eof stops as it would on SIGINT."""
+    if proc.stdin is not None:
+        proc.stdin.close()

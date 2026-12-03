@@ -3359,6 +3359,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Asked of CDE (not sent): cli.slack_name says "xfs-deleted reads the blocks of the inode it named" on ext where the
     slack row's ref is null (its inode is another file's now, or free).
   - Full suite: 6418 tests in 18.7 minutes (load 2.9 at the start, 2.0 at the end; nothing else running).
+- **Windows (2026-12-02, relayed by Cloud Disk Explorer (Mac) from Cloud Disk Explorer (RTX), Windows 11 ARM64;
+  `tests/test_windows.py`, 8 cases, each failing on 8292237):** `main()` registers only the stop signals the platform
+  has (`_stop_signals`: SIGTERM, SIGHUP, SIGINT, SIGBREAK); without SIGHUP every start had failed. `process._end` closes
+  cdexp's stdin first on Windows (cdexp runs with --exit-on-stdin-eof), since Popen.send_signal refuses SIGINT there,
+  and goes on past a step the platform refuses (ValueError, OSError) to terminate and kill. `export.free_space` uses
+  shutil.disk_usage where os.statvfs is missing (an open file's free space is then not known). **Decided: export is
+  refused** where os.open, os.mkdir and os.stat take no dir_fd (`export.DIR_FD_SUPPORTED`, checked in `export.root()`,
+  before anything is made): Windows can neither open a folder nor make one by descriptor, and the folder rules above
+  rest on that. A Windows port of them is separate work. The vault's dialog is osascript, so secrets fail closed
+  there. uv.lock: cryptography 51.0.0 (50.0.2 had no win_arm64 wheel). Not run on Windows here: RTX retests.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

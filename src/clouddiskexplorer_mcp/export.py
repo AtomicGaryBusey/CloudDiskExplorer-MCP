@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass
@@ -39,6 +40,8 @@ BACKOFF_LINES = 64  # an unfinished quoted row is looked for this many lines bac
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _NOFOLLOW
+# Windows supports none of these with dir_fd, and cannot open a folder at all: export is refused there (root()).
+DIR_FD_SUPPORTED = {os.open, os.mkdir, os.stat} <= os.supports_dir_fd
 FREE_RESERVE = 1 << 30  # as cdexp's own export: a range export never leaves less than this free where it writes
 
 
@@ -52,6 +55,9 @@ def root() -> Path:
     if not value:
         raise ExportError(f"export is off: a person turns it on by setting {ROOT_ENV} to a folder for exports "
                           "in this MCP server's configuration")
+    if not DIR_FD_SUPPORTED:
+        raise ExportError("export is not offered on this platform: it makes and writes each folder through an open "
+                          "descriptor of the one before it (dir_fd), which this operating system does not support")
     path = Path(value).expanduser()
     if not path.is_absolute() or not path.is_dir():
         raise ExportError(f"{ROOT_ENV} must name an existing folder by its absolute path")
@@ -197,8 +203,11 @@ def write_all(fd: int, data: bytes, progress: dict[str, int] | None = None) -> N
 
 def free_space(where: Path | int) -> int | None:
     """Free bytes (for an unprivileged writer) on the filesystem of a path or an open file, None if unknown."""
+    statvfs = getattr(os, "statvfs", None)
     try:
-        stats = os.statvfs(where)
+        if statvfs is None:  # Windows: a path only (an open file's filesystem is not known there)
+            return None if isinstance(where, int) else shutil.disk_usage(where).free
+        stats = statvfs(where)
     except OSError:
         return None
     return stats.f_bavail * stats.f_frsize
