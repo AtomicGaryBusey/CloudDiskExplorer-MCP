@@ -3593,6 +3593,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   examiner. The text mark is kept beside it: it covers an older cdexp and anything that reads the text alone.
   written_by is sent only where the feature is declared. Live: the record's two lines carry it. 5 mutants, all
   killed.
+- **Kind grep (2026-12-03; cdexp 40d285db, feature grep; `tests/test_grep.py`, live on the NTFS fixture; 13 mutants,
+  all killed).** Comparing cdexp's KINDS with ANALYSIS_OPTIONS found one analysis not offered here (check-disk and
+  check-image are DISK_ANALYSES): grep, a content search of the volume's files as a job, which the 2026-11-03 parity
+  work predates the list of. Its options are cdexp's (text, hex, regex, ignore_case, name, under, exclude, deleted,
+  max_size, max_bytes, max_file_hits, max_hits; test_parity holds them equal), checked as cdexp checks them before the
+  job (`_check_grep_patterns`: one string read as a list, 1 to 64 patterns in all, each 1 to 4096 characters or bytes,
+  hex in pairs, each regex compiled as cdexp compiles it, over UTF-8 bytes); `_require`d by its feature; a cost_note
+  (GREP_COST_NOTE, GREP_WIDE with no name, under or max_bytes, and the network sentence); help (it names
+  cdexp_search_files as the call-at-a-time way); README row. Matches and paths are evidence, as every row is.
 - **cdexp features no note named (2026-12-03; `tests/test_feature_gaps.py`; 5 mutants, all killed).** cdexp's FEATURES
   (259) compared with this server, CLAUDE.md and README: 94 are never named in the code (most are fields or answers read
   as they come, each recorded here), and four nowhere. volume-at is the at:OFFSET label this server takes. The other

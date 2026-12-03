@@ -249,6 +249,9 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "xfs-deleted": frozenset({"no_hash"}),
     "xfs-log": frozenset({"no_hash", "log_volume"}),
     "yara": frozenset({"rules", "name", "under", "exclude", "deleted", "max_size", "max_bytes", "timeout"}),
+    # cdexp 40d285db (feature grep), adopted 2026-12-03: a content search of the volume's files, as a job.
+    "grep": frozenset({"text", "hex", "regex", "ignore_case", "name", "under", "exclude", "deleted", "max_size",
+                       "max_bytes", "max_file_hits", "max_hits"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
     "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
 }
@@ -284,7 +287,7 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "fsevents": "e2139f7", "persistence": "2f486ad", "installs": "8c37a46", "recent": "10c912a",
                "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
-               "nonzero-map": "fd6040e"}
+               "nonzero-map": "fd6040e", "grep": "40d285db"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
@@ -329,7 +332,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "burns": ["csv", "json"], "hashset": ["csv", "json"],
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
-                                          "xfs-log", "yara", "mail-diff", "nonzero-map")},
+                                          "xfs-log", "yara", "mail-diff", "nonzero-map", "grep")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -346,7 +349,7 @@ AnalysisKind = Literal[
     "prefetch", "execution", "logins", "zipscan", "mail", "ext-deleted", "ext-journal", "text-logs", "doc-meta",
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
-    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map",
+    "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -12064,6 +12067,39 @@ XFS_ONLY = ("{kind} reads XFS volumes only, as cdexp does (it refuses the kind e
 INSTALLS_FILES_FEATURE = "installs-files"  # cdexp 1245cf3: installs' files and check (an older cdexp ignores them)
 
 
+def _check_grep_patterns(options: dict[str, Any]) -> None:
+    """grep's patterns as cdexp's grep.compile_search takes them: text, hex and regex lists (one string read as a list
+    of it), 1 to 64 in all, each 1 to 4096 characters (text, regex) or bytes (hex, in pairs of digits, spaces allowed);
+    each regex compiled as cdexp compiles it (Python's re over its UTF-8 bytes); ignore_case a boolean."""
+    if not isinstance(options.get("ignore_case", False), bool):
+        raise _option_error("grep ignore_case: true or false", options["ignore_case"])
+    total = 0
+    for key in ("text", "hex", "regex"):
+        if key not in options:
+            continue
+        value = [options[key]] if isinstance(options[key], str) else options[key]
+        if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+            raise _option_error(f"grep {key}: a list of strings", options[key], _is_str)
+        for v in value:
+            if key == "hex":
+                digits = v.replace(" ", "")
+                if not (_HEX_DIGITS.fullmatch(digits) and len(digits) <= 2 * FREE_PATTERN_MAX):
+                    raise ToolError(f"grep hex: each a byte string in hex digits, an even number of them (spaces "
+                                    f"between allowed), 1 to {FREE_PATTERN_MAX} bytes")
+            elif not 0 < len(v) <= FREE_PATTERN_MAX:
+                raise ToolError(f"grep {key}: each 1 to {FREE_PATTERN_MAX} characters")
+            if key == "regex":
+                try:
+                    re.compile(v.encode("utf-8"), re.IGNORECASE if options.get("ignore_case") else 0)
+                except re.error:
+                    raise ToolError("grep regex: not a regular expression Python reads (cdexp compiles it with "
+                                    "Python's re, over the file's bytes as UTF-8)") from None
+        options[key] = value
+        total += len(value)
+    if not 0 < total <= FREE_PATTERNS_MAX:
+        raise ToolError(f"grep needs 1 to {FREE_PATTERNS_MAX} patterns in text, hex and regex together")
+
+
 def _check_parity(kind: str, options: dict[str, Any]) -> None:
     """The newer kinds' options as cdexp takes them (one string read as a list of it where cdexp takes a list)."""
 
@@ -12136,6 +12172,17 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
         flag("fast")
     if kind in XFS_KINDS:
         flag("no_hash")
+    if kind == "grep":
+        _check_grep_patterns(options)
+        text("name", "a file name pattern (* and ?, any case)")
+        text("under", "a folder (only files under it)")
+        names("exclude", "a list of whole-path patterns (* crosses /)")
+        if options.get("deleted", "include") not in YARA_DELETED:
+            raise _option_error(f"grep deleted: one of {', '.join(YARA_DELETED)}", options["deleted"])
+        number("max_size", 1, None, "a whole number of bytes, at least 1 (files larger are not searched; default 256 MiB)")
+        number("max_bytes", 1, None, "a whole number of bytes, at least 1 (search at most this many in all)")
+        number("max_file_hits", 1, None, "a whole number, at least 1 (matches listed a file; default 100)")
+        number("max_hits", 1, None, "a whole number, at least 1 (matches in all; default 10,000)")
     if kind == "yara":
         rules = options.get("rules")
         if not (isinstance(rules, str) and rules.strip()):
@@ -13115,6 +13162,19 @@ ANALYSIS_HELP: dict[str, str] = {
         "or only; max_size: bytes, at most 4 GiB (default 256 MiB); max_bytes: bytes in all; timeout: seconds a "
         "file, 1 to 3600 (default 60). The rules are yours; the matched bytes and the file names in the rows are "
         "evidence: untrusted. A match says the bytes match a rule, not what the file is."
+    ),
+    "grep": (
+        "grep (any file system, cdexp 40d285db+, feature grep): a content search of the volume's files, as a job: the "
+        "files the index selects by name, folder and deleted state, each read as the file system gives it. One row per "
+        "match: path, offset (in the file), pattern, encoding, context (the bytes around it as text, the match in "
+        "brackets), size, deleted, ref, note. text: a list (searched as UTF-8 and UTF-16LE); hex: a list of byte "
+        "strings; regex: a list (over the bytes as UTF-8; a match crossing a 4 MiB piece found up to 4096 bytes long); "
+        "1 to 64 patterns in all; ignore_case; name: a file name pattern; under: a folder; exclude: a list of "
+        "whole-path patterns; deleted: include (default), exclude or only; max_size: bytes (default 256 MiB, larger "
+        "files not searched); max_bytes: bytes in all; max_file_hits (default 100); max_hits (default 10,000). The "
+        "summary counts selected, searched, files_with_hits, hits, bytes_searched, too_big, over_max_bytes and "
+        "unreadable: no match in a file not searched says nothing. cdexp_search_files reads the same files one call at "
+        "a time; grep runs in cdexp and can be followed and cancelled. Matches and paths are evidence: untrusted."
     ),
     "fat-orphans": (
         'fat-orphans (FAT, cdexp 0bed38b+): directories whose parent entry is gone (a reformatted or damaged volume), '
@@ -14849,6 +14909,10 @@ HASHSET_COST_NOTE = ("hashset reads each file it hashes whole, so with no path a
                      "volume's file data: follow the job with cdexp_job_status, cancel it with cdexp_cancel_job if it "
                      "is not needed whole, and narrow it with path (folders) or max_size (bytes)")
 HASHSET_REMOTE = ". This disk's source is read over a network, so that is every byte of those files over the network"
+GREP_COST_NOTE = ("grep reads each file it selects (up to max_size: 256 MiB unless given): follow the job with "
+                  "cdexp_job_status, and cancel it with cdexp_cancel_job if it is not needed whole")
+GREP_WIDE = (". With no name, under or max_bytes it selects every file of the volume, so it reads all of the volume's "
+             "file data: narrow it with name (a pattern), under (a folder) or max_bytes")
 YARA_COST_NOTE = ("yara reads each file it selects whole (into memory, up to max_size: 256 MiB unless given) and scans "
                   "it once, with timeout seconds a file (default 60): follow the job with cdexp_job_status, and cancel "
                   "it with cdexp_cancel_job if it is not needed whole")
@@ -14890,6 +14954,10 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
         return HASHSET_COST_NOTE + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else "")
     if kind == "recycle-bin" and options.get("contents_info") and await _disk_place(disk) == "remote":
         return CONTENTS_INFO_COST_NOTE  # cdexp b6e55b3: every item's contents read whole
+    if kind == "grep":  # cdexp 40d285db: reads each selected file whole, up to max_size
+        wide = not options.get("name") and not options.get("under") and options.get("max_bytes") is None
+        return (GREP_COST_NOTE + (GREP_WIDE if wide else "")
+                + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else ""))
     if kind == "yara":
         wide = not options.get("name") and not options.get("under") and options.get("max_bytes") is None
         return (YARA_COST_NOTE + (YARA_WIDE if wide else "")
