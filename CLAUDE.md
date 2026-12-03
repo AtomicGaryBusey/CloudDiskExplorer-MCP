@@ -3411,6 +3411,21 @@ before relying on it. When it was created, it matched an independent `ast` count
   rows' `known_bad` (the sets) is kept in the summary and with `fields`, and counted where shared_inode_rows is
   (`known_bad_rows`, KNOWN_BAD_ROWS_NOTE). Not done: the internal file reads (capture check, probes) take a known_bad
   refusal as an unknown answer, as any other error.
+- **Overnight item c1 (2026-12-03): a whole NTFS extended attribute** (cdexp 30413110, feature download-ea;
+  `tests/test_overnight_c1.py`, live on cdexp's ntfs-meta image; 7 mutants, all killed after one weak mutant's test was
+  tightened; `mut_c1.py` in the session scratchpad). `Variant` takes `ea`: cdexp_read_file and cdexp_search_file read
+  one extended attribute's whole value, named in `stream` (cdexp_stat's ea_values show the first 4 KiB of each);
+  refused without a name or without the feature (`_ea_variant`). cdexp_stat's description, EA_VALUES_NOTE and the
+  no_stream error's note point at it. A variant read is not resumed from a cut (as every variant).
+- **Overnight item c2 (2026-12-03): macOS findings** (cdexp macos-system, macsys.py; `tests/test_overnight_c2.py`; 10
+  mutants, all killed; `mut_c2.py` in the session scratchpad). cdexp_accounts, cdexp_network and cdexp_system give a
+  finding with system "macos" on a macOS volume (the local directory's users, groups and deleted_records; names,
+  services, interfaces, leases and Wi-Fi; product, version, model, setup_done and os_installs). Their times are ns
+  since 1970 and get KEY_utc (`MACOS_TIMES`, per route), only inside a macOS finding, so a Windows or Linux field of the
+  same name is never read as a time. Their lists are trimmed to a page as the others' are (deleted_records, services,
+  wifi, wifi_files, os_installs). Each tool's description says so in one sentence. The Windows-shaped offers on
+  cdexp_system (sticky-notes, clock-changes, explorer) are gated by their volume checks, so none fires on macOS. Not
+  done: no macOS pointers (an offer of the macOS kinds from cdexp_system, as triage's lines).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

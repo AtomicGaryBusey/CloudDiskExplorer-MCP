@@ -137,7 +137,19 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
                      "odd-short-name", "truncated-times", "mixed-utc-offsets"]
-Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall"]
+Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
+# Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
+# named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400).
+EA_FEATURE = "download-ea"
+
+
+async def _ea_variant(variant: str, stream: str) -> None:
+    """variant ea needs the attribute's name in stream, and a cdexp that declares download-ea."""
+    if variant != "ea":
+        return
+    if not stream:
+        raise ToolError("variant ea reads one NTFS extended attribute: give its name (cdexp_stat lists them) in stream")
+    await _require(EA_FEATURE, "30413110")
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
@@ -490,7 +502,8 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + IMAGE_LOCKED_NOTE
     elif exc.code == "no_stream" and "has no stream" in exc.message:
         text += ("; cdexp_stat lists the entry's streams. Extended attributes are not streams: cdexp_stat "
-                 "shows each EA's name, size and a preview")
+                 "shows each EA's name, size and a preview, and cdexp_read_file with variant ea and its name in "
+                 "stream reads one whole")
     elif exc.code == "rate_limited" and "retry_after" in exc.extra:
         text += f"; retry after {exc.extra['retry_after']} s"
     elif exc.code in ("open_failed", "source_unreachable") or (exc.code == "no_disk"
@@ -5162,7 +5175,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     0751703+) owner has uid and gid with their names from the volume's /etc/passwd and /etc/group, mode,
     permissions (as ls -l), file_type, links and dtime; for a deleted entry, the inode as it is now. NTFS
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
-    whole up to 4 KiB. A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
+    whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
     if deleted:
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
@@ -5217,7 +5230,8 @@ async def _stat_gaps(disk: str, began: float) -> bool:
 
 # cdexp 63b2f70: stat gives each EA's value whole as hex up to 4 KiB (8 KiB of text): many EAs could pass a page.
 EA_VALUES_NOTE = ("value_hex was left out of ea_values_left_out extended attributes (the longest first) so that the "
-                  "entry fits a page: each keeps its size, sha256 and preview")
+                  "entry fits a page: each keeps its size, sha256 and preview. cdexp_read_file with variant ea and the "
+                  "attribute's name in stream reads a whole value")
 STAT_NOTE_ROOM = 400
 
 
@@ -5683,14 +5697,16 @@ async def cdexp_read_file(
     path: Annotated[str, Field(description="File path, or @N for MFT segment or inode N")],
     ref: Ref = None,
     stream: Annotated[str, Field(description="NTFS alternate data stream name; empty for the file's data. "
-                                             "Extended attributes are not streams: cdexp_stat shows them")] = "",
+                                             "With variant ea: an NTFS extended attribute's name (cdexp_stat "
+                                             "lists them)")] = "",
     variant: Annotated[Variant, Field(description=(
         "Something other than the data as Windows reads it: slack (from the end of the file to the end of "
         "its last cluster, which includes RAM slack), record-slack (the bytes after the end of the MFT "
         "record, also for a directory), raw (past the valid data length, as stored), dir-data (a "
-        "directory's hidden $DATA stream), before-recall (a deduplicated file as the chunk store holds it). "
-        "NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the ordinary contents and the "
-        "others are refused"))] = "",
+        "directory's hidden $DATA stream), before-recall (a deduplicated file as the chunk store holds it), ea "
+        "(one extended attribute's whole value, named in stream: cdexp_stat shows only the first 4 KiB; cdexp "
+        "30413110+). NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the ordinary contents and "
+        "the others are refused"))] = "",
     offset: Annotated[int, Field(ge=0, le=RANGE_OFFSET_MAX, description=(
         "Bytes to skip. cdexp 1f42e31+ (download-range) starts reading there; with a variant, or an older "
         "cdexp, the file is read from its start and the bytes before offset discarded (offset at most 256 MiB "
@@ -5717,6 +5733,7 @@ async def cdexp_read_file(
                         "leave stream empty")
     if tail and (offset or variant):
         raise ToolError("tail reads the end of a file's contents: leave offset and variant out")
+    await _ea_variant(variant, stream)
     # cdexp refuses a range with a variant (400), and one without download-range ignores it and sends from byte 0.
     ranged = not variant and bool(offset or tail) and DOWNLOAD_RANGE_FEATURE in (await _features() or [])
     if tail and not ranged:
@@ -7784,6 +7801,7 @@ async def cdexp_search_file(
     if groups and patterns[0].pattern.groups > textutil.GROUPS_MAX:
         raise ToolError(f"the pattern has {patterns[0].pattern.groups} capture groups: groups gives at most "
                         f"{textutil.GROUPS_MAX}; make the others non-capturing with (?:...)")
+    await _ea_variant(variant, stream)
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
@@ -10183,12 +10201,26 @@ async def cdexp_zone(disk: Disk, volume: Volume) -> dict[str, Any]:
 
 # -- Windows accounts and network settings (cdexp 2f45384 and later) -----------------------------
 
+# Overnight item c2 (feature macos-system, cdexp macsys.py): a macOS finding of accounts, network or system, read from
+# the local directory, SystemConfiguration and the Wi-Fi lists, and the install history. Its times are ns since 1970
+# (macsys._ns, and the files' own mtime and btime); each gets KEY_utc, only inside a finding whose system is "macos", so
+# no Windows or Linux field of the same name is read as a time.
+MACOS_TIMES = {
+    "accounts": frozenset({"created", "password_set", "last_failed_login", "file_written"}),
+    "network": frozenset({"start", "end", "time", "last_associated", "location_time", "awdl_time", "added", "updated",
+                          "joined_by_user", "joined_by_system", "last_connected", "last_auto_join", "last_manual_join",
+                          "last_discovered", "captive_login", "private_mac_updated", "last_disconnect",
+                          "broken_backhaul_updated", "private_mac_evaluated", "private_mac_rotation_key_time",
+                          "last_submitted"}),
+    "system": frozenset({"setup_done", "time"}),
+}
 ACCOUNT_TIMES = frozenset({"written", "names_key_written", "last_logon", "password_last_set", "account_expires",
                            "last_failed_logon"})
 NETWORK_TIMES = frozenset({"written", "lease_obtained", "lease_expires"})
 # cdexp 4256777 (network-linux): a Linux finding's lists, halved to fit a page as Windows' are.
 NETWORK_LISTS = ("profiles", "adapters", "interfaces", "leases", "hosts", "interface_names", "lease_addresses",
-                 "resolvers", "search", "notes")
+                 "resolvers", "search", "notes",
+                 "services", "wifi", "wifi_files")  # overnight item c2: a macOS finding's
 NETWORK_LINUX_OVERSIZED = ("too large for a page even with its lists and text cut: read /etc/hostname, "
                            "/etc/network/interfaces, /etc/sysconfig/network-scripts, /etc/NetworkManager, the DHCP "
                            "lease files under /var/lib, /etc/resolv.conf and /etc/hosts with cdexp_read_file")
@@ -10283,6 +10315,9 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
             if isinstance(finding, dict) and isinstance(finding.get(field), str):
                 finding[field] = scrub(finding[field])
     _utc_times(found, times, within)
+    for finding in found:  # overnight item c2 (cdexp macos-system): a macOS finding's own times, ns since 1970
+        if isinstance(finding, dict) and finding.get("system") == "macos":
+            _utc_times(finding, MACOS_TIMES.get(route, frozenset()))
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         data["caution"] = LOCATION_CAUTION
     if before_trim is not None:  # review of the 2026-11-12 backlog work: counts of the whole answer, not of a page
@@ -10310,11 +10345,13 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     keep the file's order: a line moved by hand). A name on two passwd lines: the first is the one the system uses,
     the others say they are duplicates (a note names them). Needs the volume's index; a
     file that cannot be read is a finding with `error`. A logon count of 0 on a Microsoft account can be real:
-    Windows keeps those logons elsewhere."""
+    Windows keeps those logons elsewhere. A macOS volume gives system "macos" (macos-system): users (no hash read,
+    only its kinds), groups and deleted_records, times also as *_utc."""
     # A Linux finding's notes (one per account shadow names and passwd does not) and sudoers are lists to trim too.
     # The flags are counted before the lists are cut to a page (review of the 2026-11-12 backlog work: a user past the
     # page's half had gone uncounted, and a later trimmed call dropped a flag kept earlier).
-    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups", "notes", "sudoers"),
+    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups", "notes", "sudoers",
+                                                                             "deleted_records"),
                                   oversized={"linux": LINUX_OVERSIZED_NOTE},
                                   before_trim=lambda data: _note_sudo_accounts(disk, volume, data))
     found = out.get("found") or []
@@ -10363,8 +10400,10 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     (written), loaded (LocalProfileLoadTime: a logon) and unloaded (a logoff; Windows 7+), service, backup (a .bak
     copy) and user (the SAM account of that SID; none for a domain or deleted account). Times are ns since 1970 UTC,
     also as RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
-    read gives system_error, the SOFTWARE findings still shown."""
-    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs", "profiles"), since="e1d0b27",
+    read gives system_error, the SOFTWARE findings still shown. A macOS volume gives system "macos" (macos-system):
+    product, version, build, names, model, setup_done and os_installs, times also as *_utc."""
+    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs", "profiles", "os_installs"),
+                                   since="e1d0b27",
                                    within=PROGRAM_TIMES)
     if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
         # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
@@ -10453,7 +10492,9 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     password, the rest "(not shown: ...)", unknown names as "(settings whose names are not shown)"; a hook that may
     name a key shows each command's program and plain absolute paths, not the rest (cdexp f9dcc5d+)), interface_names (udev, by
     MAC), DHCP leases (dhclient's and NetworkManager's, start, renew, rebind and expire as ISO 8601 UTC, oldest first:
-    which addresses the machine had, and when), lease_addresses, resolvers, search, hosts and notes."""
+    which addresses the machine had, and when), lease_addresses, resolvers, search, hosts and notes. A macOS volume
+    gives system "macos" (macos-system): names, services, interfaces, leases (start, end) and Wi-Fi networks, times
+    also as *_utc."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
                                    oversized={"linux": NETWORK_LINUX_OVERSIZED})
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
