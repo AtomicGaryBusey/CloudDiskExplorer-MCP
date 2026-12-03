@@ -47,7 +47,7 @@ from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
 import pydantic_core
 from pydantic_core import PydanticCustomError
 from mcp.types import ToolAnnotations
-from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, ValidationError,
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, ValidationError,
                       WithJsonSchema, model_validator)
 
 from .client import CdexpApiError, CdexpClient, waiting_seen
@@ -5861,8 +5861,32 @@ LENGTH_CUT_NOTE = ("length_cut: one call reads at most {most} bytes, so this is 
 READ_RUNS_MAX, READ_RUNS_SECONDS_MAX = 256, 600  # runs cdexp_read_bytes reads in one call, and its time bound
 RUNS_LEFT_OUT = "the runs list did not fit a page beside the bytes: they are the runs given, read in that order"
 OFFSET_PATTERN = r"^(0|[1-9][0-9]{0,19}|0[xX][0-9a-fA-F]{1,16})$"
-Offset = Annotated[str, Field(pattern=OFFSET_PATTERN, description=(
-    "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63)"))]
+# Owner decision, 2026-12-02 (RTX's retest: an agent passed offset 0 and was refused as "not a valid string"): an
+# offset may also be a JSON number, a whole one from 0 to 2^53, read as its decimal text. A number above 2^53 is
+# refused, never used: a client that holds JSON numbers as doubles has rounded it already, and text keeps it exact.
+JSON_EXACT_MAX = 1 << 53
+OFFSET_NUMBER_ERROR = ("an offset given as a number must be a whole number from 0 to 2^53 (9007199254740992): a "
+                       "larger one may have been rounded on its way here, so give it as text (decimal, or hex with "
+                       "0x)")
+
+
+def _offset_number(value: Any) -> Any:
+    """A whole JSON number from 0 to JSON_EXACT_MAX as its decimal text; any other number refused in words; anything
+    else left for the text checks. A boolean needs no test of its own: True becomes "True", which the pattern refuses."""
+    if not isinstance(value, (int, float)):
+        return value
+    if isinstance(value, int) and 0 <= value <= JSON_EXACT_MAX:
+        return str(value)
+    raise PydanticCustomError("offset_number", OFFSET_NUMBER_ERROR)
+
+
+OFFSET_TEXT = ("Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63), as text; or "
+               "a whole number from 0 to 2^53")
+# The schema names both forms, so a client that checks arguments against it sends a number too.
+Offset = Annotated[str, BeforeValidator(_offset_number), Field(pattern=OFFSET_PATTERN), WithJsonSchema({
+    "anyOf": [{"type": "string", "pattern": OFFSET_PATTERN},
+              {"type": "integer", "minimum": 0, "maximum": JSON_EXACT_MAX}],
+    "description": OFFSET_TEXT})]
 
 
 @mcp.tool(annotations=READ)
@@ -8056,7 +8080,7 @@ def _not_this_token(confirm: Any) -> str:
 async def cdexp_search_bytes(
     disk: Disk,
     pattern: SearchPattern,
-    start: Annotated[int, Field(ge=0)] | Offset = "0",
+    start: Annotated[int, Field(ge=0, le=JSON_EXACT_MAX)] | Offset = "0",
     length: Annotated[int | None, Field(ge=1, le=SEARCH_BYTES_MAX, description=(
         "Bytes to search from start (matches that start in them are reported); default to the end of the disk or "
         "volume, at most 16 GiB a call (read over the network for a cloud disk)"))] = None,
@@ -9265,7 +9289,8 @@ MaxSeconds = Annotated[float, Field(ge=1, le=RANGE_SECONDS_MAX, description=(
     "hash: the tool fails instead of reporting a hash of part of it"))]
 RUNS_MAX = 4096
 RangeOffset = Annotated[Offset | None, Field(description=(
-    "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63). With length; "
+    "Byte offset: decimal, or hex with 0x (for example \"0x1be\", or \"32256\" for sector 63), as text; or a "
+    "whole number from 0 to 2^53. With length; "
     "leave both out to give runs instead"))]
 OptionalLength = Annotated[RangeLength | None, Field(description=(
     "Bytes from offset (at most 64 GiB). Past the end of the disk or volume, the range stops there, and the "
@@ -13068,7 +13093,7 @@ HASHSET_NONE_NOTE = ("registered_sets is empty: no hash set is registered. The o
 async def cdexp_owner(
     disk: Disk,
     volume: Volume,
-    offsets: Annotated[list[Annotated[int, Field(ge=0)] | Offset], Field(min_length=1, max_length=OWNER_MAX, description=(
+    offsets: Annotated[list[Annotated[int, Field(ge=0, le=JSON_EXACT_MAX)] | Offset], Field(min_length=1, max_length=OWNER_MAX, description=(
         "Byte offsets to place: search_bytes matches, check-image's unreadable sectors, a carved range's start; or "
         "cluster numbers, with cluster"))],
     disk_offset: Annotated[bool, Field(description="The offsets are the disk's, not the volume's")] = False,

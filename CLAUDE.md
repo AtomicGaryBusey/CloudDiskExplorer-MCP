@@ -3376,6 +3376,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   test_windows.py and test_lifecycle.py on Windows give 13 passed, 5 skipped. Not handled: a Windows run with no
   console (CTRL_BREAK_EVENT needs one); a client that kills uv.exe but keeps its pipe ends open leaves the tree
   running (uv run puts no job object around it; the console script's trampoline does end its children).
+- **Offsets as numbers (owner decision, 2026-12-02; `tests/test_offset_numbers.py`, 6 mutants, all killed, and one
+  dead boolean check removed: True becomes "True", which the pattern refuses):** RTX's agent passed `offset: 0` and was
+  refused as "not a valid string". `Offset` (read_bytes, hash_range, hash_ranges' items, export_range, file_types' raw
+  items) now also takes a whole JSON number from 0 to 2^53 (`JSON_EXACT_MAX`), read as its decimal text
+  (`_offset_number`); a larger, negative or fractional number is refused in words (OFFSET_NUMBER_ERROR: give it as
+  text), never used, since a client holding numbers as doubles has rounded it already. The schema names both forms
+  (WithJsonSchema). search_bytes' `start` and owner's `offsets`, which already took a number, are capped at 2^53 too.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
