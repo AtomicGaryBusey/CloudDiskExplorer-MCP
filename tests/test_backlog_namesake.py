@@ -127,3 +127,10 @@ async def test_export_refused_without_the_feature_before_a_folder(call, monkeypa
 def test_the_note_names_every_tool():
     for words in ("cdexp_read_files", "cdexp_hash_files", "cdexp_search_file", "cdexp_file_types", "deleted_names"):
         assert words in srv.LIVE_NAMESAKE_NOTE
+
+
+def test_an_item_not_read_is_given_back_as_it_was_given():
+    # 90f1aa3 shipped not_read items with a new "deleted": false (test_small2_1112 caught it, after the commit).
+    plain, slack = srv.TypeItem(offset="200"), srv.TypeItem(path="/d/a.txt", deleted=True)
+    assert plain.model_dump(exclude_defaults=True) == {"offset": "200"}
+    assert slack.model_dump(exclude_defaults=True) == {"path": "/d/a.txt", "deleted": True}

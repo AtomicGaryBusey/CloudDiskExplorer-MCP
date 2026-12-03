@@ -7389,7 +7389,8 @@ async def cdexp_file_types(
         out.append(entry)
         if _size(out) > PAGE_BUDGET:
             break
-    result = _batch(out, [i.model_dump(exclude_none=True) for i in items], "not_read", "items")
+    # exclude_defaults: as given, without deleted false (own backlog item 1 added it; every other field defaults to None)
+    result = _batch(out, [i.model_dump(exclude_defaults=True) for i in items], "not_read", "items")
     if timed_out and result["next_index"] == len(out):  # the time, not the page, left the rest
         result["stopped"] = "max_seconds"
         result["note"] = TYPES_TIME_NOTE.format(n=len(out))
