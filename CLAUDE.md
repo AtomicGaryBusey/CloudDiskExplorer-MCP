@@ -3368,7 +3368,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   refused** where os.open, os.mkdir and os.stat take no dir_fd (`export.DIR_FD_SUPPORTED`, checked in `export.root()`,
   before anything is made): Windows can neither open a folder nor make one by descriptor, and the folder rules above
   rest on that. A Windows port of them is separate work. The vault's dialog is osascript, so secrets fail closed
-  there. uv.lock: cryptography 51.0.0 (50.0.2 had no win_arm64 wheel). Not run on Windows here: RTX retests.
+  there. uv.lock: cryptography 51.0.0 (50.0.2 had no win_arm64 wheel). **Verified by RTX** on Windows 11 ARM64
+  (cdexp 767d07f4, which holds 9e298b74's stdin fix): with no launcher patches the server starts, a 45-tool session
+  runs, export is refused with the root left empty, and stdin EOF, Ctrl+Break and a kill each leave no cdexp. The tests
+  run there (64e6f9b, 15446cf): test_windows.py's stand-ins skip on win32 and its twins test the real thing;
+  test_lifecycle.py uses RTX's Toolhelp helper (every descendant of the server must be gone, not one pid). At 15446cf,
+  test_windows.py and test_lifecycle.py on Windows give 13 passed, 5 skipped. Not handled: a Windows run with no
+  console (CTRL_BREAK_EVENT needs one); a client that kills uv.exe but keeps its pipe ends open leaves the tree
+  running (uv run puts no job object around it; the console script's trampoline does end its children).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
