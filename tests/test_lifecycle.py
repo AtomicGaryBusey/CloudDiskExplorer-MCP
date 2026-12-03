@@ -17,7 +17,12 @@ from mcp.client.stdio import StdioServerParameters
 
 from clouddiskexplorer_mcp import process
 
-SCRIPT = Path(sys.executable).parent / "clouddiskexplorer-mcp"
+WINDOWS = sys.platform == "win32"
+SCRIPT = Path(sys.executable).parent / ("clouddiskexplorer-mcp.exe" if WINDOWS else "clouddiskexplorer-mcp")
+# These find the server's cdexp child with pgrep and test it with signal 0. On Windows the gui is a tree of three
+# processes (cdexp.exe, the venv's redirector, the interpreter) with no such tools: Cloud Disk Explorer (RTX)
+# checked every way of stopping by hand on Windows 11 ARM64 (2026-12-02), and none left a cdexp gui running.
+POSIX_TREE = pytest.mark.skipif(WINDOWS, reason="finds the cdexp child with pgrep and signal 0 (POSIX only)")
 
 
 @pytest.fixture
@@ -66,6 +71,7 @@ def _start_with_cdexp(env) -> tuple[subprocess.Popen, int]:
     return proc, int(children[0])
 
 
+@POSIX_TREE
 @pytest.mark.parametrize("how", ["stdin-eof", "SIGTERM", "SIGHUP", "SIGINT"])
 def test_cdexp_gui_is_not_left_running(server_env, how):
     proc, gui = _start_with_cdexp(server_env)
@@ -85,6 +91,7 @@ def test_cdexp_gui_is_not_left_running(server_env, how):
                 os.kill(pid, signal.SIGKILL)
 
 
+@POSIX_TREE
 @pytest.mark.skipif(not process.exits_on_stdin_eof(str(CDEXP)), reason="cdexp before ff519d1 has no "
                                                                       "--exit-on-stdin-eof")
 def test_cdexp_gui_stops_even_when_the_server_is_killed(server_env):
@@ -102,9 +109,14 @@ def test_cdexp_gui_stops_even_when_the_server_is_killed(server_env):
 
 
 def test_startup_timeout_is_a_total_not_per_line(tmp_path, monkeypatch):
-    chatty = tmp_path / "cdexp"
-    chatty.write_text("#!/bin/sh\nwhile true; do echo starting; sleep 0.2; done\n")
-    chatty.chmod(0o755)
+    if WINDOWS:  # a .cmd, which Popen runs through cmd.exe (as RTX suggested)
+        chatty = tmp_path / "cdexp.cmd"
+        chatty.write_text("@echo off\r\n:loop\r\necho starting\r\nping -n 1 -w 200 127.0.0.1 >nul\r\n"
+                          "goto loop\r\n")
+    else:
+        chatty = tmp_path / "cdexp"
+        chatty.write_text("#!/bin/sh\nwhile true; do echo starting; sleep 0.2; done\n")
+        chatty.chmod(0o755)
     monkeypatch.setattr(process, "STARTUP_SECONDS", 1.0)
     server = process.CdexpServer(executable=str(chatty), watch_parent=False)
     started = time.monotonic()

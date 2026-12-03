@@ -7,13 +7,21 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from clouddiskexplorer_mcp import export, process, server as srv
 
+WINDOWS = sys.platform == "win32"
+# These stand in for Windows on macOS and Linux by taking away what Windows lacks; on Windows it is already gone,
+# and the twins at the end test the real thing there.
+STAND_IN = pytest.mark.skipif(WINDOWS, reason="stands in for Windows on macOS and Linux")
+ON_WINDOWS = pytest.mark.skipif(not WINDOWS, reason="Windows only")
 
+
+@STAND_IN
 def test_stop_signals_are_those_the_platform_has(monkeypatch):
     names = {signal.Signals(s).name for s in srv._stop_signals()}
     assert {"SIGTERM", "SIGHUP", "SIGINT"} <= names
@@ -22,6 +30,7 @@ def test_stop_signals_are_those_the_platform_has(monkeypatch):
     assert srv._stop_signals() == [signal.SIGTERM, signal.SIGINT, 21]
 
 
+@STAND_IN
 def test_main_registers_no_missing_signal(monkeypatch):
     monkeypatch.delattr(signal, "SIGHUP")
     seen = []
@@ -86,6 +95,7 @@ def test_end_on_windows_falls_back_to_terminate_then_kill(monkeypatch):
     assert proc.calls == ["close_stdin", "terminate", "kill"]
 
 
+@STAND_IN
 def test_free_space_without_statvfs(monkeypatch, tmp_path):
     usage = shutil.disk_usage(tmp_path)  # read before statvfs goes: on macOS disk_usage uses it
     monkeypatch.delattr(os, "statvfs")
@@ -94,6 +104,7 @@ def test_free_space_without_statvfs(monkeypatch, tmp_path):
     assert export.free_space(0) is None  # an open file's filesystem is not known there
 
 
+@STAND_IN
 def test_export_refused_without_dir_fd(monkeypatch, tmp_path):
     monkeypatch.setenv(export.ROOT_ENV, str(tmp_path))
     assert export.root() == tmp_path.resolve()
@@ -103,5 +114,27 @@ def test_export_refused_without_dir_fd(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@STAND_IN
 def test_dir_fd_supported_here():
     assert export.DIR_FD_SUPPORTED  # macOS and Linux: export stays on
+
+
+@ON_WINDOWS
+def test_windows_stop_signals():
+    assert srv._stop_signals() == [signal.SIGTERM, signal.SIGINT, signal.SIGBREAK]
+
+
+@ON_WINDOWS
+def test_windows_refuses_export_before_making_anything(monkeypatch, tmp_path):
+    assert not export.DIR_FD_SUPPORTED
+    monkeypatch.setenv(export.ROOT_ENV, str(tmp_path))
+    with pytest.raises(export.ExportError, match="not offered on this platform"):
+        export.root()
+    assert list(tmp_path.iterdir()) == []
+
+
+@ON_WINDOWS
+def test_windows_free_space_uses_disk_usage(tmp_path):
+    assert not hasattr(os, "statvfs")
+    assert export.free_space(tmp_path) == shutil.disk_usage(tmp_path).free
+    assert export.free_space(0) is None
