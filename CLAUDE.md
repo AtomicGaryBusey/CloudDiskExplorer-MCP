@@ -3437,6 +3437,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   the first 50 with their reasons scrubbed as cdexp's errors, NOT_EXPORTED_NOTE), and left out of the files compared
   with cdexp's "Exported N of M". A row with no output and no mark stays a file record (not verified). Not done: a live
   test (no fixture makes cdexp's copy fail).
+- **Overnight item c3 (2026-12-03): several exclude patterns** (cdexp 30413110, feature find-excludes;
+  `tests/test_overnight_c3.py`, live on cdexp's NTFS image; 8 mutants, all killed; `mut_c3.py` in the session
+  scratchpad). cdexp_find and cdexp_search_files take `exclude` as one pattern or a list of up to 64 (`Excludes`,
+  `_excludes`: each stripped, blank ones left out, more refused). `_select` sends a list as repeated parameters where
+  cdexp declares the feature, and refuses more than one where it does not (an older cdexp uses the last one only); an
+  older cdexp that filters here (no find-filters) applies them all here. `client._query` now sends a list or tuple value
+  as a repeated parameter (it had made one string of it); no caller passed one before. The search_files selection key
+  (cost tokens) holds the patterns as a tuple.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

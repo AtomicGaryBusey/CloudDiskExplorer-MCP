@@ -174,12 +174,15 @@ class CdexpClient:
         return bytes(kept), False
 
 
-def _query(params: dict[str, Any] | None) -> dict[str, str] | None:
+def _query(params: dict[str, Any] | None) -> dict[str, str | list[str]] | None:
     if not params:
         return None
-    out = {}
+    out: dict[str, str | list[str]] = {}
     for key, value in params.items():
         if value is None:
+            continue
+        if isinstance(value, (list, tuple)):  # repeated: KEY=a&KEY=b (find's exclude, cdexp find-excludes)
+            out[key] = [str(item) for item in value]
             continue
         out[key] = ("1" if value else "0") if isinstance(value, bool) else str(value)
     return out

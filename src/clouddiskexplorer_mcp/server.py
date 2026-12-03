@@ -5374,8 +5374,27 @@ def _pattern_note(label: str, *patterns: str) -> str | None:
 FindKind = Literal["file", "dir", "symlink", "junction", "other"]
 
 
+# Overnight item c3 (cdexp 30413110, feature find-excludes): find's exclude is repeatable, up to 64 patterns; a cdexp
+# without the feature uses only the last one given, so more than one is refused there. An older cdexp that filters here
+# (no find-filters) applies them all here, as it did one.
+FIND_EXCLUDES_FEATURE = "find-excludes"
+EXCLUDES_MAX = 64
+Excludes = Annotated[str | list[str], Field(description=(
+    "Leave out entries whose whole path matches this pattern (* and ?, * crossing /, ASCII case ignored), for example "
+    "/.Spotlight-V100*; by name at any depth: */NAME. A list of up to 64 leaves out what any of them matches (cdexp "
+    "30413110+, find-excludes)"))]
+
+
+def _excludes(exclude: str | list[str]) -> list[str]:
+    """The exclude patterns given, each stripped, blank ones left out; more than EXCLUDES_MAX refused."""
+    patterns = [p.strip() for p in ([exclude] if isinstance(exclude, str) else exclude) if p.strip()]
+    if len(patterns) > EXCLUDES_MAX:
+        raise ToolError(f"exclude: at most {EXCLUDES_MAX} patterns (given {len(patterns)})")
+    return patterns
+
+
 async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str, kind: list[str] | None,
-                  exclude: str, with_: list[str] | None = None, utc_offset: str = "",
+                  exclude: str | list[str], with_: list[str] | None = None, utc_offset: str = "",
                   extra: dict[str, Any] | None = None,
                   notes: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], bool, bool]:
     """cdexp's find with the deleted, under, kind and exclude filters: by cdexp before its 5000-row limit where it
@@ -5390,6 +5409,7 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
         if utc_offset:
             params["utc_offset"] = utc_offset
     inside = "/" + under.strip("/") if not _same_path(under, "/") else ""
+    excludes = _excludes(exclude)
     server_side = await _find_filters_server_side(disk, volume)
     if server_side:
         params["deleted"] = {"include": "1", "exclude": "0", "only": "only"}[deleted]
@@ -5397,8 +5417,11 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
             params["under"] = inside
         if kind:
             params["kind"] = ",".join(kind)
-        if exclude.strip():
-            params["exclude"] = exclude.strip()
+        if len(excludes) > 1:
+            await _require(FIND_EXCLUDES_FEATURE, "30413110")  # an older cdexp uses the last pattern only
+            params["exclude"] = excludes  # repeated
+        elif excludes:
+            params["exclude"] = excludes[0]
     else:
         params["deleted"] = deleted != "exclude"
     rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
@@ -5422,9 +5445,9 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
             rows = [r for r in rows if fold(str(r.get("path", ""))).startswith(prefix)]
         if kind:
             rows = [r for r in rows if r.get("kind") in kind]
-        if exclude.strip():
-            excluded = _name_pattern(exclude.strip(), ascii_case=False)
-            rows = [r for r in rows if not excluded.fullmatch(str(r.get("path", "")))]
+        if excludes:
+            excluded = [_name_pattern(x, ascii_case=False) for x in excludes]
+            rows = [r for r in rows if not any(x.fullmatch(str(r.get("path", ""))) for x in excluded)]
     return rows, headers.get("X-Cdexp-Truncated") == "1", server_side
 
 
@@ -5485,9 +5508,7 @@ async def cdexp_find(
     under: Annotated[str, Field(description="Only entries inside this folder (at any depth, not the folder "
                                             "itself), for example /Users")] = "/",
     kind: Annotated[list[FindKind] | None, Field(description="Only entries of these kinds")] = None,
-    exclude: Annotated[str, Field(description="Leave out entries whose whole path matches this pattern (* and ?, "
-                                              "* crossing /, ASCII case ignored), for example /.Spotlight-V100*; by "
-                                              "name at any depth: */NAME")] = "",
+    exclude: Excludes = "",
     utc_offset: Annotated[str, Field(max_length=10, description=(
         "exFAT (cdexp d9a71cf+): only entries with a time recorded at this UTC offset, for example \"+04:00\", "
         "\"-0430\", \"UTC-5\", \"UTC\", or \"none\" for times recorded without one (the writer's local "
@@ -5548,7 +5569,7 @@ async def cdexp_find(
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}
     if noise == "exclude":
         result["noise_excluded"] = noise_excluded
-    note = _pattern_note("pattern", pattern, exclude)
+    note = _pattern_note("pattern", pattern, *_excludes(exclude))
     if note:
         result["pattern_note"] = note
     if incomplete:
@@ -5595,7 +5616,7 @@ async def cdexp_find(
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
         result["deleted_note"] = NO_DELETED_NTFS_NOTE
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
-    if not exclude and rows and in_noise * 2 > len(rows):
+    if not _excludes(exclude) and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "
                                 "fseventsd, System Volume Information, $Extend, browser caches): leave them all out "
                                 "with "
@@ -8773,7 +8794,7 @@ SEARCH_FILES_NARROWED = ("; live files only (deleted \"exclude\") are under the 
                          "run, is these same arguments with that added (deleted files are then not searched): ")
 
 
-async def _narrowed_search(given: dict[str, Any], deleted: str, under: str, exclude: str) -> str:
+async def _narrowed_search(given: dict[str, Any], deleted: str, under: str, exclude: str | list[str]) -> str:
     """The capped refusal's narrowed call (SEARCH_FILES_NARROWED), or nothing where none is derived."""
     if deleted != "include":  # exclude has nothing left to narrow; only asks for what exclude leaves out
         return ""
@@ -8820,8 +8841,7 @@ async def cdexp_search_files(
         "everything else literal ([ and ] too), ASCII case ignored, whole names (for example *.txt)"))] = "*",
     under: Annotated[str, Field(description="Only files inside this folder (at any depth), for example /Users")] = "/",
     deleted: Deleted = "include",
-    exclude: Annotated[str, Field(description="Leave out files whose whole path matches this pattern (* and ?, * "
-                                              "crossing /), for example /Windows/*; by name at any depth: */NAME")] = "",
+    exclude: Excludes = "",
     regex: Annotated[bool, Field(description="As for cdexp_search_file: a Python regular expression over each "
                                              "file's bytes as UTF-8, found exactly when a match is at most 4 KB "
                                              "long")] = False,
@@ -8881,14 +8901,15 @@ async def cdexp_search_files(
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
-    selection = ("search-files", disk, volume, name, under, deleted, exclude, noise)
+    selection = ("search-files", disk, volume, name, under, deleted, tuple(_excludes(exclude)), noise)
     refused = await _search_files_too_costly(disk, volume, rows, offset, max_files, scan_max_bytes, total_max_bytes,
                                              max_seconds, confirm_cost, selection)
     if refused:
         raise ToolError(refused)
     selection_bytes = sum(r["size"] for r in rows if isinstance(r.get("size"), int))
     began = time.monotonic()
-    name_note = "; ".join(filter(None, [_pattern_note("name", name, exclude), _escape_note(pattern, regex)])) or None
+    name_note = "; ".join(filter(None, [_pattern_note("name", name, *_excludes(exclude)),
+                                        _escape_note(pattern, regex)])) or None
     logs_note = await _text_logs_note(r.get("path") for r in rows)
     files: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
