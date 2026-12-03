@@ -153,7 +153,7 @@ async def _ea_variant(variant: str, stream: str) -> None:
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
-                     "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared"]
+                     "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -634,7 +634,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     for key in ("link", "stream", "reparse", "local_times", "fat_recovery", "exfat_recovery", "file_type",
                 "type_mismatch", "carved", "ext_recovery",  # cdexp 26779b6: an ext name or inode read where it is
                 "xfs_recovery",  # backlog item 87 (cdexp 4c06bef6, xfs-slack-recovery): an XFS slack name's inode
-                "known_bad"):  # overnight item b (known-bad-confirm): the sets a hashset job matched it to
+                "known_bad",  # overnight item b (known-bad-confirm): the sets a hashset job matched it to
+                "recovery_note"):  # overnight item c4 (jffs2-deleted, qnx-deleted): what a deleted entry was read from
         if entry.get(key):
             out[key] = entry[key]
     times = entry.get("times")
@@ -1060,7 +1061,9 @@ async def _with_job(response: Any) -> Any:
 async def cdexp_server_info() -> dict[str, Any]:
     """The cdexp version, and the git commit it runs from where cdexp says (commit), and the server's limits
     (find_limit, ls_limit); missing_readers: the optional readers this cdexp install lacks, and what it reads less
-    without each."""
+    without each. build (cdexp info-build): the exact version and whether the build had uncommitted changes
+    (dirty). case_open (cdexp case-status): whether a case is open, so that what is read here is recorded in its
+    examination record."""
     data, _ = await client.get("info")
     out = {k: data.get(k) for k in ("version", "find_limit", "ls_limit")}
     # Backlog item 65 (cdexp 452ecab, feature info-commit): the commit cdexp runs from, 40 hex digits, or null for an
@@ -1076,7 +1079,42 @@ async def cdexp_server_info() -> dict[str, Any]:
     features = data.get("features") if isinstance(data, dict) else None
     if not (isinstance(features, list) and DOWNLOAD_TO_EOF_FEATURE in features):  # backlog item 45
         out["reads_on_note"] = SERVER_READS_ON_NOTE
+    out.update(_build_info(data))
+    if isinstance(features, list) and CASE_FEATURE in features:
+        out.update(await _case_open())
     return out
+
+
+# Overnight item c4 (cdexp 6a2d5cdd info-build, case-status): the exact build, read strictly (a version text of at most
+# 100 characters, dirty a boolean or null; the libraries list is left out), and whether a case is open. Only the
+# boolean: the case's name and authority are the examiner's words and can name a case (blind examinations hide that),
+# and the record's path is the examiner's machine's. Any error answers nothing.
+CASE_FEATURE = "case-status"
+CASE_OPEN_NOTE = ("case_open: a case is open in cdexp (cdexp case open, in a terminal), so what this server reads and "
+                  "exports is recorded in that case's examination record")
+
+
+def _build_info(data: Any) -> dict[str, Any]:
+    build = data.get("build") if isinstance(data, dict) else None
+    if not isinstance(build, dict):
+        return {}
+    version, dirty = build.get("version"), build.get("dirty")
+    out: dict[str, Any] = {}
+    if isinstance(version, str) and 0 < len(version) <= 100 and version.isprintable():
+        out["version"] = version
+    if dirty is None or isinstance(dirty, bool):
+        out["dirty"] = dirty
+    return {"build": out} if out else {}
+
+
+async def _case_open() -> dict[str, Any]:
+    try:
+        case, _ = await client.get("case")
+    except CdexpApiError:
+        return {}
+    if not isinstance(case, dict) or not isinstance(case.get("open"), bool):
+        return {}
+    return {"case_open": True, "case_open_note": CASE_OPEN_NOTE} if case["open"] else {"case_open": False}
 
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -10489,7 +10527,8 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     c14179e+ unpaired saying why one has no device; with c604f63+ label_shared_with, the other serial numbers its
     label has: two volumes, or one formatted again),
     portable_devices (959f94f+: MTP phones and cameras, which have no USBSTOR key, and volumes' shown names) and
-    mount_points (which user's Explorer mounted which volume or share). Windows 7 records no
+    mount_points (which user's Explorer mounted which volume or share); with usb-mount-paired-by a volume's
+    mount_paired_by says how it was paired with a device, a label pairing not proven. Windows 7 records no
     last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. Times are ns
     since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index."""
     return await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
@@ -21299,6 +21338,25 @@ def _strict_tools() -> None:
         if not isinstance(meta, _StrictArgs):
             tool.fn_metadata = _StrictArgs(arg_model=meta.arg_model, output_schema=meta.output_schema,
                                            output_model=meta.output_model, wrap_output=meta.wrap_output)
+
+
+# Overnight item c4: columns cdexp added since ff679557, named where an agent reads a kind's options.
+_help_more("xfs-log", (
+    "With xfs-log-forks: B+tree extent lists and attribute forks are read too: extents_from (where the extents came "
+    "from), attributes and attributes_json (each attribute's name, size and value, text or 0x hex), attributes_from."))
+_help_more("clock-changes", (
+    "With clock-changes-past-old-by: past_old_by on a forward change over times the log had already written names a "
+    "set-back in another log that explains them, and logged_again is counted for every set-back."))
+_help_more("explorer", (
+    "With explorer-office-mru: Office's File MRU and Place MRU lists too, with opened (when Office last opened the "
+    "item, UTC)."))
+_help_more("nonzero-map", (
+    "With nonzero-not-stored: summary.bytes_not_stored is what was not read because the image never stored it (a VHD, "
+    "VHDX, qcow2 or VMDK block never written, or a hole of a sparse local file): it reads as zeros, and says nothing "
+    "of what the source medium held there."))
+_help_more("shellbags", (
+    "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
+    "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
 
 
 _strict_tools()

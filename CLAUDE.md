@@ -3445,6 +3445,28 @@ before relying on it. When it was created, it matched an independent `ast` count
   older cdexp that filters here (no find-filters) applies them all here. `client._query` now sends a list or tuple value
   as a repeated parameter (it had made one string of it); no caller passed one before. The search_files selection key
   (cost tokens) holds the patterns as a tuple.
+- **Overnight item c4 (2026-12-03): what is left of cdexp's new fields** (`tests/test_overnight_c4.py`; 12 mutants, all
+  killed; `mut_c4.py` in the session scratchpad). `recovery_note` (jffs2-deleted, qnx-deleted: what a deleted JFFS2 or
+  QNX entry was read from) is an EntryField and kept in the summary (`_brief`). cdexp_server_info gives `build`
+  (info-build: version and dirty, read strictly; the libraries list left out) and, where cdexp declares case-status,
+  `case_open` from GET /api/case: the boolean only, with CASE_OPEN_NOTE, never the case's name, authority or record path
+  (the examiner's words can name a case, and blind examinations hide that). Help (added at the module's end, after every
+  kind's help exists): xfs-log's forks columns, clock-changes' past_old_by, explorer's Office MRU and opened,
+  nonzero-map's bytes_not_stored (zeros the image never stored), shellbags' MTP and named items; cdexp_usb's
+  description names mount_paired_by. Covered already under other wording: ext-owner, source-unreachable,
+  unread-any-case, unread-unnamed, posix-mode (attributes passes through). Not offered: preserve-custody-dir (cloud),
+  limits, validation and result-provenance (cdexp's own records). **Owner decision pending:** unlock-passwords (several
+  passwords from 1Password in one unlock: a change to how secrets are handled). Not done: diff-root-allocated (the
+  hashed diff's gate could use on-disk bytes), job-source-waiting-left (a running job's own waiting time; the estimate
+  notes could use it), evtx-driver-packets (evtx's help is held under 1,300 characters).
+- **Owner decisions, 2026-12-03** (asked overnight):
+  1. known_bad: this server never sends `confirm_known_bad`; a known-bad file's bytes are not read here (the refusal and
+     its note stand).
+  2. unlock-passwords: yes. cdexp_unlock takes several 1Password references (up to cdexp's 16, each under
+     CDEXP_MCP_SECRET_PREFIX), shown together in one approval dialog, each read by op-agents and redacted as one is.
+  3. Export on Windows: port the folder protections natively (not left off). Opening and creating by handle, never
+     by path, as dir_fd does on POSIX; tested on the Windows machines (RTX and the Windows laptop).
+  4. cdexp's limits, validation and result-provenance routes: left out for now.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
