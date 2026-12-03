@@ -46,8 +46,8 @@ if WINDOWS:
     _INVALID_HANDLE = wintypes.HANDLE(-1).value
 
 
-def _processes_win() -> dict[int, int]:
-    """{pid: parent pid} of every process now."""
+def _snapshot_win() -> dict[int, tuple[int, str]]:
+    """{pid: (parent pid, image name)} of every process now."""
     snapshot = _k32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snapshot in (None, _INVALID_HANDLE):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -57,11 +57,16 @@ def _processes_win() -> dict[int, int]:
         table = {}
         more = _k32.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
-            table[entry.th32ProcessID] = entry.th32ParentProcessID
+            table[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile)
             more = _k32.Process32NextW(snapshot, ctypes.byref(entry))
         return table
     finally:
         _k32.CloseHandle(snapshot)
+
+
+def _processes_win() -> dict[int, int]:
+    """{pid: parent pid} of every process now."""
+    return {pid: parent for pid, (parent, _) in _snapshot_win().items()}
 
 
 def _children_win(pid: int) -> list[int]:
@@ -160,21 +165,45 @@ def _stop(proc: subprocess.Popen, how: str) -> None:
         os.kill(proc.pid, signal.CTRL_BREAK_EVENT)
 
 
-def _wait_gone(pids: list[int], how: str) -> None:
+def _describe(pids: list[int]) -> str:
+    """Each pid's parent and program, for a failure message (RTX, 2026-12-03: an intermittent 3 of 8 left after a
+    kill on Windows ARM64 under load, whose programs were not known)."""
+    if WINDOWS:
+        table = _snapshot_win()
+        return ", ".join(f"{pid} (parent {table[pid][0]}, {table[pid][1]})" if pid in table else f"{pid} (gone)"
+                         for pid in pids)
+    out = subprocess.run(["ps", "-o", "pid=,ppid=,command=", "-p", ",".join(map(str, pids))], capture_output=True,
+                         text=True).stdout
+    return "; ".join(" ".join(line.split()) for line in out.splitlines()) or "none"
+
+
+def _wait_gone(pids: list[int], how: str, seen: str = "") -> None:
     deadline = time.monotonic() + 10
     while any(_alive(pid) for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.1)
     left = [pid for pid in pids if _alive(pid)]
-    assert not left, f"still running after {how}: {left} of {pids}"
+    if not left:
+        return
+    named = _describe(left)
+    # Still a failure at 10 s; for the record only, whether they go by themselves within another 60 s.
+    later = time.monotonic() + 60
+    while any(_alive(pid) for pid in left) and time.monotonic() < later:
+        time.sleep(0.5)
+    after = [pid for pid in left if _alive(pid)]
+    went = (f"still running 60 s later: {after}" if after else
+            f"all gone {60 - max(0.0, later - time.monotonic()):.0f} s after the 10 s wait")
+    pytest.fail(f"still running after {how}: {left} of {pids}: {named}; {went}"
+                + (f"; at the start, under the server: {seen}" if seen else ""))
 
 
 @pytest.mark.parametrize("how", ["stdin-eof", "SIGTERM", "SIGHUP", "SIGINT"])
 def test_cdexp_gui_is_not_left_running(server_env, how):
     proc, pids = _start_with_cdexp(server_env)
+    seen = _describe(pids)  # what each pid was, while all ran: for a failure's message
     try:
         _stop(proc, how)
         proc.wait(timeout=15)
-        _wait_gone(pids, how)
+        _wait_gone(pids, how, seen)
     finally:
         for pid in [proc.pid, *pids]:
             if _alive(pid):
@@ -185,6 +214,7 @@ def test_cdexp_gui_is_not_left_running(server_env, how):
                                                                       "--exit-on-stdin-eof")
 def test_cdexp_gui_stops_even_when_the_server_is_killed(server_env):
     proc, pids = _start_with_cdexp(server_env)
+    seen = _describe(pids)
     try:
         if WINDOWS:
             # TerminateProcess of the console script only: no handler runs. uv's trampoline then ends its own
@@ -195,7 +225,7 @@ def test_cdexp_gui_stops_even_when_the_server_is_killed(server_env):
         else:
             os.kill(proc.pid, signal.SIGKILL)  # no handler runs: only the closed pipe can tell cdexp
         proc.wait(timeout=15)
-        _wait_gone(pids, "kill")
+        _wait_gone(pids, "kill", seen)
     finally:
         for pid in pids:
             if _alive(pid):
