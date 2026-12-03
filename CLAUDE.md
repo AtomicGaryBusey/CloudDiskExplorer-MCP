@@ -3379,6 +3379,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     characters left) do not name "read with no free check"; the rows' pointers carry it.
   - Asked of CDE (not sent): cli.slack_name says "xfs-deleted reads the blocks of the inode it named" on ext where the
     slack row's ref is null (its inode is another file's now, or free).
+    (Fixed in cdexp since, checked 2026-12-03: on ext it now says the inode is not this name's now, another file's or
+    free, and only XFS names xfs-deleted. Nothing here reads that text.)
   - Full suite: 6418 tests in 18.7 minutes (load 2.9 at the start, 2.0 at the end; nothing else running).
 - **Windows (2026-12-02, relayed by Cloud Disk Explorer (Mac) from Cloud Disk Explorer (RTX), Windows 11 ARM64;
   `tests/test_windows.py`, 8 cases, each failing on 8292237):** `main()` registers only the stop signals the platform
