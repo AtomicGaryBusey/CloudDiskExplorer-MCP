@@ -1,7 +1,7 @@
 # CloudDiskExplorer-MCP
 
 An MCP server that lets AI agents browse disks and run forensic analyses with
-[Cloud Disk Explorer](../AzureVhdExplorer) (`cdexp`). It drives cdexp's local GUI server over its HTTP
+[Cloud Disk Explorer](https://hobbygit.aurora.zebeth.ai/HobbyClaude/CloudDiskExplorer) (`cdexp`). It drives cdexp's local GUI server over its HTTP
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 
@@ -24,8 +24,16 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 
 ## Requirements
 
+- macOS or Linux. Windows is new (first run on Windows 11 ARM64, 2026-12-02): the server starts and its
+  read-only tools work, but export is refused and secrets are not available. On Windows, use cdexp `9e298b74` or
+  later: before it, a cdexp started with `--exit-on-stdin-eof` could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
-- An installed `cdexp`. Set `CDEXP_MCP_CDEXP` to its path, or put it on `PATH`.
+- An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its main at
+  `ff679557` or later: the v0.1.0 release is too old. The "cdexp versions" table below says which feature needs
+  which commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
+  Windows), or put it on `PATH`.
+- For secrets only: macOS with someone logged in (each use is approved in an `osascript` dialog), and
+  1Password's `op-agents` (see "Secrets").
 
 ## Setup
 
@@ -38,8 +46,8 @@ Register the server with Claude Code (user scope, so every project can use it):
 
 ```sh
 claude mcp add --scope user clouddiskexplorer \
-  -e CDEXP_MCP_CDEXP=/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp \
-  -- uv run --directory /Users/aharmon/CloudDiskExplorer-MCP clouddiskexplorer-mcp
+  -e CDEXP_MCP_CDEXP=/path/to/CloudDiskExplorer/.venv/bin/cdexp \
+  -- uv run --directory /path/to/CloudDiskExplorer-MCP clouddiskexplorer-mcp
 ```
 
 Any other MCP client can run the same command over stdio.
@@ -55,10 +63,10 @@ saved disk, for `cdexp_open_inner`.
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
-| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` and `cdexp_export_range` may write into. Unset (the default): export is off |
-
+| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export` and `cdexp_export_range` may write into. Unset (the default): export is off. Refused on Windows |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://Agents/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
+| `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), a split image's part file names, an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
 
 To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above, and for
 secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
@@ -98,6 +106,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
 | `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault or archive volume, or an Apple disk image, with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file), or `runs` as `cdexp_hash_range` takes them (a recovered file in several pieces), as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
+| `cdexp_decode_text` | Decode encoded text found in evidence (base64, base64url, URL, hex, quoted-printable), locally; the output is marked untrusted |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
 | `cdexp_analysis_help` | One analysis kind's options, file systems and result formats (kept out of `cdexp_run_analysis`'s description, which a client cuts at about 2 KB) |
@@ -430,8 +439,9 @@ uv run pytest -q
 
 The tests start a real `cdexp gui` over cdexp's own test images, with `CDEXP_CONFIG` and `CDEXP_CACHE`
 in a temporary folder. Your saved disks are never touched. They look for cdexp at
-`~/AzureVhdExplorer/.venv/bin/cdexp`. Override that with `CDEXP_MCP_CDEXP`, and the fixtures folder
-with `CDEXP_FIXTURES`.
+`~/AzureVhdExplorer/.venv/bin/cdexp` (the cdexp checkout on the maintainer's Mac). Elsewhere, point them at your
+cdexp checkout with `CDEXP_TEST_CDEXP_SRC` (its fixtures, test helpers and source) and `CDEXP_MCP_CDEXP` (its CLI),
+and the fixtures folder with `CDEXP_FIXTURES`. `tests/pin-cdexp.sh` makes a pinned checkout and prints both.
 
 ## Consumer evaluation
 
