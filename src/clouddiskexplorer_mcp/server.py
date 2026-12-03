@@ -19056,6 +19056,8 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
         job_id = f"{generation}-{job['id']}"
         if job.get("kind") != "analysis" or job.get("status") not in RUN_COVERS:
             continue
+        if job_id in _ranges_jobs:  # this server's own header read covers no offer (as in _runs_known)
+            continue
         run = _runs.get(job_id)
         known.append((job_id, job.get("disk"), job.get("volume"), job.get("analysis"), None, "done") if run is None
                      else (job_id, *run[:3], run[3], "done"))

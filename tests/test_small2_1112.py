@@ -701,3 +701,15 @@ async def test_search_files_keeps_room_for_the_longest_waiting_note(monkeypatch)
     seen = _sized_notes(monkeypatch)
     await srv.cdexp_search_files(disk="d", volume="0", pattern="needle", max_seconds=30)
     assert srv.STALL_WAITING_NOTE_MAX in seen and srv.STALL_WAITING_NOTE not in seen
+
+
+async def test_a_cleared_ranges_job_covers_no_offer(call, monkeypatch):
+    # Review of the 2026-11-12 work, unverified until 2026-12-03: a cleared ranges job (evtx, not in _runs) was passed to
+    # _forget_offers_covered as a run started elsewhere, options unknown, which covers any evtx offer with no options
+    # (evtx-evt, evtx-dhcp): a clear dropped such an offer from offered_not_run though no evtx was run.
+    _jobs(monkeypatch, [_analysis(1), _analysis(2)], [])
+    srv._ranges_jobs.add("3-2")
+    seen = []
+    monkeypatch.setattr(srv, "_forget_offers_covered", lambda generation, known: seen.append([k[0] for k in known]))
+    out = await call("cdexp_clear_jobs", even_unread=True)
+    assert out["cleared"] == ["3-1", "3-2"] and seen == [["3-1"]]

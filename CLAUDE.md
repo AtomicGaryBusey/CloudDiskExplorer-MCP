@@ -1027,6 +1027,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     past_end that carries its size is now held to it either way (only a cdexp with raw-past-end sends that code with a
     size); the older bad_request text, which has none, is read as before. Tests in `tests/test_small1112.py`; 2
     mutants, both killed after one got a case.)
+    (2026-12-03: "a cleared ranges job covering an XP evtx offer" was real too, and is fixed. cdexp_clear_jobs passed
+    each cleared analysis to `_forget_offers_covered`, this server's own ranges jobs included; one is not in `_runs`, so
+    it was read as a run started elsewhere, options unknown, which covers any evtx offer with no options (evtx-evt,
+    evtx-dhcp), and a clear dropped such an offer from offered_not_run though no evtx was run. A ranges job is now left
+    out there, as `_runs_known` leaves it out. A test in `tests/test_small2_1112.py`, its mutant killed.)
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry
