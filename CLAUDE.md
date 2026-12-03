@@ -3563,8 +3563,21 @@ before relying on it. When it was created, it matched an independent `ast` count
   Administrators, the folder's entries inherited by what is made inside it (OI, CI: cdexp's export writes there by
   path); each file it makes (create_file_at) gets the same without the inheritance flags. A folder that already exists
   (the examiner's) keeps its own list. A test holds that the text still matches cdexp's _sddl. Not changed: the root's
-  own .cdexp-mcp folder and log (the root belongs to a person). **Not yet run on Windows**: until the Windows sessions
-  run test_winfs.py at this commit, this is untested on the platform it serves.
+  own .cdexp-mcp folder and log (the root belongs to a person). RTX's run of 499a407 on ARM64: the access lists are
+  right (the three checks pass), but the tests read them through powershell.exe, which, started from PowerShell 7,
+  inherits its PSModulePath and cannot load Get-Acl: the tests now read the SDDL as cdexp's private.access_list does
+  (GetNamedSecurityInfoW, ConvertSecurityDescriptorToStringSecurityDescriptorW), with no subprocess. The same run
+  named the lifecycle stop test's survivor: cdexp's own git.exe (its build stamp), gone 1 s after the 10 s wait; on
+  Windows a survivor set of git.exe alone has the 60 s more to end (a warning, not a failure), anything else still
+  fails at 10 s. Reported to cdexp's session (its build stamp's git limit is 5 s from cdexp 0a05de61).
+  **Verified on Windows 11 x64 (Cloud Disk Explorer (Windows x86), 499a407, cdexp 1faca689, standard user, under
+  load):** test_winfs, test_export, test_overnight_e and test_backlog_acl give 73 passed, 4 skipped, 0 failed; the
+  three access-list cases ran (its powershell.exe was not started from PowerShell 7) and passed. **A real cdexp_export
+  on ARM64 (RTX, 499a407, cdexp 9f2ac926, cdexp's ntfs-traps fixture):** 16 files, every one verified, every SHA-256
+  re-hashed by hand equal to the file record and to cdexp_hash_files; the folder winfs made is D:P with OI and CI for
+  the user, SYSTEM and Administrators, the folder cdexp made inside inherits it, cdexp's own files carry its own private
+  list, and the log matches the file SDDL; reserved and odd names sanitized as cdexp cp does (CON to _CON, a stream
+  a:b to a[b]).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

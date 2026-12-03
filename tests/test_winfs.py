@@ -97,9 +97,37 @@ def test_a_root_log_by_path_appends(tmp_path):
 # -- own backlog item 4 (2026-12-03): what this server makes is private, as cdexp's own private files are ------------
 
 def _sddl(path) -> str:
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Acl -LiteralPath '{path}').Sddl"],
-                         capture_output=True, text=True, check=True)
-    return out.stdout.strip()
+    """The access list of `path` as SDDL, read as cdexp's private.access_list reads it (GetNamedSecurityInfoW, then
+    ConvertSecurityDescriptorToStringSecurityDescriptorW), with no subprocess: powershell.exe 5.1 started from
+    PowerShell 7 inherits its PSModulePath and cannot load Get-Acl (RTX's run of 499a407)."""
+    import ctypes
+    from ctypes import wintypes
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.GetNamedSecurityInfoW.argtypes = [wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
+                                               ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                               ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(wintypes.ULONG)]
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    descriptor, text = ctypes.c_void_p(), wintypes.LPWSTR()
+    # SE_FILE_OBJECT (1), DACL_SECURITY_INFORMATION (4)
+    status = advapi32.GetNamedSecurityInfoW(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor))
+    if status != 0:
+        raise ctypes.WinError(status)
+    try:
+        if not advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text),
+                                                                             None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return text.value
+        finally:
+            kernel32.LocalFree(text)
+    finally:
+        kernel32.LocalFree(descriptor)
 
 
 def _trustees(sddl: str) -> tuple[str, set[str]]:
