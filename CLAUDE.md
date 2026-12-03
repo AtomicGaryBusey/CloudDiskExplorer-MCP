@@ -3426,6 +3426,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   wifi, wifi_files, os_installs). Each tool's description says so in one sentence. The Windows-shaped offers on
   cdexp_system (sticky-notes, clock-changes, explorer) are gated by their volume checks, so none fires on macOS. Not
   done: no macOS pointers (an offer of the macOS kinds from cdexp_system, as triage's lines).
+- **Overnight item c0 (2026-12-03): manifest rows for files cdexp could not copy** (cdexp c2212623, no feature; reported
+  by Cloud Disk Explorer (Mac); `tests/test_overnight_c0.py`; 9 mutants, 8 killed, 1 equivalent (counting files only
+  among records that have a check: a not_exported record has none); `mut_c0.py` in the session scratchpad). cdexp's
+  export now writes a manifest row for each file it could not copy: notes "NOT EXPORTED: REASON", no size, hashes or
+  output (cdexp's case report reads it so). `_follow_export` had logged such a row as a file record (its check: "the
+  manifest names a file outside this export's folder"), counted it among the files, and marked every export with a
+  failure done_with_gaps. Now a row with the mark and no output is a `not_exported` record (source, cdexp's reason,
+  manifest times; no check), counted apart in the end record (`not_exported`) and the summary (`not_exported_count`,
+  the first 50 with their reasons scrubbed as cdexp's errors, NOT_EXPORTED_NOTE), and left out of the files compared
+  with cdexp's "Exported N of M". A row with no output and no mark stays a file record (not verified). Not done: a live
+  test (no fixture makes cdexp's copy fail).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

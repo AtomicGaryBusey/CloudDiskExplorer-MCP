@@ -14928,29 +14928,55 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
     }
 
 
+# Overnight item c0 (cdexp c2212623, no feature): a file cdexp's export could not copy has a manifest row of its own,
+# its notes "NOT EXPORTED: REASON", with no size, hashes or output (cdexp's case report reads it so). Such a row is no
+# copy: it is logged as a not_exported record (the source and cdexp's reason, never a check of a file that is not there),
+# counted apart, and left out of the files compared with cdexp's "Exported N of M". Before, it was a file record whose
+# check said the manifest named a file outside the folder, and every export with a failure read as done_with_gaps.
+NOT_EXPORTED_MARK = "NOT EXPORTED"
+NOT_EXPORTED_NOTE = ("not_exported lists files cdexp could not copy (each with cdexp's reason; the provenance logs record "
+                     "them as not_exported): they are not in the export folder")
+
+
+def _not_exported(row: dict[str, str]) -> bool:
+    return (row.get("notes") or "").startswith(NOT_EXPORTED_MARK) and not row.get("output")
+
+
+def _not_exported_record(disk: str, volume: str, job_id: str, row: dict[str, str]) -> dict[str, Any]:
+    return {"record": "not_exported", "job": job_id, "at": row.get("extracted_at"),
+            "source": {"image": row.get("source"), "disk": disk, "volume": row.get("volume") or volume,
+                       "path": row.get("path", ""), "ref": row.get("ref") or None, "deleted": row.get("deleted") == "1"},
+            "reason": row.get("notes"),
+            "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")}}
+
+
 async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs: list[Path],
                          header: dict[str, Any]) -> dict[str, Any]:
     """Write the export's first record, then a provenance record for each file cdexp's export job copies, as it
     copies them, then the end. The folder is new, so every row of its manifest is this job's."""
     manifest = export.Manifest(target / export.MANIFEST_NAME)
     files: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []  # overnight item c0: rows cdexp marked NOT EXPORTED
     status, message, errors = "interrupted", "", []
     try:
         await asyncio.to_thread(export.append, logs, [header])
         while True:
             job = await _job(job_id)  # first the status, then the rows: a finished job's rows are all there
             rows = await asyncio.to_thread(manifest.new_rows)
-            records = [await _file_record(disk, volume, job_id, row, target) for row in rows]
+            records = [_not_exported_record(disk, volume, job_id, row) if _not_exported(row)
+                       else await _file_record(disk, volume, job_id, row, target) for row in rows]
             await asyncio.to_thread(export.append, logs, records)
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
-                       "verified": r["check"]["verified"]} for r in records]
+                       "verified": r["check"]["verified"]} for r in records if r["record"] == "file"]
+            failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
+                       for r in records if r["record"] == "not_exported"]  # as cdexp's other error text
             if job.get("status") != "running":
                 status, message, errors = str(job.get("status")), str(job.get("message", "")), job.get("errors") or []
                 copied = _EXPORTED.search(message)
                 if status == "done" and copied and int(copied.group(1)) != len(files):
                     status = "done_with_gaps"
                     message += f" (but {len(files)} file(s) are in the provenance log)"
-                return _export_summary(status, message, errors, files, logs)
+                return _export_summary(status, message, errors, files, logs, failed)
             await asyncio.sleep(EXPORT_POLL)
     except asyncio.CancelledError:
         message = "the MCP server stopped while the export ran: cdexp stops with it, so later files are missing"
@@ -14958,22 +14984,25 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     except Exception as exc:  # whatever it was, the log says so, and cdexp_job_status gives the summary
         status, message = "provenance_error", f"following the export failed ({type(exc).__name__}): later files " \
                                               "may be missing from this log; cdexp's manifest still lists them"
-        return _export_summary(status, message, errors, files, logs)
+        return _export_summary(status, message, errors, files, logs, failed)
     finally:
         try:
             await asyncio.shield(asyncio.to_thread(export.append, logs, [{
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
-                "files": len(files), "verified": sum(f["verified"] for f in files),
+                "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed),
                 "ended_at": _utc_now()}]))
         except OSError:
             pass
 
 
 def _export_summary(status: str, message: str, errors: list, files: list[dict[str, Any]],
-                    logs: list[Path]) -> dict[str, Any]:
+                    logs: list[Path], failed: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     unverified = [f for f in files if not f["verified"]]
+    failed = failed or []
+    gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
+            "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
-            "files": len(files), "verified": len(files) - len(unverified),
+            **gone, "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
             **({"exported_total_note": f"first {EXPORT_SUMMARY_FILES} of {len(files)}; every file is in the "
