@@ -3507,6 +3507,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   **Verified on Windows 11 x64 (Cloud Disk Explorer (Windows x86), 53eafab, cdexp 488b2004, Developer Mode off, not
   elevated):** the same four files give 74 passed, 9 skipped (the three symlink tests on WinError 1314, the fcntl test,
   the five stand-ins), 0 failed, in 31.49 s (148.76 s at e97fd1e, before item f's client fix).
+  **Intermittent, not explained:** test_lifecycle's test_cdexp_gui_stops_even_when_the_server_is_killed left 3 of 8
+  descendants after its 10 s wait in 2 of 20 runs of the five Windows test files on ARM64 under a cdexp CI load (at
+  9859d66 and before); 3d2e3d9 makes its failure name the survivors and say whether they go within 60 s more. Then 0 in
+  70 runs of that file alone under load at 3d2e3d9 (after 53eafab's faster client). The wait is not lengthened; RTX's
+  routine run after each push keeps its full log, so a recurrence will carry the names.
 - **Overnight item c5 (2026-12-03): the last small items** (`tests/test_overnight_c5.py`; mutants all killed). A running
   job's `source_waiting_left` (job-source-waiting-left: seconds until its soonest waiting read tries the source again,
   read strictly as retry_after is) is added to its source_waiting_note (JOB_WAITING_LEFT: when its status can next
@@ -3524,6 +3529,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   (it would change how a cancelled request ends). (2) Three tests that make symbolic links skip where Windows refuses
   the privilege (WinError 1314: Developer Mode off, not elevated), as cdexp's own tests do (`_symlink` in
   test_export.py); junctions, which need none, are tested on Windows in test_winfs.py.
+- **Overnight item h (2026-12-03): the full suite on Windows 11 x64** (Cloud Disk Explorer (Windows x86), 9859d66+:
+  22 failed, 6,553 passed, 9 skipped; none flaky; six causes, all portability). A code hardening: `export.Manifest`
+  gives no blank rows (a manifest written in text mode on Windows ends each row with \r\r\n, which csv reads as a row
+  and an empty one; each empty row had become a blank `file` record; cdexp itself writes with newline="", so its
+  manifests were fine; a mutant keeping blank rows is killed). The tests: the eval harness and the vault's op-agents
+  stub run POSIX shell (`sh`, #! scripts) and skip on Windows (`conftest.posix_shell_only`; the harness and the
+  approval dialog are macOS and Linux tools); test_overnight_c0 writes its manifest with newline=""; two tests read
+  paths with Path (backslashes) instead of splitting on "/"; test_items8586's minimal environment passes SYSTEMROOT and
+  USERPROFILE on Windows (cdexp's Path.home() needs them even with both CDEXP_ roots set: a cdexp bug the x64 session
+  reported to the cdexp lead).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

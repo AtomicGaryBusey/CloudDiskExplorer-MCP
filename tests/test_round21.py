@@ -1,6 +1,8 @@
 """Fixes from eval round 21."""
 from __future__ import annotations
 
+from conftest import posix_shell_only
+
 import ast
 import json
 import pathlib
@@ -422,6 +424,7 @@ def test_the_eval_harnesses_load_no_claude_md_and_refuse_an_outdir_in_the_reposi
     for script in ("evals/realworld/run.sh", "evals/run.sh"):
         text = (root / script).read_text()
         assert text.count("claude -p") == text.count('claude -p "$(cat "$HERE/task-$task.txt")" --setting-sources ""')
+    posix_shell_only()
     inside = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(root / "tests")], capture_output=True,
                             text=True, env={"PATH": "/usr/bin:/bin", "CASES": " ", "HOME": str(tmp_path)})
     assert inside.returncode == 2 and "OUTDIR must be outside" in inside.stderr

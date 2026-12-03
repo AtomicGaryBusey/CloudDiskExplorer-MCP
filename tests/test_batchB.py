@@ -11,6 +11,8 @@ bounds them all, and none is begun past the call's time.
 hashed diff's refusal says that a folder's total counts live files only when deleted is asked for."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import asyncio
 import hashlib
 import json
@@ -310,7 +312,7 @@ async def test_export_range_writes_on_from_the_cut_and_records_the_reads_again(m
     out = await srv.cdexp_export_range(disk="d", offset="500", length=4000, purpose="cut source test",
                                        folder="cut")
     assert out["status"] == "done" and out["check"] == {"verified": True} and out["read_retries"] == 3
-    written = (tmp_path / "cut" / out["file"].rsplit("/", 1)[1]).read_bytes()
+    written = (tmp_path / "cut" / Path(out["file"]).name).read_bytes()  # a Windows path has backslashes
     assert written == disk[500:4500] and _same(out, written)
     records = _records(tmp_path / "cut" / srv.export.LOG_NAME)
     file, end = records[1], records[2]

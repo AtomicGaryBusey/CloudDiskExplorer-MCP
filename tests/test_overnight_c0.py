@@ -21,7 +21,7 @@ def _manifest(folder, rows):
     w.writerow(COLUMNS)
     for row in rows:
         w.writerow([row.get(c, "") for c in COLUMNS])
-    (folder / export.MANIFEST_NAME).write_text(out.getvalue())
+    (folder / export.MANIFEST_NAME).write_text(out.getvalue(), newline="")  # csv's own \r\n, untranslated
 
 
 def _copied(folder, name, data):
@@ -100,3 +100,16 @@ async def test_a_row_with_no_output_and_no_mark_is_not_called_a_failure(monkeypa
     out, records = await _follow(monkeypatch, tmp_path, [bare], "Exported 1 of 1 file(s) to /x")
     assert [r["record"] for r in records] == ["export", "file", "end"]
     assert out["verified"] == 0 and "not_exported_count" not in out
+
+
+def test_a_blank_line_in_a_manifest_is_no_row(tmp_path):
+    # Cloud Disk Explorer (Windows x86), 2026-12-03: a manifest written in text mode on Windows ends each row with
+    # \r\r\n, which csv reads as a row and then an empty one; each empty row had become a blank file record.
+    good = _copied(tmp_path, "a.txt", b"hello")
+    text = io.StringIO()
+    w = csv.writer(text)
+    w.writerow(COLUMNS)
+    w.writerow([good.get(c, "") for c in COLUMNS])
+    (tmp_path / export.MANIFEST_NAME).write_bytes(text.getvalue().replace("\r\n", "\r\r\n").encode())
+    rows = export.Manifest(tmp_path / export.MANIFEST_NAME).new_rows()
+    assert [r["path"] for r in rows] == ["/d/a.txt"]

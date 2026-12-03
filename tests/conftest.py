@@ -15,6 +15,7 @@ import plistlib
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -306,6 +307,14 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
 def expected() -> dict:
     return json.loads((FIXTURES / "ntfs-slack.json").read_text())
 
+
+
+def posix_shell_only() -> None:
+    """Skip on Windows a test that runs a POSIX shell script (the eval harness, a #! stub): there is no sh on PATH there,
+    and #! scripts do not run (Cloud Disk Explorer (Windows x86)'s full run, 2026-12-03). The harness and the vault's
+    approval (osascript) are macOS and Linux tools."""
+    if sys.platform == "win32":
+        pytest.skip("runs a POSIX shell script (sh, #!): macOS and Linux only")
 
 @pytest.fixture(scope="session")
 def expected_meta() -> dict:

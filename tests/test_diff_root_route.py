@@ -5,6 +5,8 @@ job, and sizes a side compared from a folder by that folder; a summary's roots a
 the long diff's narrowing note says the exclude patterns are relative on a side compared from a folder."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import json
 import re
 
@@ -372,6 +374,6 @@ async def test_the_started_diff_gives_the_note_by_its_roots(call, monkeypatch, r
 
 def test_the_help_and_readme_name_it():
     assert "before the job starts with cdexp b3ef4a4+" in srv.ANALYSIS_HELP["diff"]
-    readme = open(srv.__file__.rsplit("/src/", 1)[0] + "/README.md", encoding="utf-8").read()
+    readme = (Path(srv.__file__).parents[2] / "README.md").read_text(encoding="utf-8")
     assert "(feature `diff-root-route`)" in readme and "(feature `diff-summary-roots`)" in readme
     assert json.loads(srv.WINDOWS_DIFF_EXCLUDE_TEXT)

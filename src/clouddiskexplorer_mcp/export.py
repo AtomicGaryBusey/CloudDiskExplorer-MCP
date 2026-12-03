@@ -315,7 +315,9 @@ class Manifest:
             missing = [c for c in MANIFEST_NEEDS if c not in self.columns]
             if missing:
                 raise ValueError(f"the manifest lacks columns {missing}: not cdexp's")
-        return [dict(zip(self.columns, row)) for row in rows]
+        # A blank line (a \r\r\n row end, from a manifest written in text mode on Windows: Cloud Disk Explorer
+        # (Windows x86), 2026-12-03) is no row; each had become a blank file record.
+        return [dict(zip(self.columns, row)) for row in rows if row]
 
 
 def rehash(path: str) -> dict[str, Any]:

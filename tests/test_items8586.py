@@ -10,6 +10,10 @@
     off with deleted where deleted entries are indexed (items 78 and 81)."""
 from __future__ import annotations
 
+import sys
+
+import os
+
 import struct
 import subprocess
 from urllib.parse import quote
@@ -255,6 +259,8 @@ def test_fat_never_reads_a_deleted_entrys_clusters_that_a_live_file_holds(tmp_pa
     image = tmp_path / "fat.img"
     root = _fat12(image, [(b"DGONE   BIN", 2, 1024), (b"EGONE   BIN", 5, 512)])
     env = {"CDEXP_CONFIG": str(tmp_path / "config"), "CDEXP_CACHE": str(tmp_path / "cache"), "PATH": "/usr/bin:/bin"}
+    if sys.platform == "win32":  # Python needs these to start there, and cdexp's Path.home() needs USERPROFILE
+        env.update({k: os.environ[k] for k in ("SYSTEMROOT", "USERPROFILE") if k in os.environ})
     over = subprocess.run([str(CDEXP), "cat", str(image), f"@{root + 32}"], env=env, capture_output=True)
     free = subprocess.run([str(CDEXP), "cat", str(image), f"@{root + 64}"], env=env, capture_output=True)
     live = subprocess.run([str(CDEXP), "cat", str(image), f"@{root}"], env=env, capture_output=True)

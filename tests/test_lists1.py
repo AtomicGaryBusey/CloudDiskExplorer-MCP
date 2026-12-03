@@ -9,6 +9,8 @@ whose files are the live ones'; where's prefix takes a list; search_bytes count_
 and ls/find's burn_note come whole once; options_read_as leads the started result."""
 from __future__ import annotations
 
+from conftest import posix_shell_only
+
 import itertools
 import json
 import re
@@ -474,6 +476,7 @@ def test_the_harness_refuses_a_cdexp_without_its_optional_readers(tmp_path):
     fake = tmp_path / "cdexp"
     fake.write_text("#!/usr/bin/python3\nimport sys; sys.exit(3)\n")  # fails at once past the check
     fake.chmod(0o755)
+    posix_shell_only()
     run = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,
                          text=True, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CDEXP_MCP_CDEXP": str(fake),
                                          "CASES": "hacking-case"})

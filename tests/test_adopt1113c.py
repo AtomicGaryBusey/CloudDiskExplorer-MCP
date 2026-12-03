@@ -11,6 +11,8 @@
 70. cdexp_job_results pages refit to PAGE_BUDGET after their notes; lnk all's cost reads one listing."""
 from __future__ import annotations
 
+from conftest import posix_shell_only
+
 import json
 import re
 from pathlib import Path
@@ -326,6 +328,7 @@ def _harness(tmp_path, python: str):
     beside = tmp_path / "bin" / "python"
     beside.write_text(python)
     beside.chmod(0o755)
+    posix_shell_only()
     return subprocess.run(["sh", str(ROOT / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,
                           text=True, timeout=60, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
                                                       "CDEXP_MCP_CDEXP": str(fake), "CASES": "hacking-case"})

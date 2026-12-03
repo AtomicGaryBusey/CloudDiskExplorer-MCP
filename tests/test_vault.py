@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from conftest import posix_shell_only
+
 import json
 import subprocess
 from pathlib import Path
@@ -90,6 +92,7 @@ def test_anything_else_is_a_denial_and_cools_down(prefix, monkeypatch, stdout, c
 
 def _stub_op(tmp_path: Path, monkeypatch, body: str) -> Path:
     stub = tmp_path / "op-stub"
+    posix_shell_only()
     stub.write_text("#!/bin/sh\n" + body)
     stub.chmod(0o700)
     monkeypatch.setenv(vault.OP_ENV, str(stub))

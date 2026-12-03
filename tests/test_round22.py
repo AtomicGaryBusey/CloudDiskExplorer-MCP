@@ -1,6 +1,8 @@
 """Fixes from eval round 22, and cdexp f0b1ecb adopted (prefetch name, exif with no path)."""
 from __future__ import annotations
 
+from conftest import posix_shell_only
+
 import collections
 import pathlib
 import random
@@ -405,6 +407,7 @@ def test_the_harness_runs_each_case_in_a_neutral_folder_and_maps_it(tmp_path):
     script = str(root / "evals/realworld/run.sh")
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CDEXP_MCP_CDEXP": str(tmp_path / "no-cdexp")}
     # cdexp is missing, so setup fails at its first `cdexp add`: after the map is written and the first folder made.
+    posix_shell_only()
     run = subprocess.run(["sh", script, str(tmp_path / "out")], capture_output=True, text=True,
                          env={**env, "CASES": "data-leakage-pc hacking-case"})
     assert run.returncode != 0

@@ -8,6 +8,8 @@ continuation row is named only where neither time_from nor kind is shown; the st
 missing_readers; a probe that gave nothing is not tried again for a while."""
 from __future__ import annotations
 
+from conftest import posix_shell_only
+
 import asyncio
 import json
 import pathlib
@@ -182,6 +184,7 @@ def _harness(tmp_path, beside: bool):
         python.write_text("#!/bin/sh\nexit 0\n")
         python.chmod(0o755)
     began = time.monotonic()
+    posix_shell_only()
     run = subprocess.run(["sh", str(ROOT / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,
                          text=True, timeout=60,
                          env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CDEXP_MCP_CDEXP": str(fake),
