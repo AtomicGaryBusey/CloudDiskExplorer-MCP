@@ -10324,6 +10324,9 @@ async def cdexp_zone(disk: Disk, volume: Volume) -> dict[str, Any]:
 # (CDEXP_MCP_HIDE_SOURCES) is not shown the record: the examiner's notes and the lines' case, authority and host can name
 # the case. Each line is shown without the chain and the examiner's machine (CASE_LINE_HIDDEN): what was noted or
 # bookmarked, and when.
+# Automated security review of 3075756: every line shown passes through _scrub_all (a secret disk's source forms; a line
+# can quote a source the examiner named), and a bookmark with no note sends the whole mark, trailing space included,
+# so every line written starts with exactly CASE_AGENT_MARK (it had sent the mark stripped).
 CASE_NOTES_FEATURE = "case-notes"
 CASE_NOTES_SINCE = "cf346834"
 CASE_WRITE_ENV = "CDEXP_MCP_CASE_WRITE"
@@ -10374,7 +10377,7 @@ async def cdexp_case_notes(offset: Annotated[int, Field(ge=0)] = 0,
         raise ToolError(CASE_BLIND)
     await _require(CASE_NOTES_FEATURE, CASE_NOTES_SINCE)
     data, _ = await client.get("case", "notes")
-    lines = [_case_line(line) for line in (data if isinstance(data, list) else [])]
+    lines = [_scrub_all(_case_line(line)) for line in (data if isinstance(data, list) else [])]
     page = _fit(lines[offset:offset + limit], PAGE_BUDGET - 2_000)
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "total": len(lines), "lines": page,
                            "lines_note": CASE_NOTES_NOTE}
@@ -10398,7 +10401,7 @@ async def cdexp_case_note(text: Annotated[str, Field(description=(
     if len(note) > CASE_NOTE_MAX:
         raise ToolError(f"text is too long: at most {CASE_NOTE_MAX - len(CASE_AGENT_MARK)} characters")
     line = await client.post("case", "note", body={"text": note})
-    return {"_untrusted": UNTRUSTED, "line": _case_line(line), "written_note": CASE_WRITTEN_NOTE}
+    return {"_untrusted": UNTRUSTED, "line": _scrub_all(_case_line(line)), "written_note": CASE_WRITTEN_NOTE}
 
 
 @mcp.tool(annotations=CASE_WRITE)
@@ -10420,13 +10423,13 @@ async def cdexp_bookmark(disk: Disk, volume: Volume,
     text = CASE_AGENT_MARK + (note or "").strip()
     if len(text) > CASE_NOTE_MAX:
         raise ToolError(f"note is too long: at most {CASE_NOTE_MAX - len(CASE_AGENT_MARK)} characters")
-    body: dict[str, Any] = {"path": path, "note": text.rstrip(), "hash": bool(hash)}
+    body: dict[str, Any] = {"path": path, "note": text, "hash": bool(hash)}  # the whole mark, as the reader looks for
     if ref is not None:
         body["ref"] = ref
     if deleted:
         body["deleted"] = True
     line = await client.post("disks", disk, "volumes", volume, "bookmark", body=body)
-    return {"_untrusted": UNTRUSTED, "line": _case_line(line), "written_note": CASE_WRITTEN_NOTE}
+    return {"_untrusted": UNTRUSTED, "line": _scrub_all(_case_line(line)), "written_note": CASE_WRITTEN_NOTE}
 
 
 # -- Windows accounts and network settings (cdexp 2f45384 and later) -----------------------------

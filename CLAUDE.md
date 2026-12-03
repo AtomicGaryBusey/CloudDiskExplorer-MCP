@@ -3565,6 +3565,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   characters with the mark is refused here. cdexp's 409 no_case passes through. README: the variable, the tools, the
   security list and the versions row. The live test uses the suite's shared indexed NTFS disk: indexing floppy there
   broke test_tools' test that expects floppy not indexed (the first full run, 1 failed; not committed).
+  Automated security review of 3075756 (2 findings, both fixed; 3 mutants, all killed): a bookmark with no note sent
+  the mark stripped of its trailing space, so its text did not start with exactly CASE_AGENT_MARK, the prefix the read
+  note names (now the whole mark is sent, and a test holds every written line to it); and the lines shown, read or
+  written, passed through no scrub, though a line can quote a secret disk's source (now `_scrub_all`, as cdexp's other
+  text).
 - **Own backlog item 2 (2026-12-03): macOS offers from cdexp_system** (`tests/test_backlog_macos_offers.py`; 5
   mutants, all killed after one survivor got a case). A readable macOS finding (macos-system) offers kinds persistence,
   quarantine, installs, tcc and recent (`MACOS_SYSTEM_WHYS`, whys macos-*, no options), each where cdexp declares the

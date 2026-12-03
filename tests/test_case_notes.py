@@ -133,7 +133,7 @@ async def test_a_bookmark_is_marked_with_or_without_a_note(call, monkeypatch, fe
     await call("cdexp_bookmark", disk="floppy", volume="0", path="/A.TXT")
     await call("cdexp_bookmark", disk="floppy", volume="0", path="@5", ref="5", deleted=True, note=" why ", hash=True)
     assert posted[0] == (("disks", "floppy", "volumes", "0", "bookmark"),
-                         {"path": "/A.TXT", "note": srv.CASE_AGENT_MARK.rstrip(), "hash": False})
+                         {"path": "/A.TXT", "note": srv.CASE_AGENT_MARK, "hash": False})
     assert posted[1][1] == {"path": "@5", "note": srv.CASE_AGENT_MARK + "why", "hash": True, "ref": "5",
                             "deleted": True}
 
@@ -201,3 +201,23 @@ async def test_the_last_line_left_gives_a_next_offset(call, monkeypatch, feature
     out = await call("cdexp_case_notes", limit=4)
     assert out["next_offset"] == 4
     assert "next_offset" not in await call("cdexp_case_notes", offset=4)
+
+
+async def test_every_line_written_starts_with_the_exact_mark(call, monkeypatch, features):
+    monkeypatch.setenv(srv.CASE_WRITE_ENV, "1")
+    posted, _ = _routes(monkeypatch)
+    await call("cdexp_case_note", text="a")
+    for note in (None, "", "  ", "b"):
+        await call("cdexp_bookmark", disk="d", volume="0", path="/a", **({} if note is None else {"note": note}))
+    texts = [body.get("text", body.get("note")) for _, body in posted]
+    assert len(texts) == 5 and all(t.startswith(srv.CASE_AGENT_MARK) for t in texts)
+
+
+async def test_lines_shown_are_scrubbed(call, monkeypatch, features):
+    monkeypatch.setattr(srv, "_scrub", lambda text: text.replace("SECRET", "(hidden)"))
+    monkeypatch.setenv(srv.CASE_WRITE_ENV, "1")
+    line = {"seq": 1, "event": "bookmark", "text": "x SECRET", "item": {"disk": "https://h/SECRET.vhd"}}
+    _routes(monkeypatch, notes=[line], answer=line)
+    for out in (await call("cdexp_case_notes"), await call("cdexp_case_note", text="y"),
+                await call("cdexp_bookmark", disk="d", volume="0", path="/a")):
+        assert "SECRET" not in json.dumps(out)
