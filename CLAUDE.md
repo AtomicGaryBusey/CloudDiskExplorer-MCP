@@ -3680,6 +3680,26 @@ before relying on it. When it was created, it matched an independent `ast` count
   Disk Explorer (Windows x86), cdexp 699c47e7, standard user): test_winfs, test_lifecycle and test_export 58 passed,
   0 failed, 4 skipped (3 symlink tests, Developer Mode off; the POSIX-only O_APPEND test); the SDDL read through
   GetNamedSecurityInfoW passes there. RTX's PowerShell 7 rerun at ecf3bbc is outstanding (the machine is offline).
+- **Round r1203 (2026-12-03)** (server 87ab9d9, cdexp 4264b3aa pinned with all extras, opus-5-5, 3 runs a case; scored
+  in `~/CloudDiskExplorer-evaldata/scores/r1203/`): asked 99.4% (26/26/25.5), 25 of 26 at 3/3, unasked 2.17, 0 leaks, 0
+  hallucinations, 0 hash slips, next_calls 53 of 70 (lnk-all taken for the first time, 2 of 11), 1,025 turns, $55.86,
+  42.1 minutes a set. Not exercised: kind grep and its pointer, the case tools, two-phase estimates. cdexp's items
+  (section 4b) went to CDE. From section 4a, first batch (`tests/test_r1203.py`; 14 mutants, all killed after one got a
+  case):
+  - (3) The shadow copy's Drive checksum (half a row three rounds running): google-drive's checksum, doc_id and shared
+    are SUBSTANCE_COLUMNS, counted on cloud-entry rows only (SUBSTANCE_ROWS), so a page that leaves them out says so;
+    no data now also means false, 0 and "0" for every kind (`_substance_empty`: a shared of 0 is none). A shadow copy's
+    job page that leaves the checksum out also gives the checksum read_with (it had reached the agent only on the flag).
+  - (5) browser-history: a page of a job this server started without search_once, whose rows repeat a search's terms,
+    gives `search_once_call` (the same run with search_once: true) and SEARCH_ONCE_NOTE (a count, no terms), where
+    cdexp declares browser-search-once.
+  - (6a) A cost refusal says confirm_cost is cdexp_run_analysis's own argument, beside options
+    (CONFIRM_BESIDE_OPTIONS); one put inside options is refused saying where it goes (CONFIRM_INSIDE_OPTIONS). (6b)
+    Not done, decided: an lnk pace is not used for prefetch's estimate: .lnk files are small and .pf files larger and
+    decompressed, so it would err fast, which a cost gate must not.
+  - (10) cdexp's is_directory error ("use export") gets IS_DIRECTORY_NOTE: cdexp_ls lists it.
+  - Not yet done: (1) lnk all first, (2) a table row mode, (4) the registry read again with out_of_sequence, (7) CLI words
+    in ls notes and recycle-bin cells, (8)-(16).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

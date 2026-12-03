@@ -526,7 +526,13 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + EXTENTS_NOT_BUILT_NOTE
     elif exc.code == KNOWN_BAD:  # overnight item b (cdexp known-bad-confirm)
         text += "; " + KNOWN_BAD_NOTE
+    elif exc.code == "is_directory":  # round r1203, item 10: cdexp's "use export" named no way to see what it holds
+        text += "; " + IS_DIRECTORY_NOTE
     return text
+
+
+IS_DIRECTORY_NOTE = ("it is a folder: cdexp_ls lists what it holds (cdexp_find with under searches below it); "
+                     "cdexp_export copies it into the export folder, where one is configured")
 
 
 # Overnight item b (cdexp TODO item 15, feature known-bad-confirm): once a finished hashset job matched a file to a
@@ -2420,6 +2426,12 @@ NOTES_LEFT_OUT_NOTE = ("notes_left_out counts this page's rows whose note column
 SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     "pcap": ("http", "request", "status"), "mail": ("body_preview", "body"), "sticky-notes": ("text",), "search-index": ("text_preview",),
     "explorer": ("text",),  # round r1112, item 5: value is a list's value name ("0"); text is what was typed or opened
+    # Round r1203, item 3 (the shadow copy's Drive checksum, half a row three rounds running): a page that left these out
+    # of a google-drive job's cloud entries said nothing of it. Counted on cloud-entry rows only (SUBSTANCE_ROWS).
+    "google-drive": ("checksum", "doc_id", "shared"),
+}
+SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "google-drive": lambda row: row.get("event") == "cloud entry",
 }
 
 
@@ -2428,15 +2440,22 @@ PCAP_BODIES_MARK = "request(s) carry a body"
 PCAP_BODIES_POINTER = "; the summary's notes (on the first page) name each request that carries a body"
 
 
+def _substance_empty(value: Any) -> bool:
+    """No data: null, an empty text, list or object, false, 0 or "0" (a shared of 0 says nothing was shared)."""
+    return value is None or value is False or value in ("", "0") or value == [] or value == {} \
+        or (type(value) is int and value == 0)
+
+
 def _substance_left_out(analysis: Any, known: set[Any], columns: list[str], shown: list[Any],
                         summary: Any = None) -> dict[str, Any]:
     """For a page whose columns leave out its kind's SUBSTANCE_COLUMNS, those that hold data on rows shown, each with how
     many (substance_left_out), and a note naming them (for pcap's http, pointing at cdexp's note of requests with
     bodies where the summary has it); {} otherwise."""
     counts: dict[str, int] = {}
+    test = SUBSTANCE_ROWS.get(analysis, lambda row: True) if isinstance(analysis, str) else (lambda row: True)
     for column in SUBSTANCE_COLUMNS.get(analysis, ()) if isinstance(analysis, str) else ():
         if column in known and column not in columns:
-            n = sum(1 for r in shown if isinstance(r, dict) and r.get(column) not in (None, "", [], {}))
+            n = sum(1 for r in shown if isinstance(r, dict) and test(r) and not _substance_empty(r.get(column)))
             if n:
                 counts[column] = n
     if not counts:
@@ -12295,6 +12314,40 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
             raise ToolError("yara rules: at most 1 MiB with the other options (cdexp reads no larger request)")
 
 
+# Round r1203, item 5: browser-history listed one search row per time a search was seen (69 rows for 33 searches), and
+# all three W10 runs de-duplicated them by hand; cdexp's search_once (one row per search, with times_seen and
+# last_time) was never used in 18 runs. A page of a browser-history job this server started without it, whose rows
+# shown repeat a search's terms, gives the same run with search_once (counts only: no terms echoed), where declared.
+SEARCH_ONCE_NOTE = ("{n} row(s) shown repeat a search's terms already shown on this page: browser-history with "
+                    "search_once: true (search_once_call) gives one row per search, with times_seen and last_time")
+
+
+async def _search_once_call(job_id: Any, shown: list[Any], known: set[Any]) -> dict[str, Any]:
+    """search_once_call and its note for a browser-history page whose rows repeat a search; {} otherwise."""
+    run = _runs.get(str(job_id))
+    if run is None or run[2] != "browser-history" or "search_terms" not in known:
+        return {}
+    options = run[3] if isinstance(run[3], dict) else {}
+    if options.get("search_once") is True:
+        return {}
+    terms = [r["search_terms"].casefold() for r in shown
+             if isinstance(r, dict) and isinstance(r.get("search_terms"), str) and r["search_terms"].strip()]
+    repeats = len(terms) - len(set(terms))
+    if not repeats or not await _declared(SEARCH_ONCE_FEATURE):
+        return {}
+    return {"search_once_call": {"tool": "cdexp_run_analysis", "arguments": {
+                "disk": run[0], "volume": run[1], "kind": "browser-history",
+                "options": {**options, "search_once": True}}},
+            "search_once_note": SEARCH_ONCE_NOTE.format(n=repeats)}
+
+
+# Round r1203, item 6: an agent put the cost refusal's token inside options and was told only that the kind "does not
+# take confirm_cost here".
+CONFIRM_BESIDE_OPTIONS = " (confirm_cost is cdexp_run_analysis's own argument, beside options, not inside them)"
+CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analysis's own argument, not inside options: "
+                          "call it again with options as they were and confirm_cost set to the token")
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
     if kind == "owner":
@@ -12324,6 +12377,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                                                               and options["path"].strip()):
         raise _option_error(CHECK_ARCHIVE_OPTIONS + ": path is one file's path, a string", options["path"])
     unknown = sorted(set(options) - allowed)
+    if "confirm_cost" in unknown:  # round r1203, item 6: a token put inside options
+        raise ToolError(CONFIRM_INSIDE_OPTIONS)
     if unknown:
         raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
                         f"; options that write files are not offered by this server. cdexp_analysis_help kind={kind} "
@@ -15240,7 +15295,7 @@ async def cdexp_run_analysis(
             token = _cost_token(binding)
             raise ToolError(f"{_not_this_token(confirm_cost)}{refused}, pass confirm_cost: \"{token}\" "
                             f"(confirm_cost_token: {token}; true is not enough), with the same options"
-                            + await _source_place(disk))
+                            + CONFIRM_BESIDE_OPTIONS + await _source_place(disk))
     segments =("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     if await _parse_unsafe():
         await _await_parses()  # backlog item 56: not started beside another call's parsing request
@@ -19989,6 +20044,18 @@ async def cdexp_job_results(
 
     said_of_shown = shown_notes(len(rows))
     extra.update(said_of_shown)
+    # Round r1203, item 3: on a shadow copy's google-drive job, a page that left the checksum out gives the read that
+    # shows every cloud entry with one (it had reached the agent only on the flag, one call before its report).
+    if page.get("analysis") == "browser-history":  # round r1203, item 5
+        extra.update(await _search_once_call(job_id, shown, known))
+    if page.get("analysis") == "google-drive" and "checksum" in (said_of_shown.get("substance_left_out") or {}) \
+            and "read_with" not in extra:
+        try:
+            at_volume = (await _job_place(job_id))[1]
+        except Exception:  # noqa: BLE001 - never the reason a call fails
+            at_volume = None
+        if _drive_shadow({"analysis": "google-drive", "volume": at_volume}):
+            extra.update(_drive_read_with(job_id))
     if page.get("analysis") == "prefetch":  # round r1104, item 8
         extra.update(await _prefetch_files_note(job_id, known, columns, shown))
     if page.get("analysis") == "pcap" and offset == 0 and columns and "http" not in columns \
