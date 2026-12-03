@@ -12,6 +12,8 @@
 89. The rest of 4c06bef6 a client reads: descriptions."""
 from __future__ import annotations
 
+import re
+
 import gzip
 import lzma
 import shutil
@@ -53,7 +55,9 @@ def test_cdexp_declares_both_features_and_gives_the_fields():
     assert {"xfs-slack-recovery", "slack-name-404", "slack-name-404-hive", "exfat-no-bitmap",
             "fat-active-copy"} <= set(_real_features())
     state = (CDEXP_SRC / "cdexp" / "gui" / "state.py").read_text(encoding="utf-8")
-    assert '("inode", "inode_low32", "offset_in_directory")' in state
+    # the keys xfs_recovery is built from (cdexp b28f61cd added live_namesake after them: compared as a set)
+    keys = re.search(r'found\["xfs_recovery"\] = \{k: extra\.get\(k\) for k in \(([^)]*)\)', state)
+    assert keys and {"inode", "inode_low32", "offset_in_directory"} <= set(re.findall(r'"([a-z0-9_]+)"', keys[1]))
     server = (CDEXP_SRC / "cdexp" / "gui" / "server.py").read_text(encoding="utf-8")
     assert "slack_name=True" in server
     index = (CDEXP_SRC / "cdexp" / "index.py").read_text(encoding="utf-8")

@@ -3383,6 +3383,23 @@ before relying on it. When it was created, it matched an independent `ast` count
   (`_offset_number`); a larger, negative or fractional number is refused in words (OFFSET_NUMBER_ERROR: give it as
   text), never used, since a client holding numbers as doubles has rounded it already. The schema names both forms
   (WithJsonSchema). search_bytes' `start` and owner's `offsets`, which already took a number, are capped at 2^53 too.
+- **Overnight item a (2026-12-03): slack names a live file shares, and xfs-log's external log** (cdexp b28f61cd,
+  caf9494b; `tests/test_overnight_a.py`; 14 mutants, all killed; the script is `mut_a.py` in the session scratchpad).
+  - slack-live-namesake: a deleted ext or XFS name ls lists from a folder's directory blocks has no index entry and
+    (ext with its inode reused, always XFS) no ref; where a live file of the folder has the same name, its path is that
+    file's, and a read by path alone gave the live file's details and bytes as the deleted name's. cdexp marks the row
+    (`live_namesake` in ext_recovery or xfs_recovery: the live file's inode) and its entry and download-ticket routes
+    take `deleted` (only a deleted entry at the path, else the slack-name 404). Pages that show such rows (ls, find,
+    job results, finished jobs: wherever shared_inode_rows is counted) give `live_namesake_rows` and LIVE_NAMESAKE_NOTE.
+    cdexp_stat and cdexp_read_file take `deleted` (`DeletedOnly`; the entry's deleted=1, the ticket body's deleted:
+    true, which the ticket binds; the tail's entry read too), refused without the feature (an older cdexp ignores it
+    and gives the live file). Not done: read_files, hash_files, file_types, search_file and export take no `deleted`
+    (the note says they read the live file).
+  - xfs-log `log_volume`: this disk's volume holding an external log, checked as journal_volume is, and not narrowing.
+    caf9494b declared no feature; an older cdexp ignores the option and reads no log, so it is refused unless cdexp
+    declares `info-build` (6a2d5cdd), the first feature declared after it (`XFS_LOG_VOLUME_PROXY`).
+  - test_items8789 compared cdexp's xfs_recovery key tuple as text; it now checks the keys as a set (b28f61cd added
+    live_namesake). With test_parity passing again, the suite has no failure from cdexp's drift.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

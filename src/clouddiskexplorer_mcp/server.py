@@ -232,7 +232,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "spotlight": frozenset({"deleted_only", "grep", "attributes"}),
     "unified-log": frozenset({"path", "after", "before", "grep", "process", "subsystem", "kinds", "levels", "fast"}),
     "xfs-deleted": frozenset({"no_hash"}),
-    "xfs-log": frozenset({"no_hash"}),
+    "xfs-log": frozenset({"no_hash", "log_volume"}),
     "yara": frozenset({"rules", "name", "under", "exclude", "deleted", "max_size", "max_bytes", "timeout"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
     "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
@@ -284,6 +284,10 @@ RECYCLE_REMOVED_FEATURE = "recycle-bin-removed"  # cdexp 979739e: recycle-bin's 
 # cdexp's answers to the complete-lists runs (2026-11-09 adoptions): each option refused unless its feature is declared,
 # since an older cdexp ignores it and answers as if it were not given.
 EXT_JOURNAL_VOLUME_FEATURE = "ext-external-journal"  # cdexp dc90676: an external journal on another volume
+# Overnight item a: xfs-log's log_volume (cdexp caf9494b, an external log on this disk's volume) came with no feature;
+# an older cdexp ignores it and reads no log. info-build (6a2d5cdd) is the first feature declared after it, so a cdexp
+# that declares it has log_volume (as check-archive's path was once gated on burns).
+XFS_LOG_VOLUME_PROXY = "info-build"
 RECYCLE_PATHS_FEATURE = "recycle-bin-paths"  # cdexp 928ad14: $I and INFO2 files read anywhere
 CLOCK_CORRECTED_FEATURE = "clock-corrected"  # cdexp 4d42d62: timeline's times on a fast clock corrected
 DIFF_INTO_IMAGES_FEATURE = "diff-into-images"  # cdexp be15488: changed images compared inside, one level
@@ -2428,10 +2432,40 @@ SHARED_INODE_NOTE = ("shared_inode_rows counts the deleted ext names on this pag
 
 
 def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
-    """shared_inode_rows and SHARED_INODE_NOTE where rows hold ext entries whose inode_names is over 1."""
+    """shared_inode_rows and SHARED_INODE_NOTE where rows hold ext entries whose inode_names is over 1; and
+    live_namesake_rows (_live_namesakes) on the same pages."""
     n = sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("ext_recovery"), dict)
             and (_taken_off(r["ext_recovery"].get("inode_names")) or 0) > 1)
-    return {"shared_inode_rows": n, "shared_inode_note": SHARED_INODE_NOTE} if n else {}
+    out = {"shared_inode_rows": n, "shared_inode_note": SHARED_INODE_NOTE} if n else {}
+    return {**out, **_live_namesakes(rows)}
+
+
+# Overnight item a (cdexp b28f61cd, feature slack-live-namesake): an ext or XFS deleted name ls lists from a folder's
+# directory blocks has no index entry and (on ext with its inode reused, always on XFS) no ref; where a live file of the
+# same folder has the same name, its path is that file's, so a read by path alone gave the live file's details and
+# bytes as the deleted name's. cdexp marks such a row (ext_recovery or xfs_recovery live_namesake: the live file's
+# inode), and its entry and download-ticket routes take deleted: then only a deleted entry at the path is given, else
+# the slack-name 404. Counted here (never cdexp's carved text); cdexp_stat and cdexp_read_file take deleted.
+SLACK_NAMESAKE_FEATURE = "slack-live-namesake"
+LIVE_NAMESAKE_NOTE = ("live_namesake_rows counts the deleted names on this page that a live file of the same folder "
+                      "also has (ext_recovery or xfs_recovery live_namesake: that file's inode): their path opens the "
+                      "live file, so cdexp_stat and cdexp_read_file by that path alone give the live file's details "
+                      "and bytes, not the deleted name's. Call them with deleted: true (and no ref) to read only a "
+                      "deleted entry there; such a name has no index entry, so that answers that it is a slack name. "
+                      "Other tools that take a path (read_files, hash_files, file_types, search_file, export) read the "
+                      "live file")
+
+
+def _live_namesakes(rows: list[Any]) -> dict[str, Any]:
+    n = sum(1 for r in rows if isinstance(r, dict) and any(
+        isinstance(r.get(key), dict) and r[key].get("live_namesake") is not None
+        for key in ("ext_recovery", "xfs_recovery")))
+    return {"live_namesake_rows": n, "live_namesake_note": LIVE_NAMESAKE_NOTE} if n else {}
+
+
+DeletedOnly = Annotated[bool, Field(description=(
+    "True for a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's directory blocks): only a "
+    "deleted entry at path is read, never a live file of the same name (cdexp b28f61cd+, slack-live-namesake)"))]
 
 
 # Backlog item 85 (cdexp 759d82d, feature xfs-slack-names): on XFS, ls of a live folder kept in blocks ends with the
@@ -5100,7 +5134,7 @@ STAT_PATH_TEXT = (
 @cdexp_errors
 async def cdexp_stat(disk: Disk, volume: Volume,
                      path: Annotated[str, Field(description=STAT_PATH_TEXT)],
-                     ref: Ref = None) -> dict[str, Any]:
+                     ref: Ref = None, deleted: DeletedOnly = False) -> dict[str, Any]:
     """Every piece of metadata cdexp has for one entry, as `cdexp stat` shows it: all timestamps
     (including NTFS $FILE_NAME), attributes, streams, owner, reparse, dedup and archive details. On ext (cdexp
     0751703+) owner has uid and gid with their names from the volume's /etc/passwd and /etc/group, mode,
@@ -5108,8 +5142,11 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
     whole up to 4 KiB. A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
+    if deleted:
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
     began = time.monotonic()
-    entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path, "ref": _ref(ref)})
+    entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={
+        "path": path, "ref": _ref(ref), **({"deleted": "1"} if deleted else {})})
     if isinstance(entry, dict) and isinstance(entry.get("dedup"), dict):  # round r1104, item 1: its error is cdexp's
         entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
     gaps = {"details_may_be_gaps": True, "details_gaps_note": STAT_GAPS_NOTE} \
@@ -5646,6 +5683,7 @@ async def cdexp_read_file(
         "Give up after this many seconds (default 300, on every cdexp version), with the bytes read by then "
         "(partial) or, before any, nothing: raise it for a slow source. A download cut off is read on from the cut "
         "within this time"))] = READ_FILE_SECONDS,
+    deleted: DeletedOnly = False,
 ) -> dict[str, Any]:
     """Read part of a file's contents (or an NTFS alternate data stream). Text that is valid UTF-8 comes back
     as text, anything else as base64, except an executable's start (ELF, PE, Mach-O), which comes back as its
@@ -5664,9 +5702,13 @@ async def cdexp_read_file(
     if offset > OFFSET_MAX and not ranged:
         raise ToolError(f"an offset past {OFFSET_MAX} bytes needs cdexp's ranged download (download-range, cdexp "
                         "1f42e31+) and no variant: otherwise the file is read from its start")
+    if deleted:
+        await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
     body: dict[str, Any] = {"path": path}
     if ref is not None:
         body["ref"] = _ref(ref)
+    if deleted:
+        body["deleted"] = True  # bound into the ticket (the ticket's download ignores path parameters)
     if stream:
         body["stream"] = stream
     if variant:
@@ -5684,7 +5726,8 @@ async def cdexp_read_file(
         async with asyncio.timeout(max_seconds):
             if tail:  # where the last max_bytes start, so offset (and the strings and hex offsets) are the file's own
                 entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
-                                            params={"path": path, "ref": body.get("ref")})
+                                            params={"path": path, "ref": body.get("ref"),
+                                                    **({"deleted": "1"} if deleted else {})})
                 size = (entry.get("streams") or {}).get(stream) if stream else entry.get("size")
                 offset = max(0, int(size) - max_bytes) if str(size).isdigit() else 0
             ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
@@ -11841,6 +11884,11 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX and "\0" not in value):
             raise _option_error(f"{kind} journal_volume: the label of this disk's volume that holds the external "
                                 "journal (cdexp_disk_info), a string", value)
+    if kind == "xfs-log" and "log_volume" in options:
+        value = options["log_volume"]
+        if not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX and "\0" not in value):
+            raise _option_error("xfs-log log_volume: the label of this disk's volume that holds the external log "
+                                "(cdexp_disk_info), a string", value)
     if kind == "diff" and "into_images" in options and not isinstance(options["into_images"], bool):
         raise _option_error("diff into_images: true or false", options["into_images"])
     if kind == "lnk" and "all" in options:  # cdexp 98b38d4 (feature lnk-coverage)
@@ -12684,7 +12732,9 @@ ANALYSIS_HELP: dict[str, str] = {
         "extent-free intents, oldest first, those before the tail too: lsn, state (committed or not), transaction, "
         "inode, kind, mode, size, times, extents, directory, entries, names, inode_now (the inode now, compared), "
         "blocks_state, sha256 (of a file no longer there whose blocks are free). Files made and deleted before their "
-        "inodes were written in place show here. no_hash: bool (do not read those free blocks). Untrusted."
+        "inodes were written in place show here. no_hash: bool (do not read those free blocks). log_volume (cdexp "
+        "caf9494b+, refused before it): the label of this disk's volume that holds the file system's external log "
+        "(without it a note says the log is external and none is read). Untrusted."
     ),
     "yara": (
         "yara (any file system, cdexp 39ebedc+, feature yara; YARA-X): YARA rules over the volume's files, each read "
@@ -14619,6 +14669,8 @@ async def cdexp_run_analysis(
         await _check_diff_roots(disk, volume, options)  # backlog item 36: a root that is no live folder, before a job
     if kind in ("ext-deleted", "ext-journal") and "journal_volume" in options:
         await _require(EXT_JOURNAL_VOLUME_FEATURE, "dc90676")  # an older cdexp ignores it: "no journal read"
+    if kind == "xfs-log" and "log_volume" in options:
+        await _require(XFS_LOG_VOLUME_PROXY, "caf9494b (the first feature after it, info-build, 6a2d5cdd)")
     if kind == "recycle-bin" and not _no_path(options.get("path")):
         await _require(RECYCLE_PATHS_FEATURE, "928ad14")  # an older cdexp ignores it: the Recycle Bin folders only
     if kind == "timeline" and options.get("clock_corrected"):
@@ -20221,7 +20273,7 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "older_first",
                            "max_size", "free", "fractions", "lifecycles",
                            # Review of 240b6d8 (3): they read more, or read it differently, never fewer rows.
-                           "journal_volume", "clock_corrected", "into_images",
+                           "journal_volume", "clock_corrected", "into_images", "log_volume",
                            # cdexp adoptions (2026-11-12): more columns on the same rows; search_once merges search rows
                            # only (_narrows says when that narrows).
                            "contents_info", "search_once"})
