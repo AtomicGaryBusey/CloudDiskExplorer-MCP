@@ -113,7 +113,7 @@ class Dir:
         self.handle = handle
 
     def __repr__(self) -> str:
-        return f"Dir({self.handle:#x})"
+        return "Dir(closed)" if self.handle is None else f"Dir({self.handle:#x})"
 
 
 def _status_error(status: int, name: str) -> OSError:
@@ -251,7 +251,12 @@ def open_append(path: str | os.PathLike[str]) -> int:
 
 
 def close_dir(folder: Dir) -> None:
-    _k32.CloseHandle(folder.handle)
+    """Close a folder's handle once: a second close is an error, never a CloseHandle of a number Windows may have
+    given to something else since (RTX's run of 6e39d83)."""
+    if folder.handle is None:
+        raise OSError(errno.EBADF, "this folder's handle is already closed")
+    handle, folder.handle = folder.handle, None
+    _k32.CloseHandle(handle)
 
 
 def free_space_of_fd(fd: int) -> int | None:

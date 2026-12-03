@@ -3492,9 +3492,22 @@ before relying on it. When it was created, it matched an independent `ast` count
   folder with `export.close_dir`. `root_log` refuses a junction at `.cdexp-mcp` too. winfs imports on any platform
   (the package's own checks read every module) and needs Windows to run. Differences from POSIX, stated: files take
   the folder's inherited ACL, not mode 0600 (cdexp 3aa611a8 warns when exporting onto a volume without access lists);
-  the root's own log is opened by path, a link at its last part refused, as on POSIX. **Not yet run on Windows**: the
-  Windows sessions run test_winfs.py and test_export.py; until they pass there, this is untested on the platform it
-  serves.
+  the root's own log is opened by path, a link at its last part refused, as on POSIX.
+  **First run on Windows 11 ARM64 (RTX, 6e39d83):** test_winfs.py 10 of 10, and a real cdexp_export_range and
+  cdexp_export through the server (hashes verified; both logs written). Its 9 other failures, fixed after:
+  `export.create_file(path)` (tests only) followed a dangling symbolic link on Windows (O_EXCL made its target; there
+  is no O_NOFOLLOW): on Windows it now makes the file by handle in its folder, where a link of that name is "exists";
+  `winfs.close_dir` twice is an error (a handle number Windows may have reused is never closed); and test portability:
+  mode bits checked on POSIX only (`_private`), free space stood in by `_free` (shutil.disk_usage and the handle's
+  query on Windows), the fcntl-based flush test POSIX only, and the folder-swap test asserts on Windows that the swap
+  itself is refused (PermissionError: held without FILE_SHARE_DELETE), the export landing in the folder made.
+- **Overnight item c5 (2026-12-03): the last small items** (`tests/test_overnight_c5.py`; mutants all killed). A running
+  job's `source_waiting_left` (job-source-waiting-left: seconds until its soonest waiting read tries the source again,
+  read strictly as retry_after is) is added to its source_waiting_note (JOB_WAITING_LEFT: when its status can next
+  change). EVTX_IDS_NOTE names evtx-driver-packets (decoded leaves a driver's empty event packet undecoded, names its
+  severity otherwise, reads Tcpip 4201). **Not adopted, decided:** diff-root-allocated (diff-root's on-disk bytes): the
+  hashed diff's gate keeps logical sizes, because the diff reads a compressed file's whole contents and its estimate
+  must stay an upper bound; on-disk bytes can be fewer than what is hashed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

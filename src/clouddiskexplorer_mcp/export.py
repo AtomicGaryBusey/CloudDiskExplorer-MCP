@@ -221,6 +221,14 @@ def root_log(base: Path) -> Path:
 
 def create_file(path: Path) -> int:
     """A new private file, open for writing: never an existing file, never through a symbolic link."""
+    if _win is not None:
+        # Windows' O_EXCL creates the target of a dangling symbolic link (RTX's run of 6e39d83), and there is no
+        # O_NOFOLLOW: the file is made by handle in its folder instead, where a link of that name is "exists".
+        folder = _win.open_root(Path(path).parent)
+        try:
+            return _win.create_file_at(folder, Path(path).name)
+        finally:
+            _win.close_dir(folder)
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
 
 

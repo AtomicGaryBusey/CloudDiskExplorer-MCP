@@ -717,6 +717,10 @@ def _evtx_notes(notes: list[Any]) -> tuple[list[Any], dict[str, Any]]:
 JOB_WAITING_NOTE = ("source_waiting: a read of the disk's source failed and this job is waiting out the outage "
                     "before it tries again (about 4 minutes in all); it goes on by itself when the source answers. "
                     "Wait with cdexp_job_status rather than starting the analysis again")
+# Overnight item c5 (cdexp job-source-waiting-left): a running job's source_waiting_left, read as retry_after is: the
+# seconds until the soonest waiting read tries the source again, when the job's status can next change.
+JOB_WAITING_LEFT = ("; its next try of the source is in about {n} s (source_waiting_left), when its status can next "
+                    "change: wait_seconds of about that much is enough; it may wait again after")
 DISK_WAITING_NOTE = ("source_waiting: a read of this disk's source failed and cdexp is waiting out the outage before "
                      "it tries again (about 4 minutes in all). Meanwhile this answer reads nothing from the source: "
                      "layout_skipped means the volumes are not listed now, not that there are none, and a volume's "
@@ -769,7 +773,8 @@ def _job_out(job: Any, generation: int) -> Any:
             if key in job:
                 job[key] = _scrub_all(job[key])
         if job.get("source_waiting"):  # cdexp 5cdea2e (job-outage-wait)
-            job["source_waiting_note"] = JOB_WAITING_NOTE
+            left = _retry_after(job.get("source_waiting_left"))
+            job["source_waiting_note"] = JOB_WAITING_NOTE + ("" if left is None else JOB_WAITING_LEFT.format(n=left))
             if job.get("status") == "running" and isinstance(job.get("disk"), str):  # backlog item 50
                 _saw_waiting(job["disk"])
         if job.get("kind") == "index":
@@ -15906,7 +15911,10 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "run still checked them all, and its note says when none was a clearing. On Windows XP, Dhcp 1007 "
                  "(cdexp 03bdf7e+): decoded gives the network card's MAC and the address it gave itself (169.254: "
                  "APIPA, when no DHCP server answered); it names no adapter, only that MAC: match the MAC to an "
-                 "adapter, not the time. " + EVTX_LOGONS_SENTENCE)
+                 "adapter, not the time. " + EVTX_LOGONS_SENTENCE
+                 # Overnight item c5 (cdexp evtx-driver-packets): evtx's help is held under 1,300 characters.
+                 + " With evtx-driver-packets, decoded leaves a driver's empty event packet undecoded, names its "
+                   "severity otherwise, and reads Tcpip 4201.")
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "

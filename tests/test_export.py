@@ -2,12 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
 from conftest import ToolFailed
 
 from clouddiskexplorer_mcp import export
+
+# Windows (overnight item e): files take the export root's inherited ACL, so st_mode always reads 0o666 there; the
+# mode is checked on POSIX only (RTX's run of 6e39d83).
+WINDOWS = sys.platform == "win32"
+
+
+def _private(path: Path) -> bool:
+    return WINDOWS or (path.stat().st_mode & 0o777) == 0o600
 
 
 def _records(log: Path) -> list[dict]:
@@ -106,7 +115,7 @@ def test_verify_detects_a_changed_file(tmp_path):
 def test_log_is_ascii_and_private(tmp_path):
     log = tmp_path / "log.jsonl"
     export.append([log], [{"name": "\x1b[31mred‮"}])
-    assert log.read_bytes().isascii() and (log.stat().st_mode & 0o777) == 0o600
+    assert log.read_bytes().isascii() and _private(log)
     assert _records(log) == [{"name": "\x1b[31mred‮"}]
 
 
@@ -263,7 +272,7 @@ def test_range_file_is_new_and_private(tmp_path):
     import os
     fd = export.create_file(tmp_path / "new")
     os.close(fd)
-    assert ((tmp_path / "new").stat().st_mode & 0o777) == 0o600
+    assert _private(tmp_path / "new")
 
 
 async def _raw(offset: int, length: int, volume: str = "") -> bytes:
@@ -282,7 +291,7 @@ async def test_range_export_writes_the_range_and_its_provenance(call, export_roo
                      name="floppy.img", purpose="the FAT image found at 1 MiB, carved whole")
     folder, file = export_root / "carve" / "one", export_root / "carve" / "one" / "floppy.img"
     data = await _raw(1 << 20, 1474560)
-    assert file.read_bytes() == data and (file.stat().st_mode & 0o777) == 0o600
+    assert file.read_bytes() == data and _private(file)
     assert out["status"] == "done" and out["file"] == str(file) and out["check"] == {"verified": True}
     assert out["sha256"] == hashlib.sha256(data).hexdigest() and "short" not in out
     for log in (folder / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
@@ -436,20 +445,30 @@ def _statvfs(free_for_paths: int, free_for_files: int):
     return statvfs
 
 
-async def test_a_range_that_would_fill_the_disk_is_refused_before_anything_is_made(call, export_root, monkeypatch):
+def _free(monkeypatch, free_for_paths: int, free_for_files: int) -> None:
+    """The free space export.free_space sees: os.statvfs on POSIX; on Windows shutil.disk_usage for a path and the
+    file handle's own query (winfs) for an open file."""
     import os
-    monkeypatch.setattr(os, "statvfs", _statvfs(export.FREE_RESERVE + 15, 1 << 40))
+    import types
+    if WINDOWS:
+        monkeypatch.setattr(export.shutil, "disk_usage", lambda where: types.SimpleNamespace(free=free_for_paths))
+        monkeypatch.setattr(export._win, "free_space_of_fd", lambda fd: free_for_files)
+    else:
+        monkeypatch.setattr(os, "statvfs", _statvfs(free_for_paths, free_for_files))
+
+
+async def test_a_range_that_would_fill_the_disk_is_refused_before_anything_is_made(call, export_root, monkeypatch):
+    _free(monkeypatch, export.FREE_RESERVE + 15, 1 << 40)
     with pytest.raises(ToolFailed, match="16 bytes do not fit.*kept free"):
         await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="full", folder="full")
     assert list(export_root.iterdir()) == []
-    monkeypatch.setattr(os, "statvfs", _statvfs(export.FREE_RESERVE + 16, 1 << 40))
+    _free(monkeypatch, export.FREE_RESERVE + 16, 1 << 40)
     out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="just fits", folder="fits")
     assert out["status"] == "done"
 
 
 async def test_a_disk_filling_while_the_range_is_written_stops_it(call, export_root, monkeypatch):
-    import os
-    monkeypatch.setattr(os, "statvfs", _statvfs(1 << 40, export.FREE_RESERVE + 100))
+    _free(monkeypatch, 1 << 40, export.FREE_RESERVE + 100)
     with pytest.raises(ToolFailed, match=r"ENOSPC: only \d+ bytes are free .* kept free, while exporting the range; "
                                          r"0 bytes were written"):
         await call("cdexp_export_range", disk="hidden", offset="0", length=4096, purpose="filling", folder="filling")
@@ -536,9 +555,8 @@ async def test_range_export_refuses_bad_runs_before_making_anything(call, export
 
 
 async def test_free_space_for_runs_counts_them_all(call, export_root, monkeypatch):
-    import os
     # Each run fits alone; the two together do not.
-    monkeypatch.setattr(os, "statvfs", _statvfs(export.FREE_RESERVE + 1023, 1 << 40))
+    _free(monkeypatch, export.FREE_RESERVE + 1023, 1 << 40)
     with pytest.raises(ToolFailed, match="1024 bytes do not fit"):
         await call("cdexp_export_range", disk="hidden", volume=FLOPPY, runs="0+512;1024+512", purpose="full")
     assert list(export_root.iterdir()) == []
@@ -649,6 +667,8 @@ async def test_a_file_made_as_the_export_is_cancelled_is_named_and_closed(call, 
         pass
 
 
+@pytest.mark.skipif(WINDOWS, reason="tells the range's file from a log by fcntl's O_APPEND flag (POSIX only); the "
+                                     "wait for the flush is the shared _to_end, tested here on POSIX")
 async def test_the_file_is_not_closed_under_its_flush(call, export_root, monkeypatch):
     import fcntl
     import os
@@ -691,13 +711,17 @@ async def test_a_folder_swapped_for_a_link_does_not_redirect_the_export(call, ex
 
     def swapped(base, name):
         target, fd = real(base, name)
+        if WINDOWS:  # held without FILE_SHARE_DELETE: Windows refuses the swap itself (stronger than POSIX)
+            with pytest.raises(PermissionError):
+                target.rename(target.with_name("moved"))
+            return target, fd
         target.rename(target.with_name("moved"))
         target.symlink_to(outside, target_is_directory=True)
         return target, fd
     monkeypatch.setattr(export, "open_folder", swapped)
     out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="swap", folder="swap")
     assert out["status"] == "done" and list(outside.iterdir()) == []
-    moved = export_root / "moved"
+    moved = export_root / ("swap" if WINDOWS else "moved")
     assert (moved / "hidden-disk-0-16.bin").stat().st_size == 16
     assert [r["record"] for r in _records(moved / export.LOG_NAME)] == ["export", "file", "end"]
 
