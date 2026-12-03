@@ -8019,7 +8019,9 @@ async def _past_end(exc: CdexpApiError, at: int) -> bool:
     (backlog 2026-11-12, item 16). Before it, bad_request with "past its end" (the text holds no size to compare)."""
     if exc.code not in ("past_end", "bad_request"):
         return False
-    if await _declared(RAW_PAST_END_FEATURE):
+    # A past_end that carries its size is held to it even where the features could not be read (only a cdexp with the
+    # feature sends that code with a size): a size short of `at` is never the end.
+    if (exc.code == "past_end" and "size" in exc.extra) or await _declared(RAW_PAST_END_FEATURE):
         size = exc.extra.get("size")  # a JSON integer (a decimal string above 2^53, as cdexp sends those)
         size = int(size) if isinstance(size, str) and size.isdigit() else size
         return exc.code == "past_end" and isinstance(size, int) and not isinstance(size, bool) and size == at

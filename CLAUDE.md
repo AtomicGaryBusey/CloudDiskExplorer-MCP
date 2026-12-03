@@ -1022,6 +1022,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     max_seconds while it flows. Unverified (not reproduced): `_volume_check` and `_file_state` ignoring X-Cdexp-Truncated;
     `_past_end` falling back to the older rule when /api/info fails; a cleared ranges job covering an XP evtx offer;
     two decisions starting two ranges jobs for one volume (a duplicate job only); owner=1 with `full` on a large ext find.
+    (2026-12-03: the `_past_end` one was real and is fixed. Where /api/info could not be read, a past_end refusal whose
+    size was short of the offset read again was taken for the disk's end, so a cut read could pass as whole. A
+    past_end that carries its size is now held to it either way (only a cdexp with raw-past-end sends that code with a
+    size); the older bad_request text, which has none, is read as before. Tests in `tests/test_small1112.py`; 2
+    mutants, both killed after one got a case.)
 - Eval round 14 (2026-10-22): `cdexp_disk_info` gives `container_type` and a fixed `container_note` when cdexp
   opened a container as raw (no `image`, one whole-disk volume with no file system, and the first 4 KB a container
   signature, or DMG's `koly` in the last 512 bytes); a failed index job and check-image's "this source is not one" carry

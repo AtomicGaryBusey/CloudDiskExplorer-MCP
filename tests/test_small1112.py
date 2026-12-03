@@ -145,6 +145,10 @@ def _declares(monkeypatch, declared):
     ("bad_request", "the disk has 10 bytes; offset 10 is past its end", {"size": 10}, 10, True, False),
     ("read_failed", "past its end", {"size": 10}, 10, True, False),
     ("past_end", "x", {}, 10, False, True),
+    # Features not read (an /api/info that failed): a past_end carrying its size is still held to it.
+    ("past_end", "the disk has 9 bytes; offset 10 is past its end", {"size": 9}, 10, False, False),
+    ("past_end", "x", {"size": "10"}, 10, False, True),
+    ("bad_request", "the disk has 10 bytes; offset 10 is past its end", {"size": 10}, 10, False, True),  # older text
     ("bad_request", "the disk has 10 bytes; offset 10 is past its end", {}, 10, False, True),
     ("bad_request", "length must be at most 1 bytes", {}, 10, False, False),
     ("read_failed", "past its end", {}, 10, False, False),
