@@ -181,6 +181,10 @@ async def test_a_note_and_a_bookmark_land_in_a_real_case(call, monkeypatch, cdex
     record = [json.loads(line) for line in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
     assert [r["text"] for r in record if r.get("event") in ("note", "bookmark")] == [
         srv.CASE_AGENT_MARK + "seen", srv.CASE_AGENT_MARK + "relied on"]
+    declared = srv.CASE_WRITTEN_BY_FEATURE in (await srv._features() or [])  # cdexp a9970861+ records it
+    written = [r.get("written_by") for r in record if r.get("event") in ("note", "bookmark")]
+    assert written == ([srv.CASE_WRITTEN_BY] * 2 if declared else [None, None])
+    assert [line.get("written_by") for line in out["lines"]] == written  # shown as recorded
 
 
 async def test_writing_needs_the_feature_too(call, monkeypatch):
@@ -221,3 +225,31 @@ async def test_lines_shown_are_scrubbed(call, monkeypatch, features):
     for out in (await call("cdexp_case_notes"), await call("cdexp_case_note", text="y"),
                 await call("cdexp_bookmark", disk="d", volume="0", path="/a")):
         assert "SECRET" not in json.dumps(out)
+
+
+
+async def test_written_by_is_sent_where_cdexp_records_it(call, monkeypatch):
+    async def features_():
+        return [srv.CASE_NOTES_FEATURE, srv.CASE_WRITTEN_BY_FEATURE]
+
+    monkeypatch.setattr(srv, "_features", features_)
+    monkeypatch.setenv(srv.CASE_WRITE_ENV, "1")
+    posted, _ = _routes(monkeypatch)
+    await call("cdexp_case_note", text="a")
+    await call("cdexp_bookmark", disk="d", volume="0", path="/a")
+    assert [body["written_by"] for _, body in posted] == [srv.CASE_WRITTEN_BY] * 2
+    assert all(body.get("text", body.get("note")).startswith(srv.CASE_AGENT_MARK) for _, body in posted)  # kept too
+
+
+async def test_written_by_is_not_sent_to_an_older_cdexp(call, monkeypatch, features):
+    monkeypatch.setenv(srv.CASE_WRITE_ENV, "1")
+    posted, _ = _routes(monkeypatch)
+    await call("cdexp_case_note", text="a")
+    await call("cdexp_bookmark", disk="d", volume="0", path="/a")
+    assert all("written_by" not in body for _, body in posted)
+
+
+async def test_a_lines_written_by_is_shown(call, monkeypatch, features):
+    _routes(monkeypatch, notes=[{"seq": 1, "event": "note", "text": "x", "written_by": "someone"}])
+    out = await call("cdexp_case_notes")
+    assert out["lines"][0]["written_by"] == "someone"

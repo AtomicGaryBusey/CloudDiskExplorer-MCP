@@ -10332,6 +10332,11 @@ CASE_NOTES_FEATURE = "case-notes"
 CASE_NOTES_SINCE = "cf346834"
 CASE_WRITE_ENV = "CDEXP_MCP_CASE_WRITE"
 CASE_AGENT_MARK = "[written by an AI agent through the cdexp MCP server] "
+# cdexp a9970861 (feature case-written-by): a note or bookmark takes written_by, recorded on its line and hash-chained,
+# shown by cdexp case notes, the GUI and case report ("the examiner" where absent). Sent where declared, beside the
+# text mark, which is kept: it covers an older cdexp and anything that reads the text alone.
+CASE_WRITTEN_BY_FEATURE = "case-written-by"
+CASE_WRITTEN_BY = "an AI agent, through the cdexp MCP server"
 CASE_NOTE_MAX = 65_536  # cdexp's limit on a note's text, the mark included
 CASE_LINE_HIDDEN = frozenset({"prev", "case", "authority", "examiner", "host", "pid", "build", "libraries"})
 CASE_WRITE_OFF = (f"writing to the case's examination record is off: an examiner turns it on by setting "
@@ -10341,6 +10346,7 @@ CASE_BLIND = ("the case's notes and bookmarks are not shown in a blind examinati
               "examiner's notes and the record can name the case")
 CASE_NOTES_NOTE = ("lines: the open case's notes and bookmarks, in the record's order (cdexp case notes). A text that "
                    "starts with the agent mark was written by an agent through this server; any other was written by the "
+                   "examiner. Where cdexp records it (case-written-by), written_by names who wrote a line, and its absence means the "
                    "examiner. An item is where a bookmarked entry was and what it was when bookmarked: its times_ns are "
                    "nanoseconds since 1970 (times_local: the writer's local clock, FAT), sha256 where it was hashed")
 CASE_WRITTEN_NOTE = ("written to the open case's examination record (hash-chained; cdexp case verify checks it), marked "
@@ -10355,6 +10361,11 @@ def _case_write_on() -> bool:
 def _case_line(line: Any) -> Any:
     """A record line as shown: without the chain's hash and the examiner's machine (CASE_LINE_HIDDEN)."""
     return {k: v for k, v in line.items() if k not in CASE_LINE_HIDDEN} if isinstance(line, dict) else line
+
+
+async def _written_by() -> dict[str, str]:
+    """written_by for a line this server writes, where cdexp records it (case-written-by); {} otherwise."""
+    return {"written_by": CASE_WRITTEN_BY} if await _declared(CASE_WRITTEN_BY_FEATURE) else {}
 
 
 async def _case_write_check() -> None:
@@ -10401,7 +10412,8 @@ async def cdexp_case_note(text: Annotated[str, Field(description=(
     note = CASE_AGENT_MARK + text
     if len(note) > CASE_NOTE_MAX:
         raise ToolError(f"text is too long: at most {CASE_NOTE_MAX - len(CASE_AGENT_MARK)} characters")
-    line = await client.post("case", "note", body={"text": note})
+    body = {"text": note, **await _written_by()}
+    line = await client.post("case", "note", body=body)
     return {"_untrusted": UNTRUSTED, "line": _scrub_all(_case_line(line)), "written_note": CASE_WRITTEN_NOTE}
 
 
@@ -10429,6 +10441,7 @@ async def cdexp_bookmark(disk: Disk, volume: Volume,
         body["ref"] = ref
     if deleted:
         body["deleted"] = True
+    body.update(await _written_by())
     line = await client.post("disks", disk, "volumes", volume, "bookmark", body=body)
     return {"_untrusted": UNTRUSTED, "line": _scrub_all(_case_line(line)), "written_note": CASE_WRITTEN_NOTE}
 

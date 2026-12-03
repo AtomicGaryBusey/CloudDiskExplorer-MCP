@@ -3586,6 +3586,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   note names (now the whole mark is sent, and a test holds every written line to it); and the lines shown, read or
   written, passed through no scrub, though a line can quote a secret disk's source (now `_scrub_all`, as cdexp's other
   text).
+  **case-written-by (cdexp a9970861, asked of Cloud Disk Explorer (Mac) after 3075756):** where cdexp declares it,
+  cdexp_case_note and cdexp_bookmark also send `written_by` (CASE_WRITTEN_BY, fixed text naming an AI agent through
+  this server), which cdexp records on the line, hash-chained, and shows in case notes, the GUI and case report ("the
+  examiner" where absent); cdexp_case_notes shows each line's written_by and its note says absence means the
+  examiner. The text mark is kept beside it: it covers an older cdexp and anything that reads the text alone.
+  written_by is sent only where the feature is declared. Live: the record's two lines carry it. 5 mutants, all
+  killed.
 - **Own backlog item 2 (2026-12-03): macOS offers from cdexp_system** (`tests/test_backlog_macos_offers.py`; 5
   mutants, all killed after one survivor got a case). A readable macOS finding (macos-system) offers kinds persistence,
   quarantine, installs, tcc and recent (`MACOS_SYSTEM_WHYS`, whys macos-*, no options), each where cdexp declares the
