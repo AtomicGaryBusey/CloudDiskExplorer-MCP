@@ -3121,6 +3121,22 @@ NEXT_WHY = {
                              "their times, and deleted notes' traces" + STICKY_COST),
     # Round r1113, item 2: a case's question on what the user searched for was answered from explorer in 3 of 3 runs
     # of r1112 and in none of r1113's, where explorer was named only by triage. The call rides on cdexp_system.
+    # Own backlog item 2 (2026-12-03): cdexp_system's macOS finding (macos-system) carries the macOS kinds an agent most
+    # often needs and least often runs, each small to read. unified-log, spotlight and fsevents are left to triage:
+    # each reads a great deal and wants narrowing first.
+    "macos-persistence": ("this volume holds a macOS installation: kind persistence lists what starts by itself "
+                          "(launchd jobs, background items, login hooks), with each item's program and file times; "
+                          "cost: small property lists"),
+    "macos-quarantine": ("this volume holds a macOS installation: kind quarantine lists where downloaded files came "
+                         "from (each download's URL, the app that downloaded it, and when), from each user's "
+                         "QuarantineEventsV2; cost: one small database a user"),
+    "macos-installs": ("this volume holds a macOS installation: kind installs lists what was installed and when "
+                       "(InstallHistory.plist and package receipts); cost: one property list and the receipts"),
+    "macos-tcc": ("this volume holds a macOS installation: kind tcc lists privacy grants (which apps were allowed "
+                  "the camera, microphone, screen recording, full disk access, and when); cost: a few small "
+                  "databases"),
+    "macos-recent": ("this volume holds a macOS installation: kind recent lists each user's recent items, apps' "
+                     "Open Recent lists and the Finder's recent folders; cost: small property lists"),
     "explorer-system": ("this installation's users' NTUSER.DAT hives are on this volume: kind explorer reads "
                         "Explorer's lists from each, what each user typed in Explorer's search box (WordWheelQuery) "
                         "and address bar (TypedPaths), and the recently used documents, run commands and Office "
@@ -3180,11 +3196,14 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "sticky-notes-present": "sticky-notes", "explorer-system": "explorer",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
              "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin",
-             "nonzero-live": "nonzero-map"}  # a why not its kind's name
+             "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine",
+             "macos-installs": "installs", "macos-tcc": "tcc", "macos-recent": "recent"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
                                            "explorer": {},
+                                           # own backlog item 2: macOS kinds offered from cdexp_system, no options
+                                           "persistence": {}, "quarantine": {}, "installs": {}, "tcc": {}, "recent": {},
                                            "hashset": {},  # its sets are the registered ones (_hashset_offer)
                                            "journal": {"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}}
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
@@ -3204,7 +3223,9 @@ WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-i
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "nonzero-live")
+             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "nonzero-live",
+             "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
+MACOS_SYSTEM_WHYS = ("macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
 # Whys of a job's own kind that its own pages offer: a wider run of it (round r1110c, item 3: lnk all; cdexp b6e55b3:
 # recycle-bin with contents_info).
 OWN_KIND_WHYS = frozenset({"lnk-all", "recycle-bin-contents", "nonzero-live"})
@@ -10506,6 +10527,12 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
             data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **sticky, **data}
         for why in ("sticky-notes-present", "clock-changes-system", "explorer-system"):
             _merge_calls(data, await _offer_on(disk, volume, why))
+        # Own backlog item 2: a macOS finding (macos-system) offers the macOS kinds, each where cdexp declares it and
+        # no run has covered it, by _next_calls' rules (a Windows finding offers none of them).
+        if any(isinstance(f, dict) and f.get("system") == "macos" and not f.get("error")
+               for f in data.get("found") or []):
+            for why in MACOS_SYSTEM_WHYS:
+                _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
     return data
 

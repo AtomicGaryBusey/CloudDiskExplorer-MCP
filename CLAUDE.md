@@ -3542,7 +3542,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   approval dialog are macOS and Linux tools); test_overnight_c0 writes its manifest with newline=""; two tests read
   paths with Path (backslashes) instead of splitting on "/"; test_items8586's minimal environment passes SYSTEMROOT and
   USERPROFILE on Windows (cdexp's Path.home() needs them even with both CDEXP_ roots set: a cdexp bug the x64 session
-  reported to the cdexp lead).
+  reported to the cdexp lead). **Verified on Windows 11 x64 (Cloud Disk Explorer (Windows x86), 0ddb067, cdexp
+  48aca71d):** the full suite gives 6,562 passed, 0 failed, 23 skipped (the 9 of the export run and the 14 tests
+  posix_shell_only skips), in 759.68 s.
+- **Own backlog item 2 (2026-12-03): macOS offers from cdexp_system** (`tests/test_backlog_macos_offers.py`; 5
+  mutants, all killed after one survivor got a case). A readable macOS finding (macos-system) offers kinds persistence,
+  quarantine, installs, tcc and recent (`MACOS_SYSTEM_WHYS`, whys macos-*, no options), each where cdexp declares the
+  kind and no run covers it, by _next_calls' rules; a Windows finding, or an errored macOS one beside it, offers none of
+  them. unified-log, spotlight and fsevents are left to triage's lines: each reads a great deal and wants narrowing.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
