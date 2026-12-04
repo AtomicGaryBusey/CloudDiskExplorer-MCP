@@ -3687,7 +3687,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   **Rerun there at 15efdfe:** test_export 42 passed on ext4 (cdexp 3200b643). **Windows 11 x64 at 15efdfe** (Cloud
   Disk Explorer (Windows x86), cdexp 699c47e7, standard user): test_winfs, test_lifecycle and test_export 58 passed,
   0 failed, 4 skipped (3 symlink tests, Developer Mode off; the POSIX-only O_APPEND test); the SDDL read through
-  GetNamedSecurityInfoW passes there. RTX's PowerShell 7 rerun at ecf3bbc is outstanding (the machine is offline).
+  GetNamedSecurityInfoW passes there. RTX's PowerShell 7 rerun at ecf3bbc was overtaken: **Windows 11 ARM64
+  (RTX) at dda1f82 and again at 14f1dd5** (cdexp 11676daa, nothing beside it): test_winfs, test_export,
+  test_overnight_e, test_backlog_acl, test_lifecycle and test_windows give 89 passed, 6 skipped, 0 failed, in 41 s and
+  40 s.
 - **Round r1203 (2026-12-03)** (server 87ab9d9, cdexp 4264b3aa pinned with all extras, opus-5-5, 3 runs a case; scored
   in `~/CloudDiskExplorer-evaldata/scores/r1203/`): asked 99.4% (26/26/25.5), 25 of 26 at 3/3, unasked 2.17, 0 leaks, 0
   hallucinations, 0 hash slips, next_calls 53 of 70 (lnk-all taken for the first time, 2 of 11), 1,025 turns, $55.86,
