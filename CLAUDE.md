@@ -3896,6 +3896,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     upper bound). Where declared, the refusal's largest-files sentence adds DIFF_CAP_WORDS: hash_max_size one byte
     under the smallest large file listed, and the sides' size and time with every listed file over it left out (built
     from numbers only, no evidence). 10 mutants, all killed after one test was tightened.
+  - (2) A browser-history page whose rows repeat a search's terms gives `search_terms_call` first (cdexp_job_results with
+    distinct "search_terms" on the same job: each search once, its count and first offset, no new run) and
+    SEARCH_TERMS_NOTE, for any job (search_once_call, used once in eight runs, still needs this server's own run and the
+    feature). 5 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

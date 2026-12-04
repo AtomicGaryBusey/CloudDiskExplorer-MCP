@@ -1295,3 +1295,26 @@ async def test_hash_max_size_needs_its_feature(call, monkeypatch, features, refu
     else:
         await call("cdexp_run_analysis", **args)
         assert posted[-1]["hash_max_size"] == 100
+
+
+# -- round r1205, item 2: repeated searches give a ready distinct call ------------------------------------------------
+
+@pytest.mark.parametrize("features, started", [(("browser-history", srv.SEARCH_ONCE_FEATURE), True),
+                                               (("browser-history",), True),
+                                               (("browser-history", srv.SEARCH_ONCE_FEATURE), False)])
+async def test_repeated_searches_give_a_distinct_call(call, monkeypatch, features, started):
+    _browser(monkeypatch, {}, features)
+    if not started:
+        srv._runs.pop("1-1", None)
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["search_terms_call"] == {"tool": "cdexp_job_results",
+                                        "arguments": {"job_id": "1-1", "distinct": "search_terms"}}
+    assert out["search_terms_note"] == srv.SEARCH_TERMS_NOTE.format(n=1)
+    assert ("search_once_call" in out) is (started and srv.SEARCH_ONCE_FEATURE in features)
+
+
+@pytest.mark.parametrize("options, rows", [({"search_once": True}, SEARCHES), ({}, SEARCHES[2:])])
+async def test_no_distinct_call_without_repeats(call, monkeypatch, options, rows):
+    _job(monkeypatch, rows, "browser-history", ["browser-history"], FsVolume("ntfs"))
+    srv._remember_run("1-1", "pc", "2", "browser-history", options)
+    assert "search_terms_call" not in await call("cdexp_job_results", job_id="1-1")

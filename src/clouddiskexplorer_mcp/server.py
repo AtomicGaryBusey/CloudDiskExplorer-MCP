@@ -12605,6 +12605,9 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
 # all three W10 runs de-duplicated them by hand; cdexp's search_once (one row per search, with times_seen and
 # last_time) was never used in 18 runs. A page of a browser-history job this server started without it, whose rows
 # shown repeat a search's terms, gives the same run with search_once (counts only: no terms echoed), where declared.
+SEARCH_TERMS_NOTE = ("{n} row(s) shown repeat a search's terms already shown on this page: search_terms_call reads "
+                     "this job's searches once each, with how many rows each has and the first one's offset (no new "
+                     "run)")
 SEARCH_ONCE_NOTE = ("{n} row(s) shown repeat a search's terms already shown on this page: browser-history with "
                     "search_once: true (search_once_call) gives one row per search, with times_seen and last_time")
 
@@ -12612,20 +12615,26 @@ SEARCH_ONCE_NOTE = ("{n} row(s) shown repeat a search's terms already shown on t
 async def _search_once_call(job_id: Any, shown: list[Any], known: set[Any]) -> dict[str, Any]:
     """search_once_call and its note for a browser-history page whose rows repeat a search; {} otherwise."""
     run = _runs.get(str(job_id))
-    if run is None or run[2] != "browser-history" or "search_terms" not in known:
+    if "search_terms" not in known:
         return {}
-    options = run[3] if isinstance(run[3], dict) else {}
+    options = run[3] if run is not None and isinstance(run[3], dict) else {}
     if options.get("search_once") is True:
         return {}
     terms = [r["search_terms"].casefold() for r in shown
              if isinstance(r, dict) and isinstance(r.get("search_terms"), str) and r["search_terms"].strip()]
     repeats = len(terms) - len(set(terms))
-    if not repeats or not await _declared(SEARCH_ONCE_FEATURE):
+    if not repeats:
         return {}
-    return {"search_once_call": {"tool": "cdexp_run_analysis", "arguments": {
-                "disk": run[0], "volume": run[1], "kind": "browser-history",
-                "options": {**options, "search_once": True}}},
-            "search_once_note": SEARCH_ONCE_NOTE.format(n=repeats)}
+    # Round r1205, item 2: search_once_call was used once in eight (logs called it a re-run). This job's own searches,
+    # counted, with no run: distinct on search_terms, given first, wherever repeats are shown.
+    out: dict[str, Any] = {"search_terms_call": {"tool": "cdexp_job_results", "arguments": {
+        "job_id": str(job_id), "distinct": "search_terms"}}, "search_terms_note": SEARCH_TERMS_NOTE.format(n=repeats)}
+    if run is not None and run[2] == "browser-history" and await _declared(SEARCH_ONCE_FEATURE):
+        out.update(search_once_call={"tool": "cdexp_run_analysis", "arguments": {
+                       "disk": run[0], "volume": run[1], "kind": "browser-history",
+                       "options": {**options, "search_once": True}}},
+                   search_once_note=SEARCH_ONCE_NOTE.format(n=repeats))
+    return out
 
 
 # Round r1203, item 6: an agent put the cost refusal's token inside options and was told only that the kind "does not
