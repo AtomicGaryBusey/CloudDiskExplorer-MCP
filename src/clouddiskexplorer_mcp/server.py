@@ -26,6 +26,7 @@ import heapq
 import importlib.metadata
 import json
 import os
+import stat
 import platform
 import re
 import signal
@@ -16108,8 +16109,23 @@ def _not_exported_record(disk: str, volume: str, job_id: str, row: dict[str, str
             "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")}}
 
 
+FOLDER_CHANGED = ("the export folder is no longer the one this server made and checked (it was renamed, replaced or "
+                  "removed meanwhile): custody of what cdexp wrote is unproven")
+
+
+def _folder_identity(path: Path) -> tuple[int, int] | None:
+    """A folder's identity (device or volume serial, and inode or file ID), not following a link; None if the path is
+    not a folder now. The Windows swap dry runs (2026-12-04): cdexp writes by path, and re-created a folder renamed
+    after the check, so the folder's identity is compared before cdexp is asked to write and while it writes."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino) if stat.S_ISDIR(st.st_mode) else None
+
+
 async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs: list[Path],
-                         header: dict[str, Any]) -> dict[str, Any]:
+                         header: dict[str, Any], identity: tuple[int, int] | None = None) -> dict[str, Any]:
     """Write the export's first record, then a provenance record for each file cdexp's export job copies, as it
     copies them, then the end. The folder is new, so every row of its manifest is this job's."""
     manifest = export.Manifest(target / export.MANIFEST_NAME)
@@ -16128,6 +16144,9 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                        "verified": r["check"]["verified"]} for r in records if r["record"] == "file"]
             failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
                        for r in records if r["record"] == "not_exported"]  # as cdexp's other error text
+            if identity is not None and await asyncio.to_thread(_folder_identity, target) != identity:
+                status, message = "custody_unproven", FOLDER_CHANGED
+                return _export_summary(status, message, errors, files, logs, failed)
             if job.get("status") != "running":
                 status, message, errors = str(job.get("status")), str(job.get("message", "")), job.get("errors") or []
                 copied = _EXPORTED.search(message)
@@ -16142,6 +16161,8 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     except Exception as exc:  # whatever it was, the log says so, and cdexp_job_status gives the summary
         status, message = "provenance_error", f"following the export failed ({type(exc).__name__}): later files " \
                                               "may be missing from this log; cdexp's manifest still lists them"
+        if identity is not None and await asyncio.to_thread(_folder_identity, target) != identity:
+            status, message = "custody_unproven", FOLDER_CHANGED
         return _export_summary(status, message, errors, files, logs, failed)
     finally:
         try:
@@ -16263,6 +16284,11 @@ async def cdexp_export(
     except OSError as exc:
         raise ToolError(f"cannot create the export folder or its log ({type(exc).__name__})") from None
     logs = [target / export.LOG_NAME, everything]
+    # Taken just after the folder was made and checked, as the last step before cdexp is asked to write by path; the
+    # follower compares it while cdexp writes. (Closing the window itself is cdexp's: writes relative to a handle.)
+    identity = await asyncio.to_thread(_folder_identity, target)
+    if identity is None:
+        raise ToolError(f"{FOLDER_CHANGED}; refused before anything was written")
     started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
         "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target), "recursive": recursive, "deleted": deleted,
         **({} if streams is None else {"streams": streams})}))
@@ -16281,7 +16307,7 @@ async def cdexp_export(
         "examiner": {"host": platform.node(), "account": getpass.getuser()},
     }
     # Nothing that can fail comes between starting the job and following it.
-    _exports[job["id"]] = asyncio.create_task(_follow_export(job["id"], disk, volume, target, logs, header))
+    _exports[job["id"]] = asyncio.create_task(_follow_export(job["id"], disk, volume, target, logs, header, identity))
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx), "folder": str(target),
                               "provenance_logs": [str(p) for p in logs]}
     summary = await _export_result(job["id"], 5.0 if wait_seconds else 0)

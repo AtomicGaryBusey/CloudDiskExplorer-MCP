@@ -195,8 +195,12 @@ attempted", never refused. Windows ACL-specific attempts wait for the review's l
 goes back off on Windows x64, so x64 tests the no-link case and RTX (on) the link case. **Found by the Windows dry runs
 at 05615c5 (x64 and RTX, the owner as stand-in): once the root was renamed at pause 1, cdexp re-created the export
 folder by path and wrote into a tree never checked; our follower only recorded provenance_error afterwards.** To fix:
-the folder's identity checked before the POST and after the job here, and asked of cdexp: handle-relative writes into
-an existing folder. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+asked of cdexp: handle-relative writes into an existing folder. Done here (`_folder_identity`: device and inode, or
+volume serial and file ID, by lstat, a folder only): taken just after the folder is made and checked (none: refused
+before cdexp is asked), and compared at every poll of the follower and when it fails; a change ends the export as
+`custody_unproven` (FOLDER_CHANGED), in the summary and the end record, never a plain provenance_error. It detects the
+swap; closing the window is cdexp's (writes relative to a handle). tests/test_swap_identity.py; 5 mutants, all killed
+after one (the follower's failure path) got a case. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

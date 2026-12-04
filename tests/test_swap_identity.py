@@ -1,0 +1,97 @@
+"""The Windows swap dry runs (2026-12-04): once the checked export folder was renamed, cdexp re-created it by path and
+wrote into a tree the server never checked; the follower said only provenance_error. Now the folder's identity is
+taken when it is made and checked, and a change while cdexp writes ends the export as custody_unproven."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from conftest import ToolFailed
+from test_export import _finished, export_root  # noqa: F401  (the fixture)
+
+import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp import export
+
+
+def test_a_folder_identity_is_its_device_and_inode_and_none_for_a_file_or_nothing(tmp_path):
+    (tmp_path / "d").mkdir()
+    (tmp_path / "f").write_text("x")
+    st = os.lstat(tmp_path / "d")
+    assert srv._folder_identity(tmp_path / "d") == (st.st_dev, st.st_ino)
+    assert srv._folder_identity(tmp_path / "f") is None and srv._folder_identity(tmp_path / "gone") is None
+    if hasattr(os, "symlink"):
+        try:
+            os.symlink(tmp_path / "d", tmp_path / "link")
+        except OSError:
+            return
+        assert srv._folder_identity(tmp_path / "link") is None  # a link is never followed
+
+
+async def test_a_folder_gone_before_cdexp_is_asked_is_refused(call, indexed_ntfs, export_root, monkeypatch):
+    real = srv._new_folder
+
+    def made_then_removed(base, folder, *args, **kwargs):
+        made = real(base, folder, *args, **kwargs)
+        __import__("shutil").rmtree(made)
+        return made
+
+    monkeypatch.setattr(srv, "_new_folder", made_then_removed)
+    with pytest.raises(ToolFailed, match="no longer the one this server made"):
+        await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"], purpose="the swap identity test",
+                   folder="gone")
+    assert not (export_root / "gone").exists()
+
+
+async def test_a_folder_swapped_while_cdexp_writes_ends_as_custody_unproven(call, indexed_ntfs, export_root,
+                                                                              monkeypatch):
+    real_post = srv.client.post
+
+    async def post_then_swap(*parts, **kwargs):
+        out = await real_post(*parts, **kwargs)
+        if parts[-1] == "export":
+            folder = export_root / "swapped"
+            os.rename(folder, export_root / "swapped.moved")  # the owner's own rights: the dry runs' stand-in
+            folder.mkdir(mode=0o700)
+        return out
+
+    monkeypatch.setattr(srv.client, "post", post_then_swap)
+    out = await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0",
+                                           paths=["/big/renamed-201.txt"], purpose="the swap identity test", folder="swapped",
+                                           wait_seconds=30))
+    for _ in range(30):
+        if out["export"].get("status") not in (None, "running"):
+            break
+        out = await call("cdexp_job_status", job_id=out["id"] if "id" in out else out["job"]["id"], wait_seconds=10)
+    assert out["export"]["status"] == "custody_unproven", out["export"]
+    assert "no longer the one this server made" in out["export"]["message"]
+    root_log = [json.loads(line) for line in (export_root / export.PRIVATE / export.LOG_NAME).read_text().splitlines()]
+    assert root_log[-1]["record"] == "end" and root_log[-1]["status"] == "custody_unproven"
+
+
+async def test_a_swap_that_breaks_the_follower_is_custody_unproven_not_a_provenance_error(call, indexed_ntfs,
+                                                                                         export_root, monkeypatch):
+    # As in the dry runs: the swap made the follower's append fail; the end must name the swap, not the append.
+    real_post, real_append = srv.client.post, export.append
+    swapped = []
+
+    async def post_then_swap(*parts, **kwargs):
+        out = await real_post(*parts, **kwargs)
+        if parts[-1] == "export":
+            os.rename(export_root / "broke", export_root / "broke.moved")
+            (export_root / "broke").mkdir(mode=0o700)
+            swapped.append(True)
+        return out
+
+    def append(logs, records):
+        if swapped and records and records[0].get("record") != "end":
+            raise export.AppendError("the folder's log is gone, as in the dry runs")
+        return real_append(logs, records)
+
+    monkeypatch.setattr(srv.client, "post", post_then_swap)
+    monkeypatch.setattr(export, "append", append)
+    out = await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0",
+                                           paths=["/big/renamed-201.txt"], purpose="the swap identity test",
+                                           folder="broke", wait_seconds=30))
+    assert out["export"]["status"] == "custody_unproven", out["export"]
