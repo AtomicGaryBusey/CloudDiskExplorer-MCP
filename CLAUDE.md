@@ -3880,6 +3880,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (3) CLI_WORDS reads "--clock-corrected" (cdexp's clock-changes notes name `timeline --clock-corrected`): timeline with
     clock_corrected: true; no ready timeline call is built (a whole timeline is a large read). (4 a) In the journal,
     deleted_as asked in columns brings name_taken_by (COLUMNS_WITH). 2 mutants, both killed.
+  - (13) A mail page whose where tests from, to, cc, recipients or sender (MAIL_PARTY_COLUMNS, cdexp's MAIL_COLUMNS),
+    of a job that has from_owner, and does not test from_owner, gives FROM_OWNER_NOTE (from_owner: cdexp's inference per
+    store; where {"from_owner": {"eq": true}} reads the owner's own messages). Two runs had asked for such a flag. 5
+    mutants, all killed. cdexp ea61c0ca (doc-meta's preview of a large document, r1205 4b item 4) needs nothing here.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

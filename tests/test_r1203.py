@@ -1136,3 +1136,31 @@ def test_journal_deleted_as_brings_name_taken_by():
     assert "name_taken_by" in srv.COLUMNS_ADDED_NOTES["journal"]
     text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
     assert '"deleted_as"' in text and '"name_taken_by"' in text
+
+
+# -- round r1205, item 13: a mail where on the sender names from_owner ------------------------------------------------
+
+MAIL_ROWS = [{"from": "a@x.test", "to": "b@x.test", "recipients": "b@x.test", "subject": "s", "from_owner": True}]
+
+
+@pytest.mark.parametrize("where, noted", [
+    ({"from": "a@x"}, True), ({"to": "b@x"}, True), ({"recipients": "b"}, True),
+    ({"subject": "s"}, False), ({"from": "a@x", "from_owner": {"eq": True}}, False),
+])
+async def test_a_mail_where_on_the_sender_names_from_owner(call, monkeypatch, where, noted):
+    from test_round26 import _job as job26
+    job26(monkeypatch, MAIL_ROWS, "mail", ["mail"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1", where=where)
+    assert (out.get("from_owner_note") == srv.FROM_OWNER_NOTE) is noted
+
+
+async def test_no_from_owner_note_where_the_job_lacks_it(call, monkeypatch):
+    from test_round26 import _job as job26
+    job26(monkeypatch, [{"from": "a@x.test"}], "mail", ["mail"], FsVolume("ntfs"))
+    assert "from_owner_note" not in await call("cdexp_job_results", job_id="1-1", where={"from": "a@x"})
+
+
+def test_mail_party_columns_are_cdexps():
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    for column in ("from", "to", "cc", "recipients", "sender", "from_owner"):
+        assert f'"{column}"' in text

@@ -16560,6 +16560,10 @@ def _time_left(job: Any) -> dict[str, Any]:
             "estimate_note": ESTIMATE_BUSY_NOTE if less else ESTIMATE_NOTE}
 
 
+MAIL_PARTY_COLUMNS = frozenset({"from", "to", "cc", "recipients", "sender"})  # cdexp ops.MAIL_COLUMNS
+FROM_OWNER_NOTE = ("from_owner (a column of this job) says whether each message was sent from the store owner's own "
+                   "account: cdexp's inference per store; where {\"from_owner\": {\"eq\": true}} reads the messages "
+                   "the owner sent")
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
                     'as the question needs)')
 COLUMNS_MAX = 128  # column keys listed with a finished job
@@ -20653,6 +20657,12 @@ async def cdexp_job_results(
             and (_runs.get(str(job_id)) or (None, None, None, {}))[3].get("bodies") is not True \
             and str(job_id) in _runs:
         extra["bodies_note"] = MAIL_BODIES_NOTE
+    # Round r1205, item 13: two runs asked for a "from this account" flag; mail's from_owner (cdexp's inference per
+    # store) was among the job's columns, unused. A where on the sender or recipients, where the job has from_owner and
+    # the where does not test it, says so.
+    if page.get("analysis") == "mail" and isinstance(where, dict) and "from_owner" in known \
+            and "from_owner" not in where and any(k.split(".")[0] in MAIL_PARTY_COLUMNS for k in where):
+        extra["from_owner_note"] = FROM_OWNER_NOTE
     if page.get("analysis") == "google-drive" and "checksum" in (said_of_shown.get("substance_left_out") or {}) \
             and "read_with" not in extra:
         try:
