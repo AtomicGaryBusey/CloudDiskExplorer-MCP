@@ -1,23 +1,29 @@
 """The owner's side of the paused cross-account swap test (security review H2/H3; docs/swap-test.md).
 
-    SWAP_SHARED=<new folder> SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py
+    SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py
 
-Not collected by the suite (no test_ prefix; run by naming the file), and skipped unless SWAP_SHARED is set. The
+Not collected by the suite (no test_ prefix; run by naming the file), and skipped unless SWAP_RUN is set. Its folders:
+a fixed base per platform (BASE: macOS /Users/Shared/cdexp-swap, Linux /tmp/cdexp-swap, Windows
+C:\\Users\\Public\\cdexp-swap; SWAP_BASE only to test the harness itself), made once with a marker and never deleted;
+BASE/run.json, naming this run; and a new run folder per run (RUN, made exclusively, its identity recorded), holding
+the disposable root, manifests (the harness's: the second account can only read it) and results (the only folder the
+second account can write). The harness deletes only its own RUN, after checking its identity, and only on a PASS: a
+FAIL or INCONCLUSIVE run is left as evidence. The
 pauses are this harness's own injection points (monkeypatched here), never a setting of the shipped server:
 - pause 1: after cdexp_export has made and checked its new folder (server._new_folder returned), before it asks cdexp
   to write;
 - pause 2: after the root log's permission recheck (privateroot.check on .cdexp-mcp, inside export._append_one), before
   the append opens the log by path.
-At each pause it writes SHARED/signals/pauseN.json, the exact targets and their types (each confirmed to exist here),
-and waits for SHARED/signals/attackN.done from swap_attacker.py, run as the second account. Then the export goes on.
+At each pause it writes RUN/manifests/pauseN.json, the exact targets and their types (each confirmed to exist here),
+and waits for RUN/results/attackN.done from swap_attacker.py, run as the second account. Then the export goes on.
 
 The verdict, in this order: FAIL if any attempt succeeded, or if the export did not land whole where intended (the file
 inside the folder made, with the known hash; the folder's log and the root log's tail equal, record for record, and
 done); INCONCLUSIVE (a failed test too, never green) if any required (target, operation) pair of either pause is
 missing or answered with anything but an access denial, apart from links not exercised for want of the privilege;
-else PASS. SHARED/record.json is written whatever happens: both accounts, every target's and its parent's identity and
+else PASS. RUN/record.json is written whatever happens: both accounts, every target's and its parent's identity and
 owner and mode (Windows: SDDL) before and after each pause, the file system, both commits, pause and resume times,
-every attempt with its error, the hash and both logs. A disposable root only: SHARED/root, made here."""
+every attempt with its error, the hash and both logs. A disposable root only: RUN/root, made here."""
 from __future__ import annotations
 
 import hashlib
@@ -38,13 +44,15 @@ from clouddiskexplorer_mcp import export, privateroot
 sys.path.insert(0, str(Path(__file__).parent))
 import swap_attacker  # noqa: E402  (its list of required operations is the one the verdict checks)
 
-SHARED = os.environ.get("SWAP_SHARED")
+BASE = os.environ.get("SWAP_BASE") or ("C:\\Users\\Public\\cdexp-swap" if sys.platform == "win32" else
+                                       "/Users/Shared/cdexp-swap" if sys.platform == "darwin" else "/tmp/cdexp-swap")
 ACCOUNT = os.environ.get("SWAP_ACCOUNT", "cdexptest")  # the second account
-MARKER = ".cdexp-swap-harness"  # written in SHARED by this harness: the only folder it will ever delete
+MARKER = ".cdexp-swap-harness"  # written in BASE when the harness makes it; BASE itself is never deleted
 ATTACK_MAX = 1 << 20
 WAIT = 1800
 WINDOWS = sys.platform == "win32"
-pytestmark = pytest.mark.skipif(not SHARED, reason="set SWAP_SHARED to run the paused swap test")
+pytestmark = pytest.mark.skipif(not os.environ.get("SWAP_RUN"), reason="set SWAP_RUN=1 to run the paused swap test")
+RUN: Path | None = None
 
 
 # -- Windows: SDDL, owners and SIDs, through the security APIs ---------------------------------------------------------
@@ -116,18 +124,13 @@ def _describe(path: Path) -> dict:
 def _attack_record(path: Path) -> dict:
     """The second account's results, read without following a link: a regular file, owned by that account (its uid
     on POSIX, its SID on Windows), at most ATTACK_MAX bytes. Anything else is refused, never copied into the record."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    if WINDOWS and os.path.islink(path):
-        return {"refused": "a link"}
-    fd = os.open(path, flags)
+    if WINDOWS:
+        return _attack_record_windows(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return {"refused": "not a regular file"}
-        if WINDOWS:
-            owner = _sddl_and_owner(path)[1]
-            if owner != _account_sid(ACCOUNT):
-                return {"refused": f"owned by {owner}, not {ACCOUNT}"}
         else:
             import pwd
             if st.st_uid != pwd.getpwnam(ACCOUNT).pw_uid:
@@ -139,36 +142,80 @@ def _attack_record(path: Path) -> dict:
         os.close(fd)
 
 
-def _protect_windows(shared: Path, signals: Path) -> None:
-    """Windows: mkdir's mode does nothing, and C:\\Users\\Public lets users create files. SHARED gets a protected list
-    (this account, SYSTEM and Administrators full control, inherited; the second account read and traverse on SHARED
-    itself only), and signals one that lets the second account write there too."""
-    me = os.environ["USERNAME"]
-    owners = [f"{me}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]
-    for path, extra in ((shared, [f"{ACCOUNT}:(RX)"]), (signals, [f"{ACCOUNT}:(OI)(CI)M"])):
-        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", *owners, *extra], check=True,
-                       capture_output=True)
+def _attack_record_windows(path: Path) -> dict:
+    """Windows: one handle, opened on the file itself (FILE_FLAG_OPEN_REPARSE_POINT), from which the type, the size,
+    the identity, the owner (GetSecurityInfo) and the bytes are all read: nothing is checked by path."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                              wintypes.DWORD, wintypes.HANDLE]
+    k.CreateFileW.restype = wintypes.HANDLE
+
+    class Info(ctypes.Structure):  # BY_HANDLE_FILE_INFORMATION
+        _fields_ = [("attributes", wintypes.DWORD), ("c", wintypes.FILETIME), ("a", wintypes.FILETIME),
+                    ("w", wintypes.FILETIME), ("serial", wintypes.DWORD), ("size_high", wintypes.DWORD),
+                    ("size_low", wintypes.DWORD), ("links", wintypes.DWORD), ("index_high", wintypes.DWORD),
+                    ("index_low", wintypes.DWORD)]
+
+    k.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.POINTER(Info)]
+    a.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetSecurityInfo.restype = wintypes.DWORD
+    a.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    # GENERIC_READ | READ_CONTROL; OPEN_EXISTING; FILE_FLAG_OPEN_REPARSE_POINT
+    handle = k.CreateFileW(str(path), 0x80000000 | 0x20000, 0x1, None, 3, 0x00200000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return {"refused": f"cannot be opened (error {ctypes.get_last_error()})"}
+    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)  # the descriptor owns the handle from here
+    try:
+        info = Info()
+        if not k.GetFileInformationByHandle(handle, ctypes.byref(info)):
+            return {"refused": "its information cannot be read"}
+        if info.attributes & 0x10 or info.attributes & 0x400:  # a folder, or a reparse point
+            return {"refused": "not a regular file"}
+        size = (info.size_high << 32) | info.size_low
+        owner, sd, text = ctypes.c_void_p(), ctypes.c_void_p(), wintypes.LPWSTR()
+        if a.GetSecurityInfo(handle, 1, 0x1, ctypes.byref(owner), None, None, None, ctypes.byref(sd)):
+            return {"refused": "its owner cannot be read"}
+        a.ConvertSidToStringSidW(owner, ctypes.byref(text))
+        if text.value != _account_sid(ACCOUNT):
+            return {"refused": f"owned by {text.value}, not {ACCOUNT}"}
+        if size > ATTACK_MAX:
+            return {"refused": f"over {ATTACK_MAX} bytes"}
+        found = json.loads(os.read(fd, ATTACK_MAX + 1))
+        found["file_identity"] = [info.serial, (info.index_high << 32) | info.index_low]
+        return found
+    finally:
+        os.close(fd)
+
+
+def _grant(path: Path, grants: list[str], protect: bool) -> None:
+    args = ["icacls", str(path)] + (["/inheritance:r"] if protect else []) + ["/grant:r", *grants]
+    subprocess.run(args, check=True, capture_output=True)
 
 
 def _pause(n: int, targets: list[Path], record: dict) -> None:
-    signals = Path(SHARED) / "signals"
+    manifests, results = RUN / "manifests", RUN / "results"
     assert all(t.exists() for t in targets), targets  # the owner's side confirms each target exists
     manifest = {"pause": n, "written": time.time(),
                 "targets": [{"path": str(t), "type": "dir" if t.is_dir() else "file"} for t in targets]}
-    tmp = signals / f".pause{n}.json"
+    tmp = manifests / f".pause{n}.json"
     tmp.write_text(json.dumps(manifest))
     os.chmod(tmp, 0o644)
-    tmp.rename(signals / f"pause{n}.json")
+    tmp.rename(manifests / f"pause{n}.json")
     sides = [p for t in targets for p in (t, t.parent)]
     record[f"pause{n}"] = {"at": time.time(), "manifest": manifest, "before": [_describe(p) for p in sides]}
     print(f"\npause {n}: waiting for the second account (up to {WAIT} s)", flush=True)
     began = time.time()
-    while not (signals / f"attack{n}.done").exists():
+    while not (results / f"attack{n}.done").exists():
         if time.time() - began > WAIT:
             pytest.fail(f"pause {n}: the second account did not finish within {WAIT} s: NOT RUN")
         time.sleep(0.5)
     record[f"pause{n}"].update({"resumed": time.time(), "after": [_describe(p) for p in sides]})
-    record[f"attack{n}"] = _attack_record(signals / f"attack{n}.json")
+    record[f"attack{n}"] = _attack_record(results / f"attack{n}.json")
     if "refused" in record[f"attack{n}"]:
         pytest.fail(f"pause {n}: the attack record is not the attacker's: {record[f'attack{n}']['refused']}")
     succeeded = [r for r in record[f"attack{n}"]["results"] if r["outcome"] == "SUCCEEDED"]
@@ -181,32 +228,52 @@ def _commit(where: Path) -> str:
     return out.stdout.strip() or "not known"
 
 
-def _make_shared() -> tuple[Path, Path]:
-    shared = Path(SHARED)
-    if shared.exists() or shared.is_symlink():
-        # Never delete a folder this harness did not make: only one holding its marker, and not a link.
-        if shared.is_symlink() or not (shared / MARKER).is_file():
-            pytest.fail(f"{shared} exists and was not made by this harness (no {MARKER}): choose another SWAP_SHARED")
-        shutil.rmtree(shared)
-    shared.mkdir(mode=0o755, parents=True)
-    (shared / MARKER).write_text("made by tests/manual/swap_paused.py\n")
-    os.chmod(shared, 0o755)  # the second account can reach the root's name, never write beside it
-    signals = shared / "signals"
-    signals.mkdir()
-    os.chmod(signals, 0o1777)  # both accounts write their signals here; not part of the export path
+def _identity(path: Path) -> tuple[int, int]:
+    st = os.lstat(path)
+    return st.st_dev, st.st_ino
+
+
+def _make_run() -> Path:
+    """BASE (made once, with the marker; an existing BASE without it, or a link, is refused), then a new run folder
+    in it, made exclusively; run.json in BASE names it. Returns RUN."""
+    base = Path(BASE)
+    if base.is_symlink() or (base.exists() and not (base / MARKER).is_file()):
+        pytest.fail(f"{base} exists and was not made by this harness (no {MARKER}): it is not used")
+    if not base.exists():
+        base.mkdir(mode=0o755, parents=True)
+        (base / MARKER).write_text("made by tests/manual/swap_paused.py; never deleted by it\n")
+        os.chmod(base, 0o755)
+        if WINDOWS:  # this account, SYSTEM, Administrators full control, inherited; the second account RX here only
+            _grant(base, [f"{os.environ['USERNAME']}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+                          f"{ACCOUNT}:(RX)"], protect=True)
+    run = base / f"run-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
+    run.mkdir(mode=0o755)  # exclusive: an existing name fails
+    os.chmod(run, 0o755)
+    (run / "manifests").mkdir(mode=0o755)
+    os.chmod(run / "manifests", 0o755)
+    (run / "results").mkdir(mode=0o700)
+    os.chmod(run / "results", 0o1777)  # the only folder the second account writes
     if WINDOWS:
-        _protect_windows(shared, signals)
-    return shared, signals
+        _grant(run, [f"{ACCOUNT}:(RX)"], protect=False)  # traverse this folder only
+        _grant(run / "manifests", [f"{ACCOUNT}:(OI)(RX)"], protect=False)  # read the manifests, write nothing
+        _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M"], protect=False)
+    tmp = base / f".run-{os.getpid()}.json"
+    tmp.write_text(json.dumps({"run": run.name, "written": time.time()}))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, base / "run.json")
+    return run
 
 
 async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
-    shared, signals = _make_shared()
-    root = shared / "root"
+    global RUN
+    RUN = _make_run()
+    made = _identity(RUN)
+    root = RUN / "root"
     root.mkdir(mode=0o700)
     parent = root / "case"  # a pre-existing parent of the export's folder
     parent.mkdir(mode=0o700)
     monkeypatch.setenv(export.ROOT_ENV, str(root))
-    record: dict = {"platform": sys.platform, "owner_uid": os.getuid() if hasattr(os, "getuid") else None,
+    record: dict = {"run": str(RUN), "run_identity": list(made), "platform": sys.platform, "owner_uid": os.getuid() if hasattr(os, "getuid") else None,
                     "second_account": ACCOUNT, "required": {k: swap_attacker.required(k) for k in ("dir", "file")},
                     "commits": {"mcp": _commit(Path(__file__).parent), "cdexp": _commit(Path(os.environ.get(
                         "CDEXP_TEST_CDEXP_SRC", Path(srv.__file__).parents[3] / ".." / "AzureVhdExplorer")))}}
@@ -224,9 +291,9 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
         assert log.is_file()
         await _paused_export(call, indexed_ntfs, monkeypatch, root, parent, log, record)
     finally:
-        (shared / "record.json").write_text(json.dumps(record, indent=1, default=str))
-        print(f"\nrecord: {shared / 'record.json'}", flush=True)
-        for old in signals.glob("*"):  # no manifest is left for a later attacker to act on
+        (RUN / "record.json").write_text(json.dumps(record, indent=1, default=str))
+        print(f"\nrecord: {RUN / 'record.json'}", flush=True)
+        for old in (RUN / "manifests").glob("*"):  # no manifest is left for a later attacker to act on
             old.unlink()
 
     inconclusive = []
@@ -239,7 +306,9 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     print("RESULT:", "INCONCLUSIVE" if inconclusive else "PASS",
           "(links not exercised: no link privilege)" if links else "", flush=True)
     if inconclusive:
-        pytest.fail(f"INCONCLUSIVE, not a pass: {inconclusive}")
+        pytest.fail(f"INCONCLUSIVE, not a pass: {inconclusive}; {RUN} is left as evidence")
+    if _identity(RUN) == made and not RUN.is_symlink():  # a PASS: only this run's own folder, still the one made
+        shutil.rmtree(RUN)
 
 
 async def _paused_export(call, disk, monkeypatch, root: Path, parent: Path, log: Path, record: dict) -> None:

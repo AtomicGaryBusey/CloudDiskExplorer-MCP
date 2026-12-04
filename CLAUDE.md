@@ -217,7 +217,13 @@ Windows branch ran with no Python error, every operation classified with its cod
 After it: a folder opened for DELETE that is not empty (ERROR_DIR_NOT_EMPTY) counts as the right granted; the record's
 file system on Windows is GetVolumeInformationW's (fsutil needs elevation); a manifest that is not an object is waited
 past. RTX also found that on Windows any handle open inside the export folder pins the folder's and every ancestor's
-name (rename refused, error 5), which cdexp's handle-relative plan relies on. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+name (rename refused, error 5), which cdexp's handle-relative plan relies on. The Codex review of a82355e (five repairs, all made): the
+target itself is checked (a link or reparse point is not attempted; append and chmod do not follow; on Windows the
+DACL, owner and append attempts go through a handle opened on the target with only the right tested, SetSecurityInfo);
+manifests and results are separate folders (the second account reads one, writes only the other); the Windows result
+file is read through one handle (type, size, identity, owner by GetSecurityInfo, bytes); the verdict requires exactly
+the expected (target, operation) pairs, each once; a fixed base per platform, never deleted, a new run folder per run
+named in base/run.json, and the harness deletes only its own run folder, after a PASS and an identity check. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

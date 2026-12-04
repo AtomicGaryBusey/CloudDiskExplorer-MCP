@@ -7,17 +7,17 @@ a setting of the shipped server.
 
 Two scripts:
 - `tests/manual/swap_paused.py` (the engineer, as the owner's account): a pytest file run by name. It makes a
-  **disposable** root (`SHARED/root`, never the machine's real export root), runs one export to create the root's log,
+  **disposable** root (`RUN/root`, never the machine's real export root), runs one export to create the root's log,
   then a second export that it pauses twice:
   - pause 1: the export's folder is made and checked; cdexp has not been asked to write;
   - pause 2: the root log's permission recheck has passed; the log is not yet opened.
   At each pause it writes the exact targets and their types to `SHARED/signals/pauseN.json`, and waits.
 - `tests/manual/swap_attacker.py` (the second account, started by the owner): waits for each manifest, tries every
   operation on every named target directly (rename, plant a file or link beside, chmod, write into, remove), writes
-  `SHARED/signals/attackN.json` and lets the export go on. No listing and no existence check: a target missing or
+  `RUN/results/attackN.json` and lets the export go on. No listing and no existence check: a target missing or
   answered with anything but EACCES or EPERM is **inconclusive**, never a pass.
 
-The attacker only touches targets inside SHARED (each resolved through its parent); any other is "not attempted" and
+The attacker only touches targets inside RUN (each resolved through its parent, and never one that is itself a link); any other is "not attempted" and
 makes the run INCONCLUSIVE. It acts only on manifests written after it started, and stops when the harness has ended.
 It attacks the deepest targets first and, on each, the destructive operations last. The operations required of each
 target, per type and platform, are `swap_attacker.required()`, which the harness's verdict checks pair by pair:
@@ -36,11 +36,22 @@ without following a link, as a regular file owned by the second account (its uid
 (pytest), as a FAIL does: neither can read as a pass.
 
 The harness then checks that the file landed inside the intended folder with the expected hash, and that the folder's
-log and the root log hold the same, whole records. It writes everything to `SHARED/record.json`, whatever
+log and the root log hold the same, whole records. It writes everything to `RUN/record.json`, whatever
 happens: both accounts (and on Windows the second account's SID), each target's and its parent's identity, owner and
 mode (Windows: SDDL and owner SID) before and after each pause, the file system, both commits, pause and resume times,
 every attempt with its error code, the hashes and both logs. RESULT is PASS only if every target was attempted at both pauses and every attempt
 refused; FAIL if any attempt succeeded; otherwise INCONCLUSIVE.
+
+## Folders (the Codex review of a82355e)
+
+A fixed base per platform, BASE: macOS `/Users/Shared/cdexp-swap`, Linux `/tmp/cdexp-swap`, Windows
+`C:\Users\Public\cdexp-swap`. The harness makes it once, with a marker, and never deletes it; an existing BASE without
+the marker, or a link, is refused. Each run makes a new folder in it, RUN (`run-TIME-PID`, made exclusively, its
+identity recorded), and names it in `BASE/run.json`. RUN holds the disposable `root`, `manifests` (the harness's; the
+second account can only read it) and `results` (the only folder the second account can write); on Windows each gets
+an explicit access list. The attacker learns RUN from run.json, read without following a link and owned by BASE's
+owner, and acts only inside RUN, never on a target that is itself a link. The harness deletes only its own RUN, after
+checking its identity, and only after a PASS; a FAIL or INCONCLUSIVE run is left as evidence.
 
 ## Steps
 
@@ -48,16 +59,10 @@ refused; FAIL if any attempt succeeded; otherwise INCONCLUSIVE.
    that is group- or other-writable (POSIX: `chmod 777`; Windows: grant Everyone Modify) and ask for one export: it
    must be refused, naming the folder and the reason, with nothing made in it. Then a private root holding a writable
    child folder named as the export's folder would be: refused the same way.
-1. **Engineer:** pick `SHARED`, a folder that does not exist yet (macOS: `/Users/Shared/cdexp-swap`; Linux:
-   `/tmp/cdexp-swap`; Windows: `C:\Users\Public\cdexp-swap`). The harness makes it, writes a marker in it, and on a
-   later run deletes it only if that marker is there; any other existing folder is refused, never deleted. On Windows
-   it gives SHARED a protected access list (this account, SYSTEM and Administrators full control; the second account,
-   `SWAP_ACCOUNT`, default `cdexptest`, read and traverse only) and `signals` one the second account can write, and
-   records each component's access list (icacls) in place of modes.
-   Make a folder of your own for the attacker script, failing if the name is taken (macOS:
+1. **Engineer:** make a folder of your own for the attacker script, failing if the name is taken (macOS:
    `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
-   `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it: a shared,
-   world-writable folder's names can be taken first. Send the owner the step 3 command with the paths filled in.
+   `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it. Send the owner the
+   step 3 command with the paths filled in.
 2. **Owner:** make the account, named `cdexptest`.
 3. **Owner:** run the one command; it waits up to 30 minutes for the engineer's harness:
    - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
@@ -66,10 +71,11 @@ refused; FAIL if any attempt succeeded; otherwise INCONCLUSIVE.
      (PYTHON: the full path of a Python the account can run; runas asks for the new account's password and gives no
      console, so the output goes to the file.)
 4. **Engineer:** within those 30 minutes, run
-   `SWAP_SHARED=<SHARED> uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
+   `SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
    (with cdexp's test checkout set, as for the suite). It pauses twice, then prints RESULT and the record's path.
-5. **Engineer:** send the MCP principal `SHARED/record.json`, the attacker's output file and the harness's output. On
-   FAIL leave everything in place until the principal has seen it.
-6. **Owner:** delete the account. **Engineer:** delete `SHARED` and the copied script.
+5. **Engineer:** send the MCP principal `RUN/record.json`, the attacker's output file and the harness's output. On
+   FAIL or INCONCLUSIVE leave RUN in place until the principal has seen it.
+6. **Owner:** delete the account. **Engineer:** delete the copied script, and RUN if the harness kept it (links and
+   junctions first, without following them).
 
 A platform where the paused test cannot be run safely is reported as "not run", with the reason.
