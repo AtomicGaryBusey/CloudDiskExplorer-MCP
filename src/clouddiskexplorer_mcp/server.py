@@ -10396,7 +10396,9 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         data["none_found_note"] = ("no zone setting on this volume: removable media seldom keep one. Other evidence: "
                                    "exFAT entries' utc_offsets (cdexp_find utc_offset), a disc's recorded offsets "
                                    "(cdexp_volume_info), the same file on a disk whose zone is known (equal hashes, "
-                                   "compare their times), or local times written inside documents and logs")
+                                   "compare their times: cdexp_match_hashes over both disks' hashed jobs gives "
+                                   "time_offset, the minutes between them, where most matching files agree), or local "
+                                   "times written inside documents and logs")
         data.update(await _etc_doubt(disk, volume))  # round r1110, item 2: /etc/localtime may not have been read
     cautions = []
     # `use` and `caution` are this server's words: they point at findings by index and hold no text from the

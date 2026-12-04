@@ -3823,6 +3823,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     it, every r1204 ask to cdexp is answered on both sides.
     cdexp 77bd279a (r1204 section 4b): launched's ran is "yes" or "no run recorded" (was "not shown", read as hidden): the
     help says so; journal deleted_as with lifecycle_reason counts only the lifecycles kept (passed through as given).
+  - (6, part) cdexp_timezone's none_found_note names cdexp_match_hashes and its time_offset for the same file on a disk
+    whose zone is known (three runs with a FAT stick's empty timezone had not reached it). Text only, with a test.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

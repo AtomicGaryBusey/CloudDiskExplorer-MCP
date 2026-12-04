@@ -846,3 +846,21 @@ def test_forte_agent_has_help_formats_and_a_windows_triage_line():
 def test_launched_help_names_cdexps_current_words():
     # cdexp 77bd279a: ran is "yes" or "no run recorded" ("not shown" read as hidden)
     assert '"no run recorded"' in srv.ANALYSIS_HELP["launched"]
+
+
+async def test_no_zone_found_points_at_match_hashes_time_offset(call, monkeypatch):
+    # round r1204: three runs with a FAT stick's empty timezone did not reach match_hashes' time_offset
+    async def get(*segments, params=None, **_kw):
+        if segments[-1] == "timezone":
+            return {"found": []}, {}
+        if segments == ("info",):
+            return {"features": ["timezone"]}, {}
+        raise srv.CdexpApiError(404, "not_found", "x")
+
+    async def fs(*_a, **_k):
+        return "fat"
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    out = await call("cdexp_timezone", disk="ntfs", volume="0")
+    assert "cdexp_match_hashes" in out["none_found_note"] and "time_offset" in out["none_found_note"]
