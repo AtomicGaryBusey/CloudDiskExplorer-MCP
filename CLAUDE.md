@@ -3900,6 +3900,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     distinct "search_terms" on the same job: each search once, its count and first offset, no new run) and
     SEARCH_TERMS_NOTE, for any job (search_once_call, used once in eight runs, still needs this server's own run and the
     feature). 5 mutants, all killed.
+  - (5, part) launched has default columns (program, ran, last_run, last_run_from, prefetch_runs, userassist_runs,
+    bam_last, users, sources, note: its long list cells left out), and COLUMNS_DEFAULT_NOTE no longer names jump-list
+    columns only. 2 mutants, both killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

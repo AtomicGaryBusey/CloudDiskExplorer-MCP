@@ -16635,6 +16635,10 @@ COLUMNS_DEFAULT = {
     # same on every row of one user's hive, was 30% of the row data. time_is is fixed by source (EXECUTION_TIME_IS),
     # and the hives come once a page (_execution_artifacts).
     "execution": ("source", "path", "time", "run_count", "focus_count", "sha1", "user"),
+    # Round r1205, item 5: a launched page read with no columns stopped at the budget: its paths, prefetch_files,
+    # shimcache and amcache cells are long lists. Each program's verdict, last run and where it came from first.
+    "launched": ("program", "ran", "last_run", "last_run_from", "prefetch_runs", "userassist_runs", "bam_last",
+                 "users", "sources", "note"),
 }
 # cdexp's ops.run_execution: what each source's time is (its time_is, the same on every row of that source).
 EXECUTION_TIME_IS = {"userassist": "last run", "shimcache": "file last modified", "amcache": "key written",
@@ -16760,8 +16764,9 @@ def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
 
 
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
-                        "cdexp_job_status) list the others (app_id, times of the target, volume_serial, machine_id, "
-                        "...), which columns gives")
+                        "cdexp_job_status) list the others (a jump list's or shortcut's app_id, target times and "
+                        "machine_id; a launched row's paths, prefetch_files, shimcache and amcache), which columns "
+                        "gives")
 # cdexp's per-store notes that only count messages (dbx.py, mbox.py): the ones collapsed with where or columns. A
 # store not read, read in part (a size or message limit, libpff's output cap or time limit), or of an unknown kind
 # keeps its note.

@@ -1318,3 +1318,22 @@ async def test_no_distinct_call_without_repeats(call, monkeypatch, options, rows
     _job(monkeypatch, rows, "browser-history", ["browser-history"], FsVolume("ntfs"))
     srv._remember_run("1-1", "pc", "2", "browser-history", options)
     assert "search_terms_call" not in await call("cdexp_job_results", job_id="1-1")
+
+
+# -- round r1205, item 5: launched has default columns ----------------------------------------------------------------
+
+def test_launched_default_columns_are_cdexps():
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    for column in srv.COLUMNS_DEFAULT["launched"]:
+        assert f'"{column}"' in text
+    assert "paths" not in srv.COLUMNS_DEFAULT["launched"] and "prefetch_files" not in srv.COLUMNS_DEFAULT["launched"]
+
+
+async def test_a_launched_page_with_no_columns_gets_the_default(call, monkeypatch):
+    from test_round26 import _job as job26
+    row = {"program": "a.exe", "ran": "yes", "last_run": "t", "paths": ["/x/a.exe"] * 50, "prefetch_files": ["f"] * 50,
+           "sources": "prefetch", "note": None}
+    job26(monkeypatch, [row], "launched", ["launched"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["columns_default"] == ["program", "ran", "last_run", "sources", "note"]
+    assert "paths" not in out["rows"][0] and out["columns_note"] == srv.COLUMNS_DEFAULT_NOTE
