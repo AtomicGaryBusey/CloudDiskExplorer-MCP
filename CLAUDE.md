@@ -97,6 +97,9 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   bytes; Windows x64 20 passed on reruns (the Job Object path ran: cap test, CPU limit 4.7 s, nothing left), unfixed
   1.66 s, one cold-start flake on the file's first test (its 1 s also covered a cold process's first size read), now
   warmed by a literal search before the timed call.
+  Windows 11 ARM64 (RTX) at da98480 (cdexp 809d86ca): 20 passed, 0 skipped (the memory cap and the Job Object path ran),
+  about 28-29 s, peak 232 MiB commit over the whole tree; unfixed 1.784 s; no child left. V1's gate has run on all four
+  machines.
   **What bounds a regex search call with max_seconds M, started at T** (stated for the V1 handoff; one timeout around the
   whole call is not built, since it would change how partial results come back): the steps before the stream (the
   ticket's POST, search_bytes' 1-byte size read) end by T+M, given at least PRE_STREAM_MIN_SECONDS (1 s); waits for the
