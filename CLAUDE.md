@@ -137,6 +137,8 @@ inherit-only grant on the root is refused, as is one on a folder made inside it 
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
 jobs, close an inner disk, cdexp's own cache), and a test holds every tool not annotated read-only to that table.
+`SECURITY.md` is the review's proposed policy, adopted 2026-12-04 with invariants 2 (the regex deadline) and 3 (private
+export roots) brought up to date.
 
 ## CodeGraph
 

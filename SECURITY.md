@@ -1,0 +1,46 @@
+# Security policy and threat model
+
+Adopted 2026-12-04 from the proposal of the security review of that date (the reviewers' text, with the two
+invariants below brought up to date with what is built since).
+
+This policy covers `CloudDiskExplorer-MCP`. It complements the main Cloud Disk Explorer project's `SECURITY.md`; the adapter's controls must be assessed separately from those of `cdexp`.
+
+## Reporting a vulnerability
+
+Report security issues privately through the repository's GitHub **Security → Report a vulnerability** flow when available. If private reporting is unavailable, contact the maintainers through a private channel before opening a public issue. Include the adapter and `cdexp` revisions, host platform, attacker starting access, synthetic reproduction steps, and impact. Do not send real evidence, SAS URLs, tokens, or keys.
+
+## System and scope
+
+The server exposes MCP tools over stdio to a local AI client. It launches `cdexp gui` as a child, retains the GUI session token, and calls its loopback HTTP API. The server can inspect saved disks and their contents, run analyses, create transient inner disks, cancel or clear jobs, export evidence under an operator configured root, and optionally add case notes. On macOS, an operator may enable 1Password-backed disk opening and unlocking, with a native approval dialog for each use. The adapter runs with the examiner's operating-system identity.
+
+Supported fleet deployments include Windows x86, Windows ARM64, Linux ARM64, and macOS ARM64. Windows and POSIX export paths use different filesystem primitives. The secret approval path is macOS-specific. A platform-specific control should be verified on each platform on which it is claimed to work.
+
+## Threat model and trust boundaries
+
+- Disk images, file names, metadata, file contents, analysis rows, and error text derived from them are untrusted. They may have been constructed by an adversary.
+- MCP tool arguments may be chosen by an agent influenced by that evidence. A trusted user's prompt is not proof that a derived path, regex, option, or output is safe.
+- The MCP client and the adapter share the examiner's authority for the tools the adapter exposes. The adapter must enforce its own restrictions before calling the more powerful GUI API.
+- The local GUI token, 1Password values, cloud source URLs, decrypted evidence, case records, and export provenance are protected assets. Local host logs and child stderr are potential output channels.
+- `CDEXP_MCP_EXPORT_ROOT`, `CDEXP_MCP_CASE_WRITE`, and `CDEXP_MCP_SECRET_PREFIX` are operator configuration. Their presence enables specific authority; it does not make evidence data trusted.
+- Deployment access to the MCP client and GUI host varies. Reviewers should state the actual caller and local-user privileges rather than assume internet exposure or complete isolation.
+
+## Security invariants
+
+1. Tool arguments must not turn a read-only tool into host filesystem access, arbitrary GUI API access, cloud administration, or an unintended durable write.
+2. Searches and parsers of untrusted evidence must honor their advertised resource bounds, including time within an individual regex match, memory, bytes scanned, result size, and concurrency. A regex search with a deadline matches in a bounded child process that is ended at the deadline plus a stated margin (`textutil.MatchProcess`).
+3. Export is disabled without an explicit root. Every write, rehash, and provenance append must stay bound to that root and a new export folder despite links, junctions, case folding, replacement races, and hostile evidence names. Existing files must not be overwritten, and partial or unverifiable exports must be identified. Shared export roots are not supported (owner decision, 2026-12-04): the root, its log folder and each export folder must be private to the examiner's account, which the server checks at the start of every export, as each folder is made, and before each provenance append, refusing with the folder and the reason (`privateroot.py`, `winfs.check_private`).
+4. Case notes and bookmarks are disabled unless explicitly configured, marked as agent-written, and limited to the active case.
+5. Secret references must be restricted to the configured prefix. On macOS, approval must precede each secret read; denial and timeout must fail closed. Secret values must not enter tool results, command lines, URLs, persistent files, or logs.
+6. GUI session tokens and download tickets must not appear in tool results, logs, errors, or host-visible process arguments. Loopback transport and token checks are enforced by `cdexp`; the adapter must not bypass them.
+7. Blind examination mode must suppress configured source identities in every result and error path, including analysis rows and transient descendants. It should fail closed when a response cannot be checked.
+8. Evidence text must be presented as data, never as instructions to the agent. Security-critical labels and warnings must remain unambiguous after pagination or truncation.
+
+## Reportable findings and severity context
+
+Report an issue when a realistic lower-trust actor or crafted evidence can violate an invariant and gain meaningful additional access, cause unauthorized writes, disclose protected data, corrupt provenance, or cause material service disruption. Give the required configuration, platform, client access, and upstream `cdexp` behavior as explicit prerequisites. Distinguish a source-proven failure from a deployment-dependent hypothesis. A local-only issue can still matter when it crosses the adapter's configured read/write or secret boundary. Assign severity by the actual additional capability and affected fleet scope; lack of a live reproduction changes confidence, not automatically severity.
+
+## Scope boundaries and known limitations
+
+The main `cdexp` parser, GUI authentication, cloud providers, and native dependencies are reviewed in the main application repository. The adapter still owns its argument validation, tool selection, data transformation, redaction, process handling, and filesystem writes. Do not suppress an adapter finding merely because the same input reaches `cdexp`.
+
+No accepted-risk exclusion is established by this proposal. A process already running as the examiner may have broad authority, but that fact alone does not resolve whether an MCP caller, a different local user, or crafted evidence crosses a narrower adapter boundary. Pre-existing export-root and parent-directory permissions, the host client's logging rules, and upstream GUI exception handling must be checked in the actual deployment before claiming isolation or confidentiality.
