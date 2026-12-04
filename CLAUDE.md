@@ -3877,6 +3877,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     read and all of them are of LNK_ROUTINE_KINDS: Start Menu, and a new kind "program folders" (Program Files, Program
     Files (x86), ProgramData; ProgramData's Start Menu stays Start Menu). A listing not known, nothing outside Recent, or
     any other kind keeps the offer. 7 mutants, all killed.
+  - (3) CLI_WORDS reads "--clock-corrected" (cdexp's clock-changes notes name `timeline --clock-corrected`): timeline with
+    clock_corrected: true; no ready timeline call is built (a whole timeline is a large read). (4 a) In the journal,
+    deleted_as asked in columns brings name_taken_by (COLUMNS_WITH). 2 mutants, both killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

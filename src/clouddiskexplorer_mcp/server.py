@@ -16637,6 +16637,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "browser-history": {"url": ("state",)},
     # Round r1205, item 16: two runs never saw gps_edit_signs (signs that a GPS position was edited) beside the position.
     "exif": {"latitude": ("gps_edit_signs",), "longitude": ("gps_edit_signs",)},
+    # Round r1205, item 4 (a): a lifecycle's deleted_as "replaced" was read without the file that took its name.
+    "journal": {"deleted_as": ("name_taken_by",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -16657,6 +16659,8 @@ COLUMNS_ADDED_NOTES = {
     "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
                  "words searched for, the document or command named"),
+    "journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                "name_taken_by names the file that took this one's name, where deleted_as says it was replaced"),
     "exif": ("columns_added: columns not asked for, added because a column asked for is read with them: gps_edit_signs "
              "names signs that a photo's GPS position was edited after it was taken (signs, not findings)"),
 }
@@ -22059,6 +22063,9 @@ CLI_WORDS = {
     "inner:DISK_A#":"diff's \"diff what is inside it with inner:DISK_A#PATH inner:DISK_B#PATH\": cdexp_open_inner on "
                      "each side's image (the disk and volume of A with A's path, then other_disk and other_volume with "
                      "B's), then cdexp_run_analysis diff with the two inner disks",
+    # Round r1205, item 3: five runs read clock-changes' "timeline --clock-corrected" as not offered here.
+    "--clock-corrected": "\"timeline --clock-corrected\": cdexp_run_analysis timeline with options clock_corrected: "
+                         "true (NTFS; times written on a fast clock moved back by its jumps, an estimate)",
 }
 
 

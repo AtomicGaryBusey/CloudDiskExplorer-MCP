@@ -1120,3 +1120,19 @@ async def test_lnk_all_is_held_back_only_for_routine_shortcuts(monkeypatch, path
 def test_program_folders_are_their_own_kind():
     assert srv._lnk_kinds([PROGRAM, "/Program Files (x86)/B/b.lnk"]) == {"program folders": 2}
     assert srv._lnk_kinds([START]) == {"Start Menu": 1}  # ProgramData's Start Menu is the Start Menu
+
+
+def test_clock_corrected_is_translated():
+    # round r1205, item 3; the words are cdexp's clock-changes note's
+    note = ("in it was written on the fast clock (`timeline --clock-corrected` corrects those)")
+    assert srv._cli_words({"notes": [note]}) == [srv.CLI_WORDS["--clock-corrected"]]
+    assert "clock_corrected: true" in srv.CLI_WORDS["--clock-corrected"]
+    assert "--clock-corrected" in (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+
+
+def test_journal_deleted_as_brings_name_taken_by():
+    # round r1205, item 4 (a)
+    assert srv.COLUMNS_WITH["journal"] == {"deleted_as": ("name_taken_by",)}
+    assert "name_taken_by" in srv.COLUMNS_ADDED_NOTES["journal"]
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    assert '"deleted_as"' in text and '"name_taken_by"' in text
