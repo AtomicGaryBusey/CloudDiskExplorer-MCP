@@ -1088,3 +1088,35 @@ async def test_an_exif_page_with_latitude_shows_gps_edit_signs(call, monkeypatch
     out = await call("cdexp_job_results", job_id="1-1", columns=["file", "latitude"])
     assert out["columns_added"] == ["gps_edit_signs"] and out["rows"][0]["gps_edit_signs"] == "x"
     assert out["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["exif"]
+
+
+# -- round r1205, item 1: lnk all is not offered where its other shortcuts are only Start Menu or program ones ---------
+
+LNK_ALL = {"disk": "pc", "volume": "1", "kind": "lnk", "options": {"all": True}}
+START = "/ProgramData/Microsoft/Windows/Start Menu/Programs/App.lnk"
+PROGRAM = "/Program Files/App/Uninstall.lnk"
+RECENT = "/Users/a/AppData/Roaming/Microsoft/Windows/Recent/x.lnk"
+
+
+@pytest.mark.parametrize("paths, held", [
+    ([START, PROGRAM, RECENT], True),
+    ([START], True),
+    ([START, "/Users/a/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/q.lnk"], False),
+    ([START, "/Users/a/Documents/odd.lnk"], False),  # other
+    ([START, "/Users/a/Desktop/d.lnk"], False),  # Desktop, where the default does not read it
+    ([RECENT], False),  # nothing outside Recent: not decided here
+    (None, False),  # the listing is not known
+])
+async def test_lnk_all_is_held_back_only_for_routine_shortcuts(monkeypatch, paths, held):
+    async def listing(_d, _v):
+        return paths
+
+    monkeypatch.setattr(srv, "_lnk_listing", listing)
+    monkeypatch.setattr(srv, "_lnk_wide_default", [])
+    assert await srv._not_worth_offering(LNK_ALL) is held
+    assert await srv._not_worth_offering({**LNK_ALL, "options": {}}) is False  # only the all call
+
+
+def test_program_folders_are_their_own_kind():
+    assert srv._lnk_kinds([PROGRAM, "/Program Files (x86)/B/b.lnk"]) == {"program folders": 2}
+    assert srv._lnk_kinds([START]) == {"Start Menu": 1}  # ProgramData's Start Menu is the Start Menu

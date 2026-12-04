@@ -3872,6 +3872,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     columns), with its columns_added note. (17) The journal help says keep_unresolved needs under (without it, it is
     left out, as KEEP_UNRESOLVED_IGNORED_NOTE says). (12) Checked: CLI_WORDS already reads "/api/disks/". 3 mutants,
     all killed.
+  - (1) lnk all (offered 10 times, taken 0: each run declined it as Start Menu or program items) is held back
+    (`_not_worth_offering`, so from next_calls and offered_not_run) where the index lists shortcuts the default does not
+    read and all of them are of LNK_ROUTINE_KINDS: Start Menu, and a new kind "program folders" (Program Files, Program
+    Files (x86), ProgramData; ProgramData's Start Menu stays Start Menu). A listing not known, nothing outside Recent, or
+    any other kind keeps the offer. 7 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

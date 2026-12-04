@@ -4565,6 +4565,13 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
                 return False
             copy, now = await _sticky_files(disk, volume), await _sticky_files(disk, live)
             return copy is None or now is None or copy == now
+        if kind == "lnk" and (arguments.get("options") or {}).get("all") is True:
+            # Round r1205, item 1: lnk all was offered 10 times and taken 0; each run declined it because the other
+            # shortcuts were Start Menu or program items. Held back where the index lists every .lnk the default does
+            # not read under those folders only; a listing not known, or any other kind of shortcut, keeps it.
+            paths = await _lnk_listing(disk, volume)
+            kinds = set(_lnk_kinds(paths)) if paths is not None else set()
+            return bool(kinds) and kinds <= LNK_ROUTINE_KINDS
     except Exception:  # noqa: BLE001 - a pointer only: offered as before
         return False
     return False
@@ -15135,7 +15142,11 @@ _LNK_RECENT = re.compile(r"/(?:users/[^/]+/appdata/roaming/microsoft/(?:windows|
                          r"|documents and settings/[^/]+/(?:recent|application data/microsoft/office/recent))/[^/]+\.lnk")
 LNK_FOLDER_KINDS = (("Desktop", "/desktop/"), ("Start Menu", "/start menu/"),
                     ("network shortcuts (NetHood)", ("/nethood/", "/network shortcuts/")),
-                    ("Quick Launch and taskbar", "/quick launch/"))
+                    ("Quick Launch and taskbar", "/quick launch/"),
+                    ("program folders", ("/program files/", "/program files (x86)/", "/programdata/")))
+# Round r1205, item 1: the kinds whose shortcuts alone make lnk all not worth offering: installers' menu and program
+# links, which every run declined as already known.
+LNK_ROUTINE_KINDS = frozenset({"Start Menu", "program folders"})
 LNK_KINDS_WORDS = "; the shortcuts it adds, by folder: {kinds}"
 
 
