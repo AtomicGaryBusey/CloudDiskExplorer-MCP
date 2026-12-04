@@ -4476,7 +4476,7 @@ async def test_job_results_where_tests_exactly_and_by_range(call, monkeypatch):
     assert await _where(call, {"time": {"not": "2008-05"}}) == []  # a null cell passes no not (round 16)
     assert await _where(call, {"event_id": {"eq": 1102, "not": "x"}, "channel": "system"}) == [
         i for i in exact if i % 2]  # every test, and every column, must hold
-    for bad in ({}, {"eq": 1, "regex": "x"}, {"gte": True}, {"in": []}, {"in": list(range(101))}):
+    for bad in ({}, {"eq": 1, "glob": "x"}, {"gte": True}, {"in": []}, {"in": list(range(101))}):
         with pytest.raises(ToolFailed):
             await call("cdexp_job_results", job_id="1-1", where={"n": bad})
 

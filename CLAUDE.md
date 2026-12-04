@@ -3747,8 +3747,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     data_offset as @N: cdexp decoded the file's text as a directory entry) adds FAT_AT_NOTE in cdexp_errors
     (`_fat_at_note`): @N there is a directory entry's byte offset; a recovered file's bytes are read with
     cdexp_read_bytes, cdexp_hash_range or cdexp_export_range at its data_offset. 5 mutants, all killed.
+  - (12) where `regex` and `not_regex` (one Python regular expression each, 1 to 1024 characters, compiled when the where
+    is checked and refused in fixed words if it does not compile; `_where_regex`, cached): the cell's text as written
+    (a list or object as its JSON) is searched, ignoring case unless case_sensitive; a null cell passes neither, and
+    exists: false still goes alone. test_tools' example of an unknown where key was "regex": now "glob", and
+    test_round17's three expected error texts list the two new tests (the first full run, 3 failed; not committed). 9 mutants, all
+    killed after one got a case (casefold's ß). whole_word was not added: regex's \b says it.
   - Not done: (14) a narrowed hashed diff leaving out the largest file (needs every file's size, which a capped find
-    does not give); (12) where regex and whole_word; (16) the smaller items.
+    does not give); (16) the smaller items.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

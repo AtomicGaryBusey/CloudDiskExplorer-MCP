@@ -19551,18 +19551,22 @@ class WhereTest(BaseModel):
     # Round r1112, item 4: {"not": "user=root"} also dropped a line holding USER=root, the one that mattered. True
     # compares this object's text as written; the default ignores case, as before.
     case_sensitive: StrictBool | None = None
+    # Round r1203, item 12: auth.log filtered with long not lists (three runs), and any "tor" matched Store and Update.
+    # A regular expression (Python's re) the cell's text matches, or not, ignoring case unless case_sensitive.
+    regex: WhereText | None = None
+    not_regex: WhereText | None = None
 
     @model_validator(mode="after")
     def _some_test(self) -> WhereTest:
         if all(v is None for v in (self.eq, self.in_, self.gte, self.gt, self.lte, self.lt, self.not_, self.prefix,
                                    self.not_prefix, self.not_in, self.contains, self.not_contains, self.any_,
-                                   self.exists)):
+                                   self.exists, self.regex, self.not_regex)):
             raise ValueError("a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix, not_in, "
-                             "contains, not_contains, any or exists (case_sensitive goes with them)")
+                             "contains, not_contains, any, regex, not_regex or exists (case_sensitive goes with them)")
         if self.exists is False and any(v is not None for v in (self.eq, self.in_, self.gte, self.gt, self.lte,
                                                                  self.lt, self.not_, self.prefix, self.not_prefix,
                                                                  self.not_in, self.contains, self.not_contains,
-                                                                 self.any_)):
+                                                                 self.any_, self.regex, self.not_regex)):
             raise ValueError("exists: false matches null cells only, which pass no other test: give it alone")
         return self
 
@@ -19592,7 +19596,7 @@ def _where_schema() -> dict[str, Any]:
 
 
 WHERE_TESTS = ("eq", "in", "not_in", "gte", "gt", "lte", "lt", "not", "prefix", "not_prefix", "contains",
-               "not_contains", "any", "exists", "case_sensitive")
+               "not_contains", "any", "regex", "not_regex", "exists", "case_sensitive")
 
 
 def _is_value(v: Any) -> bool:  # what eq and in's items take (WhereValue)
@@ -19665,6 +19669,16 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
         for key, (ok, message) in WHERE_CHECKS.items():
             if test.get(key) is not None and not ok(test[key]):
                 raise _option_error(f"where {column}: {message}", test[key])
+        for key in ("regex", "not_regex"):  # round r1203, item 12
+            if test.get(key) is None:
+                continue
+            if not _is_text(test[key]):
+                raise _option_error(f"where {column}: `{key}` takes a regular expression of 1 to 1024 characters",
+                                    test[key])
+            try:
+                _where_regex(test[key], not test.get("case_sensitive"))
+            except re.error:
+                raise ToolError(f"where {column}: `{key}` is not a regular expression Python reads") from None
         try:
             tests[column] = WhereTest.model_validate(test)
         except ValidationError as exc:  # the model's own rules: a test given, exists: false alone
@@ -19762,7 +19776,18 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
     for bound, holds in ((test.gte, (0, 1)), (test.gt, (1,)), (test.lte, (-1, 0)), (test.lt, (-1,))):
         if bound is not None and _ordered(cell, bound) not in holds:
             return False
+    if test.regex is not None or test.not_regex is not None:  # round r1203, item 12: the text as written
+        raw = _cell_text(cell, False)
+        if test.regex is not None and not _where_regex(test.regex, fold).search(raw):
+            return False
+        if test.not_regex is not None and _where_regex(test.not_regex, fold).search(raw):
+            return False
     return test.not_ is None or not any(folded(v) in text for v in _listed(test.not_))
+
+
+@functools.lru_cache(maxsize=64)
+def _where_regex(pattern: str, fold: bool) -> re.Pattern[str]:
+    return re.compile(pattern, re.IGNORECASE if fold else 0)
 
 
 def _listed(value: Any) -> list[Any]:
@@ -19845,7 +19870,8 @@ async def cdexp_job_results(
             "(or a list) with none (ignoring case); {\"contains\": V}: on a list column (journal reasons) an element equal to V, on a text "
             "column V inside the text, ignoring case (a list: each one), {\"not_contains\": V} neither (a list: none "
             "of them); {\"any\": [\"A\", \"B\"]} contains "
-            "any of these texts, ignoring case (a list column: an element containing one); {\"exists\": true} not null, "
+            "any of these texts, ignoring case (a list column: an element containing one); {\"regex\": \"tor\\\\b\"} "
+            "the text matches a Python regular expression, {\"not_regex\": ...} it does not; {\"exists\": true} not null, "
             "{\"exists\": false} null or absent; {\"case_sensitive\": true} beside them compares that object's text as written "
             "(every test ignores case otherwise). A number or true/false alone is eq ({\"event_id\": 1}). A null cell "
             "passes only exists: false, never not, not_prefix, not_in or not_contains. Example: {\"event_id\": "

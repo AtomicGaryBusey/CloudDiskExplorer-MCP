@@ -520,3 +520,42 @@ async def test_an_at_offset_read_as_a_directory_on_fat_says_what_at_n_is(call, m
     with pytest.raises(Exception) as failed:
         await call("cdexp_read_file", disk="ntfs", volume="0", path=path)
     assert (srv.FAT_AT_NOTE in str(failed.value)) == said and srv.IS_DIRECTORY_NOTE in str(failed.value)
+
+
+# -- 12: where regex and not_regex -------------------------------------------------------------------------------------
+
+LOG = [{"line": "Accepted password for root from 10.0.0.5"}, {"line": "pam_unix(sshd:session): session opened"},
+       {"line": "Failed password for invalid user tor from 1.2.3.4"}, {"line": "Microsoft.Store update"},
+       {"line": None}]
+
+
+@pytest.mark.parametrize("test, kept", [
+    ({"regex": r"\btor\b"}, [2]),
+    ({"regex": r"\bTOR\b", "case_sensitive": True}, []),
+    ({"regex": r"\bTOR\b"}, [2]),
+    ({"not_regex": r"^(pam_unix|Microsoft)"}, [0, 2]),
+    ({"regex": r"password", "not_regex": r"invalid"}, [0]),
+])
+def test_regex_and_not_regex(test, kept):
+    tests = srv._where_tests({"line": test})
+    assert [i for i, row in enumerate(LOG) if srv._passes(row["line"], tests["line"])] == kept
+
+
+@pytest.mark.parametrize("test, words", [({"regex": "("}, "not a regular expression"),
+                                         ({"not_regex": ""}, "1 to 1024"), ({"regex": 3}, "1 to 1024"),
+                                         ({"regex": "x", "exists": False}, "give it alone")])
+def test_a_bad_regex_is_refused_in_words(test, words):
+    with pytest.raises(srv.ToolError, match=words):
+        srv._where_tests({"line": test})
+
+
+async def test_where_regex_on_a_job(call, monkeypatch):
+    _job(monkeypatch, LOG, "text-logs", ["text-logs"], FsVolume("ext"))
+    out = await call("cdexp_job_results", job_id="1-1", where={"line": {"regex": r"\btor\b"}})
+    assert [r["line"] for r in out["rows"]] == [LOG[2]["line"]] and out["matched"] == 1
+
+
+def test_a_regex_reads_the_text_as_written():
+    # casefold turns ß into ss: the regex is matched against the cell as written, with IGNORECASE
+    tests = srv._where_tests({"name": {"regex": "^Straße$"}})
+    assert srv._passes("Straße", tests["name"]) and srv._passes("STRAßE", tests["name"])
