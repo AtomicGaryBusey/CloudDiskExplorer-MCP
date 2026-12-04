@@ -29,6 +29,22 @@ evaluation; tier 1 (macOS and Windows 11 x64) must pass before a build is named,
 reports after. The steps and each build's record (what was verified where, and which cdexp it was tested against) are in
 `docs/stable-builds.md`. It mirrors cdexp's own named builds.
 
+**Deployment (owner decisions, 2026-12-04, with cdexp's session):** every machine, the Mac included for the owner's
+own use, runs two stable checkouts (cdexp-stable, mcp-stable) at a pair of tags, both **signed with the cdexp release
+key** (an Ed25519 SSH key; private half in 1Password, Agents vault, item cdexp-release-signing; public half and
+`allowed_signers` in `release/`, fingerprint SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU) and verified with
+`git tag -v` before use. The server is registered by its venv's entry point (`.venv/bin/clouddiskexplorer-mcp`, the
+`.exe` on Windows), not `uv run`, which syncs on every start. `cdexp_server_info` gives `mcp_server` (version, commit,
+mcp-stable-* tag at HEAD, dirty; read once per process from the server's checkout; 7 mutants, all killed after one got a
+case), which the post-install check compares. The procedure, with the Windows notes from x64 and RTX, is
+`docs/deployment.md`; README's Setup points to it.
+
+**The team (owner decision, 2026-12-04):** `TEAM.md` at the root of the cdexp repository (`~/AzureVhdExplorer/TEAM.md`,
+the cdexp principal's to edit) names this session principal for the MCP server (its repository, evaluation rounds and
+`mcp-stable-*` names) and one platform engineer per machine for both products: Cloud Disk Explorer (Windows x86), tier 1;
+Cloud Disk Explorer (RTX Windows ARM64) and Cloud Disk Explorer (ZGX Linux ARM64), tier 2. They test the MCP server, own
+its deployment on their machines, and report MCP findings here.
+
 ## CodeGraph
 
 This project has a CodeGraph index (`.codegraph/`, created 2026-10-21). Query it before grep or Read, with

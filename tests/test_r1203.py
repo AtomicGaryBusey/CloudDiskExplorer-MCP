@@ -1488,3 +1488,78 @@ async def test_no_stream_note_for_another_error(call, monkeypatch):
     monkeypatch.setattr(srv.client, "post", post)
     out = await call("cdexp_read_files", disk="ntfs", volume="0", paths=["/a.txt:Zone.Identifier"])
     assert "error" in out["items"][0] and "stream_note" not in out["items"][0]
+
+
+# -- owner decision 2026-12-04: cdexp_server_info names this MCP server's own build -------------------------------------
+
+async def test_mcp_build_from_this_checkout(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(srv, "_mcp_build", {})
+    out = await srv._mcp_server_build()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    assert out["commit"] == head and out["version"] == importlib_version() and isinstance(out["dirty"], bool)
+
+
+def importlib_version():
+    import importlib.metadata
+    return importlib.metadata.version("clouddiskexplorer-mcp")
+
+
+@pytest.mark.parametrize("tags, tag", [("mcp-stable-20261204\nv1", "mcp-stable-20261204"),
+                                       ("mcp-stable-20261204\nmcp-stable-20261204b", "mcp-stable-20261204b"),
+                                       ("stable-20261204\nmcp-stable-x", None), ("", None)])
+async def test_mcp_build_reads_only_mcp_stable_tags(monkeypatch, tags, tag):
+    async def git(*args):
+        return {"rev-parse": "a" * 40, "tag": tags, "status": ""}[args[0]]
+
+    monkeypatch.setattr(srv, "_mcp_build", {})
+    monkeypatch.setattr(srv, "_git", git)
+    out = await srv._mcp_server_build()
+    assert out["tag"] == tag and out["commit"] == "a" * 40 and out["dirty"] is False
+
+
+async def test_mcp_build_without_git_is_null(monkeypatch):
+    async def git(*args):
+        return None
+
+    monkeypatch.setattr(srv, "_mcp_build", {})
+    monkeypatch.setattr(srv, "_git", git)
+    out = await srv._mcp_server_build()
+    assert out["commit"] is None and out["tag"] is None and out["dirty"] is None
+
+
+async def test_mcp_build_refuses_a_commit_that_is_not_one(monkeypatch):
+    async def git(*args):
+        return {"rev-parse": "not a commit", "tag": "", "status": " M x"}[args[0]]
+
+    monkeypatch.setattr(srv, "_mcp_build", {})
+    monkeypatch.setattr(srv, "_git", git)
+    out = await srv._mcp_server_build()
+    assert out["commit"] is None and out["dirty"] is True
+
+
+async def test_server_info_carries_mcp_server(call, monkeypatch):
+    async def get(*segments, params=None, **_k):
+        return {"version": "1", "features": []}, {}
+
+    async def build():
+        return {"version": "0.1.0", "commit": "b" * 40, "tag": None, "dirty": False}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_mcp_server_build", build)
+    out = await call("cdexp_server_info")
+    assert out["mcp_server"] == {"version": "0.1.0", "commit": "b" * 40, "tag": None, "dirty": False}
+
+
+async def test_mcp_build_is_read_once(monkeypatch):
+    calls = []
+
+    async def git(*args):
+        calls.append(args[0])
+        return {"rev-parse": "c" * 40, "tag": "", "status": ""}[args[0]]
+
+    monkeypatch.setattr(srv, "_mcp_build", {})
+    monkeypatch.setattr(srv, "_git", git)
+    await srv._mcp_server_build()
+    await srv._mcp_server_build()
+    assert len(calls) == 3

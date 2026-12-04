@@ -23,14 +23,23 @@ The same as cdexp's:
    suite, as in CLAUDE.md's "Overnight item h"), stating the Mac's own counts and time at that commit and the cdexp
    commit or stable tag it was tested against.
 3. **The verdict.** A tier-1 run passes with 0 failed and 0 errors, each skip having its known reason (Windows: the
-   symbolic-link tests without Developer Mode, the POSIX-only stand-ins, the POSIX shell harness).
+   symbolic-link tests without Developer Mode, the POSIX-only stand-ins, the POSIX shell harness), and with a passed
+   count near the Mac's. Without cdexp or its fixtures (`CDEXP_MCP_CDEXP`, `CDEXP_FIXTURES`, or the pin's
+   `CDEXP_TEST_CDEXP_SRC`) conftest skips every test, so such a run looks green and tests nothing: it is no pass. The
+   report names the cdexp commit the run used.
 4. **The name.** When both tier-1 platforms pass, this session names the build `mcp-stable-YYYYMMDD` (a letter after
-   it for a second one the same day): it adds the record below, tags the commit with an annotated tag of that name,
-   and pushes both to `origin` (which pushes to Hobby Forgejo and GitHub).
+   it for a second one the same day): it adds the record below, tags the commit with a tag of that name **signed with
+   the cdexp release key** (owner decision, 2026-12-04), and pushes both to `origin` (Hobby Forgejo and GitHub).
+   Signing, as cdexp's `tools/release.py` does it, with nothing written to disk or to git config: start a throwaway
+   ssh-agent; pipe `op-agents read "op://Agents/cdexp-release-signing/private key?ssh-format=openssh"` into
+   `ssh-add -q -` with that agent's `SSH_AUTH_SOCK`; check with `ssh-add -L` that it holds the key
+   `release/release-key.pub` names; `git -c gpg.format=ssh -c user.signingkey=release/release-key.pub tag -s TAG
+   COMMIT -m MESSAGE`; kill the agent. Then check it: `git -c gpg.format=ssh -c
+   gpg.ssh.allowedSignersFile=release/allowed_signers tag -v TAG` prints `Good "git" signature for cdexp-release`.
 5. **Tier 2.** RTX (Windows 11 ARM64) and the Linux ARM64 session run the named build and report; their results are
    added to its record.
 6. **Using it.** A platform session deploys the newest `mcp-stable-*` tag, with the cdexp build its record names (a
-   cdexp `stable-*` tag where there is one), and an evaluation round pins both.
+   cdexp `stable-*` tag where there is one), as [deployment.md](deployment.md) says; an evaluation round pins both.
 
 ## The record of each named build
 

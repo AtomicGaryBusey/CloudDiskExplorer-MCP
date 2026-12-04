@@ -38,6 +38,11 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 
 ## Setup
 
+**A machine that runs this server for its agents** installs a named stable build, verified, as
+[docs/deployment.md](docs/deployment.md) says: two stable checkouts (cdexp and this server, at signed tags), the
+server started by its venv's entry point, and the checks after each install or update. What follows is the
+development setup, from a checkout of main.
+
 ```sh
 cd ~/CloudDiskExplorer-MCP
 uv sync

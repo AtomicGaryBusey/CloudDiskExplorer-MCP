@@ -1105,6 +1105,42 @@ async def _with_job(response: Any) -> Any:
 
 # -- disks ------------------------------------------------------------------------------------
 
+# Owner decision (2026-12-04, deployment procedure): which MCP build answers, beside cdexp's. Read from this server's
+# own checkout once per process: version (the package's), commit (40 hex digits), tag (an mcp-stable-* tag at HEAD,
+# else null) and dirty (tracked files changed). Each is null where it cannot be told (no git, not a checkout).
+MCP_TAG = re.compile(r"mcp-stable-\d{8}[a-z]?")
+_mcp_build: dict[str, Any] = {}
+
+
+async def _git(*args: str) -> str | None:
+    """git's stdout, stripped, run in this package's folder within 5 s; None on any failure."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git", "-C", str(Path(__file__).resolve().parent), *args,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 5)
+    except (OSError, TimeoutError, asyncio.TimeoutError):
+        return None
+    return out.decode("utf-8", "replace").strip() if proc.returncode == 0 else None
+
+
+async def _mcp_server_build() -> dict[str, Any]:
+    if not _mcp_build:
+        try:
+            version: str | None = importlib.metadata.version("clouddiskexplorer-mcp")
+        except importlib.metadata.PackageNotFoundError:
+            version = None
+        commit = await _git("rev-parse", "HEAD")
+        tags = await _git("tag", "--points-at", "HEAD")
+        status = await _git("status", "--porcelain", "--untracked-files=no")
+        _mcp_build.update(
+            version=version,
+            commit=commit if commit is not None and _COMMIT.fullmatch(commit) else None,
+            tag=max((t for t in (tags or "").splitlines() if MCP_TAG.fullmatch(t)), default=None),
+            dirty=None if status is None else bool(status))
+    return dict(_mcp_build)
+
+
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_server_info() -> dict[str, Any]:
@@ -1112,7 +1148,7 @@ async def cdexp_server_info() -> dict[str, Any]:
     (find_limit, ls_limit); missing_readers: the optional readers this cdexp install lacks, and what it reads less
     without each. build (cdexp info-build): the exact version and whether the build had uncommitted changes
     (dirty). case_open (cdexp case-status): whether a case is open, so that what is read here is recorded in its
-    examination record."""
+    examination record. mcp_server: this MCP server's own version, commit, mcp-stable-* tag and dirty."""
     data, _ = await client.get("info")
     out = {k: data.get(k) for k in ("version", "find_limit", "ls_limit")}
     # Backlog item 65 (cdexp 452ecab, feature info-commit): the commit cdexp runs from, 40 hex digits, or null for an
@@ -1131,6 +1167,7 @@ async def cdexp_server_info() -> dict[str, Any]:
     out.update(_build_info(data))
     if isinstance(features, list) and CASE_FEATURE in features:
         out.update(await _case_open(features))
+    out["mcp_server"] = await _mcp_server_build()
     return out
 
 
