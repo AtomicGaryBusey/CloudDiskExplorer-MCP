@@ -5598,6 +5598,31 @@ NO_DELETED_XFS_NOTE = NO_DELETED_NOTE + ("; on XFS, cdexp_run_analysis kind xfs-
 NO_DELETED_XFS_LS = ("; cdexp_ls of a folder also lists the deleted names left in its directory blocks, after its "
                      "indexed entries (a folder kept in its inode keeps none)")
 # NTFS lists deleted entries from MFT records not in use, but a deleted file's record is soon reused (round 16).
+# Round r1203, item 13: three runs met an empty deleted "only" find on NTFS where the deletions were in the change journal,
+# and the note named the journal without a call. read_with is that call: the journal with lifecycles (each file that had
+# a matching name, its whole history, the delete included) and the find's own name pattern (and under), where cdexp
+# declares journal-lifecycles. Not for "*" (a whole journal, which the cost gate refuses first) or a pattern holding
+# [ or ] (find reads them literally, the journal's name with fnmatch as a class).
+JOURNAL_FOR_DELETED_WHY = ("the change journal names files whose MFT records are gone: one row per file whose name "
+                           "matched, with its names, times and how it was deleted")
+
+
+async def _journal_for_deleted(disk: str, volume: str, pattern: str, under: str) -> dict[str, Any]:
+    if not pattern or pattern.strip("*") == "" or any(c in pattern for c in "[]"):
+        return {}
+    try:
+        if not await _declared(JOURNAL_LIFECYCLES_FEATURE):
+            return {}
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    options: dict[str, Any] = {"name": pattern, "lifecycles": True}
+    if under.strip("/") and await _declared(JOURNAL_UNDER_FEATURE):  # else the name alone: wider, never narrower
+        options["under"] = "/" + under.strip("/")
+    return {"read_with": {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume,
+                                                                      "kind": "journal", "options": options},
+                          "why": JOURNAL_FOR_DELETED_WHY}}
+
+
 NO_DELETED_NTFS_NOTE = ("no MFT record not in use matches: a deleted file's record is often reused soon after, which "
                         "leaves no deleted entry to find. cdexp_run_analysis kind journal ($UsnJrnl: FILE_DELETE and "
                         "rename records name files whose records are gone) and index-slack (names left in directory "
@@ -5736,6 +5761,7 @@ async def cdexp_find(
                                   else NO_DELETED_NOTE)
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
         result["deleted_note"] = NO_DELETED_NTFS_NOTE
+        result.update(await _journal_for_deleted(disk, volume, pattern, under))  # round r1203, item 13
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
     if not _excludes(exclude) and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "

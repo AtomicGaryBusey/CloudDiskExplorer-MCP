@@ -388,3 +388,45 @@ def test_the_skipped_call_reads_at_most_a_page_limit():
     call = srv._skipped_call("1-1", {"where": {"a": 1}}, srv.RESULT_MAX + 5, 40, 100)
     assert call["arguments"] == {"job_id": "1-1", "where": {"a": 1}, "offset": 0, "limit": srv.RESULT_MAX,
                                  "rows_from": 40, "max_cell_chars": 100}
+
+
+# -- 13: an empty deleted "only" find on NTFS points at the journal ---------------------------------------------------
+
+def _empty_ntfs_find(monkeypatch, features):
+    from test_round26 import _features
+
+    async def select(*args, **kwargs):
+        return [], False, True
+
+    async def fs(*_a, **_k):
+        return "ntfs"
+
+    async def unread(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(srv, "_select", select)
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    monkeypatch.setattr(srv, "_not_read", unread)
+    _features(monkeypatch, features)
+
+
+@pytest.mark.parametrize("features, under, sent", [
+    ([srv.JOURNAL_LIFECYCLES_FEATURE, srv.JOURNAL_UNDER_FEATURE], "Users/a/", "/Users/a"),
+    ([srv.JOURNAL_LIFECYCLES_FEATURE], "/Users/a", None),  # no journal-under: the name alone
+    ([srv.JOURNAL_LIFECYCLES_FEATURE, srv.JOURNAL_UNDER_FEATURE], "/", None)])
+async def test_an_empty_deleted_find_gives_the_journal_call(call, monkeypatch, features, under, sent):
+    _empty_ntfs_find(monkeypatch, features)
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*.pf", deleted="only", under=under)
+    assert out["deleted_note"] == srv.NO_DELETED_NTFS_NOTE
+    options = out["read_with"]["arguments"]["options"]
+    assert out["read_with"]["arguments"]["kind"] == "journal" and options["name"] == "*.pf" and options["lifecycles"]
+    assert options.get("under") == sent
+
+
+@pytest.mark.parametrize("pattern, features", [("*", [srv.JOURNAL_LIFECYCLES_FEATURE]),
+                                               ("[x].doc", [srv.JOURNAL_LIFECYCLES_FEATURE]),
+                                               ("*.pf", [])])
+async def test_no_journal_call_where_it_would_not_be_the_same_search(call, monkeypatch, pattern, features):
+    _empty_ntfs_find(monkeypatch, features)
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern=pattern, deleted="only")
+    assert "read_with" not in out and out["deleted_note"] == srv.NO_DELETED_NTFS_NOTE

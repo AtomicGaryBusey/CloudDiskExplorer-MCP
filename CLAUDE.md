@@ -3733,6 +3733,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     to the job there too; that run's job was still running when the call returned); (15) a run of evtx on an XP
     volume already turns cdexp_network's DHCP offer into read_instead with XP_WHERE (the runs called the network
     first).
+  - (13) cdexp_find with deleted "only" that finds nothing on NTFS gives, beside NO_DELETED_NTFS_NOTE, `read_with`: the
+    journal with lifecycles and the find's own name pattern (and under, normalised, where cdexp declares journal-under),
+    where cdexp declares journal-lifecycles; never for "*" (a whole journal) or a pattern holding [ or ] (the journal
+    reads it as a class). 7 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
