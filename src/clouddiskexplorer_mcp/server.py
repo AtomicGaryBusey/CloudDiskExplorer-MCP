@@ -19924,7 +19924,8 @@ async def cdexp_job_results(
             # Round r1110b, item 1: offset_ignored (round r1109, item 6) confused agents in 4 of its 5 firings again;
             # their offsets were another where's next_offset or a guess within a narrowed where, and every log asked
             # for the offset to apply to the matches. It does, as in round r1104, and says first what it skipped.
-            skipped = {"skipped_matches": offset, "offset_where_note": OFFSET_WHERE_NOTE.format(offset=offset)}
+            skipped = {"skipped_matches": offset, "offset_where_note": OFFSET_WHERE_NOTE.format(offset=offset),
+                       "skipped_call": _skipped_call(job_id, asked, offset, rows_from, max_cell_chars)}
     if scan:
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
@@ -21114,6 +21115,24 @@ OFFSET_WHERE_NOTE = ("offset {offset} counts this where's matching rows, not the
                      "first {offset} matches (skipped_matches), and no earlier call of this where (this job, where and "
                      "rows_from) gave that offset. Offset 0 starts at the first match; page on with this page's "
                      "next_offset. To start from a row's place in the job, pass it as rows_from, not offset")
+# Round r1203, item 8: three runs changed a where and kept an offset; the note said what was skipped, and the agent had to
+# build the call that reads it. skipped_call is that call: the same where (and columns, rows_from, max_cell_chars,
+# rows_as), from match 0, for the matches skipped (at most RESULT_MAX; its own next_page goes on).
+def _skipped_call(job_id: str, asked: dict[str, Any], skipped: int, rows_from: int,
+                  max_cell_chars: int | None) -> dict[str, Any]:
+    arguments: dict[str, Any] = {"job_id": job_id, "where": json.loads(json.dumps(asked.get("where")))}
+    if asked.get("columns"):
+        arguments["columns"] = list(asked["columns"])
+    arguments["offset"], arguments["limit"] = 0, min(skipped, RESULT_MAX)
+    if rows_from:
+        arguments["rows_from"] = rows_from
+    if max_cell_chars is not None:
+        arguments["max_cell_chars"] = max_cell_chars
+    if asked.get("rows_as") == "table":
+        arguments["rows_as"] = "table"
+    return {"tool": "cdexp_job_results", "arguments": arguments}
+
+
 # Round r1104, item 5, and round r1109, item 6: how many rows each where (per job and rows_from) was seen to match.
 # An offset below it was chosen from that where's own paging (every next_offset is below the count) or its count.
 WHERE_PAGES_MAX = 1000

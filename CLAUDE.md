@@ -3726,6 +3726,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     raw bytes, cdexp_read_bytes), and cdexp_ls's and cdexp_find's notes, cdexp_job_status and the started result of
     cdexp_run_analysis (their rows_here: a recycle-bin row's "read it with -v LABEL@vssN") give `notes_here` as job
     pages do. 5 mutants, all killed after two got cases.
+  - (8) A where page that skipped matches (skipped_matches) gives `skipped_call`: cdexp_job_results with the same where
+    (and columns, rows_from, max_cell_chars, rows_as) from match 0, limit the matches skipped (at most RESULT_MAX).
+    5 mutants, all killed.
+  - Checked, nothing to change: (11) a finished job's columns are on the started result already (`_finished` adds them
+    to the job there too; that run's job was still running when the call returned); (15) a run of evtx on an XP
+    volume already turns cdexp_network's DHCP offer into read_instead with XP_WHERE (the runs called the network
+    first).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

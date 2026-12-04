@@ -367,3 +367,24 @@ async def test_a_started_job_whose_rows_name_the_cli_gets_notes_here(call, monke
     monkeypatch.setattr(srv, "_waited", waited)
     out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="recycle-bin")
     assert out["notes_here"] == [srv.CLI_WORDS["-v LABEL@vssN"]]
+
+
+# -- 8: a ready call for the matches an offset skipped ----------------------------------------------------------------
+
+async def test_skipped_matches_come_with_the_call_that_reads_them(call, monkeypatch):
+    from test_round28 import _generation
+    rows = [{"n": i, "large": i % 2 == 0} for i in range(10)]
+    _job(monkeypatch, rows, "clock-changes", ["clock-changes"], FsVolume("ntfs"))
+    _generation(monkeypatch)
+    out = await call("cdexp_job_results", job_id="1-1", where={"large": True}, offset=3, columns=["n"],
+                     rows_as="table")
+    assert out["skipped_call"] == {"tool": "cdexp_job_results", "arguments": {
+        "job_id": "1-1", "where": {"large": True}, "columns": ["n"], "offset": 0, "limit": 3, "rows_as": "table"}}
+    skipped = await call(out["skipped_call"]["tool"], **out["skipped_call"]["arguments"])
+    assert skipped["rows"] == [[0], [2], [4]] and "skipped_matches" not in skipped
+
+
+def test_the_skipped_call_reads_at_most_a_page_limit():
+    call = srv._skipped_call("1-1", {"where": {"a": 1}}, srv.RESULT_MAX + 5, 40, 100)
+    assert call["arguments"] == {"job_id": "1-1", "where": {"a": 1}, "offset": 0, "limit": srv.RESULT_MAX,
+                                 "rows_from": 40, "max_cell_chars": 100}
