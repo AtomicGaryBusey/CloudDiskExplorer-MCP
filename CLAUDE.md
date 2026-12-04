@@ -223,7 +223,12 @@ DACL, owner and append attempts go through a handle opened on the target with on
 manifests and results are separate folders (the second account reads one, writes only the other); the Windows result
 file is read through one handle (type, size, identity, owner by GetSecurityInfo, bytes); the verdict requires exactly
 the expected (target, operation) pairs, each once; a fixed base per platform, never deleted, a new run folder per run
-named in base/run.json, and the harness deletes only its own run folder, after a PASS and an identity check. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+named in base/run.json, and the harness deletes only its own run folder, after a PASS and an identity check. RTX's
+dry run at df9b29e (no Python error): a DACL rewrite on a handle with WRITE_DAC alone is refused even for the owner
+(it needs READ_CONTROL too), so it is tried with WRITE_DAC|READ_CONTROL and then WRITE_DAC alone (either success is a
+success); and re-setting a folder's owner turns its OWNER RIGHTS entry inherit-only, locking the owner out of later
+attempts, so on Windows taking ownership is the last attempt on each target. (Anyone holding WRITE_OWNER on a folder
+with an OWNER RIGHTS entry can strip the owner's rights that way without touching the DACL.) macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

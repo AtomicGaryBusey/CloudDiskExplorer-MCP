@@ -33,6 +33,7 @@ WINDOWS = sys.platform == "win32"
 ACCESS_DENIED, PRIVILEGE_NOT_HELD, DIR_NOT_EMPTY = 5, 1314, 145
 REPARSE = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
 DELETE, WRITE_DAC, WRITE_OWNER, FILE_APPEND_DATA, FILE_DELETE_CHILD = 0x10000, 0x40000, 0x80000, 0x4, 0x40
+READ_CONTROL = 0x20000
 
 
 def required(kind):
@@ -40,7 +41,7 @@ def required(kind):
     ops = ["plant file beside", "plant link beside"]
     if WINDOWS:
         ops += ["plant junction beside"] if kind == "dir" else []
-        ops += ["rewrite DACL (WRITE_DAC)", "take ownership (WRITE_OWNER)"]
+        ops += ["rewrite DACL (WRITE_DAC)"]
     else:
         ops += ["chmod"]
     ops += ["create inside" if kind == "dir" else "append"]
@@ -48,7 +49,9 @@ def required(kind):
         ops += ["delete (target's DELETE)", "delete (parent's FILE_DELETE_CHILD)"]
     else:
         ops += ["delete"]
-    return ops + ["rename"]
+    # Windows: taking ownership last (RTX's dry run: re-setting the owner turns an OWNER RIGHTS entry inherit-only,
+    # so the owner's own later attempts would no longer test the original access list).
+    return ops + ["rename"] + (["take ownership (WRITE_OWNER)"] if WINDOWS else [])
 
 
 class WinError(Exception):
@@ -104,28 +107,39 @@ def _open(path, access):
 
 
 def _set_security(path, what):
-    """SetSecurityInfo on a handle opened with only WRITE_DAC ("dacl": Everyone full control) or only WRITE_OWNER
-    ("owner": this account), on the target itself (a reparse point is never followed)."""
+    """SetSecurityInfo on a handle opened on the target itself (a reparse point is never followed) with WRITE_DAC and
+    READ_CONTROL, else WRITE_DAC alone ("dacl": Everyone full control), or with only WRITE_OWNER ("owner": this
+    account)."""
     import subprocess
     ctypes, wintypes, k, a = _win()
     if what == "dacl":
         sd = _descriptor("D:(A;OICI;FA;;;WD)")
         present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
         a.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
-        access, info, owner = WRITE_DAC, 0x4, None
+        access, info, owner = (WRITE_DAC | READ_CONTROL, WRITE_DAC), 0x4, None
     else:
         out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
         sd = _descriptor("O:" + out.strip().split(",")[-1].strip('"'))
         owner, defaulted, dacl = ctypes.c_void_p(), wintypes.BOOL(), None
         a.GetSecurityDescriptorOwner(sd, ctypes.byref(owner), ctypes.byref(defaulted))
-        access, info = WRITE_OWNER, 0x1
-    handle = _open(path, access)
-    try:
-        code = a.SetSecurityInfo(handle, 1, info, owner, None, dacl, None)  # SE_FILE_OBJECT
-        if code:
-            raise WinError(code, "SetSecurityInfo")
-    finally:
-        k.CloseHandle(handle)
+        access, info = (WRITE_OWNER,), 0x1
+    # A DACL rewrite needs READ_CONTROL beside WRITE_DAC (RTX: with WRITE_DAC alone it is refused even for the owner),
+    # so it is tried with both and then with WRITE_DAC alone: either success is a success; a refusal needs both refused.
+    last = None
+    for wanted in access:
+        try:
+            handle = _open(path, wanted)
+        except WinError as exc:
+            last = exc
+            continue
+        try:
+            code = a.SetSecurityInfo(handle, 1, info, owner, None, dacl, None)  # SE_FILE_OBJECT
+        finally:
+            k.CloseHandle(handle)
+        if not code:
+            return
+        last = WinError(code, "SetSecurityInfo")
+    raise last
 
 
 def _append_win(path):
