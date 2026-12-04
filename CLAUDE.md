@@ -142,7 +142,8 @@ CREATOR GROUP is not trusted in an inheritable ACE (it is the creator's primary 
 OWNER still is. Windows x64 ran test_winfs and test_privateroot at a3c50e0: the native calls pass, and a new folder under
 the profile, Temp and Documents each checked private; a test patching os.major (POSIX only) now uses raising=False. 5
 mutants, all killed. Still to do for the gate: the second-account test on each machine (owner decision, 2026-12-04: a
-throwaway standard account per machine, used only for this test and deleted after; it needs admin to create). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+throwaway standard account per machine, used only for this test and deleted after; it needs admin to create; the owner
+makes and deletes it by hand and runs the one command as it: docs/swap-test.md, tests/manual/swap_attempt.py). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
