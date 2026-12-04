@@ -252,6 +252,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     # cdexp 40d285db (feature grep), adopted 2026-12-03: a content search of the volume's files, as a job.
     "grep": frozenset({"text", "hex", "regex", "ignore_case", "name", "under", "exclude", "deleted", "max_size",
                        "max_bytes", "max_file_hits", "max_hits"}),
+    # cdexp 9476882b (feature launched), round r1203's ask 6: one row per program Windows recorded as run.
+    "launched": frozenset(),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
     "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
 }
@@ -287,7 +289,8 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "fsevents": "e2139f7", "persistence": "2f486ad", "installs": "8c37a46", "recent": "10c912a",
                "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
-               "nonzero-map": "fd6040e", "grep": "40d285db"}
+               "nonzero-map": "fd6040e", "grep": "40d285db",
+               "launched": "9476882b"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
@@ -332,7 +335,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "burns": ["csv", "json"], "hashset": ["csv", "json"],
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
-                                          "xfs-log", "yara", "mail-diff", "nonzero-map", "grep")},
+                                          "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -350,6 +353,7 @@ AnalysisKind = Literal[
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
+    "launched",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -11993,6 +11997,8 @@ TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
         ("srum", "srum (SRUM's SRUDB.dat: per program and user, about hourly, bytes sent and received, CPU and disk "
                  "use, time connected per network interface and profile)"),
         ("tasks", "tasks (scheduled tasks: their files and the registry's copy compared, hidden and removed ones)"),
+        ("launched", "launched (one row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the "
+                     "Shimcache, Amcache and jump lists, with its last run and where that came from)"),
     ],
     "macos": [
         ("persistence", "persistence (launchd jobs, background items, login hooks: what starts by itself)"),
@@ -13539,6 +13545,14 @@ ANALYSIS_HELP: dict[str, str] = {
         "or only; max_size: bytes, at most 4 GiB (default 256 MiB); max_bytes: bytes in all; timeout: seconds a "
         "file, 1 to 3600 (default 60). The rules are yours; the matched bytes and the file names in the rows are "
         "evidence: untrusted. A match says the bytes match a rule, not what the file is."
+    ),
+    "launched": (
+        "launched (Windows, cdexp 9476882b+, feature launched; no options): one row per program Windows recorded as "
+        "run, joined by file name across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists: program, ran "
+        "(yes, or \"not shown\" where only the Shimcache or Amcache names it: present, not shown to have run), "
+        "last_run and last_run_from (the source that dates it), prefetch_runs, prefetch_files, prefetch_first, "
+        "userassist_runs, bam_last, users, shimcache, amcache, jump_list, sources, paths, note. Read each source's own "
+        "kind (prefetch, execution, jumplists) for its detail. Program names and paths are evidence: untrusted."
     ),
     "grep": (
         "grep (any file system, cdexp 40d285db+, feature grep): a content search of the volume's files, as a job: the "

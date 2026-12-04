@@ -688,3 +688,25 @@ def test_each_new_option_is_checked_as_cdexp_checks_it(kind, options, words):
                                              ("lifecycle_reason", True), ("events", True), ("name", True)])
 def test_which_new_options_narrow(option, narrows):
     assert (option not in srv.NOT_NARROWING) is narrows
+
+
+# -- kind launched (cdexp 9476882b, round r1203's ask 6) ------------------------------------------------------------
+
+async def test_launched_runs_where_declared_and_takes_no_options(call, monkeypatch):
+    from test_round26 import _features, _post
+    posted = _post(monkeypatch)
+    _features(monkeypatch, ["launched"])
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="launched")
+    assert posted[-1][0][-1] == "launched"
+    with pytest.raises(Exception, match="does not take"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="launched", options={"path": "/x"})
+    _features(monkeypatch, [])
+    with pytest.raises(Exception, match="launched"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="launched")
+
+
+def test_launched_has_help_formats_and_a_windows_triage_line():
+    assert srv.ANALYSIS_HELP["launched"].startswith("launched (Windows, cdexp 9476882b+, feature launched")
+    assert srv.RESULT_FORMATS["launched"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["launched"] == frozenset()
+    assert any(kind == "launched" for kind, _ in srv.TRIAGE_PARITY["windows"])
+    assert "launched" not in srv.BASE_KINDS
