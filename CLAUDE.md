@@ -3836,10 +3836,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     `exclude` (its path below its side's root); a file whose path holds * or ?, lies outside the root, or whose side's
     root is not known is left out of the list and its estimate (its bytes still counted).
   - (7) A deleted UDF folder shown with no times (cdexp_ls, cdexp_find, cdexp_stat), where a udf-history job this
-    server started on that disk and volume is done, gives `read_instead` (that job's rows whose path holds the folder's
-    name) and `read_also` (those whose earlier_names hold it): three runs read a folder and its earlier name as two.
+    server started on that disk and volume is done, gives `read_instead`: that job's rows with fixed columns
+    (UDF_FOLDER_COLUMNS, checked against cdexp's UDF_HISTORY_COLUMNS), and a why saying to read them with a where of path
+    contains the folder's name, then earlier_names contains it: three runs read a folder and its earlier name as two.
     Only this server's own runs say a volume is UDF, so nothing is asked of cdexp otherwise (`_udf_folder_pointer`).
-    13 mutants (with the security fix's), all killed after one got a case.
+    Automated security review of 6fd03f2 (MEDIUM): the first version put the folder's name (evidence) into the call's
+    where; no evidence goes into a call's arguments or a why here, so the name is the agent's to give. 7 mutants, all
+    killed.
   - cdexp 9da91222 (r1204 section 4b item 4): ext-deleted's earlier_name, earlier_name_seen and earlier_name_basis (the
     inode's earlier file, where every name heard is older than this file; live-before-reuse, else
     latest-deleted-entry-before-reuse) are in the help; likely_name brings earlier_name and earlier_name_basis

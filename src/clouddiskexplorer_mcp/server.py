@@ -5670,16 +5670,20 @@ EXT_NAMES_WHY = ("find searches the index, which lists no deleted ext inode's na
 # shown and a udf-history job this server started on that disk and volume is done, read_instead gives that job's rows
 # whose path holds the folder's name, and read_also those whose earlier_names hold it. Only this server's own runs say
 # a volume is UDF (udf-history runs on UDF only), so nothing is asked of cdexp unless one is there.
-UDF_FOLDER_WHY = ("a deleted folder on this disc has no times or contents in the index; udf-history job {job_id} "
-                  "recovered the disc's earlier directory versions: its rows whose path holds this name")
-UDF_FOLDER_ALSO = "its rows that had this name before (earlier_names): the same folder under another name"
+# Security review of 6fd03f2: the folder's name is evidence, so it is never put into the call's arguments (this
+# server builds calls from the caller's arguments and fixed text only) nor quoted in the why: the agent has the entry
+# and its path, and the why says which columns to test with a where of its own.
+UDF_FOLDER_WHY = ("a deleted folder shown here has no times or contents in the index; udf-history job {job_id} "
+                  "recovered the disc's earlier directory versions. Read its rows with a where of path contains the "
+                  "folder's name, and again with earlier_names contains it: a row whose earlier_names hold it is the "
+                  "same folder under a later name")
+UDF_FOLDER_COLUMNS = ["path", "kind", "earlier_names", "versions", "created", "modified", "changed"]
 
 
 async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[str, Any]:
-    name = next((str(r["path"]).rstrip("/").rsplit("/", 1)[-1] for r in rows
-                 if isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
-                 and isinstance(r.get("path"), str) and not any(r.get(t) for t in ("mtime", "btime", "ctime"))), "")
-    if len(name) < 2 or not any(run[:3] == (disk, volume, "udf-history") for run in _runs.values()):
+    if not any(isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
+               and not any(r.get(t) for t in ("mtime", "btime", "ctime")) for r in rows) \
+            or not any(run[:3] == (disk, volume, "udf-history") for run in _runs.values()):
         return {}
     try:
         runs = await _runs_known()
@@ -5690,11 +5694,8 @@ async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[s
         return {}
     job_id = done[-1][0]
     return {"read_instead": {"tool": "cdexp_job_results",
-                             "arguments": {"job_id": job_id, "where": {"path": {"contains": name}}},
-                             "why": UDF_FOLDER_WHY.format(job_id=job_id)},
-            "read_also": {"tool": "cdexp_job_results",
-                          "arguments": {"job_id": job_id, "where": {"earlier_names": {"contains": name}}},
-                          "why": UDF_FOLDER_ALSO}}
+                             "arguments": {"job_id": job_id, "columns": UDF_FOLDER_COLUMNS},
+                             "why": UDF_FOLDER_WHY.format(job_id=job_id)}}
 
 
 def _literal_part(pattern: str) -> str:

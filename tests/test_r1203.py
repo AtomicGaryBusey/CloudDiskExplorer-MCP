@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from test_round26 import _job
 from test_round27 import FsVolume
@@ -965,16 +967,25 @@ DELETED_DIR = {"path": "/old/design", "kind": "dir", "deleted": True, "mtime": N
 async def test_a_deleted_udf_folder_points_at_udf_history(monkeypatch):
     _udf_runs(monkeypatch)
     out = await srv._udf_folder_pointer("disc", "0", [{"path": "/a", "kind": "file"}, DELETED_DIR])
-    assert out["read_instead"]["arguments"] == {"job_id": "1-4", "where": {"path": {"contains": "design"}}}
-    assert out["read_also"]["arguments"] == {"job_id": "1-4", "where": {"earlier_names": {"contains": "design"}}}
-    assert out["read_instead"]["why"] == srv.UDF_FOLDER_WHY.format(job_id="1-4")
+    assert out == {"read_instead": {"tool": "cdexp_job_results",
+                                    "arguments": {"job_id": "1-4", "columns": srv.UDF_FOLDER_COLUMNS},
+                                    "why": srv.UDF_FOLDER_WHY.format(job_id="1-4")}}
+    # security review of 6fd03f2: the folder's name (evidence) is in neither the arguments nor the why
+    assert "design" not in json.dumps(out)
+
+
+def test_the_udf_folder_columns_are_udf_historys():
+    import ast
+    tree = ast.parse((conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text())
+    columns = next(ast.literal_eval(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                   and any(getattr(t, "id", "") == "UDF_HISTORY_COLUMNS" for t in n.targets))
+    assert set(srv.UDF_FOLDER_COLUMNS) <= set(columns)
 
 
 @pytest.mark.parametrize("row, status, volume", [
     ({**DELETED_DIR, "mtime": "2020-01-01T00:00:00Z"}, "done", "0"),  # it has times: the index read it
     ({**DELETED_DIR, "deleted": False}, "done", "0"),
     ({**DELETED_DIR, "kind": "file"}, "done", "0"),
-    ({**DELETED_DIR, "path": "/x"}, "done", "0"),  # a name of one character
     (DELETED_DIR, "running", "0"),
     (DELETED_DIR, "done", "1"),  # another volume's job
 ])
@@ -1008,7 +1019,7 @@ async def test_stat_of_a_deleted_udf_folder_carries_the_pointer(call, monkeypatc
     monkeypatch.setattr(srv.client, "get", get)
     monkeypatch.setattr(srv, "_exfat_unchecked", none)
     out = await call("cdexp_stat", disk="disc", volume="0", path="/old/design")
-    assert out["read_instead"]["arguments"]["where"] == {"path": {"contains": "design"}}
+    assert out["read_instead"]["arguments"] == {"job_id": "1-4", "columns": srv.UDF_FOLDER_COLUMNS}
 
 
 def test_largest_files_give_an_exclude_below_the_root_and_never_a_wildcard():
