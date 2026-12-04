@@ -3782,6 +3782,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     one file with two names, and the empty times were the agent's since filter; cdexp 40c0aace now says when a
     recycled file had another name. Not adopted yet: guest-clock (cdexp's guest_clock on a finding), recycle-bin members,
     burns queued_files (fields passed through as cdexp gives them).
+  - Kind `launched` (cdexp 9476882b, feature launched; round r1203's ask 6, an "ever launched" summary; ce7539e): one row
+    per program Windows recorded as run, joined by file name across Prefetch, UserAssist, BAM, the Shimcache, Amcache
+    and jump lists (ran yes, or "not shown" where only the Shimcache or Amcache names it); no options; `_require`d;
+    help, a Windows triage line (TRIAGE_PARITY), README row. 3 mutants, all killed. With it, every r1203 ask to cdexp is
+    answered on both sides.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
