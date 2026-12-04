@@ -170,6 +170,35 @@ def test_a_file_made_by_handle_is_private(tmp_path):
         export.close_dir(folder)
 
 
+def test_a_log_made_by_append_is_private_by_its_own_list(tmp_path):
+    # cdexp's review of its port of winfs (2026-12-04): a file open_append_at or open_append makes gets the private
+    # list itself, not by inheritance; the folder here is the test's, whose list is not the private one.
+    from clouddiskexplorer_mcp import winfs
+    folder = winfs.open_root(tmp_path)
+    try:
+        os.close(winfs.open_append_at(folder, "at.jsonl"))
+    finally:
+        winfs.close_dir(folder)
+    os.close(winfs.open_append(tmp_path / "by-path.jsonl"))
+    for name in ("at.jsonl", "by-path.jsonl"):
+        flags, trustees = _trustees(_sddl(tmp_path / name))
+        assert "P" in flags and _private_to_this_user(trustees), _sddl(tmp_path / name)
+
+
+def test_a_name_beyond_the_basic_plane_is_made_whole(tmp_path):
+    # cdexp's review of its port of winfs: the UNICODE_STRING's length counted characters, so an emoji's name was made
+    # cut short. The name made must be exactly the one asked for.
+    from clouddiskexplorer_mcp import winfs
+    name = "case-\U0001f600-\U0001f4be"
+    folder = winfs.open_root(tmp_path)
+    try:
+        winfs.mkdir_at(folder, name)
+        os.close(winfs.create_file_at(folder, name + ".bin"))
+    finally:
+        winfs.close_dir(folder)
+    assert sorted(os.listdir(tmp_path)) == sorted([name, name + ".bin"])
+
+
 def test_an_existing_parent_keeps_its_own_list(tmp_path):
     (tmp_path / "shared").mkdir()
     before = _sddl(tmp_path / "shared")

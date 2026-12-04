@@ -228,7 +228,13 @@ dry run at df9b29e (no Python error): a DACL rewrite on a handle with WRITE_DAC 
 (it needs READ_CONTROL too), so it is tried with WRITE_DAC|READ_CONTROL and then WRITE_DAC alone (either success is a
 success); and re-setting a folder's owner turns its OWNER RIGHTS entry inherit-only, locking the owner out of later
 attempts, so on Windows taking ownership is the last attempt on each target. (Anyone holding WRITE_OWNER on a folder
-with an OWNER RIGHTS entry can strip the owner's rights that way without touching the DACL.) macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+with an OWNER RIGHTS entry can strip the owner's rights that way without touching the DACL.) From cdexp's review of its port of winfs (cdexp/winat.py, main
+d9313ae4): open_append_at and open_append give a file they make the private list itself (NtCreateFile's descriptor;
+CreateFileW's SECURITY_ATTRIBUTES), as create_file_at does, not by inheritance from its folder; and _nt_create's
+UNICODE_STRING counts UTF-16 code units (`_utf16_units`), not characters: a name with an emoji had reached Windows cut
+short, a different name made or opened with no error; over 255 units is ENAMETOOLONG. Tests: the units (every
+platform, 2 mutants killed) and, on Windows only (test_winfs.py), a private log made by append and an emoji name made
+whole (the third mutant, the length counted by len(), only the Windows test can kill). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

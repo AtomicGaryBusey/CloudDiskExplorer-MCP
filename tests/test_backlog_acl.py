@@ -3,6 +3,10 @@ creation itself runs only on Windows (tests/test_winfs.py)."""
 
 from __future__ import annotations
 
+import errno
+
+import pytest
+
 from clouddiskexplorer_mcp import winfs
 
 
@@ -21,3 +25,14 @@ def test_it_matches_cdexps_own_text():
     theirs = re.search(r'return f"(D:P\(A;\{inherit\};FA;;;\{user_sid\(\)\}\)\(A;\{inherit\};FA;;;SY\)'
                        r'\(A;\{inherit\};FA;;;BA\))"', source)
     assert theirs, "cdexp's private access list changed: compare winfs.private_sddl with cdexp/private.py's _sddl"
+
+
+def test_a_name_is_measured_in_utf16_units():
+    # cdexp's review of its port of winfs: an emoji is two UTF-16 units, so len() gave a UNICODE_STRING too short.
+    from clouddiskexplorer_mcp import winfs
+    assert winfs._utf16_units("case") == 4
+    assert winfs._utf16_units("case-\U0001f600") == 7  # one character, two units
+    assert winfs._utf16_units("é" * 255) == 255
+    with pytest.raises(OSError) as raised:
+        winfs._utf16_units("\U0001f600" * 128)  # 128 characters, 256 units
+    assert raised.value.errno == errno.ENAMETOOLONG

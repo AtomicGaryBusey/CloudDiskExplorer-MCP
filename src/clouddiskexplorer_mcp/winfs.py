@@ -223,10 +223,29 @@ def _no_link(handle: int, name: str, folder: bool) -> None:
                else IsADirectoryError(errno.EISDIR, "a folder", name))
 
 
+NAME_UNITS_MAX = 255  # NTFS: a name is at most 255 UTF-16 code units
+
+
 def _single(name: str) -> str:
     if not name or name in (".", "..") or any(c in name for c in '\\/:\0'):
         raise OSError(errno.EINVAL, "one name, never a path", name)
     return name
+
+
+def _utf16_units(name: str) -> int:
+    """A name's length in UTF-16 code units, which a UNICODE_STRING counts (cdexp's review of its port, 2026-12-04:
+    len() counts characters, so a name with a character outside the Basic Multilingual Plane, an emoji, reached
+    Windows cut short, a different name made or opened with no error). Over NAME_UNITS_MAX: ENAMETOOLONG, never a
+    16-bit length that wraps."""
+    units = len(name.encode("utf-16-le", "surrogatepass")) // 2
+    if units > NAME_UNITS_MAX:
+        raise OSError(errno.ENAMETOOLONG, f"a name over {NAME_UNITS_MAX} UTF-16 units", name[:64])
+    return units
+
+
+class SECURITY_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p),
+                ("bInheritHandle", wintypes.BOOL)]
 
 
 def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: int,
@@ -235,7 +254,8 @@ def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: i
     the security a new file or folder is created with (an existing one keeps its own)."""
     name = _single(name)
     buffer = ctypes.create_unicode_buffer(name)
-    text = UNICODE_STRING(len(name) * 2, (len(name) + 1) * 2, ctypes.cast(buffer, wintypes.LPWSTR))
+    units = _utf16_units(name)
+    text = UNICODE_STRING(units * 2, (units + 1) * 2, ctypes.cast(buffer, wintypes.LPWSTR))
     attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), parent.handle, ctypes.pointer(text),
                                    OBJ_CASE_INSENSITIVE, descriptor, None)
     handle = wintypes.HANDLE()
@@ -305,16 +325,19 @@ def open_read_at(parent: Dir, name: str) -> int:
 
 def open_append_at(parent: Dir, name: str) -> int:
     """The file `name` in `parent` (made if missing), open for appending only: with FILE_APPEND_DATA alone, every
-    write lands at the end, as O_APPEND's do; a link there is refused."""
+    write lands at the end, as O_APPEND's do; a link there is refused. A file made here gets the private list itself,
+    as create_file_at's do, not by inheritance from its folder (cdexp's review of its port, 2026-12-04)."""
     handle = _nt_create(parent, name, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN_IF,
-                        FILE_NON_DIRECTORY_FILE | OPTIONS)
+                        FILE_NON_DIRECTORY_FILE | OPTIONS, _descriptor(folder=False))
     _no_link(handle, name, folder=False)
     return _fd(handle, os.O_WRONLY | os.O_APPEND)
 
 
 def open_append(path: str | os.PathLike[str]) -> int:
     """A log file by its path (made if missing), for appending only; a link at its last part is refused."""
-    handle = _k32.CreateFileW(os.fspath(path), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, SHARE, None,
+    made_private = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), _descriptor(folder=False), False)
+    handle = _k32.CreateFileW(os.fspath(path), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, SHARE,
+                              ctypes.byref(made_private),  # a file made here: the private list itself
                               4,  # OPEN_ALWAYS
                               FILE_FLAG_OPEN_REPARSE_POINT, None)
     if handle in (None, INVALID_HANDLE_VALUE):
