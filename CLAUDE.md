@@ -3840,6 +3840,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     name) and `read_also` (those whose earlier_names hold it): three runs read a folder and its earlier name as two.
     Only this server's own runs say a volume is UDF, so nothing is asked of cdexp otherwise (`_udf_folder_pointer`).
     13 mutants (with the security fix's), all killed after one got a case.
+  - cdexp 9da91222 (r1204 section 4b item 4): ext-deleted's earlier_name, earlier_name_seen and earlier_name_basis (the
+    inode's earlier file, where every name heard is older than this file; live-before-reuse, else
+    latest-deleted-entry-before-reuse) are in the help; likely_name brings earlier_name and earlier_name_basis
+    (COLUMNS_WITH); max_cell_chars never cuts earlier_name_basis. A test reads the names from cdexp's ops.py. 3 mutants,
+    all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

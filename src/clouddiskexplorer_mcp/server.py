@@ -13405,7 +13405,11 @@ ANALYSIS_HELP: dict[str, str] = {
         'given; with it, likely_from says why, starting "none:", whenever names were heard and none was given (no '
         'creation time, as on ext3, is one reason), names (the first 16 heard) always holds the likely one, and '
         'file_type and type_mismatch judge the data against likely_name (else the first name heard). max_cell_chars '
-        'never cuts likely_from or likely_basis. journal_copies, earlier_size, '
+        'never cuts likely_from or likely_basis. earlier_name, earlier_name_seen, earlier_name_basis (cdexp '
+        '9da91222+): the name of the inode\'s earlier file, where every name heard is older than this file (likely_name '
+        'then null): the name live in the last journal copy before this file was made (live-before-reuse), else the '
+        'deleted entry first seen latest before then (latest-deleted-entry-before-reuse; a tie names none); report it '
+        'as the earlier file\'s, never as this file\'s. journal_copies, earlier_size, '
         'earlier_extents, '
         'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
         'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
@@ -16600,7 +16604,7 @@ def _read_as(analysis: Any, known: set[Any], names: list[str]) -> dict[str, str]
 # and likely_from, and the agents wrote that they could not tell which name to trust. A column asked for brings the
 # columns that say how to read it, where the job has them (as find's fields bring file_type with types).
 COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
-    "ext-deleted": {"likely_name": ("likely_basis", "likely_from")},
+    "ext-deleted": {"likely_name": ("likely_basis", "likely_from", "earlier_name", "earlier_name_basis")},
     # Round r1109, item 4: a mail page asked for subject and the other headers without body_preview, and the report
     # left out what a message said (substance_left_out had counted it).
     "mail": {"subject": ("body_preview",)},
@@ -16616,7 +16620,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
-                      "likely_name can be trusted")
+                      "likely_name can be trusted; earlier_name and earlier_name_basis (cdexp 9da91222+) name the "
+                      "inode's earlier file where likely_name is null for that reason")
 COLUMNS_ADDED_NOTES = {
     "ext-deleted": COLUMNS_ADDED_NOTE,
     "mail": ("columns_added: columns not asked for, added because a column asked for is read with them: "
@@ -21099,7 +21104,7 @@ _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
 # Round 27: ext-deleted's likely_from (why likely_name was chosen) is that kind of text too.
 # cdexp 4b84a02 and 21acf2e: ext-deleted's likely_basis (the rule as a code) and the journal's deleted_as (and its
 # caveat's subject) are read whole too.
-CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "deleted_as"})
+CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "earlier_name_basis", "deleted_as"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 

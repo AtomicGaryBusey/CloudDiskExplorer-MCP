@@ -7,6 +7,7 @@ from test_round26 import _job
 from test_round27 import FsVolume
 
 import clouddiskexplorer_mcp.server as srv
+import conftest
 
 @pytest.fixture(autouse=True)
 def _fresh_runs(monkeypatch):
@@ -1027,3 +1028,20 @@ def test_largest_files_give_an_exclude_below_the_root_and_never_a_wildcard():
 @pytest.mark.parametrize("path", ["/a?b.vmdk", "/a*b.vmdk"])
 def test_either_wildcard_leaves_a_largest_file_out(path):
     assert srv._largest_words([[{"path": path, "size": int(8e9)}], []], [10e9, 1e9], [2.5e6, 2.5e6], ["/", "/"]) == ""
+
+
+# -- cdexp 9da91222: ext-deleted's earlier_name columns ---------------------------------------------------------------
+
+def test_ext_deleted_earlier_name_rides_with_likely_name():
+    assert srv.COLUMNS_WITH["ext-deleted"]["likely_name"][2:] == ("earlier_name", "earlier_name_basis")
+    assert "earlier_name_basis" in srv.CELL_NOTE_NAMES
+    help_text = srv.ANALYSIS_HELP["ext-deleted"]
+    assert "live-before-reuse" in help_text and "latest-deleted-entry-before-reuse" in help_text
+
+
+def test_the_earlier_name_columns_are_cdexps():
+    import ast
+    tree = ast.parse((conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text())
+    names = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    assert {"earlier_name", "earlier_name_seen", "earlier_name_basis", "live-before-reuse",
+            "latest-deleted-entry-before-reuse"} <= names
