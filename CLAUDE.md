@@ -3753,8 +3753,18 @@ before relying on it. When it was created, it matched an independent `ast` count
     exists: false still goes alone. test_tools' example of an unknown where key was "regex": now "glob", and
     test_round17's three expected error texts list the two new tests (the first full run, 3 failed; not committed). 9 mutants, all
     killed after one got a case (casefold's ß). whole_word was not added: regex's \b says it.
+  - Automated security review of 74bc135 (MEDIUM, ReDoS): Python's re has no time limit and a where scan checks its time
+    between rows, so a pattern that backtracks without end on one evidence cell held the call. Owner decision,
+    2026-12-03: keep a guard, no new dependency. `_regex_risky` (the stdlib's own parser) refuses an unbounded repeat
+    whose body holds another variable repeat or an alternation ((a+)+, (a|aa)*, (?:a{2,3})+) and any back-reference
+    (WHERE_REGEX_RISKY); each cell is searched to WHERE_REGEX_TEXT_MAX (64 KiB). Residual, accepted: a polynomial pattern
+    (.*a.*b.*c on a long cell) can still be slow within the cap, and some safe patterns are refused ((?:[a-z]+\.)+com).
+    8 mutants, all killed.
+  - (16, part) cdexp_system that found nothing on a Linux file system gives LINUX_SYSTEM_NOTE (cdexp_accounts,
+    cdexp_network, cdexp_timezone, packages); a mail page whose columns ask body of a job this server started without
+    bodies gives bodies_note (MAIL_BODIES_NOTE).
   - Not done: (14) a narrowed hashed diff leaving out the largest file (needs every file's size, which a capped find
-    does not give); (16) the smaller items.
+    does not give); the rest of (16).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

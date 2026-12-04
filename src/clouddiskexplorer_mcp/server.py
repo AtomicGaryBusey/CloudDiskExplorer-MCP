@@ -10872,7 +10872,20 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
             for why in MACOS_SYSTEM_WHYS:
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
+    elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
+        try:
+            linux = str(await _fs_type(disk, volume) or "").startswith(LINUX_FS)
+        except Exception:  # noqa: BLE001 - never the reason a call fails
+            linux = False
+        if linux:
+            data["linux_note"] = LINUX_SYSTEM_NOTE
     return data
+
+
+LINUX_SYSTEM_NOTE = ("cdexp_system reads Windows and macOS installations, and found none here. On a Linux root, "
+                     "cdexp_accounts gives the users and groups, cdexp_network the host name, interfaces, leases and "
+                     "resolvers, cdexp_timezone the zone, and cdexp_run_analysis kind packages the installed packages "
+                     "(with persistence and text-logs for what ran)")
 
 
 SYSTEM_SHADOWS_NOTE = ("this volume has shadow copies (compare_with, oldest first): each holds the registry as it was "
@@ -19675,6 +19688,8 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
             if not _is_text(test[key]):
                 raise _option_error(f"where {column}: `{key}` takes a regular expression of 1 to 1024 characters",
                                     test[key])
+            if _regex_risky(test[key]):
+                raise ToolError(f"where {column}: `{key}`: " + WHERE_REGEX_RISKY)
             try:
                 _where_regex(test[key], not test.get("case_sensitive"))
             except re.error:
@@ -19777,7 +19792,7 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
         if bound is not None and _ordered(cell, bound) not in holds:
             return False
     if test.regex is not None or test.not_regex is not None:  # round r1203, item 12: the text as written
-        raw = _cell_text(cell, False)
+        raw = _cell_text(cell, False)[:WHERE_REGEX_TEXT_MAX]
         if test.regex is not None and not _where_regex(test.regex, fold).search(raw):
             return False
         if test.not_regex is not None and _where_regex(test.not_regex, fold).search(raw):
@@ -19787,7 +19802,52 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
 
 @functools.lru_cache(maxsize=64)
 def _where_regex(pattern: str, fold: bool) -> re.Pattern[str]:
+    if _regex_risky(pattern):
+        raise re.error(WHERE_REGEX_RISKY)
     return re.compile(pattern, re.IGNORECASE if fold else 0)
+
+
+# Automated security review of 74bc135: Python's re has no time limit, and a where scan checks its time between rows,
+# not inside one match, so a pattern that backtracks without end on one evidence cell held the call past
+# JOB_WHERE_SECONDS. Refused here: an unbounded repeat whose body holds another repeat or an alternation (star height
+# above 1: (a+)+, (a|aa)*), and any back-reference; each cell's text is searched to WHERE_REGEX_TEXT_MAX characters.
+# Residual: a polynomial pattern (.*a.*b.*c on a long cell) can still be slow within that cap; the owner is asked
+# whether to add a regex engine with a timeout.
+WHERE_REGEX_TEXT_MAX = 65_536
+WHERE_REGEX_RISKY = ("nested repetition (a repeated group that holds a repeat or |) or a back-reference, which can "
+                     "take without end on some text: write it without them")
+
+
+def _regex_risky(pattern: str) -> bool:
+    try:
+        parsed = re._parser.parse(pattern)  # noqa: SLF001 - the stdlib's own parser, as re.compile uses it
+    except re.error:
+        return False  # re.compile says what is wrong with it
+
+    def walk(items: Any, inside_repeat: bool) -> bool:
+        for op, av in items:
+            name = str(op)
+            if name in ("GROUPREF", "GROUPREF_EXISTS"):
+                return True
+            if name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+                low, high, body = av
+                unbounded = high == re._constants.MAXREPEAT or high > 1000  # noqa: SLF001
+                if inside_repeat and (unbounded or low != high):  # a{2,3} inside (...)+ is ambiguous too
+                    return True
+                if walk(body, inside_repeat or unbounded):
+                    return True
+            elif name == "BRANCH":
+                if inside_repeat:
+                    return True
+                if any(walk(b, inside_repeat) for b in av[1]):
+                    return True
+            elif name in ("SUBPATTERN", "ATOMIC_GROUP", "ASSERT", "ASSERT_NOT"):
+                body = av[-1]
+                if walk(body, inside_repeat):
+                    return True
+        return False
+
+    return walk(parsed, False)
 
 
 def _listed(value: Any) -> list[Any]:
@@ -20262,6 +20322,11 @@ async def cdexp_job_results(
     # shows every cloud entry with one (it had reached the agent only on the flag, one call before its report).
     if page.get("analysis") == "browser-history":  # round r1203, item 5
         extra.update(await _search_once_call(job_id, shown, known))
+    # Round r1203, item 16: a page asked a mail job run without bodies for its body column, which is then empty.
+    if page.get("analysis") == "mail" and columns and "body" in columns \
+            and (_runs.get(str(job_id)) or (None, None, None, {}))[3].get("bodies") is not True \
+            and str(job_id) in _runs:
+        extra["bodies_note"] = MAIL_BODIES_NOTE
     if page.get("analysis") == "google-drive" and "checksum" in (said_of_shown.get("substance_left_out") or {}) \
             and "read_with" not in extra:
         try:

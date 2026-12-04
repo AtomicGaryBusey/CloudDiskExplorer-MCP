@@ -559,3 +559,74 @@ def test_a_regex_reads_the_text_as_written():
     # casefold turns ß into ss: the regex is matched against the cell as written, with IGNORECASE
     tests = srv._where_tests({"name": {"regex": "^Straße$"}})
     assert srv._passes("Straße", tests["name"]) and srv._passes("STRAßE", tests["name"])
+
+
+# -- 16: cdexp_system on a Linux root ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fs, said", [("ext", True), ("xfs", True), ("ntfs", False), (None, False)])
+async def test_an_empty_system_on_linux_points_at_the_linux_tools(call, monkeypatch, fs, said):
+    async def findings(*args, **kwargs):
+        return {"_untrusted": srv.UNTRUSTED, "found": []}
+
+    async def fs_type(*_a, **_k):
+        return fs
+
+    monkeypatch.setattr(srv, "_windows_findings", findings)
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    out = await call("cdexp_system", disk="ntfs", volume="0")
+    assert (out.get("linux_note") == srv.LINUX_SYSTEM_NOTE) is said
+
+
+async def test_a_system_with_findings_gets_no_linux_note(call, monkeypatch):
+    async def findings(*args, **kwargs):
+        return {"_untrusted": srv.UNTRUSTED, "found": [{"system": "windows", "product": "x"}]}
+
+    async def fs_type(*_a, **_k):
+        return "ext"
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    monkeypatch.setattr(srv, "_windows_findings", findings)
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    monkeypatch.setattr(srv, "_sticky_present", nothing)
+    monkeypatch.setattr(srv, "_offer_on", nothing)
+    monkeypatch.setattr(srv, "_system_shadows", nothing)
+    assert "linux_note" not in await call("cdexp_system", disk="ntfs", volume="0")
+
+
+@pytest.mark.parametrize("options, columns, said", [({}, ["subject", "body"], True), ({"bodies": True}, ["body"], False),
+                                                    ({}, ["subject"], False)])
+async def test_a_mail_page_asking_body_of_a_run_without_bodies_says_so(call, monkeypatch, options, columns, said):
+    _job(monkeypatch, [{"subject": "s", "body": None}], "mail", ["mail"], FsVolume("ntfs"))
+    srv._remember_run("1-1", "pc", "2", "mail", options)
+    out = await call("cdexp_job_results", job_id="1-1", columns=columns)
+    assert (out.get("bodies_note") == srv.MAIL_BODIES_NOTE) is said
+
+
+async def test_no_bodies_note_for_a_job_this_server_did_not_start(call, monkeypatch):
+    _job(monkeypatch, [{"subject": "s", "body": None}], "mail", ["mail"], FsVolume("ntfs"))
+    assert "bodies_note" not in await call("cdexp_job_results", job_id="1-1", columns=["body"])
+
+
+# -- the automated security review of 74bc135: where regex patterns that can backtrack without end ---------------------
+
+@pytest.mark.parametrize("pattern", ["(a+)+$", "(a|aa)*", "(?:a{2,3})+", "(a)\\1", "(?P<x>a)(?P=x)", "(a)(?(1)b|c)",
+                                     "(?:x(?:y*)*)"])
+def test_a_risky_regex_is_refused(pattern):
+    with pytest.raises(srv.ToolError, match="nested repetition"):
+        srv._where_tests({"line": {"regex": pattern}})
+    with pytest.raises(srv.ToolError, match="nested repetition"):
+        srv._where_tests({"line": {"not_regex": pattern}})
+
+
+@pytest.mark.parametrize("pattern", [r"\btor\b", r"^(pam_unix|Microsoft)", "a.*b", "(?:ab)+", "(?:a{2})+",
+                                     r"(\d{1,3}\.){3}\d{1,3}", "[a-z]+@[a-z]+"])
+def test_an_ordinary_regex_passes(pattern):
+    srv._where_tests({"line": {"regex": pattern}})
+
+
+def test_a_cell_is_searched_to_its_cap():
+    tests = srv._where_tests({"line": {"regex": "needle"}})
+    assert srv._passes("x" * (srv.WHERE_REGEX_TEXT_MAX - 6) + "needle", tests["line"])
+    assert not srv._passes("x" * srv.WHERE_REGEX_TEXT_MAX + "needle", tests["line"])
