@@ -27,6 +27,9 @@ def _elapsed(start: float) -> float:
 
 async def test_search_bytes_with_a_slow_regex_stops_at_max_seconds(monkeypatch):
     _disk_in_memory(monkeypatch, NEAR + b"\n" * 100, 4096)
+    # Windows x64's V1 gate run (2026-12-04): as a file's first test, a cold process's first size read alone took
+    # longer than this call's 1 s. A literal search first warms that path; the timed call is the regex one.
+    await _search_bytes(pattern="needle", max_seconds=30)
     began = time.perf_counter()
     out = await _search_bytes(pattern=SLOW, regex=True, encodings=["utf-8"], max_seconds=1)
     assert _elapsed(began) < BOUND and out["stopped"] == "max_seconds" and out["matches"] == []

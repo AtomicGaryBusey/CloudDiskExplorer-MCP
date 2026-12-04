@@ -88,6 +88,10 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   mutants, all killed. **mcp-stable-20261204 deployed on Windows x64** (both tags verified, doctor exit 0, the .exe
   entry point, server_info mcp_server.tag mcp-stable-20261204): ebfe3ff already has mcp_server (65ee992 came before
   it).
+  V1 gate at da98480: Linux ARM64 20 passed, 0 skipped (the memory cap ran), max RSS 219 MiB, unfixed 1.54 s for 26
+  bytes; Windows x64 20 passed on reruns (the Job Object path ran: cap test, CPU limit 4.7 s, nothing left), unfixed
+  1.66 s, one cold-start flake on the file's first test (its 1 s also covered a cold process's first size read), now
+  warmed by a literal search before the timed call.
 
 ## CodeGraph
 
