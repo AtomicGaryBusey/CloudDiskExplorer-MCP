@@ -92,6 +92,14 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   bytes; Windows x64 20 passed on reruns (the Job Object path ran: cap test, CPU limit 4.7 s, nothing left), unfixed
   1.66 s, one cold-start flake on the file's first test (its 1 s also covered a cold process's first size read), now
   warmed by a literal search before the timed call.
+  **What bounds a regex search call with max_seconds M, started at T** (stated for the V1 handoff; one timeout around the
+  whole call is not built, since it would change how partial results come back): the steps before the stream (the
+  ticket's POST, search_bytes' 1-byte size read) end by T+M, given at least PRE_STREAM_MIN_SECONDS (1 s); waits for the
+  stream's bytes end at T+M once bytes came, or once a wait is a stall (STALL_SECONDS, 15 s), before which a stalled
+  source can hold the call (I/O, not matching); matching, a slot's wait and the child's start end by T+M+MATCH_MARGIN
+  (0.5 s), the margin shared by everything after T+M; a killed child is reaped within 5 s (immediate in every run so
+  far); search_bytes' estimate after a max_seconds stop reads the size within RANGE_SIZE_ESTIMATE_SECONDS (3 s). So a
+  call's matching, the CPU the review measured, ends by T+M+0.5; its total is bounded by those parts, not one deadline.
 
 **Security review H2/H3: private export roots (owner decision 2026-12-04: shared roots not supported; the Codex
 review's gate in the review repository).** `privateroot.check(root, below)` walks from the filesystem's root to the
