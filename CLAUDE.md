@@ -3917,6 +3917,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (8) Checked, no change: once an evtx run of this server covers the XP DHCP offer, cdexp_network already gives
     read_instead to its rows with XP_WHERE (DHCP and W32Time); test_round33 now asserts it. Not done, decided: naming
     one network tool's settings file there (round 21's rule: product names were one case's answer route).
+  - (7) A finished ext-deleted job (status, and its first results page with no where) with more than FEW_ROWS rows and
+    a likely_name column gives `read_with` (where likely_name exists: the rows naming this file) and, where it has
+    earlier_name, `read_also` (where earlier_name exists: the inode's earlier file): three runs found ext-deleted noisy.
+    By column presence only; a where cannot OR, so two calls. 5 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

@@ -1375,3 +1375,38 @@ async def test_cdexps_own_rows_by_kind_leaves_ours_out(monkeypatch):
     monkeypatch.setattr(srv, "_row_counts_cache", {})
     out = await srv._row_counts("1-1", "pcap", [{"kind": "flow"}], 1, {"rows_by_kind": {"flow": 1}})
     assert "rows_by_kind" not in out and "rows_by_kind_note" not in out
+
+
+# -- round r1205, item 7: ext-deleted's named rows, a ready read --------------------------------------------------------
+
+COLS = [{"key": k} for k in ("names", "likely_name", "earlier_name")]
+
+
+def test_ext_named_reads_by_column():
+    out = srv._ext_named_reads("1-3", COLS, 40)
+    assert out["read_with"]["arguments"] == {"job_id": "1-3", "where": {"likely_name": {"exists": True}}}
+    assert out["read_also"]["arguments"] == {"job_id": "1-3", "where": {"earlier_name": {"exists": True}}}
+    assert "read_also" not in srv._ext_named_reads("1-3", COLS[:2], 40)  # an older cdexp: no earlier_name
+    assert srv._ext_named_reads("1-3", COLS[:1], 40) == {}  # no likely_name
+    assert srv._ext_named_reads("1-3", COLS, srv.FEW_ROWS) == {}  # few rows: given whole
+
+
+async def test_the_first_ext_deleted_page_carries_the_named_reads(call, monkeypatch):
+    from test_round26 import _job as job26
+    rows = [{"names": f"n{i}", "likely_name": None, "earlier_name": None} for i in range(10)]
+    job26(monkeypatch, rows, "ext-deleted", ["ext-deleted"], FsVolume("ext"))
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["read_with"]["arguments"]["where"] == {"likely_name": {"exists": True}}
+    later = await call("cdexp_job_results", job_id="1-1", offset=5)
+    assert "read_with" not in later
+    filtered = await call("cdexp_job_results", job_id="1-1", where={"names": "n1"})
+    assert "read_with" not in filtered
+
+
+async def test_a_finished_ext_deleted_job_carries_the_named_reads(monkeypatch):
+    from test_round26 import _done, _job as job26
+    rows = [{"names": f"n{i}", "likely_name": None, "earlier_name": None} for i in range(10)]
+    job26(monkeypatch, rows, "ext-deleted", ["ext-deleted"], FsVolume("ext"))
+    out = await srv._finished(_done("ext-deleted"))
+    assert out["read_with"]["arguments"] == {"job_id": "1-1", "where": {"likely_name": {"exists": True}}}
+    assert out["read_also"]["why"] == srv.EXT_EARLIER_WHY

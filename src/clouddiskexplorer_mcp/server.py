@@ -16995,6 +16995,27 @@ async def _ext_deleted_note(job_id: str, disk: Any, volume: Any, total: Any) -> 
     return {"ext_deleted_note": EXT_DELETED_TIMES_NOTE}
 
 
+# Round r1205, item 7: three runs found ext-deleted noisy: most rows name an earlier file (earlier_name) or no file at
+# all. Two reads, by column presence only: the rows that have a likely_name, then those that name the inode's earlier
+# file. A where cannot test "one or the other", so each is its own call.
+EXT_NAMED_WHY = ("reads only the rows that name this file (likely_name); the rest name no file, or only the inode's "
+                 "earlier one")
+EXT_EARLIER_WHY = ("reads the rows that name the inode's earlier file (earlier_name: the file before this one, not this "
+                   "file)")
+
+
+def _ext_named_reads(job_id: str, columns: Any, total: Any) -> dict[str, Any]:
+    keys = {c.get("key") for c in columns or [] if isinstance(c, dict)}
+    if "likely_name" not in keys or not (isinstance(total, int) and total > FEW_ROWS):
+        return {}
+    out: dict[str, Any] = {"read_with": {"tool": "cdexp_job_results", "arguments": {
+        "job_id": job_id, "where": {"likely_name": {"exists": True}}}, "why": EXT_NAMED_WHY}}
+    if "earlier_name" in keys:
+        out["read_also"] = {"tool": "cdexp_job_results", "arguments": {
+            "job_id": job_id, "where": {"earlier_name": {"exists": True}}}, "why": EXT_EARLIER_WHY}
+    return out
+
+
 # Round 29, item 4: a sticky-notes job found one note, and the agent read it (a later page) and left it out of its
 # report, two rounds running. A finished job of at most FEW_ROWS rows carries them, so they are read with the job.
 FEW_ROWS = 5
@@ -18018,6 +18039,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
+        if "read_with" not in out:  # round r1205, item 7
+            out.update(_ext_named_reads(str(job.get("id")), page.get("columns"), page.get("total")))
     elif analysis == "doc-meta":
         options = _job_options.get(str(job.get("id")), {})
         empty = not rows and page.get("total", 0) == 0
@@ -20627,6 +20650,8 @@ async def cdexp_job_results(
         extra["evtx_sort_note"] = EVTX_SORT_NOTE
     if page.get("analysis") == "ext-deleted" and not offset:
         extra.update(await _ext_deleted_note(job_id, None, None, total))
+        if not where and "read_with" not in extra:  # round r1205, item 7
+            extra.update(_ext_named_reads(str(job_id), page.get("columns"), total))
     execution_default = False  # rounds r1110b and r1110c, item 6: the hives once a page (_execution_artifacts)
     if not columns and page.get("analysis") in COLUMNS_DEFAULT:
         # A jump list or shortcut row has some 35 columns: a default page of them was ~33 KB.
