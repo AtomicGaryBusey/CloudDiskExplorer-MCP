@@ -421,7 +421,7 @@ def cdexp_errors(fn):
             if exc.code not in LEARN_SKIPPED:
                 await _learn_sources(force=True)
             others = _in_flight.get(named, 1) - 1 if named is not None else 0
-            raise ToolError(_describe(exc) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
+            raise ToolError(_describe(exc) + await _fat_at_note(exc, kwargs) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
                                                                   were="was" if others == 1 else "were")
                                               if exc.code in IN_FLIGHT_CODES and others > 0 else "")) from None
         except CdexpStartError as exc:
@@ -438,6 +438,28 @@ def cdexp_errors(fn):
                     del _in_flight[disk]
 
     return wrapper
+
+
+# Round r1203, item 10: a run passed fat-orphans' data_offset to cdexp_read_file as "@N"; on FAT @N is the byte offset
+# of a directory entry, so cdexp decoded the file's text as one and answered that it is a directory. Where a path "@N"
+# on a FAT or exFAT volume meets is_directory, the error says what @N is there and how a recovered file's bytes read.
+FAT_AT_NOTE = ("; on FAT and exFAT, @N is the byte offset of a directory entry, not of a file's data: a recovered "
+               "file's bytes (fat-orphans' or exFAT recovery's data_offset) are read with cdexp_read_bytes, "
+               "cdexp_hash_range or cdexp_export_range at that offset")
+_AT_NUMBER = re.compile(r"@\d+")
+
+
+async def _fat_at_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
+    """FAT_AT_NOTE for an is_directory answer to a path "@N" on a FAT or exFAT volume; "" otherwise. Never the reason a
+    call fails."""
+    paths = [kwargs.get("path"), *(kwargs.get("paths") or [])]
+    if exc.code != "is_directory" or not any(isinstance(p, str) and _AT_NUMBER.fullmatch(p.strip()) for p in paths):
+        return ""
+    try:
+        fs_type = await _fs_type(kwargs.get("disk"), kwargs.get("volume"))
+    except Exception:  # noqa: BLE001
+        return ""
+    return FAT_AT_NOTE if fs_type in ("fat", "exfat") else ""
 
 
 # Round r1109, item 8: five to seven calls on one remote image at once each waited out the whole read timeout, while

@@ -498,3 +498,25 @@ async def test_an_empty_find_with_no_ext_deleted_run_here_asks_nothing(call, mon
     monkeypatch.setattr(srv, "_runs_known", known)
     assert "read_instead" not in await call("cdexp_find", disk="ntfs", volume="0", pattern="*37292*")
     assert asked == []
+
+
+# -- 10b: @N on FAT met as a directory ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fs, path, said", [("fat", "@108392448", True), ("exfat", " @12 ", True),
+                                            ("ntfs", "@108392448", False), ("fat", "/a/b", False)])
+async def test_an_at_offset_read_as_a_directory_on_fat_says_what_at_n_is(call, monkeypatch, fs, path, said):
+    async def get(*segments, params=None, **_kw):
+        raise srv.CdexpApiError(400, "is_directory", "/[.ShellC.las is a directory; use export")
+
+    async def post(*segments, body=None, **_kw):
+        raise srv.CdexpApiError(400, "is_directory", "/[.ShellC.las is a directory; use export")
+
+    async def fs_type(*_a, **_k):
+        return fs
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    with pytest.raises(Exception) as failed:
+        await call("cdexp_read_file", disk="ntfs", volume="0", path=path)
+    assert (srv.FAT_AT_NOTE in str(failed.value)) == said and srv.IS_DIRECTORY_NOTE in str(failed.value)

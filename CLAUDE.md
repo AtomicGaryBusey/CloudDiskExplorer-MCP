@@ -3743,8 +3743,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     asks nothing more where none is there: the first version read the volume's metadata on every empty find, a parsing
     request that test_concur56 holds a plain find to make none of (the first full run, 1 failed; not committed).
     7 mutants, all killed after the test held the newest job and another volume's.
+  - (10b) A path "@N" that cdexp answers is_directory on a FAT or exFAT volume (a run had passed fat-orphans'
+    data_offset as @N: cdexp decoded the file's text as a directory entry) adds FAT_AT_NOTE in cdexp_errors
+    (`_fat_at_note`): @N there is a directory entry's byte offset; a recovered file's bytes are read with
+    cdexp_read_bytes, cdexp_hash_range or cdexp_export_range at its data_offset. 5 mutants, all killed.
   - Not done: (14) a narrowed hashed diff leaving out the largest file (needs every file's size, which a capped find
-    does not give); (12) where regex and whole_word; (10b) the FAT @N directory-entry note; (16) the smaller items.
+    does not give); (12) where regex and whole_word; (16) the smaller items.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
