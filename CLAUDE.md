@@ -3831,6 +3831,15 @@ before relying on it. When it was created, it matched an independent `ast` count
     with them excluded (DIFF_LARGEST_WORDS, `_largest_files` read strictly, `_largest_words`). No call is built from
     the paths (they are evidence, as round 27 keeps folder names out of narrowed calls). A side not sized by diff-root
     gives none, and keeps its place. 8 mutants, all killed after one got a case.
+    Automated security review of ff981f7 (MEDIUM, glob injection): cdexp's exclude reads * and ? as wildcards, and is
+    matched below a side's root, so a listed path copied into exclude could leave out other files. Each file now gives
+    `exclude` (its path below its side's root); a file whose path holds * or ?, lies outside the root, or whose side's
+    root is not known is left out of the list and its estimate (its bytes still counted).
+  - (7) A deleted UDF folder shown with no times (cdexp_ls, cdexp_find, cdexp_stat), where a udf-history job this
+    server started on that disk and volume is done, gives `read_instead` (that job's rows whose path holds the folder's
+    name) and `read_also` (those whose earlier_names hold it): three runs read a folder and its earlier name as two.
+    Only this server's own runs say a volume is UDF, so nothing is asked of cdexp otherwise (`_udf_folder_pointer`).
+    13 mutants (with the security fix's), all killed after one got a case.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

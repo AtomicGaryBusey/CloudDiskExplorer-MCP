@@ -878,11 +878,11 @@ def test_largest_files_are_read_strictly():
 def test_largest_words_name_only_files_of_a_fifth_or_more():
     sizes, rates = [10e9, 2e9], [2.5e6, 2.5e6]
     largest = [[{"path": "/VMs/VM.vmdk", "size": int(8e9)}, {"path": "/small", "size": int(1e9)}], []]
-    words = srv._largest_words(largest, sizes, rates)
+    words = srv._largest_words(largest, sizes, rates, ["/", "/"])
     assert '"path": "/VMs/VM.vmdk"' in words and "/small" not in words and '"side": "A"' in words
     assert "about 3.7 GiB" in words  # 2e9 + 2e9 left
-    assert srv._largest_words([[{"path": "/small", "size": int(1e9)}], []], sizes, rates) == ""
-    assert srv._largest_words([[], [{"path": "/B.iso", "size": int(1e9)}]], sizes, rates).count('"B"') == 1
+    assert srv._largest_words([[{"path": "/small", "size": int(1e9)}], []], sizes, rates, ["/", "/"]) == ""
+    assert srv._largest_words([[], [{"path": "/B.iso", "size": int(1e9)}]], sizes, rates, ["/", "/"]).count('"B"') == 1
 
 
 async def test_the_hashed_diff_refusal_carries_the_largest_files(monkeypatch):
@@ -943,5 +943,87 @@ async def test_largest_files_stay_on_their_own_side(monkeypatch):
 
 
 def test_largest_words_escape_hidden_characters_in_paths():
-    words = srv._largest_words([[{"path": "/a‮b", "size": int(8e9)}], []], [10e9, 1e9], [2.5e6, 2.5e6])
+    words = srv._largest_words([[{"path": "/a‮b", "size": int(8e9)}], []], [10e9, 1e9], [2.5e6, 2.5e6], ["/", "/"])
     assert "\\\\u202e" in words and "‮" not in words
+
+
+# -- round r1204, item 7: a deleted UDF folder points at the udf-history job's rows -------------------------------------
+
+def _udf_runs(monkeypatch, status="done", volume="0"):
+    srv._remember_run("1-4", "disc", volume, "udf-history", {})
+
+    async def known():
+        return [("1-4", "disc", volume, "udf-history", {}, status)]
+
+    monkeypatch.setattr(srv, "_runs_known", known)
+
+
+DELETED_DIR = {"path": "/old/design", "kind": "dir", "deleted": True, "mtime": None, "btime": None, "ctime": None}
+
+
+async def test_a_deleted_udf_folder_points_at_udf_history(monkeypatch):
+    _udf_runs(monkeypatch)
+    out = await srv._udf_folder_pointer("disc", "0", [{"path": "/a", "kind": "file"}, DELETED_DIR])
+    assert out["read_instead"]["arguments"] == {"job_id": "1-4", "where": {"path": {"contains": "design"}}}
+    assert out["read_also"]["arguments"] == {"job_id": "1-4", "where": {"earlier_names": {"contains": "design"}}}
+    assert out["read_instead"]["why"] == srv.UDF_FOLDER_WHY.format(job_id="1-4")
+
+
+@pytest.mark.parametrize("row, status, volume", [
+    ({**DELETED_DIR, "mtime": "2020-01-01T00:00:00Z"}, "done", "0"),  # it has times: the index read it
+    ({**DELETED_DIR, "deleted": False}, "done", "0"),
+    ({**DELETED_DIR, "kind": "file"}, "done", "0"),
+    ({**DELETED_DIR, "path": "/x"}, "done", "0"),  # a name of one character
+    (DELETED_DIR, "running", "0"),
+    (DELETED_DIR, "done", "1"),  # another volume's job
+])
+async def test_no_udf_pointer_otherwise(monkeypatch, row, status, volume):
+    _udf_runs(monkeypatch, status, volume)
+    assert await srv._udf_folder_pointer("disc", "0", [row]) == {}
+
+
+async def test_no_udf_run_here_asks_nothing(monkeypatch):
+    asked = []
+
+    async def known():
+        asked.append(1)
+        return []
+
+    monkeypatch.setattr(srv, "_runs_known", known)
+    assert await srv._udf_folder_pointer("disc", "0", [DELETED_DIR]) == {} and asked == []
+
+
+async def test_stat_of_a_deleted_udf_folder_carries_the_pointer(call, monkeypatch):
+    _udf_runs(monkeypatch)
+
+    async def get(*segments, params=None, **_kw):
+        if segments[-1] == "entry":
+            return dict(DELETED_DIR), {}
+        raise srv.CdexpApiError(404, "not_found", "x")
+
+    async def none(*_a, **_k):
+        return {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_exfat_unchecked", none)
+    out = await call("cdexp_stat", disk="disc", volume="0", path="/old/design")
+    assert out["read_instead"]["arguments"]["where"] == {"path": {"contains": "design"}}
+
+
+def test_largest_files_give_an_exclude_below_the_root_and_never_a_wildcard():
+    # security review of ff981f7: * and ? are wildcards to cdexp's exclude; exclude is matched below a side's root
+    sizes, rates = [10e9, 10e9], [2.5e6, 2.5e6]
+    big = int(8e9)
+    words = srv._largest_words([[{"path": "/Backups/2020/VM.vmdk", "size": big}],
+                                [{"path": "/v?m*.vmdk", "size": big}]], sizes, rates, ["/Backups/2020", "/"])
+    assert '"exclude": "/VM.vmdk"' in words and "v?m" not in words
+    assert srv._largest_words([[{"path": "/Other/VM.vmdk", "size": big}], []], sizes, rates, ["/Backups", "/"]) == ""
+    assert srv._largest_words([[{"path": "/Backups2/VM.vmdk", "size": big}], []], sizes, rates, ["/Backups", "/"]) == ""
+    assert srv._largest_words([[{"path": "/VM.vmdk", "size": big}], []], sizes, rates, [None, "/"]) == ""
+    assert '"exclude": "/VM.vmdk"' in srv._largest_words([[{"path": "/VM.vmdk", "size": big}], []], sizes, rates,
+                                                          ["/", "/"])
+
+
+@pytest.mark.parametrize("path", ["/a?b.vmdk", "/a*b.vmdk"])
+def test_either_wildcard_leaves_a_largest_file_out(path):
+    assert srv._largest_words([[{"path": path, "size": int(8e9)}], []], [10e9, 1e9], [2.5e6, 2.5e6], ["/", "/"]) == ""
