@@ -5153,3 +5153,21 @@ async def test_text_logs_run_on_a_linux_root_and_need_their_feature(call, monkey
     monkeypatch.setattr(srv, "_features", old)
     with pytest.raises(ToolFailed, match="no text-logs support.*1781389"):
         await call("cdexp_run_analysis", disk=disk, volume="0", kind="text-logs")
+
+
+async def test_read_files_says_how_a_stream_is_read(call, indexed_ntfs, expected):
+    # round r1205, item 18: a path with ":stream" is not a stream
+    name = expected["deleted"][0]
+    batch = await call("cdexp_read_files", disk=indexed_ntfs, volume="0",
+                       paths=[f"/big/{name}:Zone.Identifier", "/big/no-such-file.txt"])
+    by_path = {item["path"]: item for item in batch["items"]}
+    assert by_path[f"/big/{name}:Zone.Identifier"]["stream_note"] == srv.STREAM_IN_PATH_NOTE
+    assert "stream_note" not in by_path["/big/no-such-file.txt"]
+
+
+async def test_read_files_gives_no_stream_note_when_a_stream_is_given(call, indexed_ntfs, expected):
+    name = expected["deleted"][0]
+    batch = await call("cdexp_read_files", disk=indexed_ntfs, volume="0",
+                       paths=[f"/big/{name}:x"], stream="Zone.Identifier")
+    item = batch["items"][0]
+    assert "error" in item and "stream_note" not in item

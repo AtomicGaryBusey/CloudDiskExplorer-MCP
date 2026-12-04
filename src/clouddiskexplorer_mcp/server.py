@@ -7460,6 +7460,12 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
         items = items[:-1]
 
 
+# Round r1205, item 18: a run passed "file:Zone.Identifier" as a path and got not_found. A path whose last part holds a
+# colon, not found, with no stream given, says how a stream is read.
+STREAM_IN_PATH_NOTE = ("a colon in a path's last part is not a stream: give the stream's name in stream (one for the "
+                       "whole call), the file's path alone in paths")
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_read_files(
@@ -7537,6 +7543,8 @@ async def cdexp_read_files(
             item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True))
         except CdexpApiError as exc:
             item = {"path": path, "error": _describe(exc)}
+            if exc.code == "not_found" and not stream and ":" in path.rsplit("/", 1)[-1]:
+                item["stream_note"] = STREAM_IN_PATH_NOTE  # round r1205, item 18
         except ToolError as exc:
             item = {"path": path, "error": str(exc)}
         if _size(item) > share:

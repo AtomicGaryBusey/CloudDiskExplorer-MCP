@@ -3939,6 +3939,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     carved_folded with its note. An ls of /tmp had repeated 400 characters on about 34 entries. 4 mutants, all killed.
     Not done from item 5: a diff summary only at offset 0 (r1110's `_fields_once` already gives long summary fields
     once per job); a ready read_file call for a read_files item cut by its share.
+  - (18, part) cdexp_read_files: an item whose path's last part holds a colon, not found, with no stream given, carries
+    STREAM_IN_PATH_NOTE (give the stream's name in stream, the path alone in paths): a run passed file:Zone.Identifier
+    as a path. 4 mutants, all killed after one got a case.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

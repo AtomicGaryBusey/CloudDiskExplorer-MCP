@@ -1478,3 +1478,13 @@ def test_folded_entries_fit_more_on_a_page():
     shaped = [{"path": f"/e{i}", "carved": "x" * 2000} for i in range(60)]
     assert len(srv._fit_entries(shaped, False)) == 60
     assert len(srv._fit(shaped)) < 60  # unfolded, they did not
+
+
+async def test_no_stream_note_for_another_error(call, monkeypatch):
+    # round r1205, item 18: only a not_found says how a stream is read
+    async def post(*_a, **_k):
+        raise srv.CdexpApiError(400, "bad_request", "x")
+
+    monkeypatch.setattr(srv.client, "post", post)
+    out = await call("cdexp_read_files", disk="ntfs", volume="0", paths=["/a.txt:Zone.Identifier"])
+    assert "error" in out["items"][0] and "stream_note" not in out["items"][0]
