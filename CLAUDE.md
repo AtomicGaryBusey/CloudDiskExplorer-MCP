@@ -122,6 +122,17 @@ ACE applies to nothing an export makes; CREATOR OWNER and CREATOR GROUP, which s
 only in an inheritable ACE); and Windows refuses a "." or ".." component and a path below the root that is absolute or
 carries a drive, as POSIX now refuses an absolute one. 5 mutants, all killed; check_private's own path refusals run on
 Windows only (tests/test_privateroot.py's Windows cases).
+**Wired into export (2026-12-04).** `export.root()` runs the check at the start of every export (an ExportError naming
+the folder and the reason: shared roots are not supported); `root_log` checks the existing log folder and file (mkdir
+with exist_ok never repairs one); `_new_folder` checks the folder made, and any the agent's path names above it, as soon
+as it is made, so a swap is refused before anything is written (test_export's swap test now expects that refusal on
+POSIX); `_append_one` checks a log appended by path again before each append (a failure is that log's error, so the
+export says custody is unproven; a log held by its folder's handle cannot be redirected). Automated review of a3c50e0:
+CREATOR GROUP is not trusted in an inheritable ACE (it is the creator's primary group, which can hold others); CREATOR
+OWNER still is. Windows x64 ran test_winfs and test_privateroot at a3c50e0: the native calls pass, and a new folder under
+the profile, Temp and Documents each checked private; a test patching os.major (POSIX only) now uses raising=False. 5
+mutants, all killed. Still to do for the gate: the second-account test on each machine (owner's decision on creating
+an account), and macOS ACL inheritance on folders made inside the root.
 
 ## CodeGraph
 

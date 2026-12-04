@@ -364,9 +364,10 @@ _MAX_ALLOWED = 0x02000000
 _INHERIT_ONLY = 0x08
 _INHERITS = 0x1 | 0x2  # OBJECT_INHERIT, CONTAINER_INHERIT: passed to what is created inside
 _ACCESS_ALLOWED, _ACCESS_DENIED = 0, 1
-# CREATOR OWNER and CREATOR GROUP stand for whoever creates a child, and no other account can create one in a private
-# root: trusted where an inheritable ACE names them.
-_CREATORS = frozenset({"S-1-3-0", "S-1-3-1"})
+# CREATOR OWNER stands for whoever creates a child, and no other account can create one in a private root: trusted where
+# an inheritable ACE names it. CREATOR GROUP is not (automated review of a3c50e0): it stands for the creator's primary
+# group, which can hold other accounts.
+_CREATORS = frozenset({"S-1-3-0"})
 
 
 def _dangerous(mask: int, inside: bool) -> bool:

@@ -71,7 +71,20 @@ def root() -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute() or not path.is_dir():
         raise ExportError(f"{ROOT_ENV} must name an existing folder by its absolute path")
-    return path.resolve()
+    path = path.resolve()
+    _private(path)  # security review H2/H3: at the start of every export
+    return path
+
+
+def _private(root: Path, below: list[str] | None = None) -> None:
+    """privateroot.check, as an ExportError naming the folder and the reason (owner decision 2026-12-04: shared export
+    roots are not supported)."""
+    from .privateroot import NotPrivate, check
+    try:
+        check(root, below)
+    except NotPrivate as exc:
+        raise ExportError(f"the export root is not private to this account, so exports are refused: {exc}. Use a "
+                          "folder only this account can change (shared roots are not supported)") from None
 
 
 def default_name(disk: str, volume: str, when: str) -> str:
@@ -216,6 +229,8 @@ def root_log(base: Path) -> Path:
     log = private / LOG_NAME
     if log.is_symlink() or (log.exists() and not log.is_file()):
         raise ExportError(f"{log} is not a regular file")
+    # Security review H2/H3: an existing log folder is not made private by mkdir: checked, the log file too.
+    _private(base, [PRIVATE, f"{PRIVATE}/{LOG_NAME}"])
     return log
 
 
@@ -398,6 +413,14 @@ def append(logs: list[Path | At], records: list[dict[str, Any]]) -> None:
 
 
 def _append_one(log: Path | At, data: bytes) -> None:
+    if isinstance(log, Path):
+        # Security review H2/H3: a log appended by path is checked again before each append (one held by its
+        # folder's handle cannot be redirected). A failure is this log's error, so the export says custody is unproven.
+        from .privateroot import NotPrivate, check
+        try:
+            check(log.parent, [log.name])
+        except NotPrivate as exc:
+            raise PermissionError(errno.EACCES, f"not private: {exc}") from None
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW
     if _win is not None:  # appends only (FILE_APPEND_DATA), a link at the name refused, as O_NOFOLLOW does
         fd = _win.open_append_at(log.dir_fd, log.name) if isinstance(log, At) else _win.open_append(log)

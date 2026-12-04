@@ -16185,6 +16185,14 @@ async def _export_result(job_id: str, wait_seconds: float) -> dict[str, Any] | N
 
 def _new_folder(base: Path, folder: str, disk: str, volume: str,
                 make: Callable[[Path, str], Any] = export.folder) -> Any:
+    made = _make_folder(base, folder, disk, volume, make)
+    # Security review H2/H3: the folder made, and any folders the agent's path names above it, private like the root.
+    target = made[0] if isinstance(made, tuple) else made
+    export._private(base, [str(Path(target).relative_to(base))])
+    return made
+
+
+def _make_folder(base: Path, folder: str, disk: str, volume: str, make: Callable[[Path, str], Any]) -> Any:
     if folder:
         return make(base, folder)
     name = export.default_name(disk, volume, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))

@@ -734,9 +734,17 @@ async def test_a_folder_swapped_for_a_link_does_not_redirect_the_export(call, ex
         target.symlink_to(outside, target_is_directory=True)
         return target, fd
     monkeypatch.setattr(export, "open_folder", swapped)
+    if not WINDOWS:
+        # Security review H2/H3: the made folder is checked as soon as it is made, so the swap is seen there and
+        # the export is refused before anything is written (before, it went on through the folder's descriptor).
+        with pytest.raises(ToolFailed, match="swap: a symbolic link"):
+            await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="swap", folder="swap")
+        assert list(outside.iterdir()) == []  # nothing through the link
+        assert not (export_root / "moved" / "hidden-disk-0-16.bin").exists()  # and no file exported
+        return
     out = await call("cdexp_export_range", disk="hidden", offset="0", length=16, purpose="swap", folder="swap")
     assert out["status"] == "done" and list(outside.iterdir()) == []
-    moved = export_root / ("swap" if WINDOWS else "moved")
+    moved = export_root / "swap"
     assert (moved / "hidden-disk-0-16.bin").stat().st_size == 16
     assert [r["record"] for r in _records(moved / export.LOG_NAME)] == ["export", "file", "end"]
 

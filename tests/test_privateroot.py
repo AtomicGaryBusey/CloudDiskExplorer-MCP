@@ -245,8 +245,8 @@ def test_the_linux_mount_is_found_by_device(monkeypatch, tmp_path):
 
     monkeypatch.setattr("builtins.open", fake_open)
     monkeypatch.setattr(pr.os, "stat", fake_stat)
-    monkeypatch.setattr(pr.os, "major", lambda d: d >> 8)
-    monkeypatch.setattr(pr.os, "minor", lambda d: d & 0xFF)
+    monkeypatch.setattr(pr.os, "major", lambda d: d >> 8, raising=False)  # os.major is POSIX only
+    monkeypatch.setattr(pr.os, "minor", lambda d: d & 0xFF, raising=False)
     device["value"] = (8 << 8) | 2
     assert pr._linux_fs(Path("/home/x y/root")) == "ext4"  # its device, not the nfs mount whose path holds it
     device["value"] = 45
@@ -266,6 +266,7 @@ def test_the_linux_mount_is_found_by_device(monkeypatch, tmp_path):
     (0x08, True, OTHER, False),             # inherit-only with no inheritance: applies to nothing
     (0x08 | 0x3, True, "S-1-3-0", False),   # CREATOR OWNER: whoever creates the child, and only we can
     (0x3, True, "S-1-3-0", False),
+    (0x3, True, "S-1-3-1", True),           # CREATOR GROUP: the creator's primary group, which can hold others
     (0, True, "S-1-3-0", True),             # not inheritable: CREATOR OWNER on the object itself is no one trusted
 ])
 def test_windows_inheritable_aces(flags, inside, sid, refused):
@@ -284,3 +285,35 @@ def test_windows_paths_below_must_be_relative_and_plain(tmp_path, rel):
     root.mkdir()
     with pytest.raises(pr.NotPrivate):
         pr.check(root, [rel])
+
+
+# -- wired into export (security review H2/H3) ---------------------------------------------------------------------------
+
+from clouddiskexplorer_mcp import export  # noqa: E402
+
+
+@POSIX_ONLY
+def test_export_root_refuses_a_shared_root(root, monkeypatch):
+    monkeypatch.setenv(export.ROOT_ENV, str(root))
+    assert export.root() == root
+    os.chmod(root, 0o777)
+    with pytest.raises(export.ExportError, match="not private to this account.*writable by its group or by others"):
+        export.root()
+
+
+@POSIX_ONLY
+def test_an_existing_log_folder_that_others_can_write_is_refused(root):
+    (root / export.PRIVATE).mkdir()
+    os.chmod(root / export.PRIVATE, 0o777)  # mkdir(exist_ok=True) never repairs it
+    with pytest.raises(export.ExportError, match="writable"):
+        export.root_log(root)
+
+
+@POSIX_ONLY
+def test_an_append_to_a_log_whose_folder_became_shared_is_refused(root):
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    os.chmod(root / export.PRIVATE, 0o777)  # changed after the export began
+    with pytest.raises(export.AppendError):
+        export.append([log], [{"record": "two"}])
+    assert log.read_text().count("\n") == 1
