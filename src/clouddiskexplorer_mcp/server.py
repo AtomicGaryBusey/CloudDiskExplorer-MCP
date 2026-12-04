@@ -19483,20 +19483,30 @@ UNREAD_JOBS_NOTE = ("unread_jobs counts the other finished analyses this server 
                     "(cdexp_flagged lists them all)")
 
 
+SUPERSEDED_JOBS_NOTE = ("superseded_jobs counts finished analyses with unread rows left out of unread_jobs because a "
+                        "later run of the same analysis with the same or wider options was read in their place "
+                        "(cdexp_flagged lists them under superseded)")
+
+
 async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, Any]:
     """unread_jobs (a count, of the unread jobs other than `but`), the first of them by job ID and kind, and the
     note, or {}; never the reason a call fails."""
     try:
         if jobs is None:
             jobs, _ = await client.get("jobs")
-        unread = [j for j in _unread_of(jobs, await client.generation()) if j["job_id"] != but]
+        unread, superseded = _unread_split(jobs, await client.generation())
+        unread = [j for j in unread if j["job_id"] != but]
+        superseded = [j for j in superseded if j["job_id"] != but]
     except Exception:  # noqa: BLE001 - a pointer only
         return {}
+    # Backlog (superseded unread jobs, "not done"): mid-session, the count of jobs left out of unread_jobs because a
+    # later read run covers them, so a count that falls is explained (cdexp_flagged lists them).
+    gone = {"superseded_jobs": len(superseded), "superseded_jobs_note": SUPERSEDED_JOBS_NOTE} if superseded else {}
     if not unread:
-        return {}
+        return gone
     return {"unread_jobs": len(unread),
             "unread_jobs_listed": [{"job_id": j["job_id"], "kind": j["kind"]} for j in unread[:UNREAD_JOBS_LISTED]],
-            "unread_jobs_note": UNREAD_JOBS_NOTE}
+            "unread_jobs_note": UNREAD_JOBS_NOTE, **gone}
 
 
 @mcp.tool(annotations=LOCAL_READ)

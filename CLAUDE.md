@@ -3112,8 +3112,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     was added. `offset` pages flagged only, as before.
   - Equivalent mutant: K's number `< start` for `<= start`. J itself is never read (it is unread), so it never
     supersedes itself.
-  - Not done: a superseded job's own flags stay in `flagged` (they are its rows' findings, and K carries its own);
-    nothing tells the agent mid-session, on unread_jobs, that a job was superseded (only cdexp_flagged lists them).
+  - Not done: a superseded job's own flags stay in `flagged` (they are its rows' findings, and K carries its own).
+  - (2026-12-03) Mid-session, wherever unread_jobs is given (cdexp_list_jobs, a finished job's status), `superseded_jobs`
+    counts the other jobs left out of it as superseded, with SUPERSEDED_JOBS_NOTE, so a falling count is explained;
+    given also when no job is unread. 4 mutants, all killed.
 - **Backlog (2026-11-19): unread ranges, APFS places, shared extents, busy time** (backlog items 76, 77, 78 and 79; cdexp
   382a1f8..f24224f; `tests/test_items7678.py`; 93 mutants: the first run killed 91, and the two survivors got cases (a file the find lists but the pattern does not leave out; the group's file that adds most, whatever the order); the rerun on the final source killed all 93. Before it, guards the outer handler already made were removed, as were `shared or` on the allocated test (a cdexp with find-shared has find-allocated) and `shared and` on the extents_not_built test (only a find that asked shared is refused so); the script is `items7678/mutate.py` (its list `mutants.py`)
   in the session scratchpad, run on a copy of the repository).

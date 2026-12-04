@@ -222,3 +222,20 @@ def test_a_job_id_not_an_integer_is_no_link(j_id, k_id):
     srv._results_read[f"1-{k_id}"] = True
     unread, over = _split([_job(j_id), _job(k_id)])
     assert _ids(unread) == [f"1-{j_id}"] and over == []
+
+
+async def test_list_jobs_says_how_many_were_superseded(call, monkeypatch):
+    # backlog: a falling unread_jobs count is explained mid-session
+    _generation(monkeypatch)
+    _ran(1, {"providers": ["cdrom"]})
+    _ran(2, {})
+    _ran(3, {}, kind="lnk")
+    srv._results_read["1-2"] = True
+    _jobs_listed(monkeypatch, [_job(1), _job(2), _job(3, kind="lnk")])
+    listed = await call("cdexp_list_jobs")
+    assert listed["unread_jobs"] == 1 and listed["superseded_jobs"] == 1
+    assert listed["superseded_jobs_note"] == srv.SUPERSEDED_JOBS_NOTE
+    srv._results_read["1-3"] = True
+    listed = await call("cdexp_list_jobs")
+    assert "unread_jobs" not in listed and listed["superseded_jobs"] == 1
+    assert "superseded_jobs" not in await srv._unread_jobs([_job(1), _job(2), _job(3, kind="lnk")], but="1-1")
