@@ -26,7 +26,9 @@ until the first named pair, then moves to the layout below (the owner's "keep it
 Two stable checkouts per machine, apart from any test checkout that tracks main:
 
 - **cdexp-stable**: a clone of cdexp at the `stable-*` tag the MCP build's record names, with its own venv (cdexp's
-  `docs/stable-builds.md` says how to build it on each platform; Windows ARM64 uses python.org's ARM64 Python).
+  `docs/stable-builds.md` says how to build it on each platform; Windows ARM64 uses python.org's ARM64 Python). It runs
+  the server; it is not what this repository's test suite runs against (its venv has no test requirements:
+  `docs/stable-builds.md`, step 3).
 - **mcp-stable**: a clone of this repository at the newest `mcp-stable-*` tag, with its environment made by
   `uv sync --frozen` (exactly `uv.lock`, nothing resolved).
 

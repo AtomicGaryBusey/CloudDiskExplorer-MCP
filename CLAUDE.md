@@ -87,6 +87,8 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   on_cancel, `_feed_final`, the where scan). macOS has no enforced memory cap (RLIMIT_AS is not enforced there). 6
   mutants, all killed. **mcp-stable-20261204 deployed on Windows ARM64 (RTX)** too (both tags verified, uv sync --frozen and
   doctor exit 0, the .exe entry point Connected, server_info's mcp_server.tag mcp-stable-20261204, an export done).
+  A tier run needs a cdexp test checkout at the paired tag with its test requirements, not the deployed cdexp-stable
+  (conftest's fixtures import cdexp test modules that import pytest; RTX, stable-builds.md step 3).
   **Deployed on Windows x64** (both tags verified, doctor exit 0, the .exe
   entry point, server_info mcp_server.tag mcp-stable-20261204): ebfe3ff already has mcp_server (65ee992 came before
   it).

@@ -27,6 +27,11 @@ The same as cdexp's:
    count near the Mac's. Without cdexp or its fixtures (`CDEXP_MCP_CDEXP`, `CDEXP_FIXTURES`, or the pin's
    `CDEXP_TEST_CDEXP_SRC`) conftest skips every test, so such a run looks green and tests nothing: it is no pass. The
    report names the cdexp commit the run used.
+   **The cdexp a run uses is a test checkout, never a deployed cdexp-stable** (RTX, 2026-12-04): conftest's fixture
+   scripts run cdexp's own test helpers (hivewriter and several of its `tests/test_*.py` modules, which import pytest)
+   with cdexp's Python, and cdexp-stable's venv is built from `requirements.lock` alone, so those fixtures fail in
+   setup. Use a checkout of cdexp at the paired tag (or commit) with its test requirements installed
+   (`requirements-test.lock`), or `tests/pin-cdexp.sh` on POSIX, and set `CDEXP_MCP_CDEXP` and `CDEXP_FIXTURES` from it.
 4. **The name.** When both tier-1 platforms pass, this session names the build `mcp-stable-YYYYMMDD` (a letter after
    it for a second one the same day): it adds the record below, tags the commit with a tag of that name **signed with
    the cdexp release key** (owner decision, 2026-12-04), and pushes both to `origin` (Hobby Forgejo and GitHub).
