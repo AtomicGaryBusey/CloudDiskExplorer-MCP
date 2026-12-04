@@ -208,3 +208,84 @@ def test_table_fit_counts_the_header_once():
     assert 0 < srv._table_fit(rows, budget) < 50
     assert srv._table_fit(rows, 10) == 0
     assert srv._table_fit(rows, srv._sent_bytes({"table_columns": ["k" * 200]})) == 0  # the header alone fills it
+
+
+# -- 4: the registry read again with out_of_sequence -------------------------------------------------------------------
+
+NOT_APPLIED = ("the logs hold entries 12 to 14, which do not follow the hive's secondary sequence number (9), so none "
+               "was applied; Windows may have rewritten the hive since")
+REG_ARGS = {"disk": "ntfs", "volume": "0", "hive": "/NTUSER.DAT", "key": "Software/X"}
+
+
+def _two_readings(monkeypatch, plain, other, fail=False):
+    asked = []
+
+    async def get(*segments, params=None, **_kw):
+        asked.append(dict(params or {}))
+        if segments[-1] != "registry":
+            raise AssertionError(segments)
+        if params and params.get("out_of_sequence"):
+            if fail:
+                raise srv.CdexpApiError(500, "error", "boom")
+            return {**other, "replay": {"out_of_sequence": True, "notes": []}}, {}
+        return {**plain, "replay": {"out_of_sequence": False, "notes": [NOT_APPLIED]}}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+PLAIN = {"written": 1, "values": [{"name": "ipscan", "type": "REG_SZ", "data": "a"},
+                                  {"name": "Same", "type": "REG_SZ", "data": "s"}],
+         "subkeys": [{"name": "K", "written": 5}]}
+
+
+async def test_the_key_read_again_says_what_differs(call, monkeypatch):
+    from test_round26 import _features
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    other = {"written": 2, "values": [{"name": "ipscan", "type": "REG_SZ", "data": "b"},
+                                      {"name": "Same", "type": "REG_SZ", "data": "s"},
+                                      {"name": "burp", "type": "REG_SZ", "data": "c"}],
+             "subkeys": [{"name": "K", "written": 5}, {"name": "New", "written": 6}]}
+    asked = _two_readings(monkeypatch, PLAIN, other)
+    out = await call("cdexp_registry", **REG_ARGS)
+    assert out["out_of_sequence_differs"] is True and out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE
+    assert out["out_of_sequence_changed"] == {"key_written": True, "values": ["burp", "ipscan"], "subkeys": ["New"]}
+    assert [v["data"] for v in out["values"]] == ["a", "s"]  # the plain reading shown
+    assert asked[1].get("out_of_sequence") == "1" and asked[1]["key"] == "Software/X"
+
+
+async def test_the_same_reading_says_so(call, monkeypatch):
+    from test_round26 import _features
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    _two_readings(monkeypatch, PLAIN, PLAIN)
+    out = await call("cdexp_registry", **REG_ARGS)
+    assert out["out_of_sequence_differs"] is False and "out_of_sequence_changed" not in out
+
+
+@pytest.mark.parametrize("features, fail", [(["registry"], False), (["registry", "registry-out-of-sequence"], True)])
+async def test_no_comparison_without_the_feature_or_when_it_fails(call, monkeypatch, features, fail):
+    from test_round26 import _features
+    _features(monkeypatch, features)
+    asked = _two_readings(monkeypatch, PLAIN, PLAIN, fail=fail)
+    out = await call("cdexp_registry", **REG_ARGS)
+    assert out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE and "out_of_sequence_differs" not in out
+    assert len(asked) == (2 if fail else 1)
+
+
+def test_value_names_differing_in_case_are_one():
+    a = {"values": [{"name": "A", "type": "REG_SZ", "data": 1}]}
+    b = {"values": [{"name": "a", "type": "REG_SZ", "data": 1}]}
+    assert srv._reg_snapshot(a)[1] == srv._reg_snapshot(b)[1]
+
+
+async def test_an_answer_that_ignored_out_of_sequence_is_not_compared(call, monkeypatch):
+    from test_round26 import _features
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+
+    async def get(*segments, params=None, **_kw):  # the second answer has no replay.out_of_sequence: the plain one
+        return {**PLAIN, "written": 2 if params.get("out_of_sequence") else 1,
+                "replay": {"notes": [NOT_APPLIED], **({} if params.get("out_of_sequence") else {"out_of_sequence": False})}}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_registry", **REG_ARGS)
+    assert out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE and "out_of_sequence_differs" not in out

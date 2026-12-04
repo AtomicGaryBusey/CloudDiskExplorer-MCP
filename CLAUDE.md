@@ -3715,6 +3715,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     counting in rows' order; next_page carries rows_as. A page whose first row alone is too large as a list comes as
     objects with ROWS_AS_OBJECTS_NOTE. Objects stay the default. 8 mutants, all killed after two tests were tightened
     (the page filled as a table; the header's own bytes).
+  - (4) cdexp_registry: where the plain reading says log entries were not applied and cdexp declares
+    registry-out-of-sequence, the key is read again with out_of_sequence here (`_out_of_sequence_compared`) and
+    compared: the key's write time, each value by folded name (type and data), each subkey's write time.
+    `out_of_sequence_differs`, `out_of_sequence_changed` (key_written, and at most 50 value and subkey names, as the
+    page shows them) and REG_COMPARED_NOTE; the plain reading stays the one shown. A second answer without
+    replay.out_of_sequence (a cdexp that ignored it), or a failed one, gives nothing more. 9 mutants, all killed after
+    one got a case.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

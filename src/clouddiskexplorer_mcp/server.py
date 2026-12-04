@@ -10999,6 +10999,63 @@ REG_NOT_APPLIED_NOTE = (
     "which reading a finding comes from")
 
 
+# Round r1203, item 4: with not_applied_note, all three W10 runs had to decide whether to read the key again with
+# out_of_sequence (one did, and found it the same; one left it unclear whether two values were the latest). Where cdexp
+# declares registry-out-of-sequence, the key is read again with it here and compared: its own write time, each value
+# (by name, its type and data) and each subkey (by name, its write time). out_of_sequence_differs says whether any
+# differs, and out_of_sequence_changed names those that do (values' and subkeys' names, as the page shows them: at most
+# REG_CHANGED_SHOWN each). A failed second read gives nothing more than the note. The plain reading stays the one shown.
+REG_CHANGED_SHOWN = 50
+REG_COMPARED_NOTE = (
+    "out_of_sequence_differs: this server read the key again with out_of_sequence: true and compared it with the "
+    "reading shown (the key's write time, each value's type and data, each subkey's write time); "
+    "out_of_sequence_changed names what differs. The reading shown is the plain one: read the key with "
+    "out_of_sequence: true for the other's values, unverified, and say in a report which reading a finding comes from")
+
+
+def _reg_snapshot(data: Any) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    """A registry answer's own write time, its values by folded name (type, data) and subkeys (write time)."""
+    if not isinstance(data, dict):
+        return None, {}, {}
+    values = {str(v.get("name", "")).casefold(): (v.get("type"), v.get("data"))
+              for v in data.get("values") or [] if isinstance(v, dict)}
+    subkeys = {str(s.get("name", "")).casefold(): s.get("written") for s in data.get("subkeys") or []
+               if isinstance(s, dict)}
+    return data.get("written"), values, subkeys
+
+
+async def _out_of_sequence_compared(disk: str, volume: str, params: dict[str, Any], plain: Any) -> dict[str, Any]:
+    """out_of_sequence_differs (and what) for a key read plainly while log entries were not applied; {} where cdexp
+    does not declare registry-out-of-sequence, or the second read fails or is not one."""
+    try:
+        if not await _declared(REG_UNORDERED_FEATURE):
+            return {}
+        other, _ = await client.get("disks", disk, "volumes", volume, "registry",
+                                    params={**params, "out_of_sequence": "1"})
+    except Exception:  # noqa: BLE001 - never the reason the reading fails
+        return {}
+    replay = other.get("replay") if isinstance(other, dict) else None
+    if not (isinstance(replay, dict) and "out_of_sequence" in replay):
+        return {}
+    written_a, values_a, subkeys_a = _reg_snapshot(plain)
+    written_b, values_b, subkeys_b = _reg_snapshot(other)
+    names = {str(v.get("name", "")).casefold(): str(v.get("name", "")) for d in (plain, other)
+             for v in (d.get("values") or []) if isinstance(v, dict)}
+    sub_names = {str(v.get("name", "")).casefold(): str(v.get("name", "")) for d in (plain, other)
+                 for v in (d.get("subkeys") or []) if isinstance(v, dict)}
+    values = sorted(names[n] for n in set(values_a) | set(values_b) if values_a.get(n) != values_b.get(n))
+    subkeys = sorted(sub_names[n] for n in set(subkeys_a) | set(subkeys_b) if subkeys_a.get(n) != subkeys_b.get(n))
+    changed: dict[str, Any] = {}
+    if written_a != written_b:
+        changed["key_written"] = True
+    if values:
+        changed["values"] = values[:REG_CHANGED_SHOWN]
+    if subkeys:
+        changed["subkeys"] = subkeys[:REG_CHANGED_SHOWN]
+    return {"out_of_sequence_differs": bool(changed), **({"out_of_sequence_changed": changed} if changed else {}),
+            "out_of_sequence_compared_note": REG_COMPARED_NOTE}
+
+
 def _logs_not_applied(replay: dict[str, Any]) -> bool:
     """Whether cdexp's replay notes say log entries out of sequence were not applied (the plain reading)."""
     notes = replay.get("notes") if isinstance(replay.get("notes"), list) else []
@@ -11182,6 +11239,7 @@ async def cdexp_registry(
         out["out_of_sequence_note"] = REG_UNORDERED_NOTE
     elif not out_of_sequence and _logs_not_applied(replay):
         out["not_applied_note"] = REG_NOT_APPLIED_NOTE
+        out.update(await _out_of_sequence_compared(disk, volume, params, data))  # round r1203, item 4
     parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     if any(n == "explorer" and parts[i + 1:i + 2] and parts[i + 1] in EXPLORER_LISTS for i, n in enumerate(parts)):
         explorer = "explorer" in (await _features() or [])
