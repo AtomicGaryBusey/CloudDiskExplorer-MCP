@@ -398,7 +398,7 @@ def test_older_first_never_swaps_on_likely_older():
 
 def test_the_diff_help_names_likely_older():
     help_ = srv.ANALYSIS_HELP["diff"]
-    assert "diff-likely-older" in help_ and "likely_older" in help_ and "older_first does not swap on it" in help_
+    assert "diff-likely-older" in help_ and "likely_older" in help_ and "older_first: true does not swap on it" in help_  # cdexp 09c4ece8: "likely" does
 
 
 # -- 68: prefetch list --------------------------------------------------------------------------------------------------

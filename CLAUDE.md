@@ -3700,6 +3700,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (10) cdexp's is_directory error ("use export") gets IS_DIRECTORY_NOTE: cdexp_ls lists it.
   - Not yet done: (1) lnk all first, (2) a table row mode, (4) the registry read again with out_of_sequence, (7) CLI words
     in ls notes and recycle-bin cells, (8)-(16).
+  - cdexp's answers to the round's asks (8 mutants, all killed): diff `older_first` takes "likely" (cdexp 09c4ece8,
+    feature diff-older-first-likely, `_require`d: an older cdexp swaps on certainty only), which also swaps on
+    likely_older where older is null; a summary whose sides_order.swapped_on names likely_older gives SWAPPED_ON_NOTE
+    (an inference); LIKELY_OLDER_NOTE and the diff help say older_first: true does not swap on it and "likely" does.
+    lnk's default reads each user's Desktop and network shortcuts too (cdexp f837fded, no feature): a summary holding
+    `elsewhere_by_folder` is the sign (`_lnk_wide_default`, per server process), and then the lnk-all offer says the
+    default folders (LNK_ALL_WIDE_WHY) and its folder kinds leave out the Desktop and network shortcuts
+    (LNK_DEFAULT_WIDE_KINDS). This changes item (1): the offer now adds the Start Menu and programs' folders.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

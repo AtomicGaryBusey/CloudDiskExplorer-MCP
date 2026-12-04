@@ -112,3 +112,57 @@ def test_is_directory_points_at_ls():
     text = srv._describe(srv.CdexpApiError(400, "is_directory", "/etc/cron.d is a directory; use export"))
     assert text.endswith(srv.IS_DIRECTORY_NOTE) and "cdexp_ls" in srv.IS_DIRECTORY_NOTE
     assert srv.IS_DIRECTORY_NOTE not in srv._describe(srv.CdexpApiError(400, "bad_request", "x"))
+
+
+# -- cdexp's answers to the round's asks ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("value, ok", [(True, True), (False, True), ("likely", True), ("Likely", False), ("yes", False),
+                                       (1, False)])
+def test_older_first_takes_likely(value, ok):
+    options = {"other_disk": "pc", "other_volume": "1", "older_first": value}
+    if ok:
+        srv._check_options("diff", options, {"pc"})
+    else:
+        with pytest.raises(srv.ToolError, match='true, false or "likely"'):
+            srv._check_options("diff", options, {"pc"})
+
+
+@pytest.mark.parametrize("value, needs", [(True, {srv.DIFF_SIDES_ORDER_FEATURE}),
+                                          ("likely", {srv.DIFF_SIDES_ORDER_FEATURE, srv.DIFF_OLDER_LIKELY_FEATURE})])
+async def test_older_first_likely_needs_its_feature(call, monkeypatch, value, needs):
+    from test_round26 import _features, _post
+    sent = _post(monkeypatch)
+    for missing in needs:
+        _features(monkeypatch, ["diff-filters", *(needs - {missing})])
+        with pytest.raises(Exception, match=missing):
+            await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="diff",
+                       options={"other_disk": "meta", "other_volume": "0", "older_first": value})
+    assert not sent
+
+
+def test_a_swap_on_likely_older_is_said_to_be_an_inference():
+    order = {"older": None, "likely_older": "A", "basis": "x", "swapped": True, "swapped_on": "likely_older, an inference"}
+    out = srv._images_older("diff", {"sides_order": order})
+    assert out["swapped_on_note"] == srv.SWAPPED_ON_NOTE and out["likely_older"] == "A"
+    assert "swapped_on_note" not in srv._images_older("diff", {"sides_order": {**order, "swapped_on": None}})
+    assert 'older_first: \\"likely\\" does' in srv.LIKELY_OLDER_NOTE or 'older_first: "likely" does' in srv.LIKELY_OLDER_NOTE
+
+
+LNK_PATHS = ["/Users/a/Desktop/x.lnk", "/Users/a/AppData/Roaming/Microsoft/Windows/Network Shortcuts/s/target.lnk",
+             "/ProgramData/Microsoft/Windows/Start Menu/Programs/y.lnk",
+             "/Users/a/AppData/Roaming/Microsoft/Windows/Recent/r.lnk"]
+
+
+def test_lnk_alls_kinds_leave_out_what_a_wider_default_read():
+    assert srv._lnk_kinds(LNK_PATHS) == {"Desktop": 1, "network shortcuts (NetHood)": 1, "Start Menu": 1}
+    assert srv._lnk_elsewhere({"elsewhere": 3, "elsewhere_by_folder": None}, wide=True) == 3  # the sign, even null
+    assert srv._lnk_kinds(LNK_PATHS) == {"Start Menu": 1}
+    call = srv._next_call("pc", "2", "lnk-all", 3)
+    assert call["why"].startswith("this lnk job read the default folders' shortcuts") and "3 other" in call["why"]
+
+
+def test_an_older_cdexps_summary_keeps_the_old_offer():
+    assert srv._lnk_elsewhere({"elsewhere": 3}, wide=True) == 3
+    assert srv._lnk_elsewhere({"elsewhere": 3, "elsewhere_by_folder": {}}) == 3  # wide not asked: not noted
+    assert not srv._lnk_wide_default
+    assert srv._next_call("pc", "2", "lnk-all", 3)["why"].startswith("this lnk job read only the Recent folders")

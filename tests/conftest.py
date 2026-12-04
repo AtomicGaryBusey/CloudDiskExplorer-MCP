@@ -347,7 +347,8 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_lnk_pace", {})  # backlog items 27 and 33: paces kept from finished jobs
     monkeypatch.setattr(srv, "_nonzero_pace", {})
     monkeypatch.setattr(srv, "_paces_seen", set())
-    monkeypatch.setattr(srv, "_raw_messages", {})  # the raw message _time_left parses (backlog item 72)
+    monkeypatch.setattr(srv, "_raw_messages", {})
+    monkeypatch.setattr(srv, "_lnk_wide_default", [])  # cdexp f837fded seen (round r1203 asks)  # the raw message _time_left parses (backlog item 72)
     monkeypatch.setattr(srv, "_phases", {})  # backlog item 71: the stretches of progress followed per job  # round r1113, item 1: paces kept from a results page
     # Round 36: which jobs' rows were read or given in rows_here, and the row counts behind the new flags.
     monkeypatch.setattr(srv, "_results_read", {})

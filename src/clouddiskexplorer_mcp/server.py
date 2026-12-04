@@ -3492,9 +3492,11 @@ def _shadow_only_items(rows: list[Any]) -> int:
                and SHADOW_MARK in r["contents_kind"] and not r.get("contents_sha256") and not r.get("contents_type"))
 
 
-def _lnk_elsewhere(summary: Any) -> int:
+def _lnk_elsewhere(summary: Any, wide: bool = False) -> int:
     """A default lnk job's summary.elsewhere (cdexp 98b38d4, lnk-coverage): the other .lnk files on the volume it did
-    not read; 0 where it is not a positive integer."""
+    not read; 0 where it is not a positive integer. wide: note a summary showing cdexp f837fded's wider default."""
+    if wide and isinstance(summary, dict) and "elsewhere_by_folder" in summary and not _lnk_wide_default:
+        _lnk_wide_default.append(True)
     n = summary.get("elsewhere") if isinstance(summary, dict) else None
     return max(n, 0) if isinstance(n, int) and not isinstance(n, bool) else 0
 
@@ -3657,8 +3659,24 @@ def _next_call(disk: str, volume: str, why: str, n: int | None = None) -> dict[s
     options = WHY_OPTIONS[why] if why in WHY_OPTIONS else NEXT_OPTIONS[kind]
     if options:
         arguments["options"] = json.loads(json.dumps(options))  # a copy: never the shared constant
+    text = LNK_ALL_WIDE_WHY if why == "lnk-all" and _lnk_wide_default else NEXT_WHY[why]  # cdexp f837fded
     return {"tool": "cdexp_run_analysis", "arguments": arguments,
-            "why": NEXT_WHY[why].format(n=n) if "{n}" in NEXT_WHY[why] else NEXT_WHY[why]}
+            "why": text.format(n=n) if "{n}" in text else text}
+
+
+# cdexp f837fded (asked after round r1203, 8 friction logs; no feature declared): lnk's default also reads each user's
+# Desktop and network shortcuts (NetHood), and its summary gives elsewhere_by_folder (the key, null with path or all).
+# A summary holding that key is the sign; from then on in this server process the lnk-all offer says the default
+# folders, and its folder kinds leave out the Desktop and network shortcuts, which the default read.
+_lnk_wide_default: list[bool] = []  # one True once a summary showed it (a list, so it is changed, never rebound)
+LNK_ALL_WIDE_WHY = (
+    "this lnk job read the default folders' shortcuts (the Recent folders, each user's Desktop and network "
+    "shortcuts): {n} other .lnk file(s) on the volume, live and deleted (in folders such as the Start Menu and "
+    "programs' own), were not read; its summary's elsewhere_by_folder names the busiest. lnk with all: true reads "
+    "every .lnk on the volume, each a row as the others are: the target's path, size and times, its drive (type, "
+    "serial, label) or network share, and the machine that made it, dated by the shortcut's own times. They are small "
+    "files")
+LNK_DEFAULT_WIDE_KINDS = frozenset({"Desktop", "network shortcuts (NetHood)"})
 
 
 # Round 26: two of six offers were false positives on Windows XP (evtx with providers cdrom where there is no .evtx;
@@ -4127,7 +4145,7 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
                   "search-index-store-unread": _stores_unread(summary)[0] or 0,
                   "search-index-indexed-only": _indexed_only(summary) or 0,
                   "search-index-indexed-rows": _indexed_rows(group),
-                  "lnk-all": _lnk_elsewhere(summary) if analysis == "lnk" else 0,
+                  "lnk-all": _lnk_elsewhere(summary, wide=True) if analysis == "lnk" else 0,
                   "recycle-bin-contents": _shadow_only_items(group) if analysis == "recycle-bin" else 0,
                   "nonzero-live": _nonzero_live_numbers(summary) if analysis == "nonzero-map" else None}
         out.append((whys, elsewhere, place, counts))
@@ -12459,8 +12477,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             raise _option_error("lnk all: true or false", options["all"])
         if options["all"] and not _no_path(options.get("path")):
             raise ToolError("lnk: give path or all, not both (all reads every .lnk on the volume)")
-    if kind == "diff" and "older_first" in options and not isinstance(options["older_first"], bool):
-        raise _option_error("diff older_first: true or false", options["older_first"])
+    if kind == "diff" and "older_first" in options and not (isinstance(options["older_first"], bool)
+                                                            or options["older_first"] == "likely"):
+        raise _option_error('diff older_first: true, false or "likely"', options["older_first"])
     for flag_kind, key in (("browser-history", "search_once"), ("recycle-bin", "contents_info")):
         if kind == flag_kind and key in options and not isinstance(options[key], bool):
             raise _option_error(f"{kind} {key}: true or false", options[key])  # cdexp 977e830, b6e55b3
@@ -13474,6 +13493,12 @@ _help_more("check-archive", (
     "archive by its first bytes (a renamed one is found), up to 10,000 files and 200 archives, and each row's archive "
     "names its own."))
 DIFF_SIDES_ORDER_FEATURE = "diff-sides-order"  # cdexp fbfe6f8, r1109 item 8
+# cdexp 09c4ece8 (feature diff-older-first-likely, asked after round r1203: the USB case's two inner disks, 3/3): older_first
+# "likely" also swaps on likely_older where older is null, and sides_order.swapped_on then says "likely_older, an
+# inference". _diff_groups and _diff_roots go by swapped, as before.
+DIFF_OLDER_LIKELY_FEATURE = "diff-older-first-likely"
+SWAPPED_ON_NOTE = ("the sides were swapped on likely_older, cdexp's inference from the sides' own file times (older_first "
+                   "\"likely\"), not on an order it knows: A is likely the earlier side; say so where you rely on it")
 _help_more("diff", (
     "With feature diff-sides-order (cdexp fbfe6f8+): summary.sides_order gives older (A, B or null), its basis (a "
     "shadow copy of the other side's volume, or the copies' or images' times) and swapped; older_first: bool "
@@ -13486,7 +13511,9 @@ _help_more("diff", (
     "summary.inside_images per image (or why it could not be opened). No next_calls come from those rows. With "
     "feature diff-likely-older (cdexp f3a15af+), where older is null, sides_order.likely_older (A or B) names the side "
     "its file times say is the earlier (the later image's side holds entries dated after the other image was acquired): "
-    "an inference from file times, which can be set, never older, and older_first does not swap on it."))
+    "an inference from file times, which can be set, never older; older_first: true does not swap on it, older_first: "
+    "\"likely\" (feature diff-older-first-likely, cdexp 09c4ece8+, refused without it) does where older is null, and "
+    "sides_order.swapped_on then says so."))
 _help_more("pcap", (
     "With feature pcap-local (cdexp cff9188+): local_side, which end of a row is the capturing machine's (source, "
     "destination or both), and local_from why: the capture's own interface record (a pcapng block's address), or an "
@@ -14722,6 +14749,7 @@ def _lnk_kinds(paths: list[str]) -> dict[str, int]:
     """The .lnk files outside the default's Recent folders, counted by LNK_FOLDER_KINDS (the first that matches), the
     rest as other; kinds with none left out."""
     counts = dict.fromkeys([name for name, _ in LNK_FOLDER_KINDS] + ["other"], 0)
+    read = LNK_DEFAULT_WIDE_KINDS if _lnk_wide_default else frozenset()  # cdexp f837fded: the default read these
     for path in paths:
         folded = path.replace("\\", "/").casefold()
         if _LNK_RECENT.fullmatch(folded):
@@ -14732,7 +14760,7 @@ def _lnk_kinds(paths: list[str]) -> dict[str, int]:
                 break
         else:
             counts["other"] += 1
-    return {name: n for name, n in counts.items() if n}
+    return {name: n for name, n in counts.items() if n and name not in read}
 
 
 async def _lnk_all_refusal(disk: str, volume: str) -> str | None:
@@ -15275,6 +15303,8 @@ async def cdexp_run_analysis(
         await _require(LNK_COVERAGE_FEATURE, "98b38d4")
     if kind == "diff" and options.get("older_first"):
         await _require(DIFF_SIDES_ORDER_FEATURE, "fbfe6f8")  # an older cdexp ignores it: the sides as given
+    if kind == "diff" and options.get("older_first") == "likely":  # cdexp 09c4ece8: an older one swaps on certainty
+        await _require(DIFF_OLDER_LIKELY_FEATURE, "09c4ece8")
     if kind == "browser-history" and options.get("search_once"):  # an older cdexp ignores it: every search row
         await _require(SEARCH_ONCE_FEATURE, "977e830")
     if kind == "recycle-bin" and options.get("contents_info"):  # an older cdexp ignores it: no type or hash
@@ -20236,7 +20266,7 @@ LIKELY_OLDER_NOTE = ("likely_older ({side}) is cdexp's inference from the sides'
                      "the side whose image was acquired later holds entries dated after the other side's image was "
                      "acquired, so it was likely written to after that. File times can be set, and a guest's clock can "
                      "be wrong: weigh it with other evidence, and say it is an inference where you rely on it. older "
-                     "stays null, and older_first swaps nothing on it")
+                     "stays null; older_first: true swaps nothing on it, older_first: \"likely\" does")
 
 
 def _images_older(analysis: Any, summary: Any) -> dict[str, str]:
@@ -20249,6 +20279,8 @@ def _images_older(analysis: Any, summary: Any) -> dict[str, str]:
     if isinstance(order, dict) and order.get("older") is None and order.get("likely_older") in ("A", "B"):
         out.update(likely_older=order["likely_older"],
                    likely_older_note=LIKELY_OLDER_NOTE.format(side=order["likely_older"]))
+    if isinstance(order, dict) and isinstance(order.get("swapped_on"), str) and "likely_older" in order["swapped_on"]:
+        out["swapped_on_note"] = SWAPPED_ON_NOTE  # cdexp 09c4ece8: matched only, never echoed
     return out
 
 
