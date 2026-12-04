@@ -18,17 +18,28 @@ Two scripts:
   answered with anything but EACCES or EPERM is **inconclusive**, never a pass.
 
 The attacker only touches targets inside SHARED (each resolved through its parent); any other is "not attempted" and
-makes the run INCONCLUSIVE. It acts only on manifests written after it started. On Windows a link attempt that the
-account may not make at all (WinError 1314: no symbolic-link privilege, Developer Mode off) is "not attempted", never
-counted as refused, and the RESULT line says so. `os.chmod` on Windows only sets the read-only attribute; the
-access-list attempts that mean something there wait for the review's lead to name them. The harness reads the
-attacker's result files without following a link, as a regular file owned by the second account (POSIX), at most
-1 MiB, and refuses anything else. It removes the manifests when it is done.
+makes the run INCONCLUSIVE. It acts only on manifests written after it started, and stops when the harness has ended.
+It attacks the deepest targets first and, on each, the destructive operations last. The operations required of each
+target, per type and platform, are `swap_attacker.required()`, which the harness's verdict checks pair by pair:
+- every platform: plant a file beside it, plant a symbolic link beside it, then (a folder) create a file inside it or
+  (a file, the logs) append to it at its exact path, delete it, rename it;
+- POSIX also chmod;
+- Windows, through the security APIs (ctypes): plant a junction beside a folder (no link privilege needed); rewrite its
+  DACL (WRITE_DAC) and take ownership (WRITE_OWNER) with SetNamedSecurityInfoW; delete it by opening it for DELETE
+  alone (its own right) and, apart, open its parent for FILE_DELETE_CHILD alone (the parent's right); rename with
+  MoveFileExW. Each result records the Windows error code.
+Outcomes: refused (an access denial: EACCES, EPERM, ERROR_ACCESS_DENIED), SUCCEEDED, not exercised (a link with
+ERROR_PRIVILEGE_NOT_HELD: the account cannot make links on that machine; named in the RESULT, never counted as
+refused), or inconclusive (anything else, a missing target included). The harness reads the attacker's result files
+without following a link, as a regular file owned by the second account (its uid, or on Windows its SID), at most
+1 MiB, and refuses anything else. It removes the manifests when it is done. An INCONCLUSIVE run fails the harness
+(pytest), as a FAIL does: neither can read as a pass.
 
 The harness then checks that the file landed inside the intended folder with the expected hash, and that the folder's
-log and the root log hold the same, whole records. It writes everything to `SHARED/record.json`: both accounts, each
-component's owner and mode before and after each pause, the file system, both commits, pause and resume times, every
-attempt, the hashes and both logs. RESULT is PASS only if every target was attempted at both pauses and every attempt
+log and the root log hold the same, whole records. It writes everything to `SHARED/record.json`, whatever
+happens: both accounts (and on Windows the second account's SID), each target's and its parent's identity, owner and
+mode (Windows: SDDL and owner SID) before and after each pause, the file system, both commits, pause and resume times,
+every attempt with its error code, the hashes and both logs. RESULT is PASS only if every target was attempted at both pauses and every attempt
 refused; FAIL if any attempt succeeded; otherwise INCONCLUSIVE.
 
 ## Steps
@@ -49,9 +60,9 @@ refused; FAIL if any attempt succeeded; otherwise INCONCLUSIVE.
    world-writable folder's names can be taken first. Send the owner the step 3 command with the paths filled in.
 2. **Owner:** make the account, named `cdexptest`.
 3. **Owner:** run the one command; it waits up to 30 minutes for the engineer's harness:
-   - macOS: `sudo -u cdexptest /usr/bin/python3 -I /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Linux: `sudo -u cdexptest /usr/bin/python3 -I /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
+   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
+   - Linux: `sudo -u cdexptest /usr/bin/python3 -I -u /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
+   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
      (PYTHON: the full path of a Python the account can run; runas asks for the new account's password and gives no
      console, so the output goes to the file.)
 4. **Engineer:** within those 30 minutes, run

@@ -200,7 +200,14 @@ volume serial and file ID, by lstat, a folder only): taken just after the folder
 before cdexp is asked), and compared at every poll of the follower and when it fails; a change ends the export as
 `custody_unproven` (FOLDER_CHANGED), in the summary and the end record, never a plain provenance_error. It detects the
 swap; closing the window is cdexp's (writes relative to a handle). tests/test_swap_identity.py; 5 mutants, all killed
-after one (the follower's failure path) got a case. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+after one (the follower's failure path) got a case. The runner, from the Codex review of 2e6962c: exact (target, operation) coverage
+(`swap_attacker.required` per type and platform, `verdict`, which the harness checks too); INCONCLUSIVE fails pytest;
+record.json written in a finally; SUCCEEDED attacks named first; deepest targets first, destructive operations last;
+the attacker flushes and stops once the harness's record exists; Windows: the attack file's owner SID checked, SDDL,
+owner SID and file identity of each target and its parent recorded, and the five categories through the security APIs
+(DACL and owner rewrites, DELETE and the parent's FILE_DELETE_CHILD apart, junction and symlink, append and create).
+Checked here with the owner as stand-in (FAIL named at pause 1, record written, the attacker stopping); the Windows
+branch is untried until the Windows dry runs. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
