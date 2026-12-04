@@ -820,3 +820,24 @@ async def test_a_job_page_folds_its_repeated_notes(call, monkeypatch):
     out = await call("cdexp_job_results", job_id="1-1")
     assert out["notes_folded"] == 13
     assert out["summary"]["notes"][0] == "store.ost: None" + srv.NOTE_REPEAT_MARK.format(n=14)
+
+
+# -- kind forte-agent (cdexp baf5fc53, round r1204's ask 3) ---------------------------------------------------------
+
+async def test_forte_agent_runs_where_declared_and_takes_no_options(call, monkeypatch):
+    from test_round26 import _features, _post
+    posted = _post(monkeypatch)
+    _features(monkeypatch, ["forte-agent"])
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="forte-agent")
+    assert posted[-1][0][-1] == "forte-agent"
+    with pytest.raises(Exception, match="does not take"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="forte-agent", options={"path": "/x"})
+    _features(monkeypatch, [])
+    with pytest.raises(Exception, match="forte-agent"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="forte-agent")
+
+
+def test_forte_agent_has_help_formats_and_a_windows_triage_line():
+    assert srv.ANALYSIS_HELP["forte-agent"].startswith("forte-agent (Windows, cdexp baf5fc53+, feature forte-agent")
+    assert srv.RESULT_FORMATS["forte-agent"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["forte-agent"] == frozenset()
+    assert any(kind == "forte-agent" for kind, _ in srv.TRIAGE_PARITY["windows"])
