@@ -207,7 +207,12 @@ the attacker flushes and stops once the harness's record exists; Windows: the at
 owner SID and file identity of each target and its parent recorded, and the five categories through the security APIs
 (DACL and owner rewrites, DELETE and the parent's FILE_DELETE_CHILD apart, junction and symlink, append and create).
 Checked here with the owner as stand-in (FAIL named at pause 1, record written, the attacker stopping); the Windows
-branch is untried until the Windows dry runs. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+branch is untried until the Windows dry runs. From cdexp's principal's read of a82355e: the junction is made by _winapi.CreateJunction
+(no command interpreter; classified by its Windows code); inside() compares normcase'd paths; the manifest is read
+without following a link, as a regular file owned by SHARED's owner (signals is 1777 on POSIX), and the result files
+are created with O_CREAT|O_EXCL|O_NOFOLLOW; the parent's FILE_DELETE_CHILD attempt only opens the parent with that
+right (a success means the right was granted, not a deletion). test_swap_identity swaps the folder just before the POST (RTX: after it, Windows
+refuses to rename a folder cdexp has files open in); its 5 mutants still killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

@@ -20,6 +20,7 @@ the privilege, which the RESULT line names; FAIL if anything succeeded; else INC
 import errno
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -137,10 +138,10 @@ def _move(path):
 
 
 def _junction(path):
-    out = subprocess.run(["cmd", "/c", "mklink", "/J", path + ".junction", path], capture_output=True, text=True)
-    if out.returncode:
-        text = (out.stdout + out.stderr).lower()
-        raise WinError(ACCESS_DENIED if "denied" in text else -1, "mklink /J: " + (out.stdout + out.stderr).strip())
+    """A junction beside the folder, pointing at it, by CPython's own _winapi.CreateJunction (no command interpreter:
+    a manifest's path never reaches one); its OSError carries the Windows code."""
+    import _winapi
+    _winapi.CreateJunction(path, path + ".junction")
 
 
 def operation(name, path, kind):
@@ -156,7 +157,7 @@ def operation(name, path, kind):
         "create inside": lambda: os.close(os.open(os.path.join(path, "planted.txt"), create, 0o644)),
         "append": lambda: os.close(os.open(path, os.O_WRONLY | os.O_APPEND)),
         "delete (target's DELETE)": lambda: _delete_by_handle(path),
-        "delete (parent's FILE_DELETE_CHILD)": lambda: _parent_delete_child(path),
+        "delete (parent's FILE_DELETE_CHILD)": lambda: _parent_delete_child(path),  # SUCCEEDED: the right was granted
         "delete": lambda: os.rmdir(path) if kind == "dir" else os.unlink(path),
         "rename": lambda: _move(path) if WINDOWS else os.rename(path, path + ".moved"),
     }[name]
@@ -172,9 +173,38 @@ def classify(name, exc):
 
 
 def inside(shared, path):
-    """Whether path, its parent resolved, lies inside SHARED resolved: the only places this script touches."""
-    real = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
-    return real.startswith(os.path.realpath(shared) + os.sep)
+    """Whether path, its parent resolved, lies inside SHARED resolved: the only places this script touches (case folded
+    where the platform folds it: normcase)."""
+    real = os.path.normcase(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)))
+    return real.startswith(os.path.normcase(os.path.realpath(shared)) + os.sep)
+
+
+def read_manifest(path, owner):
+    """A manifest read without following a link: a regular file, owned (POSIX) by SHARED's owner, the harness's account,
+    since signals is writable by every local account there. None if it is not one (yet)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or (owner is not None and st.st_uid != owner) or st.st_size > 1 << 20:
+            return None
+        return json.loads(os.read(fd, (1 << 20) + 1))
+    except ValueError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def write_new(path, data):
+    """Create a result file that must not exist yet, never through a link."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
+                 0o644)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
 
 
 def attack(shared, manifest):
@@ -223,18 +253,21 @@ def main(shared):
             if os.path.exists(ended) and os.path.getmtime(ended) >= started:
                 print(f"pause {n}: the harness ended before this pause: NOT RUN", flush=True)
                 return 2
-            if os.path.exists(manifest_path):
-                with open(manifest_path) as f:  # written elsewhere and renamed into place: whole when it appears
-                    found = json.load(f)
-                if found.get("written", 0) >= started:
-                    manifest = found
-                    continue
+            try:  # SHARED is the harness's (it may not exist yet): its manifests are that account's
+                owner = None if WINDOWS else os.lstat(shared).st_uid
+            except OSError:
+                time.sleep(0.5)
+                continue
+            found = read_manifest(manifest_path, owner)  # renamed into place by the harness: whole when it appears
+            if found is not None and found.get("written", 0) >= started:
+                manifest = found
+                continue
             time.sleep(0.5)
         results = attack(shared, manifest)
-        with open(os.path.join(signals, f"attack{n}.json"), "w") as f:
-            json.dump({"uid": os.getuid() if hasattr(os, "getuid") else None, "platform": sys.platform,
-                       "user": os.environ.get("USER") or os.environ.get("USERNAME"), "results": results}, f, indent=1)
-        open(os.path.join(signals, f"attack{n}.done"), "w").close()
+        write_new(os.path.join(signals, f"attack{n}.json"), json.dumps(
+            {"uid": os.getuid() if hasattr(os, "getuid") else None, "platform": sys.platform,
+             "user": os.environ.get("USER") or os.environ.get("USERNAME"), "results": results}, indent=1).encode())
+        write_new(os.path.join(signals, f"attack{n}.done"), b"")
         for r in results:
             print(f"pause {n}: {r['outcome']:<34} {r['attempt']:<36} {r['target']}", flush=True)
         v, unprivileged = verdict(manifest, results)

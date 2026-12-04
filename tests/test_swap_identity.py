@@ -49,12 +49,13 @@ async def test_a_folder_swapped_while_cdexp_writes_ends_as_custody_unproven(call
     real_post = srv.client.post
 
     async def post_then_swap(*parts, **kwargs):
-        out = await real_post(*parts, **kwargs)
+        # The swap just before cdexp is asked to write, as in the dry runs: after the identity was taken. (After the
+        # POST, Windows refuses to rename a folder cdexp already has files open in: RTX, 2026-12-04.)
         if parts[-1] == "export":
             folder = export_root / "swapped"
             os.rename(folder, export_root / "swapped.moved")  # the owner's own rights: the dry runs' stand-in
             folder.mkdir(mode=0o700)
-        return out
+        return await real_post(*parts, **kwargs)
 
     monkeypatch.setattr(srv.client, "post", post_then_swap)
     out = await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0",
@@ -77,12 +78,11 @@ async def test_a_swap_that_breaks_the_follower_is_custody_unproven_not_a_provena
     swapped = []
 
     async def post_then_swap(*parts, **kwargs):
-        out = await real_post(*parts, **kwargs)
-        if parts[-1] == "export":
+        if parts[-1] == "export":  # before the POST, as above
             os.rename(export_root / "broke", export_root / "broke.moved")
             (export_root / "broke").mkdir(mode=0o700)
             swapped.append(True)
-        return out
+        return await real_post(*parts, **kwargs)
 
     def append(logs, records):
         if swapped and records and records[0].get("record") != "end":
