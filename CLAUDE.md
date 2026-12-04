@@ -22,6 +22,13 @@ images without downloading the whole disk.
   Cloud Disk Explorer session). Both were written by session `session_016YZEeodnZGTfMi4Qoy6Bep`, as their neighbours
   say. Nothing else in them is affected.
 
+## Named stable builds (owner decision, 2026-12-04)
+
+Only a named stable build (`mcp-stable-YYYYMMDD`, an annotated tag) is deployed on another machine or pinned by an
+evaluation; tier 1 (macOS and Windows 11 x64) must pass before a build is named, tier 2 (Windows 11 ARM64, Linux ARM64)
+reports after. The steps and each build's record (what was verified where, and which cdexp it was tested against) are in
+`docs/stable-builds.md`. It mirrors cdexp's own named builds.
+
 ## CodeGraph
 
 This project has a CodeGraph index (`.codegraph/`, created 2026-10-21). Query it before grep or Read, with

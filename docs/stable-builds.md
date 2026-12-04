@@ -1,0 +1,55 @@
+# Named stable builds of the MCP server
+
+A named stable build is the only build of this server that is deployed on another machine (a platform session's
+`uv run --directory` registration) or handed to an evaluation. Commits in between are tested (each passes the full
+suite on the Mac before it is pushed), but nothing deployed depends on them. This is the owner's decision of
+2026-12-04, made when cdexp began naming its own stable builds (its `docs/stable-builds.md`), so that a deployed pair
+of cdexp and this server is a known pair.
+
+## Tiers
+
+The same as cdexp's:
+
+| Tier | Platforms | What it does |
+|---|---|---|
+| 1 | macOS (this session's Mac), Windows 11 x64 | Both must pass before a build is named |
+| 2 | Windows 11 ARM64, Linux ARM64 | Run each named build and report; a failure there blocks the next name, not this one |
+
+## The steps
+
+1. **Every commit.** Its tests, a mutation check where source changes, and the full suite on the Mac, before it is
+   pushed (CLAUDE.md).
+2. **A candidate.** This session picks a commit and asks the Windows x64 session for a whole run at it (the full
+   suite, as in CLAUDE.md's "Overnight item h"), stating the Mac's own counts and time at that commit and the cdexp
+   commit or stable tag it was tested against.
+3. **The verdict.** A tier-1 run passes with 0 failed and 0 errors, each skip having its known reason (Windows: the
+   symbolic-link tests without Developer Mode, the POSIX-only stand-ins, the POSIX shell harness).
+4. **The name.** When both tier-1 platforms pass, this session names the build `mcp-stable-YYYYMMDD` (a letter after
+   it for a second one the same day): it adds the record below, tags the commit with an annotated tag of that name,
+   and pushes both to `origin` (which pushes to Hobby Forgejo and GitHub).
+5. **Tier 2.** RTX (Windows 11 ARM64) and the Linux ARM64 session run the named build and report; their results are
+   added to its record.
+6. **Using it.** A platform session deploys the newest `mcp-stable-*` tag, with the cdexp build its record names (a
+   cdexp `stable-*` tag where there is one), and an evaluation round pins both.
+
+## The record of each named build
+
+Newest first. Each record is written when the build is named; tier 2's results are added when they come.
+
+<!-- Template:
+### mcp-stable-YYYYMMDD: COMMIT (date named)
+
+cdexp: the commit or stable tag it was tested against.
+
+| Platform | Tier | Suite | Time |
+|---|---|---|---|
+| macOS | 1 | N passed, 0 failed, N skipped | N min |
+| Windows 11 x64 | 1 | | |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+Not verified: what no run covered.
+-->
+
+No build is named yet. The first candidate is 629b958 (2026-12-04): 6,927 passed, 16 skipped on the Mac in 10 min
+(under load), against cdexp's live main (65b4f873 at the time of writing; the suite reads the live tree).
