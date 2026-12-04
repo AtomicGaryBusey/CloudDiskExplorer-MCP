@@ -317,3 +317,20 @@ def test_an_append_to_a_log_whose_folder_became_shared_is_refused(root):
     with pytest.raises(export.AppendError):
         export.append([log], [{"record": "two"}])
     assert log.read_text().count("\n") == 1
+
+
+@POSIX_ONLY
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
+def test_a_mac_inherit_only_grant_on_the_root_is_refused(root):
+    # It applies only to what is made inside the root, but every allow entry is read whatever its flags: refused.
+    subprocess.run(["chmod", "+a", "everyone allow add_file,delete,only_inherit,directory_inherit,file_inherit",
+                    str(root)], check=True)
+    _refused(root, match="an ACL entry")
+
+
+@POSIX_ONLY
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
+def test_a_mac_grant_inherited_by_a_folder_made_inside_is_refused(root):
+    (root / "made").mkdir(mode=0o700)
+    subprocess.run(["chmod", "+a", "everyone allow delete", str(root / "made")], check=True)
+    _refused(root, ["made"], match="made: an ACL entry")

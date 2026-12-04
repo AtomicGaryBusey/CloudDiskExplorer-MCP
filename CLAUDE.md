@@ -132,7 +132,8 @@ CREATOR GROUP is not trusted in an inheritable ACE (it is the creator's primary 
 OWNER still is. Windows x64 ran test_winfs and test_privateroot at a3c50e0: the native calls pass, and a new folder under
 the profile, Temp and Documents each checked private; a test patching os.major (POSIX only) now uses raising=False. 5
 mutants, all killed. Still to do for the gate: the second-account test on each machine (owner's decision on creating
-an account), and macOS ACL inheritance on folders made inside the root.
+an account). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 
 ## CodeGraph
 
