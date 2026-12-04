@@ -2163,8 +2163,31 @@ ROWS_AS_ENTRIES_NOTE = ("rows_as table: this page's first entry alone was too la
                         "come as objects")
 
 
+# Round r1205, item 5: an ls of /tmp carried cdexp's same 400-character carved text (its fixed explanation of a deleted
+# name read from directory blocks) on some 34 entries. A carved text equal to an earlier entry's on the page is given
+# once: later entries carry CARVED_SAME, and carved_folded counts them. Only text, never another value; first kept.
+CARVED_SAME = "[the same carved text as the first entry on this page that has one]"
+CARVED_FOLDED_NOTE = ("carved_folded counts entries whose carved text, cdexp's explanation of how the entry was read, is "
+                      "the same as an earlier entry's on this page: it is given once, on the first")
+
+
+def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out = []
+    for entry in shaped:
+        carved = entry.get("carved") if isinstance(entry, dict) else None
+        if isinstance(carved, str) and carved != CARVED_SAME:
+            if carved in seen:
+                entry = {**entry, "carved": CARVED_SAME}
+            else:
+                seen.add(carved)
+        out.append(entry)
+    return out
+
+
 def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
     """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
+    shaped = _fold_carved(shaped)
     fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
     return shaped[:fit] if fit else _fit(shaped)
 
@@ -2173,6 +2196,10 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
     """out's entries as entry_columns and lists, where rows_as table was asked and every entry is an object (a page of
     one oversized entry, fitted as objects, says so instead)."""
     entries = out.get("entries")
+    folded = sum(1 for e in entries or [] if isinstance(e, dict) and e.get("carved") == CARVED_SAME) \
+        if isinstance(entries, list) else 0
+    if folded:
+        out = {**out, "carved_folded": folded, "carved_folded_note": CARVED_FOLDED_NOTE}
     if not table or not isinstance(entries, list) or not entries:
         return out
     if len(entries) == 1 and "oversized" in entries[0]:

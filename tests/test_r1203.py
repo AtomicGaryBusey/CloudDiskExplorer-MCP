@@ -1456,3 +1456,25 @@ async def test_notes_here_comes_before_the_summary(call, monkeypatch):
 
 def test_put_before_moves_a_key_already_after_the_anchor():
     assert list(srv._put_before({"summary": 2, "n": 0}, "summary", "n", 9).items()) == [("n", 9), ("summary", 2)]
+
+
+# -- round r1205, item 5: repeated carved texts on ls and find pages are folded ------------------------------------------
+
+CARVED = "a deleted name left in this folder's own directory blocks " * 7
+
+
+def test_repeated_carved_texts_fold_to_the_first():
+    shaped = [{"path": "/a", "carved": CARVED}, {"path": "/b"}, {"path": "/c", "carved": CARVED},
+              {"path": "/d", "carved": "other"}, {"path": "/e", "carved": CARVED}]
+    out = srv._fold_carved(shaped)
+    assert [e.get("carved") for e in out] == [CARVED, None, srv.CARVED_SAME, "other", srv.CARVED_SAME]
+    assert shaped[2]["carved"] == CARVED  # not changed in place
+    page = srv._entries_as_table({"entries": out}, False)
+    assert page["carved_folded"] == 2 and page["carved_folded_note"] == srv.CARVED_FOLDED_NOTE
+    assert "carved_folded" not in srv._entries_as_table({"entries": shaped[:2]}, False)
+
+
+def test_folded_entries_fit_more_on_a_page():
+    shaped = [{"path": f"/e{i}", "carved": "x" * 2000} for i in range(60)]
+    assert len(srv._fit_entries(shaped, False)) == 60
+    assert len(srv._fit(shaped)) < 60  # unfolded, they did not
