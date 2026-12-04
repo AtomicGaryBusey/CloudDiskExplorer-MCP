@@ -78,5 +78,10 @@ an agent's consequential calls: to be evaluated), H2 and H3 (export-root identit
 not supported; the private-root check is not yet built). The earlier candidate 629b958 failed Windows x64's tier-1 run
 on two test portability bugs, fixed in ebfe3ff.
 
-Not verified: the deployment procedure itself (docs/deployment.md) on any machine; a live MCP session against this
-pair.
+Deployed (docs/deployment.md): Windows 11 x64, and Windows 11 ARM64 (RTX, 2026-12-04). On ARM64 both tags verified
+against a trusted signers file kept outside the checkouts; `uv sync --frozen` and cdexp's doctor exit 0; registered by
+the venv's `clouddiskexplorer-mcp.exe`, `claude mcp get` Connected; from a stdio client, cdexp_server_info gave cdexp
+9f61b4e6 and mcp_server {version 0.1.0, commit ebfe3ff, tag mcp-stable-20261204, dirty false}, cdexp_list_disks its one
+disk, and one export finished.
+
+Not verified: the deployment on macOS and Linux ARM64; a long live MCP session against this pair.

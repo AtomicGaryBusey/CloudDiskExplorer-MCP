@@ -85,7 +85,9 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   MATCH_MEMORY_MAX (1 GiB); on Windows a Job Object kills it when this server's handle closes, with the same memory
   and CPU-time limits (`_windows_job`; untested off Windows); a cancelled call closes its matcher at once (`_scan`'s
   on_cancel, `_feed_final`, the where scan). macOS has no enforced memory cap (RLIMIT_AS is not enforced there). 6
-  mutants, all killed. **mcp-stable-20261204 deployed on Windows x64** (both tags verified, doctor exit 0, the .exe
+  mutants, all killed. **mcp-stable-20261204 deployed on Windows ARM64 (RTX)** too (both tags verified, uv sync --frozen and
+  doctor exit 0, the .exe entry point Connected, server_info's mcp_server.tag mcp-stable-20261204, an export done).
+  **Deployed on Windows x64** (both tags verified, doctor exit 0, the .exe
   entry point, server_info mcp_server.tag mcp-stable-20261204): ebfe3ff already has mcp_server (65ee992 came before
   it).
   V1 gate at da98480: Linux ARM64 20 passed, 0 skipped (the memory cap ran), max RSS 219 MiB, unfixed 1.54 s for 26
