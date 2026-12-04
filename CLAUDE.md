@@ -3808,6 +3808,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     `entry_columns` once and each entry a list (null where an entry lacks a field), fitted by their list form
     (`_fit_entries`, `_entries_as_table`); a page whose first entry alone does not fit as a list stays objects with
     ROWS_AS_ENTRIES_NOTE. 6 mutants, all killed after two got cases.
+  - (4) cdexp_registry: where the key was read again and compared (out_of_sequence_differs given), not_applied_note is
+    one sentence (REG_NOT_APPLIED_SHORT): the long note's question is answered beside it (3 runs found it long). Where no
+    comparison ran, the long note stays. test_leftovers1112 expects the short one where its stand-in compares. 2
+    mutants, both killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

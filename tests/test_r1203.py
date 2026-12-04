@@ -256,7 +256,7 @@ async def test_the_key_read_again_says_what_differs(call, monkeypatch):
              "subkeys": [{"name": "K", "written": 5}, {"name": "New", "written": 6}]}
     asked = _two_readings(monkeypatch, PLAIN, other)
     out = await call("cdexp_registry", **REG_ARGS)
-    assert out["out_of_sequence_differs"] is True and out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE
+    assert out["out_of_sequence_differs"] is True and out["not_applied_note"] == srv.REG_NOT_APPLIED_SHORT  # r1204
     assert out["out_of_sequence_changed"] == {"key_written": True, "values": ["burp", "ipscan"], "subkeys": ["New"]}
     assert [v["data"] for v in out["values"]] == ["a", "s"]  # the plain reading shown
     assert asked[1].get("out_of_sequence") == "1" and asked[1]["key"] == "Software/X"
@@ -793,3 +793,11 @@ async def test_ls_as_a_table_holds_more_entries_than_objects(call, monkeypatch):
 def test_an_entry_lacking_a_field_gives_null_in_its_place():
     out = srv._entries_as_table({"entries": [{"a": 1}, {"a": 2, "b": "x"}, {"b": "y"}]}, True)
     assert out["entry_columns"] == ["a", "b"] and out["entries"] == [[1, None], [2, "x"], [None, "y"]]
+
+
+async def test_the_long_not_applied_note_stays_where_no_comparison_ran(call, monkeypatch):
+    from test_round26 import _features
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    _two_readings(monkeypatch, PLAIN, PLAIN, fail=True)  # the second reading fails: nothing compared
+    out = await call("cdexp_registry", **REG_ARGS)
+    assert out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE and "out_of_sequence_differs" not in out

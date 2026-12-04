@@ -11143,6 +11143,8 @@ REG_NOT_APPLIED_NOTE = (
 # differs, and out_of_sequence_changed names those that do (values' and subkeys' names, as the page shows them: at most
 # REG_CHANGED_SHOWN each). A failed second read gives nothing more than the note. The plain reading stays the one shown.
 REG_CHANGED_SHOWN = 50
+REG_NOT_APPLIED_SHORT = ("not_applied_note: the hive's logs hold entries out of sequence, not applied in this reading "
+                         "(the hive file's own); out_of_sequence_differs says whether applying them changes this key")
 REG_COMPARED_NOTE = (
     "out_of_sequence_differs: this server read the key again with out_of_sequence: true and compared it with the "
     "reading shown (the key's write time, each value's type and data, each subkey's write time); "
@@ -11377,6 +11379,8 @@ async def cdexp_registry(
     elif not out_of_sequence and _logs_not_applied(replay):
         out["not_applied_note"] = REG_NOT_APPLIED_NOTE
         out.update(await _out_of_sequence_compared(disk, volume, params, data))  # round r1203, item 4
+        if "out_of_sequence_differs" in out:  # round r1204, item 4: the comparison answers the long note's question
+            out["not_applied_note"] = REG_NOT_APPLIED_SHORT
     parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     if any(n == "explorer" and parts[i + 1:i + 2] and parts[i + 1] in EXPLORER_LISTS for i, n in enumerate(parts)):
         explorer = "explorer" in (await _features() or [])
