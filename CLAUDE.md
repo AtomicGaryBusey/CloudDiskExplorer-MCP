@@ -116,6 +116,12 @@ Automated security review of cba05ab (MEDIUM, a fail-open filesystem check): a "
 and the mount found by matching mount points as strings, differ from the folder written. Now a "." or ".." component in
 the root or below it is refused, and Linux's mount is the /proc/self/mountinfo line whose major:minor is the root's own
 device (read as bytes; no line, or two types for one device, refused). 4 mutants, all killed.
+Automated security review of 77d41b9 (two MEDIUM): inside the root, an inheritable ACE (object- or container-inherit,
+inherit-only or not) is judged by the rights it passes to what an export creates there (above the root an inherit-only
+ACE applies to nothing an export makes; CREATOR OWNER and CREATOR GROUP, which stand for the child's creator, are trusted
+only in an inheritable ACE); and Windows refuses a "." or ".." component and a path below the root that is absolute or
+carries a drive, as POSIX now refuses an absolute one. 5 mutants, all killed; check_private's own path refusals run on
+Windows only (tests/test_privateroot.py's Windows cases).
 
 ## CodeGraph
 

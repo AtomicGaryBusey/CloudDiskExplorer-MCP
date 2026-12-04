@@ -362,7 +362,11 @@ _GENERIC_ALL, _GENERIC_WRITE = 0x10000000, 0x40000000
 _ADD_FILE, _ADD_SUBDIRECTORY, _DELETE_CHILD = 0x2, 0x4, 0x40
 _MAX_ALLOWED = 0x02000000
 _INHERIT_ONLY = 0x08
+_INHERITS = 0x1 | 0x2  # OBJECT_INHERIT, CONTAINER_INHERIT: passed to what is created inside
 _ACCESS_ALLOWED, _ACCESS_DENIED = 0, 1
+# CREATOR OWNER and CREATOR GROUP stand for whoever creates a child, and no other account can create one in a private
+# root: trusted where an inheritable ACE names them.
+_CREATORS = frozenset({"S-1-3-0", "S-1-3-1"})
 
 
 def _dangerous(mask: int, inside: bool) -> bool:
@@ -375,11 +379,15 @@ def _dangerous(mask: int, inside: bool) -> bool:
 def _ace_refused(ace_type: int, flags: int, mask: int, sid: str | None, trusted: frozenset[str], inside: bool) -> bool:
     """Whether one ACE makes the object not private. A deny ACE takes rights away; an inherit-only ACE does not apply
     to the object itself; an allow ACE for a trusted SID is the examiner's own; any other type is not understood."""
-    if flags & _INHERIT_ONLY or ace_type == _ACCESS_DENIED:
+    if ace_type == _ACCESS_DENIED:
         return False
+    if flags & _INHERIT_ONLY and not (inside and flags & _INHERITS):
+        return False  # applies neither to this object nor, above the root, to anything an export makes
     if ace_type != _ACCESS_ALLOWED or sid is None:
         return True
-    return sid not in trusted and _dangerous(mask, inside)
+    # Automated security review of 77d41b9: inside the root, an inheritable ACE (inherit-only or not) is passed to every
+    # folder and file an export creates there, so it is judged by the rights it would pass on.
+    return sid not in (trusted | _CREATORS if flags & _INHERITS else trusted) and _dangerous(mask, inside)
 
 
 def check_private(root: os.PathLike[str] | str, below: list[str]) -> None:
@@ -389,6 +397,14 @@ def check_private(root: os.PathLike[str] | str, below: list[str]) -> None:
     root = PureWindowsPath(os.fspath(root))
     if not root.is_absolute():
         raise NotPrivate(f"{root}: not an absolute path")
+    # Automated security review of 77d41b9, as privateroot: no "." or ".." component, and nothing below the root that
+    # is absolute or carries a drive.
+    for rel in below:
+        if PureWindowsPath(rel).anchor or PureWindowsPath(rel).drive:
+            raise NotPrivate(f"{root}: {rel!r} below it is not a relative path")
+    for part in [*root.parts[1:], *(p for rel in below for p in PureWindowsPath(rel).parts)]:
+        if part in (".", ".."):
+            raise NotPrivate(f"{root}: a '.' or '..' component")
     _persistent_acls(root, NotPrivate)
     me = user_sid()
     parts = root.parts

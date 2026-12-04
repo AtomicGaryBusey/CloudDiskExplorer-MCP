@@ -255,3 +255,32 @@ def test_the_linux_mount_is_found_by_device(monkeypatch, tmp_path):
     assert pr._linux_fs(Path("/anything")) is None  # no line: refused
     device["value"] = (7 << 8) | 7
     assert pr._linux_fs(Path("/anything")) is None  # one device, two types: not established, refused
+
+
+# -- automated review of 77d41b9: inheritable ACEs inside the root; paths below must be relative ------------------------
+
+@pytest.mark.parametrize("flags, inside, sid, refused", [
+    (0x08 | 0x1, True, OTHER, True),        # inherit-only, object-inherit: passed to files an export makes
+    (0x08 | 0x2, True, OTHER, True),        # inherit-only, container-inherit: passed to its folders
+    (0x08 | 0x3, False, OTHER, False),      # above the root: nothing an export makes inherits through it
+    (0x08, True, OTHER, False),             # inherit-only with no inheritance: applies to nothing
+    (0x08 | 0x3, True, "S-1-3-0", False),   # CREATOR OWNER: whoever creates the child, and only we can
+    (0x3, True, "S-1-3-0", False),
+    (0, True, "S-1-3-0", True),             # not inheritable: CREATOR OWNER on the object itself is no one trusted
+])
+def test_windows_inheritable_aces(flags, inside, sid, refused):
+    assert winfs._ace_refused(0, flags, 0x10000, sid, frozenset(TRUSTED), inside) is refused
+
+
+@POSIX_ONLY
+def test_an_absolute_path_below_is_refused(root):
+    _refused(root, ["/etc"], match="not a relative path")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' check")
+@pytest.mark.parametrize("rel", ["C:\\\\x", "\\\\x", "a\\\\..\\\\b"])
+def test_windows_paths_below_must_be_relative_and_plain(tmp_path, rel):
+    root = tmp_path / "root"
+    root.mkdir()
+    with pytest.raises(pr.NotPrivate):
+        pr.check(root, [rel])

@@ -51,6 +51,9 @@ def check(root: Path, below: list[str] | None = None) -> None:
         raise NotPrivate(f"{root}: not an absolute path")
     # Automated review of cba05ab: a "." or ".." component makes the path walked (and the mount found by it) differ
     # from the folder written; such a path is refused, in the root and in what is below it.
+    for rel in below or []:
+        if Path(rel).is_absolute():  # automated review of 77d41b9: joined to the root, it would replace it
+            raise NotPrivate(f"{root}: {rel!r} below it is not a relative path")
     for part in [*root.parts[1:], *(p for rel in below or [] for p in Path(rel).parts)]:
         if part in (".", ".."):
             raise NotPrivate(f"{root}: a '.' or '..' component")
