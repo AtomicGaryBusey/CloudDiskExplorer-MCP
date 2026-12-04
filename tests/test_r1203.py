@@ -1065,3 +1065,26 @@ def test_help_names_logins_event_and_shared_inode_fields():
     tree = (conftest.CDEXP_SRC / "cdexp").rglob("*.py")
     text = "".join(p.read_text() for p in tree)
     assert '"inode_fields"' in text and '"failed login"' in text
+
+
+# -- round r1205, items 16 and 17 ---------------------------------------------------------------------------------------
+
+def test_exif_position_brings_gps_edit_signs():
+    for column in ("latitude", "longitude"):
+        assert srv.COLUMNS_WITH["exif"][column] == ("gps_edit_signs",)
+    assert "gps_edit_signs" in srv.COLUMNS_ADDED_NOTES["exif"]
+    tree = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    assert '"gps_edit_signs"' in tree and '"latitude"' in tree
+
+
+def test_journal_help_says_keep_unresolved_needs_under():
+    assert "keep_unresolved needs under" in srv.ANALYSIS_HELP["journal"]
+
+
+async def test_an_exif_page_with_latitude_shows_gps_edit_signs(call, monkeypatch):
+    from test_round26 import _job as job26
+    rows = [{"file": "/a.jpg", "latitude": 1.5, "longitude": 2.5, "gps_edit_signs": "x"}]
+    job26(monkeypatch, rows, "exif", ["exif"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1", columns=["file", "latitude"])
+    assert out["columns_added"] == ["gps_edit_signs"] and out["rows"][0]["gps_edit_signs"] == "x"
+    assert out["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["exif"]

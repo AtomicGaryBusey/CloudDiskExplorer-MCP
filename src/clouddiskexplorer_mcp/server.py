@@ -12990,7 +12990,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'rules: credential theft, log deletion, web shells, staging); summary: bool (totals by reason and directory '
         'instead of records: no rows, read summary.text in cdexp_job_results); under: a folder path (only records '
         'inside it; cdexp declaring journal-under). A record no folder places (its path starts with "<parent '
-        'N-S>") is left out by under unless keep_unresolved: true (a deleted folder\'s files often are such). '
+        'N-S>") is left out by under unless keep_unresolved: true (a deleted folder\'s files often are such); '
+        'keep_unresolved needs under, and without it is left out (ignored). '
         'exclude: list of path patterns (* and ?, any case), for example ["*/~$*"] for Office lock files. A '
         'RENAME_NEW_NAME row\'s renamed_from is the path its RENAME_OLD_NAME gave the file. A SEGMENT-SEQUENCE '
         'ref, exclude, keep_unresolved and renamed_from: cdexp 26fbabd+ (journal-filters). closes_only: bool '
@@ -16623,6 +16624,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Backlog item 54 (cdexp 13cc012): a search row whose URL keeps the search run in its fragment says so in state,
     # naming both searches; a URL shown without state (or cut) read as a wrong pairing.
     "browser-history": {"url": ("state",)},
+    # Round r1205, item 16: two runs never saw gps_edit_signs (signs that a GPS position was edited) beside the position.
+    "exif": {"latitude": ("gps_edit_signs",), "longitude": ("gps_edit_signs",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -16643,6 +16646,8 @@ COLUMNS_ADDED_NOTES = {
     "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
                  "words searched for, the document or command named"),
+    "exif": ("columns_added: columns not asked for, added because a column asked for is read with them: gps_edit_signs "
+             "names signs that a photo's GPS position was edited after it was taken (signs, not findings)"),
 }
 # Round r1204, item 9: five runs' logs complained of mail pages' notes (one said ".ost: None" fourteen times). A note
 # cdexp gives word for word more than once is given once, followed by NOTE_REPEAT_MARK and the count; notes_folded

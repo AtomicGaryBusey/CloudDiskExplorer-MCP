@@ -3867,6 +3867,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   USB runs hashed the diff with exclude /VM.vmdk in about a minute), folded notes, the short registry note, the IE visit
   where, forte-agent. Not met: the timezone time_offset note, the UDF folder pointer (no udf-history job yet when the
   folders were listed), superseded_jobs. Section 4b went to CDE.
+  From its section 4a (`tests/test_r1203.py`):
+  - (16) exif's latitude or longitude asked in columns brings gps_edit_signs (COLUMNS_WITH; exif has no default
+    columns), with its columns_added note. (17) The journal help says keep_unresolved needs under (without it, it is
+    left out, as KEEP_UNRESOLVED_IGNORED_NOTE says). (12) Checked: CLI_WORDS already reads "/api/disks/". 3 mutants,
+    all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
