@@ -841,3 +841,8 @@ def test_forte_agent_has_help_formats_and_a_windows_triage_line():
     assert srv.ANALYSIS_HELP["forte-agent"].startswith("forte-agent (Windows, cdexp baf5fc53+, feature forte-agent")
     assert srv.RESULT_FORMATS["forte-agent"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["forte-agent"] == frozenset()
     assert any(kind == "forte-agent" for kind, _ in srv.TRIAGE_PARITY["windows"])
+
+
+def test_launched_help_names_cdexps_current_words():
+    # cdexp 77bd279a: ran is "yes" or "no run recorded" ("not shown" read as hidden)
+    assert '"no run recorded"' in srv.ANALYSIS_HELP["launched"]

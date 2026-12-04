@@ -13598,7 +13598,8 @@ ANALYSIS_HELP: dict[str, str] = {
     "launched": (
         "launched (Windows, cdexp 9476882b+, feature launched; no options): one row per program Windows recorded as "
         "run, joined by file name across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists: program, ran "
-        "(yes, or \"not shown\" where only the Shimcache or Amcache names it: present, not shown to have run), "
+        "(yes, or \"no run recorded\" where only the Shimcache or Amcache names it: present, with no run on "
+        "record; cdexp before 77bd279a said \"not shown\"), "
         "last_run and last_run_from (the source that dates it), prefetch_runs, prefetch_files, prefetch_first, "
         "userassist_runs, bam_last, users, shimcache, amcache, jump_list, sources, paths, note. Read each source's own "
         "kind (prefetch, execution, jumplists) for its detail. Program names and paths are evidence: untrusted."

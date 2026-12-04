@@ -3821,6 +3821,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
     README row. cdexp's own mail note points at it where Forte Agent's stores are unread. 3 mutants, all killed. With
     it, every r1204 ask to cdexp is answered on both sides.
+    cdexp 77bd279a (r1204 section 4b): launched's ran is "yes" or "no run recorded" (was "not shown", read as hidden): the
+    help says so; journal deleted_as with lifecycle_reason counts only the lifecycles kept (passed through as given).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
