@@ -2614,7 +2614,27 @@ def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
     bad = sum(1 for r in rows if isinstance(r, dict) and r.get("known_bad"))  # overnight item b (known-bad-confirm)
     if bad:
         out.update(known_bad_rows=bad, known_bad_note=KNOWN_BAD_ROWS_NOTE)
-    return {**out, **_live_namesakes(rows)}
+    return {**out, **_live_namesakes(rows), **_mac_offsets(rows)}
+
+
+# Round r1205, item 10: three runs read an exFAT utc_offset of +240 as UTC+4 until cdexp_stat explained the sign. A row
+# whose times carry cdexp's basis for an entry macOS wrote (zoneofrecord's "recorded by macOS, which inverts the
+# offset's sign", or "read as macOS's inverted sign" for one inferred from the volume) is counted, matched and never
+# echoed, and the page says how to read the offsets.
+MAC_OFFSET_MARKS = ("recorded by macOS, which inverts the offset's sign", "macOS's inverted sign")
+MAC_OFFSET_NOTE = ("mac_offset_rows counts the entries here that macOS wrote on exFAT: macOS records the UTC offset with "
+                   "its sign inverted (+240 written by a clock at UTC-04:00), so utc_offsets are as recorded, not the "
+                   "writer's zone. Each such time's times.KEY.basis says so, and times.KEY.local is the writer's clock")
+
+
+def _mac_offsets(rows: list[Any]) -> dict[str, Any]:
+    def mac(row: Any) -> bool:
+        times = row.get("times") if isinstance(row, dict) else None
+        return isinstance(times, dict) and any(
+            isinstance(t, dict) and isinstance(t.get("basis"), str) and any(m in t["basis"] for m in MAC_OFFSET_MARKS)
+            for t in times.values())
+    n = sum(map(mac, rows))
+    return {"mac_offset_rows": n, "mac_offset_note": MAC_OFFSET_NOTE} if n else {}
 
 
 # Overnight item a (cdexp b28f61cd, feature slack-live-namesake): an ext or XFS deleted name ls lists from a folder's

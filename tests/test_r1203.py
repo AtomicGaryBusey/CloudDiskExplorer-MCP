@@ -1410,3 +1410,28 @@ async def test_a_finished_ext_deleted_job_carries_the_named_reads(monkeypatch):
     out = await srv._finished(_done("ext-deleted"))
     assert out["read_with"]["arguments"] == {"job_id": "1-1", "where": {"likely_name": {"exists": True}}}
     assert out["read_also"]["why"] == srv.EXT_EARLIER_WHY
+
+
+# -- round r1205, item 10: exFAT offsets written by macOS -----------------------------------------------------------------
+
+MAC_ROW = {"path": "/a", "utc_offsets": {"mtime": 240}, "times": {"mtime": {
+    "utc": "t", "local": "l", "basis": "recorded by macOS, which inverts the offset's sign (it recorded +04:00): the "
+                                      "writer's clock corrected"}}}
+MIRRORED = {"path": "/b", "times": {"btime": {"basis": "recorded +04:00, read as macOS's inverted sign: macOS wrote"}}}
+
+
+def test_mac_offsets_are_counted_and_explained():
+    out = srv._mac_offsets([MAC_ROW, MIRRORED, {"path": "/c", "times": {"mtime": {"basis": "UTC recorded"}}}, "x"])
+    assert out == {"mac_offset_rows": 2, "mac_offset_note": srv.MAC_OFFSET_NOTE}
+    assert srv._mac_offsets([{"path": "/c"}]) == {}
+    assert srv._shared_inodes([MAC_ROW])["mac_offset_rows"] == 1  # on ls, find and job pages
+
+
+def test_the_mac_marks_are_cdexps_words():
+    text = (conftest.CDEXP_SRC / "cdexp" / "zoneofrecord.py").read_text()
+    for mark in srv.MAC_OFFSET_MARKS:
+        assert mark in text
+
+
+def test_mac_offsets_read_times_only_as_an_object():
+    assert srv._mac_offsets([{"times": ["recorded by macOS, which inverts the offset's sign"]}]) == {}

@@ -3921,6 +3921,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     a likely_name column gives `read_with` (where likely_name exists: the rows naming this file) and, where it has
     earlier_name, `read_also` (where earlier_name exists: the inode's earlier file): three runs found ext-deleted noisy.
     By column presence only; a where cannot OR, so two calls. 5 mutants, all killed.
+  - (10) ls, find and job pages count the entries whose times carry cdexp's basis for an entry macOS wrote on exFAT
+    (MAC_OFFSET_MARKS, zoneofrecord's words, matched and never echoed): `mac_offset_rows` with MAC_OFFSET_NOTE (utc_offsets
+    are as recorded, sign inverted; times.KEY.local is the writer's clock). Three runs read +240 as UTC+4. 4 mutants,
+    all killed after one got a case.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
