@@ -3760,6 +3760,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     (WHERE_REGEX_RISKY); each cell is searched to WHERE_REGEX_TEXT_MAX (64 KiB). Residual, accepted: a polynomial pattern
     (.*a.*b.*c on a long cell) can still be slow within the cap, and some safe patterns are refused ((?:[a-z]+\.)+com).
     8 mutants, all killed.
+    Security review of d29a1bb (2 findings): (1, fixed) only an unbounded (or over-1000) outer repeat marked its body as
+    repeated, so (a+){2,999} passed; a bounded outer repeat above REGEX_REPEAT_SMALL (4) now does too (up to it an
+    ambiguity's cost stays polynomial; (\d{1,3}\.){3} still passes). 4 mutants, all killed. (2, accepted under the
+    owner's decision) sequential ambiguity (.*a.*b.*c) is polynomial, not without end: the residual named above.
   - (16, part) cdexp_system that found nothing on a Linux file system gives LINUX_SYSTEM_NOTE (cdexp_accounts,
     cdexp_network, cdexp_timezone, packages); a mail page whose columns ask body of a job this server started without
     bodies gives bodies_note (MAIL_BODIES_NOTE).

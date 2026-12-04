@@ -630,3 +630,10 @@ def test_a_cell_is_searched_to_its_cap():
     tests = srv._where_tests({"line": {"regex": "needle"}})
     assert srv._passes("x" * (srv.WHERE_REGEX_TEXT_MAX - 6) + "needle", tests["line"])
     assert not srv._passes("x" * srv.WHERE_REGEX_TEXT_MAX + "needle", tests["line"])
+
+
+@pytest.mark.parametrize("pattern, risky", [("(a+){2,999}", True), ("(?:ab|a){5,}", True), ("(?:a|b){5,}", False), ("(a+){5}", True),
+                                            ("(a+){2,4}", False), (r"(\d{1,3}\.){3}\d{1,3}", False)])
+def test_a_large_bounded_outer_repeat_counts_as_a_repeat(pattern, risky):
+    # security review of d29a1bb (1): (a+){2,999} had passed, as only unbounded (or over 1000) outer repeats counted
+    assert srv._regex_risky(pattern) is risky

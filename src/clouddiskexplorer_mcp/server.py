@@ -19814,6 +19814,7 @@ def _where_regex(pattern: str, fold: bool) -> re.Pattern[str]:
 # Residual: a polynomial pattern (.*a.*b.*c on a long cell) can still be slow within that cap; the owner is asked
 # whether to add a regex engine with a timeout.
 WHERE_REGEX_TEXT_MAX = 65_536
+REGEX_REPEAT_SMALL = 4  # a bounded repeat of at most this many is not a repeat that can multiply an ambiguity
 WHERE_REGEX_RISKY = ("nested repetition (a repeated group that holds a repeat or |) or a back-reference, which can "
                      "take without end on some text: write it without them")
 
@@ -19834,7 +19835,9 @@ def _regex_risky(pattern: str) -> bool:
                 unbounded = high == re._constants.MAXREPEAT or high > 1000  # noqa: SLF001
                 if inside_repeat and (unbounded or low != high):  # a{2,3} inside (...)+ is ambiguous too
                     return True
-                if walk(body, inside_repeat or unbounded):
+                # Security review of d29a1bb (1): a bounded outer repeat of more than REGEX_REPEAT_SMALL ((a+){2,999})
+                # repeats its body as an unbounded one does; up to it, an ambiguity's cost stays polynomial.
+                if walk(body, inside_repeat or unbounded or high > REGEX_REPEAT_SMALL):
                     return True
             elif name == "BRANCH":
                 if inside_repeat:
