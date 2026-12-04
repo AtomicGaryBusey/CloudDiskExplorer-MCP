@@ -260,6 +260,16 @@ def preview(window: bytes, encoding: str) -> str:
 # that chunk (resume and next_start as at a stop between chunks).
 MATCH_MARGIN = 0.5  # seconds past the deadline a match may still take before its process is killed
 MATCH_BATCH = 1024  # spans in one answer from the child
+# Security review V1's conditions (Codex review of the worker plan): bounded workers, memory and messages, and a child
+# that cannot outlive this server. A live child holds one of MATCH_WORKERS_MAX slots (waiting for one counts against the
+# deadline); messages each way are refused past MATCH_MESSAGE_MAX; the child limits its own CPU time to its deadline
+# plus the margin (POSIX RLIMIT_CPU: the kernel ends it even if this server is gone) and its address space to
+# MATCH_MEMORY_MAX where the platform enforces it (Linux); on Windows a Job Object kills it when this server's handle
+# closes, with the same memory and CPU-time limits.
+MATCH_WORKERS_MAX = 4
+MATCH_MESSAGE_MAX = 32 << 20
+MATCH_MEMORY_MAX = 1 << 30
+_match_slots = threading.BoundedSemaphore(MATCH_WORKERS_MAX)
 
 
 class MatchTimeout(Exception):
@@ -280,7 +290,18 @@ def get():
     head = sys.stdin.buffer.read(4)
     if len(head) < 4:
         sys.exit(0)
-    return pickle.loads(sys.stdin.buffer.read(struct.unpack('>I', head)[0]))
+    size = struct.unpack('>I', head)[0]
+    if size > %(most)d:
+        sys.exit(3)
+    return pickle.loads(sys.stdin.buffer.read(size))
+cpu, memory = get()
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+    if sys.platform.startswith('linux'):
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+except (ImportError, ValueError, OSError):
+    pass
 def put(value):
     data = pickle.dumps(value)
     sys.stdout.buffer.write(struct.pack('>I', len(data)) + data)
@@ -295,7 +316,7 @@ while True:
     if message[0] == 'start':
         found = compiled[message[1]].finditer(message[2], message[3])
     batch, done = [], False
-    for _ in range(%d):
+    for _ in range(%(batch)d):
         m = next(found, None)
         if m is None:
             done = True
@@ -303,6 +324,60 @@ while True:
         batch.append((m.start(), m.end(), m.regs[1:]))
     put((batch, done))
 """
+
+
+def _windows_job(proc: Any, cpu_seconds: int, memory: int) -> Any:
+    """On Windows, a Job Object holding proc, killed when its handle closes (this server ending included), with a
+    memory limit and a CPU-time limit; None elsewhere, or where it cannot be made (the deadline still ends the child)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [("Basic", BASIC), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = EXTENDED()
+        # KILL_ON_JOB_CLOSE 0x2000, PROCESS_MEMORY 0x100, PROCESS_TIME 0x2; times in 100 ns units
+        info.Basic.LimitFlags = 0x2000 | 0x100 | 0x2
+        info.Basic.PerProcessUserTimeLimit = cpu_seconds * 10_000_000
+        info.ProcessMemoryLimit = memory
+        if not (kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+                and kernel32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle)))):
+            kernel32.CloseHandle(job)
+            return None
+        return job
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def _close_job(job: Any) -> None:
+    if job:
+        import ctypes
+        ctypes.WinDLL("kernel32").CloseHandle(job)
 
 
 class _Span:
@@ -334,14 +409,40 @@ class MatchProcess:
         self.proc: Any = None
         self.answers: queue.Queue = queue.Queue()
 
+    def _wait(self) -> float:
+        """Seconds this matcher may still wait (for a slot, or an answer): before the deadline, until it plus
+        MATCH_MARGIN; once it has passed, the rest of the call shares MATCH_MARGIN of real time in all, so a normal
+        pattern (answered at once) still makes progress."""
+        left = self.deadline - time.monotonic()
+        if left <= 0 and self.late_until is None:
+            self.late_until = time.monotonic() + MATCH_MARGIN
+        return max(0.0, left + MATCH_MARGIN if self.late_until is None else self.late_until - time.monotonic())
+
+    def _acquire(self) -> None:
+        """A slot for one request (MATCH_WORKERS_MAX at once, over every search): held while its answers come, so
+        the cap bounds matching under way; an idle child holds none."""
+        if not getattr(self, "slot", False):
+            if not _match_slots.acquire(timeout=self._wait()):
+                raise MatchTimeout()
+            self.slot = True
+
     def _start(self) -> None:
         try:
-            self.proc = subprocess.Popen([sys.executable, "-I", "-c", _CHILD % MATCH_BATCH], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.proc = subprocess.Popen([sys.executable, "-I", "-c",
+                                          _CHILD % {"batch": MATCH_BATCH, "most": MATCH_MESSAGE_MAX}],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError as exc:
             raise MatchFailed(f"the match process could not start: {exc.strerror or exc}") from None
+        cpu = max(1, int(self.deadline + 2 * MATCH_MARGIN - time.monotonic()) + 1)
+        self.job = _windows_job(self.proc, cpu, MATCH_MEMORY_MAX)
         threading.Thread(target=self._read, args=(self.proc.stdout, self.answers), daemon=True).start()
+        self._send((cpu, MATCH_MEMORY_MAX))
         self._send(self.patterns)
+
+    def _release(self) -> None:
+        if getattr(self, "slot", False):
+            self.slot = False
+            _match_slots.release()
 
     @staticmethod
     def _read(pipe: Any, answers: queue.Queue) -> None:
@@ -350,13 +451,19 @@ class MatchProcess:
                 head = pipe.read(4)
                 if len(head) < 4:
                     break
-                answers.put(pickle.loads(pipe.read(struct.unpack(">I", head)[0])))
+                size = struct.unpack(">I", head)[0]
+                if size > MATCH_MESSAGE_MAX:
+                    break  # refused: the child is ended as one that died
+                answers.put(pickle.loads(pipe.read(size)))
         except (OSError, ValueError, pickle.UnpicklingError, EOFError):
             pass
         answers.put(None)  # the child ended
 
     def _send(self, value: Any) -> None:
         data = pickle.dumps(value)
+        if len(data) > MATCH_MESSAGE_MAX:
+            self.close()
+            raise MatchFailed(f"a message to the match process was over {MATCH_MESSAGE_MAX} bytes")
         try:
             self.proc.stdin.write(struct.pack(">I", len(data)) + data)
             self.proc.stdin.flush()
@@ -365,15 +472,8 @@ class MatchProcess:
             raise MatchFailed("the match process ended") from None
 
     def _answer(self) -> tuple[list, bool]:
-        # Before the deadline, an answer may take until it plus MATCH_MARGIN; once it has passed, the rest of the
-        # call's answers share MATCH_MARGIN of real time in all, so every call ends by then and a normal pattern
-        # (answered at once) still makes progress.
-        left = self.deadline - time.monotonic()
-        if left <= 0 and self.late_until is None:
-            self.late_until = time.monotonic() + MATCH_MARGIN
-        wait = left + MATCH_MARGIN if self.late_until is None else self.late_until - time.monotonic()
         try:
-            answer = self.answers.get(timeout=max(0.0, wait))
+            answer = self.answers.get(timeout=self._wait())
         except queue.Empty:
             self.close()
             raise MatchTimeout() from None
@@ -383,16 +483,20 @@ class MatchProcess:
         return answer
 
     def finditer(self, index: int, buffer: bytes, pos: int) -> Iterator[_Span]:
-        if self.proc is None:
-            self._start()
-        self._send(("start", index, buffer, pos))
-        while True:
-            batch, done = self._answer()
-            for a, b, groups in batch:
-                yield _Span(a, b, groups, buffer)
-            if done:
-                return
-            self._send(("more",))
+        self._acquire()
+        try:
+            if self.proc is None:
+                self._start()
+            self._send(("start", index, buffer, pos))
+            while True:
+                batch, done = self._answer()
+                for a, b, groups in batch:
+                    yield _Span(a, b, groups, buffer)
+                if done:
+                    return
+                self._send(("more",))
+        finally:  # done, given up, or left by the caller (Searcher breaks off at an undecided match)
+            self._release()
 
     def __del__(self) -> None:
         # A search that ended normally drops its matcher: end the child (it also ends when its stdin closes).
@@ -402,13 +506,19 @@ class MatchProcess:
                 proc.kill()
             except OSError:
                 pass
+        _close_job(getattr(self, "job", None))
+        self._release()
 
     def search(self, index: int, texts: list) -> list[bool]:
         """Whether pattern `index` is found in each text (re.search), within the deadline as finditer's answers."""
-        if self.proc is None:
-            self._start()
-        self._send(("search", index, texts))
-        return self._answer()[0]
+        self._acquire()
+        try:
+            if self.proc is None:
+                self._start()
+            self._send(("search", index, texts))
+            return self._answer()[0]
+        finally:
+            self._release()
 
     def close(self) -> None:
         if self.proc is not None:
@@ -422,6 +532,9 @@ class MatchProcess:
                 except OSError:
                     pass
             self.answers = queue.Queue()
+            _close_job(getattr(self, "job", None))
+            self.job = None
+        self._release()
 
 
 class Searcher:

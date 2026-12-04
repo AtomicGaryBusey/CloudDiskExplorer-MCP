@@ -112,4 +112,5 @@ From the Windows x64 and ARM64 sessions:
   backslashes: register from PowerShell or cmd, and never build JSON in a Bash heredoc. PowerShell 5.1's `>` writes a
   byte-order mark: never write `.mcp.json` or settings JSON with it.
 - `CDEXP_MCP_CDEXP` is the absolute path of cdexp-stable's own `cdexp.exe`.
-- Developer Mode, UAC and Defender made no difference to either Windows machine.
+- Developer Mode, UAC and Defender made no difference to deploying or running the server on either Windows machine.
+  (Defender folder exclusions did shorten the x64 test suite by about 16%: a test-run matter, not a deployment one.)

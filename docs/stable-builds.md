@@ -70,7 +70,7 @@ cdexp: `stable-20261204` (9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7), its signatu
 | macOS (arm64, Python 3.13) | 1 | 6,939 passed, 0 failed, 16 skipped, against cdexp pinned at `stable-20261204` (tests/pin-cdexp.sh) | 5 min 48 s |
 | Windows 11 x64 | 1 | 6,935 passed, 0 failed, 0 errors, 20 skipped (14 POSIX shell, 5 Windows stand-ins, 1 O_APPEND), against cdexp 9f61b4e6 | 16 min 42 s, alone |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (Ubuntu 24.04.5, aarch64, MCP Python 3.13, cdexp Python 3.14.6) | 2 | 6,939 passed, 0 failed, 16 skipped (Windows only), against cdexp `stable-20261204` | 6 min 30 s |
 
 Open at this build (the security review of 2026-12-04; detail in its private repository, not here): V1 (a regex search
 could run past max_seconds; fixed after this build, in 661fcdc and 5c2275d, not yet verified), H1 (evidence steering

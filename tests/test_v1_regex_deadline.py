@@ -4,6 +4,7 @@ cdexp_search_files); a second call stays responsive meanwhile; literal searches 
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
 
 import pytest
@@ -190,3 +191,96 @@ def test_a_page_leaves_no_verdicts_behind():
     found = srv._Matched(0, 10, time.monotonic() + 30, where)
     assert found.feed([{"name": "abc"}, {"name": "xyz"}], where) == 2 and found.count == 1
     assert srv._verdicts.by is None
+
+
+# -- the review's conditions: bounded workers, messages, CPU and memory; cancellation ----------------------------------
+
+def _slow_matcher(seconds: float) -> textutil.MatchProcess:
+    return textutil.MatchProcess([n.pattern for n in textutil.needles(SLOW, ["utf-8"], True, True)],
+                                 time.monotonic() + seconds)
+
+
+def test_live_match_processes_are_capped():
+    # A slot is held while a request's answers come: four slow matches under way fill them.
+    import threading
+    held = [_slow_matcher(30) for _ in range(textutil.MATCH_WORKERS_MAX)]
+    ended = []
+
+    def busy(m):
+        try:
+            list(m.finditer(0, NEAR, 0))
+        except (textutil.MatchFailed, textutil.MatchTimeout):
+            ended.append(m)
+
+    threads = [threading.Thread(target=busy, args=(m,), daemon=True) for m in held]
+    try:
+        for th in threads:
+            th.start()
+        time.sleep(1.0)  # each child started and matching
+        late = _slow_matcher(0.3)
+        began = time.perf_counter()
+        with pytest.raises(textutil.MatchTimeout):
+            list(late.finditer(0, b"aa", 0))  # no slot by its deadline (plus the margin)
+        assert _elapsed(began) < 0.3 + textutil.MATCH_MARGIN + 1
+        held[0].close()  # its thread's request ends, and its slot is freed
+        threads[0].join(5)
+        free = _slow_matcher(30)
+        assert [m.start() for m in free.finditer(0, b"aa", 0)] == [0]  # an idle child holds no slot after
+        free.close()
+    finally:
+        for m in held:
+            m.close()
+        for th in threads:
+            th.join(5)
+
+
+def test_a_message_over_the_bound_is_refused(monkeypatch):
+    monkeypatch.setattr(textutil, "MATCH_MESSAGE_MAX", 1000)
+    m = _slow_matcher(30)
+    with pytest.raises(textutil.MatchFailed, match="over 1000 bytes"):
+        list(m.finditer(0, b"x" * 5000, 0))
+    assert m.proc is None
+
+
+def test_a_child_left_matching_ends_by_its_own_cpu_limit():
+    # As if this server were gone: nobody waits for the answer, nobody kills the child.
+    m = _slow_matcher(1)
+    try:
+        m._start()
+        m._send(("start", 0, NEAR, 0))
+        child = m.proc
+        began = time.perf_counter()
+        while child.poll() is None and _elapsed(began) < 15:
+            time.sleep(0.1)
+        assert child.poll() is not None and _elapsed(began) < 15  # its limit: the deadline plus twice the margin
+    finally:
+        m.close()  # a failing run leaves no child matching
+
+
+async def test_a_cancelled_search_ends_its_match_process(monkeypatch):
+    made = []
+    real = textutil.MatchProcess
+
+    def spy(*args, **kwargs):
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(textutil, "MatchProcess", spy)
+    _disk_in_memory(monkeypatch, NEAR + b"\n" * 100, 4096)
+    task = asyncio.create_task(_search_bytes(pattern=SLOW, regex=True, encodings=["utf-8"], max_seconds=30))
+    await asyncio.sleep(0.5)
+    child = made[0].proc
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert made[0].proc is None and child.poll() is not None  # ended at once, not at the deadline 30 s away
+
+
+@pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "win32"),
+                    reason="the memory cap is enforced on Linux (RLIMIT_AS) and Windows (Job Object) only")
+def test_the_memory_cap_applies(monkeypatch):
+    monkeypatch.setattr(textutil, "MATCH_MEMORY_MAX", 1 << 20)  # too little for the child's own Python
+    m = textutil.MatchProcess([n.pattern for n in textutil.needles("a+", ["utf-8"], True, True)], time.monotonic() + 5)
+    with pytest.raises((textutil.MatchFailed, textutil.MatchTimeout)):
+        list(m.finditer(0, b"a" * 10_000_000, 0))
+    m.close()

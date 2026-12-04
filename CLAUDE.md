@@ -77,6 +77,17 @@ those verdicts (`_regex_found`, a thread-local set only while that page is match
 A verdict past the deadline ends the child, leaves the page unread and sets timed_out, as a stop between pages; the
 _regex_risky guard stays. 7 mutants, all killed after two got cases. RTX passed part 1's tests at 661fcdc on Windows 11
 ARM64 (beside the six Windows files: 99 passed, 6 skipped).
+  The Codex review's conditions on the worker (2026-12-04), in `textutil`: at most MATCH_WORKERS_MAX (4) requests under
+  way at once (a global semaphore, a slot held from a request until its last answer, so an idle child holds none;
+  waiting for one counts against the deadline, with the post-deadline grace as answers have: `_wait`); messages
+  each way refused past MATCH_MESSAGE_MAX (32 MiB); the child limits its own CPU time to its deadline plus twice the
+  margin (POSIX RLIMIT_CPU: the kernel ends it even if this server is gone) and, on Linux, its address space to
+  MATCH_MEMORY_MAX (1 GiB); on Windows a Job Object kills it when this server's handle closes, with the same memory
+  and CPU-time limits (`_windows_job`; untested off Windows); a cancelled call closes its matcher at once (`_scan`'s
+  on_cancel, `_feed_final`, the where scan). macOS has no enforced memory cap (RLIMIT_AS is not enforced there). 6
+  mutants, all killed. **mcp-stable-20261204 deployed on Windows x64** (both tags verified, doctor exit 0, the .exe
+  entry point, server_info mcp_server.tag mcp-stable-20261204): ebfe3ff already has mcp_server (65ee992 came before
+  it).
 
 ## CodeGraph
 

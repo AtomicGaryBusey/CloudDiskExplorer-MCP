@@ -7888,6 +7888,13 @@ def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensiti
         raise ToolError(f"bad pattern: {exc}") from None
 
 
+def _close_matcher(holder: Any) -> None:
+    """End the match process of a Searcher or a where scan, where it has one (security review V1: cancellation)."""
+    matcher = getattr(holder, "matcher", None)
+    if matcher is not None:
+        matcher.close()
+
+
 def _matcher(patterns: list[textutil.Needle], deadline: float | None) -> textutil.MatchProcess | None:
     """Security review V1: a child process for a search's regex matches, given up at its deadline (plus
     textutil.MATCH_MARGIN); None for literals (linear) or a search with no deadline."""
@@ -7901,6 +7908,9 @@ async def _feed_final(searcher: textutil.Searcher) -> bool:
     time in it (security review V1), which leaves the searcher as before it."""
     try:
         await asyncio.to_thread(searcher.feed, b"", True)
+    except asyncio.CancelledError:
+        _close_matcher(searcher)
+        raise
     except textutil.MatchTimeout:
         return False
     except textutil.MatchFailed as exc:
@@ -7908,7 +7918,8 @@ async def _feed_final(searcher: textutil.Searcher) -> bool:
     return True
 
 
-async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any) -> tuple[int, bool, str | None]:
+async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any,
+                on_cancel: Any = None) -> tuple[int, bool, str | None]:
     """Feed a stream's chunks to work(chunk), in a worker thread (a slow regex must not stall every other tool call
     on the event loop), at most cap bytes, asking stop() after each chunk for a reason to end early. Bytes fed,
     whether the stream ended, and why it was left early ("cap", or stop()'s reason)."""
@@ -7919,6 +7930,10 @@ async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any) ->
                 chunk, why = chunk[:cap - fed], "cap"
             try:
                 await asyncio.to_thread(work, chunk)
+            except asyncio.CancelledError:  # security review V1: a cancelled call ends its match process at once
+                if on_cancel is not None:
+                    on_cancel()
+                raise
             except textutil.MatchTimeout:  # security review V1: this chunk is undone; the search stops before it
                 return fed, False, "max_seconds"
             except textutil.MatchFailed as exc:
@@ -8158,7 +8173,7 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
                                          final=raise_codes))
     try:
         scanned, reached_end, why = await _scan(chunks if watch is None else _watched(chunks, watch), work,
-                                                scan_max_bytes, stop)
+                                                scan_max_bytes, stop, on_cancel=lambda: _close_matcher(searcher))
         if "error" in cuts and cuts["error"].code in raise_codes:
             raise cuts["error"]
         if "error" in cuts:  # still cut after the reads again (or none could be made): what was fed stands
@@ -8781,7 +8796,8 @@ async def cdexp_search_bytes(
     watch = _Watch(disk, deadline, lambda: min(searcher.next.values()) > begin)
     try:
         fed, ended, why = await _scan(_watched(_raw_resumed(disk, volume, begin - history, requested, deadline, cut),
-                                               watch), work, requested, stop)
+                                               watch), work, requested, stop,
+                                      on_cancel=lambda: _close_matcher(searcher))
     except _StallStop:
         if min(searcher.next.values()) <= begin:
             raise ToolError(f"nothing from start on was searched within max_seconds ({max_seconds:g} s): the read "
@@ -20683,7 +20699,11 @@ async def cdexp_job_results(
             rows = page.get("rows", [])
             if cell_scrub is not None:
                 rows = await asyncio.to_thread(_scrub_cells, rows, cell_scrub)
-            looked = await asyncio.to_thread(found.feed, rows, where or {})
+            try:
+                looked = await asyncio.to_thread(found.feed, rows, where or {})
+            except asyncio.CancelledError:  # security review V1: a cancelled call ends its match process at once
+                _close_matcher(found)
+                raise
             read += looked
             if not rows_from:
                 wanted = await asyncio.to_thread(_wanted_groups, rows[:looked], scan_analysis, job_id, scan_summary)
