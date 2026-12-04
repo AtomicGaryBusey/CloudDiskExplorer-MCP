@@ -241,7 +241,7 @@ async def test_where_schema_still_shows_the_tests():
 @pytest.mark.parametrize("kind, says, never", [
     ("journal", ["A journal is narrowed before it is listed", "under", "name", "since and until", "ref",
                  "closes_only: true", "run the journal job again"], ["summary", "keep_unresolved", "rules"]),
-    ("evtx", ["Run the evtx job again narrowed by its own options (after, before, ids, path, providers:"], ["sort"]),
+    ("evtx", ["Run the evtx job again narrowed by its own options (after, before, events, ids, path, providers:"], ["sort"]),
     ("mail", ["Run the mail job again narrowed by its own options (path:"], ["bodies"]),
     ("packages", ["Narrow the analysis's own options"], ["Run the"]),  # a kind with no options
     ("recycle-bin", ["Run the recycle-bin job again narrowed by its own options (path:"], []),
@@ -257,7 +257,7 @@ async def test_capped_where_names_the_kinds_own_narrowing_options(call, monkeypa
     assert out["capped"] is True and note.startswith("only 100 rows were read")
     assert all(s in note for s in says) and not any(s in note for s in never), note
     assert srv.ANALYSIS_OPTIONS["journal"] - srv.NOT_NARROWING == {"reason", "since", "until", "name", "ref", "under",
-                                                                    "exclude", "closes_only"}
+                                                                    "exclude", "closes_only", "lifecycle_reason"}
 
 
 @pytest.mark.parametrize("undetermined", [True, False])

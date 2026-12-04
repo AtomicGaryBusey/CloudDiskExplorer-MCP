@@ -11,6 +11,9 @@ import clouddiskexplorer_mcp.server as srv
 @pytest.fixture(autouse=True)
 def _fresh_runs(monkeypatch):
     monkeypatch.setattr(srv, "_runs", {})  # the runs this server started: per test, as test_parity resets them
+    # The options of the jobs these tests start (cdexp_run_analysis remembers them by tagged ID): a later file's job 1-1
+    # took a journal job's lifecycles from them (test_round20 failed after this file).
+    monkeypatch.setattr(srv, "_job_options", {})
 
 
 DRIVE = [{"source": "snapshot.db", "event": "cloud entry", "name": "a.doc", "doc_id": "d1", "checksum": "c" * 32,
@@ -637,3 +640,51 @@ def test_a_cell_is_searched_to_its_cap():
 def test_a_large_bounded_outer_repeat_counts_as_a_repeat(pattern, risky):
     # security review of d29a1bb (1): (a+){2,999} had passed, as only unbounded (or over 1000) outer repeats counted
     assert srv._regex_risky(pattern) is risky
+
+
+# -- cdexp's answers to the round's asks: six new options -----------------------------------------------------------
+
+@pytest.mark.parametrize("kind, options, sent", [
+    ("journal", {"lifecycles": True, "lifecycle_reason": "FILE_DELETE"}, {"lifecycle_reason": ["FILE_DELETE"]}),
+    ("text-logs", {"collapse": True}, {"collapse": True}),
+    ("evtx", {"events": "Microsoft-Windows-Windows Defender:1116"},
+     {"events": ["Microsoft-Windows-Windows Defender:1116"]}),
+    ("prefetch", {"list": True, "run_counts": True}, {"run_counts": True}),
+    ("doc-meta", {"preview": 2000}, {"preview": 2000}),
+    ("ext-deleted", {"name": ["*.jpg", "x*"]}, {"name": ["*.jpg", "x*"]}),
+])
+async def test_each_new_option_is_sent_where_declared_and_refused_without(call, monkeypatch, kind, options, sent):
+    from test_round26 import _features, _post
+    from test_parity import _fs
+    feature = next(f for (k, key), (f, _) in srv.R1203_OPTIONS.items() if k == kind and key in options)
+    posted = _post(monkeypatch)
+    await _fs(monkeypatch, "ext" if kind in ("ext-deleted", "text-logs") else "ntfs")
+    _features(monkeypatch, [kind, "journal-lifecycles", "prefetch-list", feature])
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
+    assert all(posted[-1][1][k] == v for k, v in sent.items())
+    _features(monkeypatch, [kind, "journal-lifecycles", "prefetch-list"])
+    with pytest.raises(Exception, match=feature):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
+
+
+@pytest.mark.parametrize("kind, options, words", [
+    ("journal", {"lifecycle_reason": ["FILE_DELETE"]}, "give lifecycles: true"),
+    ("text-logs", {"collapse": "yes"}, "collapse: true or false"),
+    ("evtx", {"events": ["Defender"]}, "PROVIDER:ID"),
+    ("evtx", {"events": [":1116"]}, "PROVIDER:ID"),
+    ("prefetch", {"run_counts": True}, "give list: true"),
+    ("prefetch", {"run_counts": 1, "list": True}, "run_counts: true or false"),
+    ("doc-meta", {"preview": 0}, "1 to 65536"),
+    ("doc-meta", {"preview": 65537}, "1 to 65536"),
+    ("doc-meta", {"preview": True}, "1 to 65536"),
+    ("ext-deleted", {"name": [3]}, "a glob"),
+])
+def test_each_new_option_is_checked_as_cdexp_checks_it(kind, options, words):
+    with pytest.raises(srv.ToolError, match=words):
+        srv._check_r1203_options(kind, dict(options))
+
+
+@pytest.mark.parametrize("option, narrows", [("collapse", False), ("preview", False), ("run_counts", False),
+                                             ("lifecycle_reason", True), ("events", True), ("name", True)])
+def test_which_new_options_narrow(option, narrows):
+    assert (option not in srv.NOT_NARROWING) is narrows

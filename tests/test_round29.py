@@ -583,7 +583,7 @@ async def test_an_output_only_option_is_no_limit(monkeypatch):
 async def test_few_rows_are_fitted_with_every_note(monkeypatch, analysis, features):
     # D5: rows_here was fitted before evtx's notes were added: 1-row evtx pages reached 40,276 bytes.
     shown = 0
-    for width in range(36000, 40000, 50):
+    for width in range(34000, 40000, 50):  # round r1203: EVTX_IDS_NOTE names events too
         _job(monkeypatch, [{"text": "x" * width}], analysis, features,
              FsVolume("ntfs", present=[srv.VISTA_LOGS], dirs=[srv.VISTA_LOGS]))
         job = await srv._finished(_done(analysis))

@@ -190,7 +190,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}),
     "check-times": frozenset({"path", "only", "history", "also"}),
     "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "keep_unresolved", "exclude", "rules",
-                          "summary", "closes_only", "lifecycles"}),
+                          "summary", "closes_only", "lifecycles", "lifecycle_reason"}),
     "logfile": frozenset({"record"}),
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
@@ -205,21 +205,21 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset({"path", "contents_info"}),
-    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free"}),
+    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events"}),
     "browser-history": frozenset({"path", "kinds", "after", "before", "search_once"}),
     "lnk": frozenset({"path", "all"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
-    "prefetch": frozenset({"path", "files", "name", "list"}),
+    "prefetch": frozenset({"path", "files", "name", "list", "run_counts"}),
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies"}),
-    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume"}),
+    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name"}),
     "ext-journal": frozenset({"journal_volume"}),
-    "text-logs": frozenset({"path", "grep", "after", "before"}),
-    "doc-meta": frozenset({"path", "by_content", "recovered"}),
+    "text-logs": frozenset({"path", "grep", "after", "before", "collapse"}),
+    "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
     "search-index": frozenset({"path", "stores", "grep", "text"}),
     "explorer": frozenset({"path"}),
     "sticky-notes": frozenset({"path"}),
@@ -12525,6 +12525,57 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
                           "call it again with options as they were and confirm_cost set to the token")
 
 
+# cdexp's answers to round r1203's asks (2026-12-03), each an option an older cdexp ignores, so refused without its
+# feature (R1203_OPTIONS), and checked here as cdexp checks it: journal lifecycle_reason (whole lifecycles with one of
+# those reasons; with lifecycles), text-logs collapse (a run of one message folded to one row), evtx events
+# (PROVIDER:ID pairs, the ID after the last colon), prefetch run_counts (with list), doc-meta preview (characters of
+# text_preview, 1 to 65,536), ext-deleted name (a glob, or a list, against likely_name, names and names_now).
+R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
+                 ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
+                 ("evtx", "events"): ("evtx-event-pairs", "094149b4"),
+                 ("prefetch", "run_counts"): ("prefetch-list-run-counts", "2f88cfa7"),
+                 ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
+                 ("ext-deleted", "name"): ("ext-deleted-names", "2253802a")}
+DOC_META_PREVIEW_MAX = 64 * 1024  # cdexp docmeta.MAX_PREVIEW
+
+
+def _texts_option(kind: str, key: str, options: dict[str, Any], words: str) -> None:
+    """One text, or a list of 1 to 64 of them, each 1 to 1024 characters; one text read as a list of it."""
+    value = [options[key]] if isinstance(options[key], str) else options[key]
+    if not (isinstance(value, list) and 1 <= len(value) <= 64
+            and all(isinstance(v, str) and 0 < len(v.strip()) and len(v) <= 1024 for v in value)):
+        raise _option_error(f"{kind} {key}: {words}", options[key], _is_str)
+    options[key] = value
+
+
+def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
+    if kind == "journal" and options.get("lifecycle_reason") not in (None, [], ""):
+        _texts_option(kind, "lifecycle_reason", options, "reason names (USN_REASON_ or not, any case), one or a list")
+        if options.get("lifecycles") is not True:
+            raise ToolError("journal lifecycle_reason keeps whole lifecycles: give lifecycles: true too")
+    if kind == "text-logs" and "collapse" in options and not isinstance(options["collapse"], bool):
+        raise _option_error("text-logs collapse: true or false", options["collapse"])
+    if kind == "evtx" and options.get("events") not in (None, [], ""):
+        _texts_option(kind, "events", options, "PROVIDER:ID pairs, one or a list")
+        for item in options["events"]:
+            provider, colon, number = item.rpartition(":")
+            if not colon or not provider.strip() or not number.strip().isdigit():
+                raise ToolError("evtx events: each is PROVIDER:ID, the event ID after the last colon (e.g. "
+                                "Microsoft-Windows-Windows Defender:1116)")
+    if kind == "prefetch" and "run_counts" in options:
+        if not isinstance(options["run_counts"], bool):
+            raise _option_error("prefetch run_counts: true or false", options["run_counts"])
+        if options["run_counts"] and options.get("list") is not True:
+            raise ToolError("prefetch run_counts adds run counts to list: give list: true too (without list every "
+                            "row has them)")
+    if kind == "doc-meta" and options.get("preview") is not None:
+        preview = options["preview"]
+        if isinstance(preview, bool) or not isinstance(preview, int) or not 1 <= preview <= DOC_META_PREVIEW_MAX:
+            raise _option_error(f"doc-meta preview: characters of text, 1 to {DOC_META_PREVIEW_MAX}", preview)
+    if kind == "ext-deleted" and options.get("name") not in (None, [], ""):
+        _texts_option(kind, "name", options, "a glob, or a list of them (likely_name, names and names_now, any case)")
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
     if kind == "owner":
@@ -12619,6 +12670,7 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
             raise _option_error("collect max_size: a whole number of bytes (0: no limit; default 16 GiB)", value)
     _check_parity(kind, options)
+    _check_r1203_options(kind, options)
     if kind in ("ext-deleted", "ext-journal") and "journal_volume" in options:
         value = options["journal_volume"]
         if not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX and "\0" not in value):
@@ -13609,6 +13661,23 @@ _help_more("text-logs", (
     "With feature text-logs-utc-year (cdexp 7e675fa+), when the volume's zone is not known a syslog line takes its "
     "year from the file's last write in UTC: time_local is given and year_from says so, but time (UTC) stays null "
     "until a zone is known (cdexp_timezone; the examiner sets one with cdexp zone)."))
+# cdexp's answers to round r1203's asks (R1203_OPTIONS): each option refused without its feature.
+_help_more("journal", (
+    "lifecycle_reason (feature journal-lifecycle-reason, cdexp 1e04b1d5+; with lifecycles): reason names, one or a "
+    "list: only the lifecycles one of whose records has one, each whole (reason filters records, so a lifecycle came "
+    "out cut)."))
+_help_more("text-logs", (
+    "collapse: true (feature text-logs-collapse, cdexp 549272eb+): a run of one message from one host and program is "
+    "one row, with collapsed (how many) and last_time; access-log and message-repeated lines are never folded."))
+_help_more("prefetch", (
+    "run_counts: true with list (feature prefetch-list-run-counts, cdexp 2f88cfa7+): each listed .pf file's run count, "
+    "read from its header only."))
+_help_more("doc-meta", (
+    "preview: N (feature doc-meta-preview, cdexp f7f254e6+): text_preview's length, 1 to 65,536 characters (default "
+    "300); text_note says why a document gives none."))
+_help_more("ext-deleted", (
+    "name: a glob, or a list (feature ext-deleted-names, cdexp 2253802a+): only inodes whose likely_name, names or "
+    "names_now match, in any case."))
 _help_more("recycle-bin", (  # cdexp feature recycle-bin-shadow-records, noted 2026-12-03
     "Without path, on NTFS, records found only in a shadow copy are listed after the volume's: their record_file is "
     "LABEL@vssN:/path, read with that copy's volume label."))
@@ -15464,6 +15533,9 @@ async def cdexp_run_analysis(
         await _require(DIFF_SIDES_ORDER_FEATURE, "fbfe6f8")  # an older cdexp ignores it: the sides as given
     if kind == "diff" and options.get("older_first") == "likely":  # cdexp 09c4ece8: an older one swaps on certainty
         await _require(DIFF_OLDER_LIKELY_FEATURE, "09c4ece8")
+    for (option_kind, key), (feature, since) in R1203_OPTIONS.items():  # an older cdexp ignores each
+        if kind == option_kind and options.get(key) not in (None, False, [], ""):
+            await _require(feature, since)
     if kind == "browser-history" and options.get("search_once"):  # an older cdexp ignores it: every search row
         await _require(SEARCH_ONCE_FEATURE, "977e830")
     if kind == "recycle-bin" and options.get("contents_info"):  # an older cdexp ignores it: no type or hash
@@ -16548,7 +16620,9 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  "adapter, not the time. " + EVTX_LOGONS_SENTENCE
                  # Overnight item c5 (cdexp evtx-driver-packets): evtx's help is held under 1,300 characters.
                  + " With evtx-driver-packets, decoded leaves a driver's empty event packet undecoded, names its "
-                   "severity otherwise, and reads Tcpip 4201.")
+                   "severity otherwise, and reads Tcpip 4201. With evtx-event-pairs (cdexp 094149b4+), events: "
+                   "PROVIDER:ID pairs, a record matching one whole (ids alone took other providers' events of those "
+                   "IDs); Defender 1116-1119 and 5007 are decoded.")
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "
@@ -21260,6 +21334,8 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
                            "older_first",
                            "max_size", "free", "fractions", "lifecycles",
+                           # Round r1203's asks (R1203_OPTIONS): fold, lengthen or add to the same rows, never fewer.
+                           "collapse", "preview", "run_counts",
                            # Review of 240b6d8 (3): they read more, or read it differently, never fewer rows.
                            "journal_volume", "clock_corrected", "into_images", "log_volume",
                            # cdexp adoptions (2026-11-12): more columns on the same rows; search_once merges search rows

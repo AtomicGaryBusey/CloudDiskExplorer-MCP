@@ -3769,6 +3769,19 @@ before relying on it. When it was created, it matched an independent `ast` count
     bodies gives bodies_note (MAIL_BODIES_NOTE).
   - Not done: (14) a narrowed hashed diff leaving out the largest file (needs every file's size, which a capped find
     does not give); the rest of (16).
+  - cdexp's answers to the round's asks, second batch (cdexp 1e04b1d5..f7f254e6; R1203_OPTIONS, `_check_r1203_options`;
+    9 mutants, all killed after one got a case): journal `lifecycle_reason` (with lifecycles), text-logs `collapse`,
+    evtx `events` (PROVIDER:ID, the ID after the last colon; its sentence in EVTX_IDS_NOTE, evtx's help being at its
+    1,300-character limit), prefetch `run_counts` (with list), doc-meta `preview` (1 to 65,536), ext-deleted `name` (a
+    glob or a list); one text read as a list where cdexp takes a list; each refused without its feature (an older cdexp
+    ignores it). collapse, preview and run_counts are in NOT_NARROWING (they fold, lengthen or add to the same rows);
+    older tests listing narrowing options and option sets, and one page-fit test calibrated to the shorter
+    EVTX_IDS_NOTE, follow (the first full run, 9 failed; not committed). test_r1203 resets `_job_options` per test too: its jobs'
+    options had leaked into test_round20's job 1-1 (the second run, 1 failed; not committed). test_parity checks only the parity kinds' options, so these kinds' new options had been refused as
+    unknown, never silently ignored. Ask 7 (journal lifecycles "recycled" with created and deleted null) was hard links:
+    one file with two names, and the empty times were the agent's since filter; cdexp 40c0aace now says when a
+    recycled file had another name. Not adopted yet: guest-clock (cdexp's guest_clock on a finding), recycle-bin members,
+    burns queued_files (fields passed through as cdexp gives them).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
