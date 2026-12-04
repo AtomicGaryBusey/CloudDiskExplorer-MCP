@@ -11,7 +11,7 @@ Two scripts:
   then a second export that it pauses twice:
   - pause 1: the export's folder is made and checked; cdexp has not been asked to write;
   - pause 2: the root log's permission recheck has passed; the log is not yet opened.
-  At each pause it writes the exact targets and their types to `SHARED/signals/pauseN.json`, and waits.
+  At each pause it writes the exact targets and their types to `RUN/manifests/pauseN.json`, and waits.
 - `tests/manual/swap_attacker.py` (the second account, started by the owner): waits for each manifest, tries every
   operation on every named target directly (rename, plant a file or link beside, chmod, write into, remove), writes
   `RUN/results/attackN.json` and lets the export go on. No listing and no existence check: a target missing or
