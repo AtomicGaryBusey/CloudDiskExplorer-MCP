@@ -746,3 +746,50 @@ def test_the_drive_flag_carries_both_calls():
     out = {"drive_only_here": srv.DRIVE_ONLY_SHADOW, **srv._drive_entries(rows, 2, job_id="1-5")}
     flag = next(f for f in srv._flags_of(out, {}) if f["flag"] == "drive_only_shadow")
     assert flag["read_with"]["why"] == srv.DRIVE_CHECKSUM_WHY and flag["read_also"]["why"] == srv.DRIVE_LOCAL_DELETED_WHY
+
+
+# -- round r1204, item 1: rows_as table on cdexp_find and cdexp_ls --------------------------------------------------
+
+ENTRIES = [{"path": f"/Users/a/Documents/file{i:04}.docx", "name": f"file{i:04}.docx", "kind": "file", "size": i,
+            "ref": 1000 + i, "deleted": False, "mtime": "2015-03-24T19:52:46Z"} for i in range(2000)]
+
+
+async def test_find_as_a_table_holds_more_entries_and_reads_the_same(call, monkeypatch):
+    async def select(*args, **kwargs):
+        return list(ENTRIES), False, True
+
+    monkeypatch.setattr(srv, "_select", select)
+    objects = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", limit=2000, full=True)
+    table = await call("cdexp_find", disk="ntfs", volume="0", pattern="*", limit=2000, full=True, rows_as="table")
+    assert len(table["entries"]) > len(objects["entries"]) and table["next_offset"] == len(table["entries"])
+    assert [dict(zip(table["entry_columns"], e)) for e in table["entries"]] == objects["entries"] + [
+        dict(zip(table["entry_columns"], e)) for e in table["entries"][len(objects["entries"]):]]
+    assert table["entry_columns"] == list(objects["entries"][0])
+
+
+async def test_ls_as_a_table(call, monkeypatch):
+    from test_unread_slack import _ls
+    _ls(monkeypatch, {}, [], rows=[dict(e) for e in ENTRIES[:3]])
+    out = await call("cdexp_ls", disk="ntfs", volume="0", path="/Users/a/Documents", full=True, rows_as="table")
+    assert out["entry_columns"][0] == "path" and len(out["entries"]) == 3 and isinstance(out["entries"][0], list)
+    assert "entry_columns" not in await call("cdexp_ls", disk="ntfs", volume="0", path="/Users/a/Documents", full=True)
+
+
+def test_one_oversized_entry_stays_an_object():
+    out = srv._entries_as_table({"entries": [{"path": "/a", "oversized": "x"}]}, True)
+    assert out["rows_as_note"] == srv.ROWS_AS_ENTRIES_NOTE and isinstance(out["entries"][0], dict)
+    assert srv._entries_as_table({"entries": [{"a": 1}]}, False) == {"entries": [{"a": 1}]}
+
+
+async def test_ls_as_a_table_holds_more_entries_than_objects(call, monkeypatch):
+    from test_unread_slack import _ls
+    _ls(monkeypatch, {"X-Cdexp-Truncated": "1"}, [], rows=[dict(e) for e in ENTRIES])
+    objects = await call("cdexp_ls", disk="ntfs", volume="0", path="/Users/a/Documents", full=True, limit=2000)
+    table = await call("cdexp_ls", disk="ntfs", volume="0", path="/Users/a/Documents", full=True, limit=2000,
+                       rows_as="table")
+    assert len(table["entries"]) > len(objects["entries"])
+
+
+def test_an_entry_lacking_a_field_gives_null_in_its_place():
+    out = srv._entries_as_table({"entries": [{"a": 1}, {"a": 2, "b": "x"}, {"b": "y"}]}, True)
+    assert out["entry_columns"] == ["a", "b"] and out["entries"] == [[1, None], [2, "x"], [None, "y"]]

@@ -3800,6 +3800,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     call (read_also, DRIVE_LOCAL_DELETED_WHERE), on the job, its first page and the drive_only_shadow flag; a live one
     is not (local entries carry checksums for every synced file). Asked of CDE: read such a record as a cloud entry. 7
     mutants, all killed.
+    CDE's answer (0016bcce): the record is a local_entry (its rowid, the inode, overwritten); cdexp now gives it the ino
+    and doc_id of the one file with its name, checksum and size, saying "ino and doc_id matched, not read". The server's
+    count and read_also stand beside it. Burns (acffd181): queued_detail, each queued file's name, delete time, file
+    and folder flag (burn 4's list was right: a set of same-named folders was recycled earlier, another made later).
+  - (1) cdexp_find and cdexp_ls take `rows_as: "table"` (page-budget friction had moved to them, 11 runs):
+    `entry_columns` once and each entry a list (null where an entry lacks a field), fitted by their list form
+    (`_fit_entries`, `_entries_as_table`); a page whose first entry alone does not fit as a list stays objects with
+    ROWS_AS_ENTRIES_NOTE. 6 mutants, all killed after two got cases.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

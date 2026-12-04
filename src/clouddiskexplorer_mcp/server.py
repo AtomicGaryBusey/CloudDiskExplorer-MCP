@@ -2142,11 +2142,40 @@ def _budget_stop(shown: int, asked: int) -> dict[str, Any]:
 
 
 def _page(rows: list[dict[str, Any]], offset: int, limit: int, full: bool,
-          fields: list[str] | None = None) -> tuple[list[dict[str, Any]], int | None]:
+          fields: list[str] | None = None, table: bool = False) -> tuple[list[dict[str, Any]], int | None]:
     """rows[offset:offset+limit] within the budget, and where the next page starts (None at the end)."""
-    page = _fit([_shape(r, full, fields) for r in rows[offset:offset + limit]])
+    page = _fit_entries([_shape(r, full, fields) for r in rows[offset:offset + limit]], table)
     end = offset + len(page)
     return page, end if end < len(rows) else None
+
+
+# Round r1204, item 1: page-budget friction moved from job pages (rows_as table, r1203) to cdexp_find and cdexp_ls (11
+# runs). rows_as "table" there gives entry_columns once and each entry a list in that order; entries are fitted by their
+# list form. A page whose first entry alone does not fit as a list stays objects, with ROWS_AS_ENTRIES_NOTE.
+RowsAs = Annotated[Literal["objects", "table"], Field(description=(
+    "objects (the default): each entry an object; table: the field names once, in entry_columns, and each entry a list "
+    "of its values in that order (null where an entry has no such field), so a page holds more entries"))]
+ROWS_AS_ENTRIES_NOTE = ("rows_as table: this page's first entry alone was too large for a table page, so its entries "
+                        "come as objects")
+
+
+def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
+    """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
+    fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
+    return shaped[:fit] if fit else _fit(shaped)
+
+
+def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
+    """out's entries as entry_columns and lists, where rows_as table was asked and every entry is an object (a page of
+    one oversized entry, fitted as objects, says so instead)."""
+    entries = out.get("entries")
+    if not table or not isinstance(entries, list) or not entries:
+        return out
+    if len(entries) == 1 and "oversized" in entries[0]:
+        return {**out, "rows_as_note": ROWS_AS_ENTRIES_NOTE}
+    header = _table_columns(entries)
+    return {**{k: v for k, v in out.items() if k != "entries"}, "entry_columns": header,
+            "entries": [[e.get(k) for k in header] for e in entries]}
 
 
 def _same_path(a: str, b: str) -> bool:
@@ -2165,6 +2194,7 @@ async def cdexp_ls(
     full: Annotated[bool, Field(description="Every field of each entry (all timestamps, attributes) instead of "
                                             "a summary")] = False,
     fields: Fields = None,
+    rows_as: RowsAs = "objects",
     types: Annotated[bool, Field(description=(
         "Also each file's type from its first bytes (file_type) and whether its extension fits (type_mismatch): "
         "reads every listed file's start; cdexp a21ac27+"))] = False,
@@ -2202,7 +2232,7 @@ async def cdexp_ls(
         else:
             raise ToolError(f"{path} has more than {scanned} entries, too many to scan for deleted ones; use "
                             "cdexp_find with a pattern narrow enough to match fewer than 5000")
-        page, next_offset = _page(rows, offset, limit, full, fields)
+        page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
         stop = _budget_stop(len(page), len(rows[offset:offset + limit]))
         total = len(rows)
         shown = rows[offset:offset + len(page)]  # the rows the page shows (rows holds every deleted one found)
@@ -2220,7 +2250,7 @@ async def cdexp_ls(
                 # Backlog item 23: cdexp 34eda16 (ls-slack-paged) pages the slack names itself, at the offsets after
                 # the indexed entries and within limit, so offset + the entries returned is its next page as is.
                 rows = await _past_slack(rows, segments, path, offset)
-            page = _fit([_shape(r, full, fields) for r in rows[:limit]])
+            page = _fit_entries([_shape(r, full, fields) for r in rows[:limit]], rows_as == "table")
             stop = _budget_stop(len(page), len(rows[:limit]))
             more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
             next_offset = offset + len(page) if more else None
@@ -2264,7 +2294,7 @@ async def cdexp_ls(
                         out["volume_notes"] = meta["notes"]
                 except CdexpApiError:
                     pass
-    return out
+    return _entries_as_table(out, rows_as == "table")
 
 
 # cdexp 26779b6, 5b8e2c2 (feature ext-deleted-entries): on ext, ls of a live folder adds, after its indexed entries on
@@ -5742,6 +5772,7 @@ async def cdexp_find(
         "The change time (ctime: the inode's on ext, XFS, HFS+ and APFS; the MFT entry's modified time on NTFS; none on "
         "FAT), which a forger setting the other times often leaves: ISO 8601 as for created_after, cdexp 3bb37a7+"))] = "",
     changed_before: Annotated[str, Field(max_length=40, description="As changed_after, exclusive")] = "",
+    rows_as: RowsAs = "objects",
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
@@ -5856,7 +5887,7 @@ async def cdexp_find(
         return result
     if count_only:
         return result
-    page, next_offset = _page(rows, offset, limit, full, fields)
+    page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
     result.update(_budget_stop(len(page), len(rows[offset:offset + limit])))  # round r1113, item 3
     if noise == "exclude":
         result.update(_defender_kept(page))
@@ -5864,7 +5895,8 @@ async def cdexp_find(
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
     if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
-    return {**result, "offset": offset, "next_offset": next_offset, "entries": page}
+    return _entries_as_table({**result, "offset": offset, "next_offset": next_offset, "entries": page},
+                             rows_as == "table")
 
 
 FIND_PAST_END_NOTE = ("offset {offset} is past the last of the {n} entries this search matches, so none is listed: an "
