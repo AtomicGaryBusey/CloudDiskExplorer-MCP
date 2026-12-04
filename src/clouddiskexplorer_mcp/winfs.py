@@ -27,6 +27,7 @@ import ctypes
 import errno
 import os
 from ctypes import wintypes
+from typing import Any
 
 WINDOWS = os.name == "nt"
 if WINDOWS:
@@ -343,3 +344,154 @@ def free_space_of_fd(fd: int) -> int | None:
     if not _k32.GetDiskFreeSpaceExW(folder, ctypes.byref(free), None, None):
         return None
     return free.value
+
+
+# -- private export roots (security review H2/H3, owner decision 2026-12-04: shared roots are not supported) ----------
+# Windows' half of privateroot.check: every component from the drive's root down to the export root, then the existing
+# components below it, opened by name without following a reparse point: its owner must be trusted, and no allow ACE
+# for an untrusted SID may grant a right that lets that principal replace, rename, add to or re-permission it. Inside the
+# root: delete, delete-child, write-DAC, write-owner, add-file, add-subdirectory (and the generic rights that hold
+# them); above it, add-file and add-subdirectory are allowed (they cannot replace an existing component). A null DACL,
+# an owner or ACL that cannot be read, an ACE type that is not understood, and a volume without persistent ACLs (FAT,
+# exFAT) are refused. Trusted: this user, SYSTEM, Administrators, OWNER RIGHTS; above the root also TrustedInstaller.
+
+TRUSTED_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544", "S-1-3-4"})
+TRUSTED_ABOVE = frozenset({"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"})  # TrustedInstaller
+_DELETE, _WRITE_DAC, _WRITE_OWNER = 0x10000, 0x40000, 0x80000
+_GENERIC_ALL, _GENERIC_WRITE = 0x10000000, 0x40000000
+_ADD_FILE, _ADD_SUBDIRECTORY, _DELETE_CHILD = 0x2, 0x4, 0x40
+_MAX_ALLOWED = 0x02000000
+_INHERIT_ONLY = 0x08
+_ACCESS_ALLOWED, _ACCESS_DENIED = 0, 1
+
+
+def _dangerous(mask: int, inside: bool) -> bool:
+    """Whether an allow ACE's mask lets its principal replace, rename, add to or re-permission the object."""
+    if mask & (_GENERIC_ALL | _MAX_ALLOWED | _DELETE | _WRITE_DAC | _WRITE_OWNER | _DELETE_CHILD):
+        return True
+    return inside and bool(mask & (_GENERIC_WRITE | _ADD_FILE | _ADD_SUBDIRECTORY))
+
+
+def _ace_refused(ace_type: int, flags: int, mask: int, sid: str | None, trusted: frozenset[str], inside: bool) -> bool:
+    """Whether one ACE makes the object not private. A deny ACE takes rights away; an inherit-only ACE does not apply
+    to the object itself; an allow ACE for a trusted SID is the examiner's own; any other type is not understood."""
+    if flags & _INHERIT_ONLY or ace_type == _ACCESS_DENIED:
+        return False
+    if ace_type != _ACCESS_ALLOWED or sid is None:
+        return True
+    return sid not in trusted and _dangerous(mask, inside)
+
+
+def check_private(root: os.PathLike[str] | str, below: list[str]) -> None:
+    """Refuse (privateroot.NotPrivate) unless the export root and its existing components below are private."""
+    from pathlib import PureWindowsPath
+    from .privateroot import NotPrivate
+    root = PureWindowsPath(os.fspath(root))
+    if not root.is_absolute():
+        raise NotPrivate(f"{root}: not an absolute path")
+    _persistent_acls(root, NotPrivate)
+    me = user_sid()
+    parts = root.parts
+    path = PureWindowsPath(parts[0])
+    for part in parts[1:]:
+        path = path / part
+        _private_component(str(path), inside=path == root, me=me, error=NotPrivate)
+    for rel in below:
+        path = root
+        for part in PureWindowsPath(rel).parts:
+            path = path / part
+            if not os.path.lexists(str(path)):
+                break
+            _private_component(str(path), inside=True, me=me, error=NotPrivate)
+
+
+def _persistent_acls(root: Any, error: type) -> None:
+    _declare_security()
+    volume = ctypes.create_unicode_buffer(300)
+    if not _k32.GetVolumePathNameW(str(root), volume, 300):
+        raise error(f"{root}: its volume cannot be examined")
+    flags = wintypes.DWORD()
+    name = ctypes.create_unicode_buffer(64)
+    if not _k32.GetVolumeInformationW(volume.value, None, 0, None, None, ctypes.byref(flags), name, 64):
+        raise error(f"{root}: its volume cannot be examined")
+    if not flags.value & 0x8:  # FILE_PERSISTENT_ACLS
+        raise error(f"{root}: on a {name.value or 'volume'} volume without persistent ACLs (NTFS or ReFS only)")
+
+
+def _private_component(path: str, inside: bool, me: str, error: type) -> None:
+    _declare_security()
+    attributes = _k32.GetFileAttributesW(path)
+    if attributes == 0xFFFFFFFF:
+        raise error(f"{path}: cannot be examined")
+    if attributes & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symbolic link
+        raise error(f"{path}: a reparse point (junction or link)")
+    if not attributes & 0x10 and not inside:  # FILE_ATTRIBUTE_DIRECTORY
+        raise error(f"{path}: not a directory")
+    owner, dacl, sd = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    # SE_FILE_OBJECT 1; OWNER_SECURITY_INFORMATION 1 | DACL_SECURITY_INFORMATION 4
+    if _advapi32.GetNamedSecurityInfoW(path, 1, 0x1 | 0x4, ctypes.byref(owner), None, ctypes.byref(dacl), None,
+                                       ctypes.byref(sd)) != 0:
+        raise error(f"{path}: its owner and ACL cannot be read")
+    try:
+        trusted = TRUSTED_SIDS | {me} | (frozenset() if inside else TRUSTED_ABOVE)
+        owner_sid = _sid_text(owner)
+        if owner_sid is None or owner_sid not in (TRUSTED_SIDS | {me} | TRUSTED_ABOVE):
+            raise error(f"{path}: owned by another account")
+        if inside and owner_sid not in (me, "S-1-5-32-544"):
+            raise error(f"{path}: not owned by this account")
+        if not dacl:
+            raise error(f"{path}: has no ACL (a null DACL grants everyone full access)")
+        info = (wintypes.DWORD * 3)()  # ACL_SIZE_INFORMATION: AceCount, AclBytesInUse, AclBytesFree
+        if not _advapi32.GetAclInformation(dacl, info, ctypes.sizeof(info), 2):  # AclSizeInformation
+            raise error(f"{path}: its ACL cannot be read")
+        for i in range(info[0]):
+            ace = ctypes.c_void_p()
+            if not _advapi32.GetAce(dacl, i, ctypes.byref(ace)):
+                raise error(f"{path}: an ACE cannot be read")
+            head = ctypes.cast(ace, ctypes.POINTER(ctypes.c_ubyte))
+            ace_type, flags = head[0], head[1]
+            mask = ctypes.cast(ace.value + 4, ctypes.POINTER(wintypes.DWORD))[0]
+            sid = _sid_text(ctypes.c_void_p(ace.value + 8)) if ace_type in (_ACCESS_ALLOWED, _ACCESS_DENIED) else None
+            if _ace_refused(ace_type, flags, mask, sid, trusted, inside):
+                raise error(f"{path}: an ACL entry lets another principal change it")
+    finally:
+        _k32.LocalFree(sd)
+
+
+def _sid_text(sid: ctypes.c_void_p) -> str | None:
+    text = wintypes.LPWSTR()
+    if not sid or not _advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+        return None
+    try:
+        return text.value
+    finally:
+        _k32.LocalFree(text)
+
+
+_security_declared = False
+
+
+def _declare_security() -> None:
+    global _security_declared
+    if _security_declared:
+        return
+    _k32.GetVolumePathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _k32.GetVolumePathNameW.restype = wintypes.BOOL
+    _k32.GetVolumeInformationW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD,
+                                           ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+                                           ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.DWORD]
+    _k32.GetVolumeInformationW.restype = wintypes.BOOL
+    _k32.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
+    _k32.GetFileAttributesW.restype = wintypes.DWORD
+    _advapi32.GetNamedSecurityInfoW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD,
+                                                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+                                                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+                                                ctypes.POINTER(ctypes.c_void_p)]
+    _advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    _advapi32.GetAclInformation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int]
+    _advapi32.GetAclInformation.restype = wintypes.BOOL
+    _advapi32.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+    _advapi32.GetAce.restype = wintypes.BOOL
+    _k32.LocalFree.argtypes = [ctypes.c_void_p]
+    _k32.LocalFree.restype = ctypes.c_void_p
+    _security_declared = True

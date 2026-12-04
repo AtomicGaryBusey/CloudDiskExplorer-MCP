@@ -175,3 +175,47 @@ def test_an_existing_parent_keeps_its_own_list(tmp_path):
     before = _sddl(tmp_path / "shared")
     export.close_dir(export.open_folder(tmp_path, "shared/new")[1])
     assert _sddl(tmp_path / "shared") == before  # the examiner's folder is not changed
+
+
+# -- private export roots (security review H2/H3): winfs.check_private ----------------------------------------------
+
+def _private_root(tmp_path):
+    from clouddiskexplorer_mcp.privateroot import check
+    root = tmp_path / "root"
+    root.mkdir()
+    return root, check
+
+
+def test_a_private_root_passes(tmp_path):
+    root, check = _private_root(tmp_path)
+    (root / "a").mkdir()
+    check(root, ["a", "not-made-yet"])
+
+
+def test_a_root_granting_everyone_modify_is_refused(tmp_path):
+    from clouddiskexplorer_mcp.privateroot import NotPrivate
+    root, check = _private_root(tmp_path)
+    subprocess.run(["icacls", str(root), "/grant", "*S-1-1-0:(M)"], check=True, capture_output=True)
+    with pytest.raises(NotPrivate, match="an ACL entry"):
+        check(root)
+
+
+def test_a_child_granting_everyone_full_control_is_refused(tmp_path):
+    from clouddiskexplorer_mcp.privateroot import NotPrivate
+    root, check = _private_root(tmp_path)
+    (root / "a").mkdir()
+    subprocess.run(["icacls", str(root / "a"), "/grant", "*S-1-1-0:(F)"], check=True, capture_output=True)
+    with pytest.raises(NotPrivate, match="a: an ACL entry"):
+        check(root, ["a"])
+
+
+def test_a_junction_on_the_path_is_refused(tmp_path):
+    from clouddiskexplorer_mcp.privateroot import NotPrivate
+    root, check = _private_root(tmp_path)
+    (tmp_path / "target").mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "j"), str(tmp_path / "target")], check=True,
+                   capture_output=True)
+    with pytest.raises(NotPrivate, match="a reparse point"):
+        check(root, ["j"])
+    with pytest.raises(NotPrivate, match="a reparse point"):
+        check(root / "j")

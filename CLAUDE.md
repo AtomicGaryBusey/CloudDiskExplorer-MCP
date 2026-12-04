@@ -104,6 +104,14 @@ permission and ownership only), apfs or hfs only, not a volume ignoring ownershi
 named ACL entry is bounded by the mask the group bits show). Windows' half (winfs.check_private) is next, then the
 wiring: export.root() at start and before each export, the created folder, the root log folder and file before each
 append. Not wired yet. Tests: tests/test_privateroot.py; 12 mutants, all killed after two got cases.
+Windows' half, `winfs.check_private`: each component by name, a reparse point refused; its owner SID trusted (this user,
+SYSTEM, Administrators, OWNER RIGHTS; above the root also TrustedInstaller; at and below it this user or
+Administrators); a null DACL refused; each allow ACE for an untrusted SID refused where it grants delete, delete-child,
+write-DAC, write-owner, generic-all or maximum-allowed, and inside the root also add-file, add-subdirectory or
+generic-write (`_dangerous`); inherit-only and deny ACEs skipped; an ACE type not understood refused (`_ace_refused`); a
+volume without FILE_PERSISTENT_ACLS refused. The rights decisions are tested on every platform (7 mutants, all killed
+after one got a case); the native calls only on Windows (tests/test_winfs.py: a private root, Everyone modify on the
+root, full control on a child, a junction), not yet run there.
 
 ## CodeGraph
 

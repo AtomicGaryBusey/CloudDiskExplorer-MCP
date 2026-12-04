@@ -12,7 +12,7 @@ import pytest
 
 from clouddiskexplorer_mcp import privateroot as pr
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX: Windows' check is winfs.check_private")
+POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX: Windows' check is winfs.check_private")
 
 
 @pytest.fixture
@@ -28,6 +28,7 @@ def _refused(path, below=None, match=""):
         pr.check(path, below)
 
 
+@POSIX_ONLY
 def test_a_private_root_and_its_private_children_pass(root):
     (root / "a").mkdir(mode=0o700)
     (root / "a" / "b").mkdir(mode=0o700)
@@ -37,18 +38,21 @@ def test_a_private_root_and_its_private_children_pass(root):
     pr.check(root, ["a/b", ".cdexp-mcp/log", "not-made-yet/c"])
 
 
+@POSIX_ONLY
 @pytest.mark.parametrize("mode", [0o720, 0o702, 0o1777, 0o1770])
 def test_a_root_writable_by_others_is_refused_sticky_or_not(root, mode):
     os.chmod(root, mode)
     _refused(root, match="writable by its group or by others")
 
 
+@POSIX_ONLY
 def test_a_child_writable_by_others_is_refused(root):
     (root / "a").mkdir()
     os.chmod(root / "a", 0o777)
     _refused(root, ["a/b"], match="a: writable")
 
 
+@POSIX_ONLY
 def test_a_link_anywhere_is_refused(root, tmp_path):
     target = tmp_path / "elsewhere"
     target.mkdir(mode=0o700)
@@ -57,6 +61,7 @@ def test_a_link_anywhere_is_refused(root, tmp_path):
     _refused(root / "a", match="a symbolic link")  # the root's own path through a link
 
 
+@POSIX_ONLY
 def test_the_log_file_is_checked_too(root):
     (root / ".cdexp-mcp").mkdir(mode=0o700)
     log = root / ".cdexp-mcp" / "log"
@@ -65,6 +70,7 @@ def test_the_log_file_is_checked_too(root):
     _refused(root, [".cdexp-mcp/log"], match="log: writable")
 
 
+@POSIX_ONLY
 def test_a_shared_ancestor_must_be_sticky(tmp_path):
     shared = tmp_path / "shared"
     shared.mkdir()
@@ -75,10 +81,12 @@ def test_a_shared_ancestor_must_be_sticky(tmp_path):
     pr.check(shared / "root")
 
 
+@POSIX_ONLY
 def test_a_relative_root_is_refused():
     _refused(Path("relative/root"), match="not an absolute path")
 
 
+@POSIX_ONLY
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
 def test_a_mac_acl_grant_to_others_is_refused_and_a_deny_is_not(root):
     subprocess.run(["chmod", "+a", "everyone deny delete", str(root)], check=True)
@@ -87,6 +95,7 @@ def test_a_mac_acl_grant_to_others_is_refused_and_a_deny_is_not(root):
     _refused(root, match="an ACL entry lets another principal change it")
 
 
+@POSIX_ONLY
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
 def test_a_mac_acl_add_file_grant_matters_inside_the_root_only(tmp_path):
     above = tmp_path / "above"
@@ -98,6 +107,7 @@ def test_a_mac_acl_add_file_grant_matters_inside_the_root_only(tmp_path):
     _refused(above / "root", match="an ACL entry")
 
 
+@POSIX_ONLY
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS statfs")
 def test_a_mac_volume_that_ignores_ownership_is_refused(root, monkeypatch):
     real = pr._mac_libc().statfs
@@ -116,6 +126,7 @@ def test_a_mac_volume_that_ignores_ownership_is_refused(root, monkeypatch):
     _refused(root, match="ignores ownership")
 
 
+@POSIX_ONLY
 def test_an_unsupported_filesystem_is_refused(root, monkeypatch):
     if sys.platform == "darwin":
         class Fake:
@@ -135,6 +146,7 @@ def test_an_unsupported_filesystem_is_refused(root, monkeypatch):
         _refused(root, match="nfs filesystem")
 
 
+@POSIX_ONLY
 def test_another_owner_is_refused(root, monkeypatch):
     real = os.geteuid()
     monkeypatch.setattr(os, "geteuid", lambda: real + 12345)  # as if another account ran this
@@ -155,11 +167,46 @@ def _owned(monkeypatch, path, uid):
     monkeypatch.setattr(pr.os, "lstat", lstat)
 
 
+@POSIX_ONLY
 def test_an_ancestor_owned_by_another_account_is_refused(root, monkeypatch):
     _owned(monkeypatch, root.parent, os.geteuid() + 12345)
     _refused(root, match="owned by another account")
 
 
+@POSIX_ONLY
 def test_a_root_owned_by_root_is_refused(root, monkeypatch):
     _owned(monkeypatch, root, 0)  # root may own an ancestor, never the export root or what is below it
     _refused(root, match="not owned by this account")
+
+
+# -- Windows' rights decisions (winfs), pure: run on every platform -----------------------------------------------------
+
+from clouddiskexplorer_mcp import winfs  # noqa: E402
+
+OTHER = "S-1-5-21-1-2-3-1001"  # another account
+TRUSTED = winfs.TRUSTED_SIDS | {"S-1-5-21-1-2-3-1000"}
+
+
+@pytest.mark.parametrize("mask, inside, refused", [
+    (0x10000, False, True), (0x40, False, True), (0x40000, False, True), (0x80000, False, True),  # delete, child,
+    (0x10000000, False, True), (0x02000000, False, True),                                        # DAC, owner, all
+    (0x2, False, False), (0x4, False, False), (0x40000000, False, False),  # add file/subdir, generic write: above ok
+    (0x2, True, True), (0x4, True, True), (0x40000000, True, True),        # inside: refused
+    (0x120089, True, False),  # read and execute
+])
+def test_windows_rights_that_matter(mask, inside, refused):
+    assert winfs._dangerous(mask, inside) is refused
+
+
+@pytest.mark.parametrize("ace_type, flags, sid, refused", [
+    (0, 0, OTHER, True),        # an allow ACE for another account, with a right that matters
+    (0, 0x08, OTHER, False),    # inherit-only: not this object's
+    (1, 0, OTHER, False),       # a deny ACE takes rights away
+    (0, 0, "S-1-5-18", False),  # SYSTEM is trusted
+    (0, 0, "S-1-5-21-1-2-3-1000", False),  # this account
+    (5, 0, OTHER, True),        # an object ACE: not understood, refused
+    (5, 0, "S-1-5-18", True),   # not understood, whoever it names
+    (0, 0, None, True),         # a SID that cannot be read
+])
+def test_windows_ace_decisions(ace_type, flags, sid, refused):
+    assert winfs._ace_refused(ace_type, flags, 0x10000, sid, frozenset(TRUSTED), True) is refused
