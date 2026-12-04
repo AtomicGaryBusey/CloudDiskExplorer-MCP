@@ -801,3 +801,22 @@ async def test_the_long_not_applied_note_stays_where_no_comparison_ran(call, mon
     _two_readings(monkeypatch, PLAIN, PLAIN, fail=True)  # the second reading fails: nothing compared
     out = await call("cdexp_registry", **REG_ARGS)
     assert out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE and "out_of_sequence_differs" not in out
+
+
+# -- round r1204, item 9: identical summary notes fold into one --------------------------------------------------------
+
+def test_identical_notes_fold_with_a_count():
+    notes = ["a.ost: None", "x", "a.ost: None", {"k": 1}, "a.ost: None", "y", "x"]
+    folded, repeats = srv._fold_notes(notes)
+    assert folded == ["a.ost: None" + srv.NOTE_REPEAT_MARK.format(n=3), "x" + srv.NOTE_REPEAT_MARK.format(n=2),
+                      {"k": 1}, "y"] and repeats == 3
+    assert srv._fold_notes(["a", "b"]) == (["a", "b"], 0)
+
+
+async def test_a_job_page_folds_its_repeated_notes(call, monkeypatch):
+    from test_round26 import _job as job26
+    job26(monkeypatch, [{"subject": "s"}], "mail", ["mail"], FsVolume("ntfs"),
+          summary={"notes": ["store.ost: None"] * 14 + ["other"]})
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["notes_folded"] == 13
+    assert out["summary"]["notes"][0] == "store.ost: None" + srv.NOTE_REPEAT_MARK.format(n=14)

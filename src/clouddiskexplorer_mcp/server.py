@@ -16528,6 +16528,27 @@ COLUMNS_ADDED_NOTES = {
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
                  "words searched for, the document or command named"),
 }
+# Round r1204, item 9: five runs' logs complained of mail pages' notes (one said ".ost: None" fourteen times). A note
+# cdexp gives word for word more than once is given once, followed by NOTE_REPEAT_MARK and the count; notes_folded
+# counts the copies left out. Only identical texts fold; their order otherwise stays cdexp's.
+NOTE_REPEAT_MARK = " [this note {n} times]"
+
+
+def _fold_notes(notes: list[Any]) -> tuple[list[Any], int]:
+    counts = Counter(n for n in notes if isinstance(n, str))
+    folded: list[Any] = []
+    seen: set[str] = set()
+    for note in notes:
+        if isinstance(note, str):
+            if note in seen:
+                continue
+            seen.add(note)
+            folded.append(note + NOTE_REPEAT_MARK.format(n=counts[note]) if counts[note] > 1 else note)
+        else:
+            folded.append(note)
+    return folded, len(notes) - len(folded)
+
+
 def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
     """The hive (artifact) of each source and user among execution rows, in the order first seen; None when one source
     and user has rows from more than one hive."""
@@ -20561,6 +20582,10 @@ async def cdexp_job_results(
     if not offset and isinstance(page.get("summary"), dict):  # round r1104, item 7 (mail); round r1110, item 7: all
         tagged_once = f"{await client.generation()}-{number}"
         if isinstance(page["summary"].get("notes"), list):
+            folded, repeats = _fold_notes(page["summary"]["notes"])  # round r1204, item 9
+            if repeats:
+                page = {**page, "summary": {**page["summary"], "notes": folded}}
+                extra["notes_folded"] = repeats
             notes, again = _notes_once(tagged_once, page["summary"]["notes"])
             if again:
                 page = {**page, "summary": {**page["summary"], "notes": notes}}

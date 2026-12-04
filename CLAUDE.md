@@ -3812,6 +3812,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     one sentence (REG_NOT_APPLIED_SHORT): the long note's question is answered beside it (3 runs found it long). Where no
     comparison ran, the long note stays. test_leftovers1112 expects the short one where its stand-in compares. 2
     mutants, both killed.
+  - (9) A job page's summary notes that cdexp gives word for word more than once (a mail job's ".ost: None" fourteen
+    times) are given once with NOTE_REPEAT_MARK and the count (`_fold_notes`), and `notes_folded` counts the copies left
+    out. Checked, nothing to change: mail has no default columns, so body_preview is added only where the agent's own
+    columns name subject (r1109's rule). 5 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
