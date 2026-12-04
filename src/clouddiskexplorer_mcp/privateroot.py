@@ -49,6 +49,11 @@ def check(root: Path, below: list[str] | None = None) -> None:
     root = Path(root)
     if not root.is_absolute():
         raise NotPrivate(f"{root}: not an absolute path")
+    # Automated review of cba05ab: a "." or ".." component makes the path walked (and the mount found by it) differ
+    # from the folder written; such a path is refused, in the root and in what is below it.
+    for part in [*root.parts[1:], *(p for rel in below or [] for p in Path(rel).parts)]:
+        if part in (".", ".."):
+            raise NotPrivate(f"{root}: a '.' or '..' component")
     _filesystem(root)
     uid = os.geteuid()
     parts = root.parts
@@ -201,19 +206,16 @@ def _filesystem(root: Path) -> None:
 
 
 def _linux_fs(root: Path) -> str | None:
-    """The type of the mount holding root, from /proc/self/mountinfo (the longest mount point that holds it)."""
-    best, kind = -1, None
+    """The type of the mount holding root: the /proc/self/mountinfo line whose major:minor is root's own device (the
+    automated review of cba05ab: matching mount points as strings could pick another mount). None where no line, or
+    more than one type, matches: refused."""
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                fields = line.split()
-                if " - " not in line or len(fields) < 5:
-                    continue
-                point = fields[4].encode().decode("unicode_escape")
-                after = line.split(" - ", 1)[1].split()
-                text = str(root)
-                if (text == point or text.startswith(point.rstrip("/") + "/")) and len(point) > best:
-                    best, kind = len(point), after[0] if after else None
+        dev = os.stat(root).st_dev
+        wanted = f"{os.major(dev)}:{os.minor(dev)}".encode()
+        with open("/proc/self/mountinfo", "rb") as f:
+            kinds = {line.split(b" - ", 1)[1].split()[0].decode("ascii", "replace")
+                     for line in f if b" - " in line and len(line.split()) > 2 and line.split()[2] == wanted
+                     and line.split(b" - ", 1)[1].split()}
     except OSError:
         return None
-    return kind
+    return next(iter(kinds)) if len(kinds) == 1 else None

@@ -210,3 +210,48 @@ def test_windows_rights_that_matter(mask, inside, refused):
 ])
 def test_windows_ace_decisions(ace_type, flags, sid, refused):
     assert winfs._ace_refused(ace_type, flags, 0x10000, sid, frozenset(TRUSTED), True) is refused
+
+
+# -- automated review of cba05ab: dot components; the Linux mount by device ---------------------------------------------
+
+@POSIX_ONLY
+def test_dot_dot_in_the_root_is_refused(root):
+    _refused(root / ".." / root.name, match="'.' or '..' component")  # pathlib drops "." itself
+
+
+@POSIX_ONLY
+def test_dot_components_below_are_refused(root):
+    _refused(root, ["a/../b"], match="'.' or '..' component")
+
+
+def test_the_linux_mount_is_found_by_device(monkeypatch, tmp_path):
+    lines = (b"22 1 0:21 / /proc rw - proc proc rw\n"
+             b"30 1 8:2 / / rw - ext4 /dev/sda2 rw\n"
+             b"31 30 0:45 / /home/x\\040y rw - nfs server:/x rw\n"
+             b"32 30 7:7 / /a rw - ext4 /dev/b rw\n"
+             b"33 30 7:7 / /b rw - vfat /dev/b rw\n")
+    info = tmp_path / "mountinfo"
+    info.write_bytes(lines)
+    real_open, real_stat = open, os.stat
+    device = {"value": 0}
+
+    def fake_open(path, *a, **k):
+        return real_open(info, *a, **k) if path == "/proc/self/mountinfo" else real_open(path, *a, **k)
+
+    def fake_stat(path, *a, **k):
+        if str(path).startswith(("/home/x y", "/anything")):
+            return type("S", (), {"st_dev": device["value"]})()
+        return real_stat(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    monkeypatch.setattr(pr.os, "stat", fake_stat)
+    monkeypatch.setattr(pr.os, "major", lambda d: d >> 8)
+    monkeypatch.setattr(pr.os, "minor", lambda d: d & 0xFF)
+    device["value"] = (8 << 8) | 2
+    assert pr._linux_fs(Path("/home/x y/root")) == "ext4"  # its device, not the nfs mount whose path holds it
+    device["value"] = 45
+    assert pr._linux_fs(Path("/anything")) == "nfs"
+    device["value"] = (9 << 8) | 9
+    assert pr._linux_fs(Path("/anything")) is None  # no line: refused
+    device["value"] = (7 << 8) | 7
+    assert pr._linux_fs(Path("/anything")) is None  # one device, two types: not established, refused

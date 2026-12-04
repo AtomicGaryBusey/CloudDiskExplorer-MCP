@@ -112,6 +112,10 @@ generic-write (`_dangerous`); inherit-only and deny ACEs skipped; an ACE type no
 volume without FILE_PERSISTENT_ACLS refused. The rights decisions are tested on every platform (7 mutants, all killed
 after one got a case); the native calls only on Windows (tests/test_winfs.py: a private root, Everyone modify on the
 root, full control on a child, a junction), not yet run there.
+Automated security review of cba05ab (MEDIUM, a fail-open filesystem check): a ".." component made the path walked,
+and the mount found by matching mount points as strings, differ from the folder written. Now a "." or ".." component in
+the root or below it is refused, and Linux's mount is the /proc/self/mountinfo line whose major:minor is the root's own
+device (read as bytes; no line, or two types for one device, refused). 4 mutants, all killed.
 
 ## CodeGraph
 
