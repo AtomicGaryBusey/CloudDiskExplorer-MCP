@@ -1210,3 +1210,88 @@ async def test_no_udf_history_offer_once_one_ran_elsewhere(monkeypatch):
 
     monkeypatch.setattr(srv, "_runs_known", known)
     assert "next_calls" not in await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
+
+
+# -- cdexp 49af5d50: diff hash_max_size ----------------------------------------------------------------------------------
+
+def _cap_gate(monkeypatch, cap_declared=True):
+    async def size(_d, _v):
+        return 10 << 30
+
+    async def root(_d, _v, _g=None):
+        return "/"
+
+    async def declared(feature):
+        return feature == srv.DIFF_ROOT_BYTES or (cap_declared and feature == srv.DIFF_HASH_MAX_FEATURE)
+
+    async def answer(_d, _v, _g, _r):
+        return {"root": "/", "bytes": 9 << 30, "largest": [{"path": "/VMs/VM.vmdk", "size": 8 << 30, "ref": "7"},
+                                                           {"path": "/small.bin", "size": 1 << 20, "ref": "8"}]}
+
+    async def short(_a):
+        return False
+
+    async def place(_d):
+        return "remote"
+
+    for name, fn in [("_volume_size", size), ("_tm_root", root), ("_declared", declared), ("_root_answer", answer),
+                     ("_root_short", short), ("_disk_place", place)]:
+        monkeypatch.setattr(srv, name, fn)
+    monkeypatch.setattr(srv, "_pace", lambda *_a: None)
+
+
+OPTS = {"hash": True, "other_disk": "b", "other_volume": "1"}
+
+
+async def test_the_refusal_names_a_size_cap_where_declared(monkeypatch):
+    _cap_gate(monkeypatch)
+    text = await srv._diff_hash_refusal("a", "1", OPTS)
+    cap_clause = text[text.index(f"add hash_max_size {(8 << 30) - 1} "):]
+    assert "about 2.0 GiB" in cap_clause.split(":", 1)[1]  # 10 GiB a side less the 8 GiB file over the cap
+    _cap_gate(monkeypatch, cap_declared=False)
+    assert "hash_max_size" not in await srv._diff_hash_refusal("a", "1", OPTS)
+
+
+async def test_a_cap_under_the_large_files_lets_the_diff_start(monkeypatch):
+    _cap_gate(monkeypatch)
+    assert await srv._diff_hash_refusal("a", "1", {**OPTS, "hash_max_size": (8 << 30) - 1}) is None
+    assert await srv._diff_hash_refusal("a", "1", {**OPTS, "hash_max_size": 8 << 30}) is not None  # not over it
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "5", 1.5])
+def test_hash_max_size_is_checked_as_cdexp_checks_it(value):
+    with pytest.raises(srv.ToolError, match="hash_max_size: a whole number of bytes"):
+        srv._check_options("diff", {"other_disk": "b", "other_volume": "2", "hash_max_size": value}, {"a", "b"})
+    srv._check_options("diff", {"other_disk": "b", "other_volume": "2", "hash_max_size": 1}, {"a", "b"})
+
+
+@pytest.mark.parametrize("features, refused", [(["diff-filters", "diff-hash-max-size"], False),
+                                               (["diff-filters"], True)])
+async def test_hash_max_size_needs_its_feature(call, monkeypatch, features, refused):
+    from conftest import ToolFailed
+    from test_round26 import _features
+    _features(monkeypatch, features)
+    posted = []
+
+    async def post(*segments, body=None):
+        posted.append(body)
+        return {"job": {"id": 7, "status": "running", "kind": "analysis"}}
+
+    async def generation():
+        return 1
+
+    async def saved():
+        return {"a", "b"}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv, "_saved_names", saved)
+    args = {"disk": "a", "volume": "2", "kind": "diff",
+            "options": {"other_disk": "b", "other_volume": "2", "hash_max_size": 100}}
+    if refused:
+        with pytest.raises(ToolFailed, match="diff-hash-max-size"):
+            await call("cdexp_run_analysis", **args)
+        assert posted == []
+    else:
+        await call("cdexp_run_analysis", **args)
+        assert posted[-1]["hash_max_size"] == 100

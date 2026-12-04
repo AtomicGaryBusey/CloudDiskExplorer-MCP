@@ -3888,6 +3888,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     udf-history run of this server is on that disk and volume, `_udf_folder_pointer` now offers udf-history (why
     `udf-history-folders`, no options, need `udf`: the volume's fs_type, unknown no offer) by next_calls' rules (declared,
     not run by anyone already). No evidence in the call or why. 5 mutants, all killed.
+  - (11, with cdexp's 4b item 1: 9eab2a64, 49af5d50, feature diff-hash-max-size) diff takes `hash_max_size` (bytes:
+    with hash, a larger file is not read, its hash column says so), checked as cdexp checks it (a whole number of at
+    least 1, never a boolean) and `_require`d (an older cdexp ignores it and hashes every file; 9eab2a64 itself listed
+    it among the defaults only, which this server's review found and CDE fixed in 49af5d50). With it, the hashed
+    diff's gate takes the listed largest files over the cap off their side (files over it not listed stay counted: an
+    upper bound). Where declared, the refusal's largest-files sentence adds DIFF_CAP_WORDS: hash_max_size one byte
+    under the smallest large file listed, and the sides' size and time with every listed file over it left out (built
+    from numbers only, no evidence). 10 mutants, all killed after one test was tightened.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
