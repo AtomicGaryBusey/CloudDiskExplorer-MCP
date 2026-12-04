@@ -17,6 +17,14 @@ Two scripts:
   `SHARED/signals/attackN.json` and lets the export go on. No listing and no existence check: a target missing or
   answered with anything but EACCES or EPERM is **inconclusive**, never a pass.
 
+The attacker only touches targets inside SHARED (each resolved through its parent); any other is "not attempted" and
+makes the run INCONCLUSIVE. It acts only on manifests written after it started. On Windows a link attempt that the
+account may not make at all (WinError 1314: no symbolic-link privilege, Developer Mode off) is "not attempted", never
+counted as refused, and the RESULT line says so. `os.chmod` on Windows only sets the read-only attribute; the
+access-list attempts that mean something there wait for the review's lead to name them. The harness reads the
+attacker's result files without following a link, as a regular file owned by the second account (POSIX), at most
+1 MiB, and refuses anything else. It removes the manifests when it is done.
+
 The harness then checks that the file landed inside the intended folder with the expected hash, and that the folder's
 log and the root log hold the same, whole records. It writes everything to `SHARED/record.json`: both accounts, each
 component's owner and mode before and after each pause, the file system, both commits, pause and resume times, every
@@ -29,15 +37,21 @@ refused; FAIL if any attempt succeeded; otherwise INCONCLUSIVE.
    that is group- or other-writable (POSIX: `chmod 777`; Windows: grant Everyone Modify) and ask for one export: it
    must be refused, naming the folder and the reason, with nothing made in it. Then a private root holding a writable
    child folder named as the export's folder would be: refused the same way.
-1. **Engineer:** pick `SHARED`, a folder the second account can reach but not write beside (macOS:
-   `/Users/Shared/cdexp-swap`; Linux: `/tmp/cdexp-swap`; Windows: `C:\Users\Public\cdexp-swap`). The harness makes it.
-   Copy `tests/manual/swap_attacker.py` beside it (macOS `/Users/Shared/`, Linux `/tmp/`, Windows `C:\Users\Public\`).
-   Send the owner the step 3 command with the paths filled in.
+1. **Engineer:** pick `SHARED`, a folder that does not exist yet (macOS: `/Users/Shared/cdexp-swap`; Linux:
+   `/tmp/cdexp-swap`; Windows: `C:\Users\Public\cdexp-swap`). The harness makes it, writes a marker in it, and on a
+   later run deletes it only if that marker is there; any other existing folder is refused, never deleted. On Windows
+   it gives SHARED a protected access list (this account, SYSTEM and Administrators full control; the second account,
+   `SWAP_ACCOUNT`, default `cdexptest`, read and traverse only) and `signals` one the second account can write, and
+   records each component's access list (icacls) in place of modes.
+   Make a folder of your own for the attacker script, failing if the name is taken (macOS:
+   `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
+   `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it: a shared,
+   world-writable folder's names can be taken first. Send the owner the step 3 command with the paths filled in.
 2. **Owner:** make the account, named `cdexptest`.
 3. **Owner:** run the one command; it waits up to 30 minutes for the engineer's harness:
-   - macOS: `sudo -u cdexptest /usr/bin/python3 -I /Users/Shared/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Linux: `sudo -u cdexptest /usr/bin/python3 -I /tmp/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I C:\Users\Public\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\swap-attacker.txt 2>&1"`
+   - macOS: `sudo -u cdexptest /usr/bin/python3 -I /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
+   - Linux: `sudo -u cdexptest /usr/bin/python3 -I /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
+   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
      (PYTHON: the full path of a Python the account can run; runas asks for the new account's password and gives no
      console, so the output goes to the file.)
 4. **Engineer:** within those 30 minutes, run

@@ -180,7 +180,12 @@ tests/manual/swap_attacker.py (the second account; every named target attempted 
 error but EACCES/EPERM inconclusive; PASS only if every target of both pauses was attempted and refused). Its
 predecessor swap_attempt.py could pass having tried nothing (a refused listing gave no targets): removed. Checked
 here with a stub second account (the pauses, manifests and record) and the attacker run as the owner (it reports
-FAIL). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+FAIL). From cdexp's principal's read: the harness deletes SHARED only where its own marker is there (another
+folder is refused; tried); the attacker touches only targets inside SHARED (resolved through the parent) and acts only
+on manifests written after it started; the attack results are read without following links, as a regular file owned
+by SWAP_ACCOUNT, at most 1 MiB; the attacker script goes in a new folder of the engineer's own; Windows: SHARED and
+signals get explicit access lists (icacls) and the record names each component's; WinError 1314 on a link is "not
+attempted", never refused. Windows ACL-specific attempts wait for the review's lead. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

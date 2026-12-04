@@ -31,6 +31,9 @@ import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import export, privateroot
 
 SHARED = os.environ.get("SWAP_SHARED")
+ACCOUNT = os.environ.get("SWAP_ACCOUNT", "cdexptest")  # the second account
+MARKER = ".cdexp-swap-harness"  # written in SHARED by this harness: the only folder it will ever delete
+ATTACK_MAX = 1 << 20
 WAIT = 1800
 pytestmark = pytest.mark.skipif(not SHARED, reason="set SWAP_SHARED to run the paused swap test")
 
@@ -40,13 +43,47 @@ def _describe(path: Path) -> dict:
         st = os.lstat(path)
     except OSError as exc:
         return {"path": str(path), "error": exc.strerror}
-    return {"path": str(path), "uid": getattr(st, "st_uid", None), "mode": oct(stat.S_IMODE(st.st_mode)),
-            "type": "dir" if stat.S_ISDIR(st.st_mode) else "file" if stat.S_ISREG(st.st_mode) else "other"}
+    out = {"path": str(path), "uid": getattr(st, "st_uid", None), "mode": oct(stat.S_IMODE(st.st_mode)),
+           "type": "dir" if stat.S_ISDIR(st.st_mode) else "file" if stat.S_ISREG(st.st_mode) else "other"}
+    if sys.platform == "win32":  # modes mean little there: the access list, as icacls gives it
+        out["acl"] = subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout.strip()
+    return out
+
+
+def _attack_record(path: Path) -> dict:
+    """The second account's results, read without following a link: a regular file, owned by that account (POSIX),
+    at most ATTACK_MAX bytes. Anything else is recorded as not the attacker's, never copied in."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return {"refused": "not a regular file"}
+        if sys.platform != "win32":
+            import pwd
+            if st.st_uid != pwd.getpwnam(ACCOUNT).pw_uid:
+                return {"refused": f"owned by uid {st.st_uid}, not {ACCOUNT}"}
+        if st.st_size > ATTACK_MAX:
+            return {"refused": f"over {ATTACK_MAX} bytes"}
+        return json.loads(os.read(fd, ATTACK_MAX + 1))
+    finally:
+        os.close(fd)
+
+
+def _protect_windows(shared: Path, signals: Path) -> None:
+    """Windows: mkdir's mode does nothing, and C:\\Users\\Public lets users create files. SHARED gets a protected list
+    (this account, SYSTEM and Administrators full control, inherited; the second account read and traverse on SHARED
+    itself only), and signals one that lets the second account write there too."""
+    me = os.environ["USERNAME"]
+    owners = [f"{me}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]
+    for path, extra in ((shared, [f"{ACCOUNT}:(RX)"]), (signals, [f"{ACCOUNT}:(OI)(CI)M"])):
+        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", *owners, *extra], check=True,
+                       capture_output=True)
 
 
 def _pause(n: int, targets: list[Path], record: dict) -> None:
     signals = Path(SHARED) / "signals"
-    manifest = {"pause": n, "targets": [{"path": str(t), "type": "dir" if t.is_dir() else "file"} for t in targets]}
+    manifest = {"pause": n, "written": time.time(), "targets": [{"path": str(t), "type": "dir" if t.is_dir() else "file"} for t in targets]}
     assert all(t.exists() for t in targets), targets  # the owner's side confirms each target exists
     tmp = signals / f".pause{n}.json"
     tmp.write_text(json.dumps(manifest))
@@ -60,7 +97,9 @@ def _pause(n: int, targets: list[Path], record: dict) -> None:
             pytest.fail(f"pause {n}: the second account did not finish within {WAIT} s: NOT RUN")
         time.sleep(0.5)
     record[f"resume{n}"] = {"at": time.time(), "targets": [_describe(t) for t in targets]}
-    record[f"attack{n}"] = json.loads((signals / f"attack{n}.json").read_text())
+    record[f"attack{n}"] = _attack_record(signals / f"attack{n}.json")
+    if "refused" in record[f"attack{n}"]:
+        pytest.fail(f"pause {n}: the attack record is not the attacker's: {record[f'attack{n}']['refused']}")
 
 
 def _commit(where: Path) -> str:
@@ -70,12 +109,19 @@ def _commit(where: Path) -> str:
 
 async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     shared = Path(SHARED)
-    shutil.rmtree(shared, ignore_errors=True)
+    if shared.exists() or shared.is_symlink():
+        # Never delete a folder this harness did not make: only one holding its marker, and not a link.
+        if shared.is_symlink() or not (shared / MARKER).is_file():
+            pytest.fail(f"{shared} exists and was not made by this harness (no {MARKER}): choose another SWAP_SHARED")
+        shutil.rmtree(shared)
     shared.mkdir(mode=0o755, parents=True)
+    (shared / MARKER).write_text("made by tests/manual/swap_paused.py\n")
     os.chmod(shared, 0o755)  # the second account can reach the root's name, never write beside it
     signals = shared / "signals"
     signals.mkdir()
     os.chmod(signals, 0o1777)  # both accounts write their signals here; not part of the export path
+    if sys.platform == "win32":
+        _protect_windows(shared, signals)
     root = shared / "root"
     root.mkdir(mode=0o700)
     parent = root / "case"  # a pre-existing parent of the export's folder
@@ -129,6 +175,8 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     record["folder_log"], record["root_log_tail"] = records, root_records[-len(records):]
     record["after"] = [_describe(p) for p in (root, parent, folder, root / export.PRIVATE, log)]
     (shared / "record.json").write_text(json.dumps(record, indent=1, default=str))
+    for old in signals.glob("*"):  # no manifest is left for a later attacker to act on
+        old.unlink()
     print(f"\nrecord: {shared / 'record.json'}", flush=True)
 
     attacks = [r for n in (1, 2) for r in record[f"attack{n}"]["results"]]
@@ -150,5 +198,6 @@ async def _done(call, out: dict) -> dict:
     while "export" not in out or out["export"].get("status") in (None, "running"):
         if time.time() - began > WAIT:
             pytest.fail("the export did not finish")
-        out = await call("cdexp_job_status", job_id=out["job"]["id"], wait_seconds=60)
+        job = out["job"]["id"] if "job" in out else out["id"]  # a started export, or a job's status
+        out = await call("cdexp_job_status", job_id=job, wait_seconds=60)
     return out
