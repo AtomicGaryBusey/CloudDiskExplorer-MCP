@@ -3925,6 +3925,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     (MAC_OFFSET_MARKS, zoneofrecord's words, matched and never echoed): `mac_offset_rows` with MAC_OFFSET_NOTE (utc_offsets
     are as recorded, sign inverted; times.KEY.local is the writer's clock). Three runs read +240 as UTC+4. 4 mutants,
     all killed after one got a case.
+  - (12) cdexp_job_results puts notes_here before the rows (`_put_before`), so before the summary notes that name CLI
+    words: it had come last, after both. 3 mutants, all killed after one got a case.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

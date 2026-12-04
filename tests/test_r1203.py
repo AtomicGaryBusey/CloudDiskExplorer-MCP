@@ -1435,3 +1435,24 @@ def test_the_mac_marks_are_cdexps_words():
 
 def test_mac_offsets_read_times_only_as_an_object():
     assert srv._mac_offsets([{"times": ["recorded by macOS, which inverts the offset's sign"]}]) == {}
+
+
+# -- round r1205, item 12: notes_here comes before the summary it translates ---------------------------------------------
+
+def test_put_before():
+    assert list(srv._put_before({"a": 1, "summary": 2, "rows": 3}, "summary", "n", 9)) == ["a", "n", "summary", "rows"]
+    assert list(srv._put_before({"a": 1, "rows": 3}, "summary", "n", 9)) == ["a", "rows", "n"]
+    assert srv._put_before({"n": 0, "summary": 2}, "summary", "n", 9) == {"n": 9, "summary": 2}
+
+
+async def test_notes_here_comes_before_the_summary(call, monkeypatch):
+    from test_round26 import _job as job26
+    job26(monkeypatch, [{"a": 1}], "check-disk", ["check-disk"], FsVolume("ntfs"),
+          summary={"notes": ['export them with --extract']})
+    out = await call("cdexp_job_results", job_id="1-1")
+    keys = list(out)
+    assert keys.index("notes_here") < keys.index("rows") and keys.index("notes_here") < keys.index("summary")
+
+
+def test_put_before_moves_a_key_already_after_the_anchor():
+    assert list(srv._put_before({"summary": 2, "n": 0}, "summary", "n", 9).items()) == [("n", 9), ("summary", 2)]

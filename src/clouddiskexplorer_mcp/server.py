@@ -20915,7 +20915,9 @@ async def cdexp_job_results(
         out["capped_note"] = _capped_note(page.get("analysis"))
     here = _cli_words({"summary": page.get("summary"), "rows": rows})
     if here:
-        out["notes_here"] = here
+        # Round r1205, item 12: three runs met cdexp's CLI words in the summary's notes before this, which came after
+        # the rows and the summary. It now comes before the rows (and so before the summary they are followed by).
+        out = _put_before(out, "rows", "notes_here", here)
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
         out["narrow_note"] = _narrow_note(page.get("summary"), _job_options.get(tagged, {}))  # backlog item 36
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
@@ -22203,6 +22205,19 @@ CLI_WORDS = {
     "--clock-corrected": "\"timeline --clock-corrected\": cdexp_run_analysis timeline with options clock_corrected: "
                          "true (NTFS; times written on a fast clock moved back by its jumps, an estimate)",
 }
+
+
+def _put_before(out: dict[str, Any], anchor: str, key: str, value: Any) -> dict[str, Any]:
+    """out with key set to value, placed just before anchor where anchor is there (else at the end)."""
+    if anchor not in out:
+        return {**out, key: value}
+    placed: dict[str, Any] = {}
+    for k, v in out.items():
+        if k == anchor:
+            placed[key] = value
+        if k != key:
+            placed[k] = v
+    return placed
 
 
 def _cli_words(summary: Any) -> list[str]:
