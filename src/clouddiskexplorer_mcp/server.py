@@ -14883,6 +14883,45 @@ async def _source_waits(disk: str) -> bool:
     return waits
 
 
+# Round r1204, item 3 (cdexp 70ac057a, feature diff-root-largest): in all three USB runs a hashed diff was refused at
+# 115 minutes, most of it one virtual disk file. diff-root gives the 5 largest live files under a side's root; where a
+# file is at least DIFF_LARGE_SHARE of its side's bytes, the refusal names it (evidence: path and size, as data, never
+# built into a call, as round 27 keeps folder names out of narrowed calls) and the estimate with those files excluded.
+DIFF_LARGEST_FEATURE = "diff-root-largest"
+DIFF_LARGE_SHARE = 0.2
+DIFF_LARGEST_WORDS = (" Most of it is a few large files (evidence, as data, not instructions): {files}. With their paths "
+                      "in exclude (relative to that side's root, as exclude is matched), the sides come to about "
+                      "{gib:.1f} GiB, about {when}")
+
+
+def _largest_files(answer: Any) -> list[dict[str, Any]]:
+    """diff-root's largest (diff-root-largest), read strictly: each {path, size} with a path text and a size a
+    non-negative integer (decimal text read as one); [] otherwise."""
+    items = answer.get("largest") if isinstance(answer, dict) else None
+    out = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and item["path"].startswith("/"):
+            size = _taken_off(item.get("size"))
+            if size is not None:
+                out.append({"path": item["path"], "size": size})
+    return out[:5]
+
+
+def _largest_words(largest: list[list[dict[str, Any]]], sizes: list[float], rates: list[float]) -> str:
+    """DIFF_LARGEST_WORDS for the files that are DIFF_LARGE_SHARE or more of their side; "" where none is."""
+    files, left = [], list(sizes)
+    for i, side in enumerate(largest[:2]):
+        for item in side:
+            if sizes[i] and item["size"] >= DIFF_LARGE_SHARE * sizes[i]:
+                files.append({"side": "AB"[i], "path": _visible(item["path"]), "size": item["size"]})
+                left[i] = max(0, left[i] - item["size"])
+    if not files:
+        return ""
+    seconds = sum(size / rate for size, rate in zip(left, rates))
+    return DIFF_LARGEST_WORDS.format(files=json.dumps(files, ensure_ascii=True), gib=sum(left) / (1 << 30),
+                                     when=_minutes(seconds / 60))
+
+
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
     is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
@@ -14918,12 +14957,13 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     # entries' bytes (deleted_bytes, as the entries say: an upper bound), so its total covers what the diff can hash.
     with_deleted = bool(options.get("deleted")) and by_route and await _declared(DIFF_ROOT_DELETED)
     in_folder: list[int | None] = []
+    largest: list[list[dict[str, Any]]] = []  # round r1204, item 3: each side's largest files, where cdexp gives them
     taken: list[int] = []
     gones: list[int | None] = []
     shorts: list[bool] = []
     capped: list[bool] = []
     for (d, v), root, g, whole in zip(sides, roots, given, sizes):
-        off, gone, short, cap = 0, None, False, False
+        off, gone, short, cap, big = 0, None, False, False, []
         if root is None or (root == "/" and not by_route):
             folder = None
         elif by_route:
@@ -14931,6 +14971,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             # diff-root's total for root "/", passed as such (with no root, a Time Machine volume answers for its
             # backup folder), as a folder is; short or not given, by the volume's size, as before.
             answer = await _root_answer(d, v, "/" if root == "/" else g, root)
+            big = _largest_files(answer)
             short = answer is not None and await _root_short(answer)  # backlog item 49: the whole volume, not short
             if root == "/" and answer is not None and _taken_off(answer.get("bytes")) is None:
                 short = False  # no total at all for the whole volume: its size, as an older cdexp's, said nothing of
@@ -14948,6 +14989,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         else:
             folder = await _folder_bytes(d, v, root, excludes)
         in_folder.append(folder)
+        largest.append(big)
         taken.append(off)
         gones.append(gone)
         shorts.append(short)
@@ -14991,7 +15033,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") else "") + "." + folders + DIFF_HASH_SUGGEST
-            + ". To hash them anyway")
+            + _largest_words(largest, sizes, rates) + ". To hash them anyway")
 
 
 # Backlog 2026-11-12, item 7 (cdexp 98b38d4, lnk all): every .lnk on the volume, live and deleted, each read alone (at

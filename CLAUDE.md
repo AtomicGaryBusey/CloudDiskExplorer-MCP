@@ -3825,6 +3825,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     help says so; journal deleted_as with lifecycle_reason counts only the lifecycles kept (passed through as given).
   - (6, part) cdexp_timezone's none_found_note names cdexp_match_hashes and its time_offset for the same file on a disk
     whose zone is known (three runs with a FAT stick's empty timezone had not reached it). Text only, with a test.
+  - (3) A hashed diff's refusal names its largest files (cdexp 70ac057a, feature diff-root-largest: diff-root's 5
+    largest live files under a side's root): each that is DIFF_LARGE_SHARE (a fifth) or more of its side's counted
+    bytes is given with its side, path (control characters escaped) and size, as data, with the sides' size and time
+    with them excluded (DIFF_LARGEST_WORDS, `_largest_files` read strictly, `_largest_words`). No call is built from
+    the paths (they are evidence, as round 27 keeps folder names out of narrowed calls). A side not sized by diff-root
+    gives none, and keeps its place. 8 mutants, all killed after one got a case.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

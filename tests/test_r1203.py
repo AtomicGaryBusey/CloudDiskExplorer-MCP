@@ -864,3 +864,84 @@ async def test_no_zone_found_points_at_match_hashes_time_offset(call, monkeypatc
     monkeypatch.setattr(srv, "_fs_type", fs)
     out = await call("cdexp_timezone", disk="ntfs", volume="0")
     assert "cdexp_match_hashes" in out["none_found_note"] and "time_offset" in out["none_found_note"]
+
+
+# -- round r1204, item 3: a hashed diff's refusal names its largest files (cdexp 70ac057a, diff-root-largest) ----------
+
+def test_largest_files_are_read_strictly():
+    answer = {"largest": [{"path": "/VMs/VM.vmdk", "size": 8 << 30, "ref": "7"}, {"path": "rel", "size": 5},
+                          {"path": "/b", "size": True}, {"path": "/c", "size": "12"}, {"path": "/d", "size": -1}, "x"]}
+    assert srv._largest_files(answer) == [{"path": "/VMs/VM.vmdk", "size": 8 << 30}, {"path": "/c", "size": 12}]
+    assert srv._largest_files({"largest": "no"}) == [] and srv._largest_files(None) == []
+
+
+def test_largest_words_name_only_files_of_a_fifth_or_more():
+    sizes, rates = [10e9, 2e9], [2.5e6, 2.5e6]
+    largest = [[{"path": "/VMs/VM.vmdk", "size": int(8e9)}, {"path": "/small", "size": int(1e9)}], []]
+    words = srv._largest_words(largest, sizes, rates)
+    assert '"path": "/VMs/VM.vmdk"' in words and "/small" not in words and '"side": "A"' in words
+    assert "about 3.7 GiB" in words  # 2e9 + 2e9 left
+    assert srv._largest_words([[{"path": "/small", "size": int(1e9)}], []], sizes, rates) == ""
+    assert srv._largest_words([[], [{"path": "/B.iso", "size": int(1e9)}]], sizes, rates).count('"B"') == 1
+
+
+async def test_the_hashed_diff_refusal_carries_the_largest_files(monkeypatch):
+    async def size(_d, _v):
+        return 10 << 30
+
+    async def root(_d, _v, _g=None):
+        return "/"
+
+    async def declared(feature):
+        return feature == srv.DIFF_ROOT_BYTES
+
+    async def answer(_d, _v, _g, _r):
+        return {"root": "/", "bytes": 9 << 30, "largest": [{"path": "/VMs/VM.vmdk", "size": 8 << 30, "ref": "7"}]}
+
+    async def short(_a):
+        return False
+
+    async def place(_d):
+        return "remote"
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_tm_root", root)
+    monkeypatch.setattr(srv, "_declared", declared)
+    monkeypatch.setattr(srv, "_root_answer", answer)
+    monkeypatch.setattr(srv, "_root_short", short)
+    monkeypatch.setattr(srv, "_disk_place", place)
+    monkeypatch.setattr(srv, "_pace", lambda *_a: None)
+    text = await srv._diff_hash_refusal("a", "1", {"hash": True, "other_disk": "b", "other_volume": "1"})
+    assert text and '"path": "/VMs/VM.vmdk"' in text and text.count('"side"') == 2
+
+
+async def test_largest_files_stay_on_their_own_side(monkeypatch):
+    async def size(_d, _v):
+        return 10 << 30
+
+    async def root(d, _v, _g=None):
+        return None if d == "a" else "/"  # side A's root not known: no diff-root answer for it
+
+    async def declared(feature):
+        return feature == srv.DIFF_ROOT_BYTES
+
+    async def answer(_d, _v, _g, _r):
+        return {"root": "/", "bytes": 9 << 30, "largest": [{"path": "/B.iso", "size": 8 << 30}]}
+
+    async def no(*_a, **_k):
+        return False
+
+    async def place(_d):
+        return "remote"
+
+    for name, fn in [("_volume_size", size), ("_tm_root", root), ("_declared", declared), ("_root_answer", answer),
+                     ("_root_short", no), ("_disk_place", place)]:
+        monkeypatch.setattr(srv, name, fn)
+    monkeypatch.setattr(srv, "_pace", lambda *_a: None)
+    text = await srv._diff_hash_refusal("a", "1", {"hash": True, "other_disk": "b", "other_volume": "1"})
+    assert '"side": "B", "path": "/B.iso"' in text and '"side": "A"' not in text
+
+
+def test_largest_words_escape_hidden_characters_in_paths():
+    words = srv._largest_words([[{"path": "/a‮b", "size": int(8e9)}], []], [10e9, 1e9], [2.5e6, 2.5e6])
+    assert "\\\\u202e" in words and "‮" not in words
