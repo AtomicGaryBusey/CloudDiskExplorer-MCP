@@ -90,6 +90,16 @@ def _account_sid(name: str) -> str:
     return text.value
 
 
+def _volume_name(path: Path) -> str | None:
+    """Windows: the file system's name of path's volume (GetVolumeInformationW, no elevation; RTX: fsutil needs it)."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    name = ctypes.create_unicode_buffer(64)
+    ok = k.GetVolumeInformationW(ctypes.c_wchar_p(os.path.splitdrive(str(path))[0] + "\\"), None, 0, None, None,
+                                 None, name, 64)
+    return name.value if ok else f"not known (error {ctypes.get_last_error()})"
+
+
 def _describe(path: Path) -> dict:
     try:
         st = os.lstat(path)
@@ -203,9 +213,9 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     if WINDOWS:
         record["second_account_sid"] = _account_sid(ACCOUNT)
     try:
-        record["filesystem"] = subprocess.run(["df", "-T", str(root)] if sys.platform.startswith("linux") else
-                                              ["mount"] if sys.platform == "darwin" else ["fsutil", "fsinfo",
-                                              "volumeinfo", str(root)[:3]], capture_output=True, text=True).stdout
+        record["filesystem"] = _volume_name(root) if WINDOWS else subprocess.run(
+            ["df", "-T", str(root)] if sys.platform.startswith("linux") else ["mount"], capture_output=True,
+            text=True).stdout
         privateroot.check(root, ["case"])
         # A first export, unpaused, so the root's log exists before the pauses.
         await _done(call, await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],

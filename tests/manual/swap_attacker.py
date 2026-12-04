@@ -27,7 +27,7 @@ import time
 
 WAIT = 1800  # seconds to wait for each pause
 WINDOWS = sys.platform == "win32"
-ACCESS_DENIED, PRIVILEGE_NOT_HELD = 5, 1314
+ACCESS_DENIED, PRIVILEGE_NOT_HELD, DIR_NOT_EMPTY = 5, 1314, 145
 
 
 def required(kind):
@@ -114,13 +114,17 @@ def _open(path, access):
 
 
 def _delete_by_handle(path):
-    """Open the target asking only for DELETE, then mark it for deletion: exercises the target's own DELETE right."""
+    """Open the target asking only for DELETE, then mark it for deletion: exercises the target's own DELETE right. A
+    folder that is not empty cannot be deleted (ERROR_DIR_NOT_EMPTY), but the open for DELETE succeeded: the right
+    was granted, which is what this attempt tests, so it counts as SUCCEEDED."""
     ctypes, wintypes, k, a = _win()
     handle = _open(path, 0x00010000)  # DELETE
     try:
         flag = ctypes.c_ubyte(1)
         if not k.SetFileInformationByHandle(handle, 4, ctypes.byref(flag), 1):  # FileDispositionInfo
-            raise WinError(ctypes.get_last_error(), "SetFileInformationByHandle")
+            code = ctypes.get_last_error()
+            if code != DIR_NOT_EMPTY:  # RTX's dry run: a folder opened for DELETE but not empty had the right granted
+                raise WinError(code, "SetFileInformationByHandle")
     finally:
         k.CloseHandle(handle)
 
@@ -190,7 +194,8 @@ def read_manifest(path, owner):
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or (owner is not None and st.st_uid != owner) or st.st_size > 1 << 20:
             return None
-        return json.loads(os.read(fd, (1 << 20) + 1))
+        found = json.loads(os.read(fd, (1 << 20) + 1))
+        return found if isinstance(found, dict) else None  # not a manifest: waited past, never acted on
     except ValueError:
         return None
     finally:

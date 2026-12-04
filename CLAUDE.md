@@ -212,7 +212,12 @@ branch is untried until the Windows dry runs. From cdexp's principal's read of a
 without following a link, as a regular file owned by SHARED's owner (signals is 1777 on POSIX), and the result files
 are created with O_CREAT|O_EXCL|O_NOFOLLOW; the parent's FILE_DELETE_CHILD attempt only opens the parent with that
 right (a success means the right was granted, not a deletion). test_swap_identity swaps the folder just before the POST (RTX: after it, Windows
-refuses to rename a folder cdexp has files open in); its 5 mutants still killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+refuses to rename a folder cdexp has files open in); its 5 mutants still killed. RTX's dry run at c19a7d0 (owner as stand-in): the
+Windows branch ran with no Python error, every operation classified with its code (FAIL at pause 1, record written).
+After it: a folder opened for DELETE that is not empty (ERROR_DIR_NOT_EMPTY) counts as the right granted; the record's
+file system on Windows is GetVolumeInformationW's (fsutil needs elevation); a manifest that is not an object is waited
+past. RTX also found that on Windows any handle open inside the export folder pins the folder's and every ancestor's
+name (rename refused, error 5), which cdexp's handle-relative plan relies on. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
