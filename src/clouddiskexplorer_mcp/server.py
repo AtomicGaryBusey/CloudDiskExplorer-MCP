@@ -2598,7 +2598,9 @@ def _row_paths(rows: list[Any]) -> Iterator[str]:
 SHARED_INODE_NOTE = ("shared_inode_rows counts the deleted ext names on this page whose ext_recovery.inode_names is over "
                      "1: that many deleted names of one folder give the same inode number, and the size, times and "
                      "owner shown are of one file, the last to hold the inode, so they describe at most one of those "
-                     "names; do not report them as each name's. ext-deleted weighs the names (likely_name)")
+                     "names; do not report them as each name's. ext-deleted weighs the names (likely_name). With cdexp "
+                     "35b573ed+ such rows' own size and times are null and the inode's are in "
+                     "ext_recovery.inode_fields (size, created, modified, changed, accessed)")
 
 
 def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
@@ -13172,7 +13174,9 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "logins": (
         'logins (any file system, cdexp 0751703+): one row per Linux login record: file, record, type '
-        '(USER_PROCESS, BOOT_TIME, LOGIN_PROCESS, LASTLOG, ...), time (UTC), user, uid (lastlog: the record number), '
+        '(USER_PROCESS, BOOT_TIME, LOGIN_PROCESS, LASTLOG, ...), event (cdexp a1109594+: what the record means, '
+        'every btmp record "failed login" whatever its type, sshd writing LOGIN_PROCESS there; read event, not '
+        'type), time (UTC), user, uid (lastlog: the record number), '
         'line, host, address, pid, session, exit, service. path: a path or a list of them (default /var/log/wtmp*, '
         '/var/log/btmp* (failed logins), /var/run/utmp, /run/utmp, /var/log/lastlog, lastlog2.db). The notes name '
         'records cut short and files not read. cdexp edbae19+ counts btmp\'s failed logins per user and host (a '

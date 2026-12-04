@@ -3848,6 +3848,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     latest-deleted-entry-before-reuse) are in the help; likely_name brings earlier_name and earlier_name_basis
     (COLUMNS_WITH); max_cell_chars never cuts earlier_name_basis. A test reads the names from cdexp's ops.py. 3 mutants,
     all killed.
+  - cdexp 35b573ed and a1109594 (r1204 section 4b items 4 and 7): SHARED_INODE_NOTE says such ext slack rows' own size
+    and times are null, the inode's in ext_recovery.inode_fields; logins' help names event (every btmp record "failed
+    login", whatever its type). Help text only; a test holds both and finds the names in cdexp's source.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

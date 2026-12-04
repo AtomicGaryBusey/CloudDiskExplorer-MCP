@@ -1056,3 +1056,12 @@ def test_the_earlier_name_columns_are_cdexps():
     names = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     assert {"earlier_name", "earlier_name_seen", "earlier_name_basis", "live-before-reuse",
             "latest-deleted-entry-before-reuse"} <= names
+
+
+def test_help_names_logins_event_and_shared_inode_fields():
+    # cdexp a1109594 (logins event) and 35b573ed (ext_recovery.inode_fields)
+    assert 'every btmp record "failed login"' in srv.ANALYSIS_HELP["logins"]
+    assert "ext_recovery.inode_fields" in srv.SHARED_INODE_NOTE
+    tree = (conftest.CDEXP_SRC / "cdexp").rglob("*.py")
+    text = "".join(p.read_text() for p in tree)
+    assert '"inode_fields"' in text and '"failed login"' in text
