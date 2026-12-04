@@ -1337,3 +1337,13 @@ async def test_a_launched_page_with_no_columns_gets_the_default(call, monkeypatc
     out = await call("cdexp_job_results", job_id="1-1")
     assert out["columns_default"] == ["program", "ran", "last_run", "sources", "note"]
     assert "paths" not in out["rows"][0] and out["columns_note"] == srv.COLUMNS_DEFAULT_NOTE
+
+
+# -- round r1205, item 9: images_older is the parents' order, said first ------------------------------------------------
+
+@pytest.mark.parametrize("side", ["A", "B"])
+def test_images_older_note_names_the_parents_order(side):
+    out = srv._images_older("diff", {"sides_order": {"older": None, "images_older": side}})
+    note = out["images_older_note"]
+    assert note.startswith(f"sides_order.images_older ({side}) is the order of the outer images: side {side}'s image")
+    assert "parents' order" in note and "null by design" in note

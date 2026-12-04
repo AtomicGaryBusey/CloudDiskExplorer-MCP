@@ -595,6 +595,6 @@ def test_the_help_names_each_adoption(kind, words):
 
 def test_the_new_notes_are_fixed_words():
     for text in (srv.SLOW_CLOCK_SENTENCE, srv.ZIPSCAN_ON_NOTE, srv.ZIPSCAN_ON_UNKNOWN, srv.PREFETCH_ROWS_LATE_NOTE,
-                 srv.REPEATED_NOTE, srv.IMAGES_OLDER_NOTE, srv.CONTENTS_INFO_COST_NOTE, srv.DELETED_AS_NOTE,
+                 srv.REPEATED_NOTE, srv.IMAGES_OLDER_NOTE.format(side="A"), srv.CONTENTS_INFO_COST_NOTE, srv.DELETED_AS_NOTE,
                  srv.FLAG_NOTES["accounts_line_moved"], srv.NEXT_WHY["recycle-bin-contents"].replace("{n}", "")):
         assert "{" not in text and "}" not in text

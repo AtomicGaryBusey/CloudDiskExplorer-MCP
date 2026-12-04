@@ -20939,11 +20939,15 @@ def _as_table(out: dict[str, Any]) -> dict[str, Any]:
 
 # cdexp dc50113, a1f6be6: an inner disk's time is its image's acquisition, a bound; two inner disks, or one whose image
 # was acquired after the other side, are not ordered (older null), and images_older says only which image came first.
-IMAGES_OLDER_NOTE = ("sides_order: older is null, so which side shows the earlier moment is not known. images_older "
-                     "says only which side's image was acquired first: an inner disk (a disk image inside another) "
-                     "shows a moment no later than its image's acquisition, and possibly much earlier, so that is no "
-                     "order of the sides themselves. Read added and removed as the two sides' differences, not as "
-                     "what happened between them")
+# Round r1205, item 9: three USB runs read older null on a guest diff and reasoned from likely_older; images_older,
+# the parents' order, was on the same result. cdexp keeps older null by design there. The note now leads with the order
+# that is known and names its side (A or B: fixed, from cdexp's own field).
+IMAGES_OLDER_NOTE = ("sides_order.images_older ({side}) is the order of the outer images: side {side}'s image was "
+                     "acquired first, so where these sides are disks inside images it is their parents' order. older "
+                     "is null by design for such disks: an inner disk shows a moment no later than its image's "
+                     "acquisition, and possibly much earlier (a copy put on a later medium can be the older copy), so "
+                     "images_older is no order of the sides' contents. Read added and removed as the two sides' "
+                     "differences, not as what happened between them")
 
 
 # Backlog item 67 (cdexp f3a15af, feature diff-likely-older): with older null, likely_older names the earlier side
@@ -20963,7 +20967,7 @@ def _images_older(analysis: Any, summary: Any) -> dict[str, str]:
     order = summary.get("sides_order") if analysis == "diff" and isinstance(summary, dict) else None
     out: dict[str, str] = {}
     if isinstance(order, dict) and order.get("older") is None and order.get("images_older") in ("A", "B"):
-        out["images_older_note"] = IMAGES_OLDER_NOTE
+        out["images_older_note"] = IMAGES_OLDER_NOTE.format(side=order["images_older"])
     if isinstance(order, dict) and order.get("older") is None and order.get("likely_older") in ("A", "B"):
         out.update(likely_older=order["likely_older"],
                    likely_older_note=LIKELY_OLDER_NOTE.format(side=order["likely_older"]))
