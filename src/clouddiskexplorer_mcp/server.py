@@ -19144,13 +19144,25 @@ ROW_COUNTERS = {
     "clock-changes": _clock_counts,
     "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
-    "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows))},
+    "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows)), "rows_by_kind": _pcap_kinds(rows)},
     "recycle-bin": lambda rows: _bin_purged(rows),
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
                                           if kind in UNREAD_COUNTED_KINDS else {})})
        for kind in TYPE_MISMATCH_KINDS},
 }
+
+
+# Round r1205, item 14: two runs read a pcap summary's names count against a page of flows. The job's rows counted by
+# cdexp's fixed kinds (ops.run_pcap, pcap.read), any other value as "other": counts only, never a row's text.
+PCAP_ROW_KINDS = ("flow", "dns query", "dns answer", "http request", "tls server name", "http exchange")
+ROWS_BY_KIND_NOTE = ("rows_by_kind counts this job's rows by kind: the summary's names are the rows of every kind but "
+                     "flow and http exchange (an http request an exchange row carries is in that row instead); where "
+                     "{\"kind\": {\"eq\": \"dns query\"}} (or another kind) reads them")
+
+
+def _pcap_kinds(rows: list[Any]) -> Counter[str]:
+    return Counter((r.get("kind") if r.get("kind") in PCAP_ROW_KINDS else "other") for r in rows if isinstance(r, dict))
 
 
 def _unread_row(row: Any) -> bool:
@@ -19230,8 +19242,12 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
     # is the one given (_unread_other: every row, not the first JOB_ROWS_READ_MAX), and this one is left out.
     if _summary_unread(analysis, summary) is not None:
         counts = {name: n for name, n in counts.items() if name != "unread_bytes_rows"}
+    if analysis == "pcap" and isinstance(summary, dict) and isinstance(summary.get("rows_by_kind"), dict):
+        # cdexp 0b078699 counts every row by kind in the summary itself (this server reads at most JOB_ROWS_READ_MAX)
+        counts = {name: n for name, n in counts.items() if name != "rows_by_kind"}
     return {key: value for name, n in counts.items() if n
-            for key, value in ((name + suffix, n), (ROW_COUNT_NOTE_KEYS.get(name, f"{name}_note"), ROW_COUNT_NOTES[name]))}
+            for key, value in ((name + suffix, dict(n) if isinstance(n, Counter) else n),
+                               (ROW_COUNT_NOTE_KEYS.get(name, f"{name}_note"), ROW_COUNT_NOTES[name]))}
 
 
 # cdexp 979739e: recycle-bin's removed (when an item whose contents are gone left the bin, from the change journal)
@@ -19348,7 +19364,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)

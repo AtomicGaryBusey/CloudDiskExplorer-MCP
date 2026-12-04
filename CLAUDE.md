@@ -3909,6 +3909,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (9) cdexp declined a parents_order (14ffea90): sides_order.images_older already is the outer images' order, and older
     stays null by design for disks inside images (a guest's contents can predate its image). IMAGES_OLDER_NOTE now
     leads with that order and names its side (A or B), and says older is null by design. 1 mutant, killed.
+  - (14) A finished pcap job counts its rows by kind (`rows_by_kind`: cdexp's fixed kinds, PCAP_ROW_KINDS, anything
+    else "other"; ROWS_BY_KIND_NOTE says the summary's names are the rows of every kind but flow and http exchange, an
+    exchange row carrying its http request, with a where): two runs read the summary's names count against a page of
+    flows. Where cdexp gives summary.rows_by_kind itself (0b078699, over every row), this server's count is left out.
+    Counts only, never a flag. 4 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

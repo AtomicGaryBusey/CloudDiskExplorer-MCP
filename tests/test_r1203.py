@@ -1347,3 +1347,31 @@ def test_images_older_note_names_the_parents_order(side):
     note = out["images_older_note"]
     assert note.startswith(f"sides_order.images_older ({side}) is the order of the outer images: side {side}'s image")
     assert "parents' order" in note and "null by design" in note
+
+
+# -- round r1205, item 14: a pcap job's rows counted by kind -----------------------------------------------------------
+
+async def test_pcap_rows_are_counted_by_kind(monkeypatch):
+    from test_round28 import _generation
+    _generation(monkeypatch)
+    monkeypatch.setattr(srv, "_row_counts_cache", {})
+    rows = [{"kind": "flow"}] * 3 + [{"kind": "dns query"}] * 2 + [{"kind": "tls server name"}, {"kind": "odd text"}]
+    out = await srv._row_counts("1-1", "pcap", rows, len(rows))
+    assert out["rows_by_kind"] == {"flow": 3, "dns query": 2, "tls server name": 1, "other": 1}
+    assert out["rows_by_kind_note"] == srv.ROWS_BY_KIND_NOTE and "odd text" not in json.dumps(out)
+    assert "form_posts" not in out  # none: left out as before
+
+
+def test_pcap_row_kinds_are_cdexps():
+    text = "".join((conftest.CDEXP_SRC / "cdexp" / name).read_text() for name in ("ops.py", "pcap.py"))
+    for kind in srv.PCAP_ROW_KINDS:
+        assert f'"{kind}"' in text
+
+
+async def test_cdexps_own_rows_by_kind_leaves_ours_out(monkeypatch):
+    # cdexp 0b078699: summary.rows_by_kind counts every row
+    from test_round28 import _generation
+    _generation(monkeypatch)
+    monkeypatch.setattr(srv, "_row_counts_cache", {})
+    out = await srv._row_counts("1-1", "pcap", [{"kind": "flow"}], 1, {"rows_by_kind": {"flow": 1}})
+    assert "rows_by_kind" not in out and "rows_by_kind_note" not in out
