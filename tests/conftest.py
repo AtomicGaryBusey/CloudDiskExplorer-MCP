@@ -521,3 +521,19 @@ async def indexed_ntfs(call):
 @pytest.fixture
 async def indexed_meta(call):
     return await _indexed(call, "meta")
+
+
+def pytest_report_header(config):
+    """Both repositories' commits, in the run's own output (security review V1: every gate names them)."""
+    def commit(where: Path) -> str:
+        try:
+            out = subprocess.run(["git", "-C", str(where), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                 timeout=10)
+            dirty = subprocess.run(["git", "-C", str(where), "status", "--porcelain"], capture_output=True, text=True,
+                                   timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return "not known"
+        return (out.stdout.strip() or "not known") + (" (dirty)" if dirty else "")
+
+    return [f"clouddiskexplorer-mcp commit: {commit(Path(__file__).parent)}",
+            f"cdexp commit: {commit(CDEXP_SRC)} ({CDEXP_SRC})"]

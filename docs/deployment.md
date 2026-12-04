@@ -88,7 +88,9 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    (evaluations).
 5. **Restart**: a running session keeps the old server and the old environment until `/mcp` reconnects it or a new
    session starts. Restart Claude Code itself after installing a helper program (unrar, PhotoRec), since the server
-   inherits the PATH Claude Code was launched with.
+   inherits the PATH Claude Code was launched with. After a **first** registration (no server of that name before), `/mcp` does not
+   reach it: it reconnects only servers the session already knew, so restart the session (`claude --continue` keeps
+   the conversation; Windows x64, 2026-12-04).
 6. **Check**, every time:
    - `cdexp doctor`, run as the server runs it (cdexp-stable's own cdexp, by full path), exits 0;
    - `claude mcp get clouddiskexplorer` says Connected;

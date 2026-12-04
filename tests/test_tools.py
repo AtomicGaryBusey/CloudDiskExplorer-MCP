@@ -2360,6 +2360,11 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
         clock = itertools.count(0, rng.choice([0, 10]))  # 10: every chunk after the first is past max_seconds
         with monkeypatch.context() as m:
             m.setattr(srv, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+            # The jumping clock drives the stop rule only; a regex's child keeps real time (textutil's clock): its
+            # hard deadline, on this test's count, would have passed before any match (security review V1's fix).
+            real_matcher = srv._matcher
+            m.setattr(srv, "_matcher", lambda patterns, deadline: real_matcher(
+                patterns, None if deadline is None else time.monotonic() + 60))
             got = await _count_chain(len(disk), cut, **kw)
         want: dict[str, int] = {}
         for _, enc, *_ in _finditer(disk, **kw):

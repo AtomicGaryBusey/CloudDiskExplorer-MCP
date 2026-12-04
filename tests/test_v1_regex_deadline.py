@@ -169,14 +169,18 @@ async def test_where_regex_verdicts_come_from_the_child(call, monkeypatch):
     assert [r["name"] for r in out["rows"]] == ["beta", "gamma1"]
 
 
-def test_regex_found_reads_the_verdicts_else_searches_here():
+def test_regex_found_reads_the_verdicts_and_never_searches_here_in_a_timed_scan():
     srv._verdicts.by = {("x", True): {"abc": True}}
     try:
         assert srv._regex_found("x", True, "abc") is True  # the child's verdict, though "x" is not in "abc"
-        assert srv._regex_found("b", True, "abc") is True  # no verdict for this pattern: searched here
+        # Security review V1: in a timed scan, a text with no verdict is an invariant error, never matched here.
+        with pytest.raises(srv.ToolError, match="no verdict"):
+            srv._regex_found("b", True, "abc")
+        with pytest.raises(srv.ToolError, match="no verdict"):
+            srv._regex_found("x", True, "other")
     finally:
         srv._verdicts.by = None
-    assert srv._regex_found("x", True, "abc") is False
+    assert srv._regex_found("x", True, "abc") is False  # no where scan: searched here
 
 
 async def test_a_slow_where_not_regex_stops_at_the_where_deadline(call, monkeypatch):
@@ -279,11 +283,228 @@ async def test_a_cancelled_search_ends_its_match_process(monkeypatch):
     assert made[0].proc is None and child.poll() is not None  # ended at once, not at the deadline 30 s away
 
 
-@pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "win32"),
-                    reason="the memory cap is enforced on Linux (RLIMIT_AS) and Windows (Job Object) only")
 def test_the_memory_cap_applies(monkeypatch):
+    # Linux RLIMIT_AS, Windows a Job Object, macOS this server's watch of the child's footprint.
     monkeypatch.setattr(textutil, "MATCH_MEMORY_MAX", 1 << 20)  # too little for the child's own Python
     m = textutil.MatchProcess([n.pattern for n in textutil.needles("a+", ["utf-8"], True, True)], time.monotonic() + 5)
     with pytest.raises((textutil.MatchFailed, textutil.MatchTimeout)):
         list(m.finditer(0, b"a" * 10_000_000, 0))
     m.close()
+
+
+# -- the review of da98480 (Codex, 2026-12-04): one hard deadline, the whole worker's life bounded, caps fail closed ---
+
+def test_a_deadline_long_past_times_out_at_once():
+    # The margin is fixed at the deadline: a first call five seconds late gets no fresh half second.
+    m = _slow_matcher(-5)
+    assert m._wait() == 0
+    began = time.perf_counter()
+    with pytest.raises(textutil.MatchTimeout):
+        list(m.finditer(0, b"aa", 0))
+    assert _elapsed(began) < 0.2 and m.proc is None  # no child was even started
+
+
+def test_every_wait_shares_the_one_hard_deadline():
+    m = _slow_matcher(0.3)
+    hard = m.hard
+    assert hard == m.deadline + textutil.MATCH_MARGIN
+    time.sleep(0.5)
+    assert 0 < m._wait() <= hard - time.monotonic() + 0.01
+    time.sleep(0.4)
+    assert m._wait() == 0 and m.hard == hard
+
+
+def test_a_child_that_cannot_set_its_limits_never_runs_a_pattern(monkeypatch):
+    # POSIX: setrlimit refused (a value it cannot take) ends the child before the patterns are sent.
+    if sys.platform == "win32":
+        pytest.skip("the child sets no rlimit on Windows; the Job Object's failure is tested below")
+    m = _slow_matcher(30)
+    monkeypatch.setattr(m, "_limits", lambda: ("not a number", textutil.MATCH_MEMORY_MAX))
+    sent = []
+    real = m._send
+    monkeypatch.setattr(m, "_send", lambda value: (sent.append(value), real(value))[1])
+    with pytest.raises(textutil.MatchFailed, match="limits could not be set"):
+        list(m.finditer(0, NEAR, 0))
+    assert sent == [("not a number", textutil.MATCH_MEMORY_MAX)] and m.proc is None  # the limits only: no pattern, no buffer
+
+
+def test_a_job_object_that_cannot_be_made_refuses_the_request(monkeypatch):
+    def refused(proc, cpu, memory):
+        raise textutil.MatchFailed("the match process's limits could not be set: refused for the test")
+
+    monkeypatch.setattr(textutil, "_windows_job", refused)
+    m = _slow_matcher(30)
+    sent = []
+    monkeypatch.setattr(m, "_send", lambda value: sent.append(value))
+    with pytest.raises(textutil.MatchFailed, match="limits could not be set"):
+        list(m.finditer(0, NEAR, 0))
+    assert sent == [] and m.proc is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint watch is macOS's")
+def test_a_footprint_that_cannot_be_read_refuses_the_request(monkeypatch):
+    def unreadable(pid):
+        raise OSError(1, "refused for the test")
+
+    monkeypatch.setattr(textutil, "_footprint", unreadable)
+    m = _slow_matcher(30)
+    with pytest.raises(textutil.MatchFailed, match="limits could not be set"):
+        list(m.finditer(0, NEAR, 0))
+    assert m.proc is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint watch is macOS's")
+def test_the_footprint_is_read_where_the_watch_reads_it():
+    # Two fresh processes, one holding 64 MiB touched (in this process, memory freed earlier is reused unseen).
+    import subprocess
+    code = "import sys,time; h=bytearray(int(sys.argv[1])); h[::4096]=b'x'*len(h[::4096]); print(1,flush=True); time.sleep(30)"
+    procs = [subprocess.Popen([sys.executable, "-I", "-c", code, str(n)], stdout=subprocess.PIPE) for n in (0, 64 << 20)]
+    try:
+        for p in procs:
+            p.stdout.readline()
+        idle, holding = (textutil._footprint(p.pid) for p in procs)
+        assert holding - idle > 48 << 20
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+
+
+def test_a_child_growing_past_the_cap_is_ended(monkeypatch):
+    # A real allocation past the cap, not one too small to start: a 40 MiB buffer against a 32 MiB cap.
+    monkeypatch.setattr(textutil, "MATCH_MEMORY_MAX", 32 << 20)
+    monkeypatch.setattr(textutil, "MATCH_MESSAGE_MAX", 128 << 20)
+    m = textutil.MatchProcess([n.pattern for n in textutil.needles("b", ["utf-8"], True, True)], time.monotonic() + 20)
+    try:
+        list(m.finditer(0, b"", 0))  # started under the cap
+        began = time.perf_counter()
+        with pytest.raises((textutil.MatchFailed, textutil.MatchTimeout)):
+            list(m.finditer(0, b"a" * (40 << 20), 0))
+        assert _elapsed(began) < 10
+    finally:
+        m.close()
+
+
+async def test_a_call_cancelled_while_its_child_starts_leaves_no_child(monkeypatch):
+    import subprocess
+    import threading
+    made = []
+    real = subprocess.Popen
+
+    def slow_popen(*args, **kwargs):
+        time.sleep(1.0)  # a slow start: the call is cancelled meanwhile
+        made.append(real(*args, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(textutil.subprocess, "Popen", slow_popen)
+    _disk_in_memory(monkeypatch, NEAR + b"\n" * 100, 4096)
+    task = asyncio.create_task(_search_bytes(pattern=SLOW, regex=True, encodings=["utf-8"], max_seconds=30))
+    await asyncio.sleep(0.3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    deadline = time.monotonic() + 5
+    while (not made or made[0].poll() is None) and time.monotonic() < deadline:
+        await asyncio.sleep(0.1)
+    assert made and made[0].poll() is not None  # ended once it started, not at the deadline 30 s away
+    assert threading.active_count() < 50
+
+
+# End to end, the bounds stated apart: WARM (the process's paths already used) and COLD (this test's first regex
+# search) each allow max_seconds plus the margin plus a stated allowance for the child's start and the call's own
+# steps. The worker's own bound (MatchProcess alone) is the tests above: the hard deadline.
+WARM_ALLOWANCE = 0.75
+COLD_ALLOWANCE = 2.0
+
+
+async def test_search_bytes_warm_ends_within_the_stated_allowance(monkeypatch):
+    _disk_in_memory(monkeypatch, NEAR + b"\n" * 100, 4096)
+    await _search_bytes(pattern="(x)", regex=True, encodings=["utf-8"], max_seconds=30)  # warm: a regex, at once
+    for _ in range(3):  # repeated timeouts: each within the bound, each leaving the chunk unread
+        began = time.perf_counter()
+        out = await _search_bytes(pattern=SLOW, regex=True, encodings=["utf-8"], max_seconds=1)
+        assert _elapsed(began) < 1 + textutil.MATCH_MARGIN + WARM_ALLOWANCE
+        assert out["stopped"] == "max_seconds" and out["bytes_scanned"] == 0 and out["next_start"] == 0
+
+
+async def test_search_bytes_cold_ends_within_the_stated_allowance(monkeypatch):
+    _disk_in_memory(monkeypatch, NEAR + b"\n" * 100, 4096)
+    began = time.perf_counter()
+    out = await _search_bytes(pattern=SLOW, regex=True, encodings=["utf-8"], max_seconds=1)
+    assert _elapsed(began) < 1 + textutil.MATCH_MARGIN + COLD_ALLOWANCE and out["stopped"] == "max_seconds"
+
+
+async def test_a_timed_out_search_resumes_exactly(monkeypatch):
+    # The slow text sits in a later chunk: the first call reports every match before it, stops there, and its
+    # next_start and resume hand the next call exactly that place (it stops there again: no match lost or doubled).
+    import re as _re
+    head = (b"x" * 297 + b"ab\n") * 30  # 9,000 bytes, a match every 300: two whole 4 KiB chunks and part of a third
+    data = head + NEAR + b"\n" + b"ab\n" * 10
+    _disk_in_memory(monkeypatch, data, 4096)
+    pattern = "ab|(a+)+$"
+    first = await _search_bytes(pattern=pattern, regex=True, encodings=["utf-8"], max_seconds=2)
+    assert first["stopped"] == "max_seconds" and 0 < first["next_start"] <= len(head)
+    upto = first["next_start"]
+    assert [m["offset"] for m in first["matches"]] == [m.start() for m in _re.finditer(pattern.encode(), data[:upto])]
+    again = await _search_bytes(pattern=pattern, regex=True, encodings=["utf-8"], max_seconds=2,
+                                start=upto, resume=first.get("resume"))
+    assert again["stopped"] == "max_seconds" and again["matches"] == [] and again["next_start"] == upto
+
+
+def test_a_child_growing_while_it_matches_is_ended_by_the_watch(monkeypatch):
+    # No answer comes while it backtracks: the platform's cap (macOS: the watch) ends it, long before its deadline.
+    monkeypatch.setattr(textutil, "MATCH_MEMORY_MAX", 32 << 20)
+    monkeypatch.setattr(textutil, "MATCH_MESSAGE_MAX", 128 << 20)
+    m = _slow_matcher(30)
+    try:
+        list(m.finditer(0, b"aa", 0))
+        began = time.perf_counter()
+        with pytest.raises(textutil.MatchFailed):
+            list(m.finditer(0, b"a" * (40 << 20) + b"!", 0))
+        assert _elapsed(began) < 10
+    finally:
+        m.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="stops the child with SIGSTOP")
+def test_a_write_the_child_does_not_read_ends_at_the_hard_deadline():
+    import os
+    import signal
+    m = _slow_matcher(1)
+    try:
+        list(m.finditer(0, b"aa", 0))
+        os.kill(m.proc.pid, signal.SIGSTOP)  # reads nothing more: a large write blocks on the full pipe
+        began = time.perf_counter()
+        with pytest.raises(textutil.MatchTimeout):
+            list(m.finditer(0, b"a" * (8 << 20), 0))
+        assert _elapsed(began) < 1 + textutil.MATCH_MARGIN + 0.5 and m.proc is None
+    finally:
+        m.close()
+
+
+def test_a_matcher_closed_before_its_first_use_starts_no_child(monkeypatch):
+    # A call cancelled before its matcher ever started: no child is made at its first request.
+    import subprocess
+    made = []
+    monkeypatch.setattr(textutil.subprocess, "Popen", lambda *a, **k: made.append(1) or subprocess.Popen(*a, **k))
+    m = _slow_matcher(30)
+    m.close()
+    with pytest.raises(textutil.MatchTimeout):
+        list(m.finditer(0, b"aa", 0))
+    assert made == [] and m.proc is None
+
+
+def test_a_matcher_dropped_after_a_search_ends_its_child():
+    # A search that ends normally only drops its matcher: nothing may hold it (a macOS watch holding it leaked one
+    # child per search, over 1,700 in one suite run), so __del__ ends the child.
+    import gc
+    m = textutil.MatchProcess([n.pattern for n in textutil.needles("a+", ["utf-8"], True, True)],
+                              time.monotonic() + 30)
+    assert [s.start() for s in m.finditer(0, b"xaa", 0)] == [1]
+    child = m.proc
+    del m
+    gc.collect()
+    began = time.perf_counter()
+    while child.poll() is None and _elapsed(began) < 5:
+        time.sleep(0.05)
+    assert child.poll() is not None

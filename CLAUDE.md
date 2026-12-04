@@ -100,6 +100,26 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   Windows 11 ARM64 (RTX) at da98480 (cdexp 809d86ca): 20 passed, 0 skipped (the memory cap and the Job Object path ran),
   about 28-29 s, peak 232 MiB commit over the whole tree; unfixed 1.784 s; no child left. V1's gate has run on all four
   machines.
+  **The Codex review of da98480 (2026-12-04; its source-cited review in the review repository).** Fixed in textutil:
+  one immutable hard deadline (`MatchProcess.hard` = deadline + MATCH_MARGIN; a late first call got a fresh margin), and
+  every wait of the child's life counts against it: the slot, its start (refused once closed or past it; a matcher
+  closed while Popen ran kills the child at once), each message sent (a writer thread joined until the hard deadline;
+  a pipe the child does not read times out), each answer. close() kills, waits at most CLOSE_WAIT (0.2 s) and leaves
+  reaping to a thread. Caps fail closed: the child acknowledges its limits before any pattern is sent, and a failed
+  setrlimit (any exception) is reported and the child exits; a Job Object that cannot be made or assigned is
+  MatchFailed. macOS (owner decision: Apple gives an unprivileged process no hard cap on a child; RLIMIT_AS/DATA are
+  refused, jetsam limits private): this server reads the child's phys_footprint (`_footprint`, libproc's
+  proc_pid_rusage) at start (unreadable: refused), every _MEMORY_POLL (50 ms) in a watch thread, and at every answer,
+  and kills it past MATCH_MEMORY_MAX (a burst between two reads can overshoot). In server.py, a timed where scan's text
+  with no verdict is a ToolError, never matched in this process. conftest's report header prints both repositories'
+  commits. Tests: the hard deadline, cap failures injected (setrlimit, Job Object, an unreadable footprint), growth past
+  the cap while answering and while backtracking, a write the stopped child never reads, cancellation during the
+  child's start and before it, warm (repeated) and cold end-to-end bounds (WARM_ALLOWANCE 0.75 s, COLD_ALLOWANCE 2 s
+  over M plus the margin), and exact resume after a timeout. 13 mutants, all killed after one got a case. Found
+  before commit: a first watch thread held its matcher, so no finished search's child was ever collected (about 1,800
+  live in one suite run, the Mac's load past 400); the watch now holds only the process and a shared flag, and a test
+  holds that a dropped matcher ends its child. The seeded count_only chains give the child real time (their jumping
+  clock drives only the stop rule).
   **What bounds a regex search call with max_seconds M, started at T** (stated for the V1 handoff; one timeout around the
   whole call is not built, since it would change how partial results come back): the steps before the stream (the
   ticket's POST, search_bytes' 1-byte size read) end by T+M, given at least PRE_STREAM_MIN_SECONDS (1 s); waits for the

@@ -20374,14 +20374,19 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
 
 # Security review V1, part 2: where's regex tests are decided in a child process too (textutil.MatchProcess.search),
 # a page of cells at a time, before the page is matched (_Matched.feed); _passes then reads these verdicts, per
-# thread. A text not among them (no where scan: none) is searched here.
+# thread. Where no where scan set verdicts (none), a text is searched here. In a timed scan a text with no verdict is
+# an invariant error, never searched here (security review V1: no unbounded match in this process).
 _verdicts = threading.local()
 
 
 def _regex_found(pattern: str, fold: bool, raw: str) -> bool:
     known = getattr(_verdicts, "by", None)
-    found = known.get((pattern, fold), {}).get(raw) if known else None
-    return bool(_where_regex(pattern, fold).search(raw)) if found is None else found
+    if known is None:
+        return bool(_where_regex(pattern, fold).search(raw))
+    found = known.get((pattern, fold), {}).get(raw)
+    if found is None:
+        raise ToolError("internal error: a regex test had no verdict from its match process (nothing was matched here)")
+    return found
 
 
 def _where_regex_tests(where: dict[str, Any]) -> list[tuple[str, str, bool]]:
