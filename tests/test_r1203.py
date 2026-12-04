@@ -289,3 +289,81 @@ async def test_an_answer_that_ignored_out_of_sequence_is_not_compared(call, monk
     monkeypatch.setattr(srv.client, "get", get)
     out = await call("cdexp_registry", **REG_ARGS)
     assert out["not_applied_note"] == srv.REG_NOT_APPLIED_NOTE and "out_of_sequence_differs" not in out
+
+
+# -- 7: CLI words in ls and find notes and a job's rows_here ----------------------------------------------------------
+
+RAW_NOTE = ("this directory's entries were not read when the index was built; the directory is not missing from the "
+            "index (its raw bytes: read -v VOLUME DISK OFFSET)")
+
+
+def test_the_raw_bytes_words_are_translated():
+    assert any("cdexp_read_bytes" in here for here in srv._cli_words(RAW_NOTE))
+    assert srv._cli_words("nothing of the kind") == []
+
+
+async def test_an_ls_note_naming_the_cli_gets_notes_here(call, monkeypatch):
+    from urllib.parse import quote
+
+    from test_unread_slack import _ls
+    _ls(monkeypatch, {"X-Cdexp-Note": quote(RAW_NOTE, safe=" :;,()/$")}, [srv.UNREAD_FLAG])
+    out = await call("cdexp_ls", disk="ntfs", volume="0", path="/tmp")
+    assert out["notes_here"] == [srv.CLI_WORDS["read -v VOLUME DISK OFFSET"]]
+
+
+async def test_a_job_status_whose_rows_name_the_cli_gets_notes_here(call, monkeypatch):
+    async def job(job_id):
+        return {"id": "1-4", "kind": "analysis", "status": "done"}
+
+    async def finished(job, shown=True):
+        return {**job, "rows_here": [{"contents_kind": "not on the volume; in shadow copy 1@vss1:/$R (read it with "
+                                                       "-v LABEL@vssN)"}]}
+
+    async def waited(job, *_):
+        return job, 0.0
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    async def no_export(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "_finished", finished)
+    monkeypatch.setattr(srv, "_waited", waited)
+    monkeypatch.setattr(srv, "_unread_jobs", nothing)
+    monkeypatch.setattr(srv, "_export_result", no_export)
+    monkeypatch.setattr(srv, "_shown", lambda job: job)
+    out = await call("cdexp_job_status", job_id="1-4")
+    assert out["notes_here"] == [srv.CLI_WORDS["-v LABEL@vssN"]]
+
+
+async def test_a_find_note_naming_the_cli_gets_notes_here(call, monkeypatch):
+    async def select(*args, **kwargs):
+        args[-1]["note"] = RAW_NOTE  # cdexp's X-Cdexp-Note, as _select passes it on
+        return [], False, True
+
+    async def unread(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(srv, "_select", select)
+    monkeypatch.setattr(srv, "_not_read", unread)
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*.x")
+    assert out["notes_here"] == [srv.CLI_WORDS["read -v VOLUME DISK OFFSET"]]
+
+
+async def test_a_started_job_whose_rows_name_the_cli_gets_notes_here(call, monkeypatch):
+    from test_round26 import _features, _post
+    _post(monkeypatch)
+    _features(monkeypatch, ["recycle-bin"])
+
+    async def finished(job, shown=True):
+        return {**job, "status": "done", "rows_here": [{"contents_kind": "(read it with -v LABEL@vssN)"}]}
+
+    async def waited(job, *_):
+        return job, 0.0
+
+    monkeypatch.setattr(srv, "_finished", finished)
+    monkeypatch.setattr(srv, "_waited", waited)
+    out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="recycle-bin")
+    assert out["notes_here"] == [srv.CLI_WORDS["-v LABEL@vssN"]]

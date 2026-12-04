@@ -2214,6 +2214,8 @@ async def cdexp_ls(
         # cdexp 9f48f6e: or that the index build could not read it (or one above it), with why: cdexp's error text,
         # which can name the disk's source
         out["note"] = _scrub(_visible(unquote(note)))
+        if here := _cli_words(out["note"]):  # round r1203, item 7
+            out["notes_here"] = here
     unread = await _not_read(headers.get(UNREAD_HEADER), note)  # backlog item 35: the flag, else the note's form
     if unread:
         out["not_read"] = True
@@ -5699,6 +5701,8 @@ async def cdexp_find(
             result["noise_limit_note"] = NOISE_LIMIT_NOTE
     if cdexp_notes.get("note"):  # r1110 (cdexp e7a061f, find-unread-note): under lies in a directory not read
         result["note"] = _scrub(_visible(unquote(cdexp_notes["note"])))  # cdexp's error text can name the source
+        if here := _cli_words(result["note"]):  # round r1203, item 7
+            result["notes_here"] = here
     unread = await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note"))  # backlog item 35: the flag, else
     if unread:  # the note's form
         result["not_read"] = True
@@ -15406,6 +15410,8 @@ async def cdexp_run_analysis(
         # (_time_left: analyses only, never an index build).
         started = {"_untrusted": UNTRUSTED, **top, **started, "job": job, **_wait_report(job, waited),
                    **_time_left(job)}
+        if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
+            started["notes_here"] = here
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
             started["cost_note"] = cost
@@ -19288,6 +19294,8 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
+    if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
+        result["notes_here"] = here
     if job.get("status") != "running":
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
         if summary is not None:
@@ -21522,6 +21530,10 @@ CLI_WORDS = {
                    "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
                    "runs), with the same volume",
     "--noise ": "\"--noise exclude\" (or only): cdexp_run_analysis diff with options noise \"exclude\" (or \"only\")",
+    # Round r1203, item 7: an ext ls of a folder the index build read no entries of says "its raw bytes: read -v VOLUME
+    # DISK OFFSET" (cdexp cli.py); ls and find notes and a job's rows_here now pass through this table too.
+    "read -v VOLUME DISK OFFSET": "\"its raw bytes: read -v VOLUME DISK OFFSET\": cdexp_read_bytes with that volume "
+                                  "and offset (64 KiB a call; the folder's directory blocks)",
     "inner:DISK_A#":"diff's \"diff what is inside it with inner:DISK_A#PATH inner:DISK_B#PATH\": cdexp_open_inner on "
                      "each side's image (the disk and volume of A with A's path, then other_disk and other_volume with "
                      "B's), then cdexp_run_analysis diff with the two inner disks",

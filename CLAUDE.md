@@ -3722,6 +3722,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     page shows them) and REG_COMPARED_NOTE; the plain reading stays the one shown. A second answer without
     replay.out_of_sequence (a cdexp that ignored it), or a failed one, gives nothing more. 9 mutants, all killed after
     one got a case.
+  - (7) CLI words: CLI_WORDS has "read -v VOLUME DISK OFFSET" (an ext folder the index build read no entries of: its
+    raw bytes, cdexp_read_bytes), and cdexp_ls's and cdexp_find's notes, cdexp_job_status and the started result of
+    cdexp_run_analysis (their rows_here: a recycle-bin row's "read it with -v LABEL@vssN") give `notes_here` as job
+    pages do. 5 mutants, all killed after two got cases.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
