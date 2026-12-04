@@ -3914,6 +3914,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     exchange row carrying its http request, with a where): two runs read the summary's names count against a page of
     flows. Where cdexp gives summary.rows_by_kind itself (0b078699, over every row), this server's count is left out.
     Counts only, never a flag. 4 mutants, all killed.
+  - (8) Checked, no change: once an evtx run of this server covers the XP DHCP offer, cdexp_network already gives
+    read_instead to its rows with XP_WHERE (DHCP and W32Time); test_round33 now asserts it. Not done, decided: naming
+    one network tool's settings file there (round 21's rule: product names were one case's answer route).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
