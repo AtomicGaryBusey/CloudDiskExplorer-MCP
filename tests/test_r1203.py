@@ -166,3 +166,45 @@ def test_an_older_cdexps_summary_keeps_the_old_offer():
     assert srv._lnk_elsewhere({"elsewhere": 3, "elsewhere_by_folder": {}}) == 3  # wide not asked: not noted
     assert not srv._lnk_wide_default
     assert srv._next_call("pc", "2", "lnk-all", 3)["why"].startswith("this lnk job read only the Recent folders")
+
+
+# -- 2: rows as a table ------------------------------------------------------------------------------------------------
+
+WIDE = [{"time": f"2021-01-{i % 28 + 1:02d}T10:00:00Z", "event_id": 4624, "provider": "Security-Auditing",
+         "computer": "DESKTOP", "record": i, "message": "logon " + "x" * 120} for i in range(400)]
+
+
+async def test_a_table_holds_more_rows_than_objects_and_reads_the_same(call, monkeypatch):
+    _job(monkeypatch, WIDE, "evtx", ["evtx"], FsVolume("ntfs"))
+    objects = await call("cdexp_job_results", job_id="1-1", limit=400)
+    table = await call("cdexp_job_results", job_id="1-1", limit=400, rows_as="table")
+    assert objects["stopped"] == "page_budget" and len(table["rows"]) > len(objects["rows"])
+    header = table["table_columns"]
+    assert header == list(WIDE[0])
+    assert [dict(zip(header, row)) for row in table["rows"]] == WIDE[:len(table["rows"])]
+    assert table["next_offset"] == len(table["rows"]) and table["next_page"]["rows_as"] == "table"
+    assert "rows_as" not in objects.get("next_page", {})
+    assert 0.9 * srv.PAGE_BUDGET < srv._sent_bytes(table) <= srv.PAGE_BUDGET  # filled as a table, not as objects
+
+
+async def test_a_table_puts_null_where_a_row_lacks_a_column(call, monkeypatch):
+    rows = [{"a": 1}, {"a": 2, "b": "x"}, {"b": "y"}]
+    _job(monkeypatch, rows, "evtx", ["evtx"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1", rows_as="table")
+    assert out["table_columns"] == ["a", "b"] and out["rows"] == [[1, None], [2, "x"], [None, "y"]]
+
+
+async def test_one_row_too_large_for_a_table_comes_as_an_object(call, monkeypatch):
+    rows = [{"a": "y" * 60_000, "b": 1}]
+    _job(monkeypatch, rows, "evtx", ["evtx"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1", rows_as="table")
+    assert out["rows_as_note"] == srv.ROWS_AS_OBJECTS_NOTE and isinstance(out["rows"][0], dict)
+    assert "table_columns" not in out
+
+
+def test_table_fit_counts_the_header_once():
+    rows = [{"k" * 200: i} for i in range(50)]
+    budget = srv._sent_bytes({"table_columns": ["k" * 200]}) + 10 * 20
+    assert 0 < srv._table_fit(rows, budget) < 50
+    assert srv._table_fit(rows, 10) == 0
+    assert srv._table_fit(rows, srv._sent_bytes({"table_columns": ["k" * 200]})) == 0  # the header alone fills it

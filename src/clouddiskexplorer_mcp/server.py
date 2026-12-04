@@ -19720,6 +19720,10 @@ async def cdexp_job_results(
     columns_only: Annotated[bool, Field(description=(
         "Only the job's column names and its row count (total), no rows: what columns, where and distinct "
         "take"))] = False,
+    rows_as: Annotated[Literal["objects", "table"], Field(description=(
+        "objects (the default): each row an object; table: the column names once, in table_columns, and each row a "
+        "list of its values in that order (null where a row has no such column), so a page holds more rows"))
+    ] = "objects",
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
     columns, total row count and summary (coverage,
@@ -19730,7 +19734,7 @@ async def cdexp_job_results(
     distinct reads rows the same way and counts each value of one column instead of listing rows."""
     # Round r1113, item 6: the arguments as given, for next_page (where and columns are rewritten below).
     asked = {"where": json.loads(json.dumps(where, default=str)) if where else None,
-             "columns": list(columns) if columns else None}
+             "columns": list(columns) if columns else None, "rows_as": rows_as}
     if columns_only:  # round 34, item 3: two calls had probed a job's columns with columns ["x"]
         # Round 38, item 5: a columns_only sent with where was refused, and the call made again without it. What
         # shapes or selects rows is left aside and named, as offset and limit are: the answer is the same.
@@ -20039,7 +20043,10 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and not offset and isinstance(page.get("summary"), dict) \
             and isinstance(page["summary"].get("by_folder"), list):  # cdexp 5fbcffc: room for the folders shown
         fit_budget -= _sent_bytes(_by_folder_cut(page["summary"], 0)[0].get("by_folder"))
-    rows = _fit(rows, fit_budget, rows=True)
+    table = rows_as == "table" and _table_fit(rows, fit_budget) > 0  # round r1203, item 2
+    rows = rows[:_table_fit(rows, fit_budget)] if table else _fit(rows, fit_budget, rows=True)
+    if rows_as == "table" and not table and rows:
+        extra["rows_as_note"] = ROWS_AS_OBJECTS_NOTE  # one row alone too large for a table page
     if len(rows) < asked_rows:  # complete-lists runs (2026-11-04), item 7: 79 of a limit of 104 came with no word why
         extra["stopped"] = "page_budget"
         extra["stopped_note"] = PAGE_BUDGET_STOP_NOTE.format(shown=len(rows), asked=asked_rows)
@@ -20219,15 +20226,18 @@ async def cdexp_job_results(
     # Backlog item 70: the notes added after the rows were fitted (next_calls, the summary's, the job's own) were not in
     # fit_budget, and took pages a few hundred bytes past PAGE_BUDGET. Where they do, rows are given back from the
     # page's end, never a note, and what was said of the rows shown is said again of those kept.
-    if len(rows) > 1 and _sent_bytes(out) > PAGE_BUDGET:
+    def sent(page_out: dict[str, Any]) -> int:
+        return _sent_bytes(_as_table(page_out) if table else page_out)
+
+    if len(rows) > 1 and sent(out) > PAGE_BUDGET:
         keep = len(rows)
         while keep > 1:
-            over = _sent_bytes(out) - PAGE_BUDGET
+            over = sent(out) - PAGE_BUDGET
             if over <= 0:
                 break
             while keep > 1 and over > 0:
                 keep -= 1
-                over -= _sent_bytes(rows[keep])
+                over -= _sent_bytes(rows[keep])  # its object form: at least its row's bytes in a table
             out = {k: v for k, v in out.items() if k not in said_of_shown and k not in ("next_page", "next_page_note")}
             out["rows"] = rows[:keep]
             out["next_offset"] = offset + keep if offset + keep < count else None
@@ -20246,7 +20256,42 @@ async def cdexp_job_results(
         _plain_pages.setdefault(tagged, set()).add(end)
         while len(_plain_pages) > WHERE_PAGES_MAX:
             del _plain_pages[next(iter(_plain_pages))]
-    return out
+    return _as_table(out) if table else out
+
+
+# Round r1203, item 2: 11 of 18 runs had pages stopped by the page budget, and two friction logs asked for a compact row
+# form. rows_as "table" gives the column names once (table_columns: every key the page's rows hold, in the order they
+# first appear) and each row as a list in that order, null where a row lacks the key. Every note that names rows by
+# their place (entries_cut_rows, lists_cut, unread_bytes_shown) still counts them in rows' order. Rows are fitted, and
+# given back after the late notes, by their list form's bytes; a page whose first row alone does not fit as a list
+# is given as objects, saying so.
+ROWS_AS_OBJECTS_NOTE = ("rows_as table: this page's first row alone was too large for a table page, so its rows come as "
+                        "objects (an oversized row is cut to its short cells)")
+
+
+def _table_columns(rows: list[Any]) -> list[str]:
+    return list(dict.fromkeys(k for r in rows if isinstance(r, dict) for k in r))
+
+
+def _table_fit(rows: list[Any], budget: int) -> int:
+    """How many of the leading rows fit the budget as a table: the header once, then each row's list."""
+    header = _table_columns(rows)
+    used = _sent_bytes({"table_columns": header})
+    for i, row in enumerate(rows):
+        used += _sent_bytes({"r": [row.get(k) for k in header] if isinstance(row, dict) else row}) - 8
+        if used > budget:
+            return i
+    return len(rows)
+
+
+def _as_table(out: dict[str, Any]) -> dict[str, Any]:
+    """A page's rows as table_columns and lists (rows_as table)."""
+    rows = out.get("rows") or []
+    header = _table_columns(rows)
+    table = {k: v for k, v in out.items() if k != "rows"}
+    table["table_columns"] = header
+    table["rows"] = [[r.get(k) for k in header] if isinstance(r, dict) else r for r in rows]
+    return table
 
 
 # cdexp dc50113, a1f6be6: an inner disk's time is its image's acquisition, a bound; two inner disks, or one whose image
@@ -20470,6 +20515,8 @@ def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_f
         arguments["limit"] = limit
     if max_cell_chars is not None:
         arguments["max_cell_chars"] = max_cell_chars
+    if asked.get("rows_as") == "table":  # round r1203, item 2
+        arguments["rows_as"] = "table"
     if isinstance(next_offset, int) and not isinstance(next_offset, bool):
         arguments["offset"] = next_offset
         if rows_from:

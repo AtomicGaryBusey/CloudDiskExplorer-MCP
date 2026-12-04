@@ -3708,6 +3708,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     `elsewhere_by_folder` is the sign (`_lnk_wide_default`, per server process), and then the lnk-all offer says the
     default folders (LNK_ALL_WIDE_WHY) and its folder kinds leave out the Desktop and network shortcuts
     (LNK_DEFAULT_WIDE_KINDS). This changes item (1): the offer now adds the Start Menu and programs' folders.
+  - (2) cdexp_job_results `rows_as: "table"` (11 runs stopped at the page budget; two asked for a compact row form):
+    `table_columns` (every key the page's rows hold, in first-seen order) once, and each row a list in that order,
+    null where a row lacks a key. Rows are fitted (`_table_fit`: the header once, then each row's list) and given back
+    after the late notes (`_as_table` sized) as lists, so a page holds more of them; notes that name rows by place keep
+    counting in rows' order; next_page carries rows_as. A page whose first row alone is too large as a list comes as
+    objects with ROWS_AS_OBJECTS_NOTE. Objects stay the default. 8 mutants, all killed after two tests were tightened
+    (the page filled as a table; the header's own bytes).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
