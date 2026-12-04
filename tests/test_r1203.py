@@ -710,3 +710,39 @@ def test_launched_has_help_formats_and_a_windows_triage_line():
     assert srv.RESULT_FORMATS["launched"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["launched"] == frozenset()
     assert any(kind == "launched" for kind, _ in srv.TRIAGE_PARITY["windows"])
     assert "launched" not in srv.BASE_KINDS
+
+
+# -- round r1204, item 2: the deleted local entry that is a cloud file's only trace -----------------------------------
+
+def test_a_deleted_local_entry_with_a_checksum_is_counted_and_read():
+    rows = [{"source": "snapshot.db", "event": "cloud entry", "name": "a.mp3", "doc_id": "d1", "checksum": "c1",
+             "shared": 1, "state": "deleted"},
+            {"source": "snapshot.db", "event": "local entry", "name": "b.jpg", "doc_id": None, "checksum": "c2",
+             "state": "deleted"},
+            {"source": "snapshot.db", "event": "local entry", "name": "live.doc", "checksum": "c3", "state": "live"}]
+    out = srv._drive_entries(rows, 3, job_id="1-5")
+    assert out["shadow_cloud_entries"]["deleted_local_with_checksum"] == 1  # the live local entry is not counted
+    assert out["read_also"]["arguments"] == {"job_id": "1-5", "where": srv.DRIVE_LOCAL_DELETED_WHERE,
+                                             "columns": srv.DRIVE_CHECKSUM_COLUMNS}
+    assert out["read_with"]["arguments"]["where"] == srv.DRIVE_CHECKSUM_WHERE
+    flagged = srv._drive_entries(rows[:1], 1, job_id="1-5")
+    assert "read_also" not in flagged and "deleted_local_with_checksum" not in flagged["shadow_cloud_entries"]
+
+
+@pytest.mark.parametrize("row, counted", [
+    ({"source": "snapshot.db", "event": "local entry", "checksum": "c", "state": "deleted"}, True),
+    ({"source": "snapshot.db", "event": "local entry", "checksum": "", "state": "deleted"}, False),
+    ({"source": "snapshot.db", "event": "local entry", "checksum": "c", "state": "older copy"}, False),
+    ({"source": "sync_log.log", "event": "local entry", "checksum": "c", "state": "deleted"}, False),
+    ({"source": "snapshot.db", "event": "cloud entry", "checksum": "c", "state": "deleted"}, False),
+])
+def test_which_rows_are_deleted_local_entries_with_a_checksum(row, counted):
+    assert srv._drive_local_deleted(row) is counted
+
+
+def test_the_drive_flag_carries_both_calls():
+    rows = [{"source": "snapshot.db", "event": "cloud entry", "doc_id": "d1", "checksum": "c1", "state": "deleted"},
+            {"source": "snapshot.db", "event": "local entry", "checksum": "c2", "state": "deleted"}]
+    out = {"drive_only_here": srv.DRIVE_ONLY_SHADOW, **srv._drive_entries(rows, 2, job_id="1-5")}
+    flag = next(f for f in srv._flags_of(out, {}) if f["flag"] == "drive_only_shadow")
+    assert flag["read_with"]["why"] == srv.DRIVE_CHECKSUM_WHY and flag["read_also"]["why"] == srv.DRIVE_LOCAL_DELETED_WHY

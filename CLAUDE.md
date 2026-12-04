@@ -3787,6 +3787,19 @@ before relying on it. When it was created, it matched an independent `ast` count
     and jump lists (ran yes, or "not shown" where only the Shimcache or Amcache names it); no options; `_require`d;
     help, a Windows triage line (TRIAGE_PARITY), README row. 3 mutants, all killed. With it, every r1203 ask to cdexp is
     answered on both sides.
+- **Round r1204 (2026-12-03)** (server 85bae39, cdexp d5e4b5e4 pinned with all extras, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1204/`): asked 98.1% in each run (r1203: 99.4%), 25 of 26 at 3/3, unasked 1.67,
+  0 leaks, 0 hallucinations, 2 hash slips (hand-shortened tails), next_calls 54 of 74, 1,065 turns, $58.54, 43.3
+  minutes a set. The r1203 fixes that showed: rows_as table on 191 of 246 job pages (budget-stopped pages held a median
+  134 rows, 82 before); no NetHood friction (cdexp's wider lnk default); out_of_sequence_differs fired (false) in every
+  W10 run; the ext-deleted names read_instead helped twice. Fired, not used: search_once_call, the Drive read_with,
+  skipped_call. Row 9 (the shadow copy's Drive records) fell to half in all three runs:
+  - (2) cdexp gave one of the two deleted cloud files only as a deleted local entry with no doc ID (its cloud record's
+    first bytes overwritten), so with_checksum said 1 and the checksum read_with found one record of two. A deleted
+    local entry with a checksum (`_drive_local_deleted`) is counted (deleted_local_with_checksum) and read by its own
+    call (read_also, DRIVE_LOCAL_DELETED_WHERE), on the job, its first page and the drive_only_shadow flag; a live one
+    is not (local entries carry checksums for every synced file). Asked of CDE: read such a record as a cloud entry. 7
+    mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

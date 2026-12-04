@@ -16860,7 +16860,9 @@ DRIVE_ROWS_PICKED_NOTE = ("rows of this shadow copy job, given here because only
 DRIVE_ENTRIES_NOTE = ("shadow_cloud_entries counts this shadow copy job's cloud entries (event cloud entry, from "
                       "snapshot.db) by doc ID (a record found live and in an older copy counts once), those with a "
                       "checksum and those shared: files the account held in the cloud then. Report each with its name, doc ID, size, checksum and whether it was shared "
-                      "(cdexp_job_results with where " + json.dumps({"event": {"eq": "cloud entry"}}) + ")")
+                      "(cdexp_job_results with where " + json.dumps({"event": {"eq": "cloud entry"}}) + "). "
+                      "deleted_local_with_checksum counts deleted local entries with a checksum: a synced file whose "
+                      "cloud record can be gone or overwritten, so it may be the only trace of one (read_also)")
 
 
 def _drive_db_row(row: Any) -> bool:
@@ -16869,6 +16871,21 @@ def _drive_db_row(row: Any) -> bool:
 
 def _drive_checked(row: Any) -> bool:
     return isinstance(row, dict) and row.get("event") == "cloud entry" and row.get("checksum") not in (None, "")
+
+
+# Round r1204, item 2 (row 9 half in all three runs): of the two deleted cloud files, cdexp gave one only as a deleted
+# local entry with no doc ID (its cloud record's first bytes overwritten), so with_checksum said 1 and the read_with
+# found one checksum of two. A deleted local entry with a checksum is counted too (DRIVE_LOCAL_DELETED_WHERE), and read
+# by its own call beside the cloud entries' (read_also).
+def _drive_local_deleted(row: Any) -> bool:
+    return (_drive_db_row(row) and row.get("event") == "local entry" and row.get("state") == "deleted"
+            and row.get("checksum") not in (None, ""))
+
+
+DRIVE_LOCAL_DELETED_WHERE = {"event": {"eq": "local entry"}, "state": {"eq": "deleted"}, "checksum": {"exists": True}}
+DRIVE_LOCAL_DELETED_WHY = ("this shadow copy job's deleted local entries with a checksum: a file the client had synced, "
+                           "whose cloud record can be gone or overwritten; report each with its name, size and the "
+                           "whole checksum as given, beside the cloud entries")
 
 
 # Round r1113, item 4: the counts said with_checksum 1, and the report dropped the checksum, the second round running
@@ -16903,13 +16920,21 @@ def _drive_entries(rows: list[Any], total: Any, whole: bool | None = None, job_i
         return len({r["doc_id"] if isinstance(r.get("doc_id"), str) and r["doc_id"] else ("row", i)
                     for i, r in enumerate(cloud) if test(r)})
 
+    local = [r for r in rows if _drive_local_deleted(r)]
     counts = {"cloud_entries": files(lambda r: True), "with_checksum": files(_drive_checked),
-              "shared": files(lambda r: r.get("shared") in (1, True) or str(r.get("shared")) in ("1", "true"))}
+              "shared": files(lambda r: r.get("shared") in (1, True) or str(r.get("shared")) in ("1", "true")),
+              **({"deleted_local_with_checksum": len(local)} if local else {})}
     if whole is None:  # every row is among `rows`
         whole = isinstance(total, int) and len(rows) >= total
     key = "shadow_cloud_entries" if whole else "shadow_cloud_entries_at_least"
-    return {key: counts, "shadow_cloud_entries_note": DRIVE_ENTRIES_NOTE,
-            **(_drive_read_with(job_id) if counts["with_checksum"] else {})}
+    out = {key: counts, "shadow_cloud_entries_note": DRIVE_ENTRIES_NOTE,
+           **(_drive_read_with(job_id) if counts["with_checksum"] else {})}
+    if local and isinstance(job_id, str) and job_id:
+        out["read_also"] = {"tool": "cdexp_job_results",
+                            "arguments": {"job_id": job_id, "where": json.loads(json.dumps(DRIVE_LOCAL_DELETED_WHERE)),
+                                          "columns": list(DRIVE_CHECKSUM_COLUMNS)},
+                            "why": DRIVE_LOCAL_DELETED_WHY}
+    return out
 
 
 # Round 31, item 4: the one sticky note was read (its text and created time on the page) and left out of the report,
@@ -18267,7 +18292,10 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       **({"partial": True} if "shadow_cloud_entries_at_least" in out else {}),
                       # Round r1113, item 4: the flag names the call that reads the entries to cite
                       **({"read_with": out["read_with"]} if isinstance(out.get("read_with"), dict)
-                         and out["read_with"].get("why") == DRIVE_CHECKSUM_WHY else {})})
+                         and out["read_with"].get("why") == DRIVE_CHECKSUM_WHY else {}),
+                      # Round r1204, item 2: and the deleted local entries' call, where cdexp gave some
+                      **({"read_also": out["read_also"]} if isinstance(out.get("read_also"), dict)
+                         and out["read_also"].get("why") == DRIVE_LOCAL_DELETED_WHY else {})})
     elif out.get("drive_only_here") == DRIVE_ONLY_LIVE:
         flags.append({"flag": "drive_only_live"})
     indexed_only = _indexed_only(summary) if out.get("analysis") == "mail" else None
