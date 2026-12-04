@@ -264,9 +264,11 @@ async def test_what_is_refused_here_is_what_cdexps_own_compile_refuses():
     # cdexp's grep.compile_search where its checkout is here: each refused regex fails there too, each passed one passes
     import subprocess
 
-    from conftest import CDEXP_SRC
-    python = CDEXP_SRC / ".venv" / "bin" / "python"
-    if not python.exists():
+    from conftest import CDEXP_PYTHON, CDEXP_SRC
+    # Windows x64's tier-1 run of 937d8ed: a fixed .venv/bin/python skipped this test on Windows (Scripts\python.exe).
+    # conftest's CDEXP_PYTHON is cdexp's own (beside CDEXP_MCP_CDEXP, or the pin's); on Windows it may lack ".exe".
+    python = next((p for p in (CDEXP_PYTHON, CDEXP_PYTHON.with_suffix(".exe")) if p.is_file()), None)
+    if python is None:
         pytest.skip("cdexp's Python is not here")
     for regex, refused in (("(?i)abc", True), ("ok", False), ("(?P<x>a)(?P=x)", False), ("(", True)):
         options = {"regex": [regex]}

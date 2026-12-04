@@ -683,7 +683,9 @@ async def test_search_files_keeps_room_for_read_waited(monkeypatch, quick):
     assert full["stopped"] == "page_budget"
     _files(monkeypatch, contents[:k + 1], {k: LONG})
     _route(monkeypatch, waiting="w" * 400)
-    out = await _search_files(max_seconds=0.6, context=512, max_matches=1)
+    # 2026-12-04: 0.6 s failed twice under load (the files before the stall used it up, so the run stopped between
+    # files, never waiting); 3 s leaves them room, and the stall still ends the call at max_seconds.
+    out = await _search_files(max_seconds=3.0, context=512, max_matches=1)
     assert out["stopped"] == "max_seconds" and "read_waited_seconds" in out and out["source_waiting"] is True
     assert srv._size(out) <= srv.PAGE_BUDGET
 

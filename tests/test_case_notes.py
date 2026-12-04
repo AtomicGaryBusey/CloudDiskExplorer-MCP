@@ -110,8 +110,11 @@ async def test_a_note_is_marked_as_an_agents(call, monkeypatch, features):
     assert out["written_note"] == srv.CASE_WRITTEN_NOTE
 
 
+# Windows x64's tier-1 run of 937d8ed: without ids, the 65,536-character text was in the test's node ID, which pytest
+# puts in PYTEST_CURRENT_TEST, and Windows refuses an environment variable over 32,767 characters.
 @pytest.mark.parametrize("text, error", [(" \n", "empty"),
-                                         ("x" * (srv.CASE_NOTE_MAX - len(srv.CASE_AGENT_MARK) + 1), "too long")])
+                                         ("x" * (srv.CASE_NOTE_MAX - len(srv.CASE_AGENT_MARK) + 1), "too long")],
+                         ids=["empty", "too-long"])
 async def test_an_empty_or_too_long_note_is_refused_here(call, monkeypatch, features, text, error):
     monkeypatch.setenv(srv.CASE_WRITE_ENV, "1")
     posted, _ = _routes(monkeypatch)

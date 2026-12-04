@@ -45,6 +45,15 @@ the cdexp principal's to edit) names this session principal for the MCP server (
 Cloud Disk Explorer (RTX Windows ARM64) and Cloud Disk Explorer (ZGX Linux ARM64), tier 2. They test the MCP server, own
 its deployment on their machines, and report MCP findings here.
 
+**First candidate's tier-1 run (Windows x64, 937d8ed, cdexp 65b4f873): not passed**, 6,921 passed, 0 failed, 2 errors,
+21 skipped, 18 min (beside a cdexp run). Two test portability bugs, fixed: test_case_notes' too-long parameter put
+65,536 characters in the node ID, which pytest puts in PYTEST_CURRENT_TEST and Windows caps at 32,767 (ids given); and
+test_grep's comparison with cdexp's own compile looked for .venv/bin/python, so it skipped on Windows (conftest's
+CDEXP_PYTHON, with or without .exe, now). The next candidate is the commit with these fixes. The Mac's suite of that
+commit then failed test_batchB's test_search_files_keeps_room_for_read_waited under load (the flaky one of the earlier
+per-file sweep): 0.6 s of real time ran out on the files before the stall; it has 3 s now (6 of 6 passed beside 6 busy
+CPU loops). deployment.md says a machine registered on its test checkouts keeps that until the first named pair.
+
 ## CodeGraph
 
 This project has a CodeGraph index (`.codegraph/`, created 2026-10-21). Query it before grep or Read, with

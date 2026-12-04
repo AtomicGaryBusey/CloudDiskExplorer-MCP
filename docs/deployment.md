@@ -18,6 +18,9 @@ record names (a cdexp `stable-*` tag). Both tags are signed with the cdexp relea
 follows the same rule for the owner's own use (owner decision, 2026-12-04); its development checkouts (this repository
 and cdexp's live tree) are for development and tests only, and evaluation rounds pin their own builds as before.
 
+A machine already registered on its test checkouts before this procedure (the ZGX, RTX) keeps that registration
+until the first named pair, then moves to the layout below (the owner's "keep it, then swap", 2026-12-04).
+
 ## The layout
 
 Two stable checkouts per machine, apart from any test checkout that tracks main:
