@@ -93,6 +93,18 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   1.66 s, one cold-start flake on the file's first test (its 1 s also covered a cold process's first size read), now
   warmed by a literal search before the timed call.
 
+**Security review H2/H3: private export roots (owner decision 2026-12-04: shared roots not supported; the Codex
+review's gate in the review repository).** `privateroot.check(root, below)` walks from the filesystem's root to the
+export root without following a link, then the existing components below it, and refuses (NotPrivate, naming the folder
+and the reason) unless each is private: POSIX, every component a directory (the log a file), no link, owned by this user
+or root; at and below the root owned by this user with no group or other write, sticky or not; above it, group or other
+write only on a sticky directory whose next component is this user's or root's; macOS, no ACL allow entry granting
+another principal write, delete, add-child, permission or ownership rights (above the root: delete, delete-child,
+permission and ownership only), apfs or hfs only, not a volume ignoring ownership; Linux, one of LINUX_FILESYSTEMS (a
+named ACL entry is bounded by the mask the group bits show). Windows' half (winfs.check_private) is next, then the
+wiring: export.root() at start and before each export, the created folder, the root log folder and file before each
+append. Not wired yet. Tests: tests/test_privateroot.py; 12 mutants, all killed after two got cases.
+
 ## CodeGraph
 
 This project has a CodeGraph index (`.codegraph/`, created 2026-10-21). Query it before grep or Read, with

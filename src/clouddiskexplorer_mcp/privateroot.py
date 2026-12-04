@@ -1,0 +1,219 @@
+"""Private export roots (security review H2/H3, owner decision 2026-12-04: shared roots are not supported).
+
+An export's custody holds only where no other local account can replace, rename or redirect any part of the path it
+is written through. `check(root, below)` proves that or refuses with the folder and the reason: it walks from the
+filesystem's root down to the export root without following a link, then over the existing components below it (an
+export's folders, the root's log folder and its log file). The examiner's own account, root and (on Windows) SYSTEM and
+Administrators are trusted; any other principal is not. What cannot be established (an owner, an ACL, a filesystem's
+enforcement) is refused, never assumed.
+
+POSIX, every component:
+- a directory (the log: a regular file), never a symbolic link;
+- owned by this user or root;
+- at or below the export root: owned by this user, with no group or other write, sticky or not (a sticky directory
+  still lets others create entries in it);
+- above it: group or other write only where the directory is sticky, owned by root or this user, and the next
+  component is owned by this user or root (a /tmp-like ancestor; its owner can still remove children, hence trusted);
+- macOS: no ACL allow entry for another principal granting a write, delete, add-child, permission-change or
+  ownership right (above the root: delete, delete-child, permission and ownership rights only), and not on a volume
+  mounted with ownership ignored; apfs or hfs only;
+- Linux: the filesystem one of LINUX_FILESYSTEMS (local, enforcing POSIX permissions); a named ACL entry is bounded
+  by the mask the group bits show, so the mode rule covers it.
+Windows: winfs.check_private (owner SID, DACL rights, reparse points, a filesystem with persistent ACLs).
+"""
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import os
+import stat
+import sys
+from pathlib import Path
+
+LINUX_FILESYSTEMS = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "f2fs", "zfs"})
+MAC_FILESYSTEMS = frozenset({"apfs", "hfs"})
+
+
+class NotPrivate(Exception):
+    """A component of an export path another principal could change, or one whose safety cannot be established."""
+
+
+def check(root: Path, below: list[str] | None = None) -> None:
+    """Refuse (NotPrivate) unless `root` and the existing components `below` it (relative paths, each checked from
+    the root down) are private to this user. Raises nothing for a component that does not exist yet below the root:
+    it is made private by this server and checked again before use."""
+    if sys.platform == "win32":
+        from . import winfs
+        winfs.check_private(root, below or [])
+        return
+    root = Path(root)
+    if not root.is_absolute():
+        raise NotPrivate(f"{root}: not an absolute path")
+    _filesystem(root)
+    uid = os.geteuid()
+    parts = root.parts
+    path = Path(parts[0])
+    previous = None
+    for i, part in enumerate(parts[1:], start=1):
+        path = path / part
+        st = _lstat(path)
+        mine = i == len(parts) - 1
+        _component(path, st, uid, inside=mine, previous=previous)
+        previous = (path, st)
+    for rel in below or []:
+        path = root
+        for part in Path(rel).parts:
+            path = path / part
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                break
+            _component(path, st, uid, inside=True, previous=None)
+
+
+def _lstat(path: Path) -> os.stat_result:
+    try:
+        return os.lstat(path)
+    except OSError as exc:
+        raise NotPrivate(f"{path}: cannot be examined ({exc.strerror or exc})") from None
+
+
+def _component(path: Path, st: os.stat_result, uid: int, inside: bool, previous: tuple | None) -> None:
+    if stat.S_ISLNK(st.st_mode):
+        raise NotPrivate(f"{path}: a symbolic link")
+    if not (stat.S_ISDIR(st.st_mode) or (inside and stat.S_ISREG(st.st_mode))):
+        raise NotPrivate(f"{path}: not a directory")
+    if st.st_uid not in (uid, 0):
+        raise NotPrivate(f"{path}: owned by another account (uid {st.st_uid})")
+    writable = st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    if inside:
+        if st.st_uid != uid:
+            raise NotPrivate(f"{path}: not owned by this account")
+        if writable:
+            raise NotPrivate(f"{path}: writable by its group or by others")
+    elif writable and not st.st_mode & stat.S_ISVTX:
+        raise NotPrivate(f"{path}: writable by its group or by others, and not sticky")
+    if previous is not None:
+        prev_path, prev_st = previous
+        if prev_st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and st.st_uid not in (uid, 0):
+            raise NotPrivate(f"{path}: in a shared folder ({prev_path}) and owned by another account")
+    if sys.platform == "darwin":
+        _mac_acl(path, inside)
+
+
+# macOS: the ACL entries that let another principal change what a path names. On a directory, add-file and
+# add-subdirectory share bits with write-data and append-data.
+_ACL_TYPE_EXTENDED = 0x100
+_ACL_EXTENDED_ALLOW = 1
+_ACL_WRITE_DATA, _ACL_DELETE, _ACL_APPEND_DATA, _ACL_DELETE_CHILD = 1 << 2, 1 << 4, 1 << 5, 1 << 6
+_ACL_WRITE_SECURITY, _ACL_CHANGE_OWNER = 1 << 12, 1 << 13
+_ACL_INSIDE = (_ACL_WRITE_DATA, _ACL_DELETE, _ACL_APPEND_DATA, _ACL_DELETE_CHILD, _ACL_WRITE_SECURITY,
+               _ACL_CHANGE_OWNER)
+_ACL_ABOVE = (_ACL_DELETE, _ACL_DELETE_CHILD, _ACL_WRITE_SECURITY, _ACL_CHANGE_OWNER)
+_ID_TYPE_UID = 0
+_libc = None
+
+
+def _mac_libc():
+    global _libc
+    if _libc is None:
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "/usr/lib/libc.dylib", use_errno=True)
+        libc.acl_get_link_np.restype = ctypes.c_void_p
+        libc.acl_get_link_np.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        libc.acl_get_entry.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+        libc.acl_get_tag_type.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+        libc.acl_get_permset.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        libc.acl_get_perm_np.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        libc.acl_get_qualifier.restype = ctypes.c_void_p
+        libc.acl_get_qualifier.argtypes = [ctypes.c_void_p]
+        libc.mbr_uuid_to_id.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_int)]
+        libc.acl_free.argtypes = [ctypes.c_void_p]
+        _libc = libc
+    return _libc
+
+
+def _mac_acl(path: Path, inside: bool) -> None:
+    libc = _mac_libc()
+    acl = libc.acl_get_link_np(os.fsencode(path), _ACL_TYPE_EXTENDED)
+    if not acl:
+        if ctypes.get_errno() in (2, 0):  # ENOENT: no ACL
+            return
+        raise NotPrivate(f"{path}: its ACL cannot be read")
+    try:
+        entry = ctypes.c_void_p()
+        which = 0  # ACL_FIRST_ENTRY, then ACL_NEXT_ENTRY (-1)
+        while libc.acl_get_entry(acl, which, ctypes.byref(entry)) == 0:
+            which = -1
+            tag = ctypes.c_int()
+            if libc.acl_get_tag_type(entry, ctypes.byref(tag)) != 0:
+                raise NotPrivate(f"{path}: an ACL entry cannot be read")
+            if tag.value != _ACL_EXTENDED_ALLOW:
+                continue  # a deny entry takes rights away
+            permset = ctypes.c_void_p()
+            if libc.acl_get_permset(entry, ctypes.byref(permset)) != 0:
+                raise NotPrivate(f"{path}: an ACL entry's rights cannot be read")
+            granted = [p for p in (_ACL_INSIDE if inside else _ACL_ABOVE) if libc.acl_get_perm_np(permset, p) == 1]
+            if not granted:
+                continue
+            qualifier = libc.acl_get_qualifier(entry)
+            who, kind = ctypes.c_uint32(), ctypes.c_int()
+            known = qualifier and libc.mbr_uuid_to_id(ctypes.c_void_p(qualifier), ctypes.byref(who),
+                                                     ctypes.byref(kind)) == 0
+            if qualifier:
+                libc.acl_free(ctypes.c_void_p(qualifier))
+            if not (known and kind.value == _ID_TYPE_UID and who.value in (os.geteuid(), 0)):
+                raise NotPrivate(f"{path}: an ACL entry lets another principal change it")
+    finally:
+        libc.acl_free(ctypes.c_void_p(acl))
+
+
+class _StatFs(ctypes.Structure):  # macOS's struct statfs (64-bit inodes)
+    _fields_ = [("f_bsize", ctypes.c_uint32), ("f_iosize", ctypes.c_int32), ("f_blocks", ctypes.c_uint64),
+                ("f_bfree", ctypes.c_uint64), ("f_bavail", ctypes.c_uint64), ("f_files", ctypes.c_uint64),
+                ("f_ffree", ctypes.c_uint64), ("f_fsid", ctypes.c_int32 * 2), ("f_owner", ctypes.c_uint32),
+                ("f_type", ctypes.c_uint32), ("f_flags", ctypes.c_uint32), ("f_fssubtype", ctypes.c_uint32),
+                ("f_fstypename", ctypes.c_char * 16), ("f_mntonname", ctypes.c_char * 1024),
+                ("f_mntfromname", ctypes.c_char * 1024), ("f_flags_ext", ctypes.c_uint32),
+                ("f_reserved", ctypes.c_uint32 * 7)]
+
+
+_MNT_IGNORE_OWNERSHIP = 0x00200000
+
+
+def _filesystem(root: Path) -> None:
+    """Refuse a root on a filesystem whose permissions this check cannot rely on."""
+    if sys.platform == "darwin":
+        fs = _StatFs()
+        if _mac_libc().statfs(os.fsencode(root), ctypes.byref(fs)) != 0:
+            raise NotPrivate(f"{root}: its volume cannot be examined")
+        kind = fs.f_fstypename.decode("ascii", "replace")
+        if kind not in MAC_FILESYSTEMS:
+            raise NotPrivate(f"{root}: on a {kind} volume, whose permissions are not relied on (apfs or hfs only)")
+        if fs.f_flags & _MNT_IGNORE_OWNERSHIP:
+            raise NotPrivate(f"{root}: on a volume that ignores ownership")
+    elif sys.platform.startswith("linux"):
+        kind = _linux_fs(root)
+        if kind not in LINUX_FILESYSTEMS:
+            raise NotPrivate(f"{root}: on a {kind or 'unknown'} filesystem, whose permissions are not relied on "
+                             f"({', '.join(sorted(LINUX_FILESYSTEMS))} only)")
+    else:
+        raise NotPrivate(f"{root}: private roots are not established on this platform")
+
+
+def _linux_fs(root: Path) -> str | None:
+    """The type of the mount holding root, from /proc/self/mountinfo (the longest mount point that holds it)."""
+    best, kind = -1, None
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                fields = line.split()
+                if " - " not in line or len(fields) < 5:
+                    continue
+                point = fields[4].encode().decode("unicode_escape")
+                after = line.split(" - ", 1)[1].split()
+                text = str(root)
+                if (text == point or text.startswith(point.rstrip("/") + "/")) and len(point) > best:
+                    best, kind = len(point), after[0] if after else None
+    except OSError:
+        return None
+    return kind
