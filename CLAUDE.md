@@ -3116,6 +3116,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (2026-12-03) Mid-session, wherever unread_jobs is given (cdexp_list_jobs, a finished job's status), `superseded_jobs`
     counts the other jobs left out of it as superseded, with SUPERSEDED_JOBS_NOTE, so a falling count is explained;
     given also when no job is unread. 4 mutants, all killed.
+  - cdexp 65e4ae39 (r1204 4a/4b item 6, IE double rows; no feature): the twins already carried same_as; IE's ":Host:"
+    records (a site's day record) are now kind host. SAME_AS_WHERE (and so the read_with, LOGIN_ONCE_WHERE and the
+    help) adds kind "visit": a visit count is kind visit with no same_as; on an older cdexp host rows read as visits and
+    the kind test leaves out nothing more. test_cdexp1104 now stubs client.generation: run alone it had started no
+    cdexp gui, so its row counts gave nothing and five cases failed (they passed in the full suite only). 3 mutants,
+    all killed.
 - **Backlog (2026-11-19): unread ranges, APFS places, shared extents, busy time** (backlog items 76, 77, 78 and 79; cdexp
   382a1f8..f24224f; `tests/test_items7678.py`; 93 mutants: the first run killed 91, and the two survivors got cases (a file the find lists but the pattern does not leave out; the group's file that adds most, whatever the order); the rerun on the final source killed all 93. Before it, guards the outer handler already made were removed, as were `shared or` on the allocated test (a cdexp with find-shared has find-allocated) and `shared and` on the extents_not_built test (only a find that asked shared is refused so); the script is `items7678/mutate.py` (its list `mutants.py`)
   in the session scratchpad, run on a copy of the repository).

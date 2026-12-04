@@ -13092,7 +13092,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'in the query or the fragment), and same_as for Internet Explorer\'s index.dat: XP keeps one visit in '
         'History.IE5\'s own index.dat and in its daily and weekly MSHist files, so the same visit (user, kind, URL, '
         'time) is listed from each; the main file is read first, a later copy names it in same_as, and '
-        'summary.same_as counts them: where {"same_as": {"exists": false}} keeps each visit once. url and title are '
+        'summary.same_as counts them: where {"same_as": {"exists": false}, "kind": "visit"} keeps each visit once '
+        '(cdexp 65e4ae39+: IE\'s ":Host:" records, a site\'s day record, are kind host, not visits). url and title are '
         'evidence: untrusted text.'
     ),
     "lnk": (
@@ -18859,15 +18860,19 @@ FLAG_NOTES.update(clock_large_jumps=CLOCK_JUMPS_NOTE, login_names=LOGIN_NAMES_NO
 # and weekly MSHist files; a later copy names the first in same_as, and summary.same_as ({kind: copies}) counts them.
 # login_names counts no copy; where there are copies, its where keeps each visit once too.
 SAME_AS_FEATURE = "browser-host-same-as"
-SAME_AS_WHERE = {"same_as": {"exists": False}}
+# cdexp 65e4ae39 (no feature): IE's ":Host:" records (one per site a day) are kind "host", not "visit". A visit count
+# is kind visit with no same_as; on an older cdexp host rows read as visits, and the kind test leaves out nothing more.
+SAME_AS_WHERE = {"same_as": {"exists": False}, "kind": "visit"}
 LOGIN_ONCE_WHERE = {**LOGIN_WHERE, **SAME_AS_WHERE}
 LOGIN_NAMES_ONCE_NOTE = LOGIN_NAMES_NOTE.replace(json.dumps(LOGIN_WHERE), json.dumps(LOGIN_ONCE_WHERE)) + (
     "; a row with same_as (another index.dat's copy of a visit) is not counted, and that where leaves it out")
 SAME_AS_NOTE = ("same_as_copies counts this job's Internet Explorer rows that copy a visit another index.dat listed "
                 "first (cdexp's summary.same_as: Windows XP keeps one visit in History.IE5's own index.dat and in its "
                 "daily and weekly MSHist files, and same_as names the file that listed it first). Count visits, and "
-                "say how often a site was visited, from the rows with no same_as: read_with gives that where")
-SAME_AS_WHY = "reads each visit once: the rows with no same_as, leaving out other index.dat files' copies of a visit"
+                "say how often a site was visited, from the rows of kind visit with no same_as (a kind host row, cdexp "
+                "65e4ae39+, is a site's day record, not a visit): read_with gives that where")
+SAME_AS_WHY = ("reads each visit once: the rows of kind visit with no same_as, leaving out other index.dat files' "
+               "copies of a visit and the sites' day records (kind host)")
 
 
 async def _same_as_note(job_id: str, summary: Any) -> dict[str, Any]:

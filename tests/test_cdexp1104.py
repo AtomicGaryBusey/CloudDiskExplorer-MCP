@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import CDEXP_SRC
 from test_round26 import EVIDENCE, Volume, _done, _job
-from test_round28 import _real_features
+from test_round28 import _generation, _real_features
 from test_round30 import SYSEVENT
 from test_round36 import XP_FEATURES, _flag_job
 
@@ -29,6 +29,8 @@ def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_has_facts", "_job_wanted", "_burn_noted", "_job_options", "_burn_seen",
                  "_burn_files_cache", "_flag_checked", "_results_read", "_row_counts_cache", "_offers", "_job_offers"):
         monkeypatch.setattr(srv, name, {})
+    # 2026-12-03: client.generation() starts the cdexp gui; run alone, this file had none started (row counts gave {})
+    _generation(monkeypatch)
 
 
 def test_cdexp_declares_every_feature_adopted_and_the_readme_names_each():
@@ -205,7 +207,8 @@ async def test_a_browser_job_with_copies_reads_each_visit_once(monkeypatch, decl
     if declared and copies and copies["visit"]:
         assert out["same_as_copies"] == 1 and out["same_as_note"] == srv.SAME_AS_NOTE
         assert out["read_with"] == {"tool": "cdexp_job_results",
-                                    "arguments": {"job_id": "1-1", "where": {"same_as": {"exists": False}}},
+                                    "arguments": {"job_id": "1-1", "where": {"same_as": {"exists": False},
+                                                                             "kind": "visit"}},
                                     "why": srv.SAME_AS_WHY}
         assert out["login_names_note"] == srv.LOGIN_NAMES_ONCE_NOTE
         assert json.dumps(srv.LOGIN_ONCE_WHERE) in out["login_names_note"]
@@ -220,7 +223,15 @@ def test_the_same_as_where_keeps_the_first_listing(cell, kept):
     test = srv._where_tests(srv.SAME_AS_WHERE)["same_as"]
     assert srv._passes(cell, test) == kept
     tests = srv._where_tests(srv.LOGIN_ONCE_WHERE)
-    assert all(srv._passes({"url": VISIT, "same_as": cell}.get(k), t) for k, t in tests.items()) == kept
+    assert all(srv._passes({"url": VISIT, "same_as": cell, "kind": "visit"}.get(k), t)
+               for k, t in tests.items()) == kept
+
+
+@pytest.mark.parametrize("kind, kept", [("visit", True), ("host", False), ("search", False)])
+def test_the_visit_where_leaves_out_ies_host_records(kind, kept):
+    # cdexp 65e4ae39: IE's ":Host:" records (a site's day record) are kind host, not visits
+    tests = srv._where_tests(srv.SAME_AS_WHERE)
+    assert all(srv._passes({"same_as": None, "kind": kind}.get(k), t) for k, t in tests.items()) == kept
 
 
 def test_the_browser_help_names_host_search_from_and_same_as():
