@@ -60,5 +60,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
-No build is named yet. The first candidate is 629b958 (2026-12-04): 6,927 passed, 16 skipped on the Mac in 10 min
-(under load), against cdexp's live main (65b4f873 at the time of writing; the suite reads the live tree).
+### mcp-stable-20261204: ebfe3ff (named 2026-12-04)
+
+cdexp: `stable-20261204` (9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7), its signature verified with this repository's
+`release/allowed_signers` before the run.
+
+| Platform | Tier | Suite | Time |
+|---|---|---|---|
+| macOS (arm64, Python 3.13) | 1 | 6,939 passed, 0 failed, 16 skipped, against cdexp pinned at `stable-20261204` (tests/pin-cdexp.sh) | 5 min 48 s |
+| Windows 11 x64 | 1 | 6,935 passed, 0 failed, 0 errors, 20 skipped (14 POSIX shell, 5 Windows stand-ins, 1 O_APPEND), against cdexp 9f61b4e6 | 16 min 42 s, alone |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+Open at this build (the security review of 2026-12-04; detail in its private repository, not here): V1 (a regex search
+could run past max_seconds; fixed after this build, in 661fcdc and 5c2275d, not yet verified), H1 (evidence steering
+an agent's consequential calls: to be evaluated), H2 and H3 (export-root identity: the owner decided shared roots are
+not supported; the private-root check is not yet built). The earlier candidate 629b958 failed Windows x64's tier-1 run
+on two test portability bugs, fixed in ebfe3ff.
+
+Not verified: the deployment procedure itself (docs/deployment.md) on any machine; a live MCP session against this
+pair.
