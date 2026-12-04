@@ -5598,6 +5598,40 @@ NO_DELETED_XFS_NOTE = NO_DELETED_NOTE + ("; on XFS, cdexp_run_analysis kind xfs-
 NO_DELETED_XFS_LS = ("; cdexp_ls of a folder also lists the deleted names left in its directory blocks, after its "
                      "indexed entries (a folder kept in its inode keeps none)")
 # NTFS lists deleted entries from MFT records not in use, but a deleted file's record is soon reused (round 16).
+# Round r1203, item 9: on ext, a find by name matched nothing although a done ext-deleted job of this server held the
+# name among its rows' names (deleted inodes' names are in no index, so find never sees them; Linux r2 #47). A find
+# that matches nothing on an ext volume where such a job is done gives read_instead: that job's rows whose names hold
+# the pattern's longest literal part (two characters or more), ignoring case, as where's contains reads a text cell.
+EXT_NAMES_WHY = ("find searches the index, which lists no deleted ext inode's names; ext-deleted job {job_id} lists "
+                 "them: its rows whose names hold this text")
+
+
+def _literal_part(pattern: str) -> str:
+    """The longest run of a find pattern's characters that are not wildcards (* and ?)."""
+    return max(re.split(r"[*?]", pattern), key=len, default="")
+
+
+async def _ext_deleted_names(disk: str, volume: str, pattern: str) -> dict[str, Any]:
+    literal = _literal_part(pattern or "")
+    if len(literal) < 2:
+        return {}
+    # This server's own memory first, with no request: a find that parses nothing reads no job list and no metadata
+    # (backlog item 56). ext-deleted runs only on ext, so a run of it says what the file system is.
+    if not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
+        return {}
+    try:
+        runs = await _runs_known()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    done = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted") and r[5] == "done"]
+    if not done:
+        return {}
+    job_id = done[-1][0]
+    return {"read_instead": {"tool": "cdexp_job_results",
+                             "arguments": {"job_id": job_id, "where": {"names": {"contains": literal}}},
+                             "why": EXT_NAMES_WHY.format(job_id=job_id)}}
+
+
 # Round r1203, item 13: three runs met an empty deleted "only" find on NTFS where the deletions were in the change journal,
 # and the note named the journal without a call. read_with is that call: the journal with lifecycles (each file that had
 # a matching name, its whole history, the delete included) and the find's own name pattern (and under), where cdexp
@@ -5762,6 +5796,8 @@ async def cdexp_find(
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
         result["deleted_note"] = NO_DELETED_NTFS_NOTE
         result.update(await _journal_for_deleted(disk, volume, pattern, under))  # round r1203, item 13
+    if not rows and "read_instead" not in result:  # round r1203, item 9
+        result.update(await _ext_deleted_names(disk, volume, pattern))
     in_noise = sum(1 for r in rows if _is_noise(r.get("path")))
     if not _excludes(exclude) and rows and in_noise * 2 > len(rows):
         result["noise_note"] = (f"{in_noise} of {len(rows)} entries are operating system bookkeeping (Spotlight, "

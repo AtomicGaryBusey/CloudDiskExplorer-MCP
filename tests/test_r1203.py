@@ -8,6 +8,11 @@ from test_round27 import FsVolume
 
 import clouddiskexplorer_mcp.server as srv
 
+@pytest.fixture(autouse=True)
+def _fresh_runs(monkeypatch):
+    monkeypatch.setattr(srv, "_runs", {})  # the runs this server started: per test, as test_parity resets them
+
+
 DRIVE = [{"source": "snapshot.db", "event": "cloud entry", "name": "a.doc", "doc_id": "d1", "checksum": "c" * 32,
           "shared": 1},
          {"source": "snapshot.db", "event": "cloud entry", "name": "b.doc", "doc_id": "d2", "checksum": None,
@@ -430,3 +435,66 @@ async def test_no_journal_call_where_it_would_not_be_the_same_search(call, monke
     _empty_ntfs_find(monkeypatch, features)
     out = await call("cdexp_find", disk="ntfs", volume="0", pattern=pattern, deleted="only")
     assert "read_with" not in out and out["deleted_note"] == srv.NO_DELETED_NTFS_NOTE
+
+
+# -- 9: a find that matches nothing on ext points at a done ext-deleted job -------------------------------------------
+
+def _empty_ext_find(monkeypatch, runs, fs="ext"):
+    for job_id, disk, volume, kind, options, _ in runs:  # started by this server
+        srv._remember_run(job_id, disk, volume, kind, options)
+    async def select(*args, **kwargs):
+        return [], False, True
+
+    async def fs_type(*_a, **_k):
+        return fs
+
+    async def unread(*args, **kwargs):
+        return False
+
+    async def known():
+        return runs
+
+    monkeypatch.setattr(srv, "_select", select)
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    monkeypatch.setattr(srv, "_not_read", unread)
+    monkeypatch.setattr(srv, "_runs_known", known)
+
+
+async def test_an_empty_ext_find_points_at_the_ext_deleted_job(call, monkeypatch):
+    _empty_ext_find(monkeypatch, [("1-2", "ntfs", "0", "ext-deleted", {}, "running"),
+                                  ("1-3", "ntfs", "0", "ext-deleted", {}, "done"),
+                                  ("1-4", "ntfs", "1", "ext-deleted", {}, "done"),
+                                  ("1-5", "ntfs", "0", "ext-deleted", {}, "done"),  # the newest done one here
+                                  ("1-6", "ntfs", "1", "ext-deleted", {}, "done")])  # another volume's
+    out = await call("cdexp_find", disk="ntfs", volume="0", pattern="*37292*")
+    assert out["read_instead"] == {"tool": "cdexp_job_results", "arguments": {
+        "job_id": "1-5", "where": {"names": {"contains": "37292"}}}, "why": srv.EXT_NAMES_WHY.format(job_id="1-5")}
+
+
+@pytest.mark.parametrize("pattern, runs, fs", [
+    ("*a*", [("1-3", "ntfs", "0", "ext-deleted", {}, "done")], "ext"),  # one character: too little to look for
+    ("*37292*", [("1-3", "ntfs", "0", "ext-deleted", {}, "running")], "ext"),  # not done
+    ("*37292*", [], "ext"),
+])
+async def test_no_ext_names_pointer_otherwise(call, monkeypatch, pattern, runs, fs):
+    _empty_ext_find(monkeypatch, runs, fs)
+    assert "read_instead" not in await call("cdexp_find", disk="ntfs", volume="0", pattern=pattern)
+
+
+def test_the_literal_part_is_the_longest_run_without_wildcards():
+    assert srv._literal_part("*ab?cdef*") == "cdef" and srv._literal_part("*") == ""
+
+
+
+async def test_an_empty_find_with_no_ext_deleted_run_here_asks_nothing(call, monkeypatch):
+    asked = []
+
+    async def known():
+        asked.append("jobs")
+        return []
+
+    _empty_ext_find(monkeypatch, [])
+    srv._remember_run("1-9", "ntfs", "1", "ext-deleted", {})  # another volume's
+    monkeypatch.setattr(srv, "_runs_known", known)
+    assert "read_instead" not in await call("cdexp_find", disk="ntfs", volume="0", pattern="*37292*")
+    assert asked == []

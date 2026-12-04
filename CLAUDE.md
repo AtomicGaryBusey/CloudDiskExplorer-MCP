@@ -3737,6 +3737,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     journal with lifecycles and the find's own name pattern (and under, normalised, where cdexp declares journal-under),
     where cdexp declares journal-lifecycles; never for "*" (a whole journal) or a pattern holding [ or ] (the journal
     reads it as a class). 7 mutants, all killed.
+  - (9) cdexp_find that matches nothing on an ext volume where a done ext-deleted job of this server exists (the newest,
+    on that disk and volume) gives `read_instead`: that job's rows whose names contain the pattern's longest literal
+    part (two characters or more; `_literal_part`), with EXT_NAMES_WHY. It looks in this server's own `_runs` first and
+    asks nothing more where none is there: the first version read the volume's metadata on every empty find, a parsing
+    request that test_concur56 holds a plain find to make none of (the first full run, 1 failed; not committed).
+    7 mutants, all killed after the test held the newest job and another volume's.
+  - Not done: (14) a narrowed hashed diff leaving out the largest file (needs every file's size, which a capped find
+    does not give); (12) where regex and whole_word; (10b) the FAT @N directory-entry note; (16) the smaller items.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
