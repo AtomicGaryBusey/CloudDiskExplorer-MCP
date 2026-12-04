@@ -87,6 +87,7 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   on_cancel, `_feed_final`, the where scan). macOS has no enforced memory cap (RLIMIT_AS is not enforced there). 6
   mutants, all killed. **mcp-stable-20261204 deployed on Windows ARM64 (RTX)** too (both tags verified, uv sync --frozen and
   doctor exit 0, the .exe entry point Connected, server_info's mcp_server.tag mcp-stable-20261204, an export done).
+  Tier 2 complete: RTX passed mcp-stable-20261204 (6,935 passed, 20 skipped, 0 failed, 13.5 min), as Linux ARM64 had.
   A tier run needs a cdexp test checkout at the paired tag with its test requirements, not the deployed cdexp-stable
   (conftest's fixtures import cdexp test modules that import pytest; RTX, stable-builds.md step 3).
   **Deployed on Windows x64** (both tags verified, doctor exit 0, the .exe
