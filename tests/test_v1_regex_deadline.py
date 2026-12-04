@@ -508,3 +508,15 @@ def test_a_matcher_dropped_after_a_search_ends_its_child():
     while child.poll() is None and _elapsed(began) < 5:
         time.sleep(0.05)
     assert child.poll() is not None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint watch is macOS's")
+def test_a_child_over_the_cap_at_its_start_is_refused(monkeypatch):
+    # The Codex review of 515fb96: the first footprint read is compared with the cap, not only checked readable.
+    monkeypatch.setattr(textutil, "_footprint", lambda pid: textutil.MATCH_MEMORY_MAX + 1)
+    m = _slow_matcher(30)
+    sent = []
+    monkeypatch.setattr(m, "_send", lambda value: sent.append(value))
+    with pytest.raises(textutil.MatchFailed, match="limits could not be set"):
+        list(m.finditer(0, b"aa", 0))
+    assert sent == [] and m.proc is None

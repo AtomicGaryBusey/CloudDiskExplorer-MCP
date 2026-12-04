@@ -120,6 +120,12 @@ ARM64 (beside the six Windows files: 99 passed, 6 skipped).
   live in one suite run, the Mac's load past 400); the watch now holds only the process and a shared flag, and a test
   holds that a dropped matcher ends its child. The seeded count_only chains give the child real time (their jumping
   clock drives only the stop rule).
+  **V1 VERIFIED by the Codex lead at 515fb96 (2026-12-04; its reviewer reran the gate on Windows ARM64).** Gate at
+  515fb96 on all four machines, both commits in each run's header: Mac (cdexp 591655c8) 35 passed; x64 (591655c8) 31
+  passed, 4 platform skips; Linux (a66169a4) 33 passed, 2; RTX (f15b43db) 31 passed, 4. Residual availability risks,
+  to be stated wherever V1 is described: the synchronous Popen can stall outside the deadline; the macOS 50 ms memory
+  poll can overshoot 1 GiB; the warm and cold allowances are service targets, not guarantees. After it, the first
+  footprint read is compared with the cap too (a child over it at start is refused; 1 mutant, killed).
   **What bounds a regex search call with max_seconds M, started at T** (stated for the V1 handoff; one timeout around the
   whole call is not built, since it would change how partial results come back): the steps before the stream (the
   ticket's POST, search_bytes' 1-byte size read) end by T+M, given at least PRE_STREAM_MIN_SECONDS (1 s); waits for the
@@ -185,7 +191,12 @@ folder is refused; tried); the attacker touches only targets inside SHARED (reso
 on manifests written after it started; the attack results are read without following links, as a regular file owned
 by SWAP_ACCOUNT, at most 1 MiB; the attacker script goes in a new folder of the engineer's own; Windows: SHARED and
 signals get explicit access lists (icacls) and the record names each component's; WinError 1314 on a link is "not
-attempted", never refused. Windows ACL-specific attempts wait for the review's lead. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+attempted", never refused. Windows ACL-specific attempts wait for the review's lead. Owner decision (2026-12-04): Developer Mode
+goes back off on Windows x64, so x64 tests the no-link case and RTX (on) the link case. **Found by the Windows dry runs
+at 05615c5 (x64 and RTX, the owner as stand-in): once the root was renamed at pause 1, cdexp re-created the export
+folder by path and wrote into a tree never checked; our follower only recorded provenance_error afterwards.** To fix:
+the folder's identity checked before the POST and after the job here, and asked of cdexp: handle-relative writes into
+an existing folder. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

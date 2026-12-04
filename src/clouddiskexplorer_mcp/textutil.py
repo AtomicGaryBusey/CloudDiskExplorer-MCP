@@ -474,7 +474,8 @@ class MatchProcess:
         try:
             self.job = _windows_job(proc, cpu, memory)
             if sys.platform == "darwin":
-                _footprint(proc.pid)  # readable, or the cap cannot be kept: refused before any pattern is sent
+                if _footprint(proc.pid) > memory:  # readable and under the cap, or refused before any pattern
+                    raise MatchFailed(f"the match process was over its memory limit ({memory} bytes) at its start")
                 # The watch must not hold this matcher: a matcher no one holds is collected, and __del__ ends its
                 # child (a watch holding it leaked one child per search).
                 threading.Thread(target=type(self)._watch, args=(proc, memory, self.killed), daemon=True).start()
