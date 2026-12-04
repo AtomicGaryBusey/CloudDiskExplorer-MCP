@@ -272,7 +272,8 @@ class MatchFailed(Exception):
 
 # The child: python -I -c, importing nothing of this package (so no __main__ of the caller is re-run). Messages each
 # way are a 4-byte length and a pickle: first the patterns [(source, flags)], then ("start", index, buffer, pos) or
-# ("more",); each answer is (spans, done), spans [(start, end, groups' spans)], at most MATCH_BATCH of them.
+# ("more",); each answer is (spans, done), spans [(start, end, groups' spans)], at most MATCH_BATCH of them. Or
+# ("search", index, texts), answered ([whether re.search finds it in each text], True): cdexp_job_results' where.
 _CHILD = r"""
 import pickle, re, struct, sys
 def get():
@@ -288,6 +289,9 @@ compiled = [re.compile(p, f) for p, f in get()]
 found = iter(())
 while True:
     message = get()
+    if message[0] == 'search':
+        put(([compiled[message[1]].search(t) is not None for t in message[2]], True))
+        continue
     if message[0] == 'start':
         found = compiled[message[1]].finditer(message[2], message[3])
     batch, done = [], False
@@ -398,6 +402,13 @@ class MatchProcess:
                 proc.kill()
             except OSError:
                 pass
+
+    def search(self, index: int, texts: list) -> list[bool]:
+        """Whether pattern `index` is found in each text (re.search), within the deadline as finditer's answers."""
+        if self.proc is None:
+            self._start()
+        self._send(("search", index, texts))
+        return self._answer()[0]
 
     def close(self) -> None:
         if self.proc is not None:

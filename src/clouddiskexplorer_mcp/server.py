@@ -20341,11 +20341,29 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
             return False
     if test.regex is not None or test.not_regex is not None:  # round r1203, item 12: the text as written
         raw = _cell_text(cell, False)[:WHERE_REGEX_TEXT_MAX]
-        if test.regex is not None and not _where_regex(test.regex, fold).search(raw):
+        if test.regex is not None and not _regex_found(test.regex, fold, raw):
             return False
-        if test.not_regex is not None and _where_regex(test.not_regex, fold).search(raw):
+        if test.not_regex is not None and _regex_found(test.not_regex, fold, raw):
             return False
     return test.not_ is None or not any(folded(v) in text for v in _listed(test.not_))
+
+
+# Security review V1, part 2: where's regex tests are decided in a child process too (textutil.MatchProcess.search),
+# a page of cells at a time, before the page is matched (_Matched.feed); _passes then reads these verdicts, per
+# thread. A text not among them (no where scan: none) is searched here.
+_verdicts = threading.local()
+
+
+def _regex_found(pattern: str, fold: bool, raw: str) -> bool:
+    known = getattr(_verdicts, "by", None)
+    found = known.get((pattern, fold), {}).get(raw) if known else None
+    return bool(_where_regex(pattern, fold).search(raw)) if found is None else found
+
+
+def _where_regex_tests(where: dict[str, Any]) -> list[tuple[str, str, bool]]:
+    """(column, pattern, fold) for each regex or not_regex test of a where."""
+    return [(key, pattern, not test.case_sensitive) for key, test in where.items() if isinstance(test, WhereTest)
+            for pattern in (test.regex, test.not_regex) if pattern is not None]
 
 
 @functools.lru_cache(maxsize=64)
@@ -22081,6 +22099,33 @@ class _Matched:
 
     def feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         """Match rows in order; the number of rows looked at (fewer than given once the deadline has passed)."""
+        tests = _where_regex_tests(where)
+        if not tests:
+            return self._feed(rows, where)
+        # Security review V1, part 2: this page's regex verdicts from the child, within the deadline; one that runs
+        # out leaves the page unread (looked at: 0), and the scan stops as at its deadline between pages.
+        if getattr(self, "matcher", None) is None:
+            self.patterns = list(dict.fromkeys((p, fold) for _, p, fold in tests))
+            self.matcher = textutil.MatchProcess([_where_regex(p, fold) for p, fold in self.patterns], self.deadline)
+        by: dict[tuple[str, bool], dict[str, bool]] = {}
+        try:
+            for key, pattern, fold in tests:
+                texts = list(dict.fromkeys(_cell_text(cell, False)[:WHERE_REGEX_TEXT_MAX] for row in rows
+                                           if (cell := self._get(row, key)) is not None))
+                answers = self.matcher.search(self.patterns.index((pattern, fold)), texts) if texts else []
+                by.setdefault((pattern, fold), {}).update(zip(texts, answers))
+        except textutil.MatchTimeout:
+            self.timed_out = True
+            return 0
+        except textutil.MatchFailed as exc:
+            raise ToolError(f"the regex test could not go on: {exc}") from None
+        _verdicts.by = by
+        try:
+            return self._feed(rows, where)
+        finally:
+            _verdicts.by = None
+
+    def _feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         diagnose = bool(self.whole or self.null_dropped or self.texted or self.contained_all)
         for i, row in enumerate(rows):
             if i % 256 == 0 and time.monotonic() > self.deadline:

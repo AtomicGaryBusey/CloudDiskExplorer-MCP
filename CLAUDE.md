@@ -70,7 +70,13 @@ before that chunk: bytes_scanned, next_start and resume as at a stop between chu
 A child that dies is MatchFailed, a ToolError. Literal searches, and searches with no deadline, match in this process as
 before. Tests: tests/test_v1_regex_deadline.py (each entry point stops within max_seconds plus the margin; a second call
 stays responsive; state restored; the child killed; death seen). 7 mutants, all killed after four got cases (one dead
-clock parameter removed). cdexp_job_results' where.regex is the next part.
+clock parameter removed). Part 2, cdexp_job_results' where.regex: `_Matched.feed` sends each page's distinct cell
+texts for each regex or not_regex test (null cells never) to its own MatchProcess (`search`: re.search per text, one
+answer) before matching the page, under the where scan's deadline (JOB_WHERE_SECONDS) plus the margin; `_passes` reads
+those verdicts (`_regex_found`, a thread-local set only while that page is matched; a text with none is searched here).
+A verdict past the deadline ends the child, leaves the page unread and sets timed_out, as a stop between pages; the
+_regex_risky guard stays. 7 mutants, all killed after two got cases. RTX passed part 1's tests at 661fcdc on Windows 11
+ARM64 (beside the six Windows files: 99 passed, 6 skipped).
 
 ## CodeGraph
 

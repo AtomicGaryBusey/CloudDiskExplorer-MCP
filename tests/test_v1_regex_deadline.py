@@ -127,3 +127,66 @@ def test_after_the_deadline_a_match_gets_only_the_margin():
     with pytest.raises(textutil.MatchTimeout):
         list(matcher.finditer(0, NEAR, 0))
     assert _elapsed(began) < textutil.MATCH_MARGIN + 1.5  # the margin, and the child's start
+
+
+# -- part 2: cdexp_job_results' where.regex ------------------------------------------------------------------------------
+
+SLOW_WHERE = ".*.*.*!"  # passes the where guard (no nested repeat), and backtracks polynomially on a long cell
+
+
+async def test_a_slow_where_regex_stops_at_the_where_deadline(call, monkeypatch):
+    from test_r1203 import FsVolume
+    from test_round26 import _job as job26
+    monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", 1)
+    rows = [{"name": "a" * 3000} for _ in range(5)]
+    job26(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"))
+    began = time.perf_counter()
+    out = await call("cdexp_job_results", job_id="1-1", where={"name": {"regex": SLOW_WHERE}})
+    assert _elapsed(began) < BOUND and out["timed_out"] is True and out["rows"] == []
+
+
+async def test_where_regex_verdicts_come_from_the_child(call, monkeypatch):
+    from test_r1203 import FsVolume
+    from test_round26 import _job as job26
+    asked = []
+    real = textutil.MatchProcess.search
+
+    def spy(self, index, texts):
+        asked.append(len(texts))
+        return real(self, index, texts)
+
+    monkeypatch.setattr(textutil.MatchProcess, "search", spy)
+    rows = [{"name": n} for n in ("alpha", "beta", "alpha", None, "gamma1")]
+    job26(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1", where={"name": {"regex": r"^a|\d$"}})
+    assert [r["name"] for r in out["rows"]] == ["alpha", "alpha", "gamma1"]
+    assert asked == [3]  # the page's distinct texts, once; a null cell is never sent
+    out = await call("cdexp_job_results", job_id="1-1", where={"name": {"not_regex": "^a"}})
+    assert [r["name"] for r in out["rows"]] == ["beta", "gamma1"]
+
+
+def test_regex_found_reads_the_verdicts_else_searches_here():
+    srv._verdicts.by = {("x", True): {"abc": True}}
+    try:
+        assert srv._regex_found("x", True, "abc") is True  # the child's verdict, though "x" is not in "abc"
+        assert srv._regex_found("b", True, "abc") is True  # no verdict for this pattern: searched here
+    finally:
+        srv._verdicts.by = None
+    assert srv._regex_found("x", True, "abc") is False
+
+
+async def test_a_slow_where_not_regex_stops_at_the_where_deadline(call, monkeypatch):
+    from test_r1203 import FsVolume
+    from test_round26 import _job as job26
+    monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", 1)
+    job26(monkeypatch, [{"name": "a" * 3000} for _ in range(5)], "mail", ["mail"], FsVolume("ntfs"))
+    began = time.perf_counter()
+    out = await call("cdexp_job_results", job_id="1-1", where={"name": {"not_regex": SLOW_WHERE}})
+    assert _elapsed(began) < BOUND and out["timed_out"] is True
+
+
+def test_a_page_leaves_no_verdicts_behind():
+    where = {"name": srv.WhereTest(regex="^a")}
+    found = srv._Matched(0, 10, time.monotonic() + 30, where)
+    assert found.feed([{"name": "abc"}, {"name": "xyz"}], where) == 2 and found.count == 1
+    assert srv._verdicts.by is None
