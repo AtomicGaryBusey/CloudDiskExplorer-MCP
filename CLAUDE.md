@@ -3859,6 +3859,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   - cdexp 35b573ed and a1109594 (r1204 section 4b items 4 and 7): SHARED_INODE_NOTE says such ext slack rows' own size
     and times are null, the inode's in ext_recovery.inode_fields; logins' help names event (every btmp record "failed
     login", whatever its type). Help text only; a test holds both and finds the names in cdexp's source.
+- **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
+  unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8
+  minutes a set (the extra minutes were tool time). r1204's fixes that fired and helped: rows_as table on find and ls
+  (budget stops 12 to 3), the Drive local entry (row 9 whole 3/3, with cdexp's doc_id), the largest-files refusal (two
+  USB runs hashed the diff with exclude /VM.vmdk in about a minute), folded notes, the short registry note, the IE visit
+  where, forte-agent. Not met: the timezone time_offset note, the UDF folder pointer (no udf-history job yet when the
+  folders were listed), superseded_jobs. Section 4b went to CDE.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
