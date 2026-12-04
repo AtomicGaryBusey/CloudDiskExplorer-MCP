@@ -3884,6 +3884,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     of a job that has from_owner, and does not test from_owner, gives FROM_OWNER_NOTE (from_owner: cdexp's inference per
     store; where {"from_owner": {"eq": true}} reads the owner's own messages). Two runs had asked for such a flag. 5
     mutants, all killed. cdexp ea61c0ca (doc-meta's preview of a large document, r1205 4b item 4) needs nothing here.
+  - (6) r1204's UDF folder pointer never fired: each run listed the deleted folders before running udf-history. Where no
+    udf-history run of this server is on that disk and volume, `_udf_folder_pointer` now offers udf-history (why
+    `udf-history-folders`, no options, need `udf`: the volume's fs_type, unknown no offer) by next_calls' rules (declared,
+    not run by anyone already). No evidence in the call or why. 5 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

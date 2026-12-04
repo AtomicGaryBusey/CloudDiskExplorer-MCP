@@ -3206,6 +3206,10 @@ NEXT_WHY = {
                            "a zone change does not set the clock: Security 4616 records the system clock itself "
                            "being set, with old and new times and the process; " + CLOCK_CHANGES_WHAT
                            + CLOCK_CHANGES_COST),
+    "udf-history-folders": ("deleted folders shown here have no times or contents in the index: udf-history reads "
+                            "the disc's earlier directory versions (sessions and file entries no longer linked), "
+                            "giving each folder's and file's times and earlier names; cost: one pass over the disc's "
+                            "file entries"),
     "clock-changes": ("these rows' times were stamped by the machine's own clock; " + CLOCK_CHANGES_WHAT
                       + CLOCK_CHANGES_COST),
     # Round 34, item 1: every Windows agent calls cdexp_system first (rounds 31-34), and the offers on the time-zone
@@ -3293,7 +3297,8 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
              "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin",
              "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine",
-             "macos-installs": "installs", "macos-tcc": "tcc", "macos-recent": "recent"}  # a why not its kind's name
+             "macos-installs": "installs", "macos-tcc": "tcc", "macos-recent": "recent",
+             "udf-history-folders": "udf-history"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
@@ -3301,6 +3306,7 @@ NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]
                                            # own backlog item 2: macOS kinds offered from cdexp_system, no options
                                            "persistence": {}, "quarantine": {}, "installs": {}, "tcc": {}, "recent": {},
                                            "hashset": {},  # its sets are the registered ones (_hashset_offer)
+                                           "udf-history": {},  # round r1205, item 6
                                            "journal": {"name": ["DAT*.tmp", "FIL*.tmp", "POST*.tmp"]}}
 # A feature cdexp must declare besides the kind's own (doc-meta's recovered arrived after doc-meta).
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
@@ -3320,7 +3326,8 @@ WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-i
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
              "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "nonzero-live",
-             "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
+             "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent",
+             "udf-history-folders")
 MACOS_SYSTEM_WHYS = ("macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
 # Whys of a job's own kind that its own pages offer: a wider run of it (round r1110c, item 3: lnk all; cdexp b6e55b3:
 # recycle-bin with contents_info).
@@ -3756,7 +3763,7 @@ NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-d
          "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
          "clock-changes-zone": ("vista",), "clock-changes": ("vista",), "clock-changes-system": ("vista",),
          "sticky-notes-present": ("sticky-file",), "explorer-system": ("user-hive",), "burns": ("ntfs",), "burns-read": ("ntfs", "vista"),
-         "nonzero-live": ("indexed", "locatable")}
+         "nonzero-live": ("indexed", "locatable"), "udf-history-folders": ("udf",)}
 XP_EVT_FOLDER = "/windows/system32/config/"  # casefolded: where XP keeps SysEvent.Evt and the others
 IE_HISTORY = "/history.ie5/"  # casefolded: a folder of IE 4-9's history index.dat files
 # cdexp's pcap reads live captures only (ops.run_pcap): offered where the volume holds one. .dmp is left out here: it
@@ -3855,12 +3862,14 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
             if fs_type is None:
                 return True
             has = not await _no_file_places(fs_type)  # backlog item 77: APFS is, where cdexp declares apfs-extents
-        elif need in ("recovery-fs", "linux-packages", "ntfs"):
+        elif need in ("recovery-fs", "linux-packages", "ntfs", "udf"):
             fs_type = await _fs_type(disk, volume)
             if fs_type is None:
                 return None
             if need == "ntfs":  # the USN journal kind journal reads
                 has = fs_type == "ntfs"
+            elif need == "udf":  # round r1205, item 6: udf-history reads UDF only
+                has = fs_type == "udf"
             elif need == "recovery-fs":
                 has = _recoverable(fs_type)
             else:
@@ -5691,9 +5700,15 @@ UDF_FOLDER_COLUMNS = ["path", "kind", "earlier_names", "versions", "created", "m
 
 async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[str, Any]:
     if not any(isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
-               and not any(r.get(t) for t in ("mtime", "btime", "ctime")) for r in rows) \
-            or not any(run[:3] == (disk, volume, "udf-history") for run in _runs.values()):
+               and not any(r.get(t) for t in ("mtime", "btime", "ctime")) for r in rows):
         return {}
+    if not any(run[:3] == (disk, volume, "udf-history") for run in _runs.values()):
+        # Round r1205, item 6: the pointer never fired, since each run listed the folders before running udf-history.
+        # Offered by next_calls' rules: declared, on a UDF volume (need "udf"), and not run (by anyone) already.
+        try:
+            return await _offer_on(disk, volume, "udf-history-folders")
+        except Exception:  # noqa: BLE001 - never the reason a call fails
+            return {}
     try:
         runs = await _runs_known()
     except Exception:  # noqa: BLE001 - never the reason a call fails

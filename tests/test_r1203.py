@@ -1164,3 +1164,49 @@ def test_mail_party_columns_are_cdexps():
     text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
     for column in ("from", "to", "cc", "recipients", "sender", "from_owner"):
         assert f'"{column}"' in text
+
+
+# -- round r1205, item 6: with no udf-history job yet, a deleted UDF folder offers one ----------------------------------
+
+def _udf_volume(monkeypatch, fs="udf", features=("udf-history",)):
+    from test_round26 import _features
+
+    async def fs_type(_d, _v):
+        return fs
+
+    async def known():
+        return []
+
+    _features(monkeypatch, list(features))
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    monkeypatch.setattr(srv, "_runs_known", known)
+
+
+async def test_a_deleted_udf_folder_offers_udf_history(monkeypatch):
+    _udf_volume(monkeypatch)
+    out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
+    assert out["next_calls"] == [{"tool": "cdexp_run_analysis",
+                                  "arguments": {"disk": "disc", "volume": "0", "kind": "udf-history"},
+                                  "why": srv.NEXT_WHY["udf-history-folders"]}]
+    assert "design" not in json.dumps(out)
+
+
+@pytest.mark.parametrize("fs, features", [("fat", ("udf-history",)), ("udf", ()), (None, ("udf-history",))])
+async def test_no_udf_history_offer_off_udf_or_undeclared(monkeypatch, fs, features):
+    _udf_volume(monkeypatch, fs, features)
+    assert "next_calls" not in await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
+
+
+async def test_no_udf_history_offer_without_a_deleted_folder(monkeypatch):
+    _udf_volume(monkeypatch)
+    assert await srv._udf_folder_pointer("disc", "0", [{**DELETED_DIR, "deleted": False}]) == {}
+
+
+async def test_no_udf_history_offer_once_one_ran_elsewhere(monkeypatch):
+    _udf_volume(monkeypatch)
+
+    async def known():  # a run this server did not start (options unknown) covers an offer with no options
+        return [("1-9", "disc", "0", "udf-history", None, "done")]
+
+    monkeypatch.setattr(srv, "_runs_known", known)
+    assert "next_calls" not in await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
