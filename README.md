@@ -5,7 +5,19 @@ An MCP server that lets AI agents browse disks and run forensic analyses with
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 
-It is **read-only**, except for one tool that a person turns on. An agent can:
+It reads evidence and never changes it. A few tools write or change state, each gated:
+
+| Tool | What it writes or changes | Gate |
+|---|---|---|
+| `cdexp_export`, `cdexp_export_range` | files and provenance logs in a new folder | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
+| `cdexp_case_note`, `cdexp_bookmark` | a line in the open case's examination record, marked as an agent's | only where a person sets `CDEXP_MCP_CASE_WRITE=1`; off by default |
+| `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use in a macOS dialog |
+| `cdexp_clear_jobs` | forgets finished jobs in cdexp's GUI | refused while any job runs or has unread rows, unless asked with `even_unread` |
+| `cdexp_cancel_job` | stops a running job | the job's own results are kept as far as it got |
+| `cdexp_close_inner` | closes a disk opened inside another | only a transient disk this server lists, never a saved one |
+| `cdexp_index_volume`, `cdexp_run_analysis`, `cdexp_open_inner` | cdexp's own index cache, job results, and in-memory disks | cdexp's own files only |
+
+An agent can:
 - list saved disks, inspect volumes and build file indexes;
 - list, search, read and hash files, including slack and record slack;
 - read the registry, the system's time zone, Windows accounts and network settings;

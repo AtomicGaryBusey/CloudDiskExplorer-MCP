@@ -134,6 +134,9 @@ the profile, Temp and Documents each checked private; a test patching os.major (
 mutants, all killed. Still to do for the gate: the second-account test on each machine (owner's decision on creating
 an account). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
+The security review also found README's opening ("read-only, except for one tool") understated the tools that write
+or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
+jobs, close an inner disk, cdexp's own cache), and a test holds every tool not annotated read-only to that table.
 
 ## CodeGraph
 

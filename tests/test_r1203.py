@@ -1563,3 +1563,11 @@ async def test_mcp_build_is_read_once(monkeypatch):
     await srv._mcp_server_build()
     await srv._mcp_server_build()
     assert len(calls) == 3
+
+
+async def test_every_tool_that_is_not_read_only_is_in_the_readme_table():
+    from pathlib import Path as _Path
+    readme = (_Path(__file__).parent.parent / "README.md").read_text()
+    table = readme[readme.index("A few tools write or change state"):readme.index("An agent can:")]
+    writers = sorted(t.name for t in await srv.mcp.list_tools() if not (t.annotations and t.annotations.read_only_hint))
+    assert writers and all(f"`{name}`" in table for name in writers), [n for n in writers if f"`{n}`" not in table]
