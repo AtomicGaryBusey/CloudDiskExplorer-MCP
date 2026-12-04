@@ -7,7 +7,14 @@ max_bytes, which can split a UTF-8 character. Strict UTF-8-or-base64 turned all 
 from __future__ import annotations
 
 import base64
+import pickle
+import queue
 import re
+import struct
+import subprocess
+import sys
+import threading
+import time
 from typing import Any, Iterator, Literal
 
 Encoding = Literal["auto", "utf-8", "utf-16le", "utf-16be", "cp1252", "latin-1", "base64", "hex", "strings"]
@@ -245,6 +252,167 @@ def preview(window: bytes, encoding: str) -> str:
     return "".join(chr(b) if 0x20 <= b < 0x7F and b != 0x5C else _ESCAPES.get(b, f"\\x{b:02x}") for b in window)
 
 
+# Security review V1 (2026-12-04): Python's re cannot be interrupted, so a regex that backtracks for long ran past a
+# search's max_seconds. A regex search with a deadline matches in a child process instead (MatchProcess): it holds
+# each needle's live finditer (so re's own rules from one match to the next stay exact) and answers in batches of
+# spans; the parent waits for each answer only until the deadline plus MATCH_MARGIN, then kills the child and raises
+# MatchTimeout. Searcher.feed then restores its state as it was before the feed, so a search stops exactly before
+# that chunk (resume and next_start as at a stop between chunks).
+MATCH_MARGIN = 0.5  # seconds past the deadline a match may still take before its process is killed
+MATCH_BATCH = 1024  # spans in one answer from the child
+
+
+class MatchTimeout(Exception):
+    """A regex match did not end by the search's deadline: its process was killed."""
+
+
+class MatchFailed(Exception):
+    """The match process ended or could not be started."""
+
+
+# The child: python -I -c, importing nothing of this package (so no __main__ of the caller is re-run). Messages each
+# way are a 4-byte length and a pickle: first the patterns [(source, flags)], then ("start", index, buffer, pos) or
+# ("more",); each answer is (spans, done), spans [(start, end, groups' spans)], at most MATCH_BATCH of them.
+_CHILD = r"""
+import pickle, re, struct, sys
+def get():
+    head = sys.stdin.buffer.read(4)
+    if len(head) < 4:
+        sys.exit(0)
+    return pickle.loads(sys.stdin.buffer.read(struct.unpack('>I', head)[0]))
+def put(value):
+    data = pickle.dumps(value)
+    sys.stdout.buffer.write(struct.pack('>I', len(data)) + data)
+    sys.stdout.buffer.flush()
+compiled = [re.compile(p, f) for p, f in get()]
+found = iter(())
+while True:
+    message = get()
+    if message[0] == 'start':
+        found = compiled[message[1]].finditer(message[2], message[3])
+    batch, done = [], False
+    for _ in range(%d):
+        m = next(found, None)
+        if m is None:
+            done = True
+            break
+        batch.append((m.start(), m.end(), m.regs[1:]))
+    put((batch, done))
+"""
+
+
+class _Span:
+    """What Searcher.feed reads of a match object, for a match made in the child."""
+    __slots__ = ("_a", "_b", "regs", "_buffer")
+
+    def __init__(self, a: int, b: int, groups: tuple, buffer: bytes) -> None:
+        self._a, self._b, self._buffer = a, b, buffer
+        self.regs = ((a, b), *groups)
+
+    def start(self) -> int:
+        return self._a
+
+    def end(self) -> int:
+        return self._b
+
+    def group(self) -> bytes:
+        return self._buffer[self._a:self._b]
+
+
+class MatchProcess:
+    """A child process that runs a search's regex matches, given up at `deadline` (time.monotonic) plus
+    MATCH_MARGIN. Started on first use; close() ends it."""
+
+    def __init__(self, patterns: list[re.Pattern], deadline: float) -> None:
+        self.patterns = [(p.pattern, p.flags) for p in patterns]
+        self.deadline = deadline  # time.monotonic
+        self.late_until: float | None = None  # once the deadline passed: real time the rest of the call may take
+        self.proc: Any = None
+        self.answers: queue.Queue = queue.Queue()
+
+    def _start(self) -> None:
+        try:
+            self.proc = subprocess.Popen([sys.executable, "-I", "-c", _CHILD % MATCH_BATCH], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise MatchFailed(f"the match process could not start: {exc.strerror or exc}") from None
+        threading.Thread(target=self._read, args=(self.proc.stdout, self.answers), daemon=True).start()
+        self._send(self.patterns)
+
+    @staticmethod
+    def _read(pipe: Any, answers: queue.Queue) -> None:
+        try:
+            while True:
+                head = pipe.read(4)
+                if len(head) < 4:
+                    break
+                answers.put(pickle.loads(pipe.read(struct.unpack(">I", head)[0])))
+        except (OSError, ValueError, pickle.UnpicklingError, EOFError):
+            pass
+        answers.put(None)  # the child ended
+
+    def _send(self, value: Any) -> None:
+        data = pickle.dumps(value)
+        try:
+            self.proc.stdin.write(struct.pack(">I", len(data)) + data)
+            self.proc.stdin.flush()
+        except OSError:
+            self.close()
+            raise MatchFailed("the match process ended") from None
+
+    def _answer(self) -> tuple[list, bool]:
+        # Before the deadline, an answer may take until it plus MATCH_MARGIN; once it has passed, the rest of the
+        # call's answers share MATCH_MARGIN of real time in all, so every call ends by then and a normal pattern
+        # (answered at once) still makes progress.
+        left = self.deadline - time.monotonic()
+        if left <= 0 and self.late_until is None:
+            self.late_until = time.monotonic() + MATCH_MARGIN
+        wait = left + MATCH_MARGIN if self.late_until is None else self.late_until - time.monotonic()
+        try:
+            answer = self.answers.get(timeout=max(0.0, wait))
+        except queue.Empty:
+            self.close()
+            raise MatchTimeout() from None
+        if answer is None:
+            self.close()
+            raise MatchFailed("the match process ended")
+        return answer
+
+    def finditer(self, index: int, buffer: bytes, pos: int) -> Iterator[_Span]:
+        if self.proc is None:
+            self._start()
+        self._send(("start", index, buffer, pos))
+        while True:
+            batch, done = self._answer()
+            for a, b, groups in batch:
+                yield _Span(a, b, groups, buffer)
+            if done:
+                return
+            self._send(("more",))
+
+    def __del__(self) -> None:
+        # A search that ended normally drops its matcher: end the child (it also ends when its stdin closes).
+        proc = getattr(self, "proc", None)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        if self.proc is not None:
+            proc, self.proc = self.proc, None
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(5)
+            for pipe in (proc.stdin, proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            self.answers = queue.Queue()
+
+
 class Searcher:
     """Non-overlapping matches over a stream fed in chunks, the same as re.finditer over the whole
     stream would give (for regex matches up to REGEX_SPAN long), in offset order across encodings.
@@ -262,7 +430,7 @@ class Searcher:
     def __init__(self, needles_: list[Needle], context: int, max_matches: int, origin: int = 0,
                  search_from: int | None = None, resume: dict[str, tuple[int, bool]] | None = None,
                  align: int = 1, bound: int | None = None, count_only: bool = False, distinct: bool = False,
-                 groups: bool = False):
+                 groups: bool = False, matcher: MatchProcess | None = None):
         """origin: the offset of the stream's first byte. search_from (default origin): where matches may start;
         the bytes before it are history only, for the context and a regex's lookbehind or \\b. resume: a state
         per encoding (as `state()` gives it, each at or after origin) in place of search_from.
@@ -283,6 +451,7 @@ class Searcher:
         counted in `other` (per encoding) instead. groups: each kept match also has `groups`, its capture
         groups' previews (None for a group that did not take part)."""
         self.needles, self.context, self.max_matches = needles_, context, max_matches
+        self.matcher = matcher  # security review V1: regex matches in a child process, given up at its deadline
         self.align, self.bound, self.count_only = align, bound, count_only
         self.at_bound: dict[str, tuple[int, bool]] = {}
         self.counts = {n.encoding: 0 for n in needles_}
@@ -346,6 +515,20 @@ class Searcher:
         return self.next[encoding], self.barred[encoding]
 
     def feed(self, chunk: bytes, final: bool = False) -> None:
+        if self.matcher is None:
+            return self._feed(chunk, final)
+        # Security review V1: a match given up at the deadline leaves this feed undone, and the state as before it.
+        saved = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v)
+                 for k, v in self.__dict__.items() if k not in ("needles", "matcher")}
+        distinct = {k: list(v) for k, v in self.distinct.items()} if self.distinct is not None else None
+        try:
+            return self._feed(chunk, final)
+        except MatchTimeout:
+            self.__dict__.update(saved)
+            self.distinct = distinct
+            raise
+
+    def _feed(self, chunk: bytes, final: bool = False) -> None:
         if self.full:
             self.overflow = self.overflow or bool(chunk)
             return
@@ -361,7 +544,10 @@ class Searcher:
                 continue
             waiting = False
             # finditer applies re.finditer's own rules from one match to the next, empty matches included.
-            for m in needle.pattern.finditer(self.buffer, pos - self.start):
+            matches = (needle.pattern.finditer(self.buffer, pos - self.start)
+                       if self.matcher is None or needle.length is not None else
+                       self.matcher.finditer(self.needles.index(needle), self.buffer, pos - self.start))
+            for m in matches:
                 s, e = self.start + m.start(), self.start + m.end()
                 if barred and s == e == pos:
                     continue  # finditer goes on with what re.finditer finds after that empty match

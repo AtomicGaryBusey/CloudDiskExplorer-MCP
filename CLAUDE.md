@@ -53,6 +53,24 @@ CDEXP_PYTHON, with or without .exe, now). The next candidate is the commit with 
 commit then failed test_batchB's test_search_files_keeps_room_for_read_waited under load (the flaky one of the earlier
 per-file sweep): 0.6 s of real time ran out on the files before the stall; it has 3 s now (6 of 6 passed beside 6 busy
 CPU loops). deployment.md says a machine registered on its test checkouts keeps that until the first named pair.
+**Windows x64 at ebfe3ff (against cdexp 9f61b4e6): passed**, 6,935 passed, 0 failed, 0 errors, 20 skipped (the 14
+posix_shell_only, the 5 test_windows stand-ins, test_export's O_APPEND), 16 min 42 s alone. The first mcp-stable name
+waits for cdexp's first stable-* name, so the record pairs with it.
+
+**Security review V1 (2026-12-04; the review's detail stays in its private repository): a regex search keeps to its
+max_seconds.** Python's re cannot be interrupted, so a regex search with a deadline (cdexp_search_bytes,
+cdexp_search_file, cdexp_search_files) now matches in a child process (`textutil.MatchProcess`: `python -I -c`, importing
+nothing of this package; messages a 4-byte length and a pickle each way over its stdin and stdout; a reader thread and a
+queue on this side). The child holds each needle's live finditer, so re's own rules from one match to the next stay
+exact; it answers in batches of MATCH_BATCH spans. Before the deadline an answer may take until the deadline plus
+MATCH_MARGIN (0.5 s); once it has passed, the rest of the call's answers share MATCH_MARGIN of real time in all (so a
+normal pattern still makes progress). Past that, the child is killed (MatchTimeout), Searcher.feed restores its state as
+before that feed (a snapshot of every counter, the distinct tallies' lists copied), and the scan stops at max_seconds
+before that chunk: bytes_scanned, next_start and resume as at a stop between chunks; a final feed that runs out is a cut.
+A child that dies is MatchFailed, a ToolError. Literal searches, and searches with no deadline, match in this process as
+before. Tests: tests/test_v1_regex_deadline.py (each entry point stops within max_seconds plus the margin; a second call
+stays responsive; state restored; the child killed; death seen). 7 mutants, all killed after four got cases (one dead
+clock parameter removed). cdexp_job_results' where.regex is the next part.
 
 ## CodeGraph
 

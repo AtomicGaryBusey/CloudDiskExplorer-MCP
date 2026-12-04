@@ -7888,6 +7888,26 @@ def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensiti
         raise ToolError(f"bad pattern: {exc}") from None
 
 
+def _matcher(patterns: list[textutil.Needle], deadline: float | None) -> textutil.MatchProcess | None:
+    """Security review V1: a child process for a search's regex matches, given up at its deadline (plus
+    textutil.MATCH_MARGIN); None for literals (linear) or a search with no deadline."""
+    if deadline is None or all(p.length is not None for p in patterns):
+        return None
+    return textutil.MatchProcess([p.pattern for p in patterns], deadline)
+
+
+async def _feed_final(searcher: textutil.Searcher) -> bool:
+    """The last feed (releasing matches that waited for their after-context); False where a regex match ran out of
+    time in it (security review V1), which leaves the searcher as before it."""
+    try:
+        await asyncio.to_thread(searcher.feed, b"", True)
+    except textutil.MatchTimeout:
+        return False
+    except textutil.MatchFailed as exc:
+        raise ToolError(f"the regex search could not go on: {exc}") from None
+    return True
+
+
 async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any) -> tuple[int, bool, str | None]:
     """Feed a stream's chunks to work(chunk), in a worker thread (a slow regex must not stall every other tool call
     on the event loop), at most cap bytes, asking stop() after each chunk for a reason to end early. Bytes fed,
@@ -7897,8 +7917,13 @@ async def _scan(stream: AsyncIterator[bytes], work: Any, cap: int, stop: Any) ->
         async for chunk in stream:
             if len(chunk) > cap - fed:
                 chunk, why = chunk[:cap - fed], "cap"
+            try:
+                await asyncio.to_thread(work, chunk)
+            except textutil.MatchTimeout:  # security review V1: this chunk is undone; the search stops before it
+                return fed, False, "max_seconds"
+            except textutil.MatchFailed as exc:
+                raise ToolError(f"the regex search could not go on: {exc}") from None
             fed += len(chunk)
-            await asyncio.to_thread(work, chunk)
             why = why or stop()
             if why:
                 return fed, False, why
@@ -8096,16 +8121,17 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
             await waited.poll()
             raise ToolError(SEARCH_FILE_TICKET_TIMEOUT.format(seconds=given) + waited.words()) from None
     searcher = textutil.Searcher(patterns, context, max_matches, count_only=count_only or distinct,
-                                 distinct=distinct, groups=groups)
+                                 distinct=distinct, groups=groups,
+                                 matcher=_matcher(patterns, deadline if deadline is not None else flow_by))
     head = bytearray()
     fed = 0
 
     def work(chunk: bytes) -> None:
         nonlocal fed
+        searcher.feed(chunk)  # first: a match given up at the deadline leaves this chunk unread (security review V1)
         fed += len(chunk)
         if len(head) < UTF16_HEAD:
             head.extend(chunk[:UTF16_HEAD - len(head)])
-        searcher.feed(chunk)
 
     def stop() -> str | None:
         if searcher.full:
@@ -8157,11 +8183,14 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
     if count_only or distinct:
         # At a cut, the matches still undecided are left uncounted (bytes past the cut could change them): every
         # match before counted_before is counted, exactly as over the whole file, and none after it.
-        if not cut:
-            await asyncio.to_thread(searcher.feed, b"", True)
+        if not cut and not await _feed_final(searcher):  # security review V1: the last feed ran out of time
+            cut, stopped, reached_end = True, "max_seconds", False
         more.update(searcher=searcher, counted_before=min(searcher.next.values()) if cut else None)
         return scanned, reached_end, stopped, [], more
-    await asyncio.to_thread(searcher.feed, b"", True)  # releases matches still waiting for their after-context
+    if not cut and not await _feed_final(searcher):  # releases matches still waiting for their after-context
+        cut, stopped, reached_end, why = True, "max_seconds", False, "max_seconds"
+    elif cut:
+        await _feed_final(searcher)
     matches = searcher.matches[:max_matches]
     if cut:
         # The scan ended at a cut, not at the file's end: a match that bytes past the cut could still change ($,
@@ -8709,7 +8738,7 @@ async def cdexp_search_bytes(
     # One more match per encoding than reported, so that the first one left out is known, ties included.
     searcher = textutil.Searcher(patterns, context, max_matches + len(patterns), origin=begin - history,
                                  search_from=begin, resume=states, align=align, bound=range_end,
-                                 count_only=count_only)
+                                 count_only=count_only, matcher=_matcher(patterns, entered + max_seconds))
     # Read past the range by what a match starting inside it needs to be decided: its length and the context after.
     requested = history + want + searcher.hold + context
     head: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "start": begin, "encodings": encodings,
@@ -8728,10 +8757,10 @@ async def cdexp_search_bytes(
 
     def work(chunk: bytes) -> None:
         nonlocal seen, zeros
+        searcher.feed(chunk)  # first: a match given up at the deadline leaves this chunk unread (security review V1)
         # Only the range's own bytes are counted: not the history before it, nor what is read past it.
         zeros += chunk.count(0, max(0, history - seen), max(0, history + want - seen))
         seen += len(chunk)
-        searcher.feed(chunk)
 
     def stop() -> str | None:
         nonlocal used, sized
@@ -8773,8 +8802,8 @@ async def cdexp_search_bytes(
     # The stream also ends when it has served all that was asked for (the range plus hold and context): that is no end
     # of the disk, and a final feed there would decide a shorter literal that a longer one, cut at the read's end, still
     # overtakes (round 22 review: ["a", "bab"] over b"xxbab" with length 1 reported a@3, not bab@2).
-    if ended and fed < requested:  # the disk or volume ended: every match in what was read is decided
-        await asyncio.to_thread(searcher.feed, b"", True)
+    if ended and fed < requested and not await _feed_final(searcher):  # every match read is decided, in time or not
+        ended, why = False, "max_seconds"  # security review V1: the last feed ran out of time
     reached_end = ended and fed <= history + want  # the range reached the end of the disk or volume
     stopped: str | None = None if reached_end else why if why in ("max_seconds", "read_error") else "length"
     order = sorted(range(len(searcher.matches)), key=lambda i: searcher.matches[i]["offset"])
