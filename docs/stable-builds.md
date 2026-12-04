@@ -89,4 +89,10 @@ the venv's `clouddiskexplorer-mcp.exe`, `claude mcp get` Connected; from a stdio
 9f61b4e6 and mcp_server {version 0.1.0, commit ebfe3ff, tag mcp-stable-20261204, dirty false}, cdexp_list_disks its one
 disk, and one export finished.
 
-Not verified: the deployment on macOS and Linux ARM64; a long live MCP session against this pair.
+Linux ARM64 (ZGX, 2026-12-04): both tags verified, `uv sync --frozen`, cdexp's doctor exit 0 (22 ok, 2 missing: the
+aws and gcloud CLIs), registered at local scope by the venv's entry point and Connected; server_info gave cdexp 9f61b4e6
+and mcp_server {0.1.0, ebfe3ff, mcp-stable-20261204, dirty false}. Seen there: after /mcp reconnect the previous server
+(`uv run`, its Python and its cdexp gui) was still running 26 h later, under the Claude process; stopped by hand. Not
+diagnosed (whether the client closed the old server's stdin).
+
+Not verified: the deployment on macOS; a long live MCP session against this pair.

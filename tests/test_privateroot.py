@@ -239,7 +239,7 @@ def test_the_linux_mount_is_found_by_device(monkeypatch, tmp_path):
         return real_open(info, *a, **k) if path == "/proc/self/mountinfo" else real_open(path, *a, **k)
 
     def fake_stat(path, *a, **k):
-        if str(path).startswith(("/home/x y", "/anything")):
+        if Path(path).as_posix().startswith(("/home/x y", "/anything")):  # Windows spells it \home\x y
             return type("S", (), {"st_dev": device["value"]})()
         return real_stat(path, *a, **k)
 

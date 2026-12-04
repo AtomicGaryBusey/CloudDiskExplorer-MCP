@@ -147,7 +147,10 @@ export says custody is unproven; a log held by its folder's handle cannot be red
 CREATOR GROUP is not trusted in an inheritable ACE (it is the creator's primary group, which can hold others); CREATOR
 OWNER still is. Windows x64 ran test_winfs and test_privateroot at a3c50e0: the native calls pass, and a new folder under
 the profile, Temp and Documents each checked private; a test patching os.major (POSIX only) now uses raising=False. 5
-mutants, all killed. Still to do for the gate: the second-account test on each machine (owner decision, 2026-12-04: a
+mutants, all killed. Windows 11 ARM64 (RTX) at a3c50e0 and 00996d2: the native check passes, and a new folder under the profile, Temp and
+OneDrive-redirected Documents each checked private; the Linux mount test, run off Linux, now compares paths with
+as_posix (Windows spells /home as \home). Owner decision (2026-12-04): a root inside a cloud-synced folder (OneDrive)
+is warned of, not refused (to be built). Still to do for the gate: the second-account test on each machine (owner decision, 2026-12-04: a
 throwaway standard account per machine, used only for this test and deleted after; it needs admin to create; the owner
 makes and deletes it by hand and runs the one command as it: docs/swap-test.md, tests/manual/swap_attempt.py). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
