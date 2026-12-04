@@ -172,7 +172,15 @@ OneDrive-redirected Documents each checked private; the Linux mount test, run of
 as_posix (Windows spells /home as \home). Owner decision (2026-12-04): a root inside a cloud-synced folder (OneDrive)
 is warned of, not refused (to be built). Still to do for the gate: the second-account test on each machine (owner decision, 2026-12-04: a
 throwaway standard account per machine, used only for this test and deleted after; it needs admin to create; the owner
-makes and deletes it by hand and runs the one command as it: docs/swap-test.md, tests/manual/swap_attempt.py). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+makes and deletes it by hand and runs the one command as it: docs/swap-test.md). The review's lead asked for the attempt
+during an export at two controlled pauses, in a harness, never a shipped setting: tests/manual/swap_paused.py (pauses
+by monkeypatching server._new_folder, after the folder is made and checked, and privateroot.check on the root log,
+after the recheck and before the open; a disposable root; a manifest of exact targets each pause; record.json) and
+tests/manual/swap_attacker.py (the second account; every named target attempted directly, no listing; ENOENT or any
+error but EACCES/EPERM inconclusive; PASS only if every target of both pauses was attempted and refused). Its
+predecessor swap_attempt.py could pass having tried nothing (a refused listing gave no targets): removed. Checked
+here with a stub second account (the pauses, manifests and record) and the attacker run as the owner (it reports
+FAIL). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
