@@ -2900,7 +2900,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     end, a few-rows job's counts, the process names scrubbed, a dead NOT_NARROWING entry ("all" was there already).
     Not fixed: lnk `all` has no cost gate (it reads .lnk files only, small ones).
   - Not done: scorer's items 6-9 (execution's artifact column, unknown-column nearest names, inner disks' sides_order
-    from their parents, the low ones).
+    from their parents, the low ones). (The first two done later, by the 2026-11-12 scorer leftovers: execution's
+    artifacts and `_nearest_columns`; inner disks' sides_order is cdexp's images_older.)
 - **Round r1110c (2026-11-10)** (server 8f3a33a, cdexp dfb932c pinned, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1110c/`): asked 99.4% (26/26/25.5), 25 of 26 at 3/3 (the Drive checksums now
   3/3), unasked 1.67, 0 leaks, 0 hallucinations, next_calls 44 of 49. From its friction (`tests/test_r1110c.py`):
@@ -3706,6 +3707,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     an `xfs_recovery` ({inode, inode_low32, offset_in_directory}) in entry_json, as ext's get carved and ext_recovery;
     and a 404 for such a path saying it is a slack name, not an absence.
   - Not done: the inode number of an XFS slack row (cdexp does not give it); a note on cdexp_stat's 404 for such a path.
+    (Both done later, by items 87: xfs-slack-recovery's xfs_recovery and slack-name-404's SLACK_404_NOTE.)
   - Full suite: 6346 tests in 18.5 minutes (load 1.8 to 3.0, no other pytest).
 - **Backlog (2026-11-19): XFS slack inodes, slack-name 404s, stale FATs** (backlog items 87, 88 and 89; cdexp 4c06bef6
   and ff679557; `tests/test_items8789.py`; 40 mutants. A first run reported all killed but was void: its unmutated copy
