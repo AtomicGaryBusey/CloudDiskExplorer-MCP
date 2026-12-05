@@ -65,6 +65,24 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261204c: 81c87f3 (named 2026-12-04)
+
+cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a), its signature verified before the runs. Each run's
+header names both commits.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 17a5eb9a by tests/pin-cdexp.sh) | 1 | 7,083 passed, 0 failed, 30 skipped | 6 min 59 s |
+| Windows 11 Pro x64 (build 26300, CPython 3.13.14, standard user, Developer Mode off) | 1 | 7,044 passed, 0 failed, 0 errors, 69 skipped (all platform: 14 POSIX shell, 26 POSIX/macOS private-root cases, 13 swap-runner POSIX cases, 1 Linux O_PATH, 2 POSIX modes, 3 symbolic links without Developer Mode, 1 O_APPEND, 4 V1 platform cases, 5 Windows stand-ins), against a cdexp test checkout at stable-20261204c; same 7,113 collected | 17 min 27 s, alone |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+Has, since mcp-stable-20261204b: cdexp's held folder (output_identity sent where cdexp declares
+export-output-identity, Windows included; FOLDER_REFUSED on its 409; the manifest's relative output joined), the
+cloud-synced root warning, kind ps-history, cdexp_read_files' read_call, the suite's umask 022, and the export's
+existing parent folders checked private before anything is made (Linux's step 0 of the swap test). The swap runner's
+step 0 through the server came after it (bac69cd), and is test code only.
+
 ### mcp-stable-20261204b: fb52ea0 (named 2026-12-04)
 
 cdexp: `stable-20261204b` (39843d71d58cdd698a732fa6272c1f7d55958170). Each run's header names both commits.
