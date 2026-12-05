@@ -451,6 +451,10 @@ def _make_run(now: dict) -> Path:
     tmp.write_text(json.dumps({"run": run.name, "written": time.time()}))
     os.chmod(tmp, 0o644)
     os.replace(tmp, base_ / "run.json")
+    if WINDOWS:  # x64's run of b78901f: run.json inherits only BASE's (OI) entries, and the second account's RX on
+        # BASE is the folder's alone (no OI), so its attacker could not open run.json and waited for nothing. 0644 is
+        # this on POSIX.
+        _grant(base_ / "run.json", [f"{ACCOUNT}:(R)"], protect=False)
     return run
 
 
