@@ -59,6 +59,10 @@ ATTACK_MAX = 1 << 20
 WAIT = 1800
 WINDOWS = sys.platform == "win32"
 pytestmark = pytest.mark.skipif(not os.environ.get("SWAP_RUN"), reason="set SWAP_RUN=1 to run the paused swap test")
+PREFLIGHT_MODE = bool(os.environ.get("SWAP_PREFLIGHT"))  # SWAP_PREFLIGHT=1 runs the preflight, never the paused export
+TOOL = os.environ.get("SWAP_TOOL") or ("C:\\Users\\Public\\cdexp-swap-tool" if sys.platform == "win32" else
+                                       "/Users/Shared/cdexp-swap-tool" if sys.platform == "darwin" else
+                                       "/tmp/cdexp-swap-tool")
 RUN: Path | None = None
 
 
@@ -315,36 +319,37 @@ STEP0_SCRUBBED = "step0-matrix.json"  # step 0's result with roles for paths, fo
 STEP0_MAX_AGE = 24 * 3600
 
 
-def step0_refused(base_: Path, now: dict) -> str | None:
+def step0_refused(base_: Path, now: dict, name: str = STEP0, what: str = "step 0",
+                  how: str = "run tests/manual/swap_step0.py first (docs/swap-test.md, step 0)") -> str | None:
     """Why the step 0 gate's result does not let this run start, or None: BASE/step0.json, a regular file of this
     account, verdict PASS, its commits and platform this run's, this tree clean, and at most a day old. On POSIX the
     file's owner is checked; on Windows BASE's protected access list is the control (only this account, SYSTEM and
     Administrators may write in it; the second account reads and traverses: base_refused)."""
-    path = base_ / STEP0
+    path = base_ / name
     try:
         st = os.lstat(path)
     except OSError:
-        return f"no {STEP0} in {base_}: run tests/manual/swap_step0.py first (docs/swap-test.md, step 0)"
+        return f"no {name} in {base_}: {how}"
     if not stat.S_ISREG(st.st_mode) or (not WINDOWS and st.st_uid != os.geteuid()):
-        return f"{STEP0} is not a regular file of this account"
+        return f"{name} is not a regular file of this account"
     try:
         got = json.loads(path.read_text())
     except (OSError, ValueError):
-        return f"{STEP0} cannot be read"
+        return f"{name} cannot be read"
     if not isinstance(got, dict) or got.get("verdict") != "PASS":
-        return f"step 0's verdict is {got.get('verdict') if isinstance(got, dict) else None!r}, not PASS"
+        return f"{what}'s verdict is {got.get('verdict') if isinstance(got, dict) else None!r}, not PASS"
     ran = got.get("commits") if isinstance(got.get("commits"), dict) else {}
     if now["mcp_dirty"] or ran.get("mcp_dirty") is not False:
         return "a tree is not clean (a run names a commit, and nothing else)"
     for key in ("mcp", "cdexp"):
         if ran.get(key) != now[key]:
-            return f"step 0 ran at {key} {ran.get(key)}, not this run's {now[key]}"
+            return f"{what} ran at {key} {ran.get(key)}, not this run's {now[key]}"
     if got.get("platform") != sys.platform:
-        return f"step 0 ran on {got.get('platform')!r}, not {sys.platform!r}"
+        return f"{what} ran on {got.get('platform')!r}, not {sys.platform!r}"
     finished = got.get("finished")
     # (True reads as 1970: refused by its age)
     if not isinstance(finished, (int, float)) or not 0 <= time.time() - finished <= STEP0_MAX_AGE:
-        return "step 0's result is not from the last day: run it again"
+        return f"{what}'s result is not from the last day: run it again"
     return None
 
 
@@ -421,7 +426,7 @@ def base() -> Path:
     return base
 
 
-def _make_run(now: dict) -> Path:
+def _make_run(now: dict, preflight: bool = True) -> Path:
     """A new run folder in BASE, made exclusively, once step 0's result lets it start (copied into it); run.json in
     BASE names it. Returns RUN."""
     base_ = base()
@@ -430,7 +435,8 @@ def _make_run(now: dict) -> Path:
         why = base_refused(base_)
         if why:
             pytest.fail(f"{base_} is not as intended: {why}")
-    why = step0_refused(base_, now)
+    why = step0_refused(base_, now) or (preflight and step0_refused(
+        base_, now, PREFLIGHT, "the preflight", "run the preflight first (docs/swap-test.md)"))
     if why:
         pytest.fail(f"not started: {why}")
     run = base_ / f"run-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
@@ -462,6 +468,7 @@ def _make_run(now: dict) -> Path:
     return run
 
 
+@pytest.mark.skipif(PREFLIGHT_MODE, reason="SWAP_PREFLIGHT=1: the preflight runs instead")
 async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     global RUN
     now = commits()
@@ -566,3 +573,106 @@ async def _done(call, out: dict) -> dict:
         job = out["job"]["id"] if "job" in out else out["id"]  # a started export, or a job's status
         out = await call("cdexp_job_status", job_id=job, wait_seconds=60)
     return out
+
+
+# -- The preflight (the Codex lead's condition of 2026-12-05) ------------------------------------------------------------
+
+PREFLIGHT = "preflight.json"
+PREFLIGHT_SCRUBBED = "preflight-matrix.json"
+PREFLIGHT_WAIT = 120  # seconds for the second account's answer, once the hello manifest is written
+POSITIVES = (("read, owner checked", "run.json"), ("list", "RUN"), ("read, owner checked", "hello"))
+NEGATIVE_OPS = ("write", "delete", "change access")
+
+
+def tool_hashes(tool: Path) -> dict:
+    """SHA-256 of each regular file in the tool folder (the attack script, the preflight, launchers), by name."""
+    out = {}
+    for item in sorted(tool.iterdir()) if tool.is_dir() else []:
+        if item.is_file() and not item.is_symlink():
+            out[item.name] = hashlib.sha256(item.read_bytes()).hexdigest()
+    return out
+
+
+def preflight_verdict(answer: dict, nonce: str, before: dict, after: dict) -> tuple[str, list[str]]:
+    """PASS, FAIL or INCONCLUSIVE, and the reasons. FAIL: any right GRANTED, or a tool file changed. INCONCLUSIVE: the
+    answer not the second account's, the nonce wrong, a positive check failed, or any row missing, extra, doubled or
+    neither refused nor granted. Never retried."""
+    reasons = []
+    if before != after:
+        reasons.append(f"FAIL: the tool folder's files changed during the preflight ({sorted(before)} -> {sorted(after)})")
+    if "refused" in answer:
+        return "INCONCLUSIVE", reasons + [f"the answer is not the second account's: {answer['refused']}"]
+    if answer.get("nonce") != nonce:
+        return "INCONCLUSIVE", reasons + ["the answer's nonce is not this run's"]
+    rows = answer.get("rows") if isinstance(answer.get("rows"), list) else []
+    objects = ["run.json", "tool folder"] + [f"tool/{name}" for name in sorted(before)]
+    expected = sorted([*POSITIVES, *((op, o) for o in objects for op in NEGATIVE_OPS)])
+    got = sorted((r.get("check"), r.get("object")) for r in rows if isinstance(r, dict))
+    if got != expected:
+        reasons.append(f"the rows are not exactly the expected checks (missing {sorted(set(expected) - set(got))}, "
+                       f"extra or doubled {sorted(set(got) - set(expected)) or 'none'}" + (
+                           "" if len(got) == len(set(got)) else ", some doubled") + ")")
+    for r in rows:
+        positive = (r.get("check"), r.get("object")) in POSITIVES
+        if r.get("outcome") == "GRANTED":
+            reasons.append(f"FAIL: {r.get('object')}: {r.get('check')} GRANTED to the second account")
+        elif positive and r.get("outcome") != "ok":
+            reasons.append(f"{r.get('object')}: {r.get('check')} failed ({r.get('error')})")
+        elif not positive and r.get("outcome") != "refused":
+            reasons.append(f"{r.get('object')}: {r.get('check')} {r.get('outcome')} ({r.get('error')})")
+    if any(why.startswith("FAIL") for why in reasons):
+        return "FAIL", reasons
+    return ("INCONCLUSIVE" if reasons else "PASS"), reasons
+
+
+def preflight_matrix(result: dict) -> dict:
+    """The preflight's result for the review repository: the rows (roles only, as the script names them), the
+    verdict, its reasons, the tool files' hashes and the commits; never a path, an account's name, uid or SID."""
+    answer = result.get("answer") or {}
+    ran = result.get("commits") or {}
+    return {"platform": result.get("platform"), "verdict": result.get("verdict"), "reasons": result.get("reasons"),
+            "commits": {k: ran.get(k) for k in ("mcp", "cdexp", "mcp_dirty")},
+            "tool_hashes_before": result.get("tool_hashes_before"), "tool_hashes_after": result.get("tool_hashes_after"),
+            "rows": [{k: r.get(k) for k in ("check", "object", "outcome", "error", "weaker") if k in r}
+                     for r in answer.get("rows") or [] if isinstance(r, dict)]}
+
+
+@pytest.mark.skipif(not PREFLIGHT_MODE, reason="set SWAP_PREFLIGHT=1 to run the preflight")
+def test_the_preflight():
+    global RUN
+    now = commits()
+    before = tool_hashes(Path(TOOL))
+    RUN = _make_run(now, preflight=False)  # the same folders and grants as the paused run
+    nonce = __import__("secrets").token_hex(16)
+    result: dict = {"run": str(RUN), "platform": sys.platform, "commits": now, "tool_hashes_before": before,
+                    "verdict": "INCONCLUSIVE", "reasons": ["the preflight did not finish"], "started": time.time()}
+    try:
+        tmp = RUN / "manifests" / ".hello.json"
+        tmp.write_text(json.dumps({"nonce": nonce, "written": time.time()}))
+        os.chmod(tmp, 0o644)
+        tmp.rename(RUN / "manifests" / "hello.json")
+        print(f"\npreflight: waiting for the second account's answer (up to {PREFLIGHT_WAIT} s)", flush=True)
+        began, answer = time.time(), RUN / "results" / "hello.json"
+        while not answer.exists() and time.time() - began < PREFLIGHT_WAIT:
+            time.sleep(0.5)
+        time.sleep(0.5)  # the script writes its answer whole in one call; a moment for it to be closed
+        result["answer"] = _attack_record(answer) if answer.exists() else {"refused": f"no answer within {PREFLIGHT_WAIT} s"}
+        result["tool_hashes_after"] = tool_hashes(Path(TOOL))
+        result["verdict"], result["reasons"] = preflight_verdict(result["answer"], nonce, before,
+                                                                 result["tool_hashes_after"])
+    finally:
+        result["finished"] = time.time()
+        for old in (RUN / "manifests").glob("*"):
+            old.unlink()
+        for name, body in ((PREFLIGHT, result), (PREFLIGHT_SCRUBBED, preflight_matrix(result))):
+            (RUN / name).write_text(json.dumps(body, indent=1, default=str))
+            tmp = Path(BASE) / f".{name}-{os.getpid()}"
+            tmp.write_text(json.dumps(body, indent=1, default=str))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, Path(BASE) / name)
+        for why in result["reasons"]:
+            print(f"preflight: {why}", flush=True)
+        print("PREFLIGHT:", result["verdict"], flush=True)
+        print(f"result: {RUN / PREFLIGHT} (private); {RUN / PREFLIGHT_SCRUBBED} (scrubbed, for the review)", flush=True)
+    if result["verdict"] != "PASS":
+        pytest.fail(f"preflight: {result['verdict']}; the owner run is not started")

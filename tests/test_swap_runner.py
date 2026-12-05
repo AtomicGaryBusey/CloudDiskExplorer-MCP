@@ -376,7 +376,7 @@ def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "WINDOWS", True)
     monkeypatch.setattr(harness, "base", lambda: tmp_path)
     monkeypatch.setattr(harness, "base_refused", lambda base: None)
-    monkeypatch.setattr(harness, "step0_refused", lambda base, now: None)
+    monkeypatch.setattr(harness, "step0_refused", lambda base, now, *gate: None)
     monkeypatch.setattr(harness, "_grant", lambda path, g, protect: grants.append((Path(path), g)))
     monkeypatch.setenv("USERNAME", "the-owner")
     (tmp_path / harness.STEP0).write_text("{}")
@@ -385,3 +385,124 @@ def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
     # and this account reads the results the second account makes (OWNER RIGHTS there is the file's owner, not us)
     assert (run / "results", [f"{harness.ACCOUNT}:(OI)(CI)M", "the-owner:(OI)(CI)F"]) in grants
     assert json.loads((tmp_path / "run.json").read_text())["run"].startswith("run-")
+
+
+# -- The preflight: the real second account's access, checked before an owner run (the Codex lead, 2026-12-05) --------
+
+import swap_preflight as preflight  # noqa: E402
+
+TOOL_FILES = {"swap_attacker.py": "a" * 64, "run.cmd": "b" * 64}
+
+
+def _rows(**outcome):
+    rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.POSITIVES]
+    for o in ["run.json", "tool folder", *(f"tool/{n}" for n in sorted(TOOL_FILES))]:
+        rows += [{"check": op, "object": o, "outcome": outcome.get(f"{op}:{o}", "refused"), "error": 5}
+                 for op in harness.NEGATIVE_OPS]
+    return rows
+
+
+def test_the_preflight_passes_only_on_exactly_its_checks_each_as_expected():
+    ok = {"nonce": "n", "rows": _rows()}
+    assert harness.preflight_verdict(ok, "n", TOOL_FILES, TOOL_FILES) == ("PASS", [])
+    verdict, why = harness.preflight_verdict({"nonce": "n", "rows": _rows(**{"write:run.json": "GRANTED"})}, "n",
+                                             TOOL_FILES, TOOL_FILES)
+    assert verdict == "FAIL" and "run.json: write GRANTED" in why[0]
+    changed = dict(TOOL_FILES, **{"run.cmd": "c" * 64})
+    assert harness.preflight_verdict(ok, "n", TOOL_FILES, changed)[0] == "FAIL"
+    assert harness.preflight_verdict(ok, "other", TOOL_FILES, TOOL_FILES)[0] == "INCONCLUSIVE"
+    assert harness.preflight_verdict({"refused": "owned by uid 1"}, "n", TOOL_FILES, TOOL_FILES) == (
+        "INCONCLUSIVE", ["the answer is not the second account's: owned by uid 1"])
+    assert harness.preflight_verdict({"nonce": "n", "rows": _rows()[:-1]}, "n", TOOL_FILES, TOOL_FILES)[0] == \
+        "INCONCLUSIVE"
+    assert harness.preflight_verdict({"nonce": "n", "rows": _rows() + _rows()[:1]}, "n", TOOL_FILES,
+                                     TOOL_FILES)[0] == "INCONCLUSIVE"
+    failed = _rows()
+    failed[1] = dict(failed[1], outcome="failed", error="EACCES")  # the second account could not list RUN
+    assert harness.preflight_verdict({"nonce": "n", "rows": failed}, "n", TOOL_FILES, TOOL_FILES)[0] == "INCONCLUSIVE"
+    odd = _rows(**{"delete:tool folder": "inconclusive"})
+    assert harness.preflight_verdict({"nonce": "n", "rows": odd}, "n", TOOL_FILES, TOOL_FILES)[0] == "INCONCLUSIVE"
+
+
+def test_the_preflight_matrix_holds_roles_and_hashes_never_a_path_or_account():
+    result = {"platform": "win32", "verdict": "PASS", "reasons": [], "run": "C:\\\\Users\\\\Public\\\\x\\\\run-1",
+              "commits": dict(NOW, cdexp_src="/Users/secret-user/x"), "tool_hashes_before": TOOL_FILES,
+              "tool_hashes_after": TOOL_FILES, "answer": {"uid": 506, "nonce": "n", "rows": _rows()}}
+    words = json.dumps(harness.preflight_matrix(result))
+    assert "secret-user" not in words and "run-1" not in words and "506" not in words and '"n"' not in words
+    assert harness.preflight_matrix(result)["commits"] == {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False}
+
+
+def test_the_real_run_needs_a_passing_preflight_of_its_own_commits(tmp_path):
+    gate = lambda: harness.step0_refused(tmp_path, NOW, harness.PREFLIGHT, "the preflight", "run it")  # noqa: E731
+    assert gate() == f"no {harness.PREFLIGHT} in {tmp_path}: run it"
+    result = {"platform": sys.platform, "commits": dict(NOW), "verdict": "PASS", "finished": __import__("time").time()}
+    (tmp_path / harness.PREFLIGHT).write_text(json.dumps(result))
+    assert gate() is None
+    (tmp_path / harness.PREFLIGHT).write_text(json.dumps(dict(result, verdict="FAIL")))
+    assert gate() == "the preflight's verdict is 'FAIL', not PASS"
+    (tmp_path / harness.PREFLIGHT).write_text(json.dumps(dict(result, commits=dict(NOW, mcp="c" * 40))))
+    assert gate().startswith("the preflight ran at mcp")
+
+
+@POSIX_ONLY
+def test_the_negative_checks_ask_and_never_use(tmp_path):
+    mine = tmp_path / "mine.txt"
+    mine.write_bytes(b"x")
+    for op, right in preflight.NEGATIVES:  # this account owns it: every right granted, the file unchanged
+        assert preflight.negative(str(mine), op, right)[0] == "GRANTED"
+    assert mine.read_bytes() == b"x" and oct(mine.stat().st_mode & 0o777) != "0o0"
+    if os.geteuid() != 0:  # a file of root's in a folder of root's: every right refused
+        for op, right in preflight.NEGATIVES:
+            assert preflight.negative("/usr/bin/true", op, right)[0] == "refused", op
+    (tmp_path / "link").symlink_to(mine)
+    for op, right in preflight.NEGATIVES:  # a link is never judged, whatever the right
+        assert preflight.negative(str(tmp_path / "link"), op, right)[:2] == ("inconclusive", "a link")
+
+
+@POSIX_ONLY
+def test_the_preflight_script_answers_with_its_rows(tmp_path, monkeypatch):
+    base, tool = tmp_path / "base", tmp_path / "tool"
+    run = base / "run-1"
+    for folder in (run / "manifests", run / "results", tool):
+        folder.mkdir(parents=True)
+    (tool / "swap_attacker.py").write_text("x")
+    import time as clock
+    later = clock.time() + 5
+    (base / "run.json").write_text(json.dumps({"run": "run-1", "written": later}))
+    (run / "manifests" / "hello.json").write_text(json.dumps({"nonce": "abc", "written": later}))
+    assert preflight.main(str(base), str(tool)) == 0
+    answer = json.loads((run / "results" / "hello.json").read_text())
+    assert answer["nonce"] == "abc"
+    assert [(r["check"], r["object"]) for r in answer["rows"][:3]] == list(harness.POSITIVES)
+    assert {r["object"] for r in answer["rows"][3:]} == {"run.json", "tool folder", "tool/swap_attacker.py"}
+    assert all(r["outcome"] == "ok" for r in answer["rows"][:3])
+
+
+def test_the_preflight_script_starts_no_program():
+    import ast
+    tree = ast.parse(Path(preflight.__file__).read_text())
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+                for a in n.names} | {n.module.split(".")[0] for n in ast.walk(tree)
+                                     if isinstance(n, ast.ImportFrom) and n.module}
+    assert not imported & {"subprocess", "pty", "multiprocessing", "shutil"}
+    called = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert not called & {"system", "popen", "spawnv", "spawnl", "execv", "execl", "startfile"}
+
+
+def test_the_real_run_will_not_start_without_the_preflight(tmp_path, monkeypatch):
+    import time as clock
+    passed = {"platform": sys.platform, "commits": dict(NOW), "verdict": "PASS", "finished": clock.time()}
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    bases = {name: tmp_path / name for name in ("none", "own", "both")}  # a run's name is per second: one base each
+    for name, base in bases.items():
+        base.mkdir()
+        (base / harness.STEP0).write_text(json.dumps(passed))
+    (bases["both"] / harness.PREFLIGHT).write_text(json.dumps(passed))
+    monkeypatch.setattr(harness, "base", lambda: bases["none"])
+    with pytest.raises(pytest.fail.Exception, match="no preflight.json"):
+        harness._make_run(NOW)
+    monkeypatch.setattr(harness, "base", lambda: bases["own"])
+    assert harness._make_run(NOW, preflight=False).name.startswith("run-")  # the preflight's own run needs none
+    monkeypatch.setattr(harness, "base", lambda: bases["both"])
+    assert harness._make_run(NOW).name.startswith("run-")

@@ -69,23 +69,55 @@ and the marker), or it is not used.
    clean tree from the last day, and copies it into RUN beside record.json. (The Mac's first step 0, on 2026-12-04,
    called the check functions directly and so missed what Linux's export through the server found: an export's
    folder made under a writable parent before the refusal, fixed in 81c87f3. Step 0 is this command now.)
-1. **Engineer:** make a folder of your own for the attacker script, failing if the name is taken (macOS:
+1. **Engineer:** make a folder of your own for the scripts, failing if the name is taken (macOS:
    `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
-   `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it. Send the owner the
-   step 3 command with the paths filled in.
-2. **Owner:** make the account, named `cdexptest`.
-3. **Owner:** run the one command; it waits up to 30 minutes for the engineer's harness:
-   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Linux: `sudo -u cdexptest /usr/bin/python3 -I -u /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
-     (PYTHON: the full path of a Python the account can run; runas asks for the new account's password and gives no
-     console, so the output goes to the file.)
-4. **Engineer:** within those 30 minutes, run
+   `C:\Users\Public\cdexp-swap-tool`, made new), and put into it the commit's own bytes of
+   `tests/manual/swap_attacker.py` and `tests/manual/swap_preflight.py`, from `git show COMMIT:PATH` (a checkout can
+   differ: Git for Windows' autocrlf, x64 2026-12-05). Record each file's sha256. Windows: protect the folder so the
+   second account can only read and run (`icacls DIR /inheritance:r /grant:r "YOU:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
+   "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"`; Public's inherited list gives every interactive account
+   Modify), and write two one-line launchers there, so no command is pasted across lines:
+   - `preflight.cmd`: `@PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_preflight.py C:\Users\Public\cdexp-swap C:\Users\Public\cdexp-swap-tool > C:\Users\Public\Documents\swap-preflight.txt 2>&1`
+   - `run.cmd`: `@PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\Documents\swap-attacker.txt 2>&1`
+
+   (PYTHON: the full path of an all-users Python the account can run.) Record their sha256 and the folder's SDDL.
+2. **Owner:** make the account, named `cdexptest`, a standard user (Windows: `net user cdexptest * /add` from an
+   administrator prompt; the engineer records `net user cdexptest`'s groups). On Linux, check its uid is not one a
+   running container uses. **Engineer:** check that no process of that account is running.
+3. **The preflight (the Codex lead's condition of 2026-12-05), before any owner run.** The owner starts it as the
+   second account, in the foreground, with `sudo -v` first on macOS and Linux:
+   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_preflight.py /Users/Shared/cdexp-swap /Users/Shared/cdexp-swap-tool`
+   - Linux: the same with `/tmp/cdexp-swap-tool` and `/tmp/cdexp-swap`
+   - Windows: `runas /user:cdexptest C:\Users\Public\cdexp-swap-tool\preflight.cmd`
+
+   Then the engineer runs `SWAP_RUN=1 SWAP_PREFLIGHT=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s
+   tests/manual/swap_paused.py`. It makes a run exactly as the paused run does (the same folders and grants), writes
+   a hello manifest with a nonce, and waits up to 2 minutes for the second account's answer. The script checks
+   everything the run will need (run.json and the manifest read, their owners checked on the handle; RUN listed; its
+   answer created in results) and asks, without using it, for every right it must not have (write, delete, change
+   access) on run.json, the tool folder and each file in it. The harness reads the answer on one handle (owner the
+   second account, the nonce its own), re-hashes the tool files, prints `PREFLIGHT: PASS`, `FAIL` (a right granted,
+   or a tool file changed) or `INCONCLUSIVE`, and writes `BASE/preflight.json` and a scrubbed `preflight-matrix.json`
+   (roles only) whatever happens. It never exports. **Anything but PASS stops the sequence.** The paused run refuses
+   to start without a passing preflight.json of the same commits, platform and clean tree from the last day.
+4. **Owner:** start the attacker as the second account, in the foreground (never with a trailing `&`), after `sudo -v`
+   on macOS and Linux, before the engineer starts the harness: the attacker acts only on a run started after it.
+   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap 2>&1 | tee /tmp/swap-attacker.txt`
+   - Linux: the same with `/tmp/cdexp-swap-tool` and `/tmp/cdexp-swap`
+   - Windows: `runas /user:cdexptest C:\Users\Public\cdexp-swap-tool\run.cmd` (a window opens and stays blank while
+     it waits; the engineer sees it start: the output file owned by cdexptest, and a python.exe of that account whose
+     command line names swap_attacker.py)
+5. **Engineer:** within 30 minutes, run
    `SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
-   (with cdexp's test checkout set, as for the suite). It pauses twice, then prints RESULT and the record's path.
-5. **Engineer:** send the MCP principal `RUN/record.json`, the attacker's output file and the harness's output. On
-   FAIL or INCONCLUSIVE leave RUN in place until the principal has seen it.
-6. **Owner:** delete the account. **Engineer:** delete the copied script; delete RUN only after the MCP principal has
+   (with cdexp's test checkout set, as for the suite). It pauses twice, then prints RESULT and the record's path. The
+   harness's verdict is the one of record; the attacker's printed verdict sits in a file other accounts may change.
+6. **Engineer:** send the MCP principal `RUN/record.json`'s sha256, matrix.json, the attacker's output file and the
+   harness's output. On FAIL or INCONCLUSIVE leave RUN in place until the principal has seen it.
+7. **Owner:** delete the account. **Engineer:** delete the tool folder; delete RUN only after the MCP principal has
    confirmed having record.json and matrix.json (links and junctions first, without following them).
+
+A stand-in run (the owner's own account playing the second one) cannot rehearse access faults: every right is its
+own. The Windows reruns of 2026-12-05 found two (run.json not readable by the second account; results not readable by
+the harness), each from a real second account.
 
 A platform where the paused test cannot be run safely is reported as "not run", with the reason.
