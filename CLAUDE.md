@@ -369,7 +369,9 @@ others remove or re-own what it holds (Windows). C:\Users\Public was checked by 
 modify-and-delete-child grants to INTERACTIVE are inherit-only, so an existing BASE or tool folder there cannot be
 removed through it. 30 mutants, all killed after seven got cases. These change only tests/manual, docs and tests;
 main gets them after the sequence. The owner chose (pop-up, 2026-12-05) to deploy mcp-stable-20261204c after the
-Windows runs. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+Windows runs. RTX's full suite at main (225424e, cdexp ae389017): 7,060 passed, 67 skipped, 0 failed; its one warning was
+test_the_windows_security_attempts_work_on_a_present_object leaving a folder only an elevated delete removes (the
+owner or list it set locked this account out): the test now grants this account full control back in a finally. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

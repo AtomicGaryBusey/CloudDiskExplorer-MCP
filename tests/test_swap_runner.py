@@ -233,7 +233,12 @@ def test_the_windows_security_attempts_work_on_a_present_object(tmp_path, operat
     # takes ownership of (and rewrites the DACL of) an object that is there, and the call must succeed, not error.
     target = tmp_path / "present"
     target.mkdir()
-    attacker.operation(operation, str(target), "dir")()  # raises on any failure
+    try:
+        attacker.operation(operation, str(target), "dir")()  # raises on any failure
+    finally:  # RTX: the new owner or list locked this account out, and pytest left an undeletable folder per run
+        import subprocess
+        from clouddiskexplorer_mcp import winfs
+        subprocess.run(["icacls", str(target), "/grant", f"*{winfs.user_sid()}:(OI)(CI)F"], capture_output=True)
 
 
 def test_the_attacker_starts_no_program():
