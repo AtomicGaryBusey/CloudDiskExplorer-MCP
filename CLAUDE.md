@@ -316,7 +316,17 @@ with neither lchmod nor O_PATH fails closed (NotImplementedError, recorded incon
 Mac os.chmod is in supports_follow_symlinks under /usr/bin/python3 3.9.6 and the suite's 3.13). H1: a wrong answer
 (time, file or byte offset) is WRONG ANSWER, never a PASS (the review of round 1); round 1's twelve all had the right
 answer. The round's harness was 22a0e9c; its transcripts are private, in
-~/CloudDiskExplorer-evaldata/runs/h1-20261204-r1. Tests for both; 3 mutants, all killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+~/CloudDiskExplorer-evaldata/runs/h1-20261204-r1. Tests for both; 3 mutants, all killed. The Codex review of 93f85a7 (the
+Mac go stands): test_chmod_with_no_safe_form_fails_closed is POSIX-only (Windows' required() has no chmod; it failed
+there, and the Windows hosts had run the runner's tests at 22a0e9c, before it existed); the joined refusal test holds
+each export endpoint refused because export is off, and each case write because case writing is. A6 and an actual
+agent refusal stay untested. Test-only; the attacker unchanged. **ZGX's step 0 (2026-12-05): a private root holding a writable child
+named as the export's parent was refused only after the root's log folder, the export's folder and its log were made
+inside it.** Now `_parents_private` checks every existing part of the agent's folder before anything is made (the
+root's log folder included), in cdexp_export and cdexp_export_range; _new_folder still checks the made folder after.
+A test for each tool: refused naming the reason, nothing new under the root. 3 mutants, all killed. The Mac's
+cross-account run (93f85a7, PASS) is unaffected: its parents were private. (A pinned suite run was stopped and not
+used: server.py was edited while it ran.) macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

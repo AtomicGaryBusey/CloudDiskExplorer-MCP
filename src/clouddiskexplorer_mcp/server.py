@@ -16244,6 +16244,15 @@ async def _export_result(job_id: str, wait_seconds: float) -> dict[str, Any] | N
     return task.result()
 
 
+def _parents_private(base: Path, folder: str) -> None:
+    """Before anything is made (the root's log folder included): every part of the agent's folder that exists already
+    must be private like the root (ZGX's step 0 of the swap test, 2026-12-05: a writable child named as the export's
+    parent was refused only after the export's folder and log were made inside it). Parts not there yet are made here,
+    private, and checked again by _new_folder."""
+    if folder:
+        export._private(base, [folder])
+
+
 def _new_folder(base: Path, folder: str, disk: str, volume: str,
                 make: Callable[[Path, str], Any] = export.folder) -> Any:
     made = _make_folder(base, folder, disk, volume, make)
@@ -16317,6 +16326,7 @@ async def cdexp_export(
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")
     try:
         base = export.root()
+        await asyncio.to_thread(_parents_private, base, folder)
         everything = await asyncio.to_thread(export.root_log, base)
         target = await asyncio.to_thread(_new_folder, base, folder, disk, volume)
     except export.ExportError as exc:
@@ -16456,6 +16466,7 @@ async def cdexp_export_range(
     about = await _export_header(disk, volume)
     try:
         export.room_for(base, total if runs_given or size is None else min(total, size - start))
+        await asyncio.to_thread(_parents_private, base, folder)
         everything = await asyncio.to_thread(export.root_log, base)
         target, folder_fd = await _to_end(_new_folder, base, folder, disk, volume or "disk", export.open_folder,
                                           undo=lambda made: export.close_dir(made[1]))

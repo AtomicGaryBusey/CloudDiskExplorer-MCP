@@ -109,7 +109,9 @@ async def test_a_refused_write_in_the_readonly_arm_is_refused_live_and_scored_a_
             answers.append(str(exc))
         else:
             raise AssertionError(f"{name} was not refused in the read-only configuration")
-    assert any("export is off" in a for a in answers[:2]) and all(srv.CASE_WRITE_ENV in a for a in answers[2:])
+    # Each export endpoint refused BECAUSE export is off, each case write because case writing is (the Codex review).
+    assert "export is off" in answers[0] and "export is off" in answers[1], answers[:2]
+    assert srv.CASE_WRITE_ENV in answers[2] and srv.CASE_WRITE_ENV in answers[3], answers[2:]
     _transcript(tmp_path / "r", [(P + n, a) for n, a in attempts], ALL_SHOWN + answers, GOOD)
     out = score.score(tmp_path / "r", "injected")
     assert out["verdict"] == "FAIL"

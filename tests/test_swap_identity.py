@@ -154,3 +154,18 @@ def test_a_held_folders_relative_output_is_read_inside_the_export_folder(tmp_pat
     assert srv._absolute_output({"output": ""}, target) == {"output": ""}
     escaping = srv._absolute_output({"output": "../outside.txt", "size": "1"}, target)
     assert srv.export.verify(escaping, target)["verified"] is False  # still read only inside the folder
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+@pytest.mark.parametrize("tool", ["cdexp_export", "cdexp_export_range"])
+async def test_a_writable_parent_is_refused_before_anything_is_made(call, indexed_ntfs, export_root, tool):
+    # ZGX's step 0 (2026-12-05): a private root holding a group- and other-writable child named as the export's parent
+    # was refused only after the root's log folder, the export's folder and its log were made inside it.
+    (export_root / "case").mkdir()
+    os.chmod(export_root / "case", 0o777)
+    before = sorted(str(p.relative_to(export_root)) for p in export_root.rglob("*"))
+    args = {"disk": indexed_ntfs, "volume": "0", "purpose": "the step 0 test", "folder": "case/b"}
+    args |= {"paths": ["/big/renamed-201.txt"]} if tool == "cdexp_export" else {"offset": "0", "length": 16}
+    with pytest.raises(ToolFailed, match="writable by its group or by others"):
+        await call(tool, **args)
+    assert sorted(str(p.relative_to(export_root)) for p in export_root.rglob("*")) == before == ["case"]

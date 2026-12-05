@@ -268,6 +268,7 @@ def test_chmod_on_linux_goes_through_the_target_itself(tmp_path):
     assert oct(outside.stat().st_mode & 0o777) == "0o700"
 
 
+@POSIX_ONLY  # chmod is a POSIX operation: Windows' required() has none (the Codex review of 93f85a7)
 def test_chmod_with_no_safe_form_fails_closed(tmp_path, monkeypatch):
     # The Codex review of 22a0e9c: no platform may fall through to a chmod that could follow a link.
     monkeypatch.setattr(attacker.os, "supports_follow_symlinks", set())
