@@ -159,7 +159,9 @@ class Context:
         request = REQUEST(MAXIMUM_ALLOWED, None, None, 0, None)
         if not z.AuthzAccessCheck(0, self.ctx, ctypes.byref(request), None, sd, None, 0, ctypes.byref(reply), None):
             raise OSError(ctypes.get_last_error(), "AuthzAccessCheck")
-        if error.value:  # the per-result error (the Codex lead's review of 0500fb8): never read as no rights
+        if error.value == 5 and mask.value == 0:  # MAXIMUM_ALLOWED with nothing granted: AuthzAccessCheck's own answer
+            return 0  # (x64's self-tests of 96334ee: a guest's file it cannot touch had read as not computable)
+        if error.value:  # any other per-result error (the Codex lead's review of 0500fb8): never read as no rights
             raise OSError(error.value, f"AuthzAccessCheck's result for {path}")
         return mask.value
 

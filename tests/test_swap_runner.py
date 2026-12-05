@@ -427,7 +427,8 @@ def _answer(nonce="n", tool="/t", sha="s" * 64, files=("swap_attacker.py",), **c
     return answer
 
 
-def test_the_handshake_verdict_needs_every_check_and_every_probe_refused(tmp_path):
+def test_the_handshake_verdict_needs_every_check_and_every_probe_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(harness, "WINDOWS", False)  # POSIX rows on every host (x64's self-tests of 96334ee)
     tool, sha = str(tmp_path), "s" * 64
     verdict = lambda answer: harness.handshake_verdict(answer, "n", sha, tool)  # noqa: E731
     assert verdict(_answer(tool=tool)) == ("PASS", None)
@@ -803,6 +804,7 @@ def test_the_probes_answer_every_expected_right_and_refuse_where_this_account_ho
     assert (base / "run.json").read_text() == "{}"  # asked, never used
 
 
+@POSIX_ONLY  # it runs the POSIX branch (x64's self-tests of 96334ee: os.geteuid, and run.json's mode bits)
 def test_the_real_run_needs_a_passing_rehearsal_of_its_own_commits(tmp_path, monkeypatch):
     import time as clock
     passed = {"platform": sys.platform, "commits": dict(NOW), "verdict": "PASS", "finished": clock.time()}
@@ -880,7 +882,8 @@ def test_the_windows_probe_asks_exactly_one_right_with_no_synchronize(tmp_path):
                    capture_output=True)
     assert attacker._nt_probe(str(system_only), 0x2) == ("refused", "0xc0000022")
     assert attacker._nt_probe(str(tmp_path / "gone"), 0x2)[0] == "inconclusive"
-    assert mine.read_text() == "x" and system_only.read_text() == "x"  # asked, never used
+    # asked, never used (x64's self-tests of 96334ee: the owner cannot read a SYSTEM-only file back, so its size)
+    assert mine.read_text() == "x" and os.stat(system_only).st_size == 1
 
 
 @POSIX_ONLY
@@ -1049,7 +1052,8 @@ def test_a_duplicate_or_missing_windows_row_is_not_exactly_the_expected_ones(mon
             "the probe rows are not exactly the expected ones"
 
 
-def test_a_posix_row_is_checked_too(tmp_path):
+def test_a_posix_row_is_checked_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(harness, "WINDOWS", False)  # on every host (x64's self-tests of 96334ee)
     tool = str(tmp_path)
     ok = _answer(tool=tool)
     bad = [dict(r, nt=["refused", "x"]) if r is ok["probes"][0] else r for r in ok["probes"]]
