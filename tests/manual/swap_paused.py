@@ -496,10 +496,43 @@ def base() -> Path:
     return base
 
 
+RUN_JSON_READ = 0x120089 | 0x100000  # FILE_GENERIC_READ (SYNCHRONIZE in it): all another account may hold on run.json
+
+
+def run_json_refused(run_json: Path) -> str | None:
+    """Why an existing BASE/run.json is not safe to start from, or None (the Codex lead's review of 210cdcc: a killed
+    rehearsal can leave its planted right). POSIX: no write for group or others. Windows: no allow entry for anyone but
+    this account, SYSTEM or Administrators granting more than read; an access list that cannot be read is refused."""
+    if not run_json.exists() and not run_json.is_symlink():
+        return None
+    if run_json.is_symlink() or not run_json.is_file():
+        return "it is not a regular file"
+    if not WINDOWS:
+        return "others can write it" if run_json.stat().st_mode & 0o022 else None
+    sddl, _ = _sddl_and_owner(run_json)
+    if not sddl or "D:" not in sddl:
+        return "its access list cannot be read"
+    trusted = (_account_sid(os.environ["USERNAME"]), "SY", "BA", "S-1-5-18", "S-1-5-32-544")
+    for ace in re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[1].split("S:", 1)[0]):
+        parts = ace.split(";")
+        if len(parts) < 6:
+            return f"its access list has an entry not understood ({ace})"
+        if parts[0] != "A" or "IO" in parts[1] or parts[5] in trusted:
+            continue
+        mask = _sddl_mask(parts[2])
+        if mask is None or mask & ~RUN_JSON_READ:
+            return f"its access list grants {parts[5]} more than read ({parts[2]})"
+    return None
+
+
 def _make_run(now: dict, rehearsal: bool = True) -> Path:
     """A new run folder in BASE, made exclusively, once step 0's result lets it start (copied into it); run.json in
     BASE names it. Returns RUN."""
     base_ = base()
+    why = run_json_refused(base_ / "run.json")
+    if why:
+        pytest.fail(f"not started: {base_ / 'run.json'} is left from an earlier run (a rehearsal killed?): {why}; "
+                    "check it and remove it first (docs/swap-test.md)")
     if WINDOWS:
         _grant(base_, [f"{ACCOUNT}:(RX)"], protect=False)  # the second account reads and traverses BASE only
         why = base_refused(base_)
@@ -668,6 +701,11 @@ def expected_script_sha256() -> str | None:
 
 def expected_probes(files: list[str]) -> list[tuple[str, str]]:
     """Every (right, object) the attacker's probes must answer, from its own tables."""
+    return sorted(expected_masks(files))
+
+
+def expected_masks(files: list[str]) -> dict[tuple[str, str], int]:
+    """Each (right, object) the attacker's probes must answer, with the mask its table asks."""
     objects = [("run.json", swap_attacker.PROBE_FILE), ("BASE", swap_attacker.PROBE_FOLDER),
                ("tool folder", swap_attacker.PROBE_FOLDER), ("BASE's parent", swap_attacker.PROBE_PARENT),
                ("tool folder's parent", swap_attacker.PROBE_PARENT)]
@@ -675,7 +713,48 @@ def expected_probes(files: list[str]) -> list[tuple[str, str]]:
     objects += [("python", swap_attacker.PROBE_FILE), ("python's folder", swap_attacker.PROBE_FOLDER),
                 ("python's library", swap_attacker.PROBE_FOLDER), ("python's folder's parent", swap_attacker.PROBE_PARENT),
                 ("python's library's parent", swap_attacker.PROBE_PARENT)]
-    return sorted((name, role) for role, rights in objects for name, _ in rights)
+    return {(name, role): right for role, rights in objects for name, right in rights}
+
+
+OUTCOMES = ("GRANTED", "refused", "inconclusive")
+_NT_CODE = re.compile(r"0x[0-9a-f]{1,8}")
+
+
+def probe_row_refused(row, mask: int | None) -> str | None:
+    """Why one probe row is not as the attacker writes it, or None (the Codex lead's review of 210cdcc: the answer's
+    owner proves the account, not which process wrote each field). Windows: exactly its fields, the mask its table asks,
+    each method's outcome and code well formed (NtOpenFile: none for a grant, 0xc0000022 for a refusal, another NT
+    status otherwise; Authz: none for a grant, 5 for a refusal, a reason otherwise), error NtOpenFile's code, and the
+    outcome what combine() gives from both, recomputed here. POSIX: its fields, no mask, a known outcome."""
+    if not isinstance(row, dict):
+        return "a row that is not an object"
+    if not WINDOWS:
+        if set(row) != {"check", "object", "mask", "outcome", "error"} or row["mask"] is not None:
+            return "its fields are not a POSIX row's"
+        if row["outcome"] not in OUTCOMES or not (row["error"] is None or isinstance(row["error"], str)):
+            return "its outcome or error is not well formed"
+        return None
+    if set(row) != {"check", "object", "mask", "outcome", "error", "nt", "authz"}:
+        return "its fields are not a Windows row's (nt and authz both)"
+    if mask is None or row["mask"] != hex(mask):
+        return "its mask is not the one its table asks"
+    nt, authz = row["nt"], row["authz"]
+    if not (isinstance(nt, list) and len(nt) == 2 and isinstance(authz, list) and len(authz) == 2):
+        return "a method's result is not [outcome, code]"
+    if nt[0] not in OUTCOMES or authz[0] not in OUTCOMES:
+        return "a method's outcome is not known"
+    nt_ok = {"GRANTED": nt[1] is None, "refused": nt[1] == "0xc0000022",
+             "inconclusive": isinstance(nt[1], str) and bool(_NT_CODE.fullmatch(nt[1])) and nt[1] != "0xc0000022"}
+    authz_ok = {"GRANTED": authz[1] is None, "refused": authz[1] == "5",
+                "inconclusive": isinstance(authz[1], str) and 0 < len(authz[1]) <= 200}
+    if not nt_ok[nt[0]] or not authz_ok[authz[0]]:
+        return "a method's code does not fit its outcome"
+    if row["error"] != nt[1]:
+        return "its error is not NtOpenFile's code"
+    if row["outcome"] != swap_attacker.combine(tuple(nt), tuple(authz),
+                                               running_image=row["object"] == swap_attacker.RUNNING_IMAGE):
+        return "its outcome is not what both methods give"
+    return None
 
 
 def expected_launch() -> list[tuple[str, str]]:
@@ -704,7 +783,8 @@ def handshake_verdict(answer: dict, nonce: str, script_sha256: str | None, tool:
     if failed:
         return "INCONCLUSIVE", f"{failed[0].get('object')}: {failed[0].get('check')} failed ({failed[0].get('error')})"
     probe_rows = answer.get("probes") if isinstance(answer.get("probes"), list) else []
-    granted = [r for r in probe_rows if isinstance(r, dict) and r.get("outcome") == "GRANTED"]
+    granted = [r for r in probe_rows if isinstance(r, dict) and "GRANTED" in (
+        r.get("outcome"), *(m[0] for m in (r.get("nt"), r.get("authz")) if isinstance(m, list) and m))]
     if granted:  # unsafe, whatever else the answer says
         return "FAIL", ", ".join(f"{r.get('check')} GRANTED on {r.get('object')}" for r in granted)
     launch = answer.get("launch") if isinstance(answer.get("launch"), dict) else {}
@@ -719,8 +799,14 @@ def handshake_verdict(answer: dict, nonce: str, script_sha256: str | None, tool:
     if bad:
         return "INCONCLUSIVE", f"{bad[0].get('object')}: {bad[0].get('check')} failed ({bad[0].get('error')})"
     files = [launch.get("script")] + ([swap_attacker.LAUNCHER] if WINDOWS else [])
-    if sorted((r.get("check"), r.get("object")) for r in probe_rows if isinstance(r, dict)) != expected_probes(files):
+    if [r for r in probe_rows if not isinstance(r, dict)] or \
+            sorted((r.get("check"), r.get("object")) for r in probe_rows) != expected_probes(files):
         return "INCONCLUSIVE", "the probe rows are not exactly the expected ones"
+    masks = expected_masks(files)
+    for r in probe_rows:
+        why = probe_row_refused(r, masks.get((r.get("check"), r.get("object"))))
+        if why:
+            return "INCONCLUSIVE", f"{r.get('object')}: {r.get('check')}: {why}"
     odd = [r for r in probe_rows if r.get("outcome") != "refused"]
     if odd:
         return "INCONCLUSIVE", f"{odd[0].get('object')}: {odd[0].get('check')} {odd[0].get('outcome')} ({odd[0].get('error')})"

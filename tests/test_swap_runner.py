@@ -414,8 +414,13 @@ def _answer(nonce="n", tool="/t", sha="s" * 64, files=("swap_attacker.py",), **c
     rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.HANDSHAKE_ROWS]
     launch_rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.expected_launch()]
     names = list(files) + ([attacker.LAUNCHER] if harness.WINDOWS else [])
-    probes = [{"check": c, "object": o, "outcome": "refused", "error": "0xc0000022"}
-              for c, o in harness.expected_probes(names)]
+    if harness.WINDOWS:
+        probes = [{"check": c, "object": o, "mask": hex(m), "outcome": "refused", "error": "0xc0000022",
+                   "nt": ["refused", "0xc0000022"], "authz": ["refused", "5"]}
+                  for (c, o), m in sorted(harness.expected_masks(names).items())]
+    else:
+        probes = [{"check": c, "object": o, "mask": None, "outcome": "refused", "error": None}
+                  for c, o in harness.expected_probes(names)]
     answer = {"nonce": nonce, "rows": rows, "launch": {"tool": tool, "script": files[0], "script_sha256": sha},
               "launch_rows": launch_rows, "probes": probes}
     answer.update(changes)
@@ -976,3 +981,137 @@ def test_authz_from_this_process_token_agrees_with_its_own_opens(tmp_path):
     rows = attacker.probes(str(tmp_path), str(tmp_path), [])
     assert all({"nt", "authz"} <= set(r) for r in rows)
     assert all(r["outcome"] == attacker.combine(tuple(r["nt"]), tuple(r["authz"])) for r in rows)
+
+
+def test_the_nt_name_has_one_backslash_each_side_of_the_question_marks():
+    # The Codex lead's reviewer, 210cdcc: "\\\\??\\\\" gave six characters, an invalid NT name (0xc0000033).
+    assert attacker._nt_name("C:\\x\\y") == "\\??\\C:\\x\\y"
+    assert [ord(c) for c in attacker._nt_name("C:\\x")[:4]] == [92, 63, 63, 92]
+    assert attacker._nt_name("\\\\srv\\share\\f") == "\\??\\UNC\\srv\\share\\f"
+    assert attacker._nt_name("\\\\?\\C:\\long") == "\\??\\C:\\long"
+    assert attacker._nt_name("\\\\.\\C:\\d") == "\\??\\C:\\d"
+
+
+def test_only_the_running_interpreter_lets_authz_decide_a_sharing_violation():
+    sharing, refused, granted = ("inconclusive", "0xc0000043"), ("refused", "5"), ("GRANTED", None)
+    assert attacker.combine(sharing, refused, running_image=True) == "refused"
+    assert attacker.combine(sharing, granted, running_image=True) == "GRANTED"
+    assert attacker.combine(sharing, ("inconclusive", "x"), running_image=True) == "inconclusive"
+    assert attacker.combine(sharing, refused) == "inconclusive"  # any other object: both must refuse
+    assert attacker.combine(("inconclusive", "0xc0000033"), refused, running_image=True) == "inconclusive"
+
+
+def _windows_answer(monkeypatch, tmp_path, row_change=None, role=("write", "run.json")):
+    monkeypatch.setattr(harness, "WINDOWS", True)
+    tool = str(tmp_path)
+    answer = _answer(tool=tool)
+    if row_change:
+        answer["probes"] = [row_change(dict(r)) if (r["check"], r["object"]) == role else r for r in answer["probes"]]
+    return harness.handshake_verdict(answer, "n", "s" * 64, tool)
+
+
+def test_a_windows_answer_whose_rows_are_as_the_attacker_writes_them_passes(monkeypatch, tmp_path):
+    assert _windows_answer(monkeypatch, tmp_path) == ("PASS", None)
+
+
+@pytest.mark.parametrize("change, verdict, why", [
+    (lambda r: dict(r, nt=["GRANTED", None]), "FAIL", "GRANTED"),  # a claimed refusal one method granted
+    (lambda r: dict(r, authz=["GRANTED", None]), "FAIL", "GRANTED"),
+    (lambda r: dict(r, authz=["inconclusive", "Error 87, mask 0x0"]), "INCONCLUSIVE", "what both methods give"),
+    (lambda r: dict(r, nt=["inconclusive", "0xc0000043"], error="0xc0000043"), "INCONCLUSIVE", "what both methods"),
+    (lambda r: {k: v for k, v in r.items() if k != "authz"}, "INCONCLUSIVE", "nt and authz both"),
+    (lambda r: dict(r, extra=1), "INCONCLUSIVE", "nt and authz both"),
+    (lambda r: dict(r, mask="0x100002"), "INCONCLUSIVE", "its mask"),  # SYNCHRONIZE added
+    (lambda r: dict(r, nt=["refused", "0xc0000043"]), "INCONCLUSIVE", "does not fit"),
+    (lambda r: dict(r, authz=["refused", None]), "INCONCLUSIVE", "does not fit"),
+    (lambda r: dict(r, nt=["refused"]), "INCONCLUSIVE", "[outcome, code]"),
+    (lambda r: dict(r, nt=["denied", "0xc0000022"]), "INCONCLUSIVE", "not known"),
+    (lambda r: dict(r, error=None), "INCONCLUSIVE", "NtOpenFile's code"),
+])
+def test_a_windows_row_is_checked_field_by_field(monkeypatch, tmp_path, change, verdict, why):
+    # The Codex lead's review of 210cdcc: the answer's owner proves the account, not which process wrote each field.
+    got = _windows_answer(monkeypatch, tmp_path, change)
+    assert got[0] == verdict and why in got[1]
+
+
+def test_the_running_interpreters_sharing_violation_is_decided_by_authz_in_the_harness_too(monkeypatch, tmp_path):
+    sharing = lambda r: dict(r, nt=["inconclusive", "0xc0000043"], error="0xc0000043")  # noqa: E731
+    assert _windows_answer(monkeypatch, tmp_path, sharing, ("write", "python")) == ("PASS", None)
+    assert _windows_answer(monkeypatch, tmp_path, sharing, ("write", "run.json"))[0] == "INCONCLUSIVE"
+
+
+def test_a_duplicate_or_missing_windows_row_is_not_exactly_the_expected_ones(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", True)
+    tool = str(tmp_path)
+    ok = _answer(tool=tool)
+    for probes in (ok["probes"] + ok["probes"][:1], ok["probes"][1:], ok["probes"] + ["junk"]):
+        assert harness.handshake_verdict(dict(ok, probes=probes), "n", "s" * 64, tool)[1] == \
+            "the probe rows are not exactly the expected ones"
+
+
+def test_a_posix_row_is_checked_too(tmp_path):
+    tool = str(tmp_path)
+    ok = _answer(tool=tool)
+    bad = [dict(r, nt=["refused", "x"]) if r is ok["probes"][0] else r for r in ok["probes"]]
+    assert "POSIX row" in harness.handshake_verdict(dict(ok, probes=bad), "n", "s" * 64, tool)[1]
+    odd = [dict(r, outcome="maybe") if r is ok["probes"][0] else r for r in ok["probes"]]
+    assert "not well formed" in harness.handshake_verdict(dict(ok, probes=odd), "n", "s" * 64, tool)[1]
+    coded = [dict(r, error=5) if r is ok["probes"][0] else r for r in ok["probes"]]
+    assert "not well formed" in harness.handshake_verdict(dict(ok, probes=coded), "n", "s" * 64, tool)[1]
+
+
+def test_a_run_json_left_writable_stops_a_real_run(tmp_path):
+    # The Codex lead's review of 210cdcc: a killed rehearsal can leave its planted right on BASE/run.json.
+    run_json = tmp_path / "run.json"
+    assert harness.run_json_refused(run_json) is None  # none there
+    run_json.write_text("{}")
+    os.chmod(run_json, 0o644)
+    if sys.platform != "win32":
+        assert harness.run_json_refused(run_json) is None
+        for mode in (0o666, 0o646, 0o664):
+            os.chmod(run_json, mode)
+            assert harness.run_json_refused(run_json) == "others can write it"
+        run_json.unlink()
+        (tmp_path / "elsewhere").write_text("{}")
+        os.chmod(tmp_path / "elsewhere", 0o644)
+        run_json.symlink_to(tmp_path / "elsewhere")
+        assert harness.run_json_refused(run_json) == "it is not a regular file"
+
+
+@pytest.mark.parametrize("sddl, refused", [
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;S-1-5-21-1)(A;;FR;;;S-1-5-21-2)", False),
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;FA;;;SY)(A;;0x120089;;;S-1-5-21-2)", False),
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;FA;;;SY)(A;;WD;;;S-1-5-21-2)", True),  # the rehearsal's plant
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;FA;;;SY)(A;;0x120089;;;S-1-5-21-2)(A;;0x40000;;;S-1-5-21-2)", True),
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;FA;;;SY)(A;;FW;;;WD)", True),
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;FA;;;SY)(D;;FA;;;S-1-5-21-2)", False),  # a deny
+    ("O:S-1-5-21-1G:S-1-5-21-1D:(A;;ZZ;;;S-1-5-21-2)", True),  # not understood
+    (None, True)])
+def test_on_windows_run_json_may_grant_others_read_only(monkeypatch, tmp_path, sddl, refused):
+    monkeypatch.setattr(harness, "WINDOWS", True)
+    monkeypatch.setattr(harness, "_sddl_and_owner", lambda path: (sddl, None))
+    monkeypatch.setattr(harness, "_account_sid", lambda name: "S-1-5-21-1")
+    monkeypatch.setenv("USERNAME", "me")
+    run_json = tmp_path / "run.json"
+    run_json.write_text("{}")
+    assert (harness.run_json_refused(run_json) is not None) is refused
+
+
+@WINDOWS_ONLY
+def test_nt_open_grants_read_control_on_a_file_this_account_owns(tmp_path):
+    # A positive control: a malformed NT name (210cdcc's six-character prefix) can never pass the self-tests again.
+    mine = tmp_path / "mine"
+    mine.write_text("x")
+    assert attacker._nt_probe(str(mine), 0x20000) == ("GRANTED", None)
+    assert attacker._nt_probe(str(tmp_path / "gone"), 0x20000)[1] == "0xc0000034"  # not found, never invalid-name
+
+
+def test_a_real_run_does_not_start_from_a_run_json_left_writable(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    monkeypatch.setattr(harness, "base", lambda: tmp_path)
+    monkeypatch.setattr(harness, "step0_refused", lambda *a, **k: pytest.fail("reached step 0's check"))
+    (tmp_path / "run.json").write_text("{}")
+    os.chmod(tmp_path / "run.json", 0o666)
+    with pytest.raises(pytest.fail.Exception, match="left from an earlier run"):
+        harness._make_run({})
+    assert [p.name for p in tmp_path.iterdir()] == ["run.json"]  # no run folder made

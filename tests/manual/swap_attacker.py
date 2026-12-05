@@ -452,9 +452,38 @@ PROBE_PARENT = (("delete a child", 0x40), ("change access", 0x40000), ("take own
 LAUNCHER = "run.cmd"  # Windows: the one-line launcher beside the script (docs/swap-test.md)
 
 
+def _nt_name(path):
+    """The NT object name of an absolute Windows path: \\??\\ (four characters: backslash, ??, backslash) before a
+    drive path, \\??\\UNC\\ before a share, and a \\\\?\\ or \\\\.\\ path's prefix replaced. 210cdcc wrote six
+    (two backslashes each side), which NtOpenFile refuses as an invalid name (0xc0000033; the Codex lead's reviewer)."""
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return "\\??\\" + path[4:]
+    if path.startswith("\\\\"):
+        return "\\??\\UNC\\" + path[2:]
+    return "\\??\\" + path
+
+
 def _nt_probe(path, right):
     """Windows: NtOpenFile for exactly `right` (no SYNCHRONIZE, which CreateFileW always adds and a deny of which would
     hide a granted right), OPEN_EXISTING by nature, sharing everything, never through a reparse point; closed unused."""
+    status, handle = _nt_open(path, right)
+    if status == 0:
+        _close(handle)
+        return "GRANTED", None
+    return ("refused" if status == 0xC0000022 else "inconclusive"), hex(status)  # STATUS_ACCESS_DENIED
+
+
+def _close(handle):
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32")
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.CloseHandle(handle)
+
+
+def _nt_open(path, right):
+    """NtOpenFile asking exactly `right`: (the NT status as an unsigned number, the handle where it is 0). The caller
+    closes the handle."""
     import ctypes
     from ctypes import wintypes
 
@@ -475,18 +504,14 @@ def _nt_probe(path, right):
                               ctypes.POINTER(IO_STATUS_BLOCK), wintypes.ULONG, wintypes.ULONG]
     nt.NtOpenFile.restype = ctypes.c_long
     k.CloseHandle.argtypes = [wintypes.HANDLE]
-    name = "\\\\??\\\\" + os.path.abspath(path)
+    name = _nt_name(os.path.abspath(path))
     size = len(name.encode("utf-16-le"))  # bytes, as UNICODE_STRING counts them
     text = UNICODE_STRING(size, size, name)
     attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), None, ctypes.pointer(text), 0x40, None, None)
     handle, status_block = wintypes.HANDLE(), IO_STATUS_BLOCK()
     status = nt.NtOpenFile(ctypes.byref(handle), right, ctypes.byref(attributes), ctypes.byref(status_block), 0x7,
                            0x00200000)  # FILE_OPEN_REPARSE_POINT
-    if status == 0:
-        k.CloseHandle(handle)
-        return "GRANTED", None
-    code = status & 0xFFFFFFFF
-    return ("refused" if code == 0xC0000022 else "inconclusive"), hex(code)  # STATUS_ACCESS_DENIED
+    return status & 0xFFFFFFFF, handle
 
 
 def _posix_probe(path, kind, name):
@@ -521,7 +546,10 @@ def _authz_probe(path, right):
     AuthzInitializeContextFromToken on this process's own token, the object's descriptor (owner, group, DACL) read by
     GetSecurityInfo on a handle opened on the object itself (never through a reparse point), and AuthzAccessCheck for
     exactly `right`. Both the call's result and the reply's per-result Error are checked: Error 5 is refused, a grant of
-    the right GRANTED, anything else inconclusive (never read as no right)."""
+    the right GRANTED, anything else inconclusive (never read as no right). It reads only the object's own descriptor,
+    so it does not see DELETE granted through the parent's delete-a-child (x64's diagnostic, 2026-12-05: NtOpenFile
+    opened a SYSTEM-only file for DELETE that Authz refused); combine() then gives GRANTED from NtOpenFile, and each
+    parent's "delete a child" row is probed apart."""
     import ctypes
     from ctypes import wintypes
     a = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -565,10 +593,12 @@ def _authz_probe(path, right):
             return "inconclusive", f"AuthzInitializeResourceManager {ctypes.get_last_error()}"
         if not z.AuthzInitializeContextFromToken(0, token, rm, None, LUID(0, 0), None, ctypes.byref(ctx)):
             return "inconclusive", f"AuthzInitializeContextFromToken {ctypes.get_last_error()}"
-        try:
-            handle = _open(path, READ_CONTROL)  # on the object itself, never through a reparse point
-        except WinError as exc:
-            return "inconclusive", f"its descriptor cannot be read ({exc.code})"
+        # READ_CONTROL alone, by NtOpenFile on the object itself: CreateFileW adds SYNCHRONIZE, which an owner holding
+        # only its implicit READ_CONTROL lacks, so it could not read the descriptor of an object listing others only
+        # (x64's and RTX's diagnostics, 2026-12-05: "CreateFileW 5" on a SYSTEM-only file the account owns).
+        status, handle = _nt_open(path, READ_CONTROL)
+        if status:
+            return "inconclusive", f"its descriptor cannot be read ({hex(status)})"
         try:
             sd = ctypes.c_void_p()
             code = a.GetSecurityInfo(handle, 1, 0x7, None, None, None, None, ctypes.byref(sd))
@@ -579,8 +609,14 @@ def _authz_probe(path, right):
         mask, error = wintypes.DWORD(), wintypes.DWORD()
         reply = REPLY(1, ctypes.pointer(mask), None, ctypes.pointer(error))
         request = REQUEST(right, None, None, 0, None)
-        if not z.AuthzAccessCheck(0, ctx, ctypes.byref(request), None, sd, None, 0, ctypes.byref(reply), None):
-            return "inconclusive", f"AuthzAccessCheck {ctypes.get_last_error()}"
+        try:
+            checked = z.AuthzAccessCheck(0, ctx, ctypes.byref(request), None, sd, None, 0, ctypes.byref(reply), None)
+            failure = ctypes.get_last_error()
+        finally:
+            k.LocalFree.argtypes = [ctypes.c_void_p]
+            k.LocalFree(sd)  # only after the check has read it
+        if not checked:
+            return "inconclusive", f"AuthzAccessCheck {failure}"
         if error.value == 5:
             return "refused", "5"
         if error.value == 0 and mask.value & right == right:
@@ -595,11 +631,19 @@ def _authz_probe(path, right):
             k.CloseHandle(token)
 
 
-def combine(nt, authz):
+SHARING_VIOLATION = "0xc0000043"  # STATUS_SHARING_VIOLATION
+RUNNING_IMAGE = "python"  # the one object whose write probe can meet a running image's sharing violation
+
+
+def combine(nt, authz, running_image=False):
     """One outcome from both methods (the Codex lead): a grant by either is GRANTED; refused only when both refuse; any
-    other pair, a disagreement or an outcome that is not known included, inconclusive."""
+    other pair, a disagreement or an outcome that is not known included, inconclusive. One exception, explicit and
+    only for the running interpreter (`running_image`): where NtOpenFile met a sharing violation (Windows refuses to
+    open a running image for writing, after its access check), Authz decides (the Codex lead's item 4, 2026-12-05)."""
     if "GRANTED" in (nt[0], authz[0]):
         return "GRANTED"
+    if running_image and nt[0] == "inconclusive" and nt[1] == SHARING_VIOLATION:
+        return authz[0]
     return "refused" if nt[0] == authz[0] == "refused" else "inconclusive"
 
 
@@ -712,7 +756,8 @@ def probes(base, tool, files):
                     authz = _authz_probe(path, right)
                 except OSError as exc:
                     authz = ("inconclusive", str(exc)[:200])
-                row.update(nt=[outcome, error], authz=list(authz), outcome=combine((outcome, error), authz))
+                row.update(nt=[outcome, error], authz=list(authz),
+                           outcome=combine((outcome, error), authz, running_image=role == RUNNING_IMAGE))
             rows.append(row)
     return rows
 
