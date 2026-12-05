@@ -14,7 +14,7 @@ lets another principal change it"), naming the folder that is not private, and n
 root (its listing, by lstat, the same after as before). A case accepted, or that made anything, is FAIL; one refused
 for another reason, or that raised anything but a tool error, is INCONCLUSIVE. The result, every case with its
 refusal text and both listings, both commits (as the harness reads them) and the platform, is written whatever happens
-to BASE/step0.json (BASE as tests/manual/swap_paused.py makes it), which the harness requires (verdict PASS, the same
+to BASE/step0.json, with a scrubbed copy (roles for paths: step0-matrix.json) for the review repository, (BASE as tests/manual/swap_paused.py makes it), which the harness requires (verdict PASS, the same
 commits and platform, a clean tree, at most a day old) and copies into its run folder beside record.json. FAIL or
 INCONCLUSIVE stops the sequence: the owner is not asked."""
 from __future__ import annotations
@@ -66,6 +66,24 @@ def judge(case: dict) -> str:
     return "PASS"
 
 
+def scrubbed(result: dict) -> dict:
+    """step 0's result for the review repository: roles for paths (the test root is "ROOT", its child "ROOT/case"),
+    the commits and the tree's state, never cdexp's path or an account's name."""
+    def roles(text: str, case: dict) -> str:
+        for form in sorted({case["root"], str(Path(case["root"]).resolve())}, key=len, reverse=True):
+            text = text.replace(form, "ROOT")
+        return text
+
+    ran = result.get("commits") or {}
+    return {"platform": result.get("platform"), "verdict": result.get("verdict"),
+            "commits": {k: ran.get(k) for k in ("mcp", "cdexp", "mcp_dirty")},
+            "reason_expected": result.get("reason_expected"), "started": result.get("started"),
+            "finished": result.get("finished"),
+            "cases": [{"tool": c["tool"], "case": c["case"], "folder": c["folder"], "outcome": c["outcome"],
+                       "names": roles(c["names"], c), "text": roles(c["text"], c), "before": c["before"],
+                       "after": c["after"], "verdict": c["verdict"]} for c in result.get("cases", [])]}
+
+
 def verdict(cases: list[dict]) -> str:
     verdicts = [c["verdict"] for c in cases]
     if len(cases) != len(TOOLS) * len(CASES):
@@ -86,7 +104,7 @@ async def one(call, disk: str, tool: str, case: str, root: Path, monkeypatch) ->
     monkeypatch.setenv(export.ROOT_ENV, str(root))
     args = {"disk": disk, "volume": "0", "purpose": "swap test step 0", "folder": folder}
     args |= {"paths": ["/big/renamed-201.txt"]} if tool == "cdexp_export" else {"offset": "0", "length": 16}
-    record = {"tool": tool, "case": case, "folder": folder, "names": str(not_private.resolve()),
+    record = {"tool": tool, "case": case, "folder": folder, "names": str(not_private.resolve()), "root": str(root),
               "before": listing(root)}
     try:
         await call(tool, **args)
@@ -117,9 +135,13 @@ async def test_step0(call, indexed_ntfs, tmp_path, monkeypatch):
         tmp.write_text(json.dumps(result, indent=1))
         os.chmod(tmp, 0o644)
         os.replace(tmp, base / swap_paused.STEP0)
+        tmp.write_text(json.dumps(scrubbed(result), indent=1))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, base / swap_paused.STEP0_SCRUBBED)
         for c in result["cases"]:
             print(f"step 0: {c['verdict']:12} {c['tool']:20} {c['case']:15} {c['outcome']}", flush=True)
         print("STEP 0:", result["verdict"], flush=True)
-        print(f"result: {base / swap_paused.STEP0}", flush=True)
+        print(f"result: {base / swap_paused.STEP0} (private); {base / swap_paused.STEP0_SCRUBBED} (scrubbed, for "
+              "the review)", flush=True)
     if result["verdict"] != "PASS":
         pytest.fail(f"step 0: {result['verdict']}; the sequence stops (the owner is not asked)")

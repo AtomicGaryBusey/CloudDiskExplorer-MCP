@@ -117,7 +117,7 @@ def test_the_matrix_names_roles_never_paths_accounts_or_sids(tmp_path):
                                                            "outcome": "refused", "error": 5}]}}
     out = harness.matrix(record)
     text = json.dumps(out)
-    assert out["commits"] == record["commits"] and len(out["rows"]) == 1
+    assert out["commits"] == dict(record["commits"], mcp_dirty=None) and len(out["rows"]) == 1
     row = out["rows"][0]
     assert row["target"] == "case" and row["operation"] == "rename" and row["error"] == 5
     assert row["before"]["owner"] == "owner" and "second account" in row["before"]["sddl"]
@@ -338,3 +338,29 @@ def test_the_commits_are_read_as_the_header_reads_them():
     got = harness.commits()
     assert got["cdexp_src"] == str(conftest.CDEXP_SRC)
     assert len(got["mcp"]) == 40 and len(got["cdexp"]) == 40 and isinstance(got["mcp_dirty"], bool)
+
+
+def test_the_matrix_keeps_no_path_from_the_commits(tmp_path):
+    # CDE's read of bac69cd: commits() carries cdexp_src (a path naming the account), and the matrix had copied it.
+    now = harness.commits()
+    record = {"run": str(tmp_path / "run-x"), "platform": sys.platform, "commits": now}
+    out = harness.matrix(record)
+    assert out["commits"] == {k: now[k] for k in ("mcp", "cdexp", "mcp_dirty")}
+    assert now["cdexp_src"] not in json.dumps(out) and str(Path.home()) not in json.dumps(out)
+
+
+@POSIX_ONLY
+def test_step0s_scrubbed_result_names_roles_never_paths(tmp_path):
+    (tmp_path / "secret-user").mkdir()
+    (tmp_path / "secret-link").symlink_to(tmp_path / "secret-user")  # the root as given, and as the refusal resolves it
+    root = tmp_path / "secret-link" / "root"
+    root.mkdir()
+    text = f"x: {root.resolve()}/case: {step0.REASON} (...)"
+    case = _case(root=str(root), names=str((root / "case").resolve()), text=text)
+    result = {"platform": sys.platform, "verdict": "PASS", "commits": dict(NOW, cdexp_src="/Users/secret-user/x"),
+              "cases": [dict(case, tool="cdexp_export", case="writable child", folder="case/b")]}
+    out = step0.scrubbed(result)
+    words = json.dumps(out)
+    assert "secret-user" not in words and "secret-link" not in words and str(tmp_path) not in words
+    assert out["cases"][0]["names"] == "ROOT/case" and "ROOT/case: " + step0.REASON in out["cases"][0]["text"]
+    assert out["commits"] == {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False}

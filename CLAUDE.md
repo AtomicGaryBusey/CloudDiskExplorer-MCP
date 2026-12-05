@@ -337,7 +337,11 @@ commit not known. On Windows the second account's RX on BASE is added when a run
 the account exists). Checked: step 0 at 93f85a7's server gives FAIL on both writable-child cases, PASS at 81c87f3.
 The attacker is unchanged. The Mac's chmod rows show the object could not be reached, not an ownership refusal; a root
 the second account can enter would exercise ownership (not required now). 11 mutants: 10 killed, 1 equivalent (its
-dead check removed). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+dead check removed). From CDE's read of bac69cd: matrix.json takes only the commits and mcp_dirty from the record, never
+cdexp_src (a path naming the account; a test runs matrix() on what commits() returns); step 0 also writes
+BASE/step0-matrix.json (roles for paths: ROOT, the commits; `scrubbed`), which the run copies beside step0.json; on
+Windows BASE's protected access list is step0.json's control (the docstring says so). 5 mutants, all killed after one
+got a case (the resolved root's form). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

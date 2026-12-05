@@ -281,7 +281,11 @@ def matrix(record: dict) -> dict:
             key = os.path.normcase(r["target"])
             rows.append({"pause": n, "target": role(r["target"]), "operation": r["attempt"], "outcome": r["outcome"],
                          "error": r.get("error"), "before": access(before.get(key)), "after": access(after.get(key))})
-    out = {"commits": record.get("commits"), "platform": record.get("platform"), "rows": rows}
+    ran = record.get("commits") if isinstance(record.get("commits"), dict) else {}
+    # Only the commits and whether the tree was clean: never cdexp_src, a path naming the account (CDE's read of
+    # bac69cd).
+    out = {"commits": {k: ran.get(k) for k in ("mcp", "cdexp", "mcp_dirty")}, "platform": record.get("platform"),
+           "rows": rows}
     if stand_in:
         out = {"stand_in": "the second account is the owner's own account (a dry run)", **out}
     return out
@@ -307,12 +311,15 @@ def commits() -> dict:
 
 
 STEP0 = "step0.json"
+STEP0_SCRUBBED = "step0-matrix.json"  # step 0's result with roles for paths, for the review repository
 STEP0_MAX_AGE = 24 * 3600
 
 
 def step0_refused(base_: Path, now: dict) -> str | None:
     """Why the step 0 gate's result does not let this run start, or None: BASE/step0.json, a regular file of this
-    account, verdict PASS, its commits and platform this run's, this tree clean, and at most a day old."""
+    account, verdict PASS, its commits and platform this run's, this tree clean, and at most a day old. On POSIX the
+    file's owner is checked; on Windows BASE's protected access list is the control (only this account, SYSTEM and
+    Administrators may write in it; the second account reads and traverses: base_refused)."""
     path = base_ / STEP0
     try:
         st = os.lstat(path)
@@ -438,6 +445,8 @@ def _make_run(now: dict) -> Path:
         _grant(run / "manifests", [f"{ACCOUNT}:(OI)(RX)"], protect=False)  # read the manifests, write nothing
         _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M"], protect=False)
     (run / STEP0).write_bytes((base_ / STEP0).read_bytes())
+    if (base_ / STEP0_SCRUBBED).is_file():
+        (run / STEP0_SCRUBBED).write_bytes((base_ / STEP0_SCRUBBED).read_bytes())
     tmp = base_ / f".run-{os.getpid()}.json"
     tmp.write_text(json.dumps({"run": run.name, "written": time.time()}))
     os.chmod(tmp, 0o644)
