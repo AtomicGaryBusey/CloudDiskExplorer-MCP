@@ -241,8 +241,8 @@ def _chmod(path):
             os.chmod(f"/proc/self/fd/{fd}", 0o777)
         finally:
             os.close(fd)
-    else:
-        os.chmod(path, 0o777)
+    else:  # neither lchmod nor O_PATH: fail closed (inconclusive), never a chmod that could follow a link
+        raise NotImplementedError("no chmod that does not follow a link on this platform")
 
 
 def operation(name, path, kind):

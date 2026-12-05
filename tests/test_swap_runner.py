@@ -266,3 +266,16 @@ def test_chmod_on_linux_goes_through_the_target_itself(tmp_path):
     (tmp_path / "link").symlink_to(outside)
     attacker.operation("chmod", str(tmp_path / "link"), "dir")()  # the link itself, never what it names
     assert oct(outside.stat().st_mode & 0o777) == "0o700"
+
+
+def test_chmod_with_no_safe_form_fails_closed(tmp_path, monkeypatch):
+    # The Codex review of 22a0e9c: no platform may fall through to a chmod that could follow a link.
+    monkeypatch.setattr(attacker.os, "supports_follow_symlinks", set())
+    monkeypatch.delattr(attacker.os, "O_PATH", raising=False)
+    target = tmp_path / "t"
+    target.mkdir()
+    with pytest.raises(NotImplementedError):
+        attacker.operation("chmod", str(target), "dir")()
+    m = {"targets": [{"path": str(target), "type": "dir"}]}
+    rows = [r for r in attacker.attack(str(tmp_path), m) if r["attempt"] == "chmod"]
+    assert rows and rows[0]["outcome"].startswith("inconclusive")
