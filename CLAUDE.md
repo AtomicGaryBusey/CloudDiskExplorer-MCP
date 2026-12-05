@@ -341,7 +341,8 @@ dead check removed). From CDE's read of bac69cd: matrix.json takes only the comm
 cdexp_src (a path naming the account; a test runs matrix() on what commits() returns); step 0 also writes
 BASE/step0-matrix.json (roles for paths: ROOT, the commits; `scrubbed`), which the run copies beside step0.json; on
 Windows BASE's protected access list is step0.json's control (the docstring says so). 5 mutants, all killed after one
-got a case (the resolved root's form). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+got a case (the resolved root's form). ZGX's tier 2 of mcp-stable-20261204c: test_chmod_on_linux_goes_through_the_target_itself (Linux only) now
+accepts EOPNOTSUPP for the link's own chmod (Linux gives a symlink no mode); the folder it names must keep its mode. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

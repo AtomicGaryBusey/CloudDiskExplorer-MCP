@@ -264,7 +264,10 @@ def test_chmod_on_linux_goes_through_the_target_itself(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir(mode=0o700)
     (tmp_path / "link").symlink_to(outside)
-    attacker.operation("chmod", str(tmp_path / "link"), "dir")()  # the link itself, never what it names
+    try:  # the link itself, never what it names; Linux gives a symlink no mode to set (ZGX's tier 2 of 81c87f3)
+        attacker.operation("chmod", str(tmp_path / "link"), "dir")()
+    except OSError as exc:
+        assert exc.errno == __import__("errno").EOPNOTSUPP, exc
     assert oct(outside.stat().st_mode & 0o777) == "0o700"
 
 
