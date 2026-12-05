@@ -1571,3 +1571,27 @@ async def test_every_tool_that_is_not_read_only_is_in_the_readme_table():
     table = readme[readme.index("A few tools write or change state"):readme.index("An agent can:")]
     writers = sorted(t.name for t in await srv.mcp.list_tools() if not (t.annotations and t.annotations.read_only_hint))
     assert writers and all(f"`{name}`" in table for name in writers), [n for n in writers if f"`{n}`" not in table]
+
+
+# -- kind ps-history (cdexp 72d88134, round r1205's item 10) ------------------------------------------------------
+
+async def test_ps_history_runs_where_declared_and_takes_a_path(call, monkeypatch):
+    from test_round26 import _features, _post
+    posted = _post(monkeypatch)
+    _features(monkeypatch, ["ps-history"])
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="ps-history")
+    await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="ps-history",
+               options={"path": "/Users/a/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"})
+    assert posted[-1][0][-1] == "ps-history"
+    with pytest.raises(Exception, match="does not take"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="ps-history", options={"user": "a"})
+    _features(monkeypatch, [])
+    with pytest.raises(Exception, match="ps-history"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="ps-history")
+
+
+def test_ps_history_has_help_formats_and_a_windows_triage_line():
+    assert srv.ANALYSIS_HELP["ps-history"].startswith("ps-history (Windows, cdexp 72d88134+, feature ps-history")
+    assert "candidates" in srv.ANALYSIS_HELP["ps-history"] and srv.RESULT_FORMATS["ps-history"] == ["csv", "json"]
+    assert "ps-history" in srv.PATH_KINDS and srv.NEWER_KINDS["ps-history"] == "72d88134"
+    assert srv.ANALYSIS_OPTIONS["ps-history"] == frozenset({"path"})

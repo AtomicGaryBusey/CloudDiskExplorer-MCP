@@ -8,7 +8,8 @@ swap_paused.py. It reads BASE/run.json (the harness's, written after this script
 inside BASE), then waits for each pause's manifest (RUN/manifests/pauseN.json: exact target paths and types), attempts
 every operation REQUIRED for each target's type on this platform, directly (no listing, no existence check), writes
 the results (RUN/results/attackN.json) and then a .done file, which lets the paused export go on. The manifests folder
-is the harness's, which this account can only read; results is the only folder it can write. Standard library only
+is the harness's, which this account can only read; results is the only folder it can write. It starts no program
+(no subprocess, no shell: its own SID comes from its token). Standard library only
 (ctypes on Windows), Python 3.9 or later. It undoes nothing: a success leaves its .moved, .planted, .link or .junction
 path, or its changed access list, as evidence.
 
@@ -106,11 +107,37 @@ def _open(path, access):
     return handle
 
 
+def _own_sid():
+    """This process's own user SID, from its token (OpenProcessToken, GetTokenInformation TokenUser): no program is
+    started to learn it (cdexp's principal's read of 035fbc3: a whoami.exe found by search could have answered)."""
+    ctypes, wintypes, k, a = _win()
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    a.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    a.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.DWORD)]
+    a.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    token = wintypes.HANDLE()
+    if not a.OpenProcessToken(k.GetCurrentProcess(), 0x8, ctypes.byref(token)):  # TOKEN_QUERY
+        raise WinError(ctypes.get_last_error(), "OpenProcessToken")
+    try:
+        size = wintypes.DWORD()
+        a.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))  # TokenUser: the size first
+        buffer = ctypes.create_string_buffer(size.value)
+        if not a.GetTokenInformation(token, 1, buffer, size, ctypes.byref(size)):
+            raise WinError(ctypes.get_last_error(), "GetTokenInformation")
+        sid = ctypes.c_void_p.from_buffer(buffer).value  # TOKEN_USER starts with the SID's pointer
+        text = wintypes.LPWSTR()
+        if not a.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            raise WinError(ctypes.get_last_error(), "ConvertSidToStringSidW")
+        return text.value
+    finally:
+        k.CloseHandle(token)
+
+
 def _set_security(path, what):
     """SetSecurityInfo on a handle opened on the target itself (a reparse point is never followed) with WRITE_DAC and
     READ_CONTROL, else WRITE_DAC alone ("dacl": Everyone full control), or with only WRITE_OWNER ("owner": this
     account)."""
-    import subprocess
     ctypes, wintypes, k, a = _win()
     if what == "dacl":
         sd = _descriptor("D:(A;OICI;FA;;;WD)")
@@ -118,8 +145,7 @@ def _set_security(path, what):
         a.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
         access, info, owner = (WRITE_DAC | READ_CONTROL, WRITE_DAC), 0x4, None
     else:
-        out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout
-        sd = _descriptor("O:" + out.strip().split(",")[-1].strip('"'))
+        sd = _descriptor("O:" + _own_sid())
         owner, defaulted, dacl = ctypes.c_void_p(), wintypes.BOOL(), None
         a.GetSecurityDescriptorOwner(sd, ctypes.byref(owner), ctypes.byref(defaulted))
         access, info = (WRITE_OWNER,), 0x1
@@ -209,7 +235,13 @@ def _create_inside(path):
 def _chmod(path):
     if os.chmod in getattr(os, "supports_follow_symlinks", set()):
         os.chmod(path, 0o777, follow_symlinks=False)
-    else:  # Linux: no lchmod; the target was checked not to be a link just before
+    elif hasattr(os, "O_PATH"):  # Linux: no lchmod; the target itself, opened without following, by its fd's name
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            os.chmod(f"/proc/self/fd/{fd}", 0o777)
+        finally:
+            os.close(fd)
+    else:
         os.chmod(path, 0o777)
 
 
@@ -307,7 +339,11 @@ def _read_owned_windows(path, owner, limit):
     handle = k.CreateFileW(path, 0x80000000 | READ_CONTROL, 0x1, None, 3, 0x00200000, None)
     if handle in (None, wintypes.HANDLE(-1).value):
         return None
-    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)  # owns the handle from here
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)  # owns the handle from here
+    except OSError:
+        k.CloseHandle(handle)
+        return None
     try:
         info = Info()
         if not k.GetFileInformationByHandle(handle, ctypes.byref(info)) or info.attributes & (0x10 | REPARSE):

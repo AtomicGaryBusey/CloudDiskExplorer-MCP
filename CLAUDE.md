@@ -289,7 +289,15 @@ now takes ownership of, and rewrites the DACL of, a present object with one acco
 dry runs' files; both run folders deleted. **cdexp 5c725349 (output_identity's record):** a manifest row's output is
 relative to the held folder; `_absolute_output` joins it to the export folder before verifying (export.verify still
 reads only inside it; an absolute output is kept). The live suite against cdexp main had 4 failures without it. 3
-mutants, all killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+mutants, all killed. From cdexp's principal's read of 035fbc3 (the attacker ready for the owner after one
+change): the attacker starts no program; its own SID comes from its process token (`_own_sid`: OpenProcessToken,
+GetTokenInformation TokenUser), not `whoami`, which a program found by search could have answered for; a self-test
+holds by ast that it imports no subprocess, pty, multiprocessing or shutil and calls no system, popen, spawn or exec;
+on Linux chmod goes through the target opened with O_PATH|O_NOFOLLOW (/proc/self/fd/N); a handle open_osfhandle
+refuses is closed. Windows-only self-tests: the token's SID equals winfs.user_sid(). **Kind ps-history (cdexp
+72d88134, feature ps-history):** PowerShell's PSReadLine history, one row per command with its program's Prefetch run
+times as candidates (the history has no times); `path` (PATH_KINDS) or every user's; help, a Windows triage line,
+README row; tests in test_r1203.py. 3 mutants, all killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

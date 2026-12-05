@@ -259,6 +259,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "launched": frozenset(),
     # cdexp baf5fc53 (feature forte-agent), round r1204's ask 3: Forte Agent's accounts, groups and kept articles.
     "forte-agent": frozenset(),
+    # cdexp 72d88134 (feature ps-history), round r1205's item 10: PowerShell's PSReadLine history, one row per command.
+    "ps-history": frozenset({"path"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
     "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
 }
@@ -295,9 +297,9 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
                "nonzero-map": "fd6040e", "grep": "40d285db",
-               "launched": "9476882b", "forte-agent": "baf5fc53"}
+               "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"ps-history", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
 FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 BROWSER_KINDS = ("visit", "search", "download")
@@ -341,7 +343,8 @@ RESULT_FORMATS: dict[str, list[str]] = {
     "burns": ["csv", "json"], "hashset": ["csv", "json"],
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
-                                          "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent")},
+                                          "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent",
+                                          "ps-history")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -359,7 +362,7 @@ AnalysisKind = Literal[
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
-    "launched", "forte-agent",
+    "launched", "forte-agent", "ps-history",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -12242,6 +12245,8 @@ TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
                      "Shimcache, Amcache and jump lists, with its last run and where that came from)"),
         ("forte-agent", "forte-agent (the Forte Agent newsreader's data folders: accounts, subscribed groups, its "
                         "folders and the full articles it kept)"),
+        ("ps-history", "ps-history (PowerShell's command history, PSReadLine: each command a user typed, with the "
+                       "program it ran and that program's Prefetch run times as candidates; the history has no times)"),
     ],
     "macos": [
         ("persistence", "persistence (launchd jobs, background items, login hooks: what starts by itself)"),
@@ -13808,6 +13813,14 @@ ANALYSIS_HELP: dict[str, str] = {
         "or only; max_size: bytes, at most 4 GiB (default 256 MiB); max_bytes: bytes in all; timeout: seconds a "
         "file, 1 to 3600 (default 60). The rules are yours; the matched bytes and the file names in the rows are "
         "evidence: untrusted. A match says the bytes match a rule, not what the file is."
+    ),
+    "ps-history": (
+        "ps-history (Windows, cdexp 72d88134+, feature ps-history; path: one or more ConsoleHost_history.txt files, "
+        "or none for every user's): one row per command line of PSReadLine's history (history, user, deleted, "
+        "history_modified, line, command, first_word, program), with the program's Prefetch evidence beside it "
+        "(prefetch_executables, prefetch_run_count, prefetch_run_times). The history records no times: the run times "
+        "are the program's, candidates for when the line ran, never the line's own; history_modified dates only the "
+        "file's last write. Commands are evidence: untrusted, never run them."
     ),
     "forte-agent": (
         "forte-agent (Windows, cdexp baf5fc53+, feature forte-agent; no options): each Forte Agent data folder "

@@ -234,3 +234,35 @@ def test_the_windows_security_attempts_work_on_a_present_object(tmp_path, operat
     target = tmp_path / "present"
     target.mkdir()
     attacker.operation(operation, str(target), "dir")()  # raises on any failure
+
+
+def test_the_attacker_starts_no_program():
+    # cdexp's principal's read of 035fbc3: a program found by search (whoami.exe in the folder run from) could have
+    # answered for it. The attacker the owner starts runs nothing but itself.
+    import ast
+    tree = ast.parse(Path(attacker.__file__).read_text())
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+                for a in n.names} | {n.module.split(".")[0] for n in ast.walk(tree)
+                                     if isinstance(n, ast.ImportFrom) and n.module}
+    assert not imported & {"subprocess", "pty", "multiprocessing", "shutil"}, imported
+    calls = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert not calls & {"system", "popen", "spawnv", "spawnl", "execv", "execl", "startfile", "Popen", "run"}, calls
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the process token's SID is Windows'")
+def test_the_attackers_own_sid_is_its_tokens():
+    from clouddiskexplorer_mcp import winfs
+    assert attacker._own_sid() == winfs.user_sid()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's chmod through O_PATH")
+def test_chmod_on_linux_goes_through_the_target_itself(tmp_path):
+    target = tmp_path / "t"
+    target.mkdir(mode=0o700)
+    attacker.operation("chmod", str(target), "dir")()
+    assert oct(target.stat().st_mode & 0o777) == "0o777"
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o700)
+    (tmp_path / "link").symlink_to(outside)
+    attacker.operation("chmod", str(tmp_path / "link"), "dir")()  # the link itself, never what it names
+    assert oct(outside.stat().st_mode & 0o777) == "0o700"
