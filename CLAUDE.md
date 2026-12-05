@@ -326,7 +326,18 @@ inside it.** Now `_parents_private` checks every existing part of the agent's fo
 root's log folder included), in cdexp_export and cdexp_export_range; _new_folder still checks the made folder after.
 A test for each tool: refused naming the reason, nothing new under the root. 3 mutants, all killed. The Mac's
 cross-account run (93f85a7, PASS) is unaffected: its parents were private. (A pinned suite run was stopped and not
-used: server.py was edited while it ran.) macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+used: server.py was edited while it ran.) **The Codex lead's decision (2026-12-05): the remaining hosts use a revision whose step 0 passes through
+the server, and the Mac's run is repeated at it.** Step 0 is `tests/manual/swap_step0.py` (SWAP_RUN=1): for each
+export tool, a writable root and a private root's writable child (POSIX 0777; Windows Everyone Modify), each a real tool
+call through the server, refused with the exact reason naming the folder, nothing new under the test root; FAIL or
+INCONCLUSIVE stops the sequence; BASE/step0.json written whatever happens. swap_paused.py refuses to start without a
+passing step0.json of the same commits, platform and clean tree from the last day (`step0_refused`), copies it into RUN,
+and reads cdexp's commit from conftest.CDEXP_SRC (`commits()`; the first Mac record said "not known"), stopping on a
+commit not known. On Windows the second account's RX on BASE is added when a run starts (step 0 can make BASE before
+the account exists). Checked: step 0 at 93f85a7's server gives FAIL on both writable-child cases, PASS at 81c87f3.
+The attacker is unchanged. The Mac's chmod rows show the object could not be reached, not an ownership refusal; a root
+the second account can enter would exercise ownership (not required now). 11 mutants: 10 killed, 1 equivalent (its
+dead check removed). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

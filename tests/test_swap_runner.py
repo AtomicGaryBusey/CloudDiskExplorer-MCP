@@ -280,3 +280,61 @@ def test_chmod_with_no_safe_form_fails_closed(tmp_path, monkeypatch):
     m = {"targets": [{"path": str(target), "type": "dir"}]}
     rows = [r for r in attacker.attack(str(tmp_path), m) if r["attempt"] == "chmod"]
     assert rows and rows[0]["outcome"].startswith("inconclusive")
+
+
+# -- step 0 through the server (the Codex lead's decision of 2026-12-05) and its result's gate on the harness -----------
+
+import swap_step0 as step0  # noqa: E402
+
+NOW = {"mcp": "a" * 40, "cdexp": "b" * 40, "cdexp_src": "/x", "mcp_dirty": False}
+
+
+def _step0_file(tmp_path, **change):
+    result = {"platform": sys.platform, "commits": dict(NOW), "verdict": "PASS", "finished": __import__("time").time()}
+    result.update(change)
+    (tmp_path / harness.STEP0).write_text(json.dumps(result))
+    return tmp_path
+
+
+def test_the_harness_starts_only_on_a_passing_step0_of_this_run(tmp_path):
+    assert harness.step0_refused(tmp_path, NOW).startswith("no step0.json")
+    assert harness.step0_refused(_step0_file(tmp_path), NOW) is None
+    assert "not PASS" in harness.step0_refused(_step0_file(tmp_path, verdict="FAIL"), NOW)
+    assert "not PASS" in harness.step0_refused(_step0_file(tmp_path, verdict="INCONCLUSIVE"), NOW)
+    assert "ran at mcp" in harness.step0_refused(_step0_file(tmp_path, commits=dict(NOW, mcp="c" * 40)), NOW)
+    assert "ran at cdexp" in harness.step0_refused(_step0_file(tmp_path, commits=dict(NOW, cdexp="c" * 40)), NOW)
+    assert "not clean" in harness.step0_refused(_step0_file(tmp_path, commits=dict(NOW, mcp_dirty=True)), NOW)
+    assert "not clean" in harness.step0_refused(_step0_file(tmp_path), dict(NOW, mcp_dirty=True))
+    assert "ran on" in harness.step0_refused(_step0_file(tmp_path, platform="other"), NOW)
+    assert "last day" in harness.step0_refused(_step0_file(tmp_path, finished=0), NOW)
+    assert "last day" in harness.step0_refused(_step0_file(tmp_path, finished=True), NOW)
+    (tmp_path / harness.STEP0).write_text("[1]")
+    assert "not PASS" in harness.step0_refused(tmp_path, NOW)
+
+
+def _case(**change):
+    case = {"outcome": "refused", "text": f"x: /r/case: {step0.REASON} (...)", "names": "/r/case",
+            "before": ["case"], "after": ["case"], "verdict": "PASS"}
+    case.update(change)
+    return case
+
+
+def test_step0_judges_each_case_and_the_whole():
+    assert step0.judge(_case()) == "PASS"
+    assert step0.judge(_case(outcome="accepted", text="")) == "FAIL"
+    assert step0.judge(_case(after=["case", "case/b"])) == "FAIL"  # refused, but something was made (ZGX's finding)
+    assert step0.judge(_case(text="x: /r/case: owned by another account")) == "INCONCLUSIVE"
+    assert step0.judge(_case(text=f"x: /r: {step0.REASON}")) == "INCONCLUSIVE"  # not the folder that is not private
+    assert step0.judge(_case(outcome="error: OSError")) == "INCONCLUSIVE"
+    four = [_case() for _ in range(4)]
+    assert step0.verdict(four) == "PASS"
+    assert step0.verdict(four[:3]) == "INCONCLUSIVE"
+    assert step0.verdict(four[:3] + [_case(verdict="INCONCLUSIVE")]) == "INCONCLUSIVE"
+    assert step0.verdict([_case(verdict="FAIL")] + four[:2] + [_case(verdict="INCONCLUSIVE")]) == "FAIL"
+
+
+def test_the_commits_are_read_as_the_header_reads_them():
+    import conftest
+    got = harness.commits()
+    assert got["cdexp_src"] == str(conftest.CDEXP_SRC)
+    assert len(got["mcp"]) == 40 and len(got["cdexp"]) == 40 and isinstance(got["mcp_dirty"], bool)

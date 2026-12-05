@@ -57,10 +57,18 @@ and the marker), or it is not used.
 
 ## Steps
 
-0. **Engineer, alone (no second account): refusal before any work.** Point `CDEXP_MCP_EXPORT_ROOT` at a scratch root
-   that is group- or other-writable (POSIX: `chmod 777`; Windows: grant Everyone Modify) and ask for one export: it
-   must be refused, naming the folder and the reason, with nothing made in it. Then a private root holding a writable
-   child folder named as the export's folder would be: refused the same way.
+0. **Engineer, alone (no second account): step 0 through the server, on this machine, at the run's commit.** In a
+   clean checkout of that commit, with cdexp's test checkout set as for the suite, run
+   `SWAP_RUN=1 uv run pytest -p no:cacheprovider -s tests/manual/swap_step0.py`. For each export tool
+   (cdexp_export, cdexp_export_range) it makes two real tool calls through the server: a writable root (POSIX mode
+   0777; Windows Everyone Modify) and a private root holding a writable child named as the export's parent. Each must
+   be refused with the exact reason, naming the folder that is not private, with nothing new under the test root. It
+   prints a line per case and `STEP 0: PASS`, `FAIL` or `INCONCLUSIVE`, and writes `BASE/step0.json` whatever happens.
+   **FAIL or INCONCLUSIVE stops the sequence: the owner is not asked.** Send the MCP principal its output and
+   step0.json. The harness (step 4) refuses to start without a passing step0.json of the same commits, platform and
+   clean tree from the last day, and copies it into RUN beside record.json. (The Mac's first step 0, on 2026-12-04,
+   called the check functions directly and so missed what Linux's export through the server found: an export's
+   folder made under a writable parent before the refusal, fixed in 81c87f3. Step 0 is this command now.)
 1. **Engineer:** make a folder of your own for the attacker script, failing if the name is taken (macOS:
    `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
    `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it. Send the owner the

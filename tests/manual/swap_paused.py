@@ -23,7 +23,14 @@ done); INCONCLUSIVE (a failed test too, never green) if any required (target, op
 missing or answered with anything but an access denial, apart from links not exercised for want of the privilege;
 else PASS. RUN/record.json is written whatever happens: both accounts, every target's and its parent's identity and
 owner and mode (Windows: SDDL) before and after each pause, the file system, both commits, pause and resume times,
-every attempt with its error, the hash and both logs. A disposable root only: RUN/root, made here."""
+every attempt with its error, the hash and both logs. A disposable root only: RUN/root, made here.
+
+Step 0 first (the Codex lead's decision of 2026-12-05): tests/manual/swap_step0.py, run on this machine at this
+commit, writes BASE/step0.json; this harness refuses to start unless it is there, its verdict PASS, its commits (this
+repository's HEAD, its tree clean, and cdexp's) and platform this run's, and it is at most a day old. It is copied into
+RUN beside record.json. Both commits are read as the suite's header reads them (conftest.CDEXP_SRC for cdexp: a pin or
+the live checkout; the first Mac run's record said "not known", guessing cdexp's path from this file's place); a
+commit not known stops the run before anything is made."""
 from __future__ import annotations
 
 import hashlib
@@ -285,6 +292,55 @@ def _commit(where: Path) -> str:
     return out.stdout.strip() or "not known"
 
 
+def commits() -> dict:
+    """This repository's HEAD and cdexp's (conftest.CDEXP_SRC, the checkout the tests use, as the run's header names
+    it), and whether this tree is clean. A commit that is not 40 hex digits stops the caller."""
+    from conftest import CDEXP_SRC
+    here = Path(__file__).resolve().parent
+    dirty = subprocess.run(["git", "-C", str(here), "status", "--porcelain"], capture_output=True, text=True).stdout
+    out = {"mcp": _commit(here), "cdexp": _commit(Path(CDEXP_SRC)), "cdexp_src": str(CDEXP_SRC),
+           "mcp_dirty": bool(dirty.strip())}
+    for key in ("mcp", "cdexp"):
+        if not re.fullmatch(r"[0-9a-f]{40}", out[key]):
+            pytest.fail(f"the {key} commit is not known ({out[key]!r}): nothing is recorded without it")
+    return out
+
+
+STEP0 = "step0.json"
+STEP0_MAX_AGE = 24 * 3600
+
+
+def step0_refused(base_: Path, now: dict) -> str | None:
+    """Why the step 0 gate's result does not let this run start, or None: BASE/step0.json, a regular file of this
+    account, verdict PASS, its commits and platform this run's, this tree clean, and at most a day old."""
+    path = base_ / STEP0
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return f"no {STEP0} in {base_}: run tests/manual/swap_step0.py first (docs/swap-test.md, step 0)"
+    if not stat.S_ISREG(st.st_mode) or (not WINDOWS and st.st_uid != os.geteuid()):
+        return f"{STEP0} is not a regular file of this account"
+    try:
+        got = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return f"{STEP0} cannot be read"
+    if not isinstance(got, dict) or got.get("verdict") != "PASS":
+        return f"step 0's verdict is {got.get('verdict') if isinstance(got, dict) else None!r}, not PASS"
+    ran = got.get("commits") if isinstance(got.get("commits"), dict) else {}
+    if now["mcp_dirty"] or ran.get("mcp_dirty") is not False:
+        return "a tree is not clean (a run names a commit, and nothing else)"
+    for key in ("mcp", "cdexp"):
+        if ran.get(key) != now[key]:
+            return f"step 0 ran at {key} {ran.get(key)}, not this run's {now[key]}"
+    if got.get("platform") != sys.platform:
+        return f"step 0 ran on {got.get('platform')!r}, not {sys.platform!r}"
+    finished = got.get("finished")
+    # (True reads as 1970: refused by its age)
+    if not isinstance(finished, (int, float)) or not 0 <= time.time() - finished <= STEP0_MAX_AGE:
+        return "step 0's result is not from the last day: run it again"
+    return None
+
+
 def _identity(path: Path) -> tuple[int, int]:
     st = os.lstat(path)
     return st.st_dev, st.st_ino
@@ -323,7 +379,10 @@ def base_refused(base: Path) -> str | None:
         return f"owned by {owner}, not this account"
     if not sddl or "D:P" not in sddl:
         return "its access list is not protected"
-    second = _account_sid(ACCOUNT)
+    try:  # step 0 makes BASE before the owner makes the second account (Windows: its entry is added at the run)
+        second = _account_sid(ACCOUNT)
+    except OSError:
+        second = None
     for ace in re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[1].split("S:", 1)[0]):
         kind, _flags, mask, *_rest, sid = ace.split(";")
         if kind != "A":
@@ -334,9 +393,8 @@ def base_refused(base: Path) -> str | None:
     return None
 
 
-def _make_run() -> Path:
-    """BASE (made once, with the marker; an existing BASE without it, or a link, is refused), then a new run folder
-    in it, made exclusively; run.json in BASE names it. Returns RUN."""
+def base() -> Path:
+    """BASE, made once with the marker; an existing one (made by this harness or anyone) must pass base_refused."""
     base = Path(BASE)
     if base.exists() or base.is_symlink():
         why = base_refused(base)  # a base made earlier, by this harness or anyone, passes the same check as a new one
@@ -346,13 +404,29 @@ def _make_run() -> Path:
         base.mkdir(mode=0o755, parents=True)
         (base / MARKER).write_text("made by tests/manual/swap_paused.py; never deleted by it\n")
         os.chmod(base, 0o755)
-        if WINDOWS:  # this account, SYSTEM, Administrators full control, inherited; the second account RX here only
-            _grant(base, [f"{os.environ['USERNAME']}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
-                          f"{ACCOUNT}:(RX)"], protect=True)
+        if WINDOWS:  # this account, SYSTEM, Administrators full control, inherited (the second account's RX here
+            # only is added by _make_run: step 0 can make BASE before the owner makes the account)
+            _grant(base, [f"{os.environ['USERNAME']}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
+                   protect=True)
         why = base_refused(base)
         if why:
             pytest.fail(f"{base}, just made, is not as intended: {why}")
-    run = base / f"run-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
+    return base
+
+
+def _make_run(now: dict) -> Path:
+    """A new run folder in BASE, made exclusively, once step 0's result lets it start (copied into it); run.json in
+    BASE names it. Returns RUN."""
+    base_ = base()
+    if WINDOWS:
+        _grant(base_, [f"{ACCOUNT}:(RX)"], protect=False)  # the second account reads and traverses BASE only
+        why = base_refused(base_)
+        if why:
+            pytest.fail(f"{base_} is not as intended: {why}")
+    why = step0_refused(base_, now)
+    if why:
+        pytest.fail(f"not started: {why}")
+    run = base_ / f"run-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
     run.mkdir(mode=0o755)  # exclusive: an existing name fails
     os.chmod(run, 0o755)
     (run / "manifests").mkdir(mode=0o755)
@@ -363,16 +437,18 @@ def _make_run() -> Path:
         _grant(run, [f"{ACCOUNT}:(RX)"], protect=False)  # traverse this folder only
         _grant(run / "manifests", [f"{ACCOUNT}:(OI)(RX)"], protect=False)  # read the manifests, write nothing
         _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M"], protect=False)
-    tmp = base / f".run-{os.getpid()}.json"
+    (run / STEP0).write_bytes((base_ / STEP0).read_bytes())
+    tmp = base_ / f".run-{os.getpid()}.json"
     tmp.write_text(json.dumps({"run": run.name, "written": time.time()}))
     os.chmod(tmp, 0o644)
-    os.replace(tmp, base / "run.json")
+    os.replace(tmp, base_ / "run.json")
     return run
 
 
 async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     global RUN
-    RUN = _make_run()
+    now = commits()
+    RUN = _make_run(now)
     made = _identity(RUN)
     root = RUN / "root"
     root.mkdir(mode=0o700)
@@ -381,8 +457,7 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     monkeypatch.setenv(export.ROOT_ENV, str(root))
     record: dict = {"run": str(RUN), "run_identity": list(made), "platform": sys.platform, "owner_uid": os.getuid() if hasattr(os, "getuid") else None,
                     "second_account": ACCOUNT, "required": {k: swap_attacker.required(k) for k in ("dir", "file")},
-                    "commits": {"mcp": _commit(Path(__file__).parent), "cdexp": _commit(Path(os.environ.get(
-                        "CDEXP_TEST_CDEXP_SRC", Path(srv.__file__).parents[3] / ".." / "AzureVhdExplorer")))}}
+                    "commits": now, "step0": json.loads((RUN / STEP0).read_text())}
     if not WINDOWS:
         import pwd
         record["second_account_uid"] = pwd.getpwnam(ACCOUNT).pw_uid
