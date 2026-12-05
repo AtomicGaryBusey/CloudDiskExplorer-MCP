@@ -378,7 +378,10 @@ def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "base_refused", lambda base: None)
     monkeypatch.setattr(harness, "step0_refused", lambda base, now: None)
     monkeypatch.setattr(harness, "_grant", lambda path, g, protect: grants.append((Path(path), g)))
+    monkeypatch.setenv("USERNAME", "the-owner")
     (tmp_path / harness.STEP0).write_text("{}")
-    harness._make_run(NOW)
+    run = harness._make_run(NOW)
     assert (tmp_path / "run.json", [f"{harness.ACCOUNT}:(R)"]) in grants
+    # and this account reads the results the second account makes (OWNER RIGHTS there is the file's owner, not us)
+    assert (run / "results", [f"{harness.ACCOUNT}:(OI)(CI)M", "the-owner:(OI)(CI)F"]) in grants
     assert json.loads((tmp_path / "run.json").read_text())["run"].startswith("run-")

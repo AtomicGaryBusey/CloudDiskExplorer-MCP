@@ -347,7 +347,10 @@ owner run at b78901f (2026-12-05) stalled before any attempt:** the harness gran
 no (OI), and run.json, written after, inherited nothing for it, so the attacker could not open it and both waited out
 their 1800 s (no rows: no security result). On Windows the harness now grants the second account read on run.json
 (0644 does it on POSIX); a test holds the grant (2 mutants, both killed). The stand-in dry runs could not show it: the
-"second account" there was the owner. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+"second account" there was the owner. x64's access lists after that run showed a second fault, not yet reached: Python 3.13's mkdir(mode=0o700)
+gives results a protected list where this account reaches it only through OWNER RIGHTS, which on a result file the
+second account makes means that account, so the harness (unelevated) could not have read the results; results now
+grants this account (OI)(CI)F too (1 mutant, killed). Both on branch swap-b78901f-windows too (server 81c87f3's). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

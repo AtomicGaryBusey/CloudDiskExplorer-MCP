@@ -443,7 +443,11 @@ def _make_run(now: dict) -> Path:
     if WINDOWS:
         _grant(run, [f"{ACCOUNT}:(RX)"], protect=False)  # traverse this folder only
         _grant(run / "manifests", [f"{ACCOUNT}:(OI)(RX)"], protect=False)  # read the manifests, write nothing
-        _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M"], protect=False)
+        # x64's ACLs after its stalled run: Python 3.13's mkdir(mode=0o700) gives results a protected list in which
+        # this account reaches it only through OWNER RIGHTS, which on a file the second account makes there means the
+        # second account; this account (unelevated: Administrators deny-only) could not read the results. So it has
+        # its own inherited entry.
+        _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M", f"{os.environ['USERNAME']}:(OI)(CI)F"], protect=False)
     (run / STEP0).write_bytes((base_ / STEP0).read_bytes())
     if (base_ / STEP0_SCRUBBED).is_file():
         (run / STEP0_SCRUBBED).write_bytes((base_ / STEP0_SCRUBBED).read_bytes())
