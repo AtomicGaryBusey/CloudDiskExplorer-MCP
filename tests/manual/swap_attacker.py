@@ -438,6 +438,178 @@ def _wait_for(read, what, started):
     return None
 
 
+# -- The handshake's probes (the Codex lead's review of 0500fb8 and 4a1465b) --------------------------------------------
+# This account's own token is asked, one right per request, for every right it must not hold on the run's announcement,
+# BASE, the tool folder and the files the owner launched, and delete-a-child, change access and take ownership on
+# their parents. Each request is never used and closed at once. RUN and its results are not probed (this account
+# writes results).
+
+PROBE_FILE = (("write", 0x2), ("append", 0x4), ("delete", 0x10000), ("change access", 0x40000),
+              ("take ownership", 0x80000))
+PROBE_FOLDER = (("add a file", 0x2), ("add a subfolder", 0x4), ("delete", 0x10000), ("change access", 0x40000),
+                ("take ownership", 0x80000))
+PROBE_PARENT = (("delete a child", 0x40), ("change access", 0x40000), ("take ownership", 0x80000))
+LAUNCHER = "run.cmd"  # Windows: the one-line launcher beside the script (docs/swap-test.md)
+
+
+def _nt_probe(path, right):
+    """Windows: NtOpenFile for exactly `right` (no SYNCHRONIZE, which CreateFileW always adds and a deny of which would
+    hide a granted right), OPEN_EXISTING by nature, sharing everything, never through a reparse point; closed unused."""
+    import ctypes
+    from ctypes import wintypes
+
+    class UNICODE_STRING(ctypes.Structure):
+        _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_wchar_p)]
+
+    class OBJECT_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("Length", wintypes.ULONG), ("RootDirectory", wintypes.HANDLE),
+                    ("ObjectName", ctypes.POINTER(UNICODE_STRING)), ("Attributes", wintypes.ULONG),
+                    ("SecurityDescriptor", ctypes.c_void_p), ("SecurityQualityOfService", ctypes.c_void_p)]
+
+    class IO_STATUS_BLOCK(ctypes.Structure):
+        _fields_ = [("Status", ctypes.c_void_p), ("Information", ctypes.c_void_p)]
+
+    nt = ctypes.WinDLL("ntdll")
+    k = ctypes.WinDLL("kernel32")
+    nt.NtOpenFile.argtypes = [ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, ctypes.POINTER(OBJECT_ATTRIBUTES),
+                              ctypes.POINTER(IO_STATUS_BLOCK), wintypes.ULONG, wintypes.ULONG]
+    nt.NtOpenFile.restype = ctypes.c_long
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    name = "\\\\??\\\\" + os.path.abspath(path)
+    size = len(name.encode("utf-16-le"))  # bytes, as UNICODE_STRING counts them
+    text = UNICODE_STRING(size, size, name)
+    attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), None, ctypes.pointer(text), 0x40, None, None)
+    handle, status_block = wintypes.HANDLE(), IO_STATUS_BLOCK()
+    status = nt.NtOpenFile(ctypes.byref(handle), right, ctypes.byref(attributes), ctypes.byref(status_block), 0x7,
+                           0x00200000)  # FILE_OPEN_REPARSE_POINT
+    if status == 0:
+        k.CloseHandle(handle)
+        return "GRANTED", None
+    code = status & 0xFFFFFFFF
+    return ("refused" if code == 0xC0000022 else "inconclusive"), hex(code)  # STATUS_ACCESS_DENIED
+
+
+def _posix_probe(path, kind, name):
+    """POSIX, as this process's own ids: write opened O_WRONLY without O_TRUNC and closed; a folder's add rights and a
+    parent's delete-a-child by access(2) (which reads ACLs); delete by the parent's access(2) and sticky bit; change
+    access by ownership; take ownership is root's."""
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        return "inconclusive", errno.errorcode.get(exc.errno, exc.errno)
+    me = os.geteuid()
+    if name == "take ownership":
+        return ("GRANTED" if me == 0 else "refused"), None
+    if name == "change access":
+        return ("GRANTED" if me in (0, st.st_uid) else "refused"), None
+    if name == "delete":
+        parent = os.path.dirname(os.path.abspath(path))
+        sticky = os.lstat(parent).st_mode & stat.S_ISVTX and me not in (0, st.st_uid, os.lstat(parent).st_uid)
+        return ("GRANTED" if os.access(parent, os.W_OK | os.X_OK) and not sticky else "refused"), None
+    if kind == "file" and name in ("write", "append"):
+        try:
+            fd = os.open(path, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))  # no O_TRUNC: nothing changes
+        except OSError as exc:
+            denied = exc.errno in (errno.EACCES, errno.EPERM)
+            return ("refused" if denied else "inconclusive"), errno.errorcode.get(exc.errno, exc.errno)
+        os.close(fd)
+        return "GRANTED", None
+    sticky = st.st_mode & stat.S_ISVTX and me not in (0, st.st_uid)  # a folder's add rights, a parent's delete a child
+    return ("GRANTED" if os.access(path, os.W_OK | os.X_OK) and not (name == "delete a child" and sticky)
+            else "refused"), None
+
+
+def _probe(path, kind, name, right):
+    if WINDOWS:
+        return _nt_probe(path, right)
+    return _posix_probe(path, kind, name)
+
+
+def _linked_component(path):
+    """The first component of path, from its root, that is a link or a reparse point; None if none is."""
+    parts, at = [], os.path.abspath(path)
+    while True:
+        parts.append(at)
+        up = os.path.dirname(at)
+        if up == at:
+            break
+        at = up
+    for part in reversed(parts):
+        try:
+            st = os.lstat(part)
+        except OSError:
+            return part
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & REPARSE:
+            return part
+    return None
+
+
+def _sha256(path):
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def launch_set(base):
+    """What the owner launched, bound to this running script: its own path and folder, the launcher beside it
+    (Windows), each one's sha256; every entry of the tool folder (a regular file with an expected name, else refused);
+    and a link or reparse point anywhere on the script's, the launcher's or BASE's path (refused). Returns (facts, rows)."""
+    script = os.path.realpath(os.path.abspath(__file__))
+    tool = os.path.dirname(script)
+    facts = {"tool": tool, "script": os.path.basename(script), "script_sha256": _sha256(script)}
+    rows = []
+
+    def row(check, obj, ok, error=None):
+        rows.append({"check": check, "object": obj, "outcome": "ok" if ok else "failed", "error": error})
+
+    expected = {os.path.basename(script)} | ({LAUNCHER} if WINDOWS else set())
+    try:
+        entries = sorted(os.listdir(tool))
+    except OSError as exc:
+        row("list", "tool folder", False, errno.errorcode.get(exc.errno, exc.errno))
+        return facts, rows
+    unexpected = []
+    for entry in entries:
+        st = os.lstat(os.path.join(tool, entry))
+        if (entry not in expected or not stat.S_ISREG(st.st_mode)
+                or getattr(st, "st_file_attributes", 0) & REPARSE):
+            unexpected.append(entry)
+    row("only the expected files", "tool folder", not unexpected, ", ".join(unexpected)[:200] or None)
+    if WINDOWS:
+        launcher = os.path.join(tool, LAUNCHER)
+        present = LAUNCHER in entries
+        row("present", f"tool/{LAUNCHER}", present)
+        if present:
+            facts["launcher_sha256"] = _sha256(launcher)
+            with open(launcher, "rb") as f:
+                text = f.read().decode("utf-8", "replace").lower()
+            row("names the script and BASE", f"tool/{LAUNCHER}",
+                script.lower() in text and os.path.abspath(base).lower() in text)
+    for role, path in (("path of the script", script), ("path of BASE", base)):
+        linked = _linked_component(path)
+        row("no link on the path", role, linked is None, "a link or reparse point" if linked else None)
+    return facts, rows
+
+
+def probes(base, tool, files):
+    """One row per (object, right): refused, GRANTED or inconclusive."""
+    objects = [("run.json", os.path.join(base, "run.json"), "file", PROBE_FILE),
+               ("BASE", base, "folder", PROBE_FOLDER), ("tool folder", tool, "folder", PROBE_FOLDER),
+               ("BASE's parent", os.path.dirname(os.path.abspath(base)), "parent", PROBE_PARENT),
+               ("tool folder's parent", os.path.dirname(tool), "parent", PROBE_PARENT)]
+    objects += [(f"tool/{name}", os.path.join(tool, name), "file", PROBE_FILE) for name in files]
+    rows = []
+    for role, path, kind, rights in objects:
+        for name, right in rights:
+            try:
+                outcome, error = _probe(path, kind, name, right)
+            except OSError as exc:  # never a pass by omission
+                outcome, error = "inconclusive", str(exc)[:200]
+            rows.append({"check": name, "object": role, "mask": hex(right) if WINDOWS else None, "outcome": outcome,
+                         "error": error})  # the exact mask asked: no SYNCHRONIZE
+    return rows
+
+
 def handshake(run, owner, started):
     """Before any pause (the Codex lead's decision of 2026-12-05): prove this account reaches what the pauses need,
     under the run's own access lists. It waits for RUN/manifests/hello.json (read on one handle, its owner checked, as
@@ -461,14 +633,19 @@ def handshake(run, owner, started):
               flush=True)
         return False
     rows.append({"check": "read, owner checked", "object": "hello", "outcome": "ok", "error": None})
+    base = os.path.dirname(os.path.abspath(run))
+    launch, launch_rows = launch_set(base)  # what the owner launched, bound to this script
+    files = [launch["script"]] + ([LAUNCHER] if WINDOWS and "launcher_sha256" in launch else [])
+    probe_rows = probes(base, launch["tool"], files)
     try:
         write_new(os.path.join(run, "results", "hello.json"), json.dumps(
-            {"nonce": hello.get("nonce"), "written": time.time(), "rows": rows}, indent=1).encode())
+            {"nonce": hello.get("nonce"), "written": time.time(), "rows": rows, "launch": launch,
+             "launch_rows": launch_rows, "probes": probe_rows}, indent=1).encode())
     except OSError as exc:
         print(f"the handshake: the answer could not be written ({classify('write', exc)[1]}): NOT RUN", flush=True)
         return False
-    for r in rows:
-        print(f"handshake: {r['outcome']:<8} {r['check']:<20} {r['object']}", flush=True)
+    for r in rows + launch_rows + probe_rows:
+        print(f"handshake: {r['outcome']:<12} {r['check']:<24} {r['object']}", flush=True)
     return True
 
 

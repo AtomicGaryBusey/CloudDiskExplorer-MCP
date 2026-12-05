@@ -1,5 +1,7 @@
-"""The second account's effective rights on the swap test's own objects, computed by the harness as the owner, with no
-second owner command (the Codex lead's decision of 2026-12-05: the negatives are inspected apart from the handshake).
+"""The second account's effective rights on the swap test's own objects, computed by the harness as the owner: since the
+Codex lead's review of 0500fb8, DIAGNOSTICS ONLY, never the gate (a context from a SID is not the launched token: it can
+lack logon groups, deny-only state, privileges and integrity level). The gate is the attacker's own probes, under its
+real token, in the handshake (swap_attacker.probes).
 
 Objects: BASE, BASE/run.json, the tool folder and each regular file in it (the attack script, launchers), and for
 BASE and the tool folder their parents, for delete-a-child only. The forbidden rights: write (on a folder add a file),
@@ -38,9 +40,10 @@ def objects(base: Path, tool: Path) -> list[tuple[str, Path, str]]:
     """(role, path, kind) for every object checked; kind "file", "folder" or "parent" (delete a child only)."""
     out = [("BASE", base, "folder"), ("run.json", base / "run.json", "file"), ("tool folder", tool, "folder"),
            ("BASE's parent", base.parent, "parent"), ("tool folder's parent", tool.parent, "parent")]
-    if tool.is_dir():
-        out += [(f"tool/{item.name}", item, "file") for item in sorted(tool.iterdir())
-                if item.is_file() and not item.is_symlink()]
+    for item in sorted(tool.iterdir()) if tool.is_dir() else []:  # every entry; none skipped (review of 0500fb8)
+        if item.is_symlink() or not item.is_file():
+            raise OSError(0, f"the tool folder holds {item.name!r}, not a regular file")
+        out.append((f"tool/{item.name}", item, "file"))
     return out
 
 
@@ -156,6 +159,8 @@ class Context:
         request = REQUEST(MAXIMUM_ALLOWED, None, None, 0, None)
         if not z.AuthzAccessCheck(0, self.ctx, ctypes.byref(request), None, sd, None, 0, ctypes.byref(reply), None):
             raise OSError(ctypes.get_last_error(), "AuthzAccessCheck")
+        if error.value:  # the per-result error (the Codex lead's review of 0500fb8): never read as no rights
+            raise OSError(error.value, f"AuthzAccessCheck's result for {path}")
         return mask.value
 
     def close(self) -> None:

@@ -82,25 +82,36 @@ and the marker), or it is not used.
 2. **Owner:** make the account, named `cdexptest`, a standard user (Windows: `net user cdexptest * /add` from an
    administrator prompt). On Linux, check first that its uid is not one a running container uses. **Engineer:**
    check that no process of that account is running.
-3. **Owner:** start the attacker as the second account, in the foreground (never with a trailing `&`), after `sudo -v`
-   on macOS and Linux, before the engineer starts the harness: the attacker acts only on a run started after it.
+3. **The rehearsal (the gate's positive control, the Codex lead's review of 0500fb8).** The owner starts the attacker as
+   below; the engineer runs `SWAP_RUN=1 SWAP_REHEARSE=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s
+   tests/manual/swap_paused.py`. It makes a run, gives the second account one forbidden right on run.json (Windows
+   WRITE_DAC; POSIX write), and requires the handshake to come back FAIL with exactly that probe GRANTED; it then
+   removes run.json and writes `BASE/rehearsal.json` (`REHEARSAL: PASS`). The real run refuses to start without a
+   passing rehearsal of the same commits, platform and clean tree from the last day. The owner then starts the
+   attacker again for step 4.
    - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap 2>&1 | tee /tmp/swap-attacker.txt`
    - Linux: the same with `/tmp/cdexp-swap-tool` and `/tmp/cdexp-swap`
    - Windows: `runas /user:cdexptest C:\Users\Public\cdexp-swap-tool\run.cmd` (a window opens and stays blank while
      it waits; the engineer sees it start: the output file owned by cdexptest, and a python.exe of that account whose
      command line names swap_attacker.py)
-4. **Engineer:** within 30 minutes, run
+
+   Always in the foreground (never with a trailing `&`), after `sudo -v` on macOS and Linux, and before the engineer
+   starts the harness: the attacker acts only on a run started after it.
+4. **Engineer:** with the attacker started again, within 30 minutes, run
    `SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
    (with cdexp's test checkout set, as for the suite; `SWAP_TOOL` if the tool folder is elsewhere). Before any export
-   it (a) computes, as the owner, the second account's effective rights on BASE, run.json, the tool folder and each
-   file in it, and delete-a-child on BASE's and the tool folder's parents (Windows: Authz for the account's SID and the
-   groups a runas logon adds, read back into the record; POSIX: modes, owners, groups, sticky bits), refusing the run
-   if any of write, append, delete, delete a child, change access or take ownership is held, or if the account is in
-   Administrators; and (b) completes a handshake with the attacker within 60 s: a hello manifest with a 256-bit nonce,
-   answered in results with the attacker's own access (run.json and the manifest read with their owners checked, RUN
-   listed, the answer written exclusively), read back on one handle with its owner checked. Either failing is NOT
-   RUN: nothing is exported. Then it pauses twice and prints RESULT and the record's path. BASE is refused, too, when
-   its parent lets anyone but the owner, SYSTEM or Administrators remove, rename or re-own what it holds. The
+   the attacker, under its own token, answers a handshake within 60 s (a hello manifest with a 256-bit nonce): it reads
+   run.json and the manifest with their owners checked and lists RUN; it binds to what was launched (its own path and
+   folder, the sha256 of its own bytes, which must be the commit's (`git show`), the launcher beside it on Windows,
+   naming the script and BASE, every tool-folder entry an expected regular file, no link or reparse point anywhere
+   on the script's or BASE's path); and it asks, one right per request and never using it, for every right it must
+   not hold: write, append, delete, change access and take ownership on run.json, the script and the launcher; add a
+   file, add a subfolder, delete, change access and take ownership on BASE and the tool folder; delete a child,
+   change access and take ownership on their parents (Windows: NtOpenFile with exactly that mask, no SYNCHRONIZE,
+   which CreateFileW adds and a deny of which would hide a granted right). Any right granted is FAIL, anything but a
+   refusal INCONCLUSIVE; either is NOT RUN, nothing exported. The harness's Authz model of the account's rights is
+   recorded as diagnostics only. Then it pauses twice and prints RESULT and the record's path. BASE is refused, too,
+   when its parent lets anyone but the owner, SYSTEM or Administrators remove, rename or re-own what it holds. The
    harness's verdict is the one of record; the attacker's printed verdict sits in a file other accounts may change.
 5. **Engineer:** send the MCP principal `RUN/record.json`'s sha256, matrix.json, the attacker's output file and the
    harness's output. On FAIL, INCONCLUSIVE or NOT RUN leave RUN in place until the principal has seen it.

@@ -376,7 +376,7 @@ def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "WINDOWS", True)
     monkeypatch.setattr(harness, "base", lambda: tmp_path)
     monkeypatch.setattr(harness, "base_refused", lambda base: None)
-    monkeypatch.setattr(harness, "step0_refused", lambda base, now: None)
+    monkeypatch.setattr(harness, "step0_refused", lambda base, now, *gate: None)
     monkeypatch.setattr(harness, "_grant", lambda path, g, protect: grants.append((Path(path), g)))
     monkeypatch.setenv("USERNAME", "the-owner")
     (tmp_path / harness.STEP0).write_text("{}")
@@ -409,15 +409,43 @@ def test_a_parent_like_public_is_accepted_and_one_that_lets_others_remove_is_not
     assert "not understood" in harness.parent_refused("O:SYD:PAI(A;;ZZ;;;BU)", me)
 
 
-def test_the_handshake_needs_the_second_accounts_answer_with_this_runs_nonce_and_every_check():
+def _answer(nonce="n", tool="/t", sha="s" * 64, files=("swap_attacker.py",), **changes):
+    """A whole PASS answer, as the attacker writes it, with changes applied."""
     rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.HANDSHAKE_ROWS]
-    assert harness.handshake_refused({"nonce": "n", "rows": rows}, "n") is None
-    assert harness.handshake_refused({"nonce": "x", "rows": rows}, "n") == "the answer's nonce is not this run's"
-    assert harness.handshake_refused({"refused": "owned by uid 1, not x"}, "n").startswith(harness.ANSWER_REFUSED)
-    assert "not exactly" in harness.handshake_refused({"nonce": "n", "rows": rows[:2]}, "n")
-    assert "not exactly" in harness.handshake_refused({"nonce": "n", "rows": rows + rows[:1]}, "n")
-    failed = [dict(rows[0]), rows[1], dict(rows[2], outcome="failed", error="EACCES")]
-    assert harness.handshake_refused({"nonce": "n", "rows": failed}, "n") == "hello: read, owner checked failed (EACCES)"
+    launch_rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.expected_launch()]
+    names = list(files) + ([attacker.LAUNCHER] if harness.WINDOWS else [])
+    probes = [{"check": c, "object": o, "outcome": "refused", "error": "0xc0000022"}
+              for c, o in harness.expected_probes(names)]
+    answer = {"nonce": nonce, "rows": rows, "launch": {"tool": tool, "script": files[0], "script_sha256": sha},
+              "launch_rows": launch_rows, "probes": probes}
+    answer.update(changes)
+    return answer
+
+
+def test_the_handshake_verdict_needs_every_check_and_every_probe_refused(tmp_path):
+    tool, sha = str(tmp_path), "s" * 64
+    verdict = lambda answer: harness.handshake_verdict(answer, "n", sha, tool)  # noqa: E731
+    assert verdict(_answer(tool=tool)) == ("PASS", None)
+    assert verdict(_answer(tool=tool, nonce="x")) == ("INCONCLUSIVE", "the answer's nonce is not this run's")
+    assert verdict({"refused": "owned by uid 1, not x"})[1].startswith(harness.ANSWER_REFUSED)
+    ok = _answer(tool=tool)
+    assert "not exactly" in verdict(dict(ok, rows=ok["rows"][:2]))[1]
+    assert "not exactly" in verdict(dict(ok, rows=ok["rows"] + ["junk"]))[1]
+    granted = [dict(r, outcome="GRANTED") if (r["check"], r["object"]) == ("change access", "run.json") else r
+               for r in ok["probes"]]
+    assert verdict(dict(ok, probes=granted)) == ("FAIL", "change access GRANTED on run.json")
+    sharing = [dict(r, outcome="inconclusive", error="0xc0000043") if r["object"] == "BASE" and r["check"] == "delete"
+               else r for r in ok["probes"]]
+    assert verdict(dict(ok, probes=sharing)) == ("INCONCLUSIVE", "BASE: delete inconclusive (0xc0000043)")
+    assert verdict(dict(ok, probes=ok["probes"][1:]))[1] == "the probe rows are not exactly the expected ones"
+    assert verdict(_answer(tool=str(tmp_path / "other"))) == ("INCONCLUSIVE", "the launched script is not in SWAP_TOOL")
+    assert verdict(_answer(tool=tool, sha="t" * 64))[1] == "the launched script's bytes are not this commit's"
+    assert harness.handshake_verdict(_answer(tool=tool), "n", None, tool)[0] == "INCONCLUSIVE"  # no git show: unknown
+    linked = [dict(r, outcome="failed", error="a link or reparse point") if r["object"] == "path of BASE" else r
+              for r in ok["launch_rows"]]
+    assert verdict(dict(ok, launch_rows=linked)) == ("INCONCLUSIVE", "path of BASE: no link on the path failed "
+                                                                       "(a link or reparse point)")
+    assert verdict(dict(ok, launch_rows=ok["launch_rows"][1:]))[1] == "the launch rows are not exactly the expected checks"
 
 
 @POSIX_ONLY
@@ -454,44 +482,50 @@ def test_effective_rights_from_modes(tmp_path):
 
 @POSIX_ONLY
 def test_the_handshake_end_to_end_with_the_attackers_own_function(tmp_path, monkeypatch):
+    # The attacker's own handshake() against the harness's, as this account: its probes see this account's own rights
+    # (it owns everything here), so the verdict is FAIL naming them, which is the probes working; the run is NOT RUN.
     import pwd
     base, run = tmp_path / "base", tmp_path / "base" / "run-1"
     for folder in (run / "manifests", run / "results"):
         folder.mkdir(parents=True)
+    (base / "run.json").write_text("{}")
+    tool = os.path.dirname(os.path.realpath(attacker.__file__))
     monkeypatch.setattr(harness, "RUN", run)
     monkeypatch.setattr(harness, "BASE", str(base))
+    monkeypatch.setattr(harness, "TOOL", tool)
     monkeypatch.setattr(harness, "ACCOUNT", pwd.getpwuid(os.getuid()).pw_name)  # the answer is this account's here
     monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 20)
-    monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": None})
+    monkeypatch.setattr(harness, "expected_script_sha256", lambda: attacker._sha256(attacker.__file__))
     import time as clock
     side = threading.Thread(target=lambda: attacker.handshake(str(run), lambda: os.getuid(), clock.time() - 1))
     side.start()
     record: dict = {}
-    harness._rights_and_handshake(record)
+    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the handshake: FAIL: .*GRANTED on run.json"):
+        harness._rights_and_handshake(record)
     side.join(10)
-    assert harness.handshake_refused(record["handshake"], record["handshake"]["nonce"]) is None
-    assert len(record["handshake"]["nonce"]) == 64 and not (run / "manifests" / "hello.json").exists()
+    answer = record["handshake"]
+    assert len(answer["nonce"]) == 64 and not (run / "manifests" / "hello.json").exists()
+    assert answer["launch"]["script_sha256"] == attacker._sha256(attacker.__file__)
+    assert [r["outcome"] for r in answer["rows"]] == ["ok", "ok", "ok"]
+    rights = {(r["check"], r["object"]) for r in answer["probes"]}
+    assert ("change access", "run.json") in rights and ("delete a child", "BASE's parent") in rights
     out = harness.matrix({"platform": sys.platform, **record, "run": str(run)})
-    assert [r["outcome"] for r in out["handshake"]["rows"]] == ["ok", "ok", "ok"] and out["handshake"]["refused"] is None
-    assert record["handshake"]["nonce"] not in json.dumps(out)
+    assert answer["nonce"] not in json.dumps(out)
 
 
 @POSIX_ONLY
-def test_no_answer_or_a_refused_right_is_not_run_and_nothing_follows(tmp_path, monkeypatch):
+def test_no_answer_is_not_run_and_the_authz_model_never_gates(tmp_path, monkeypatch):
     base, run = tmp_path / "base", tmp_path / "base" / "run-1"
     for folder in (run / "manifests", run / "results"):
         folder.mkdir(parents=True)
     monkeypatch.setattr(harness, "RUN", run)
     monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 0)
-    monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": None})
-    record: dict = {}
-    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the handshake: .*no answer within 0 s"):
-        harness._rights_and_handshake(record)
-    assert not (run / "manifests" / "hello.json").exists()
     monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": "x holds write"})
-    with pytest.raises(pytest.fail.Exception, match="NOT RUN: x holds write"):
-        harness._rights_and_handshake({})
-    assert not (run / "manifests" / "hello.json").exists()  # refused before any hello
+    record: dict = {}
+    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the handshake: INCONCLUSIVE: .*no answer within 0 s"):
+        harness._rights_and_handshake(record)
+    assert record["effective_rights"]["refused"] == "x holds write"  # recorded as diagnostics, not the reason
+    assert not (run / "manifests" / "hello.json").exists()
 
 
 @POSIX_ONLY
@@ -609,7 +643,6 @@ def test_the_handshake_comes_before_any_export_and_before_any_pause():
 
 def test_a_handshake_answer_with_anything_but_its_rows_is_refused_and_each_nonce_is_new(tmp_path, monkeypatch):
     rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.HANDSHAKE_ROWS]
-    assert "not exactly" in harness.handshake_refused({"nonce": "n", "rows": rows + ["junk"]}, "n")
     monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 0)
     monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": None})
     seen = []
@@ -654,14 +687,19 @@ def test_the_mode_model_reads_the_owners_the_groups_and_the_others_bits(tmp_path
 
 
 @POSIX_ONLY
-def test_an_unknown_second_account_or_a_failing_rights_call_is_not_run_in_one_line(tmp_path, monkeypatch):
+def test_an_unknown_second_account_is_not_run_in_one_line_and_a_failing_model_is_only_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "ACCOUNT", "no-such-account-cdexp")
     record: dict = {}
     with pytest.raises(pytest.fail.Exception, match="NOT RUN: the second account 'no-such-account-cdexp' could not"):
         harness._accounts(record)
     assert "could not be looked up" in record["account_refused"]
+    run = tmp_path / "run-1"
+    for folder in (run / "manifests", run / "results"):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(harness, "RUN", run)
+    monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 0)
     monkeypatch.setattr(swap_rights, "check", lambda *a: (_ for _ in ()).throw(OSError(1, "AuthzAccessCheck")))
-    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the effective rights could not be computed"):
+    with pytest.raises(pytest.fail.Exception, match="the handshake"):
         harness._rights_and_handshake(record)
     assert "AuthzAccessCheck" in record["effective_rights"]["refused"]
 
@@ -695,3 +733,169 @@ def test_an_object_with_a_posix_acl_is_refused_not_read_by_mode(tmp_path):
     if subprocess.run(["setfacl", "-m", "u:nobody:rw", str(base / "run.json")], capture_output=True).returncode:
         pytest.skip("this filesystem takes no POSIX ACL")
     assert swap_rights.check("nobody", base, tool)["refused"] == "run.json: an ACL the model does not read"
+
+
+# -- The probes under the second account's own token, the launch binding, the rehearsal (review of 0500fb8, 4a1465b) --
+
+
+def _tool_copy(tmp_path, monkeypatch, extra=()):
+    tool = tmp_path / "tool"
+    tool.mkdir()
+    script = tool / "swap_attacker.py"
+    script.write_bytes(Path(attacker.__file__).read_bytes())
+    for name in extra:
+        (tool / name).write_text("x")
+    monkeypatch.setattr(attacker, "__file__", str(script))
+    return tool, script
+
+
+@POSIX_ONLY
+def test_the_launch_set_is_this_script_its_folder_and_nothing_else(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    base.mkdir()
+    tool, script = _tool_copy(tmp_path, monkeypatch)
+    facts, rows = attacker.launch_set(str(base))
+    assert facts["tool"] == os.path.realpath(tool) and facts["script"] == "swap_attacker.py"
+    assert facts["script_sha256"] == attacker._sha256(str(script))
+    assert sorted((r["check"], r["object"]) for r in rows) == harness.expected_launch()
+    assert all(r["outcome"] == "ok" for r in rows)
+    (tool / "extra.py").write_text("x")  # an unexpected file
+    (tool / "nested").mkdir()  # and a nested folder
+    _, rows = attacker.launch_set(str(base))
+    only = next(r for r in rows if r["check"] == "only the expected files")
+    assert only["outcome"] == "failed" and "extra.py" in only["error"] and "nested" in only["error"]
+
+
+@POSIX_ONLY
+def test_a_link_anywhere_on_the_path_is_found(tmp_path, monkeypatch):
+    real = tmp_path / "real"
+    (real / "deeper").mkdir(parents=True)
+    (tmp_path / "via").symlink_to(real)
+    assert attacker._linked_component(str(real / "deeper")) is None
+    assert attacker._linked_component(str(tmp_path / "via" / "deeper")) == str(tmp_path / "via")
+    base = tmp_path / "via" / "deeper"
+    _tool_copy(tmp_path, monkeypatch)
+    _, rows = attacker.launch_set(str(base))
+    assert next(r for r in rows if r["object"] == "path of BASE")["outcome"] == "failed"
+
+
+@POSIX_ONLY
+def test_the_probes_answer_every_expected_right_and_refuse_where_this_account_holds_none(tmp_path, monkeypatch):
+    tool, _ = _tool_copy(tmp_path, monkeypatch)
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "run.json").write_text("{}")
+    rows = attacker.probes(str(base), str(tool), ["swap_attacker.py"])
+    assert sorted((r["check"], r["object"]) for r in rows) == harness.expected_probes(["swap_attacker.py"])
+    assert {r["outcome"] for r in rows if r["object"] == "run.json"} >= {"GRANTED"}  # this account's own file
+    if os.geteuid() != 0:
+        for path, kind, rights in (("/usr/bin/true", "file", attacker.PROBE_FILE), ("/usr/bin", "folder",
+                                    attacker.PROBE_FOLDER), ("/usr", "parent", attacker.PROBE_PARENT)):
+            for name, right in rights:
+                assert attacker._probe(path, kind, name, right)[0] == "refused", (path, name)
+        assert attacker._probe(str(tmp_path / "gone"), "file", "write", 0x2)[0] == "inconclusive"
+    assert (base / "run.json").read_text() == "{}"  # asked, never used
+
+
+def test_the_real_run_needs_a_passing_rehearsal_of_its_own_commits(tmp_path, monkeypatch):
+    import time as clock
+    passed = {"platform": sys.platform, "commits": dict(NOW), "verdict": "PASS", "finished": clock.time()}
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    bases = {n: tmp_path / n for n in ("none", "own", "both")}
+    for base in bases.values():
+        base.mkdir()
+        (base / harness.STEP0).write_text(json.dumps(passed))
+    (bases["both"] / harness.REHEARSAL).write_text(json.dumps(passed))
+    monkeypatch.setattr(harness, "base", lambda: bases["none"])
+    with pytest.raises(pytest.fail.Exception, match="no rehearsal.json"):
+        harness._make_run(NOW)
+    monkeypatch.setattr(harness, "base", lambda: bases["own"])
+    assert harness._make_run(NOW, rehearsal=False).name.startswith("run-")  # the rehearsal's own run needs none
+    monkeypatch.setattr(harness, "base", lambda: bases["both"])
+    assert harness._make_run(NOW).name.startswith("run-")
+    (bases["both"] / harness.REHEARSAL).write_text(json.dumps(dict(passed, commits=dict(NOW, mcp="c" * 40))))
+    with pytest.raises(pytest.fail.Exception, match="the rehearsal ran at mcp"):
+        harness._make_run(NOW)
+
+
+@pytest.mark.parametrize("seen, verdict", [([("change access", "run.json")], "PASS"), ([], "INCONCLUSIVE"),
+                                           ([("change access", "run.json"), ("delete", "BASE")], "INCONCLUSIVE")])
+def test_the_rehearsal_passes_only_when_exactly_the_planted_right_is_seen(tmp_path, monkeypatch, seen, verdict):
+    run = tmp_path / "run-1"
+    run.mkdir()
+    (tmp_path / "run.json").write_text("{}")
+    monkeypatch.setattr(harness, "BASE", str(tmp_path))
+    monkeypatch.setattr(harness, "commits", lambda: dict(NOW))
+    monkeypatch.setattr(harness, "_make_run", lambda now, rehearsal=True: run)
+    monkeypatch.setattr(harness, "_accounts", lambda record: None)
+    monkeypatch.setattr(harness, "plant_right", lambda path: [("change access", "run.json")])
+
+    def handshake(record, plant=None):
+        plant()
+        record["handshake"] = {"probes": [{"check": c, "object": o, "outcome": "GRANTED"} for c, o in seen]}
+        record["handshake_verdict"] = "FAIL" if seen else "PASS"
+        if seen:
+            pytest.fail("NOT RUN")
+
+    monkeypatch.setattr(harness, "_rights_and_handshake", handshake)
+    if verdict == "PASS":
+        harness.test_the_rehearsal()
+    else:
+        with pytest.raises(pytest.fail.Exception, match="rehearsal: INCONCLUSIVE"):
+            harness.test_the_rehearsal()
+    assert json.loads((tmp_path / harness.REHEARSAL).read_text())["verdict"] == verdict
+    assert not (tmp_path / "run.json").exists()  # it carried the planted right: gone before any real run
+    assert (run / "record.json").is_file()  # an attacker still waiting sees the harness ended
+
+
+def test_owner_rights_count_as_trusted_only_where_the_parent_s_owner_is():
+    me = "S-1-5-21-1-2-3-1001"
+    assert harness.parent_refused(f"O:{me}G:SYD:PAI(A;;FA;;;OW)", me) is None
+    assert harness.parent_refused("O:SYG:SYD:PAI(A;;FA;;;OW)", me) is None
+    assert harness.parent_refused("O:S-1-5-21-9-9-9-1002G:SYD:PAI(A;;FA;;;OW)", me)  # the second account's parent
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NtOpenFile is Windows'")
+def test_the_windows_probe_asks_exactly_one_right_with_no_synchronize(tmp_path):
+    # x64's probe of 4a1465b: CreateFileW adds SYNCHRONIZE, so a deny of SYNCHRONIZE alone hid a granted WRITE_DAC.
+    # NtOpenFile with the one right must see it.
+    import subprocess
+    from clouddiskexplorer_mcp import winfs
+    me = winfs.user_sid()
+    sync_denied, mine = tmp_path / "sync-denied", tmp_path / "mine"
+    for f in (sync_denied, mine):
+        f.write_text("x")
+    subprocess.run(["icacls", str(sync_denied), "/deny", f"*{me}:(S)"], check=True, capture_output=True)
+    assert attacker._nt_probe(str(sync_denied), 0x40000) == ("GRANTED", None)  # the owner's WRITE_DAC, seen
+    assert attacker._nt_probe(str(mine), 0x2) == ("GRANTED", None)
+    system_only = tmp_path / "system-only"
+    system_only.write_text("x")
+    subprocess.run(["icacls", str(system_only), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
+                   capture_output=True)
+    assert attacker._nt_probe(str(system_only), 0x2) == ("refused", "0xc0000022")
+    assert attacker._nt_probe(str(tmp_path / "gone"), 0x2)[0] == "inconclusive"
+    assert mine.read_text() == "x" and system_only.read_text() == "x"  # asked, never used
+
+
+@POSIX_ONLY
+def test_each_posix_probe_rule_on_this_accounts_own_file(tmp_path, monkeypatch):
+    mine = tmp_path / "mine"
+    mine.write_text("x")
+    for name in ("write", "append", "delete", "change access"):  # its own file, in its own folder
+        assert attacker._posix_probe(str(mine), "file", name) == ("GRANTED", None), name
+    if os.geteuid() != 0:
+        assert attacker._posix_probe(str(mine), "file", "take ownership") == ("refused", None)
+    monkeypatch.setattr(attacker.os, "geteuid", lambda: 0)
+    assert attacker._posix_probe(str(mine), "file", "take ownership") == ("GRANTED", None)  # root may chown
+    assert mine.read_text() == "x"
+
+
+@POSIX_ONLY
+def test_the_diagnostics_refuse_a_tool_folder_holding_a_link(tmp_path):
+    base, tool = tmp_path / "base", tmp_path / "tool"
+    base.mkdir()
+    tool.mkdir()
+    (base / "run.json").write_text("{}")
+    (tool / "swap_attacker.py").write_text("x")
+    (tool / "run.cmd").symlink_to(tool / "swap_attacker.py")  # never skipped silently (review of 0500fb8)
+    assert "not a regular file" in swap_rights.check("nobody", base, tool)["refused"]

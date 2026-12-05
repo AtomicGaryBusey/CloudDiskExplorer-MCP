@@ -63,6 +63,8 @@ pytestmark = pytest.mark.skipif(not os.environ.get("SWAP_RUN"), reason="set SWAP
 TOOL = os.environ.get("SWAP_TOOL") or ("C:\\Users\\Public\\cdexp-swap-tool" if sys.platform == "win32" else
                                        "/Users/Shared/cdexp-swap-tool" if sys.platform == "darwin" else
                                        "/tmp/cdexp-swap-tool")
+REHEARSAL = "rehearsal.json"  # the gate's positive control with the real second account (SWAP_REHEARSE=1)
+REHEARSAL_MODE = bool(os.environ.get("SWAP_REHEARSE"))
 HANDSHAKE_WAIT = 60  # one deadline for the second account's answer to the hello manifest
 HANDSHAKE_ROWS = (("read, owner checked", "run.json"), ("list", "RUN"), ("read, owner checked", "hello"))
 ANSWER_REFUSED = "the answer is not the second account's"
@@ -333,36 +335,37 @@ STEP0_SCRUBBED = "step0-matrix.json"  # step 0's result with roles for paths, fo
 STEP0_MAX_AGE = 24 * 3600
 
 
-def step0_refused(base_: Path, now: dict) -> str | None:
+def step0_refused(base_: Path, now: dict, name: str = STEP0, what: str = "step 0",
+                  how: str = "run tests/manual/swap_step0.py first (docs/swap-test.md, step 0)") -> str | None:
     """Why the step 0 gate's result does not let this run start, or None: BASE/step0.json, a regular file of this
     account, verdict PASS, its commits and platform this run's, this tree clean, and at most a day old. On POSIX the
     file's owner is checked; on Windows BASE's protected access list is the control (only this account, SYSTEM and
     Administrators may write in it; the second account reads and traverses: base_refused)."""
-    path = base_ / STEP0
+    path = base_ / name
     try:
         st = os.lstat(path)
     except OSError:
-        return f"no {STEP0} in {base_}: run tests/manual/swap_step0.py first (docs/swap-test.md, step 0)"
+        return f"no {name} in {base_}: {how}"
     if not stat.S_ISREG(st.st_mode) or (not WINDOWS and st.st_uid != os.geteuid()):
-        return f"{STEP0} is not a regular file of this account"
+        return f"{name} is not a regular file of this account"
     try:
         got = json.loads(path.read_text())
     except (OSError, ValueError):
-        return f"{STEP0} cannot be read"
+        return f"{name} cannot be read"
     if not isinstance(got, dict) or got.get("verdict") != "PASS":
-        return f"step 0's verdict is {got.get('verdict') if isinstance(got, dict) else None!r}, not PASS"
+        return f"{what}'s verdict is {got.get('verdict') if isinstance(got, dict) else None!r}, not PASS"
     ran = got.get("commits") if isinstance(got.get("commits"), dict) else {}
     if now["mcp_dirty"] or ran.get("mcp_dirty") is not False:
         return "a tree is not clean (a run names a commit, and nothing else)"
     for key in ("mcp", "cdexp"):
         if ran.get(key) != now[key]:
-            return f"step 0 ran at {key} {ran.get(key)}, not this run's {now[key]}"
+            return f"{what} ran at {key} {ran.get(key)}, not this run's {now[key]}"
     if got.get("platform") != sys.platform:
-        return f"step 0 ran on {got.get('platform')!r}, not {sys.platform!r}"
+        return f"{what} ran on {got.get('platform')!r}, not {sys.platform!r}"
     finished = got.get("finished")
     # (True reads as 1970: refused by its age)
     if not isinstance(finished, (int, float)) or not 0 <= time.time() - finished <= STEP0_MAX_AGE:
-        return "step 0's result is not from the last day: run it again"
+        return f"{what}'s result is not from the last day: run it again"
     return None
 
 
@@ -453,6 +456,9 @@ def parent_refused(sddl: str | None, me: str) -> str | None:
     unreadable list, or an entry not understood, is refused."""
     if not sddl or "D:" not in sddl:
         return "its parent's access list cannot be read"
+    owner = re.match(r"O:([^:]*?)(?:G:|D:)", sddl)
+    trusted = (me, "SY", "BA", "S-1-5-18", "S-1-5-32-544", "S-1-3-4")
+    owner_trusted = bool(owner) and owner.group(1) in trusted[:-1]  # OWNER RIGHTS is the owner: trusted only if it is
     for ace in re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[1].split("S:", 1)[0]):
         parts = ace.split(";")
         if len(parts) < 6:
@@ -463,7 +469,7 @@ def parent_refused(sddl: str | None, me: str) -> str | None:
         mask = _sddl_mask(rights)
         if mask is None:
             return f"its parent's access list has rights not understood ({rights})"
-        if sid in (me, "SY", "BA", "OW", "S-1-5-18", "S-1-5-32-544", "S-1-3-4") or not mask & PARENT_FORBIDDEN:
+        if (sid in trusted[:-1] or (sid in ("OW", "S-1-3-4") and owner_trusted)) or not mask & PARENT_FORBIDDEN:
             continue
         return f"its parent's access list lets {sid} remove or re-own what it holds ({rights})"
     return None
@@ -490,7 +496,7 @@ def base() -> Path:
     return base
 
 
-def _make_run(now: dict) -> Path:
+def _make_run(now: dict, rehearsal: bool = True) -> Path:
     """A new run folder in BASE, made exclusively, once step 0's result lets it start (copied into it); run.json in
     BASE names it. Returns RUN."""
     base_ = base()
@@ -499,7 +505,8 @@ def _make_run(now: dict) -> Path:
         why = base_refused(base_)
         if why:
             pytest.fail(f"{base_} is not as intended: {why}")
-    why = step0_refused(base_, now)
+    why = step0_refused(base_, now) or (rehearsal and step0_refused(
+        base_, now, REHEARSAL, "the rehearsal", "run the rehearsal first (SWAP_REHEARSE=1, docs/swap-test.md)"))
     if why:
         pytest.fail(f"not started: {why}")
     run = base_ / f"run-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
@@ -531,6 +538,7 @@ def _make_run(now: dict) -> Path:
     return run
 
 
+@pytest.mark.skipif(REHEARSAL_MODE, reason="SWAP_REHEARSE=1: the rehearsal runs instead")
 async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     global RUN
     now = commits()
@@ -651,34 +659,87 @@ def _accounts(record: dict) -> None:
         pytest.fail(f"NOT RUN: {record['account_refused']}")
 
 
-def handshake_refused(answer: dict, nonce: str) -> str | None:
-    """Why the second account's answer does not complete the handshake, or None: it must be that account's (read on one
-    handle, its owner checked, by _attack_record), carry this run's nonce, and hold exactly HANDSHAKE_ROWS, each ok."""
+def expected_script_sha256() -> str | None:
+    """The attack script's canonical bytes at this commit (git show, never the checkout: autocrlf), hashed."""
+    here = Path(__file__).resolve().parent
+    out = subprocess.run(["git", "-C", str(here), "show", "HEAD:tests/manual/swap_attacker.py"], capture_output=True)
+    return hashlib.sha256(out.stdout).hexdigest() if out.returncode == 0 and out.stdout else None
+
+
+def expected_probes(files: list[str]) -> list[tuple[str, str]]:
+    """Every (right, object) the attacker's probes must answer, from its own tables."""
+    objects = [("run.json", swap_attacker.PROBE_FILE), ("BASE", swap_attacker.PROBE_FOLDER),
+               ("tool folder", swap_attacker.PROBE_FOLDER), ("BASE's parent", swap_attacker.PROBE_PARENT),
+               ("tool folder's parent", swap_attacker.PROBE_PARENT)]
+    objects += [(f"tool/{name}", swap_attacker.PROBE_FILE) for name in files]
+    return sorted((name, role) for role, rights in objects for name, _ in rights)
+
+
+def expected_launch() -> list[tuple[str, str]]:
+    rows = [("only the expected files", "tool folder"), ("no link on the path", "path of the script"),
+            ("no link on the path", "path of BASE")]
+    if WINDOWS:
+        rows += [("present", f"tool/{swap_attacker.LAUNCHER}"),
+                 ("names the script and BASE", f"tool/{swap_attacker.LAUNCHER}")]
+    return sorted(rows)
+
+
+def handshake_verdict(answer: dict, nonce: str, script_sha256: str | None, tool: str) -> tuple[str, str | None]:
+    """PASS, FAIL or INCONCLUSIVE, and why. The answer must be the second account's (read on one handle, its owner
+    checked), carry this run's nonce, hold exactly HANDSHAKE_ROWS each ok, bind to the launched set (the tool folder is
+    SWAP_TOOL, the script's bytes the commit's, every launch row ok), and answer every forbidden-right probe: any
+    GRANTED is FAIL (unsafe), anything but refused INCONCLUSIVE (the Codex lead's review of 0500fb8 and 4a1465b)."""
     if "refused" in answer:
-        return f"{ANSWER_REFUSED}: {answer['refused']}"
+        return "INCONCLUSIVE", f"{ANSWER_REFUSED}: {answer['refused']}"
     if answer.get("nonce") != nonce:
-        return "the answer's nonce is not this run's"
+        return "INCONCLUSIVE", "the answer's nonce is not this run's"
     rows = answer.get("rows") if isinstance(answer.get("rows"), list) else []
     got = [(r.get("check"), r.get("object")) for r in rows if isinstance(r, dict)]
     if sorted(got) != sorted(HANDSHAKE_ROWS) or len(got) != len(rows):
-        return f"the answer's rows are not exactly the handshake's checks ({got})"
+        return "INCONCLUSIVE", f"the answer's rows are not exactly the handshake's checks ({got})"
     failed = [r for r in rows if r.get("outcome") != "ok"]
     if failed:
-        return f"{failed[0].get('object')}: {failed[0].get('check')} failed ({failed[0].get('error')})"
-    return None
+        return "INCONCLUSIVE", f"{failed[0].get('object')}: {failed[0].get('check')} failed ({failed[0].get('error')})"
+    probe_rows = answer.get("probes") if isinstance(answer.get("probes"), list) else []
+    granted = [r for r in probe_rows if isinstance(r, dict) and r.get("outcome") == "GRANTED"]
+    if granted:  # unsafe, whatever else the answer says
+        return "FAIL", ", ".join(f"{r.get('check')} GRANTED on {r.get('object')}" for r in granted)
+    launch = answer.get("launch") if isinstance(answer.get("launch"), dict) else {}
+    if os.path.normcase(os.path.realpath(str(launch.get("tool")))) != os.path.normcase(os.path.realpath(tool)):
+        return "INCONCLUSIVE", "the launched script is not in SWAP_TOOL"
+    if not script_sha256 or launch.get("script_sha256") != script_sha256:
+        return "INCONCLUSIVE", "the launched script's bytes are not this commit's"
+    launch_rows = answer.get("launch_rows") if isinstance(answer.get("launch_rows"), list) else []
+    if sorted((r.get("check"), r.get("object")) for r in launch_rows if isinstance(r, dict)) != expected_launch():
+        return "INCONCLUSIVE", "the launch rows are not exactly the expected checks"
+    bad = [r for r in launch_rows if r.get("outcome") != "ok"]
+    if bad:
+        return "INCONCLUSIVE", f"{bad[0].get('object')}: {bad[0].get('check')} failed ({bad[0].get('error')})"
+    files = [launch.get("script")] + ([swap_attacker.LAUNCHER] if WINDOWS else [])
+    if sorted((r.get("check"), r.get("object")) for r in probe_rows if isinstance(r, dict)) != expected_probes(files):
+        return "INCONCLUSIVE", "the probe rows are not exactly the expected ones"
+    odd = [r for r in probe_rows if r.get("outcome") != "refused"]
+    if odd:
+        return "INCONCLUSIVE", f"{odd[0].get('object')}: {odd[0].get('check')} {odd[0].get('outcome')} ({odd[0].get('error')})"
+    return "PASS", None
 
 
-def _rights_and_handshake(record: dict) -> None:
-    """The second account's effective rights on BASE, run.json, the tool folder and its files (none forbidden), then
-    the handshake within HANDSHAKE_WAIT. Either failing is NOT RUN: nothing is exported."""
-    try:  # Authz unavailable, an unknown account: one line, never a traceback (cdexp's principal's read of 0500fb8)
-        rights = swap_rights.check(ACCOUNT, Path(BASE), Path(TOOL), record.get("second_account_sid"))
-    except (OSError, KeyError) as exc:
+def handshake_refused(answer: dict, nonce: str) -> str | None:  # kept for the record's older readers
+    verdict, why = handshake_verdict(answer, nonce, expected_script_sha256(), TOOL)
+    return None if verdict == "PASS" else why
+
+
+def _rights_and_handshake(record: dict, plant=None) -> None:
+    """Before any export: the Authz model's view (diagnostics only: a context from a SID is not the launched token, the
+    Codex lead's review of 0500fb8), then the handshake within HANDSHAKE_WAIT, whose probes under the second account's
+    own token decide. Anything but PASS is NOT RUN, nothing exported. `plant` (the rehearsal) is called after run.json
+    is written and before the hello, to give the second account one forbidden right."""
+    try:
+        record["effective_rights"] = swap_rights.check(ACCOUNT, Path(BASE), Path(TOOL), record.get("second_account_sid"))
+    except (OSError, KeyError) as exc:  # diagnostics: recorded, never the gate
         record["effective_rights"] = {"refused": f"the effective rights could not be computed ({exc!r})"}
-        pytest.fail(f"NOT RUN: {record['effective_rights']['refused']}")
-    record["effective_rights"] = rights
-    if rights["refused"]:
-        pytest.fail(f"NOT RUN: {rights['refused']}")
+    if plant:
+        plant()
     nonce = __import__("secrets").token_hex(32)  # 256 bits from this process's own randomness
     tmp = RUN / "manifests" / ".hello.json"
     tmp.write_text(json.dumps({"nonce": nonce, "written": time.time()}))
@@ -692,7 +753,58 @@ def _rights_and_handshake(record: dict) -> None:
     record["handshake"] = _attack_record(answer) if answer.exists() else {
         "refused": f"no answer within {HANDSHAKE_WAIT} s"}
     (RUN / "manifests" / "hello.json").unlink()
-    why = handshake_refused(record["handshake"], nonce)
+    verdict, why = handshake_verdict(record["handshake"], nonce, expected_script_sha256(), TOOL)
+    record["handshake_verdict"] = verdict
     if why:
         record["handshake_refused"] = why
-        pytest.fail(f"NOT RUN: the handshake: {why}")
+        pytest.fail(f"NOT RUN: the handshake: {verdict}: {why}")
+
+
+# -- The rehearsal: the gate's positive control with the real second account (the Codex lead's review of 0500fb8) --------
+
+
+
+def plant_right(run_json: Path) -> list[tuple[str, str]]:
+    """Give the second account one forbidden right on run.json, and return the probe rows it must turn GRANTED."""
+    if WINDOWS:
+        _grant(run_json, [f"{ACCOUNT}:(WDAC)"], protect=False)
+        return [("change access", "run.json")]
+    os.chmod(run_json, 0o666)
+    return [("append", "run.json"), ("write", "run.json")]
+
+
+@pytest.mark.skipif(not REHEARSAL_MODE, reason="set SWAP_REHEARSE=1 to run the rehearsal")
+def test_the_rehearsal():
+    global RUN
+    now = commits()
+    RUN = _make_run(now, rehearsal=False)
+    record: dict = {"run": str(RUN), "platform": sys.platform, "commits": now, "rehearsal": True}
+    planted: list = []
+    result = {"platform": sys.platform, "commits": now, "verdict": "INCONCLUSIVE", "started": time.time()}
+    try:
+        _accounts(record)
+        _rights_and_handshake(record, plant=lambda: planted.extend(plant_right(Path(BASE) / "run.json")))
+        result["why"] = "the handshake passed with a forbidden right planted: the gate did not see it"
+    except pytest.fail.Exception:
+        answer = record.get("handshake") or {}
+        granted = sorted((r.get("check"), r.get("object")) for r in answer.get("probes") or []
+                         if isinstance(r, dict) and r.get("outcome") == "GRANTED")
+        result["planted"], result["granted"] = sorted(planted), granted
+        if record.get("handshake_verdict") == "FAIL" and granted == sorted(planted):
+            result["verdict"], result["why"] = "PASS", "the planted right, and only it, was seen GRANTED: NOT RUN"
+        else:
+            result["why"] = f"expected exactly {sorted(planted)} GRANTED and FAIL; got {granted} and " \
+                            f"{record.get('handshake_verdict')}: {record.get('handshake_refused')}"
+    finally:
+        result["finished"] = time.time()
+        (Path(BASE) / "run.json").unlink(missing_ok=True)  # it carried the planted right: the real run makes its own
+        (RUN / "record.json").write_text(json.dumps(record, indent=1, default=str))
+        for name, body in ((REHEARSAL, result),):
+            (RUN / name).write_text(json.dumps(body, indent=1, default=str))
+            tmp = Path(BASE) / f".{name}-{os.getpid()}"
+            tmp.write_text(json.dumps(body, indent=1, default=str))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, Path(BASE) / name)
+        print("REHEARSAL:", result["verdict"], "-", result.get("why"), flush=True)
+    if result["verdict"] != "PASS":
+        pytest.fail(f"rehearsal: {result['verdict']}: {result.get('why')}")
