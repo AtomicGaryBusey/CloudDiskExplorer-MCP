@@ -132,3 +132,79 @@ def test_a_link_the_account_may_not_make_is_excused_and_named(tmp_path):
     link = next(r for r in rows if r["attempt"] == "plant link beside")
     link["outcome"] = "not exercised (no link privilege)"
     assert attacker.verdict(m, rows) == ("PASS", True)
+
+
+# -- the Codex review of 22d0c91: a base never trusted on its marker; evidence kept on a PASS; create inside by handle
+
+def _base(tmp_path):
+    base = tmp_path / "base"
+    base.mkdir(mode=0o755)
+    os.chmod(base, 0o755)
+    (base / harness.MARKER).write_text("m")
+    return base
+
+
+@POSIX_ONLY
+def test_a_base_like_the_harness_makes_it_is_accepted(tmp_path):
+    assert harness.base_refused(_base(tmp_path)) is None
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("weak", ["group-writable", "other-writable", "no marker", "a link", "another account's",
+                                  "marker a link"])
+def test_a_weak_or_foreign_base_is_refused(tmp_path, monkeypatch, weak):
+    base = _base(tmp_path)
+    if weak == "group-writable":
+        os.chmod(base, 0o775)
+    elif weak == "other-writable":
+        os.chmod(base, 0o757)
+    elif weak == "no marker":
+        (base / harness.MARKER).unlink()
+    elif weak == "a link":
+        (tmp_path / "link").symlink_to(base)
+        base = tmp_path / "link"
+    elif weak == "another account's":
+        monkeypatch.setattr(harness.os, "geteuid", lambda: os.getuid() + 1)
+    else:
+        (base / harness.MARKER).unlink()
+        (base / harness.MARKER).symlink_to(tmp_path)
+    assert harness.base_refused(base), weak
+
+
+def test_a_pass_keeps_its_evidence(tmp_path, capsys):
+    run = tmp_path / "run"
+    run.mkdir()
+    for name in ("record.json", "matrix.json"):
+        (run / name).write_text("{}")
+    m = _manifest(tmp_path)
+    record = {f"pause{n}": {"manifest": m} for n in (1, 2)} | {f"attack{n}": {"results": _refused_rows(m)}
+                                                                  for n in (1, 2)}
+    assert harness.conclude(record, run) == "PASS"
+    assert sorted(p.name for p in run.iterdir()) == ["matrix.json", "record.json"]
+    assert "evidence kept" in capsys.readouterr().out
+
+
+@POSIX_ONLY
+def test_create_inside_goes_through_the_folder_opened(tmp_path, monkeypatch):
+    target = tmp_path / "t"
+    target.mkdir()
+    attacker.operation("create inside", str(target), "dir")()
+    assert (target / "planted.txt").is_file()
+    # a target swapped for a link after the check: the open refuses it (O_NOFOLLOW), nothing is made through it
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target2 = tmp_path / "t2"
+    target2.symlink_to(outside)
+    with pytest.raises(OSError):
+        attacker.operation("create inside", str(target2), "dir")()
+    assert list(outside.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the owner SID on the handle is Windows'")
+def test_a_manifest_read_on_windows_checks_its_owner_on_the_handle(tmp_path):
+    good = tmp_path / "pause1.json"
+    good.write_text(json.dumps({"written": 1, "targets": []}))
+    owner = attacker.owner_of(str(tmp_path))
+    assert owner not in (None, -1)
+    assert attacker.read_owned(str(good), owner) == {"written": 1, "targets": []}
+    assert attacker.read_owned(str(good), "S-1-5-21-1-2-3-4242") is None  # another account's SID

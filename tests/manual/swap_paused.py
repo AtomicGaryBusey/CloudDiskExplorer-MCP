@@ -30,7 +30,6 @@ import hashlib
 import json
 import re
 import os
-import shutil
 import stat
 import subprocess
 import sys
@@ -282,19 +281,68 @@ def _identity(path: Path) -> tuple[int, int]:
     return st.st_dev, st.st_ino
 
 
+RX_MASK = "0x1200a9"  # FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, as icacls's (RX) writes it
+
+
+def base_refused(base: Path) -> str | None:
+    """Why BASE may not be used, or None (the Codex review of 22d0c91: a base is never trusted on its marker alone).
+    POSIX: not a link, a folder owned by this account, mode exactly 0755, holding the marker as a regular file of
+    this account. Windows: not a reparse point, owned by this account's SID, its DACL protected (D:P), and no allow
+    entry but this account's, SYSTEM's and Administrators', and the second account's read and traverse (RX)."""
+    try:
+        st = os.lstat(base)
+    except OSError as exc:
+        return f"cannot be examined ({exc.strerror})"
+    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400 or not stat.S_ISDIR(st.st_mode):
+        return "not a folder (a link, a reparse point or a file)"
+    try:
+        marker = os.lstat(base / MARKER)
+    except OSError:
+        return f"no {MARKER}: not made by this harness"
+    if not stat.S_ISREG(marker.st_mode):
+        return f"{MARKER} is not a regular file"
+    if not WINDOWS:
+        if st.st_uid != os.geteuid() or marker.st_uid != os.geteuid():
+            return f"owned by uid {st.st_uid}, not this account"
+        if stat.S_IMODE(st.st_mode) != 0o755:
+            return f"mode {oct(stat.S_IMODE(st.st_mode))}, not 0o755"
+        return None
+    from clouddiskexplorer_mcp import winfs
+    sddl, owner = _sddl_and_owner(base)
+    me = winfs.user_sid()
+    if owner != me:
+        return f"owned by {owner}, not this account"
+    if not sddl or "D:P" not in sddl:
+        return "its access list is not protected"
+    second = _account_sid(ACCOUNT)
+    for ace in re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[1].split("S:", 1)[0]):
+        kind, _flags, mask, *_rest, sid = ace.split(";")
+        if kind != "A":
+            continue
+        if sid in (me, "SY", "BA", "S-1-5-18", "S-1-5-32-544") or (sid == second and mask in (RX_MASK, "0x1200a9")):
+            continue
+        return f"its access list allows {sid} ({mask})"
+    return None
+
+
 def _make_run() -> Path:
     """BASE (made once, with the marker; an existing BASE without it, or a link, is refused), then a new run folder
     in it, made exclusively; run.json in BASE names it. Returns RUN."""
     base = Path(BASE)
-    if base.is_symlink() or (base.exists() and not (base / MARKER).is_file()):
-        pytest.fail(f"{base} exists and was not made by this harness (no {MARKER}): it is not used")
-    if not base.exists():
+    if base.exists() or base.is_symlink():
+        why = base_refused(base)  # a base made earlier, by this harness or anyone, passes the same check as a new one
+        if why:
+            pytest.fail(f"{base} is not used: {why}")
+    else:
         base.mkdir(mode=0o755, parents=True)
         (base / MARKER).write_text("made by tests/manual/swap_paused.py; never deleted by it\n")
         os.chmod(base, 0o755)
         if WINDOWS:  # this account, SYSTEM, Administrators full control, inherited; the second account RX here only
             _grant(base, [f"{os.environ['USERNAME']}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
                           f"{ACCOUNT}:(RX)"], protect=True)
+        why = base_refused(base)
+        if why:
+            pytest.fail(f"{base}, just made, is not as intended: {why}")
     run = base / f"run-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
     run.mkdir(mode=0o755)  # exclusive: an existing name fails
     os.chmod(run, 0o755)
@@ -348,19 +396,23 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
         for old in (RUN / "manifests").glob("*"):  # no manifest is left for a later attacker to act on
             old.unlink()
 
-    inconclusive = []
-    for n in (1, 2):
-        verdict, _ = swap_attacker.verdict(record[f"pause{n}"]["manifest"], record[f"attack{n}"]["results"])
-        if verdict != "PASS":
-            inconclusive.append(f"pause {n}: {verdict}")
+    verdict = conclude(record, RUN)
+    if verdict != "PASS":
+        pytest.fail(f"{verdict}, not a pass; {RUN} is left as evidence")
+
+
+def conclude(record: dict, run: Path) -> str:
+    """The run's verdict from both pauses' rows, printed. Never deletes anything, PASS included (the Codex review of
+    22d0c91): the run folder, record.json and matrix.json are the evidence; the engineer removes the folder only
+    after the principal confirms having them."""
+    verdicts = [swap_attacker.verdict(record[f"pause{n}"]["manifest"], record[f"attack{n}"]["results"])[0]
+                for n in (1, 2)]
+    verdict = "FAIL" if "FAIL" in verdicts else "INCONCLUSIVE" if "INCONCLUSIVE" in verdicts else "PASS"
     links = any(r["outcome"].startswith("not exercised (no link") for n in (1, 2)
                 for r in record[f"attack{n}"]["results"])
-    print("RESULT:", "INCONCLUSIVE" if inconclusive else "PASS",
-          "(links not exercised: no link privilege)" if links else "", flush=True)
-    if inconclusive:
-        pytest.fail(f"INCONCLUSIVE, not a pass: {inconclusive}; {RUN} is left as evidence")
-    if _identity(RUN) == made and not RUN.is_symlink():  # a PASS: only this run's own folder, still the one made
-        shutil.rmtree(RUN)
+    print("RESULT:", verdict, "(links not exercised: no link privilege)" if links else "", flush=True)
+    print(f"evidence kept: {run} (record.json, matrix.json)", flush=True)
+    return verdict
 
 
 async def _paused_export(call, disk, monkeypatch, root: Path, parent: Path, log: Path, record: dict) -> None:

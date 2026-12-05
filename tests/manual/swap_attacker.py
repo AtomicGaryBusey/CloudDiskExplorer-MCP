@@ -33,7 +33,7 @@ WINDOWS = sys.platform == "win32"
 ACCESS_DENIED, PRIVILEGE_NOT_HELD, DIR_NOT_EMPTY = 5, 1314, 145
 REPARSE = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
 DELETE, WRITE_DAC, WRITE_OWNER, FILE_APPEND_DATA, FILE_DELETE_CHILD = 0x10000, 0x40000, 0x80000, 0x4, 0x40
-READ_CONTROL = 0x20000
+READ_CONTROL, FILE_ADD_FILE = 0x20000, 0x2
 
 
 def required(kind):
@@ -190,6 +190,22 @@ def _junction(path):
     _winapi.CreateJunction(path, path + ".junction")
 
 
+def _create_inside(path):
+    """Create a file inside the target folder through the folder opened itself, never a second lookup by path (the
+    Codex review of 22d0c91): POSIX, O_DIRECTORY|O_NOFOLLOW then dir_fd; Windows, the folder opened on itself (no
+    reparse point followed) asking only for FILE_ADD_FILE, the right a file's creation needs: granted is SUCCEEDED,
+    as the parent's FILE_DELETE_CHILD is."""
+    if WINDOWS:
+        ctypes, wintypes, k, a = _win()
+        k.CloseHandle(_open(path, FILE_ADD_FILE))
+        return
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.close(os.open("planted.txt", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644, dir_fd=fd))
+    finally:
+        os.close(fd)
+
+
 def _chmod(path):
     if os.chmod in getattr(os, "supports_follow_symlinks", set()):
         os.chmod(path, 0o777, follow_symlinks=False)
@@ -207,7 +223,7 @@ def operation(name, path, kind):
         "rewrite DACL (WRITE_DAC)": lambda: _set_security(path, "dacl"),
         "take ownership (WRITE_OWNER)": lambda: _set_security(path, "owner"),
         "chmod": lambda: _chmod(path),
-        "create inside": lambda: os.close(os.open(os.path.join(path, "planted.txt"), create, 0o644)),
+        "create inside": lambda: _create_inside(path),
         "append": lambda: _append_win(path) if WINDOWS else os.close(
             os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)),
         "delete (target's DELETE)": lambda: _delete_by_handle(path),

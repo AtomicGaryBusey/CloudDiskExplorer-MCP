@@ -260,7 +260,13 @@ it leaves this machine). tests/test_cloud_root.py; 6 mutants, all killed. **Ubun
 mcp-stable-20261204b: 40 failures, every export refused).** The suite runs under umask 022 (conftest's session
 fixture), as on macOS; and (owner decision) a group-writable root is still refused, the refusal now naming the fix
 (chmod go-w, or 700; a umask of 0002 makes new folders group-writable). 2 mutants, both killed (checked under umask
-0002). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+0002). The Codex review of 22d0c91 (the runner's two blockers and two smaller points): the harness
+never deletes the run folder, a PASS included (`conclude`); a BASE made earlier passes the same check as a new one
+(`base_refused`: POSIX owner, mode 0755 and the marker; Windows owner SID, protected DACL and only the expected allow
+entries), else it is not used; "create inside" goes through the folder opened itself (POSIX O_DIRECTORY|O_NOFOLLOW and
+dir_fd; Windows an open asking only FILE_ADD_FILE, granted is SUCCEEDED); tests for each, and a Windows-only test of
+the manifest owner SID on the handle. 6 mutants: 5 killed, one equivalent (a missing marker is refused by the
+regular-file test anyway). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

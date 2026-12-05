@@ -50,8 +50,10 @@ the marker, or a link, is refused. Each run makes a new folder in it, RUN (`run-
 identity recorded), and names it in `BASE/run.json`. RUN holds the disposable `root`, `manifests` (the harness's; the
 second account can only read it) and `results` (the only folder the second account can write); on Windows each gets
 an explicit access list. The attacker learns RUN from run.json, read without following a link and owned by BASE's
-owner, and acts only inside RUN, never on a target that is itself a link. The harness deletes only its own RUN, after
-checking its identity, and only after a PASS; a FAIL or INCONCLUSIVE run is left as evidence.
+owner, and acts only inside RUN, never on a target that is itself a link. The harness never deletes anything, a PASS included: the run
+folder, record.json and matrix.json are the evidence. A BASE made earlier passes the same check as a new one (owner,
+mode 0755 or a protected access list allowing only this account, SYSTEM, Administrators and the second account's RX,
+and the marker), or it is not used.
 
 ## Steps
 
@@ -75,7 +77,7 @@ checking its identity, and only after a PASS; a FAIL or INCONCLUSIVE run is left
    (with cdexp's test checkout set, as for the suite). It pauses twice, then prints RESULT and the record's path.
 5. **Engineer:** send the MCP principal `RUN/record.json`, the attacker's output file and the harness's output. On
    FAIL or INCONCLUSIVE leave RUN in place until the principal has seen it.
-6. **Owner:** delete the account. **Engineer:** delete the copied script, and RUN if the harness kept it (links and
-   junctions first, without following them).
+6. **Owner:** delete the account. **Engineer:** delete the copied script; delete RUN only after the MCP principal has
+   confirmed having record.json and matrix.json (links and junctions first, without following them).
 
 A platform where the paused test cannot be run safely is reported as "not run", with the reason.
