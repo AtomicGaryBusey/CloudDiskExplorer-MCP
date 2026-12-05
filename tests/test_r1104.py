@@ -737,3 +737,15 @@ async def test_file_types_keeps_the_name_exact_on_a_case_sensitive_file_system(c
     _features(monkeypatch, ["pcap", srv.PCAP_AGENTS_FEATURE])
     await call("cdexp_file_types", disk="ntfs", volume="0", items=[{"path": "/x/Interception"}])
     assert srv._offer_files[("ntfs", "0", "pcap")] == {"/x/Interception": True}
+
+
+async def test_a_later_page_says_where_the_long_notes_were_given(call, monkeypatch):
+    # Review of 9ea2e5c (P6): past offset 0, the pointer to offset 0 said the notes were there, though a page at offset 0
+    # after the first leaves out the long ones already given.
+    _job(monkeypatch, [{"n": i} for i in range(3)], "evtx", ["evtx"], summary={"notes": [*LONG, "short note"]})
+    _generation(monkeypatch)
+    before = await call("cdexp_job_results", job_id="1-1", offset=1)
+    assert before["notes_note"] == srv.SUMMARY_NOTES_NOTE  # no long note given yet
+    await call("cdexp_job_results", job_id="1-1")
+    later = await call("cdexp_job_results", job_id="1-1", offset=1)
+    assert later["notes_note"] == srv.SUMMARY_NOTES_NOTE + srv.SUMMARY_NOTES_ONCE

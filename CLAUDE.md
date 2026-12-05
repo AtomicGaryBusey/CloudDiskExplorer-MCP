@@ -2665,8 +2665,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     folds), so on ext no exact run would have covered the offer: a test of the run that names the file caught it. 12
     mutants, all killed. (P1) on a diff, next_calls note B's files under A's place; (P4, fixed 2026-12-05) a default
     (include) find flooded by Defender's store got no pointer: `_defender_kept` now runs whatever noise is, and
-    DEFENDER_KEPT_NOTE says every noise setting keeps the store (2 mutants, both killed); (P6) mail's SUMMARY_NOTES_NOTE past offset 0 points at a first
-    page that `_notes_once` may since have left the long notes out of.
+    DEFENDER_KEPT_NOTE says every noise setting keeps the store (2 mutants, both killed); (P6, fixed 2026-12-05) SUMMARY_NOTES_NOTE past offset 0 pointed
+    at offset 0 for the notes, though a later page there leaves out the long notes already given: where this job's long
+    notes were given, it adds SUMMARY_NOTES_ONCE (2 mutants, both killed).
 - **Adversarial review of 9ea2e5c, security** (2026-11-09; `tests/test_scrub9ea.py`; 10 mutants, all killed after one
   survivor got a case and two dead pieces of code were removed; the script is `c9/mutate.py` in the session scratchpad):
   - (C1) The scrub was one IGNORECASE alternation of every form (199 for six blind URL disks): 0.5 s a 32 KiB page,

@@ -17033,6 +17033,8 @@ STORE_NOTES_NOTE = ("the summary's notes that count one mail store's deleted, mo
                     "without where and columns, at offset 0, to read them all")
 SUMMARY_NOTES_NOTE = ("the summary's notes are the same on every page, so they are sent whole only on the page at "
                       "offset 0 (notes_count says how many): call with offset 0 to read them")
+SUMMARY_NOTES_ONCE = ("; its long notes (150 characters or more) already given on an earlier page are left out there "
+                      "too (notes_given_before counts them), so read them where they were first given")
 # Round r1104, item 7: a mail job's per-store notes (13 empty stores, each with its path: 3-4 KB) came again on every
 # call at offset 0, with each new where. A long note (NOTES_ONCE_MIN characters or more) is given whole on the first
 # page of the job that carries it, and left out of its later pages, counted.
@@ -21107,6 +21109,8 @@ async def cdexp_job_results(
         # The summary's notes are the same on every page (a mail job's were ~5 KB): sent whole on the first page only.
         extra["notes_count"] = len(summary["notes"])
         extra["notes_note"] = SUMMARY_NOTES_NOTE
+        if _notes_given.get(f"{await client.generation()}-{number}"):  # review of 9ea2e5c (P6)
+            extra["notes_note"] += SUMMARY_NOTES_ONCE
         page = {**page, "summary": {k: v for k, v in summary.items() if k != "notes"}}
     elif page.get("analysis") == "evtx" and isinstance(summary, dict) and isinstance(summary.get("notes"), list):
         notes, counts = _evtx_notes(summary["notes"])
