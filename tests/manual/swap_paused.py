@@ -752,7 +752,7 @@ def probe_row_refused(row, mask: int | None) -> str | None:
     if row["error"] != nt[1]:
         return "its error is not NtOpenFile's code"
     if row["outcome"] != swap_attacker.combine(tuple(nt), tuple(authz),
-                                               running_image=row["object"] == swap_attacker.RUNNING_IMAGE):
+                                               running_image=swap_attacker.running_image(row["object"], row["check"])):
         return "its outcome is not what both methods give"
     return None
 

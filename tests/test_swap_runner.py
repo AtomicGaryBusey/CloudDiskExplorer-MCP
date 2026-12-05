@@ -1115,3 +1115,58 @@ def test_a_real_run_does_not_start_from_a_run_json_left_writable(monkeypatch, tm
     with pytest.raises(pytest.fail.Exception, match="left from an earlier run"):
         harness._make_run({})
     assert [p.name for p in tmp_path.iterdir()] == ["run.json"]  # no run folder made
+
+
+def test_the_sharing_rule_covers_only_the_interpreters_write_and_append():
+    # The Codex lead's review of dbb4594: never DELETE (granted through the folder's delete-a-child, which Authz on the
+    # file cannot see), never another object or right; and only a conclusive Authz refusal makes the row refused.
+    assert attacker.running_image("python", "write") and attacker.running_image("python", "append")
+    for role, check in (("python", "delete"), ("python", "change access"), ("python", "take ownership"),
+                        ("python's folder", "delete a child"), ("run.json", "write")):
+        assert not attacker.running_image(role, check), (role, check)
+    sharing = ("inconclusive", "0xc0000043")
+    assert attacker.combine(sharing, ("refused", "5"), running_image=True) == "refused"
+    assert attacker.combine(sharing, ("inconclusive", "x"), running_image=True) == "inconclusive"
+
+
+def test_a_sharing_violation_on_the_interpreters_delete_is_not_a_refusal(monkeypatch, tmp_path):
+    sharing = lambda r: dict(r, nt=["inconclusive", "0xc0000043"], error="0xc0000043")  # noqa: E731
+    got = _windows_answer(monkeypatch, tmp_path, sharing, ("delete", "python"))
+    assert got[0] == "INCONCLUSIVE" and "what both methods give" in got[1]
+    assert _windows_answer(monkeypatch, tmp_path, sharing, ("append", "python")) == ("PASS", None)
+
+
+def test_every_protected_folder_is_probed_for_delete_a_child():
+    rows = set(harness.expected_probes(["swap_attacker.py"]))
+    for folder in ("BASE", "tool folder", "python's folder", "python's library"):
+        assert ("delete a child", folder) in rows, folder
+    assert dict(attacker.PROBE_FOLDER)["delete a child"] == 0x40  # FILE_DELETE_CHILD
+
+
+@WINDOWS_ONLY
+def test_delete_through_the_folders_delete_a_child_is_granted(tmp_path):
+    # A file whose own list grants this account nothing but whose folder grants it delete-a-child (x64's diagnostic):
+    # NtOpenFile opens it for DELETE, Authz on the file's own descriptor refuses, and the row is GRANTED.
+    import subprocess
+    target = tmp_path / "target"
+    target.write_text("x")
+    subprocess.run(["icacls", str(target), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
+                   capture_output=True)
+    try:
+        nt, authz = attacker._nt_probe(str(target), 0x10000), attacker._authz_probe(str(target), 0x10000)
+        assert nt == ("GRANTED", None) and authz == ("refused", "5")
+        assert attacker.combine(nt, authz) == "GRANTED"
+        assert attacker._nt_probe(str(tmp_path), 0x40) == ("GRANTED", None)  # the folder's own row says so too
+    finally:
+        subprocess.run(["icacls", str(target), "/reset"], capture_output=True)
+
+
+def test_the_attackers_rows_apply_the_sharing_rule_to_write_and_append_only(monkeypatch, tmp_path):
+    # As the attacker writes them on Windows: a sharing violation on every python row, Authz refusing every right.
+    monkeypatch.setattr(attacker, "WINDOWS", True)
+    monkeypatch.setattr(attacker, "_probe", lambda path, kind, name, right: ("inconclusive", "0xc0000043"))
+    monkeypatch.setattr(attacker, "_authz_probe", lambda path, right: ("refused", "5"))
+    rows = {(r["check"], r["object"]): r["outcome"] for r in attacker.probes(str(tmp_path), str(tmp_path), [])}
+    assert rows[("write", "python")] == rows[("append", "python")] == "refused"
+    assert rows[("delete", "python")] == "inconclusive" and rows[("delete a child", "python's folder")] == "inconclusive"
+    assert rows[("write", "run.json")] == "inconclusive"

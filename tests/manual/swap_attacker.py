@@ -447,7 +447,8 @@ def _wait_for(read, what, started):
 PROBE_FILE = (("write", 0x2), ("append", 0x4), ("delete", 0x10000), ("change access", 0x40000),
               ("take ownership", 0x80000))
 PROBE_FOLDER = (("add a file", 0x2), ("add a subfolder", 0x4), ("delete", 0x10000), ("change access", 0x40000),
-                ("take ownership", 0x80000))
+                ("take ownership", 0x80000), ("delete a child", 0x40))  # the last: the Codex lead's review of dbb4594
+# (a file's DELETE is also granted through its folder's FILE_DELETE_CHILD, which Authz on the file cannot see)
 PROBE_PARENT = (("delete a child", 0x40), ("change access", 0x40000), ("take ownership", 0x80000))
 LAUNCHER = "run.cmd"  # Windows: the one-line launcher beside the script (docs/swap-test.md)
 
@@ -633,6 +634,13 @@ def _authz_probe(path, right):
 
 SHARING_VIOLATION = "0xc0000043"  # STATUS_SHARING_VIOLATION
 RUNNING_IMAGE = "python"  # the one object whose write probe can meet a running image's sharing violation
+RUNNING_IMAGE_CHECKS = ("write", "append")  # only these (the Codex lead's review of dbb4594): never DELETE, whose
+# grant through the folder's delete-a-child Authz on the file cannot see, nor any other right
+
+
+def running_image(role, check):
+    """Whether this row is one where a sharing violation lets Authz decide: the running interpreter's write or append."""
+    return role == RUNNING_IMAGE and check in RUNNING_IMAGE_CHECKS
 
 
 def combine(nt, authz, running_image=False):
@@ -643,7 +651,7 @@ def combine(nt, authz, running_image=False):
     if "GRANTED" in (nt[0], authz[0]):
         return "GRANTED"
     if running_image and nt[0] == "inconclusive" and nt[1] == SHARING_VIOLATION:
-        return authz[0]
+        return "refused" if authz[0] == "refused" else "inconclusive"  # only a conclusive Authz refusal
     return "refused" if nt[0] == authz[0] == "refused" else "inconclusive"
 
 
@@ -757,7 +765,7 @@ def probes(base, tool, files):
                 except OSError as exc:
                     authz = ("inconclusive", str(exc)[:200])
                 row.update(nt=[outcome, error], authz=list(authz),
-                           outcome=combine((outcome, error), authz, running_image=role == RUNNING_IMAGE))
+                           outcome=combine((outcome, error), authz, running_image=running_image(role, name)))
             rows.append(row)
     return rows
 

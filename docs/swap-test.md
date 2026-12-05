@@ -112,7 +112,10 @@ and the marker), or it is not used.
 token (AuthzInitializeContextFromToken; AuthzAccessCheck for that one bit against the descriptor read on a handle to
 the object itself, its result and per-result error checked). Both are reported per row; a grant by either fails the
 run, and a refusal needs both. One exception: where NtOpenFile meets a sharing violation on the running interpreter
-(Windows refuses to open a running image for writing, after its access check), Authz decides that row alone. The
+(Windows refuses to open a running image for writing, after its access check), a conclusive Authz refusal decides
+that row: for write and append only, never DELETE (a file's DELETE is also granted through its folder's
+delete-a-child, which Authz on the file cannot see). Every protected folder (BASE, the tool folder, python's folder and
+library) is probed for delete-a-child itself, besides its parent. The
 harness checks every row field by field (each method's outcome and code, the mask, and the outcome recomputed from
 both) and reads anything else as INCONCLUSIVE. A real run will not start while BASE/run.json grants anyone else more
 than read (a killed rehearsal leaves its planted right there): check it and remove it first. Any right granted is FAIL, anything but a
