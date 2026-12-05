@@ -5638,8 +5638,8 @@ def _is_noise(path: Any) -> bool:
 DEFENDER_STORE_EXCLUDE = "*/Microsoft/Windows Defender/Scans/History/Store/*"
 _DEFENDER_STORE = _name_pattern(DEFENDER_STORE_EXCLUDE, ascii_case=False)
 DEFENDER_KEPT_NOTE = ("defender_store_entries counts the entries on this page that are in Windows Defender's "
-                      "Scans/History/Store, which noise \"exclude\" keeps as evidence (what the store holds is not established "
-                      "here). To leave them out, pass exclude \"" + DEFENDER_STORE_EXCLUDE
+                      "Scans/History/Store, which every noise setting keeps as evidence, \"exclude\" too (what the store "
+                      "holds is not established here). To leave them out, pass exclude \"" + DEFENDER_STORE_EXCLUDE
                       + "\"")
 
 
@@ -6063,8 +6063,7 @@ async def cdexp_find(
         return result
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
     result.update(_budget_stop(len(page), len(rows[offset:offset + limit])))  # round r1113, item 3
-    if noise == "exclude":
-        result.update(_defender_kept(page))
+    result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
     if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty

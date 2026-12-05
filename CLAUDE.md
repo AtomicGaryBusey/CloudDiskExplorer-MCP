@@ -2663,8 +2663,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     fold) and a run's paths compared exactly; elsewhere, and where the file system is not known, folded as before; a
     place whose names were kept folded stays folded. A first version folded the names before keeping them (_row_paths
     folds), so on ext no exact run would have covered the offer: a test of the run that names the file caught it. 12
-    mutants, all killed. (P1) on a diff, next_calls note B's files under A's place; (P4) a default (include)
-    find flooded by Defender's store gets no pointer; (P6) mail's SUMMARY_NOTES_NOTE past offset 0 points at a first
+    mutants, all killed. (P1) on a diff, next_calls note B's files under A's place; (P4, fixed 2026-12-05) a default
+    (include) find flooded by Defender's store got no pointer: `_defender_kept` now runs whatever noise is, and
+    DEFENDER_KEPT_NOTE says every noise setting keeps the store (2 mutants, both killed); (P6) mail's SUMMARY_NOTES_NOTE past offset 0 points at a first
     page that `_notes_once` may since have left the long notes out of.
 - **Adversarial review of 9ea2e5c, security** (2026-11-09; `tests/test_scrub9ea.py`; 10 mutants, all killed after one
   survivor got a case and two dead pieces of code were removed; the script is `c9/mutate.py` in the session scratchpad):

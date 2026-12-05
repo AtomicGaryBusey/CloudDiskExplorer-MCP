@@ -181,10 +181,11 @@ def _found(monkeypatch, paths):
 
 
 @pytest.mark.parametrize("store, other, noise, noted", [(3, 2, "exclude", True), (2, 2, "exclude", False),
-                                                         (3, 0, "include", False), (0, 3, "exclude", False)])
+                                                         (3, 0, "include", True), (0, 3, "exclude", False),
+                                                         (2, 1, None, True), (1, 2, "include", False)])
 async def test_a_page_mostly_of_defenders_store_says_how_to_drop_it(call, monkeypatch, store, other, noise, noted):
     _found(monkeypatch, [f"{STORE}{i:04X}" for i in range(store)] + [f"/Users/a/{i}.txt" for i in range(other)])
-    out = await call("cdexp_find", disk="pc", volume="2", pattern="*", noise=noise)
+    out = await call("cdexp_find", disk="pc", volume="2", pattern="*", **({"noise": noise} if noise else {}))
     assert ("defender_store_note" in out) is noted
     if noted:
         assert out["defender_store_entries"] == store
