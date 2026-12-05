@@ -469,3 +469,65 @@ def test_notes_keep_only_the_flags_kept():
            "notes": {"cdrom_records": srv.CDROM_TYPE_NOTE, "burn_working_files": srv.BURN_FILES_NOTE}}
     fitted = srv._flagged_fitted(out)
     assert fitted["flagged_left_out"] >= 1 and fitted["notes"] == {"cdrom_records": srv.CDROM_TYPE_NOTE}
+
+
+# -- complete-lists runs, section 6, item 12: a read under way ---------------------------------------------------------
+async def test_an_unread_job_being_read_now_says_so_and_stays_listed(call, monkeypatch):
+    _flag_job(monkeypatch, CLOCK_ROWS * 4, "clock-changes")
+    seen = {}
+    real = srv._job_in
+
+    async def job_in(job_id):  # inside cdexp_job_results, before it reads a row: what cdexp_flagged says then
+        seen["flagged"] = await call("cdexp_flagged")
+        return await real(job_id)
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    await call("cdexp_job_results", job_id="1-1", limit=1)
+    during = seen["flagged"]
+    assert during["unread"][0]["being_read"] is True and during["being_read_note"] == srv.BEING_READ_NOTE
+    assert srv._reading == {}  # the count ends with the call
+    monkeypatch.setattr(srv, "_job_in", real)
+    after = await call("cdexp_flagged")
+    assert "unread" not in after and "being_read_note" not in after
+
+
+async def test_a_read_that_gives_no_rows_leaves_the_job_unread_and_not_being_read(call, monkeypatch):
+    _flag_job(monkeypatch, CLOCK_ROWS * 4, "clock-changes")
+    await call("cdexp_job_results", job_id="1-1", offset=999)  # past the end: no rows, no read
+    out = await call("cdexp_flagged")
+    assert out["unread"][0]["job_id"] == "1-1" and "being_read" not in out["unread"][0]
+    assert "being_read_note" not in out
+
+
+async def test_a_failed_read_ends_its_count(call, monkeypatch):
+    _flag_job(monkeypatch, CLOCK_ROWS, "clock-changes")
+
+    async def fails(job_id):
+        raise srv.ToolError("no")
+
+    monkeypatch.setattr(srv, "_job_in", fails)
+    with pytest.raises(Exception):
+        await call("cdexp_job_results", job_id="1-1")
+    assert srv._reading == {}
+
+
+def test_the_reading_key_is_the_unread_lists_form():
+    assert srv._reading_key("1-3") == "1-3" and srv._reading_key(" 01-03 ") == "1-3"
+    for bad in ("1-x", "x-1", "13", None, "1-"):
+        assert srv._reading_key(bad) is None, bad
+    assert "cdexp_job_result_text" in srv.READING_TOOLS and "cdexp_job_results" in srv.READING_TOOLS
+
+
+async def test_only_the_job_being_read_says_so(call, monkeypatch):
+    _flag_job(monkeypatch, CLOCK_ROWS, "clock-changes", n=2)
+    seen = {}
+    real = srv._job_in
+
+    async def job_in(job_id):
+        seen["flagged"] = await call("cdexp_flagged")
+        return await real(job_id)
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    await call("cdexp_job_results", job_id="1-1", limit=1)
+    flags = {item["job_id"]: item.get("being_read") for item in seen["flagged"]["unread"]}
+    assert flags == {"1-1": True, "1-2": None}

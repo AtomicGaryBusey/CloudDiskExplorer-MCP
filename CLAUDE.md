@@ -2575,7 +2575,10 @@ before relying on it. When it was created, it matched an independent `ast` count
       probe (raw or files) that gave nothing is not tried again on that volume for `PROBE_FAILED_SECONDS` (300 s;
       `_probe_failed`, reset per test by conftest).
   - Not done: cdexp_flagged's unread with calls in flight (item 12 of section 6, low), and find's journal pointer for
-    reused MFT records.
+    reused MFT records. (The first done 2026-12-05: cdexp_errors counts the calls of READING_TOOLS (cdexp_job_results,
+    cdexp_job_result_text) under way per job (`_reading`, by `_reading_key`, the unread list's "G-N" form), and an
+    unread job with one under way gives `being_read` and cdexp_flagged BEING_READ_NOTE; it stays listed, since a read
+    can end with no rows. tests/test_round36.py; 7 mutants, all killed after one got a case.)
 - **cdexp adoptions (2026-11-04)** (cdexp 4b84a02..21acf2e, from cdexp's answers to the complete-lists runs;
   `tests/test_cdexp1104.py`; 41 mutants, all killed after two survivors got stronger cases; the script is
   `c1104/mutate.py` in the session scratchpad). Output only: no new option is sent to cdexp, so nothing is `_require`d;

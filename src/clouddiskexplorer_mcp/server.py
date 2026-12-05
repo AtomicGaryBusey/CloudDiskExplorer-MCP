@@ -421,6 +421,9 @@ def cdexp_errors(fn):
         parse_token = _parse_call.set(call) if outer else None
         if disk is not None:
             _in_flight[disk] = _in_flight.get(disk, 0) + 1
+        reading = _reading_key(kwargs.get("job_id")) if fn.__name__ in READING_TOOLS else None
+        if reading is not None:
+            _reading[reading] = _reading.get(reading, 0) + 1
         try:
             result = await fn(*args, **kwargs)
             if parse_token is not None and call.spans and isinstance(result, dict) \
@@ -449,8 +452,29 @@ def cdexp_errors(fn):
                 _in_flight[disk] -= 1
                 if not _in_flight[disk]:
                     del _in_flight[disk]
+            if reading is not None:
+                _reading[reading] -= 1
+                if not _reading[reading]:
+                    del _reading[reading]
 
     return wrapper
+
+
+# Complete-lists runs, section 6, item 12 (low): cdexp_flagged listed a job as unread while another call of the agent
+# was reading its rows that moment. The calls that read a job's rows are counted while they run (by the job ID as
+# given), and an unread job with one under way says so (being_read), staying listed: the read may end with no rows.
+READING_TOOLS = ("cdexp_job_results", "cdexp_job_result_text")
+_reading: dict[str, int] = {}  # "GENERATION-NUMBER" -> calls reading that job's rows now
+BEING_READ_NOTE = ("being_read: a call reading that job's rows was under way when this list was made; it stays listed "
+                   "until a read gives rows")
+
+
+def _reading_key(job_id: Any) -> str | None:
+    """A job ID as given, in _unread_split's form ("1-3"), or None where it is not one."""
+    generation, sep, number = str(job_id).strip().partition("-")
+    if not (sep and generation.isdigit() and number.isdigit()):
+        return None
+    return f"{int(generation)}-{int(number)}"
 
 
 # Round r1203, item 10: a run passed fat-orphans' data_offset to cdexp_read_file as "@N"; on FAT @N is the byte offset
@@ -19820,7 +19844,8 @@ def _unread_split(jobs: Any, generation: Any) -> tuple[list[dict[str, Any]], lis
                 continue
             unread.append({"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"),
                            "volume": job.get("volume"), "rows": rows,
-                           **({"partial": True} if _partial(job) else {})})  # cdexp 2f07dd5: cancelled, rows kept
+                           **({"partial": True} if _partial(job) else {}),  # cdexp 2f07dd5: cancelled, rows kept
+                           **({"being_read": True} if _reading.get(job_id) else {})})
     return unread, superseded
 
 
@@ -19982,6 +20007,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(offset=offset, flagged_total=total)
     if unread:
         out.update(unread=unread, unread_note=UNREAD_NOTE)
+        if any(item.get("being_read") for item in unread):
+            out["being_read_note"] = BEING_READ_NOTE
     if superseded:  # owner decision (2026-11-13): never dropped silently
         out.update(superseded=superseded, superseded_note=SUPERSEDED_NOTE)
     offered = await _offered_not_run()  # round 38, item 1
