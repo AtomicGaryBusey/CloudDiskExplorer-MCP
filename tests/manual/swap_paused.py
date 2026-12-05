@@ -239,8 +239,11 @@ def matrix(record: dict) -> dict:
                  f"root/case/paused/{export.LOG_NAME}": "export folder's log"}
         for rel, role in names.items():
             roles[os.path.normcase(str(Path(run) / rel) if rel else run)] = role
-    people = {s: who for s, who in ((record.get("owner_sid"), "owner"), (record.get("second_account_sid"),
-                                                                       "second account")) if s}
+    stand_in = bool(record.get("owner_sid")) and record.get("owner_sid") == record.get("second_account_sid") or (
+        record.get("owner_uid") is not None and record.get("owner_uid") == record.get("second_account_uid"))
+    owner_word = "owner (stand-in)" if stand_in else "owner"  # a stand-in run: one account plays both, one label
+    people = {s: who for s, who in ((record.get("second_account_sid"), "second account"),
+                                    (record.get("owner_sid"), owner_word)) if s}
 
     def role(path: str) -> str:
         return roles.get(os.path.normcase(path), "other path")
@@ -253,11 +256,14 @@ def matrix(record: dict) -> dict:
         return re.sub(r"S-1-5-21-[0-9-]+", "other account", sddl)
 
     def access(entry):
-        return None if entry is None else {"identity": entry.get("identity"), "mode": entry.get("mode"),
-                                           "type": entry.get("type"), "sddl": scrub(entry.get("sddl")),
-                                           "owner": scrub(entry.get("owner_sid")) if entry.get("owner_sid") else
-                                           ("owner" if entry.get("uid") == record.get("owner_uid") else
-                                            "other account" if entry.get("uid") is not None else None)}
+        if entry is None or "error" in entry:  # not there (moved or removed): nothing about it, never a default
+            return None if entry is None else {"gone": True, "identity": None, "mode": None, "type": None,
+                                               "sddl": None, "owner": None}
+        uid = entry.get("uid")
+        return {"identity": entry.get("identity"), "mode": entry.get("mode"), "type": entry.get("type"),
+                "sddl": scrub(entry.get("sddl")),
+                "owner": scrub(entry.get("owner_sid")) if entry.get("owner_sid") else
+                (None if uid is None else owner_word if uid == record.get("owner_uid") else "other account")}
 
     rows = []
     for n in (1, 2):
@@ -268,7 +274,10 @@ def matrix(record: dict) -> dict:
             key = os.path.normcase(r["target"])
             rows.append({"pause": n, "target": role(r["target"]), "operation": r["attempt"], "outcome": r["outcome"],
                          "error": r.get("error"), "before": access(before.get(key)), "after": access(after.get(key))})
-    return {"commits": record.get("commits"), "platform": record.get("platform"), "rows": rows}
+    out = {"commits": record.get("commits"), "platform": record.get("platform"), "rows": rows}
+    if stand_in:
+        out = {"stand_in": "the second account is the owner's own account (a dry run)", **out}
+    return out
 
 
 def _commit(where: Path) -> str:
@@ -374,6 +383,9 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
                     "second_account": ACCOUNT, "required": {k: swap_attacker.required(k) for k in ("dir", "file")},
                     "commits": {"mcp": _commit(Path(__file__).parent), "cdexp": _commit(Path(os.environ.get(
                         "CDEXP_TEST_CDEXP_SRC", Path(srv.__file__).parents[3] / ".." / "AzureVhdExplorer")))}}
+    if not WINDOWS:
+        import pwd
+        record["second_account_uid"] = pwd.getpwnam(ACCOUNT).pw_uid
     if WINDOWS:
         record["second_account_sid"] = _account_sid(ACCOUNT)
         record["owner_sid"] = _sddl_and_owner(RUN)[1]

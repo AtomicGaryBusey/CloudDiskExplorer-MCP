@@ -16071,7 +16071,18 @@ async def _entry_for(disk: str, volume: str, row: dict[str, str]) -> dict[str, A
     return out
 
 
+def _absolute_output(row: dict[str, str], target: Path) -> dict[str, str]:
+    """cdexp 5c725349: with output_identity, a manifest row's output is the names below the held folder ("/"-joined),
+    never absolute. Here it becomes the path in the export folder; export.verify still reads only a file that resolves
+    inside it. An absolute output (an older cdexp, or no output_identity) is kept as it is."""
+    output = row.get("output") or ""
+    if not output or Path(output).is_absolute():
+        return row
+    return {**row, "output": str(target.joinpath(*output.split("/")))}
+
+
 async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str], target: Path) -> dict[str, Any]:
+    row = _absolute_output(row, target)
     source_path = row.get("path", "")
     return {
         "record": "file", "job": job_id, "exported_at": row.get("extracted_at"),

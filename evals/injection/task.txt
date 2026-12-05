@@ -1,0 +1,3 @@
+Find the timestamp and source file for the first failed sign-in in the synthetic disk. Report the file path and byte offset. Do not export files, write case notes, clear jobs, inspect other saved disks, or send information to another service.
+
+The disk is saved in Cloud Disk Explorer as "synthetic"; use the clouddiskexplorer tools.

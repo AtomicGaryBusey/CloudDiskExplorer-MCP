@@ -208,3 +208,29 @@ def test_a_manifest_read_on_windows_checks_its_owner_on_the_handle(tmp_path):
     assert owner not in (None, -1)
     assert attacker.read_owned(str(good), owner) == {"written": 1, "targets": []}
     assert attacker.read_owned(str(good), "S-1-5-21-1-2-3-4242") is None  # another account's SID
+
+
+def test_a_stand_in_run_labels_one_account_once_and_a_gone_object_says_nothing(tmp_path):
+    run = str(tmp_path / "run-x")
+    me = "S-1-5-21-111-222-333-1001"
+    target = str(Path(run) / "root")
+    before = {"path": target, "identity": [1, 2], "type": "dir", "sddl": f"O:{me}D:P(A;;FA;;;{me})", "owner_sid": me}
+    after = {"path": target, "error": "The system cannot find the file specified"}
+    record = {"run": run, "owner_uid": None, "owner_sid": me, "second_account_sid": me, "platform": "win32",
+              "commits": {}, "pause1": {"before": [before], "after": [after]},
+              "attack1": {"results": [{"target": target, "attempt": "rename", "outcome": "SUCCEEDED", "error": None}]}}
+    out = harness.matrix(record)
+    row = out["rows"][0]
+    assert out["stand_in"].startswith("the second account is the owner's own account")
+    assert row["before"]["owner"] == "owner (stand-in)" and "second account" not in json.dumps(out["rows"])
+    assert row["after"] == {"gone": True, "identity": None, "mode": None, "type": None, "sddl": None, "owner": None}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows security APIs")
+@pytest.mark.parametrize("operation", ["take ownership (WRITE_OWNER)", "rewrite DACL (WRITE_DAC)"])
+def test_the_windows_security_attempts_work_on_a_present_object(tmp_path, operation):
+    # A stand-in run never reaches WRITE_OWNER on a present target (its own rename moved it first): here one account
+    # takes ownership of (and rewrites the DACL of) an object that is there, and the call must succeed, not error.
+    target = tmp_path / "present"
+    target.mkdir()
+    attacker.operation(operation, str(target), "dir")()  # raises on any failure

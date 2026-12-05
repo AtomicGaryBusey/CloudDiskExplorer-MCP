@@ -142,3 +142,15 @@ async def test_where_cdexp_holds_the_folder_the_header_says_so(call, indexed_ntf
     assert out["export"]["status"] == "done", out["export"]
     header = json.loads((export_root / "plain" / export.LOG_NAME).read_text().splitlines()[0])
     assert header["record"] == "export" and header["folder_held_by_cdexp"] is True
+
+
+def test_a_held_folders_relative_output_is_read_inside_the_export_folder(tmp_path):
+    # cdexp 5c725349: with output_identity a manifest row's output is relative to the held folder.
+    target = tmp_path / "case1"
+    row = {"output": "big/renamed-201.txt", "path": "/big/renamed-201.txt"}
+    assert srv._absolute_output(row, target)["output"] == str(target / "big" / "renamed-201.txt")
+    absolute = {"output": str(tmp_path / "elsewhere.txt")}
+    assert srv._absolute_output(absolute, target) is absolute  # an older cdexp's absolute output, kept
+    assert srv._absolute_output({"output": ""}, target) == {"output": ""}
+    escaping = srv._absolute_output({"output": "../outside.txt", "size": "1"}, target)
+    assert srv.export.verify(escaping, target)["verified"] is False  # still read only inside the folder
