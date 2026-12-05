@@ -74,7 +74,7 @@ header names both commits.
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 17a5eb9a by tests/pin-cdexp.sh) | 1 | 7,083 passed, 0 failed, 30 skipped | 6 min 59 s |
 | Windows 11 Pro x64 (build 26300, CPython 3.13.14, standard user, Developer Mode off) | 1 | 7,044 passed, 0 failed, 0 errors, 69 skipped (all platform: 14 POSIX shell, 26 POSIX/macOS private-root cases, 13 swap-runner POSIX cases, 1 Linux O_PATH, 2 POSIX modes, 3 symbolic links without Developer Mode, 1 O_APPEND, 4 V1 platform cases, 5 Windows stand-ins), against a cdexp test checkout at stable-20261204c; same 7,113 collected | 17 min 27 s, alone |
-| Windows 11 ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, CPython 3.13.18, Developer Mode on) | 2 | 7,047 passed, 0 failed, 66 skipped (all platform: 14 POSIX shell, 1 O_APPEND, 26 POSIX/macOS private-root cases, 13 swap-runner POSIX cases, 2 POSIX modes, 5 V1 platform cases, 5 Windows stand-ins), against a cdexp test checkout at stable-20261204c; peak 472 MiB commit over the whole tree | 16 min 2 s, beside a libpq build, an archive unzip and the security review's agents |
 | Linux ARM64 (ZGX, Ubuntu 24.04.5, Python 3.13.14, umask 0002) | 2 | 1 failed, 7,075 passed, 37 skipped (all platform): test_swap_runner's Linux-only test_chmod_on_linux_goes_through_the_target_itself expected chmod of a symbolic link through O_PATH to return, and Linux answers EOPNOTSUPP (a link has no mode; the folder it names unchanged, which the test is for). A test assumption, nothing unsafe; the attacker never attempts a target that is a link. The test accepts EOPNOTSUPP after this build | 7 min 44 s |
 
 Has, since mcp-stable-20261204b: cdexp's held folder (output_identity sent where cdexp declares
