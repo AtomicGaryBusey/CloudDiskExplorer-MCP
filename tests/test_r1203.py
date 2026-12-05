@@ -1595,3 +1595,16 @@ def test_ps_history_has_help_formats_and_a_windows_triage_line():
     assert "candidates" in srv.ANALYSIS_HELP["ps-history"] and srv.RESULT_FORMATS["ps-history"] == ["csv", "json"]
     assert "ps-history" in srv.PATH_KINDS and srv.NEWER_KINDS["ps-history"] == "72d88134"
     assert srv.ANALYSIS_OPTIONS["ps-history"] == frozenset({"path"})
+
+
+async def test_a_read_files_item_cut_to_its_share_gives_the_call_that_reads_it(call, indexed_meta, texts):
+    # r1205 item 5: the item cut by its share of the page carries cdexp_read_file's call, from the caller's arguments.
+    out = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/$MFT", "/slack.bin"],
+                     max_bytes_each=65536, encoding="base64")
+    cut = out["items"][0]
+    assert "cut_to_fit" in cut or "note" in cut
+    assert cut["read_call"] == {"tool": "cdexp_read_file", "arguments": {
+        "disk": indexed_meta, "volume": "0", "path": "/$MFT", "max_bytes": 65536}}
+    assert len(texts[-1].encode()) <= srv.PAGE_BUDGET + 2000
+    whole = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/slack.bin"], max_bytes_each=16)
+    assert "read_call" not in whole["items"][0]

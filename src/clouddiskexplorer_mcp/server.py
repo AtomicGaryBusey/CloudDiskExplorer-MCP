@@ -7592,6 +7592,12 @@ async def cdexp_read_files(
         if _size(item) > share:
             item = {k: v for k, v in item.items() if k not in ("data", "strings")}
             item["note"] = "too large for a batch: read it with cdexp_read_file, or lower max_bytes_each"
+        if "error" not in item and ("cut_to_fit" in item or "note" in item):
+            # r1205 item 5: the item was cut to its share of the page; the call that reads it whole, from the
+            # caller's own arguments (never evidence).
+            item["read_call"] = {"tool": "cdexp_read_file", "arguments": {
+                "disk": disk, "volume": volume, "path": path, "max_bytes": max_bytes_each,
+                **({"stream": stream} if stream else {}), **({"deleted": True} if deleted else {})}}
         items.append(item)
         if timed_out or _size(items) > PAGE_BUDGET:
             break

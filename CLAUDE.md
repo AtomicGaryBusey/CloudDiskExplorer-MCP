@@ -4225,7 +4225,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     entry's on the page before fitting it (`_fold_carved`): later entries carry CARVED_SAME, and the page gives
     carved_folded with its note. An ls of /tmp had repeated 400 characters on about 34 entries. 4 mutants, all killed.
     Not done from item 5: a diff summary only at offset 0 (r1110's `_fields_once` already gives long summary fields
-    once per job); a ready read_file call for a read_files item cut by its share.
+    once per job). Done 2026-12-04: a cdexp_read_files item cut to its share of the page (cut_to_fit, or too large
+    for a batch) carries `read_call`, cdexp_read_file with the caller's own disk, volume, path, max_bytes_each, stream
+    and deleted (never evidence); a test in test_r1203.py, 3 mutants, all killed.
   - (18, part) cdexp_read_files: an item whose path's last part holds a colon, not found, with no stream given, carries
     STREAM_IN_PATH_NOTE (give the stream's name in stream, the path alone in paths): a run passed file:Zone.Identifier
     as a path. 4 mutants, all killed after one got a case.
