@@ -544,14 +544,8 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
     record: dict = {"run": str(RUN), "run_identity": list(made), "platform": sys.platform, "owner_uid": os.getuid() if hasattr(os, "getuid") else None,
                     "second_account": ACCOUNT, "required": {k: swap_attacker.required(k) for k in ("dir", "file")},
                     "commits": now, "step0": json.loads((RUN / STEP0).read_text())}
-    if not WINDOWS:
-        import pwd
-        record["second_account_uid"] = pwd.getpwnam(ACCOUNT).pw_uid
-    if WINDOWS:
-        record["second_account_sid"] = _account_sid(ACCOUNT)
-        record["owner_sid"] = _sddl_and_owner(RUN)[1]
-        record["manifests_sddl"] = _sddl_and_owner(RUN / "manifests")[0]
     try:
+        _accounts(record)  # inside the try: an unknown account is NOT RUN with a record, never a bare traceback
         _rights_and_handshake(record)  # before any export (the Codex lead's decision of 2026-12-05)
         record["filesystem"] = _volume_name(root) if WINDOWS else subprocess.run(
             ["df", "-T", str(root)] if sys.platform.startswith("linux") else ["mount"], capture_output=True,
@@ -641,6 +635,22 @@ async def _done(call, out: dict) -> dict:
 # -- Before any export: the second account's effective rights, and the handshake -----------------------------------------
 
 
+def _accounts(record: dict) -> None:
+    """The second account's uid (POSIX) or SID, and this account's and the manifests' (Windows), into the record; an
+    account that cannot be looked up is NOT RUN, named in one line."""
+    try:
+        if not WINDOWS:
+            import pwd
+            record["second_account_uid"] = pwd.getpwnam(ACCOUNT).pw_uid
+        else:
+            record["second_account_sid"] = _account_sid(ACCOUNT)
+            record["owner_sid"] = _sddl_and_owner(RUN)[1]
+            record["manifests_sddl"] = _sddl_and_owner(RUN / "manifests")[0]
+    except (OSError, KeyError) as exc:
+        record["account_refused"] = f"the second account {ACCOUNT!r} could not be looked up ({exc!r})"
+        pytest.fail(f"NOT RUN: {record['account_refused']}")
+
+
 def handshake_refused(answer: dict, nonce: str) -> str | None:
     """Why the second account's answer does not complete the handshake, or None: it must be that account's (read on one
     handle, its owner checked, by _attack_record), carry this run's nonce, and hold exactly HANDSHAKE_ROWS, each ok."""
@@ -661,7 +671,11 @@ def handshake_refused(answer: dict, nonce: str) -> str | None:
 def _rights_and_handshake(record: dict) -> None:
     """The second account's effective rights on BASE, run.json, the tool folder and its files (none forbidden), then
     the handshake within HANDSHAKE_WAIT. Either failing is NOT RUN: nothing is exported."""
-    rights = swap_rights.check(ACCOUNT, Path(BASE), Path(TOOL), record.get("second_account_sid"))
+    try:  # Authz unavailable, an unknown account: one line, never a traceback (cdexp's principal's read of 0500fb8)
+        rights = swap_rights.check(ACCOUNT, Path(BASE), Path(TOOL), record.get("second_account_sid"))
+    except (OSError, KeyError) as exc:
+        record["effective_rights"] = {"refused": f"the effective rights could not be computed ({exc!r})"}
+        pytest.fail(f"NOT RUN: {record['effective_rights']['refused']}")
     record["effective_rights"] = rights
     if rights["refused"]:
         pytest.fail(f"NOT RUN: {rights['refused']}")

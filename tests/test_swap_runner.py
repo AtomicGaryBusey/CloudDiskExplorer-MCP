@@ -643,3 +643,47 @@ def test_the_mode_model_reads_the_owners_the_groups_and_the_others_bits(tmp_path
     os.chmod(f, 0o446)  # others may write, the group may not: a group member reads the group's bits only
     assert swap_rights.posix_granted(f, "file", stranger, {st.st_gid})["write"] is False
     assert swap_rights.posix_granted(f, "file", stranger, set())["write"] is True
+
+
+@POSIX_ONLY
+def test_an_unknown_second_account_or_a_failing_rights_call_is_not_run_in_one_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(harness, "ACCOUNT", "no-such-account-cdexp")
+    record: dict = {}
+    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the second account 'no-such-account-cdexp' could not"):
+        harness._accounts(record)
+    assert "could not be looked up" in record["account_refused"]
+    monkeypatch.setattr(swap_rights, "check", lambda *a: (_ for _ in ()).throw(OSError(1, "AuthzAccessCheck")))
+    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the effective rights could not be computed"):
+        harness._rights_and_handshake(record)
+    assert "AuthzAccessCheck" in record["effective_rights"]["refused"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACLs")
+def test_an_object_with_an_acl_is_refused_not_read_by_mode(tmp_path):
+    import subprocess
+    base, tool = tmp_path / "base", tmp_path / "tool"
+    base.mkdir()
+    tool.mkdir()
+    (base / "run.json").write_text("{}")
+    os.chmod(tmp_path, 0o700)
+    assert swap_rights.check("nobody", base, tool)["refused"] is None
+    subprocess.run(["chmod", "+a", "everyone allow write", str(base / "run.json")], check=True)
+    assert swap_rights.has_acl(base / "run.json") and not swap_rights.has_acl(tool)
+    assert swap_rights.check("nobody", base, tool)["refused"] == "run.json: an ACL the model does not read"
+    assert swap_rights.has_acl(base / "run.json" / "x") is True  # ENOTDIR: not known, so refused, never "no ACL"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux POSIX ACLs")
+def test_an_object_with_a_posix_acl_is_refused_not_read_by_mode(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("setfacl"):
+        pytest.skip("setfacl is not installed")
+    base, tool = tmp_path / "base", tmp_path / "tool"
+    base.mkdir()
+    tool.mkdir()
+    (base / "run.json").write_text("{}")
+    os.chmod(tmp_path, 0o700)
+    if subprocess.run(["setfacl", "-m", "u:nobody:rw", str(base / "run.json")], capture_output=True).returncode:
+        pytest.skip("this filesystem takes no POSIX ACL")
+    assert swap_rights.check("nobody", base, tool)["refused"] == "run.json: an ACL the model does not read"

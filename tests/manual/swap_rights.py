@@ -15,7 +15,8 @@ account must be a standard user). This is a model of that logon, not the logon i
 logon's evidence for what it can reach.
 
 POSIX: the same from each object's mode and owner, the account's uid and groups (os.getgrouplist), and the parent's
-sticky bit; take ownership is root's alone. Every row says which objects and which rule."""
+sticky bit; take ownership is root's alone. An object or parent carrying an ACL (a Linux POSIX ACL, a macOS extended
+ACL) is refused, never read by mode alone."""
 from __future__ import annotations
 
 import os
@@ -178,8 +179,42 @@ def _may(st, uid: int, gids: set[int], bit: str) -> bool:
     return bool(st.st_mode >> shift & 1)
 
 
+class AclPresent(Exception):
+    """An object carries an access list the mode model does not read: the model would under-count, so it refuses."""
+
+
+def has_acl(path: Path) -> bool:
+    """Whether path carries an ACL beyond its mode (cdexp's principal's read of 0500fb8): Linux, a POSIX ACL in its
+    extended attributes; macOS, an extended ACL (acl_get_link_np, never following a link). Where this cannot be told,
+    True: the model refuses rather than under-count."""
+    if sys.platform.startswith("linux"):
+        try:
+            names = os.listxattr(path, follow_symlinks=False)
+        except OSError:
+            return True
+        return "system.posix_acl_access" in names or "system.posix_acl_default" in names
+    if sys.platform == "darwin":
+        import ctypes
+        try:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.acl_get_link_np.argtypes = [ctypes.c_char_p, ctypes.c_int]
+            libc.acl_get_link_np.restype = ctypes.c_void_p
+            libc.acl_free.argtypes = [ctypes.c_void_p]
+        except (OSError, AttributeError):
+            return True
+        acl = libc.acl_get_link_np(os.fsencode(path), 0x00000100)  # ACL_TYPE_EXTENDED
+        if not acl:
+            return ctypes.get_errno() not in (2,)  # ENOENT: no ACL; anything else is not known
+        libc.acl_free(acl)
+        return True
+    return False
+
+
 def posix_granted(path: Path, kind: str, uid: int, gids: set[int]) -> dict[str, bool]:
-    """Each right of kind's list: whether uid holds it, from modes and owners (a link is never followed)."""
+    """Each right of kind's list: whether uid holds it, from modes and owners (a link is never followed). An object,
+    or (for delete) its parent, carrying an ACL raises AclPresent."""
+    if has_acl(path) or (kind != "parent" and has_acl(path.parent)):
+        raise AclPresent(str(path))
     st = os.lstat(path)
     out = {}
     for name, _ in _rights(kind):
@@ -240,6 +275,9 @@ def check(account: str, base: Path, tool: Path, sid: str | None = None) -> dict:
         for role, path, kind in listed:
             try:
                 granted = posix_granted(path, kind, uid, gids)
+            except AclPresent:
+                out["refused"] = out["refused"] or f"{role}: an ACL the model does not read"
+                continue
             except OSError as exc:
                 out["refused"] = out["refused"] or f"{role}: its mode cannot be read ({exc.strerror})"
                 continue
