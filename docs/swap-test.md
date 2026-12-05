@@ -108,7 +108,10 @@ and the marker), or it is not used.
    not hold: write, append, delete, change access and take ownership on run.json, the script and the launcher; add a
    file, add a subfolder, delete, change access and take ownership on BASE and the tool folder; delete a child,
    change access and take ownership on their parents (Windows: NtOpenFile with exactly that mask, no SYNCHRONIZE,
-   which CreateFileW adds and a deny of which would hide a granted right). Any right granted is FAIL, anything but a
+   which CreateFileW adds and a deny of which would hide a granted right), and on Windows also Authz from its own process
+token (AuthzInitializeContextFromToken; AuthzAccessCheck for that one bit against the descriptor read on a handle to
+the object itself, its result and per-result error checked). Both are reported per row; a grant by either fails the
+run, and a refusal needs both. Any right granted is FAIL, anything but a
    refusal INCONCLUSIVE; either is NOT RUN, nothing exported. The harness's Authz model of the account's rights is
    recorded as diagnostics only. Then it pauses twice and prints RESULT and the record's path. BASE is refused, too,
    when its parent lets anyone but the owner, SYSTEM or Administrators remove, rename or re-own what it holds. The

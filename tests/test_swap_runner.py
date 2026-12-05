@@ -946,3 +946,33 @@ def test_the_probes_never_open_anything_for_writing(tmp_path, monkeypatch):
     monkeypatch.setattr(attacker.os, "open", recording_open)
     attacker.probes(str(base), str(tool), ["swap_attacker.py"])
     assert writes == []
+
+
+@pytest.mark.parametrize("nt, authz, outcome", [
+    (("refused", "0xc0000022"), ("refused", "5"), "refused"),
+    (("GRANTED", None), ("refused", "5"), "GRANTED"),  # a grant by either fails the run
+    (("refused", "0xc0000022"), ("GRANTED", None), "GRANTED"),
+    (("refused", "0xc0000022"), ("inconclusive", "Error 87"), "inconclusive"),  # not computed: never refused
+    (("inconclusive", "0xc0000043"), ("refused", "5"), "inconclusive"),  # the two disagreeing
+    (("inconclusive", "x"), ("inconclusive", "y"), "inconclusive")])
+def test_both_windows_methods_must_refuse_for_a_refusal(nt, authz, outcome):
+    assert attacker.combine(nt, authz) == outcome
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Authz from the token is Windows'")
+def test_authz_from_this_process_token_agrees_with_its_own_opens(tmp_path):
+    import subprocess
+    mine, system_only = tmp_path / "mine", tmp_path / "system-only"
+    for f in (mine, system_only):
+        f.write_text("x")
+    subprocess.run(["icacls", str(system_only), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
+                   capture_output=True)
+    assert attacker._authz_probe(str(mine), 0x2) == ("GRANTED", None)
+    assert attacker._authz_probe(str(mine), 0x2)[0] == attacker._nt_probe(str(mine), 0x2)[0]
+    # this account still owns it, so it keeps READ_CONTROL and WRITE_DAC; write data is refused by both
+    assert attacker._authz_probe(str(system_only), 0x2) == ("refused", "5")
+    assert attacker._nt_probe(str(system_only), 0x2)[0] == "refused"
+    assert attacker._authz_probe(str(tmp_path / "gone"), 0x2)[0] == "inconclusive"  # never read as no right
+    rows = attacker.probes(str(tmp_path), str(tmp_path), [])
+    assert all({"nt", "authz"} <= set(r) for r in rows)
+    assert all(r["outcome"] == attacker.combine(tuple(r["nt"]), tuple(r["authz"])) for r in rows)

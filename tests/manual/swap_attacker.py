@@ -516,6 +516,93 @@ def _posix_probe(path, kind, name):
             else "refused"), None
 
 
+def _authz_probe(path, right):
+    """Windows: the access Windows computes for this process's ACTUAL token (the Codex lead, 11:56 UTC 2026-12-05):
+    AuthzInitializeContextFromToken on this process's own token, the object's descriptor (owner, group, DACL) read by
+    GetSecurityInfo on a handle opened on the object itself (never through a reparse point), and AuthzAccessCheck for
+    exactly `right`. Both the call's result and the reply's per-result Error are checked: Error 5 is refused, a grant of
+    the right GRANTED, anything else inconclusive (never read as no right)."""
+    import ctypes
+    from ctypes import wintypes
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    z = ctypes.WinDLL("authz", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+    class REQUEST(ctypes.Structure):
+        _fields_ = [("DesiredAccess", wintypes.DWORD), ("PrincipalSelfSid", ctypes.c_void_p),
+                    ("ObjectTypeList", ctypes.c_void_p), ("ObjectTypeListLength", wintypes.DWORD),
+                    ("OptionalArguments", ctypes.c_void_p)]
+
+    class REPLY(ctypes.Structure):
+        _fields_ = [("ResultListLength", wintypes.DWORD), ("GrantedAccessMask", ctypes.POINTER(wintypes.DWORD)),
+                    ("SaclEvaluationResults", ctypes.POINTER(wintypes.DWORD)),
+                    ("Error", ctypes.POINTER(wintypes.DWORD))]
+
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    a.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    a.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetSecurityInfo.restype = wintypes.DWORD
+    z.AuthzInitializeResourceManager.argtypes = [wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                                 wintypes.LPCWSTR, ctypes.POINTER(wintypes.HANDLE)]
+    z.AuthzInitializeContextFromToken.argtypes = [wintypes.DWORD, wintypes.HANDLE, wintypes.HANDLE, ctypes.c_void_p,
+                                                  LUID, ctypes.c_void_p, ctypes.POINTER(wintypes.HANDLE)]
+    z.AuthzAccessCheck.argtypes = [wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(REQUEST), wintypes.HANDLE,
+                                   ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(REPLY),
+                                   ctypes.c_void_p]
+    for f in ("AuthzInitializeResourceManager", "AuthzInitializeContextFromToken", "AuthzAccessCheck",
+              "AuthzFreeContext", "AuthzFreeResourceManager"):
+        getattr(z, f).restype = wintypes.BOOL
+    token, rm, ctx = wintypes.HANDLE(), wintypes.HANDLE(), wintypes.HANDLE()
+    try:
+        if not a.OpenProcessToken(k.GetCurrentProcess(), 0x8, ctypes.byref(token)):  # TOKEN_QUERY
+            return "inconclusive", f"OpenProcessToken {ctypes.get_last_error()}"
+        if not z.AuthzInitializeResourceManager(0x1, None, None, None, "cdexp-swap", ctypes.byref(rm)):
+            return "inconclusive", f"AuthzInitializeResourceManager {ctypes.get_last_error()}"
+        if not z.AuthzInitializeContextFromToken(0, token, rm, None, LUID(0, 0), None, ctypes.byref(ctx)):
+            return "inconclusive", f"AuthzInitializeContextFromToken {ctypes.get_last_error()}"
+        try:
+            handle = _open(path, READ_CONTROL)  # on the object itself, never through a reparse point
+        except WinError as exc:
+            return "inconclusive", f"its descriptor cannot be read ({exc.code})"
+        try:
+            sd = ctypes.c_void_p()
+            code = a.GetSecurityInfo(handle, 1, 0x7, None, None, None, None, ctypes.byref(sd))
+        finally:
+            k.CloseHandle(handle)
+        if code:
+            return "inconclusive", f"GetSecurityInfo {code}"
+        mask, error = wintypes.DWORD(), wintypes.DWORD()
+        reply = REPLY(1, ctypes.pointer(mask), None, ctypes.pointer(error))
+        request = REQUEST(right, None, None, 0, None)
+        if not z.AuthzAccessCheck(0, ctx, ctypes.byref(request), None, sd, None, 0, ctypes.byref(reply), None):
+            return "inconclusive", f"AuthzAccessCheck {ctypes.get_last_error()}"
+        if error.value == 5:
+            return "refused", "5"
+        if error.value == 0 and mask.value & right == right:
+            return "GRANTED", None
+        return "inconclusive", f"Error {error.value}, mask {hex(mask.value)}"
+    finally:
+        if ctx:
+            z.AuthzFreeContext(ctx)
+        if rm:
+            z.AuthzFreeResourceManager(rm)
+        if token:
+            k.CloseHandle(token)
+
+
+def combine(nt, authz):
+    """One outcome from both methods (the Codex lead): a grant by either is GRANTED; refused only when both refuse; any
+    other pair, a disagreement or an outcome that is not known included, inconclusive."""
+    if "GRANTED" in (nt[0], authz[0]):
+        return "GRANTED"
+    return "refused" if nt[0] == authz[0] == "refused" else "inconclusive"
+
+
 def _probe(path, kind, name, right):
     if WINDOWS:
         return _nt_probe(path, right)
@@ -618,8 +705,15 @@ def probes(base, tool, files):
                 outcome, error = _probe(path, kind, name, right)
             except OSError as exc:  # never a pass by omission
                 outcome, error = "inconclusive", str(exc)[:200]
-            rows.append({"check": name, "object": role, "mask": hex(right) if WINDOWS else None, "outcome": outcome,
-                         "error": error})  # the exact mask asked: no SYNCHRONIZE
+            row = {"check": name, "object": role, "mask": hex(right) if WINDOWS else None, "outcome": outcome,
+                   "error": error}  # the exact mask asked: no SYNCHRONIZE
+            if WINDOWS:  # both methods, each reported, the run's outcome from both
+                try:
+                    authz = _authz_probe(path, right)
+                except OSError as exc:
+                    authz = ("inconclusive", str(exc)[:200])
+                row.update(nt=[outcome, error], authz=list(authz), outcome=combine((outcome, error), authz))
+            rows.append(row)
     return rows
 
 
