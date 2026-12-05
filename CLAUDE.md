@@ -2852,7 +2852,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     it is not known. jumplists' default columns add arguments and description (one jump list's tasks differ only
     there: cdexp's answer to the "duplicate CustomDestinations rows"). evtx's sort "time" was already pointed at by
     EVTX_SORT_NOTE. doc-meta's help names doc-meta-doc-text (cdexp 5a112bb: text_preview for Word 97-2003 .doc).
-  - Not done: scorer's item 9 (low), and item 7's notes once on the job status too; prefetch's path column pointer.
+  - Not done: scorer's item 9 (low). (Checked 2026-12-05, nothing to do: item 7's notes once on the job status: the
+    status carries no summary notes, only fields derived from them (`_finished`); prefetch's path column pointer: done
+    by the 2026-11-12 adoptions, COLUMN_HINTS["prefetch"]["path"] names file and executable_path.)
     (Done 2026-12-05: by_folder's page room was kept when `_fields_once` left it out as given before, so a first page
     read again cut about three rows for nothing. `_field_given` asks, remembering nothing, whether the folders as the page
     gives them (scrubbed, cut) were given before, sharing `_field_digest` with `_fields_once`; room is kept only where they
