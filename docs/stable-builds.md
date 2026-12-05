@@ -65,6 +65,24 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261204b: fb52ea0 (named 2026-12-04)
+
+cdexp: `stable-20261204b` (39843d71d58cdd698a732fa6272c1f7d55958170). Each run's header names both commits.
+
+| Platform | Tier | Suite | Time |
+|---|---|---|---|
+| macOS (arm64, Python 3.13) | 1 | 7,036 passed, 0 failed, 25 skipped, against cdexp pinned at 39843d71 (tests/pin-cdexp.sh) | 6 min 51 s |
+| Windows 11 Pro x64 (build 26300, CPython 3.13.14, standard user) | 1 | 7,011 passed, 0 failed, 0 errors, 50 skipped (all platform: 14 POSIX shell, 1 O_APPEND, 25 POSIX/macOS private-root cases, 5 V1 platform cases, 5 Windows stand-ins), against a cdexp test checkout at stable-20261204b; same 7,061 collected | 15 min 20 s, alone |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+Has, since mcp-stable-20261204: V1's fix (verified by the security review at 515fb96; residuals: Popen outside the
+deadline, the macOS memory poll's overshoot, the allowances as service targets), private export roots (H2/H3),
+cdexp_export's folder identity check (custody_unproven on a swap: detection only), and the winfs fixes (a log made by
+append is private by its own list; names counted in UTF-16 units). Open: H1 (to be evaluated), the H2/H3 cross-account
+swap test (its runner under review; not run), and cdexp's held-folder export (export-output-identity), which this pair
+does not use: cdexp's is on main after stable-20261204b.
+
 ### mcp-stable-20261204: ebfe3ff (named 2026-12-04)
 
 cdexp: `stable-20261204` (9f61b4e685961e53d3c6e2b3a64af3e3c4f039f7), its signature verified with this repository's
