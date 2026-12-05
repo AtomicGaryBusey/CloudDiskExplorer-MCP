@@ -3177,7 +3177,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     The first full run met item 52's trap again: `_overlaps` was already the range tools' function; it is
     `_span_overlaps`.
   - Not done: a volume-level index_warning on ls and find after a build that ran beside a job (the flag and the job's
-    status carry it); route reads that parse inside job tools are timed but not cautioned.
+    status carry it); route reads that parse inside job tools are timed but not cautioned. (Both done later, by backlog
+    item 60: INDEX_BESIDE_WARNING on ls, find and a diff's sides, and the review that keeps job tools quiet.)
 - **Backlog (2026-11-13): last low items** (backlog items 46, 48, 58, 59 and 60; cdexp 69ad3b8..4a01e1a;
   `tests/test_lows.py`; 107 mutants in the first run, 94 killed; of the 13 survivors 11 got cases (three where a time-out's own stop, not the next loop's time check, keeps the next file from being begun: a half-speed clock; the sticky floor; a held start lock; a boolean count, a list with no text, a part matched only in part, other scripts' digits; a build beside a read only; the kept volumes' bound) and two were equivalent, their dead code removed (read_file's truncated set again where it was already null; search_files' run stop for a cut first file, which the loop's time check already made, and which after the last file now gives stopped null); the rerun of 106 (one added for cdexp 8302027's wording) killed all; the script is `lows/mutate.py` in the session scratchpad, run on a copy of the
   repository).
@@ -3259,7 +3260,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     build that already carries index_beside_jobs when it overlapped. So they stay in PARSE_QUIET_TOOLS.
   - Not done: `_file_state`'s frozenset still folds two identical rows into one (a copy with two deleted copies of a
     file and a live volume with one read the same); asked of CDE: a find field naming shared extents (an APFS clone's
-    or a reflink's), so excludes could take a clone off once.
+    or a reflink's), so excludes could take a clone off once. (Both done later: the multiset by item 62, and
+    find-shared by item 78.)
 - **Backlog (2026-11-13): test pin and multisets** (backlog items 61 and 62; `tests/test_item61.py`; 40 mutants, 36
   killed in the first run; of the 4 survivors one got a case (an unlock route not under volumes) and three were
   equivalent, their dead code removed (`_layout_after`'s failed and method checks: only a GET that answered fills its
@@ -3589,7 +3591,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     volume's order and its hash_ranges item one range across two touching runs; test_adopt1113c's APFS tests pin a
     cdexp without apfs-extents (the live one declares it) and its summary case for fat-orphans now gives the count;
     test_adopt1113b and test_lows read the note's template.
-  - Not done: the two-phase kinds' estimates (`_segment_left`) do not use busy_seconds (a wait this server did not see
+  - Not done (both done later, by items 82 and 81): the two-phase kinds' estimates (`_segment_left`) do not use busy_seconds (a wait this server did not see
     between two reads is still in the stretch's time); on a file system outside SHARED_EXTENT_FS a hard-linked file is
     still taken off once by ref even where another name of it is not excluded (find-shared could tell, where the
     table is built); the gate does not say in its refusal that the owner analysis would let it take clones off;
@@ -4149,7 +4151,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     cdexp_network, cdexp_timezone, packages); a mail page whose columns ask body of a job this server started without
     bodies gives bodies_note (MAIL_BODIES_NOTE).
   - Not done: (14) a narrowed hashed diff leaving out the largest file (needs every file's size, which a capped find
-    does not give); the rest of (16).
+    does not give; done later through cdexp's diff-root-largest, round r1204's item 3); the rest of (16).
   - cdexp's answers to the round's asks, second batch (cdexp 1e04b1d5..f7f254e6; R1203_OPTIONS, `_check_r1203_options`;
     9 mutants, all killed after one got a case): journal `lifecycle_reason` (with lifecycles), text-logs `collapse`,
     evtx `events` (PROVIDER:ID, the ID after the last colon; its sentence in EVTX_IDS_NOTE, evtx's help being at its
