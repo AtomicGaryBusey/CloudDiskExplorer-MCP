@@ -21,6 +21,8 @@ images without downloading the whole disk.
   and `4ac1c3f` carry `Claude-Session: .../session_016YZEeqxidxLYS8puNTsMrV`, copied from a cdexp commit (that is the
   Cloud Disk Explorer session). Both were written by session `session_016YZEeodnZGTfMi4Qoy6Bep`, as their neighbours
   say. Nothing else in them is affected.
+  Commit `22d0c91` (2026-12-04) carries `Claude-Session: .../session_016Q4xuHi1e4NN8dTcmXgxhu`, mistyped by hand: it was
+  written by session `session_016YZEeo4RrL1TGP7N4wBofa`, as its neighbours say. Left in place under the same decision.
 
 ## Named stable builds (owner decision, 2026-12-04)
 
