@@ -758,7 +758,8 @@ def test_the_launch_set_is_this_script_its_folder_and_nothing_else(tmp_path, mon
     assert facts["tool"] == os.path.realpath(tool) and facts["script"] == "swap_attacker.py"
     assert facts["script_sha256"] == attacker._sha256(str(script))
     assert sorted((r["check"], r["object"]) for r in rows) == harness.expected_launch()
-    assert all(r["outcome"] == "ok" for r in rows)
+    python_linked = attacker._linked_component(sys.executable) is not None  # a venv's python is a link
+    assert all(r["outcome"] == ("failed" if r["object"] == "path of python" and python_linked else "ok") for r in rows)
     (tool / "extra.py").write_text("x")  # an unexpected file
     (tool / "nested").mkdir()  # and a nested folder
     _, rows = attacker.launch_set(str(base))
@@ -899,3 +900,49 @@ def test_the_diagnostics_refuse_a_tool_folder_holding_a_link(tmp_path):
     (tool / "swap_attacker.py").write_text("x")
     (tool / "run.cmd").symlink_to(tool / "swap_attacker.py")  # never skipped silently (review of 0500fb8)
     assert "not a regular file" in swap_rights.check("nobody", base, tool)["refused"]
+
+
+@POSIX_ONLY
+def test_an_entry_gone_between_listing_and_lstat_is_named_not_a_crash(tmp_path, monkeypatch):
+    base = tmp_path / "base"
+    base.mkdir()
+    tool, _ = _tool_copy(tmp_path, monkeypatch)
+    real = os.listdir
+    monkeypatch.setattr(attacker.os, "listdir", lambda p: real(p) + ["vanished"] if str(p) == str(os.path.realpath(tool))
+                        else real(p))
+    _, rows = attacker.launch_set(str(base))
+    only = next(r for r in rows if r["check"] == "only the expected files")
+    assert only["outcome"] == "failed" and only["error"] == "vanished"
+
+
+def test_the_interpreter_that_runs_the_script_is_probed_too():
+    roles = {role for role, *_ in attacker.interpreter_objects()}
+    assert roles == {"python", "python's folder", "python's library", "python's folder's parent",
+                     "python's library's parent"}
+    python = next(path for role, path, *_ in attacker.interpreter_objects() if role == "python")
+    assert python == os.path.realpath(sys.executable)
+    expected = {o for _, o in harness.expected_probes(["swap_attacker.py"])}
+    assert roles <= expected and ("no link on the path", "path of python") in harness.expected_launch()
+
+
+def test_the_probes_never_open_anything_for_writing(tmp_path, monkeypatch):
+    # 2026-12-05: the POSIX write probe opened its target O_WRONLY (writing nothing). Probing the interpreter as its
+    # owner, the running python3.13 opened its own binary so, and macOS then killed every launch of it (SIGKILL, Code
+    # Signature Invalid) for minutes. The probes ask by access(2) and handle opens only; os.open is recorded here,
+    # never performed with a write flag, so even a mutant cannot open the interpreter.
+    tool, _ = _tool_copy(tmp_path, monkeypatch)
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "run.json").write_text("{}")
+    writes = []
+    real_open = os.open
+
+    def recording_open(path, flags, *args, **kwargs):
+        if flags & (os.O_WRONLY | os.O_RDWR):
+            writes.append(str(path))
+            raise PermissionError(13, "recorded, never performed")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(attacker.os, "open", recording_open)
+    attacker.probes(str(base), str(tool), ["swap_attacker.py"])
+    assert writes == []

@@ -118,6 +118,12 @@ and the marker), or it is not used.
 6. **Owner:** delete the account. **Engineer:** delete the tool folder; delete RUN only after the MCP principal has
    confirmed having record.json and matrix.json (links and junctions first, without following them).
 
+Never test a right by opening an executable for writing on POSIX, even writing nothing: on macOS a running
+interpreter that opened its own binary O_WRONLY got every later launch of that binary killed (SIGKILL, Code Signature
+Invalid) for about 30 s (2026-12-05: the interpreter probe, run by the unit tests as the binary's owner, took down
+miniconda's python3.13 and everything using it until the opens stopped). The probes ask by access(2) on POSIX and by
+handle opens on Windows; a test fails on any write flag.
+
 A stand-in run (the owner's own account playing the second one) cannot rehearse access faults: every right is its
 own. The Windows attempt of 2026-12-05 found two from a real second account (run.json unreadable to it; results
 unreadable to the harness); the rights check and the handshake now find such faults in under a minute. Windows'

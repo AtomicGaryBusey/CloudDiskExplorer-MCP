@@ -490,9 +490,10 @@ def _nt_probe(path, right):
 
 
 def _posix_probe(path, kind, name):
-    """POSIX, as this process's own ids: write opened O_WRONLY without O_TRUNC and closed; a folder's add rights and a
-    parent's delete-a-child by access(2) (which reads ACLs); delete by the parent's access(2) and sticky bit; change
-    access by ownership; take ownership is root's."""
+    """POSIX, as this process's own ids: write and append by access(2) (which reads ACLs; never an open for writing,
+    which on macOS invalidates a running executable's code signature), a folder's add rights and a parent's
+    delete-a-child likewise; delete by the parent's access(2) and sticky bit; change access by ownership; take ownership
+    is root's."""
     try:
         st = os.lstat(path)
     except OSError as exc:
@@ -507,13 +508,9 @@ def _posix_probe(path, kind, name):
         sticky = os.lstat(parent).st_mode & stat.S_ISVTX and me not in (0, st.st_uid, os.lstat(parent).st_uid)
         return ("GRANTED" if os.access(parent, os.W_OK | os.X_OK) and not sticky else "refused"), None
     if kind == "file" and name in ("write", "append"):
-        try:
-            fd = os.open(path, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))  # no O_TRUNC: nothing changes
-        except OSError as exc:
-            denied = exc.errno in (errno.EACCES, errno.EPERM)
-            return ("refused" if denied else "inconclusive"), errno.errorcode.get(exc.errno, exc.errno)
-        os.close(fd)
-        return "GRANTED", None
+        # access(2), never an open for writing: on macOS a running interpreter that opens its own binary O_WRONLY,
+        # writing nothing, gets every later launch of it killed (SIGKILL, Code Signature Invalid; 2026-12-05)
+        return ("GRANTED" if os.access(path, os.W_OK) else "refused"), None
     sticky = st.st_mode & stat.S_ISVTX and me not in (0, st.st_uid)  # a folder's add rights, a parent's delete a child
     return ("GRANTED" if os.access(path, os.W_OK | os.X_OK) and not (name == "delete a child" and sticky)
             else "refused"), None
@@ -570,7 +567,11 @@ def launch_set(base):
         return facts, rows
     unexpected = []
     for entry in entries:
-        st = os.lstat(os.path.join(tool, entry))
+        try:
+            st = os.lstat(os.path.join(tool, entry))
+        except OSError:  # gone between the listing and now: named, never a crash
+            unexpected.append(entry)
+            continue
         if (entry not in expected or not stat.S_ISREG(st.st_mode)
                 or getattr(st, "st_file_attributes", 0) & REPARSE):
             unexpected.append(entry)
@@ -585,10 +586,21 @@ def launch_set(base):
                 text = f.read().decode("utf-8", "replace").lower()
             row("names the script and BASE", f"tool/{LAUNCHER}",
                 script.lower() in text and os.path.abspath(base).lower() in text)
-    for role, path in (("path of the script", script), ("path of BASE", base)):
+    for role, path in (("path of the script", script), ("path of BASE", base), ("path of python", sys.executable)):
         linked = _linked_component(path)
         row("no link on the path", role, linked is None, "a link or reparse point" if linked else None)
     return facts, rows
+
+
+def interpreter_objects():
+    """The interpreter that runs this script, which is part of what ran (cdexp's principal's read of fad8dac): the
+    executable itself, its folder, the standard library's folder, and their parents."""
+    python = os.path.realpath(sys.executable)
+    lib = os.path.realpath(os.path.dirname(os.__file__))
+    return [("python", python, "file", PROBE_FILE), ("python's folder", os.path.dirname(python), "folder", PROBE_FOLDER),
+            ("python's library", lib, "folder", PROBE_FOLDER),
+            ("python's folder's parent", os.path.dirname(os.path.dirname(python)), "parent", PROBE_PARENT),
+            ("python's library's parent", os.path.dirname(lib), "parent", PROBE_PARENT)]
 
 
 def probes(base, tool, files):
@@ -598,6 +610,7 @@ def probes(base, tool, files):
                ("BASE's parent", os.path.dirname(os.path.abspath(base)), "parent", PROBE_PARENT),
                ("tool folder's parent", os.path.dirname(tool), "parent", PROBE_PARENT)]
     objects += [(f"tool/{name}", os.path.join(tool, name), "file", PROBE_FILE) for name in files]
+    objects += interpreter_objects()
     rows = []
     for role, path, kind, rights in objects:
         for name, right in rights:

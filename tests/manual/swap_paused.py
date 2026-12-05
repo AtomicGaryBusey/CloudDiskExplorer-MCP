@@ -672,12 +672,15 @@ def expected_probes(files: list[str]) -> list[tuple[str, str]]:
                ("tool folder", swap_attacker.PROBE_FOLDER), ("BASE's parent", swap_attacker.PROBE_PARENT),
                ("tool folder's parent", swap_attacker.PROBE_PARENT)]
     objects += [(f"tool/{name}", swap_attacker.PROBE_FILE) for name in files]
+    objects += [("python", swap_attacker.PROBE_FILE), ("python's folder", swap_attacker.PROBE_FOLDER),
+                ("python's library", swap_attacker.PROBE_FOLDER), ("python's folder's parent", swap_attacker.PROBE_PARENT),
+                ("python's library's parent", swap_attacker.PROBE_PARENT)]
     return sorted((name, role) for role, rights in objects for name, _ in rights)
 
 
 def expected_launch() -> list[tuple[str, str]]:
     rows = [("only the expected files", "tool folder"), ("no link on the path", "path of the script"),
-            ("no link on the path", "path of BASE")]
+            ("no link on the path", "path of BASE"), ("no link on the path", "path of python")]
     if WINDOWS:
         rows += [("present", f"tool/{swap_attacker.LAUNCHER}"),
                  ("names the script and BASE", f"tool/{swap_attacker.LAUNCHER}")]
