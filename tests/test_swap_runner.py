@@ -367,3 +367,18 @@ def test_step0s_scrubbed_result_names_roles_never_paths(tmp_path):
     assert "secret-user" not in words and "secret-link" not in words and str(tmp_path) not in words
     assert out["cases"][0]["names"] == "ROOT/case" and "ROOT/case: " + step0.REASON in out["cases"][0]["text"]
     assert out["commits"] == {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False}
+
+
+def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
+    # x64's run of b78901f: the second account's RX on BASE has no OI, so run.json, written after, inherited nothing
+    # for it; the attacker could not open it and waited its 1800 s. The harness now grants it read on run.json.
+    grants = []
+    monkeypatch.setattr(harness, "WINDOWS", True)
+    monkeypatch.setattr(harness, "base", lambda: tmp_path)
+    monkeypatch.setattr(harness, "base_refused", lambda base: None)
+    monkeypatch.setattr(harness, "step0_refused", lambda base, now: None)
+    monkeypatch.setattr(harness, "_grant", lambda path, g, protect: grants.append((Path(path), g)))
+    (tmp_path / harness.STEP0).write_text("{}")
+    harness._make_run(NOW)
+    assert (tmp_path / "run.json", [f"{harness.ACCOUNT}:(R)"]) in grants
+    assert json.loads((tmp_path / "run.json").read_text())["run"].startswith("run-")
