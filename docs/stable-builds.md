@@ -72,6 +72,13 @@ cdexp: `stable-20261204b` (39843d71d58cdd698a732fa6272c1f7d55958170). Each run's
 Deployed: Windows 11 x64 (2026-12-04): both tags' signatures good, `uv sync --frozen`, doctor exit 0 (21 ok, 3
 missing); over stdio from the registered entry point, 48 tools, server_info gave cdexp 39843d71 and mcp_server
 {tag mcp-stable-20261204b, commit fb52ea0, dirty false}.
+macOS (this Mac, the owner's decision by pop-up, 2026-12-04): ~/cdexp-stable and ~/mcp-stable cloned from this Mac's
+own repositories at the two tags, both signatures good against release/allowed_signers (fingerprint checked);
+cdexp-stable's venv from requirements.lock with hashes and wheels only (Python 3.13.2); `uv sync --frozen`; doctor
+exit 0 (22 ok, 1 missing: unrar, 1 warning: the Python version); the user-scope registration moved from `uv run` on
+the development checkout to mcp-stable's entry point with CDEXP_MCP_CDEXP at cdexp-stable's cdexp, Connected; over
+stdio from it, 48 tools, server_info cdexp 39843d71 and mcp_server {mcp-stable-20261204b, fb52ea0, dirty false}, and
+the saved disks listed.
 
 | Platform | Tier | Suite | Time |
 |---|---|---|---|
