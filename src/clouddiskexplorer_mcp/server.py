@@ -16324,9 +16324,9 @@ async def cdexp_export(
     if identity is None:
         raise ToolError(f"{FOLDER_CHANGED}; refused before anything was written")
     # cdexp 7464b4bc (export-output-identity): cdexp opens the folder once, checks it is this one, and writes every
-    # file relative to it, so a swap after our check is refused before any byte (409 output_changed). Off Windows
-    # until cdexp's Windows half (cdexp/winat.py) has run on a Windows machine.
-    held = sys.platform != "win32" and OUTPUT_IDENTITY_FEATURE in (await _features() or [])
+    # file relative to it, so a swap after our check is refused before any byte (409 output_changed). On Windows too
+    # since cdexp's Windows half (cdexp/winat.py) passed on both Windows hosts (RTX 72d88134, x64 b8a55036; NTFS).
+    held = OUTPUT_IDENTITY_FEATURE in (await _features() or [])
     try:
         started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
             "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target),

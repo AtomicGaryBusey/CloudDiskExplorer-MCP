@@ -113,8 +113,8 @@ def _older_cdexp(monkeypatch):
 async def test_where_cdexp_holds_the_folder_a_swap_is_refused_before_any_byte(call, indexed_ntfs, export_root,
                                                                               monkeypatch):
     # cdexp 7464b4bc (export-output-identity): the identity is sent, and cdexp refuses a folder that is not it.
-    if srv.OUTPUT_IDENTITY_FEATURE not in (await srv._features() or []) or os.name == "nt":
-        pytest.skip("cdexp here does not declare export-output-identity (or Windows, where it is not sent yet)")
+    if srv.OUTPUT_IDENTITY_FEATURE not in (await srv._features() or []):
+        pytest.skip("cdexp here does not declare export-output-identity")
     real_post, sent = srv.client.post, []
 
     async def swap_then_post(*parts, **kwargs):
@@ -134,8 +134,8 @@ async def test_where_cdexp_holds_the_folder_a_swap_is_refused_before_any_byte(ca
 
 
 async def test_where_cdexp_holds_the_folder_the_header_says_so(call, indexed_ntfs, export_root):
-    if srv.OUTPUT_IDENTITY_FEATURE not in (await srv._features() or []) or os.name == "nt":
-        pytest.skip("cdexp here does not declare export-output-identity (or Windows)")
+    if srv.OUTPUT_IDENTITY_FEATURE not in (await srv._features() or []):
+        pytest.skip("cdexp here does not declare export-output-identity")
     out = await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0",
                                            paths=["/big/renamed-201.txt"], purpose="the swap identity test",
                                            folder="plain", wait_seconds=30))

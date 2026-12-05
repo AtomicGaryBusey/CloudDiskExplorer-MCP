@@ -250,7 +250,8 @@ cdexp declares it, and off Windows until cdexp's Windows half (cdexp/winat.py) h
 opens the folder once, checks it is that one, and writes every file relative to it; a 409 output_changed is
 FOLDER_REFUSED ("cdexp refused to write into it, and nothing was written"); other errors pass through, never retried by
 path. The export record's `folder_held_by_cdexp` says which guarantee applied. Our identity checks stay (they cover an
-older cdexp and the end record). tests/test_swap_identity.py (live cdexp: a swap refused before any byte, the identity
+older cdexp and the end record). Sent on Windows too since cdexp's winat passed on both Windows hosts (RTX 72d88134,
+x64 b8a55036; NTFS), 2026-12-04. tests/test_swap_identity.py (live cdexp: a swap refused before any byte, the identity
 sent, the decoy empty; the header; the older-cdexp cases with the feature hidden). 5 mutants: 4 killed, and one (the
 Windows exclusion removed) only a Windows run can kill. **Cloud-synced export roots (owner decision, 2026-12-04: warned of, not refused).**
 `export.cloud_synced` names the service whose synced folder holds the root, by path: OneDrive's own environment
