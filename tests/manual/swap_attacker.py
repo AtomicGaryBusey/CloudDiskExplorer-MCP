@@ -241,16 +241,83 @@ def inside(run, path):
     return None
 
 
+def _handle_owner(handle):
+    """Windows: the owner SID (text) of an open handle, by GetSecurityInfo; None if it cannot be read."""
+    ctypes, wintypes, k, a = _win()
+    a.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetSecurityInfo.restype = wintypes.DWORD
+    a.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    owner, sd, text = ctypes.c_void_p(), ctypes.c_void_p(), wintypes.LPWSTR()
+    if a.GetSecurityInfo(handle, 1, 0x1, ctypes.byref(owner), None, None, None, ctypes.byref(sd)):
+        return None
+    if not a.ConvertSidToStringSidW(owner, ctypes.byref(text)):
+        return None
+    return text.value
+
+
+def owner_of(path):
+    """The owner of BASE: its uid (POSIX, lstat) or its owner SID (Windows, on a handle opened on BASE itself);
+    -1 (matches nothing) if it cannot be read yet."""
+    if not WINDOWS:
+        try:
+            return os.lstat(path).st_uid
+        except OSError:
+            return -1
+    try:
+        handle = _open(path, READ_CONTROL)
+    except WinError:
+        return -1
+    ctypes, wintypes, k, a = _win()
+    try:
+        return _handle_owner(handle) or -1
+    finally:
+        k.CloseHandle(handle)
+
+
+def _read_owned_windows(path, owner, limit):
+    """Windows: one handle, opened on the file itself (FILE_FLAG_OPEN_REPARSE_POINT), from which the type, the size,
+    the owner (GetSecurityInfo) and the bytes are all read; the owner must be BASE's (the Codex review of c19a7d0)."""
+    import msvcrt
+    ctypes, wintypes, k, a = _win()
+
+    class Info(ctypes.Structure):  # BY_HANDLE_FILE_INFORMATION
+        _fields_ = [("attributes", wintypes.DWORD), ("c", wintypes.FILETIME), ("a", wintypes.FILETIME),
+                    ("w", wintypes.FILETIME), ("serial", wintypes.DWORD), ("size_high", wintypes.DWORD),
+                    ("size_low", wintypes.DWORD), ("links", wintypes.DWORD), ("index_high", wintypes.DWORD),
+                    ("index_low", wintypes.DWORD)]
+
+    k.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.POINTER(Info)]
+    handle = k.CreateFileW(path, 0x80000000 | READ_CONTROL, 0x1, None, 3, 0x00200000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return None
+    fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)  # owns the handle from here
+    try:
+        info = Info()
+        if not k.GetFileInformationByHandle(handle, ctypes.byref(info)) or info.attributes & (0x10 | REPARSE):
+            return None
+        if (info.size_high << 32 | info.size_low) > limit or owner in (None, -1) or _handle_owner(handle) != owner:
+            return None
+        found = json.loads(os.read(fd, limit + 1))
+        return found if isinstance(found, dict) else None
+    except ValueError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def read_owned(path, owner, limit=1 << 20):
-    """A JSON object read without following a link: a regular file, owned (POSIX) by `owner`, at most `limit` bytes.
-    None if it is not one (yet). On Windows the folders holding it are the harness's, which this account cannot write."""
+    """A JSON object read without following a link: a regular file, owned by `owner` (BASE's uid, or on Windows its
+    owner SID, checked on the handle the bytes are read from), at most `limit` bytes. None if it is not one (yet)."""
+    if WINDOWS:
+        return _read_owned_windows(path, owner, limit)
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or (owner is not None and st.st_uid != owner) or st.st_size > limit:
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_size > limit:
             return None
         found = json.loads(os.read(fd, limit + 1))
         return found if isinstance(found, dict) else None  # not ours: waited past, never acted on
@@ -296,10 +363,14 @@ def verdict(manifest, results):
     expected = sorted((t["path"], op) for t in manifest["targets"] for op in required(t["type"]))
     rows = sorted((r["target"], r["attempt"]) for r in results)
     outcomes = [r["outcome"] for r in results]
-    unprivileged = any(o.startswith("not exercised (no link") for o in outcomes)
+
+    def excused(r):  # a link the account may not make; never any other operation
+        return r["outcome"].startswith("not exercised (no link") and "link" in r["attempt"]
+
+    unprivileged = any(excused(r) for r in results)
     if any(o == "SUCCEEDED" for o in outcomes):
         return "FAIL", unprivileged
-    if rows != expected or any(o != "refused" and not o.startswith("not exercised (no link") for o in outcomes):
+    if rows != expected or any(r["outcome"] != "refused" and not excused(r) for r in results):
         return "INCONCLUSIVE", unprivileged
     return "PASS", unprivileged
 
@@ -318,11 +389,8 @@ def _wait_for(read, what, started):
 def main(base):
     started = time.time()
 
-    def owner():
-        try:  # BASE is the harness's (it may not exist yet): what it writes there is that account's
-            return None if WINDOWS else os.lstat(base).st_uid
-        except OSError:
-            return -1  # matches no file: keep waiting
+    def owner():  # BASE is the harness's (it may not exist yet): what it writes there is that account's
+        return owner_of(base)
 
     run_info = _wait_for(lambda: read_owned(os.path.join(base, "run.json"), owner()), "the run", started)
     if run_info is None:

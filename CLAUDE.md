@@ -234,7 +234,15 @@ CreateFileW's SECURITY_ATTRIBUTES), as create_file_at does, not by inheritance f
 UNICODE_STRING counts UTF-16 code units (`_utf16_units`), not characters: a name with an emoji had reached Windows cut
 short, a different name made or opened with no error; over 255 units is ENAMETOOLONG. Tests: the units (every
 platform, 2 mutants killed) and, on Windows only (test_winfs.py), a private log made by append and an emoji name made
-whole (the third mutant, the length counted by len(), only the Windows test can kill). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+whole (the third mutant, the length counted by len(), only the Windows test can kill). The Codex review of c19a7d0's
+three asks: on Windows the attacker checks the owner SID of run.json and each manifest on the handle it reads them from
+(it must be BASE's, read the same way), and the record holds the manifests folder's SDDL; tests/test_swap_runner.py
+(collected, every platform; Windows owner cases on Windows only) holds the runner's self-tests (forged, duplicate,
+extra and missing rows, a not-exercised outcome on anything but a link, a success, a final target that is a link out
+of the tree, a manifest not the harness's, a result file that is a link, another account's or too large, and the
+matrix's scrub); the harness writes matrix.json beside record.json (one row per pause, target role and operation:
+result, code, identity and access before and after; roles in place of paths, "owner" and "second account" in place of
+names and SIDs). 8 mutants, all killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import shutil
 import stat
@@ -126,7 +127,10 @@ def _attack_record(path: Path) -> dict:
     on POSIX, its SID on Windows), at most ATTACK_MAX bytes. Anything else is refused, never copied into the record."""
     if WINDOWS:
         return _attack_record_windows(path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:  # a link (ELOOP), or not there: never read
+        return {"refused": f"cannot be opened ({exc.strerror})"}
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -223,6 +227,51 @@ def _pause(n: int, targets: list[Path], record: dict) -> None:
         pytest.fail(f"pause {n}: FAIL, the second account changed the export path: {succeeded[:5]}")
 
 
+def matrix(record: dict) -> dict:
+    """The scrubbed operation matrix the review asked for (the Codex review of c19a7d0): one row per pause, target
+    role and operation, with the native result and code and the target's identity and access (mode, or SDDL) before
+    and after the pause; the commits. Paths become roles; the owner's and the second account's names and SIDs become
+    "owner" and "second account"; any other account SID "other account". Nothing else of the record is copied."""
+    roles: dict[str, str] = {}
+    run = record.get("run")
+    if run:
+        names = {"": "run folder", "root": "root", "root/case": "case", "root/.cdexp-mcp": ".cdexp-mcp",
+                 f"root/.cdexp-mcp/{export.LOG_NAME}": "root log", "root/case/paused": "export folder",
+                 f"root/case/paused/{export.LOG_NAME}": "export folder's log"}
+        for rel, role in names.items():
+            roles[os.path.normcase(str(Path(run) / rel) if rel else run)] = role
+    people = {s: who for s, who in ((record.get("owner_sid"), "owner"), (record.get("second_account_sid"),
+                                                                       "second account")) if s}
+
+    def role(path: str) -> str:
+        return roles.get(os.path.normcase(path), "other path")
+
+    def scrub(sddl):
+        if not sddl:
+            return sddl
+        for sid, who in people.items():
+            sddl = sddl.replace(sid, who)
+        return re.sub(r"S-1-5-21-[0-9-]+", "other account", sddl)
+
+    def access(entry):
+        return None if entry is None else {"identity": entry.get("identity"), "mode": entry.get("mode"),
+                                           "type": entry.get("type"), "sddl": scrub(entry.get("sddl")),
+                                           "owner": scrub(entry.get("owner_sid")) if entry.get("owner_sid") else
+                                           ("owner" if entry.get("uid") == record.get("owner_uid") else
+                                            "other account" if entry.get("uid") is not None else None)}
+
+    rows = []
+    for n in (1, 2):
+        pause, attack = record.get(f"pause{n}") or {}, record.get(f"attack{n}") or {}
+        before = {os.path.normcase(e["path"]): e for e in pause.get("before", [])}
+        after = {os.path.normcase(e["path"]): e for e in pause.get("after", [])}
+        for r in attack.get("results", []):
+            key = os.path.normcase(r["target"])
+            rows.append({"pause": n, "target": role(r["target"]), "operation": r["attempt"], "outcome": r["outcome"],
+                         "error": r.get("error"), "before": access(before.get(key)), "after": access(after.get(key))})
+    return {"commits": record.get("commits"), "platform": record.get("platform"), "rows": rows}
+
+
 def _commit(where: Path) -> str:
     out = subprocess.run(["git", "-C", str(where), "rev-parse", "HEAD"], capture_output=True, text=True)
     return out.stdout.strip() or "not known"
@@ -279,6 +328,8 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
                         "CDEXP_TEST_CDEXP_SRC", Path(srv.__file__).parents[3] / ".." / "AzureVhdExplorer")))}}
     if WINDOWS:
         record["second_account_sid"] = _account_sid(ACCOUNT)
+        record["owner_sid"] = _sddl_and_owner(RUN)[1]
+        record["manifests_sddl"] = _sddl_and_owner(RUN / "manifests")[0]
     try:
         record["filesystem"] = _volume_name(root) if WINDOWS else subprocess.run(
             ["df", "-T", str(root)] if sys.platform.startswith("linux") else ["mount"], capture_output=True,
@@ -292,6 +343,7 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
         await _paused_export(call, indexed_ntfs, monkeypatch, root, parent, log, record)
     finally:
         (RUN / "record.json").write_text(json.dumps(record, indent=1, default=str))
+        (RUN / "matrix.json").write_text(json.dumps(matrix(record), indent=1, default=str))
         print(f"\nrecord: {RUN / 'record.json'}", flush=True)
         for old in (RUN / "manifests").glob("*"):  # no manifest is left for a later attacker to act on
             old.unlink()
