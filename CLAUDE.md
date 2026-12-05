@@ -244,7 +244,15 @@ extra and missing rows, a not-exercised outcome on anything but a link, a succes
 of the tree, a manifest not the harness's, a result file that is a link, another account's or too large, and the
 matrix's scrub); the harness writes matrix.json beside record.json (one row per pause, target role and operation:
 result, code, identity and access before and after; roles in place of paths, "owner" and "second account" in place of
-names and SIDs). 8 mutants, all killed. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+names and SIDs). 8 mutants, all killed. **cdexp's held folder (cdexp 7464b4bc, feature export-output-identity).** Where
+cdexp declares it, and off Windows until cdexp's Windows half (cdexp/winat.py) has run there, cdexp_export sends
+`output_identity` {device, inode} (decimal strings, from the lstat just after the folder is made and checked): cdexp
+opens the folder once, checks it is that one, and writes every file relative to it; a 409 output_changed is
+FOLDER_REFUSED ("cdexp refused to write into it, and nothing was written"); other errors pass through, never retried by
+path. The export record's `folder_held_by_cdexp` says which guarantee applied. Our identity checks stay (they cover an
+older cdexp and the end record). tests/test_swap_identity.py (live cdexp: a swap refused before any byte, the identity
+sent, the decoy empty; the header; the older-cdexp cases with the feature hidden). 5 mutants: 4 killed, and one (the
+Windows exclusion removed) only a Windows run can kill. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

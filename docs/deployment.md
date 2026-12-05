@@ -107,6 +107,10 @@ Check out the previous pair of tags, verify them as in step 1, sync, reconnect, 
 
 ## Windows notes
 
+- Stop the server's processes (the registered server and its `cdexp gui` child) before reinstalling cdexp-stable: a
+  running cdexp gui child locks cdexp.exe, so a pip install fails with WinError 32 and leaves `~`-prefixed debris in
+  the venv's site-packages (Windows x64, deploying the 20261204b pair).
+
 From the Windows x64 and ARM64 sessions:
 
 - uv is often not on PATH: name it by its full path for the sync (winget puts it in

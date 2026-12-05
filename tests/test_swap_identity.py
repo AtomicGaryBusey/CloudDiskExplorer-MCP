@@ -46,6 +46,7 @@ async def test_a_folder_gone_before_cdexp_is_asked_is_refused(call, indexed_ntfs
 
 async def test_a_folder_swapped_while_cdexp_writes_ends_as_custody_unproven(call, indexed_ntfs, export_root,
                                                                               monkeypatch):
+    _older_cdexp(monkeypatch)  # one that writes by path: the follower's check is what catches the swap
     real_post = srv.client.post
 
     async def post_then_swap(*parts, **kwargs):
@@ -69,10 +70,13 @@ async def test_a_folder_swapped_while_cdexp_writes_ends_as_custody_unproven(call
     assert "no longer the one this server made" in out["export"]["message"]
     root_log = [json.loads(line) for line in (export_root / export.PRIVATE / export.LOG_NAME).read_text().splitlines()]
     assert root_log[-1]["record"] == "end" and root_log[-1]["status"] == "custody_unproven"
+    header = next(r for r in root_log if r["record"] == "export" and r["folder"].endswith("swapped"))
+    assert header["folder_held_by_cdexp"] is False  # an older cdexp: written by path
 
 
 async def test_a_swap_that_breaks_the_follower_is_custody_unproven_not_a_provenance_error(call, indexed_ntfs,
                                                                                          export_root, monkeypatch):
+    _older_cdexp(monkeypatch)
     # As in the dry runs: the swap made the follower's append fail; the end must name the swap, not the append.
     real_post, real_append = srv.client.post, export.append
     swapped = []
@@ -95,3 +99,46 @@ async def test_a_swap_that_breaks_the_follower_is_custody_unproven_not_a_provena
                                            paths=["/big/renamed-201.txt"], purpose="the swap identity test",
                                            folder="broke", wait_seconds=30))
     assert out["export"]["status"] == "custody_unproven", out["export"]
+
+
+def _older_cdexp(monkeypatch):
+    real = srv._features
+
+    async def without():
+        return [f for f in (await real() or []) if f != srv.OUTPUT_IDENTITY_FEATURE]
+
+    monkeypatch.setattr(srv, "_features", without)
+
+
+async def test_where_cdexp_holds_the_folder_a_swap_is_refused_before_any_byte(call, indexed_ntfs, export_root,
+                                                                              monkeypatch):
+    # cdexp 7464b4bc (export-output-identity): the identity is sent, and cdexp refuses a folder that is not it.
+    if srv.OUTPUT_IDENTITY_FEATURE not in (await srv._features() or []) or os.name == "nt":
+        pytest.skip("cdexp here does not declare export-output-identity (or Windows, where it is not sent yet)")
+    real_post, sent = srv.client.post, []
+
+    async def swap_then_post(*parts, **kwargs):
+        if parts[-1] == "export":
+            sent.append(kwargs["body"].get("output_identity"))
+            os.rename(export_root / "held", export_root / "held.moved")
+            (export_root / "held").mkdir(mode=0o700)
+        return await real_post(*parts, **kwargs)
+
+    monkeypatch.setattr(srv.client, "post", swap_then_post)
+    with pytest.raises(ToolFailed, match="cdexp refused to write into it, and nothing was written"):
+        await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
+                   purpose="the swap identity test", folder="held")
+    st = os.lstat(export_root / "held.moved")
+    assert sent == [{"device": str(st.st_dev), "inode": str(st.st_ino)}]
+    assert list((export_root / "held").iterdir()) == []  # the decoy: nothing written
+
+
+async def test_where_cdexp_holds_the_folder_the_header_says_so(call, indexed_ntfs, export_root):
+    if srv.OUTPUT_IDENTITY_FEATURE not in (await srv._features() or []) or os.name == "nt":
+        pytest.skip("cdexp here does not declare export-output-identity (or Windows)")
+    out = await _finished(call, await call("cdexp_export", disk=indexed_ntfs, volume="0",
+                                           paths=["/big/renamed-201.txt"], purpose="the swap identity test",
+                                           folder="plain", wait_seconds=30))
+    assert out["export"]["status"] == "done", out["export"]
+    header = json.loads((export_root / "plain" / export.LOG_NAME).read_text().splitlines()[0])
+    assert header["record"] == "export" and header["folder_held_by_cdexp"] is True

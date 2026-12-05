@@ -69,6 +69,10 @@ Not verified: what no run covered.
 
 cdexp: `stable-20261204b` (39843d71d58cdd698a732fa6272c1f7d55958170). Each run's header names both commits.
 
+Deployed: Windows 11 x64 (2026-12-04): both tags' signatures good, `uv sync --frozen`, doctor exit 0 (21 ok, 3
+missing); over stdio from the registered entry point, 48 tools, server_info gave cdexp 39843d71 and mcp_server
+{tag mcp-stable-20261204b, commit fb52ea0, dirty false}.
+
 | Platform | Tier | Suite | Time |
 |---|---|---|---|
 | macOS (arm64, Python 3.13) | 1 | 7,036 passed, 0 failed, 25 skipped, against cdexp pinned at 39843d71 (tests/pin-cdexp.sh) | 6 min 51 s |

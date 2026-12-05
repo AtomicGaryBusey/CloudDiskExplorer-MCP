@@ -27,6 +27,7 @@ import importlib.metadata
 import json
 import os
 import stat
+import sys
 import platform
 import re
 import signal
@@ -16109,6 +16110,9 @@ def _not_exported_record(disk: str, volume: str, job_id: str, row: dict[str, str
             "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")}}
 
 
+OUTPUT_IDENTITY_FEATURE = "export-output-identity"  # cdexp 7464b4bc
+FOLDER_REFUSED = ("the export folder is no longer the one this server made and checked (it was renamed, replaced or "
+                  "removed meanwhile): cdexp refused to write into it, and nothing was written. Export again")
 FOLDER_CHANGED = ("the export folder is no longer the one this server made and checked (it was renamed, replaced or "
                   "removed meanwhile): custody of what cdexp wrote is unproven")
 
@@ -16289,9 +16293,19 @@ async def cdexp_export(
     identity = await asyncio.to_thread(_folder_identity, target)
     if identity is None:
         raise ToolError(f"{FOLDER_CHANGED}; refused before anything was written")
-    started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
-        "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target), "recursive": recursive, "deleted": deleted,
-        **({} if streams is None else {"streams": streams})}))
+    # cdexp 7464b4bc (export-output-identity): cdexp opens the folder once, checks it is this one, and writes every
+    # file relative to it, so a swap after our check is refused before any byte (409 output_changed). Off Windows
+    # until cdexp's Windows half (cdexp/winat.py) has run on a Windows machine.
+    held = sys.platform != "win32" and OUTPUT_IDENTITY_FEATURE in (await _features() or [])
+    try:
+        started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
+            "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target),
+            "recursive": recursive, "deleted": deleted, **({} if streams is None else {"streams": streams}),
+            **({"output_identity": {"device": str(identity[0]), "inode": str(identity[1])}} if held else {})}))
+    except CdexpApiError as exc:
+        if exc.code == "output_changed":
+            raise ToolError(FOLDER_REFUSED) from None
+        raise
     job = started.get("job") if isinstance(started, dict) else None
     if not isinstance(job, dict) or "id" not in job:
         raise ToolError("cdexp did not start an export job")
@@ -16300,7 +16314,7 @@ async def cdexp_export(
         "requested": {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted,
                       **({} if streams is None else {"streams": streams}),
                       **({"deleted_names": True} if deleted_names else {})},
-        "folder": str(target), "disk_source": sources.get(disk),
+        "folder": str(target), "folder_held_by_cdexp": held, "disk_source": sources.get(disk),
         "image": _image_header(disk, disk_info), "volume": volume_info,
         "cdexp_version": info.get("version"),
         "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
