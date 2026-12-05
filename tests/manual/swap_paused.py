@@ -64,6 +64,7 @@ TOOL = os.environ.get("SWAP_TOOL") or ("C:\\Users\\Public\\cdexp-swap-tool" if s
                                        "/Users/Shared/cdexp-swap-tool" if sys.platform == "darwin" else
                                        "/tmp/cdexp-swap-tool")
 REHEARSAL = "rehearsal.json"  # the gate's positive control with the real second account (SWAP_REHEARSE=1)
+REHEARSAL_SCRUBBED = "rehearsal-matrix.json"  # its result with roles for paths, for the review repository
 REHEARSAL_MODE = bool(os.environ.get("SWAP_REHEARSE"))
 HANDSHAKE_WAIT = 60  # one deadline for the second account's answer to the hello manifest
 HANDSHAKE_ROWS = (("read, owner checked", "run.json"), ("list", "RUN"), ("read, owner checked", "hello"))
@@ -211,8 +212,11 @@ def _attack_record_windows(path: Path) -> dict:
         os.close(fd)
 
 
-def _grant(path: Path, grants: list[str], protect: bool) -> None:
-    args = ["icacls", str(path)] + (["/inheritance:r"] if protect else []) + ["/grant:r", *grants]
+def _grant(path: Path, grants: list[str], protect: bool, *, replace: bool) -> None:
+    """icacls: each grant /grant:r (replace: the account's explicit entries become exactly this) or /grant (add to
+    them). Every caller says which (x64's rehearsal at b168499: the plant's /grant:r took away _make_run's read)."""
+    args = ["icacls", str(path)] + (["/inheritance:r"] if protect else []) + ["/grant:r" if replace else "/grant",
+                                                                             *grants]
     subprocess.run(args, check=True, capture_output=True)
 
 
@@ -489,7 +493,7 @@ def base() -> Path:
         if WINDOWS:  # this account, SYSTEM, Administrators full control, inherited (the second account's RX here
             # only is added by _make_run: step 0 can make BASE before the owner makes the account)
             _grant(base, [f"{os.environ['USERNAME']}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
-                   protect=True)
+                   protect=True, replace=True)
         why = base_refused(base)
         if why:
             pytest.fail(f"{base}, just made, is not as intended: {why}")
@@ -534,7 +538,7 @@ def _make_run(now: dict, rehearsal: bool = True) -> Path:
         pytest.fail(f"not started: {base_ / 'run.json'} is left from an earlier run (a rehearsal killed?): {why}; "
                     "check it and remove it first (docs/swap-test.md)")
     if WINDOWS:
-        _grant(base_, [f"{ACCOUNT}:(RX)"], protect=False)  # the second account reads and traverses BASE only
+        _grant(base_, [f"{ACCOUNT}:(RX)"], protect=False, replace=True)  # the second account reads and traverses BASE only
         why = base_refused(base_)
         if why:
             pytest.fail(f"{base_} is not as intended: {why}")
@@ -550,13 +554,14 @@ def _make_run(now: dict, rehearsal: bool = True) -> Path:
     (run / "results").mkdir(mode=0o700)
     os.chmod(run / "results", 0o1777)  # the only folder the second account writes
     if WINDOWS:
-        _grant(run, [f"{ACCOUNT}:(RX)"], protect=False)  # traverse this folder only
-        _grant(run / "manifests", [f"{ACCOUNT}:(OI)(RX)"], protect=False)  # read the manifests, write nothing
+        _grant(run, [f"{ACCOUNT}:(RX)"], protect=False, replace=True)  # traverse this folder only
+        _grant(run / "manifests", [f"{ACCOUNT}:(OI)(RX)"], protect=False, replace=True)  # read the manifests, write nothing
         # x64's ACLs after its stalled run: Python 3.13's mkdir(mode=0o700) gives results a protected list in which
         # this account reaches it only through OWNER RIGHTS, which on a file the second account makes there means the
         # second account; this account (unelevated: Administrators deny-only) could not read the results. So it has
         # its own inherited entry.
-        _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M", f"{os.environ['USERNAME']}:(OI)(CI)F"], protect=False)
+        _grant(run / "results", [f"{ACCOUNT}:(OI)(CI)M", f"{os.environ['USERNAME']}:(OI)(CI)F"],
+               protect=False, replace=True)
     (run / STEP0).write_bytes((base_ / STEP0).read_bytes())
     if (base_ / STEP0_SCRUBBED).is_file():
         (run / STEP0_SCRUBBED).write_bytes((base_ / STEP0_SCRUBBED).read_bytes())
@@ -567,7 +572,7 @@ def _make_run(now: dict, rehearsal: bool = True) -> Path:
     if WINDOWS:  # x64's run of b78901f: run.json inherits only BASE's (OI) entries, and the second account's RX on
         # BASE is the folder's alone (no OI), so its attacker could not open run.json and waited for nothing. 0644 is
         # this on POSIX.
-        _grant(base_ / "run.json", [f"{ACCOUNT}:(R)"], protect=False)
+        _grant(base_ / "run.json", [f"{ACCOUNT}:(R)"], protect=False, replace=True)
     return run
 
 
@@ -853,10 +858,27 @@ def _rights_and_handshake(record: dict, plant=None) -> None:
 
 
 
+PROBE_ROW_KEYS = ("check", "object", "mask", "outcome", "error", "nt", "authz")  # roles, rights and codes only
+
+
+def rehearsal_matrix(record: dict, result: dict) -> dict:
+    """The rehearsal's result for sharing (the Codex lead, 2026-12-05: rehearsal.json holds cdexp_src, a local path):
+    matrix()'s scrubbed record (the commits without cdexp_src, the handshake's rows) with the verdict, the rows planted
+    and seen GRANTED, and every authenticated probe row (roles, masks, outcomes and codes only)."""
+    probes = (record.get("handshake") or {}).get("probes")
+    return {**matrix(record), "rehearsal": {k: result.get(k) for k in ("verdict", "planted", "granted")},
+            "handshake_verdict": record.get("handshake_verdict"),
+            "probes": [{k: r.get(k) for k in PROBE_ROW_KEYS} for r in probes if isinstance(r, dict)]
+            if isinstance(probes, list) else None, "scrubbed": True}
+
+
 def plant_right(run_json: Path) -> list[tuple[str, str]]:
     """Give the second account one forbidden right on run.json, and return the probe rows it must turn GRANTED."""
     if WINDOWS:
-        _grant(run_json, [f"{ACCOUNT}:(WDAC)"], protect=False)
+        # Added to the account's entry, never replacing it, and with read named too: /grant:r with (WDAC) alone had
+        # taken away the (R) _make_run gave, so the attacker could not read run.json and never answered (x64's
+        # rehearsal at b168499, INCONCLUSIVE). Read is what the real run grants; WRITE_DAC is the one forbidden right.
+        _grant(run_json, [f"{ACCOUNT}:(R,WDAC)"], protect=False, replace=False)
         return [("change access", "run.json")]
     os.chmod(run_json, 0o666)
     return [("append", "run.json"), ("write", "run.json")]
@@ -888,7 +910,7 @@ def test_the_rehearsal():
         result["finished"] = time.time()
         (Path(BASE) / "run.json").unlink(missing_ok=True)  # it carried the planted right: the real run makes its own
         (RUN / "record.json").write_text(json.dumps(record, indent=1, default=str))
-        for name, body in ((REHEARSAL, result),):
+        for name, body in ((REHEARSAL, result), (REHEARSAL_SCRUBBED, rehearsal_matrix(record, result))):
             (RUN / name).write_text(json.dumps(body, indent=1, default=str))
             tmp = Path(BASE) / f".{name}-{os.getpid()}"
             tmp.write_text(json.dumps(body, indent=1, default=str))

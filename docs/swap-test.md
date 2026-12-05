@@ -86,7 +86,7 @@ and the marker), or it is not used.
    below; the engineer runs `SWAP_RUN=1 SWAP_REHEARSE=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s
    tests/manual/swap_paused.py`. It makes a run, gives the second account one forbidden right on run.json (Windows
    WRITE_DAC; POSIX write), and requires the handshake to come back FAIL with exactly that probe GRANTED; it then
-   removes run.json and writes `BASE/rehearsal.json` (`REHEARSAL: PASS`). The real run refuses to start without a
+   removes run.json and writes `BASE/rehearsal.json` (`REHEARSAL: PASS`; private: it names cdexp's checkout) and `BASE/rehearsal-matrix.json` (scrubbed: commits, verdict, the planted and granted rows and every authenticated probe row, for the review repository). On Windows the plant adds read and WRITE_DAC to the second account's entry on run.json (`/grant`, never `/grant:r`, which would take its read away). The real run refuses to start without a
    passing rehearsal of the same commits, platform and clean tree from the last day. The owner then starts the
    attacker again for step 4.
    - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap 2>&1 | tee /tmp/swap-attacker.txt`

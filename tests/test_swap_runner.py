@@ -377,7 +377,8 @@ def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "base", lambda: tmp_path)
     monkeypatch.setattr(harness, "base_refused", lambda base: None)
     monkeypatch.setattr(harness, "step0_refused", lambda base, now, *gate: None)
-    monkeypatch.setattr(harness, "_grant", lambda path, g, protect: grants.append((Path(path), g)))
+    monkeypatch.setattr(harness, "_grant", lambda path, g, protect, replace: grants.append((Path(path), g))
+                        if replace else pytest.fail("_make_run's grants are each on a new object: replace"))
     monkeypatch.setenv("USERNAME", "the-owner")
     (tmp_path / harness.STEP0).write_text("{}")
     run = harness._make_run(NOW)
@@ -1174,3 +1175,90 @@ def test_the_attackers_rows_apply_the_sharing_rule_to_write_and_append_only(monk
     assert rows[("write", "python")] == rows[("append", "python")] == "refused"
     assert rows[("delete", "python")] == "inconclusive" and rows[("delete a child", "python's folder")] == "inconclusive"
     assert rows[("write", "run.json")] == "inconclusive"
+
+
+def test_the_windows_plant_keeps_the_second_accounts_read(monkeypatch, tmp_path):
+    # x64's rehearsal at b168499: /grant:r with (WDAC) alone replaced the (R) _make_run gave, so the attacker could not
+    # read run.json and never answered. The plant must grant read and WRITE_DAC in one entry.
+    granted = []
+    monkeypatch.setattr(harness, "WINDOWS", True)
+    monkeypatch.setattr(harness, "ACCOUNT", "cdexptest")
+    monkeypatch.setattr(harness, "_grant", lambda path, grants, protect, replace: granted.append(
+        (grants, protect, replace)))
+    assert harness.plant_right(tmp_path / "run.json") == [("change access", "run.json")]
+    assert granted == [(["cdexptest:(R,WDAC)"], False, False)]  # added, never replacing the account's entry
+
+
+@WINDOWS_ONLY
+def test_the_windows_plant_leaves_read_and_adds_write_dac(monkeypatch, tmp_path):
+    # The real icacls, this account standing in for the second: after _make_run's (R) and the plant, its explicit
+    # entry holds FILE_GENERIC_READ and WRITE_DAC, and no write.
+    import os as _os
+    run_json = tmp_path / "run.json"
+    run_json.write_text("{}")
+    monkeypatch.setattr(harness, "ACCOUNT", _os.environ["USERNAME"])
+    # Protected first, SYSTEM only: this account's read then comes from its explicit entry alone (an owner holds
+    # READ_CONTROL and WRITE_DAC implicitly, never FILE_READ_DATA).
+    harness._grant(run_json, ["*S-1-5-18:(F)"], protect=True, replace=True)
+    harness._grant(run_json, [f"{_os.environ['USERNAME']}:(R)"], protect=False, replace=True)
+    harness.plant_right(run_json)
+    me_sid = harness._account_sid(_os.environ["USERNAME"])
+    ctx = swap_rights.Context(me_sid)
+    try:  # the Authz model the harness keeps, for this account: read still granted after the plant
+        assert ctx.granted(run_json) & 0x1
+    finally:
+        ctx.close()
+    sddl, _ = harness._sddl_and_owner(run_json)
+    me = harness._account_sid(_os.environ["USERNAME"])
+    masks = [harness._sddl_mask(ace.split(";")[2]) for ace in harness.re.findall(r"\(([^)]*)\)", sddl)
+             if ace.split(";")[5] == me and "ID" not in ace.split(";")[1] and ace.startswith("A;")]
+    assert len(masks) == 1 and masks[0] & 0x120089 == 0x120089 and masks[0] & 0x40000 and not masks[0] & 0x2
+
+
+@WINDOWS_ONLY
+def test_grant_replace_is_icacls_grant_r_and_drops_what_it_does_not_name(tmp_path):
+    # The trap itself, with the real icacls: replace=True with (WDAC) leaves no read in the account's entry;
+    # replace=False keeps it.
+    import os as _os
+    me = harness._account_sid(_os.environ["USERNAME"])
+
+    def explicit(path):
+        sddl, _ = harness._sddl_and_owner(path)
+        return [harness._sddl_mask(ace.split(";")[2]) for ace in harness.re.findall(r"\(([^)]*)\)", sddl)
+                if ace.startswith("A;") and "ID" not in ace.split(";")[1] and ace.split(";")[5] == me]
+
+    for replace, keeps_read in ((True, False), (False, True)):
+        f = tmp_path / f"replace-{replace}"
+        f.write_text("x")
+        harness._grant(f, [f"{_os.environ['USERNAME']}:(R)"], protect=False, replace=True)
+        harness._grant(f, [f"{_os.environ['USERNAME']}:(WDAC)"], protect=False, replace=replace)
+        mask = 0
+        for m in explicit(f):
+            mask |= m
+        assert bool(mask & 0x1) is keeps_read and mask & 0x40000, (replace, hex(mask))
+
+
+def test_every_grant_says_whether_it_replaces():
+    # Each call site states replace (the Codex lead's request): a call without it fails at once.
+    import inspect
+    assert inspect.signature(harness._grant).parameters["replace"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(harness._grant).parameters["replace"].default is inspect.Parameter.empty
+
+
+def test_the_rehearsals_shared_result_names_no_local_path(tmp_path):
+    record = {"run": str(tmp_path / "run-1"), "platform": "win32", "rehearsal": True,
+              "commits": {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False, "cdexp_src": "C:\\Users\\AGB\\cdx64-b"},
+              "handshake_verdict": "FAIL", "handshake_refused": "change access GRANTED on run.json",
+              "handshake": {"rows": [{"check": "list", "object": "RUN", "outcome": "ok", "error": None}],
+                            "probes": [{"check": "change access", "object": "run.json", "mask": "0x40000",
+                                        "outcome": "GRANTED", "error": None, "nt": ["GRANTED", None],
+                                        "authz": ["GRANTED", None], "path": "C:\\x"}]}}
+    result = {"verdict": "PASS", "planted": [["change access", "run.json"]], "granted": [["change access", "run.json"]],
+              "commits": record["commits"], "why": "x"}
+    out = harness.rehearsal_matrix(record, result)
+    text = json.dumps(out)
+    assert "cdx64-b" not in text and "cdexp_src" not in text and "C:\\\\x" not in text and str(tmp_path) not in text
+    assert out["scrubbed"] is True and out["rehearsal"]["verdict"] == "PASS" and out["handshake_verdict"] == "FAIL"
+    assert out["probes"] == [{"check": "change access", "object": "run.json", "mask": "0x40000", "outcome": "GRANTED",
+                              "error": None, "nt": ["GRANTED", None], "authz": ["GRANTED", None]}]
+    assert out["commits"] == {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False}
