@@ -252,7 +252,15 @@ FOLDER_REFUSED ("cdexp refused to write into it, and nothing was written"); othe
 path. The export record's `folder_held_by_cdexp` says which guarantee applied. Our identity checks stay (they cover an
 older cdexp and the end record). tests/test_swap_identity.py (live cdexp: a swap refused before any byte, the identity
 sent, the decoy empty; the header; the older-cdexp cases with the feature hidden). 5 mutants: 4 killed, and one (the
-Windows exclusion removed) only a Windows run can kill. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+Windows exclusion removed) only a Windows run can kill. **Cloud-synced export roots (owner decision, 2026-12-04: warned of, not refused).**
+`export.cloud_synced` names the service whose synced folder holds the root, by path: OneDrive's own environment
+variables (Windows), and on macOS ~/Library/CloudStorage's File Provider folders and iCloud Drive (~/Library/Mobile
+Documents); cdexp_export and cdexp_export_range then give `root_note` (CLOUD_SYNCED_NOTE: the evidence is uploaded,
+it leaves this machine). tests/test_cloud_root.py; 6 mutants, all killed. **Ubuntu's umask 0002 (ZGX's tier-2 run of
+mcp-stable-20261204b: 40 failures, every export refused).** The suite runs under umask 022 (conftest's session
+fixture), as on macOS; and (owner decision) a group-writable root is still refused, the refusal now naming the fix
+(chmod go-w, or 700; a umask of 0002 makes new folders group-writable). 2 mutants, both killed (checked under umask
+0002). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel

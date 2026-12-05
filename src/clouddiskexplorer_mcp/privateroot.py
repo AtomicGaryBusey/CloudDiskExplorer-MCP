@@ -98,7 +98,10 @@ def _component(path: Path, st: os.stat_result, uid: int, inside: bool, previous:
         if st.st_uid != uid:
             raise NotPrivate(f"{path}: not owned by this account")
         if writable:
-            raise NotPrivate(f"{path}: writable by its group or by others")
+            # Owner decision (2026-12-04): Ubuntu's umask 0002 makes a new folder group-writable; still refused, with
+            # the fix named (ZGX's tier-2 run of mcp-stable-20261204b).
+            raise NotPrivate(f"{path}: writable by its group or by others (chmod go-w on it, or chmod 700, makes it "
+                             "private; a umask of 0002 makes new folders group-writable)")
     elif writable and not st.st_mode & stat.S_ISVTX:
         raise NotPrivate(f"{path}: writable by its group or by others, and not sticky")
     if previous is not None:

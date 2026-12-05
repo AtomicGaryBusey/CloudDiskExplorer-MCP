@@ -537,3 +537,13 @@ def pytest_report_header(config):
 
     return [f"clouddiskexplorer-mcp commit: {commit(Path(__file__).parent)}",
             f"cdexp commit: {commit(CDEXP_SRC)} ({CDEXP_SRC})"]
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _private_umask():
+    """The suite makes its export roots and folders as a person would on macOS (umask 022): under Ubuntu's default
+    0002 they came out group-writable, and the private-root check refused every export (ZGX's tier-2 run of
+    mcp-stable-20261204b, 40 failures). Tests of the refusal itself set their own modes."""
+    old = os.umask(0o022)
+    yield
+    os.umask(old)

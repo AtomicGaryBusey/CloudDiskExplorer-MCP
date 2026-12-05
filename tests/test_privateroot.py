@@ -334,3 +334,9 @@ def test_a_mac_grant_inherited_by_a_folder_made_inside_is_refused(root):
     (root / "made").mkdir(mode=0o700)
     subprocess.run(["chmod", "+a", "everyone allow delete", str(root / "made")], check=True)
     _refused(root, ["made"], match="made: an ACL entry")
+
+
+@POSIX_ONLY
+def test_a_group_writable_root_is_refused_with_the_fix_named(root):
+    os.chmod(root, 0o775)  # as Ubuntu's umask 0002 makes it
+    _refused(root, match="chmod go-w on it, or chmod 700")

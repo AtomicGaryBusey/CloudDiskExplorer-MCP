@@ -16110,6 +16110,12 @@ def _not_exported_record(disk: str, volume: str, job_id: str, row: dict[str, str
             "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")}}
 
 
+def _cloud_note(base: Path) -> dict[str, str]:
+    """root_note where the export root is inside a cloud-synced folder (owner decision, 2026-12-04: warned of)."""
+    service = export.cloud_synced(base)
+    return {"root_note": export.CLOUD_SYNCED_NOTE.format(service)} if service else {}
+
+
 OUTPUT_IDENTITY_FEATURE = "export-output-identity"  # cdexp 7464b4bc
 FOLDER_REFUSED = ("the export folder is no longer the one this server made and checked (it was renamed, replaced or "
                   "removed meanwhile): cdexp refused to write into it, and nothing was written. Export again")
@@ -16323,7 +16329,7 @@ async def cdexp_export(
     # Nothing that can fail comes between starting the job and following it.
     _exports[job["id"]] = asyncio.create_task(_follow_export(job["id"], disk, volume, target, logs, header, identity))
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx), "folder": str(target),
-                              "provenance_logs": [str(p) for p in logs]}
+                              "provenance_logs": [str(p) for p in logs], **_cloud_note(base)}
     summary = await _export_result(job["id"], 5.0 if wait_seconds else 0)
     if summary is not None:
         result["export"] = summary
@@ -16487,7 +16493,8 @@ async def cdexp_export_range(
             **({"read_retries": got["read_retries"]} if got.get("read_retries") else {})}])
         status = "done" if verified else "not_verified"
         result = {"status": status, "folder": str(target), "file": str(destination), **where, **got,
-                  "check": check, **short, **noted, "provenance_logs": [str(p) for p in logs], **watch.waited()}
+                  "check": check, **short, **noted, "provenance_logs": [str(p) for p in logs], **watch.waited(),
+                  **_cloud_note(base)}
         if unlogged := await end_record():
             result["provenance_error"] = f"the end record could not be written to every log ({unlogged})"
         return result

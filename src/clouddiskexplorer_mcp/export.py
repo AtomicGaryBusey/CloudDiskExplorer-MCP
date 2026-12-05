@@ -87,6 +87,34 @@ def _private(root: Path, below: list[str] | None = None) -> None:
                           "folder only this account can change (shared roots are not supported)") from None
 
 
+CLOUD_SYNCED_NOTE = ("the export root is inside a folder a cloud service syncs ({}): what is exported there is "
+                     "uploaded to that service, so the evidence leaves this machine. Choose a root outside it if that "
+                     "is not intended")
+
+
+def cloud_synced(root: Path) -> str | None:
+    """The cloud service whose synced folder holds `root`, or None (owner decision, 2026-12-04: warned of, not
+    refused; RTX found Documents redirected to OneDrive passing the private check). OneDrive's folders from its own
+    environment variables (Windows); on macOS, a File Provider folder under ~/Library/CloudStorage (OneDrive, Dropbox,
+    Google Drive and others) and iCloud Drive (~/Library/Mobile Documents). By path only: a sync client configured
+    elsewhere is not seen."""
+    root = Path(os.path.normcase(str(root)))
+    places: list[tuple[str, str]] = [(os.environ[v], "OneDrive") for v in
+                                     ("OneDrive", "OneDriveCommercial", "OneDriveConsumer") if os.environ.get(v)]
+    home = Path.home()
+    places += [(str(home / "Library" / "Mobile Documents"), "iCloud Drive")]
+    cloud = home / "Library" / "CloudStorage"
+    try:
+        places += [(str(p), p.name.split("-", 1)[0]) for p in cloud.iterdir()] if cloud.is_dir() else []
+    except OSError:
+        pass
+    for place, service in places:
+        base = Path(os.path.normcase(place))
+        if root == base or base in root.parents:
+            return service
+    return None
+
+
 def default_name(disk: str, volume: str, when: str) -> str:
     """A new folder per export: disk, volume and the UTC time, in characters safe on any filesystem."""
     return "_".join(_UNSAFE.sub("-", part).strip("-.") or "-" for part in (disk, volume, when))
