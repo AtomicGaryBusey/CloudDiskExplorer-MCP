@@ -84,8 +84,8 @@ the saved disks listed.
 |---|---|---|---|
 | macOS (arm64, Python 3.13) | 1 | 7,036 passed, 0 failed, 25 skipped, against cdexp pinned at 39843d71 (tests/pin-cdexp.sh) | 6 min 51 s |
 | Windows 11 Pro x64 (build 26300, CPython 3.13.14, standard user) | 1 | 7,011 passed, 0 failed, 0 errors, 50 skipped (all platform: 14 POSIX shell, 1 O_APPEND, 25 POSIX/macOS private-root cases, 5 V1 platform cases, 5 Windows stand-ins), against a cdexp test checkout at stable-20261204b; same 7,061 collected | 15 min 20 s, alone |
-| Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, CPython 3.13.18, Developer Mode on) | 2 | 7,011 passed, 0 failed, 50 skipped (all platform), against a cdexp test checkout at stable-20261204b; peak 469 MiB commit over the whole tree | 20 min 24 s, beside the security review's agents |
+| Linux ARM64 (ZGX, Ubuntu 24.04.5, Python 3.13.14, umask 0002) | 2 | 40 failed, 6,988 passed, 33 skipped: every export refused, the suite's roots group-writable under Ubuntu's umask 0002; nothing else wrong (115 passed under umask 022). Fixed after this build (9ca2d1e: the suite runs under umask 022; the refusal names the fix), passed there: 7,045 passed, 0 failed, 35 skipped | 7 min 33 s |
 
 Has, since mcp-stable-20261204: V1's fix (verified by the security review at 515fb96; residuals: Popen outside the
 deadline, the macOS memory poll's overshoot, the allowances as service targets), private export roots (H2/H3),
