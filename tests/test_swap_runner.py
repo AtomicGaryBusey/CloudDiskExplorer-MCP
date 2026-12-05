@@ -508,6 +508,9 @@ def test_the_attackers_handshake_stops_when_the_harness_ended(tmp_path, monkeypa
 WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Authz is Windows'")
 
 
+SYNCHRONIZE = 0x100000
+
+
 def _open_for(path, access):
     import ctypes
     from ctypes import wintypes
@@ -529,10 +532,12 @@ def test_authz_agrees_with_real_opens_for_this_account(tmp_path):
     import subprocess
     from clouddiskexplorer_mcp import winfs
     me = winfs.user_sid()
-    files = {name: tmp_path / name for name in ("writable", "denied", "system-only")}
+    files = {name: tmp_path / name for name in ("writable", "denied", "data-denied", "system-only")}
     for f in files.values():
         f.write_text("x")
     subprocess.run(["icacls", str(files["denied"]), "/deny", f"*{me}:(W)"], check=True, capture_output=True)
+    # write data and append denied, SYNCHRONIZE not: the open for WRITE_DAC succeeds, for write data it fails
+    subprocess.run(["icacls", str(files["data-denied"]), "/deny", f"*{me}:(WD,AD)"], check=True, capture_output=True)
     subprocess.run(["icacls", str(files["system-only"]), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
                    capture_output=True)
     ctx = swap_rights.Context(me)
@@ -540,7 +545,10 @@ def test_authz_agrees_with_real_opens_for_this_account(tmp_path):
         for name, f in files.items():
             mask = ctx.granted(f)
             for right in (swap_rights.FILE_WRITE_DATA, swap_rights.WRITE_DAC):
-                assert bool(mask & right) == _open_for(f, right), (name, hex(right), hex(mask))
+                # CreateFileW always asks SYNCHRONIZE too, which icacls's (W) deny includes (x64's probe of 4a1465b):
+                # a real open succeeds only where Authz grants both
+                expected = bool(mask & right) and bool(mask & SYNCHRONIZE)
+                assert expected == _open_for(f, right), (name, hex(right), hex(mask))
     finally:
         ctx.close()
     assert files["writable"].read_text() == "x"
