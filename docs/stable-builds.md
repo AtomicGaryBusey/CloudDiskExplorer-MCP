@@ -79,6 +79,11 @@ exit 0 (22 ok, 1 missing: unrar, 1 warning: the Python version); the user-scope 
 the development checkout to mcp-stable's entry point with CDEXP_MCP_CDEXP at cdexp-stable's cdexp, Connected; over
 stdio from it, 48 tools, server_info cdexp 39843d71 and mcp_server {mcp-stable-20261204b, fb52ea0, dirty false}, and
 the saved disks listed.
+Windows 11 ARM64 (RTX, 2026-12-04, after both tier-2 runs passed): both tags' signatures good, mcp-stable at fb52ea0
+with `uv sync --frozen` (uv.lock unchanged), cdexp-stable at 39843d71 from the hash-locked install; doctor exit 0 (17
+ok, 4 missing: postgres, az, aws, gcloud); after the owner's /mcp reconnect, server_info gave cdexp 39843d71 and
+mcp_server {mcp-stable-20261204b, fb52ea0, dirty false}, and an export of one file was verified with both logs
+written.
 
 | Platform | Tier | Suite | Time |
 |---|---|---|---|
