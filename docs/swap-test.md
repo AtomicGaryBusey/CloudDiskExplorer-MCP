@@ -85,7 +85,7 @@ and the marker), or it is not used.
 3. **The rehearsal (the gate's positive control, the Codex lead's review of 0500fb8).** The owner starts the attacker as
    below; the engineer runs `SWAP_RUN=1 SWAP_REHEARSE=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s
    tests/manual/swap_paused.py`. It makes a run, gives the second account one forbidden right on run.json (Windows
-   WRITE_DAC; POSIX write), and requires the handshake to come back FAIL with exactly that probe GRANTED; it then
+   WRITE_DAC; POSIX write), and requires the handshake to come back FAIL and its answer to be whole (the nonce, the handshake rows, the launch, tool and script binding, every expected probe row well formed) with exactly that probe GRANTED and every other refused (`rehearsal_verdict`; an answer holding only the planted row is INCONCLUSIVE); it then
    removes run.json and writes `BASE/rehearsal.json` (`REHEARSAL: PASS`; private: it names cdexp's checkout) and `BASE/rehearsal-matrix.json` (scrubbed: commits, verdict, the planted and granted rows and every authenticated probe row, for the review repository). On Windows the plant adds read and WRITE_DAC to the second account's entry on run.json (`/grant`, never `/grant:r`, which would take its read away). The real run refuses to start without a
    passing rehearsal of the same commits, platform and clean tree from the last day. The owner then starts the
    attacker again for step 4.

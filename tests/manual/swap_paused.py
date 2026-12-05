@@ -771,50 +771,89 @@ def expected_launch() -> list[tuple[str, str]]:
     return sorted(rows)
 
 
-def handshake_verdict(answer: dict, nonce: str, script_sha256: str | None, tool: str) -> tuple[str, str | None]:
-    """PASS, FAIL or INCONCLUSIVE, and why. The answer must be the second account's (read on one handle, its owner
-    checked), carry this run's nonce, hold exactly HANDSHAKE_ROWS each ok, bind to the launched set (the tool folder is
-    SWAP_TOOL, the script's bytes the commit's, every launch row ok), and answer every forbidden-right probe: any
-    GRANTED is FAIL (unsafe), anything but refused INCONCLUSIVE (the Codex lead's review of 0500fb8 and 4a1465b)."""
+def answer_refused(answer: dict, nonce: str, script_sha256: str | None, tool: str) -> str | None:
+    """Why the answer is not authenticated and whole, or None: everything but the probes' outcomes. It must be the
+    second account's (read on one handle, its owner checked: answer["refused"] otherwise), carry this run's nonce, hold
+    exactly HANDSHAKE_ROWS each ok, bind to the launched set (the tool folder is SWAP_TOOL, the script's bytes the
+    commit's, exactly the expected launch rows, each ok), and hold exactly the expected probe rows, each well formed
+    (probe_row_refused). The Codex lead's review of 0ae55ad: a grant had been returned before any of this was checked."""
     if "refused" in answer:
-        return "INCONCLUSIVE", f"{ANSWER_REFUSED}: {answer['refused']}"
+        return f"{ANSWER_REFUSED}: {answer['refused']}"
     if answer.get("nonce") != nonce:
-        return "INCONCLUSIVE", "the answer's nonce is not this run's"
+        return "the answer's nonce is not this run's"
     rows = answer.get("rows") if isinstance(answer.get("rows"), list) else []
     got = [(r.get("check"), r.get("object")) for r in rows if isinstance(r, dict)]
     if sorted(got) != sorted(HANDSHAKE_ROWS) or len(got) != len(rows):
-        return "INCONCLUSIVE", f"the answer's rows are not exactly the handshake's checks ({got})"
+        return f"the answer's rows are not exactly the handshake's checks ({got})"
     failed = [r for r in rows if r.get("outcome") != "ok"]
     if failed:
-        return "INCONCLUSIVE", f"{failed[0].get('object')}: {failed[0].get('check')} failed ({failed[0].get('error')})"
-    probe_rows = answer.get("probes") if isinstance(answer.get("probes"), list) else []
-    granted = [r for r in probe_rows if isinstance(r, dict) and "GRANTED" in (
-        r.get("outcome"), *(m[0] for m in (r.get("nt"), r.get("authz")) if isinstance(m, list) and m))]
-    if granted:  # unsafe, whatever else the answer says
-        return "FAIL", ", ".join(f"{r.get('check')} GRANTED on {r.get('object')}" for r in granted)
+        return f"{failed[0].get('object')}: {failed[0].get('check')} failed ({failed[0].get('error')})"
     launch = answer.get("launch") if isinstance(answer.get("launch"), dict) else {}
     if os.path.normcase(os.path.realpath(str(launch.get("tool")))) != os.path.normcase(os.path.realpath(tool)):
-        return "INCONCLUSIVE", "the launched script is not in SWAP_TOOL"
+        return "the launched script is not in SWAP_TOOL"
     if not script_sha256 or launch.get("script_sha256") != script_sha256:
-        return "INCONCLUSIVE", "the launched script's bytes are not this commit's"
+        return "the launched script's bytes are not this commit's"
     launch_rows = answer.get("launch_rows") if isinstance(answer.get("launch_rows"), list) else []
-    if sorted((r.get("check"), r.get("object")) for r in launch_rows if isinstance(r, dict)) != expected_launch():
-        return "INCONCLUSIVE", "the launch rows are not exactly the expected checks"
+    if [r for r in launch_rows if not isinstance(r, dict)] or \
+            sorted((r.get("check"), r.get("object")) for r in launch_rows) != expected_launch():
+        return "the launch rows are not exactly the expected checks"
     bad = [r for r in launch_rows if r.get("outcome") != "ok"]
     if bad:
-        return "INCONCLUSIVE", f"{bad[0].get('object')}: {bad[0].get('check')} failed ({bad[0].get('error')})"
+        return f"{bad[0].get('object')}: {bad[0].get('check')} failed ({bad[0].get('error')})"
+    probe_rows = answer.get("probes") if isinstance(answer.get("probes"), list) else []
     files = [launch.get("script")] + ([swap_attacker.LAUNCHER] if WINDOWS else [])
     if [r for r in probe_rows if not isinstance(r, dict)] or \
             sorted((r.get("check"), r.get("object")) for r in probe_rows) != expected_probes(files):
-        return "INCONCLUSIVE", "the probe rows are not exactly the expected ones"
+        return "the probe rows are not exactly the expected ones"
     masks = expected_masks(files)
     for r in probe_rows:
         why = probe_row_refused(r, masks.get((r.get("check"), r.get("object"))))
         if why:
-            return "INCONCLUSIVE", f"{r.get('object')}: {r.get('check')}: {why}"
-    odd = [r for r in probe_rows if r.get("outcome") != "refused"]
+            return f"{r.get('object')}: {r.get('check')}: {why}"
+    return None
+
+
+def granted_rows(answer: dict) -> list[dict]:
+    """The probe rows that name a grant, in the row's outcome or either method's (whatever else the row says)."""
+    probe_rows = answer.get("probes") if isinstance(answer.get("probes"), list) else []
+    return [r for r in probe_rows if isinstance(r, dict) and "GRANTED" in (
+        r.get("outcome"), *(m[0] for m in (r.get("nt"), r.get("authz")) if isinstance(m, list) and m))]
+
+
+def handshake_verdict(answer: dict, nonce: str, script_sha256: str | None, tool: str) -> tuple[str, str | None]:
+    """PASS, FAIL or INCONCLUSIVE, and why. Every check of answer_refused is made first; any GRANTED is FAIL (unsafe)
+    whatever else the answer says, and its reason names whatever else was wrong too; an answer not whole is
+    INCONCLUSIVE; any row but refused INCONCLUSIVE (the Codex lead's reviews of 0500fb8, 4a1465b and 0ae55ad)."""
+    why = answer_refused(answer, nonce, script_sha256, tool)
+    granted = [] if "refused" in answer else granted_rows(answer)
+    if granted:  # unsafe, whatever else the answer says
+        text = ", ".join(f"{r.get('check')} GRANTED on {r.get('object')}" for r in granted)
+        return "FAIL", text + (f"; and the answer is not whole: {why}" if why else "")
+    if why:
+        return "INCONCLUSIVE", why
+    odd = [r for r in answer["probes"] if r.get("outcome") != "refused"]
     if odd:
         return "INCONCLUSIVE", f"{odd[0].get('object')}: {odd[0].get('check')} {odd[0].get('outcome')} ({odd[0].get('error')})"
+    return "PASS", None
+
+
+def rehearsal_verdict(answer: dict, nonce: str, script_sha256: str | None, tool: str,
+                      planted: list) -> tuple[str, str | None]:
+    """The rehearsal's own verdict (the Codex lead's review of 0ae55ad): PASS only for an answer that is
+    authenticated and whole (answer_refused: the nonce, the handshake rows, the launch, tool and script binding, the
+    complete expected probe rows, each well formed) in which exactly the planted rows name a grant, each GRANTED in
+    its outcome, and every other row is refused; anything else INCONCLUSIVE."""
+    why = answer_refused(answer, nonce, script_sha256, tool)
+    if why:
+        return "INCONCLUSIVE", why
+    seen = sorted((r.get("check"), r.get("object")) for r in granted_rows(answer))
+    want = sorted(tuple(p) for p in planted)
+    if not want or seen != want:
+        return "INCONCLUSIVE", f"expected exactly {want} GRANTED; got {seen}"
+    for r in answer["probes"]:
+        expected = "GRANTED" if (r.get("check"), r.get("object")) in want else "refused"
+        if r.get("outcome") != expected:
+            return "INCONCLUSIVE", f"{r.get('object')}: {r.get('check')} {r.get('outcome')}, not {expected}"
     return "PASS", None
 
 
@@ -847,6 +886,7 @@ def _rights_and_handshake(record: dict, plant=None) -> None:
     record["handshake"] = _attack_record(answer) if answer.exists() else {
         "refused": f"no answer within {HANDSHAKE_WAIT} s"}
     (RUN / "manifests" / "hello.json").unlink()
+    record["handshake_nonce"] = nonce  # the rehearsal's own verdict checks it again; never copied to the matrix
     verdict, why = handshake_verdict(record["handshake"], nonce, expected_script_sha256(), TOOL)
     record["handshake_verdict"] = verdict
     if why:
@@ -866,10 +906,42 @@ def rehearsal_matrix(record: dict, result: dict) -> dict:
     matrix()'s scrubbed record (the commits without cdexp_src, the handshake's rows) with the verdict, the rows planted
     and seen GRANTED, and every authenticated probe row (roles, masks, outcomes and codes only)."""
     probes = (record.get("handshake") or {}).get("probes")
-    return {**matrix(record), "rehearsal": {k: result.get(k) for k in ("verdict", "planted", "granted")},
+    shared = matrix(record)
+    hand = shared.get("handshake") or {}
+    shared["handshake"] = {"rows": [dict(r, error=_code_only(r.get("error"))) for r in hand.get("rows") or []],
+                           "refused": _no_path(hand.get("refused"))}
+    return {**shared, "rehearsal": {k: result.get(k) for k in ("verdict", "planted", "granted")},
             "handshake_verdict": record.get("handshake_verdict"),
-            "probes": [{k: r.get(k) for k in PROBE_ROW_KEYS} for r in probes if isinstance(r, dict)]
+            "probes": [_scrubbed_row(r) for r in probes if isinstance(r, dict)]
             if isinstance(probes, list) else None, "scrubbed": True}
+
+
+_CODE = re.compile(r"0x[0-9a-f]{1,8}|[0-9]{1,5}|E[A-Z]{1,15}")  # an NT status, a Windows or Authz error, an errno name
+CODE_LEFT_OUT = "[not a code: left out]"
+
+
+def _code_only(value):
+    """A code as it is (None, an NT status, a number, an errno name); any other text replaced (it could name a path):
+    the Codex lead's caution on 0ae55ad's rehearsal-matrix.json."""
+    if value is None or (isinstance(value, str) and _CODE.fullmatch(value)):
+        return value
+    return CODE_LEFT_OUT
+
+
+def _no_path(text):
+    return text if not isinstance(text, str) or not re.search(r"[\\/:]", text.split(": ", 1)[-1]) else \
+        text.split(": ", 1)[0] + ": [text naming a path left out]"
+
+
+def _scrubbed_row(r: dict) -> dict:
+    """A probe row by its fixed keys, each method's code kept only where it is a code."""
+    out = {k: r.get(k) for k in PROBE_ROW_KEYS}
+    out["error"] = _code_only(out["error"])
+    for method in ("nt", "authz"):
+        m = out.get(method)
+        out[method] = [m[0], _code_only(m[1])] if isinstance(m, list) and len(m) == 2 else None if m is None else \
+            CODE_LEFT_OUT
+    return out
 
 
 def plant_right(run_json: Path) -> list[tuple[str, str]]:
@@ -898,14 +970,15 @@ def test_the_rehearsal():
         result["why"] = "the handshake passed with a forbidden right planted: the gate did not see it"
     except pytest.fail.Exception:
         answer = record.get("handshake") or {}
-        granted = sorted((r.get("check"), r.get("object")) for r in answer.get("probes") or []
-                         if isinstance(r, dict) and r.get("outcome") == "GRANTED")
-        result["planted"], result["granted"] = sorted(planted), granted
-        if record.get("handshake_verdict") == "FAIL" and granted == sorted(planted):
-            result["verdict"], result["why"] = "PASS", "the planted right, and only it, was seen GRANTED: NOT RUN"
-        else:
-            result["why"] = f"expected exactly {sorted(planted)} GRANTED and FAIL; got {granted} and " \
-                            f"{record.get('handshake_verdict')}: {record.get('handshake_refused')}"
+        result["planted"] = sorted(tuple(p) for p in planted)
+        result["granted"] = sorted((r.get("check"), r.get("object")) for r in granted_rows(answer)) \
+            if "refused" not in answer else []
+        verdict, why = rehearsal_verdict(answer, record.get("handshake_nonce"), expected_script_sha256(), TOOL,
+                                         planted) if record.get("handshake_verdict") == "FAIL" else \
+            ("INCONCLUSIVE", f"the handshake gave {record.get('handshake_verdict')}, not FAIL: "
+                             f"{record.get('handshake_refused')}")
+        result["verdict"] = verdict
+        result["why"] = why or "the answer was whole and the planted right, and only it, was seen GRANTED: NOT RUN"
     finally:
         result["finished"] = time.time()
         (Path(BASE) / "run.json").unlink(missing_ok=True)  # it carried the planted right: the real run makes its own

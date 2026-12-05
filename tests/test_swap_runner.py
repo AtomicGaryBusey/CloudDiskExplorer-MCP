@@ -838,10 +838,16 @@ def test_the_rehearsal_passes_only_when_exactly_the_planted_right_is_seen(tmp_pa
     monkeypatch.setattr(harness, "_make_run", lambda now, rehearsal=True: run)
     monkeypatch.setattr(harness, "_accounts", lambda record: None)
     monkeypatch.setattr(harness, "plant_right", lambda path: [("change access", "run.json")])
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    monkeypatch.setattr(harness, "TOOL", str(tmp_path))
+    monkeypatch.setattr(harness, "expected_script_sha256", lambda: "s" * 64)
 
-    def handshake(record, plant=None):
+    def handshake(record, plant=None):  # a whole answer, as the attacker writes it, with `seen` granted
         plant()
-        record["handshake"] = {"probes": [{"check": c, "object": o, "outcome": "GRANTED"} for c, o in seen]}
+        answer = _answer(tool=str(tmp_path))
+        answer["probes"] = [dict(r, outcome="GRANTED") if (r["check"], r["object"]) in seen else r
+                            for r in answer["probes"]]
+        record["handshake"], record["handshake_nonce"] = answer, "n"
         record["handshake_verdict"] = "FAIL" if seen else "PASS"
         if seen:
             pytest.fail("NOT RUN")
@@ -1262,3 +1268,98 @@ def test_the_rehearsals_shared_result_names_no_local_path(tmp_path):
     assert out["probes"] == [{"check": "change access", "object": "run.json", "mask": "0x40000", "outcome": "GRANTED",
                               "error": None, "nt": ["GRANTED", None], "authz": ["GRANTED", None]}]
     assert out["commits"] == {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False}
+
+
+
+# -- The Codex lead's review of 0ae55ad: the rehearsal's own verdict, and a FAIL only after every check -----------------
+PLANTED = [("change access", "run.json")]
+
+
+def _rehearsal(answer, tmp_path, planted=PLANTED):
+    return harness.rehearsal_verdict(answer, "n", "s" * 64, str(tmp_path), planted)
+
+
+def _planted_answer(tmp_path, **changes):
+    answer = _answer(tool=str(tmp_path), **changes)
+    answer["probes"] = [dict(r, outcome="GRANTED") if (r["check"], r["object"]) in PLANTED else r
+                        for r in answer["probes"]]
+    return answer
+
+
+def test_the_rehearsal_passes_a_whole_answer_with_exactly_the_planted_grant(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    assert _rehearsal(_planted_answer(tmp_path), tmp_path) == ("PASS", None)
+
+
+@pytest.mark.parametrize("change, why", [
+    (lambda a: dict(a, probes=[r for r in a["probes"] if (r["check"], r["object"]) in PLANTED]), "not exactly"),
+    (lambda a: {k: v for k, v in a.items() if k not in ("launch", "launch_rows")}, "not in SWAP_TOOL"),
+    (lambda a: dict(a, launch_rows=[]), "launch rows"),
+    (lambda a: dict(a, nonce="x"), "nonce"),
+    (lambda a: dict(a, rows=[]), "handshake's checks"),
+    (lambda a: dict(a, probes=[dict(r, outcome="GRANTED") if (r["check"], r["object"]) == ("delete", "BASE") else r
+                               for r in a["probes"]]), "expected exactly"),
+    (lambda a: dict(a, probes=[dict(r, outcome="refused") if (r["check"], r["object"]) in PLANTED else r
+                               for r in a["probes"]]), "expected exactly"),
+    (lambda a: dict(a, probes=[dict(r, outcome="inconclusive") if (r["check"], r["object"]) == ("delete", "BASE")
+                               else r for r in a["probes"]]), "not refused"),
+    (lambda a: {"refused": "owned by uid 1"}, harness.ANSWER_REFUSED),
+])
+def test_the_rehearsal_is_inconclusive_for_anything_else(monkeypatch, tmp_path, change, why):
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    verdict, reason = _rehearsal(change(_planted_answer(tmp_path)), tmp_path)
+    assert verdict == "INCONCLUSIVE" and why in reason
+
+
+def test_the_rehearsal_needs_a_planted_row(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    assert _rehearsal(_answer(tool=str(tmp_path)), tmp_path, planted=[])[0] == "INCONCLUSIVE"
+
+
+def test_on_windows_the_planted_row_must_be_granted_by_its_methods_too(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", True)
+    answer = _answer(tool=str(tmp_path))
+    answer["probes"] = [dict(r, outcome="GRANTED", error=None, nt=["GRANTED", None], authz=["GRANTED", None])
+                        if (r["check"], r["object"]) in PLANTED else r for r in answer["probes"]]
+    assert _rehearsal(answer, tmp_path) == ("PASS", None)
+    claimed = [dict(r, outcome="GRANTED") if (r["check"], r["object"]) in PLANTED else r
+               for r in _answer(tool=str(tmp_path))["probes"]]  # outcome GRANTED, both methods refused
+    assert _rehearsal(dict(answer, probes=claimed), tmp_path)[0] == "INCONCLUSIVE"
+
+
+def test_a_grant_is_fail_but_the_rest_is_still_checked(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    planted_only = _planted_answer(tmp_path)
+    planted_only["probes"] = [r for r in planted_only["probes"] if (r["check"], r["object"]) in PLANTED]
+    verdict, why = harness.handshake_verdict(planted_only, "n", "s" * 64, str(tmp_path))
+    assert verdict == "FAIL" and "change access GRANTED on run.json" in why and "not whole" in why
+    verdict, why = harness.handshake_verdict(_planted_answer(tmp_path), "n", "s" * 64, str(tmp_path))
+    assert verdict == "FAIL" and "not whole" not in why
+
+
+def test_the_rehearsal_matrix_keeps_codes_only(tmp_path):
+    record = {"run": str(tmp_path / "run-1"), "commits": dict(NOW),
+              "handshake_refused": "x: C:\\Users\\AGB\\thing failed",
+              "handshake": {"rows": [{"check": "list", "object": "RUN", "outcome": "failed",
+                                      "error": "C:\\Users\\AGB\\RUN not found"}],
+                            "probes": [{"check": "write", "object": "run.json", "mask": "0x2", "outcome": "inconclusive",
+                                        "error": "0xc0000043", "nt": ["inconclusive", "0xc0000043"],
+                                        "authz": ["inconclusive", "its descriptor cannot be read (C:\\x)"]},
+                                       {"check": "write", "object": "BASE", "mask": None, "outcome": "inconclusive",
+                                        "error": "/Users/someone/x"}]}}
+    out = harness.rehearsal_matrix(record, {"verdict": "INCONCLUSIVE"})
+    text = json.dumps(out)
+    assert "AGB" not in text and "someone" not in text and "C:\\\\x" not in text
+    assert out["probes"][0]["error"] == "0xc0000043" and out["probes"][0]["nt"] == ["inconclusive", "0xc0000043"]
+    assert out["probes"][0]["authz"] == ["inconclusive", harness.CODE_LEFT_OUT]
+    assert out["probes"][1]["error"] == harness.CODE_LEFT_OUT and out["probes"][1]["nt"] is None
+    assert out["handshake"]["rows"][0]["error"] == harness.CODE_LEFT_OUT
+    for code in (None, "5", "0xc0000022", "EACCES"):
+        assert harness._code_only(code) == code
+
+
+def test_a_launch_row_that_is_not_an_object_is_inconclusive_not_a_crash(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "WINDOWS", False)
+    answer = _planted_answer(tmp_path)
+    answer["launch_rows"] = answer["launch_rows"] + ["junk"]
+    assert _rehearsal(answer, tmp_path) == ("INCONCLUSIVE", "the launch rows are not exactly the expected checks")
