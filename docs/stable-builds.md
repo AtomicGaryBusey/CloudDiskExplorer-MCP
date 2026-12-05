@@ -102,6 +102,10 @@ with `uv sync --frozen` (uv.lock unchanged), cdexp-stable at 39843d71 from the h
 ok, 4 missing: postgres, az, aws, gcloud); after the owner's /mcp reconnect, server_info gave cdexp 39843d71 and
 mcp_server {mcp-stable-20261204b, fb52ea0, dirty false}, and an export of one file was verified with both logs
 written.
+Linux ARM64 (ZGX, 2026-12-04): both tags' signatures good, mcp-stable at fb52ea0 with `uv sync --frozen`, cdexp-stable
+at 39843d71; doctor exit 0 (22 ok, 2 missing: aws, gcloud); the registration unchanged, Connected; server_info gave
+cdexp 39843d71 and mcp_server {mcp-stable-20261204b, fb52ea0, dirty false}. The old server and its cdexp gui had exited
+at the owner's reconnect (stdin EOF), unlike the first deployment there.
 
 | Platform | Tier | Suite | Time |
 |---|---|---|---|

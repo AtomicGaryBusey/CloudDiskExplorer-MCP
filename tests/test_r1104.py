@@ -271,8 +271,8 @@ async def test_an_offset_not_from_this_wheres_paging_says_first_what_it_skipped(
 CAPTURE = "/Documents and Settings/Mr. X/interception"
 
 
-def _known(path, status="done", kind="pcap"):
-    return [("1-5", "pc", "2", kind, {"path": path} if path is not None else {}, status)]
+def _known(path, status="done", kind="pcap", volume="2"):
+    return [("1-5", "pc", volume, kind, {"path": path} if path is not None else {}, status)]
 
 
 @pytest.mark.parametrize("path, status, covered", [(CAPTURE, "done", True), (CAPTURE.upper(), "running", True),
@@ -668,3 +668,71 @@ async def test_by_folder_leaves_room_on_the_page(call, monkeypatch):
 
 def test_diffs_help_names_folder_depth():
     assert "folder_depth" in srv.ANALYSIS_HELP["diff"] and "diff-by-folder" in srv.ANALYSIS_HELP["diff"]
+
+
+def test_on_a_case_sensitive_file_system_a_run_covers_only_the_file_it_names():
+    # Review of 9ea2e5c (D3): on ext a run on cap.pcap does not cover Cap.pcap; elsewhere names are folded as before.
+    offer = {"disk": "pc", "volume": "2", "kind": "pcap"}
+    srv._note_offer_files("pc", "2", "pcap", ["/Cap.pcap"], exact=True)
+    assert not srv._run_covers(offer, _known("/cap.pcap"))
+    assert srv._run_covers(offer, _known("/Cap.pcap"))
+    srv._note_offer_files("pc", "3", "pcap", ["/Cap.pcap"])
+    assert srv._run_covers({**offer, "volume": "3"}, _known("/cap.pcap", volume="3"))
+    srv._note_offer_files("pc", "3", "pcap", ["/Other.pcap"], exact=True)  # names kept folded stay folded
+    assert srv._run_covers({**offer, "volume": "3"}, _known(["/cap.pcap", "/other.pcap"], volume="3"))
+
+
+async def test_the_file_system_decides_whether_names_are_compared_exactly(monkeypatch):
+    async def fs(disk, volume):
+        return {"e": "ext4", "n": "ntfs"}.get(volume)
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    assert await srv._case_sensitive("pc", "e") and not await srv._case_sensitive("pc", "n")
+    assert not await srv._case_sensitive("pc", "unknown")
+
+
+def test_a_forgotten_place_forgets_its_exactness(monkeypatch):
+    monkeypatch.setattr(srv, "OFFER_FILES_MAX", 2)
+    srv._note_offer_files("pc", "1", "pcap", ["/A.pcap"], exact=True)
+    srv._note_offer_files("pc", "2", "pcap", ["/B.pcap"])
+    srv._note_offer_files("pc", "3", "pcap", ["/C.pcap"])
+    assert ("pc", "1", "pcap") not in srv._offer_exact
+
+
+async def test_next_calls_keep_the_names_exact_on_a_case_sensitive_file_system(monkeypatch):
+    volume = Volume()
+
+    async def get(*segments, params=None):
+        if segments == ("jobs",):
+            return [], {}
+        return volume.answer(segments, params)
+
+    async def exact(disk, volume):
+        return (disk, volume) == ("pc", "2")
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_case_sensitive", exact)
+    _generation(monkeypatch)
+    _features(monkeypatch, ["pcap", srv.PCAP_AGENTS_FEATURE])
+    await srv._next_calls([{"path": CAPTURE, "file_type": "pcap capture"}], "pc", "2")
+    assert srv._offer_files[("pc", "2", "pcap")] == {CAPTURE: True} and ("pc", "2", "pcap") in srv._offer_exact
+    srv._remember_run("1-5", "pc", "2", "pcap", {"path": CAPTURE})  # the run naming it exactly covers it
+    _jobs_listed(monkeypatch, [_analysis(5, "pcap")])
+    assert "next_calls" not in await srv._next_calls([{"path": CAPTURE, "file_type": "pcap capture"}], "pc", "2")
+
+
+async def test_file_types_keeps_the_name_exact_on_a_case_sensitive_file_system(call, monkeypatch):
+    async def post(*segments, body=None):
+        return {"ticket": "t", "expires_in": 60}
+
+    async def chunks(segments, ticket, params=None, headers=None):
+        yield PCAP + bytes(24)
+
+    async def exact(disk, volume):
+        return True
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
+    monkeypatch.setattr(srv, "_case_sensitive", exact)
+    _features(monkeypatch, ["pcap", srv.PCAP_AGENTS_FEATURE])
+    await call("cdexp_file_types", disk="ntfs", volume="0", items=[{"path": "/x/Interception"}])
+    assert srv._offer_files[("ntfs", "0", "pcap")] == {"/x/Interception": True}

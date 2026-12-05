@@ -2657,8 +2657,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (D4) partial_result is flagged only when a cancelled job kept rows (partial_rows above 0).
   - (P3) The pcap form-posts read_with keeps `form_posts_at_least`. (P5) DEFENDER_KEPT_NOTE no longer calls the store
     Defender's own records (not established here).
-  - Not fixed: (D3) coverage folds case on case-sensitive file systems too (a run on cap.pcap covers Cap.pcap on ext;
-    it only suppresses an offer); (P1) on a diff, next_calls note B's files under A's place; (P4) a default (include)
+  - Not fixed then: (D3) coverage folded case on case-sensitive file systems too (a run on cap.pcap covered Cap.pcap
+    on ext; it only suppressed an offer). Fixed 2026-12-05: where the volume's fs_type is Linux's (LINUX_FS,
+    `_case_sensitive`), a place's files are kept as written (`_offer_exact`; `_row_paths` and `_per_file_paths` take
+    fold) and a run's paths compared exactly; elsewhere, and where the file system is not known, folded as before; a
+    place whose names were kept folded stays folded. A first version folded the names before keeping them (_row_paths
+    folds), so on ext no exact run would have covered the offer: a test of the run that names the file caught it. 12
+    mutants, all killed. (P1) on a diff, next_calls note B's files under A's place; (P4) a default (include)
     find flooded by Defender's store gets no pointer; (P6) mail's SUMMARY_NOTES_NOTE past offset 0 points at a first
     page that `_notes_once` may since have left the long notes out of.
 - **Adversarial review of 9ea2e5c, security** (2026-11-09; `tests/test_scrub9ea.py`; 10 mutants, all killed after one

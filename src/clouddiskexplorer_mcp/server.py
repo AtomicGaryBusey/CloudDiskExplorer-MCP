@@ -2653,13 +2653,15 @@ def _mail_files_empty(options: dict[str, Any]) -> dict[str, str]:
 PATH_FIELDS = ("path", "original_path", "target_path", "file")  # a row's fields that name a file (lnk, recycle-bin)
 
 
-def _row_paths(rows: list[Any]) -> Iterator[str]:
-    """Each path a row names (PATH_FIELDS), folded, with \\ as / (recycle-bin and lnk give Windows paths)."""
+def _row_paths(rows: list[Any], fold: bool = True) -> Iterator[str]:
+    """Each path a row names (PATH_FIELDS), folded unless fold is false, with \\ as / (recycle-bin and lnk give Windows
+    paths)."""
     for row in rows:
         if isinstance(row, dict):
             for key in PATH_FIELDS:
                 if isinstance(row.get(key), str):
-                    yield row[key].replace("\\", "/").casefold()
+                    path = row[key].replace("\\", "/")
+                    yield path.casefold() if fold else path
 
 
 # Backlog item 55 (cdexp 45a14df, no feature): an ext folder's deleted names that give one inode number are each shown
@@ -4417,8 +4419,10 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         if why == "journal-burn" and JOURNAL_LIFECYCLES_FEATURE in features:
             call["arguments"]["options"]["lifecycles"] = True
             call["why"] += BURN_LIFECYCLES_WHY
-        _note_offer_files(at_disk, at_volume, call["arguments"]["kind"],  # round r1104, item 6
-                          *_per_file_paths(rows, call["arguments"]["kind"]))
+        kind = call["arguments"]["kind"]  # round r1104, item 6; review of 9ea2e5c (D3): names compared as the file
+        if kind in PER_FILE_KINDS and any(_per_file_paths(rows, kind)):  # system compares them
+            exact = await _case_sensitive(at_disk, at_volume)
+            _note_offer_files(at_disk, at_volume, kind, *_per_file_paths(rows, kind, fold=not exact), exact=exact)
         prefix = call["why"]
         cost = await _cost_words(why, at_disk, at_volume, counts.get(why))
         call["why"] += cost
@@ -4535,13 +4539,21 @@ OFFER_FILES_MAX = 256  # places kept, and files kept per place
 # (disk, volume, kind) -> {file, folded, with / only: whether a covering run must name it}; None once more files were
 # seen than are kept (review of 9ea2e5c, P2: a run naming the files kept would cover ones never kept).
 _offer_files: dict[tuple[Any, Any, str], dict[str, bool] | None] = {}
+# Review of 9ea2e5c (D3): places whose file system tells names apart by case (Linux's), where a run naming cap.pcap
+# does not cover Cap.pcap; elsewhere, and where the file system is not known, names are folded as before.
+_offer_exact: set[tuple[Any, Any, str]] = set()
 
 
-def _folded_path(path: Any) -> str:
-    return "/" + str(path).replace("\\", "/").strip("/").casefold()
+async def _case_sensitive(disk: Any, volume: Any) -> bool:
+    return str(await _fs_type(disk, volume) or "").startswith(LINUX_FS)
 
 
-def _per_file_paths(rows: list[Any], kind: str) -> tuple[list[str], list[str]]:
+def _folded_path(path: Any, exact: bool = False) -> str:
+    name = "/" + str(path).replace("\\", "/").strip("/")
+    return name if exact else name.casefold()
+
+
+def _per_file_paths(rows: list[Any], kind: str, fold: bool = True) -> tuple[list[str], list[str]]:
     """The live files among rows that raise kind's offer, as (required, optional): for pcap, captures by cdexp's
     file_type or by content with no extension are required, and files only named as captures (no type known) optional;
     for sticky-notes, StickyNotes.snt where sticky-notes reads it, all required. Review of 9ea2e5c (D1): a bettercap
@@ -4549,29 +4561,37 @@ def _per_file_paths(rows: list[Any], kind: str) -> tuple[list[str], list[str]]:
     live = [r for r in rows if isinstance(r, dict) and not r.get("deleted")]
     if kind == "pcap":
         required = [p for r in live if _extensionless_capture([r]) or (_capture_named(r) and _is_capture(r))
-                    for p in _row_paths([r])]
-        optional = [p for r in live if _capture_named(r) and not _is_capture(r) for p in _row_paths([r])]
+                    for p in _row_paths([r], fold)]
+        optional = [p for r in live if _capture_named(r) and not _is_capture(r) for p in _row_paths([r], fold)]
         return required, optional
     if kind == "sticky-notes":
-        return [p for p in _row_paths(live) if _STICKY_DEFAULT.search(p)], []
+        return [p for p in _row_paths(live, fold) if _STICKY_DEFAULT.search(p.casefold())], []
     return [], []
 
 
-def _note_offer_files(disk: Any, volume: Any, kind: str, paths: list[str], optional: list[str] = ()) -> None:
+def _note_offer_files(disk: Any, volume: Any, kind: str, paths: list[str], optional: list[str] = (),
+                      exact: bool = False) -> None:
     if kind not in PER_FILE_KINDS or not (paths or optional):
         return
     key = (disk, volume, kind)
     held = _offer_files.setdefault(key, {})
     if held is None:
         return
+    if exact and key not in _offer_exact:  # the names kept so far were folded: keep them, compared folded
+        if held:
+            exact = False
+        else:
+            _offer_exact.add(key)
+    exact = key in _offer_exact
     for path, required in [*((p, True) for p in paths), *((p, False) for p in optional)]:
-        folded = _folded_path(path)
+        folded = _folded_path(path, exact)
         if folded not in held and len(held) >= OFFER_FILES_MAX:
             _offer_files[key] = None
             break
         held[folded] = held.get(folded, False) or required
     while len(_offer_files) > OFFER_FILES_MAX:
-        del _offer_files[next(iter(_offer_files))]
+        _offer_exact.discard(gone := next(iter(_offer_files)))
+        del _offer_files[gone]
 
 
 def _path_runs_cover(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
@@ -4581,11 +4601,12 @@ def _path_runs_cover(arguments: dict[str, Any], known: list[KnownRun]) -> bool:
     files = _offer_files.get((disk, volume, kind)) if kind in PER_FILE_KINDS and not arguments.get("options") else None
     if not files:
         return False
+    exact = (disk, volume, kind) in _offer_exact
     named: set[str] = set()
     for _, at_disk, at_volume, ran_kind, options, status in known:
         if (at_disk, at_volume, ran_kind) == (disk, volume, kind) and options and status in RUN_COVERS:
             given = options.get("path")
-            named |= {_folded_path(p) for p in (given if isinstance(given, list) else [given])
+            named |= {_folded_path(p, exact) for p in (given if isinstance(given, list) else [given])
                       if isinstance(p, str) and p.strip()}
     def covered(f: str) -> bool:
         return any(f == p or f.startswith(p.rstrip("/") + "/") for p in named)
@@ -7766,8 +7787,9 @@ async def cdexp_file_types(
         elsewhere.add("pcap-misnamed")
     whys = ["pcap-content"] if _extensionless_capture(typed_paths) else []
     if whys:  # round r1104, item 6: the files behind the offer, which a run with their path covers
+        exact = await _case_sensitive(disk, volume)  # review of 9ea2e5c (D3)
         _note_offer_files(disk, volume, "pcap", [p for e in typed_paths if _extensionless_capture([e])
-                                                 for p in _row_paths([e])])
+                                                 for p in _row_paths([e], fold=not exact)], exact=exact)
     if whys or elsewhere:
         result.update(await _next_calls([], disk, volume, wanted=[(whys, elsewhere, None, {})]))
     return result
