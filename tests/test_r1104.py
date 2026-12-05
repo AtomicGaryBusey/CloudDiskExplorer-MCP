@@ -749,3 +749,43 @@ async def test_a_later_page_says_where_the_long_notes_were_given(call, monkeypat
     await call("cdexp_job_results", job_id="1-1")
     later = await call("cdexp_job_results", job_id="1-1", offset=1)
     assert later["notes_note"] == srv.SUMMARY_NOTES_NOTE + srv.SUMMARY_NOTES_ONCE
+
+
+async def test_by_folder_given_before_takes_no_room(call, monkeypatch):
+    # Not done in r1110: a first page read again kept room for by_folder though _fields_once left it out (given
+    # before), so rows were cut for nothing.
+    rows = [{"change": "added", "path": "/r" + "y" * 900 + str(i)} for i in range(60)]
+    big = [{**f, "folder": f["folder"][:500]} for f in _folders(30)]
+    _job(monkeypatch, rows, "diff", ["diff"], summary={"by_folder": big})
+    _generation(monkeypatch)
+    first = await call("cdexp_job_results", job_id="1-1", limit=60)
+    assert "by_folder" in first["summary"]
+    again = await call("cdexp_job_results", job_id="1-1", limit=60)
+    assert "by_folder" in again["summary_given_before"] and "by_folder" not in again["summary"]
+    assert len(again["rows"]) > len(first["rows"])
+    # filled: less room left than two more rows would take (with the room kept for nothing, about three were left)
+    assert srv.PAGE_BUDGET - srv._sent_bytes(again) < 2 * srv._sent_bytes(again["rows"][0])
+    assert srv._sent_bytes(again) <= srv.PAGE_BUDGET + 2000
+
+
+def test_a_field_is_given_only_once_it_was_given_as_it_is():
+    folders = [{"folder": "/x" * 1200, "total": 1}]
+    assert not srv._field_given("1-7", "by_folder", folders)  # nothing given yet
+    assert srv._fields_once("1-7", {"by_folder": folders}) == []
+    assert srv._field_given("1-7", "by_folder", folders)
+    assert not srv._field_given("1-7", "by_folder", folders + [{"folder": "/y", "total": 2}])  # changed: given again
+    assert not srv._field_given("1-7", "by_folder", [{"folder": "/z"}])  # too short to be given once
+
+
+async def test_by_folder_given_before_is_compared_as_scrubbed(call, monkeypatch):
+    # The room's check reads the folders as the page gives them (scrubbed), as _fields_once remembered them.
+    real = srv._scrub
+    monkeypatch.setattr(srv, "_scrub", lambda text: real(text).replace("Users", "[hidden]"))
+    rows = [{"change": "added", "path": "/r" + "y" * 900 + str(i)} for i in range(60)]
+    big = [{**f, "folder": f["folder"][:500]} for f in _folders(30)]
+    _job(monkeypatch, rows, "diff", ["diff"], summary={"by_folder": big})
+    _generation(monkeypatch)
+    await call("cdexp_job_results", job_id="1-1", limit=60)
+    again = await call("cdexp_job_results", job_id="1-1", limit=60)
+    assert "by_folder" in again["summary_given_before"]
+    assert srv.PAGE_BUDGET - srv._sent_bytes(again) < 2 * srv._sent_bytes(again["rows"][0])

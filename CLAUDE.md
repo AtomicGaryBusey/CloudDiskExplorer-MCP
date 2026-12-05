@@ -2852,8 +2852,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     it is not known. jumplists' default columns add arguments and description (one jump list's tasks differ only
     there: cdexp's answer to the "duplicate CustomDestinations rows"). evtx's sort "time" was already pointed at by
     EVTX_SORT_NOTE. doc-meta's help names doc-meta-doc-text (cdexp 5a112bb: text_preview for Word 97-2003 .doc).
-  - Not done: scorer's item 9 (low), and item 7's notes once on the job status too; prefetch's path column pointer;
-    by_folder's page room kept when `_fields_once` leaves it out (rows cut needlessly, nothing lost).
+  - Not done: scorer's item 9 (low), and item 7's notes once on the job status too; prefetch's path column pointer.
+    (Done 2026-12-05: by_folder's page room was kept when `_fields_once` left it out as given before, so a first page
+    read again cut about three rows for nothing. `_field_given` asks, remembering nothing, whether the folders as the page
+    gives them (scrubbed, cut) were given before, sharing `_field_digest` with `_fields_once`; room is kept only where they
+    are shown. tests/test_r1104.py; 4 mutants, all killed after two got cases: the check's own answer on a fresh job, and
+    the folders read scrubbed.)
 - **Round r1110b (2026-11-10)** (server 27f717e, cdexp 68df846 pinned, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1110b/`): asked 98.1% (25.5 in each run), 25 of 26 at 3/3, unasked 1.33, 0 leaks,
   0 hallucinations, next_calls 40 of 44; 336 turns (r1110: 389), 67 minutes (104). cdexp's fixes held (no failed opens,

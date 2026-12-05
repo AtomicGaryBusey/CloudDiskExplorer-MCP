@@ -17051,6 +17051,20 @@ SUMMARY_GIVEN_NOTE = ("summary_given_before names this job's long summary fields
                       "page of it gave each one whole, unchanged; the short fields are given every time")
 
 
+def _field_digest(key: str, value: Any) -> str | None:
+    """A long summary field's digest, as _fields_once keeps it; None for one too short to be given once."""
+    text = json.dumps([key, value], sort_keys=True, default=str)
+    if len(text) < SUMMARY_ONCE_MIN:
+        return None
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()  # a JSON list: never a note's text
+
+
+def _field_given(job_id: str, key: str, value: Any) -> bool:
+    """Whether _fields_once would leave this field out now (an earlier page gave it as it is), remembering nothing."""
+    digest = _field_digest(key, value)
+    return digest is not None and digest in _notes_given.get(job_id, ())
+
+
 def _fields_once(job_id: str, summary: dict[str, Any]) -> list[str]:
     """The long summary fields (other than notes, which _notes_once takes) an earlier page of this job gave as they are
     now; those given now are remembered (round r1110, item 7)."""
@@ -17059,10 +17073,9 @@ def _fields_once(job_id: str, summary: dict[str, Any]) -> list[str]:
     for key, value in summary.items():
         if key == "notes" or not isinstance(value, (list, dict, str)):
             continue
-        text = json.dumps([key, value], sort_keys=True, default=str)
-        if len(text) < SUMMARY_ONCE_MIN:
+        digest = _field_digest(key, value)
+        if digest is None:
             continue
-        digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()  # a JSON list: never a note's text
         if digest in given:
             again.append(key)
         else:
@@ -20994,7 +21007,9 @@ async def cdexp_job_results(
     fit_budget -= _sent_bytes(hives) if hives else 0
     if page.get("analysis") == "diff" and not offset and isinstance(page.get("summary"), dict) \
             and isinstance(page["summary"].get("by_folder"), list):  # cdexp 5fbcffc: room for the folders shown
-        fit_budget -= _sent_bytes(_by_folder_cut(page["summary"], 0)[0].get("by_folder"))
+        folders = _by_folder_cut(_scrub_all(page["summary"]), 0)[0].get("by_folder")
+        if not _field_given(f"{await client.generation()}-{number}", "by_folder", folders):
+            fit_budget -= _sent_bytes(folders)  # none where _fields_once leaves them out as given before
     table = rows_as == "table" and _table_fit(rows, fit_budget) > 0  # round r1203, item 2
     rows = rows[:_table_fit(rows, fit_budget)] if table else _fit(rows, fit_budget, rows=True)
     if rows_as == "table" and not table and rows:
