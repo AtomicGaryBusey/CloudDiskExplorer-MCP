@@ -23,6 +23,9 @@ images without downloading the whole disk.
   say. Nothing else in them is affected.
   Commit `22d0c91` (2026-12-04) carries `Claude-Session: .../session_016Q4xuHi1e4NN8dTcmXgxhu`, mistyped by hand: it was
   written by session `session_016YZEeo4RrL1TGP7N4wBofa`, as its neighbours say. Left in place under the same decision.
+  Commit `4a1465b` (2026-12-05, branch swap-b78901f-handshake) has no trailers at all, and its message lacks the
+  suite's summary: it was written by session `session_016YZEeo4RrL1TGP7N4wBofa`, and its suite against cdexp 17a5eb9a
+  gave 7102 passed, 33 skipped (exit 0). Left in place under the same decision.
 
 ## Named stable builds (owner decision, 2026-12-04)
 
