@@ -350,7 +350,23 @@ their 1800 s (no rows: no security result). On Windows the harness now grants th
 "second account" there was the owner. x64's access lists after that run showed a second fault, not yet reached: Python 3.13's mkdir(mode=0o700)
 gives results a protected list where this account reaches it only through OWNER RIGHTS, which on a result file the
 second account makes means that account, so the harness (unelevated) could not have read the results; results now
-grants this account (OI)(CI)F too (1 mutant, killed). Both on branch swap-b78901f-windows too (server 81c87f3's). macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
+grants this account (OI)(CI)F too (1 mutant, killed). Both on branch swap-b78901f-windows too (server 81c87f3's). **The
+Windows reruns' line (2026-12-05).** The Codex lead kept the Mac (93f85a7's first run as limited evidence, b78901f's
+repeat) and Linux (b78901f) results and stopped x64's first owner run as NOT RUN (diagnostic). It then required a
+check with the real second account before any further owner run, and chose a handshake inside the run (one owner
+command) over a separate preflight script. The runs' commits live on branches from b78901f so the server stays
+81c87f3's (mcp-stable-20261204c): swap-b78901f-windows (a1566a2: run.json readable; 4a2faba: results readable;
+9c87f5a: the separate preflight, a dead end) and swap-b78901f-handshake (0500fb8, from 4a2faba): before any export
+the harness computes the second account's effective rights on BASE, run.json, the tool folder and its files (and
+delete-a-child on their parents; Windows by Authz for its SID with the runas logon groups added and read back,
+Administrators refused; POSIX by modes, owners, groups and sticky bits: tests/manual/swap_rights.py), then completes a
+handshake (a 256-bit nonce in manifests/hello.json, answered by the attacker's one new function in results within one
+60 s deadline, read back with _attack_record); either failing is NOT RUN. base_refused also refuses a parent that lets
+others remove or re-own what it holds (Windows). C:\Users\Public was checked by x64's read-only listing: its
+modify-and-delete-child grants to INTERACTIVE are inherit-only, so an existing BASE or tool folder there cannot be
+removed through it. 30 mutants, all killed after seven got cases. These change only tests/manual, docs and tests;
+main gets them after the sequence. The owner chose (pop-up, 2026-12-05) to deploy mcp-stable-20261204c after the
+Windows runs. macOS ACL inheritance needs nothing more: every allow entry is read whatever its inheritance flags, so an
 inherit-only grant on the root is refused, as is one on a folder made inside it (two tests pin it).
 The security review also found README's opening ("read-only, except for one tool") understated the tools that write
 or change state: it now has a table of each, what it writes and its gate (export, case notes, secrets, clear and cancel
