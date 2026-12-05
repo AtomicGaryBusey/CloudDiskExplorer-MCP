@@ -385,3 +385,261 @@ def test_on_windows_the_second_account_may_read_run_json(tmp_path, monkeypatch):
     # and this account reads the results the second account makes (OWNER RIGHTS there is the file's owner, not us)
     assert (run / "results", [f"{harness.ACCOUNT}:(OI)(CI)M", "the-owner:(OI)(CI)F"]) in grants
     assert json.loads((tmp_path / "run.json").read_text())["run"].startswith("run-")
+
+
+# -- Before any export: the effective-rights check and the handshake (the Codex lead's decision of 2026-12-05) --------
+
+import threading  # noqa: E402
+
+import swap_rights  # noqa: E402
+
+PUBLIC = ("O:SYG:SYD:PAI(A;OICIIO;FA;;;CO)(A;;0x1200af;;;S-1-5-3)(A;OICIIO;0x1301ff;;;S-1-5-3)(A;OICIIO;0x1301ff;;;IU)"
+          "(A;;0x1200af;;;IU)(A;OICIIO;0x1301ff;;;SU)(A;;0x1200af;;;SU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+
+
+def test_a_parent_like_public_is_accepted_and_one_that_lets_others_remove_is_not():
+    me = "S-1-5-21-1-2-3-1001"
+    assert harness.parent_refused(PUBLIC, me) is None  # x64's C:\Users\Public: its (M,DC) entries are inherit-only
+    for bad in ("(A;;0x1301ff;;;IU)", "(A;;0x40;;;BU)", "(A;;SD;;;WD)", "(A;;WD;;;AU)", "(A;;WO;;;BU)",
+                "(A;;GA;;;BU)", "(A;;GW;;;BU)", "(A;;0x02000000;;;BU)", "(A;OICI;FA;;;S-1-5-21-9-9-9-1002)"):
+        assert harness.parent_refused("O:SYD:PAI" + bad, me), bad
+    for fine in ("(A;OICIIO;FA;;;IU)", f"(A;OICI;FA;;;{me})", "(A;;FA;;;OW)", "(A;;0x1200af;;;IU)", "(D;;FA;;;IU)"):
+        assert harness.parent_refused("O:SYD:PAI" + fine, me) is None, fine
+    assert "cannot be read" in harness.parent_refused(None, me)
+    assert "not understood" in harness.parent_refused("O:SYD:PAI(A;;ZZ;;;BU)", me)
+
+
+def test_the_handshake_needs_the_second_accounts_answer_with_this_runs_nonce_and_every_check():
+    rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.HANDSHAKE_ROWS]
+    assert harness.handshake_refused({"nonce": "n", "rows": rows}, "n") is None
+    assert harness.handshake_refused({"nonce": "x", "rows": rows}, "n") == "the answer's nonce is not this run's"
+    assert harness.handshake_refused({"refused": "owned by uid 1, not x"}, "n").startswith(harness.ANSWER_REFUSED)
+    assert "not exactly" in harness.handshake_refused({"nonce": "n", "rows": rows[:2]}, "n")
+    assert "not exactly" in harness.handshake_refused({"nonce": "n", "rows": rows + rows[:1]}, "n")
+    failed = [dict(rows[0]), rows[1], dict(rows[2], outcome="failed", error="EACCES")]
+    assert harness.handshake_refused({"nonce": "n", "rows": failed}, "n") == "hello: read, owner checked failed (EACCES)"
+
+
+@POSIX_ONLY
+def test_effective_rights_from_modes(tmp_path):
+    import pwd
+    base, tool = tmp_path / "base", tmp_path / "tool"
+    base.mkdir(mode=0o755)
+    tool.mkdir(mode=0o755)
+    (base / "run.json").write_text("{}")
+    os.chmod(base / "run.json", 0o644)
+    (tool / "swap_attacker.py").write_text("x")
+    os.chmod(tool / "swap_attacker.py", 0o644)
+    os.chmod(tmp_path, 0o700)
+    nobody = pwd.getpwnam("nobody").pw_name  # another account, holding none of these
+    out = swap_rights.check(nobody, base, tool)
+    assert out["refused"] is None and not out["granted"]
+    roles = {(r["object"], r["right"]) for r in out["rows"]}
+    assert ("delete a child", "BASE") in {(r["right"], r["object"]) for r in out["rows"]}
+    assert ("BASE's parent", "delete a child") in roles and ("run.json", "take ownership") in roles
+    os.chmod(tool / "swap_attacker.py", 0o646)  # writable by others: refused, naming it
+    out = swap_rights.check(nobody, base, tool)
+    assert "write on tool/swap_attacker.py" in out["refused"]
+    os.chmod(tool / "swap_attacker.py", 0o644)
+    os.chmod(tmp_path, 0o777)  # BASE's parent writable by all, not sticky: delete a child granted there
+    loose = swap_rights.check(nobody, base, tool)
+    assert loose["refused"] and {("delete", "BASE"), ("delete a child", "BASE's parent")} <= {
+        (r["right"], r["object"]) for r in loose["granted"]}
+    os.chmod(tmp_path, 0o1777)  # sticky: others may delete only their own entries
+    assert swap_rights.check(nobody, base, tool)["refused"] is None
+    os.chmod(tmp_path, 0o700)
+    mine = swap_rights.check(pwd.getpwuid(os.getuid()).pw_name, base, tool)  # the owner itself holds them
+    assert mine["granted"] and "change access" in {r["right"] for r in mine["granted"]}
+
+
+@POSIX_ONLY
+def test_the_handshake_end_to_end_with_the_attackers_own_function(tmp_path, monkeypatch):
+    import pwd
+    base, run = tmp_path / "base", tmp_path / "base" / "run-1"
+    for folder in (run / "manifests", run / "results"):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(harness, "RUN", run)
+    monkeypatch.setattr(harness, "BASE", str(base))
+    monkeypatch.setattr(harness, "ACCOUNT", pwd.getpwuid(os.getuid()).pw_name)  # the answer is this account's here
+    monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 20)
+    monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": None})
+    import time as clock
+    side = threading.Thread(target=lambda: attacker.handshake(str(run), lambda: os.getuid(), clock.time() - 1))
+    side.start()
+    record: dict = {}
+    harness._rights_and_handshake(record)
+    side.join(10)
+    assert harness.handshake_refused(record["handshake"], record["handshake"]["nonce"]) is None
+    assert len(record["handshake"]["nonce"]) == 64 and not (run / "manifests" / "hello.json").exists()
+    out = harness.matrix({"platform": sys.platform, **record, "run": str(run)})
+    assert [r["outcome"] for r in out["handshake"]["rows"]] == ["ok", "ok", "ok"] and out["handshake"]["refused"] is None
+    assert record["handshake"]["nonce"] not in json.dumps(out)
+
+
+@POSIX_ONLY
+def test_no_answer_or_a_refused_right_is_not_run_and_nothing_follows(tmp_path, monkeypatch):
+    base, run = tmp_path / "base", tmp_path / "base" / "run-1"
+    for folder in (run / "manifests", run / "results"):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(harness, "RUN", run)
+    monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 0)
+    monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": None})
+    record: dict = {}
+    with pytest.raises(pytest.fail.Exception, match="NOT RUN: the handshake: .*no answer within 0 s"):
+        harness._rights_and_handshake(record)
+    assert not (run / "manifests" / "hello.json").exists()
+    monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": "x holds write"})
+    with pytest.raises(pytest.fail.Exception, match="NOT RUN: x holds write"):
+        harness._rights_and_handshake({})
+    assert not (run / "manifests" / "hello.json").exists()  # refused before any hello
+
+
+@POSIX_ONLY
+def test_the_attackers_handshake_stops_when_the_harness_ended(tmp_path, monkeypatch):
+    run = tmp_path / "run-1"
+    (run / "manifests").mkdir(parents=True)
+    (run / "results").mkdir()
+    (run / "record.json").write_text("{}")
+    import time as clock
+    assert attacker.handshake(str(run), lambda: os.getuid(), clock.time()) is False
+    assert not (run / "results" / "hello.json").exists()
+
+
+WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Authz is Windows'")
+
+
+def _open_for(path, access):
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                              wintypes.DWORD, wintypes.HANDLE]
+    k.CreateFileW.restype = wintypes.HANDLE
+    handle = k.CreateFileW(str(path), access, 0x7, None, 3, 0x02000000 | 0x00200000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return False
+    k.CloseHandle(handle)  # opened and closed, never used
+    return True
+
+
+@WINDOWS_ONLY
+def test_authz_agrees_with_real_opens_for_this_account(tmp_path):
+    # cdexp's principal: a model that agrees with the real access checks for one account, on lists we chose, is
+    # evidence it reads lists correctly for the other.
+    import subprocess
+    from clouddiskexplorer_mcp import winfs
+    me = winfs.user_sid()
+    files = {name: tmp_path / name for name in ("writable", "denied", "system-only")}
+    for f in files.values():
+        f.write_text("x")
+    subprocess.run(["icacls", str(files["denied"]), "/deny", f"*{me}:(W)"], check=True, capture_output=True)
+    subprocess.run(["icacls", str(files["system-only"]), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
+                   capture_output=True)
+    ctx = swap_rights.Context(me)
+    try:
+        for name, f in files.items():
+            mask = ctx.granted(f)
+            for right in (swap_rights.FILE_WRITE_DATA, swap_rights.WRITE_DAC):
+                assert bool(mask & right) == _open_for(f, right), (name, hex(right), hex(mask))
+    finally:
+        ctx.close()
+    assert files["writable"].read_text() == "x"
+
+
+@WINDOWS_ONLY
+def test_authz_gives_guest_no_write_on_a_file_only_the_owner_may_write(tmp_path):
+    import ctypes
+    import subprocess
+    from ctypes import wintypes
+    from clouddiskexplorer_mcp import winfs
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    size, dsize, use = wintypes.DWORD(256), wintypes.DWORD(256), wintypes.DWORD()
+    sid, domain = ctypes.create_string_buffer(256), ctypes.create_unicode_buffer(256)
+    a.LookupAccountNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p,
+                                     ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+                                     ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)]
+    if not a.LookupAccountNameW(None, "Guest", sid, ctypes.byref(size), domain, ctypes.byref(dsize),
+                                ctypes.byref(use)):
+        pytest.skip("no Guest account on this machine")
+    text = wintypes.LPWSTR()
+    a.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    a.ConvertSidToStringSidW(sid, ctypes.byref(text))
+    only = tmp_path / "only-owner"
+    only.write_text("x")
+    subprocess.run(["icacls", str(only), "/inheritance:r", "/grant:r", f"*{winfs.user_sid()}:(F)"], check=True,
+                   capture_output=True)
+    ctx = swap_rights.Context(text.value)
+    try:
+        assert ctx.granted(only) & (swap_rights.FILE_WRITE_DATA | swap_rights.DELETE | swap_rights.WRITE_DAC) == 0
+        assert swap_rights.ADMINISTRATORS not in ctx.groups() and swap_rights.EVERYONE in ctx.groups()
+        assert set(swap_rights.LOGON_GROUPS) <= set(ctx.groups()) and swap_rights.USERS in ctx.groups()
+    finally:
+        ctx.close()
+
+
+@POSIX_ONLY
+def test_a_tool_folder_that_cannot_be_listed_refuses_the_run(tmp_path, monkeypatch):
+    base, tool = tmp_path / "base", tmp_path / "tool"
+    base.mkdir()
+    tool.mkdir()
+    (base / "run.json").write_text("{}")
+    real = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda self: (_ for _ in ()).throw(PermissionError(13, "denied"))
+                        if self == tool else real(self))
+    assert swap_rights.check("nobody", base, tool)["refused"] == "the tool folder cannot be listed (denied)"
+
+
+def test_the_handshake_comes_before_any_export_and_before_any_pause():
+    # Source order, which the end-to-end owner run is the only other evidence of: the harness checks rights and
+    # completes the handshake before its first export; the attacker answers it before its pause loop.
+    import inspect
+    harness_source = inspect.getsource(harness.test_the_paused_swap)
+    assert harness_source.index("_rights_and_handshake(record)") < harness_source.index('call("cdexp_export"')
+    attacker_source = inspect.getsource(attacker.main)
+    assert attacker_source.index("handshake(run, owner, started)") < attacker_source.index("for n in (1, 2)")
+
+
+def test_a_handshake_answer_with_anything_but_its_rows_is_refused_and_each_nonce_is_new(tmp_path, monkeypatch):
+    rows = [{"check": c, "object": o, "outcome": "ok", "error": None} for c, o in harness.HANDSHAKE_ROWS]
+    assert "not exactly" in harness.handshake_refused({"nonce": "n", "rows": rows + ["junk"]}, "n")
+    monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 0)
+    monkeypatch.setattr(swap_rights, "check", lambda *a: {"rows": [], "granted": [], "refused": None})
+    seen = []
+    real_write = Path.write_text
+    monkeypatch.setattr(Path, "write_text", lambda self, text, *a, **k: (
+        seen.append(json.loads(text)["nonce"]) if self.name == ".hello.json" else None, real_write(self, text))[1])
+    for n in (1, 2):
+        run = tmp_path / f"run-{n}"
+        for folder in (run / "manifests", run / "results"):
+            folder.mkdir(parents=True)
+        monkeypatch.setattr(harness, "RUN", run)
+        with pytest.raises(pytest.fail.Exception):
+            harness._rights_and_handshake({})
+    assert len(seen) == 2 and seen[0] != seen[1] and all(len(x) == 64 for x in seen)
+
+
+def test_the_matrix_keeps_only_the_fixed_text_of_a_refused_answer():
+    record = {"platform": "win32", "run": "C:\\\\x\\\\run-1", "commits": NOW,
+              "handshake_refused": "the answer is not the second account's: owned by S-1-5-21-9-9-9-1002, not cdexptest"}
+    out = harness.matrix(record)
+    assert out["handshake"]["refused"] == harness.ANSWER_REFUSED and "cdexptest" not in json.dumps(out)
+    other = harness.matrix(dict(record, handshake_refused="the answer's nonce is not this run's"))
+    assert other["handshake"]["refused"] == "the answer's nonce is not this run's"
+
+
+@POSIX_ONLY
+def test_the_mode_model_reads_the_owners_the_groups_and_the_others_bits(tmp_path):
+    f = tmp_path / "f"
+    f.write_text("x")
+    st = f.stat()
+    os.chmod(f, 0o644)
+    assert swap_rights.posix_granted(f, "file", st.st_uid, set())["write"] is True  # the owner's w bit
+    os.chmod(f, 0o444)
+    assert swap_rights.posix_granted(f, "file", st.st_uid, set())["write"] is False
+    os.chmod(f, 0o464)  # the group may write, others may not
+    stranger = 999_999
+    assert swap_rights.posix_granted(f, "file", stranger, {st.st_gid})["write"] is True
+    assert swap_rights.posix_granted(f, "file", stranger, set())["write"] is False
+    os.chmod(f, 0o446)  # others may write, the group may not: a group member reads the group's bits only
+    assert swap_rights.posix_granted(f, "file", stranger, {st.st_gid})["write"] is False
+    assert swap_rights.posix_granted(f, "file", stranger, set())["write"] is True

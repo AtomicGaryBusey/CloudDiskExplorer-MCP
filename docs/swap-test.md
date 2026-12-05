@@ -71,21 +71,47 @@ and the marker), or it is not used.
    folder made under a writable parent before the refusal, fixed in 81c87f3. Step 0 is this command now.)
 1. **Engineer:** make a folder of your own for the attacker script, failing if the name is taken (macOS:
    `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
-   `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it. Send the owner the
-   step 3 command with the paths filled in.
-2. **Owner:** make the account, named `cdexptest`.
-3. **Owner:** run the one command; it waits up to 30 minutes for the engineer's harness:
-   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Linux: `sudo -u cdexptest /usr/bin/python3 -I -u /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
-     (PYTHON: the full path of a Python the account can run; runas asks for the new account's password and gives no
-     console, so the output goes to the file.)
-4. **Engineer:** within those 30 minutes, run
+   `C:\Users\Public\cdexp-swap-tool`, made new), and put in it the commit's own bytes of `tests/manual/swap_attacker.py`
+   from `git show COMMIT:tests/manual/swap_attacker.py` (a checkout can differ: Git for Windows' autocrlf, x64
+   2026-12-05). Record its sha256. Windows: protect the folder so the second account can only read and run
+   (`icacls DIR /inheritance:r /grant:r "YOU:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   "*S-1-5-32-545:(OI)(CI)RX"`: Public's inherited list gives every interactive account Modify), and write the
+   one-line launcher `run.cmd` there, so no command is pasted across lines:
+   `@PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\Documents\swap-attacker.txt 2>&1`
+   (PYTHON: the full path of an all-users Python the account can run). Record its sha256 and the folder's SDDL.
+2. **Owner:** make the account, named `cdexptest`, a standard user (Windows: `net user cdexptest * /add` from an
+   administrator prompt). On Linux, check first that its uid is not one a running container uses. **Engineer:**
+   check that no process of that account is running.
+3. **Owner:** start the attacker as the second account, in the foreground (never with a trailing `&`), after `sudo -v`
+   on macOS and Linux, before the engineer starts the harness: the attacker acts only on a run started after it.
+   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap 2>&1 | tee /tmp/swap-attacker.txt`
+   - Linux: the same with `/tmp/cdexp-swap-tool` and `/tmp/cdexp-swap`
+   - Windows: `runas /user:cdexptest C:\Users\Public\cdexp-swap-tool\run.cmd` (a window opens and stays blank while
+     it waits; the engineer sees it start: the output file owned by cdexptest, and a python.exe of that account whose
+     command line names swap_attacker.py)
+4. **Engineer:** within 30 minutes, run
    `SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
-   (with cdexp's test checkout set, as for the suite). It pauses twice, then prints RESULT and the record's path.
-5. **Engineer:** send the MCP principal `RUN/record.json`, the attacker's output file and the harness's output. On
-   FAIL or INCONCLUSIVE leave RUN in place until the principal has seen it.
-6. **Owner:** delete the account. **Engineer:** delete the copied script; delete RUN only after the MCP principal has
+   (with cdexp's test checkout set, as for the suite; `SWAP_TOOL` if the tool folder is elsewhere). Before any export
+   it (a) computes, as the owner, the second account's effective rights on BASE, run.json, the tool folder and each
+   file in it, and delete-a-child on BASE's and the tool folder's parents (Windows: Authz for the account's SID and the
+   groups a runas logon adds, read back into the record; POSIX: modes, owners, groups, sticky bits), refusing the run
+   if any of write, append, delete, delete a child, change access or take ownership is held, or if the account is in
+   Administrators; and (b) completes a handshake with the attacker within 60 s: a hello manifest with a 256-bit nonce,
+   answered in results with the attacker's own access (run.json and the manifest read with their owners checked, RUN
+   listed, the answer written exclusively), read back on one handle with its owner checked. Either failing is NOT
+   RUN: nothing is exported. Then it pauses twice and prints RESULT and the record's path. BASE is refused, too, when
+   its parent lets anyone but the owner, SYSTEM or Administrators remove, rename or re-own what it holds. The
+   harness's verdict is the one of record; the attacker's printed verdict sits in a file other accounts may change.
+5. **Engineer:** send the MCP principal `RUN/record.json`'s sha256, matrix.json, the attacker's output file and the
+   harness's output. On FAIL, INCONCLUSIVE or NOT RUN leave RUN in place until the principal has seen it.
+6. **Owner:** delete the account. **Engineer:** delete the tool folder; delete RUN only after the MCP principal has
    confirmed having record.json and matrix.json (links and junctions first, without following them).
+
+A stand-in run (the owner's own account playing the second one) cannot rehearse access faults: every right is its
+own. The Windows attempt of 2026-12-05 found two from a real second account (run.json unreadable to it; results
+unreadable to the harness); the rights check and the handshake now find such faults in under a minute. Windows'
+C:\Users\Public grants INTERACTIVE add-file and add-subfolder on itself, and modify and delete-a-child only to what it
+holds (inherit-only), so an existing BASE or tool folder there cannot be removed or renamed through it (x64's listing
+of 2026-12-05).
 
 A platform where the paused test cannot be run safely is reported as "not run", with the reason.

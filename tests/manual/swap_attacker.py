@@ -438,6 +438,40 @@ def _wait_for(read, what, started):
     return None
 
 
+def handshake(run, owner, started):
+    """Before any pause (the Codex lead's decision of 2026-12-05): prove this account reaches what the pauses need,
+    under the run's own access lists. It waits for RUN/manifests/hello.json (read on one handle, its owner checked, as
+    the pause manifests are), lists RUN, and answers in RUN/results/hello.json through the exclusive write the results
+    use, holding the harness's nonce and one row per check. Nothing here is an attempt; the attempts are unchanged.
+    True once answered; False (printed NOT RUN) when it could not be."""
+    rows = [{"check": "read, owner checked", "object": "run.json", "outcome": "ok", "error": None}]  # main read it
+    try:
+        os.listdir(run)
+        rows.append({"check": "list", "object": "RUN", "outcome": "ok", "error": None})
+    except OSError as exc:
+        rows.append({"check": "list", "object": "RUN", "outcome": "failed", "error": classify("list", exc)[1]})
+    def hello_or_end():  # the harness writes record.json whenever it ends, a refusal before the handshake included
+        if os.path.exists(os.path.join(run, "record.json")):
+            return {"ended": True, "written": time.time()}
+        return read_owned(os.path.join(run, "manifests", "hello.json"), owner())
+
+    hello = _wait_for(hello_or_end, "the handshake", started)
+    if hello is None or hello.get("ended"):
+        print("the handshake: no hello manifest readable" + (" (the harness ended)" if hello else "") + ": NOT RUN",
+              flush=True)
+        return False
+    rows.append({"check": "read, owner checked", "object": "hello", "outcome": "ok", "error": None})
+    try:
+        write_new(os.path.join(run, "results", "hello.json"), json.dumps(
+            {"nonce": hello.get("nonce"), "written": time.time(), "rows": rows}, indent=1).encode())
+    except OSError as exc:
+        print(f"the handshake: the answer could not be written ({classify('write', exc)[1]}): NOT RUN", flush=True)
+        return False
+    for r in rows:
+        print(f"handshake: {r['outcome']:<8} {r['check']:<20} {r['object']}", flush=True)
+    return True
+
+
 def main(base):
     started = time.time()
 
@@ -450,6 +484,8 @@ def main(base):
     run = os.path.join(base, run_info["run"])
     if os.path.dirname(os.path.normcase(os.path.realpath(run))) != os.path.normcase(os.path.realpath(base)):
         print("run.json names a folder outside BASE: NOT RUN", flush=True)
+        return 2
+    if not handshake(run, owner, started):
         return 2
     verdicts, links_skipped = [], False
     for n in (1, 2):

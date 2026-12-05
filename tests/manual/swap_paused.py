@@ -50,6 +50,7 @@ from clouddiskexplorer_mcp import export, privateroot
 
 sys.path.insert(0, str(Path(__file__).parent))
 import swap_attacker  # noqa: E402  (its list of required operations is the one the verdict checks)
+import swap_rights  # noqa: E402  (the second account's effective rights, computed as the owner)
 
 BASE = os.environ.get("SWAP_BASE") or ("C:\\Users\\Public\\cdexp-swap" if sys.platform == "win32" else
                                        "/Users/Shared/cdexp-swap" if sys.platform == "darwin" else "/tmp/cdexp-swap")
@@ -59,6 +60,12 @@ ATTACK_MAX = 1 << 20
 WAIT = 1800
 WINDOWS = sys.platform == "win32"
 pytestmark = pytest.mark.skipif(not os.environ.get("SWAP_RUN"), reason="set SWAP_RUN=1 to run the paused swap test")
+TOOL = os.environ.get("SWAP_TOOL") or ("C:\\Users\\Public\\cdexp-swap-tool" if sys.platform == "win32" else
+                                       "/Users/Shared/cdexp-swap-tool" if sys.platform == "darwin" else
+                                       "/tmp/cdexp-swap-tool")
+HANDSHAKE_WAIT = 60  # one deadline for the second account's answer to the hello manifest
+HANDSHAKE_ROWS = (("read, owner checked", "run.json"), ("list", "RUN"), ("read, owner checked", "hello"))
+ANSWER_REFUSED = "the answer is not the second account's"
 RUN: Path | None = None
 
 
@@ -282,9 +289,20 @@ def matrix(record: dict) -> dict:
             rows.append({"pause": n, "target": role(r["target"]), "operation": r["attempt"], "outcome": r["outcome"],
                          "error": r.get("error"), "before": access(before.get(key)), "after": access(after.get(key))})
     ran = record.get("commits") if isinstance(record.get("commits"), dict) else {}
+    rights = record.get("effective_rights") or {}
+    hand = record.get("handshake") or {}
     # Only the commits and whether the tree was clean: never cdexp_src, a path naming the account (CDE's read of
     # bac69cd).
+    refused = record.get("handshake_refused")
     out = {"commits": {k: ran.get(k) for k in ("mcp", "cdexp", "mcp_dirty")}, "platform": record.get("platform"),
+           # the second account's effective rights as computed for its SID and the listed groups (Windows) or its
+           # uid and groups (POSIX): roles and rights only, never the groups' SIDs or a path
+           "effective_rights": [{k: r.get(k) for k in ("object", "kind", "right", "granted")}
+                                for r in rights.get("rows") or []],
+           "handshake": {"rows": [{k: r.get(k) for k in ("check", "object", "outcome", "error")}
+                                  for r in hand.get("rows") or [] if isinstance(r, dict)],
+                         "refused": (ANSWER_REFUSED if refused.startswith(ANSWER_REFUSED) else refused)
+                         if refused else None},
            "rows": rows}
     if stand_in:
         out = {"stand_in": "the second account is the owner's own account (a dry run)", **out}
@@ -397,6 +415,57 @@ def base_refused(base: Path) -> str | None:
         if sid in (me, "SY", "BA", "S-1-5-18", "S-1-5-32-544") or (sid == second and mask in (RX_MASK, "0x1200a9")):
             continue
         return f"its access list allows {sid} ({mask})"
+    parent_sddl, _ = _sddl_and_owner(base.parent)
+    return parent_refused(parent_sddl, me)
+
+
+# Rights that let another account remove, rename or re-own what a folder holds, through the folder: delete a child,
+# delete it, change its list or owner; MAXIMUM_ALLOWED and any generic right count as all of them.
+PARENT_FORBIDDEN = 0x40 | 0x10000 | 0x40000 | 0x80000 | 0x02000000 | 0xF0000000
+_SDDL_RIGHTS = {"FA": 0x1F01FF, "FR": 0x120089, "FW": 0x120116, "FX": 0x1200A0, "GA": 0x10000000, "GX": 0x20000000,
+                "GW": 0x40000000, "GR": 0x80000000, "SD": 0x10000, "RC": 0x20000, "WD": 0x40000, "WO": 0x80000,
+                "CC": 0x1, "DC": 0x2, "LC": 0x4, "SW": 0x8, "RP": 0x10, "WP": 0x20, "DT": 0x40, "LO": 0x80, "CR": 0x100,
+                "MA": 0x02000000}
+
+
+def _sddl_mask(text: str) -> int | None:
+    """An ACE's rights as SDDL writes them (hex, or two-letter codes); None if not understood."""
+    if text.lower().startswith("0x"):
+        try:
+            return int(text, 16)
+        except ValueError:
+            return None
+    if len(text) % 2 or not text:
+        return None
+    mask = 0
+    for i in range(0, len(text), 2):
+        if text[i:i + 2] not in _SDDL_RIGHTS:
+            return None
+        mask |= _SDDL_RIGHTS[text[i:i + 2]]
+    return mask
+
+
+def parent_refused(sddl: str | None, me: str) -> str | None:
+    """Why BASE's parent is not a safe place for it (Windows), or None: an allow entry that applies to the parent
+    itself (not inherit-only) granting anyone but this account, SYSTEM, Administrators or OWNER RIGHTS delete a child,
+    delete, change access or take ownership (MAXIMUM_ALLOWED or any generic right counts as all). Add-file and
+    add-subfolder are allowed: they cannot touch an existing BASE (C:\\Users\\Public grants them to INTERACTIVE). An
+    unreadable list, or an entry not understood, is refused."""
+    if not sddl or "D:" not in sddl:
+        return "its parent's access list cannot be read"
+    for ace in re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[1].split("S:", 1)[0]):
+        parts = ace.split(";")
+        if len(parts) < 6:
+            return f"its parent's access list has an entry not understood ({ace})"
+        kind, flags, rights, sid = parts[0], parts[1], parts[2], parts[5]
+        if kind != "A" or "IO" in flags:
+            continue  # a deny, or inherit-only (applies to children, not the parent)
+        mask = _sddl_mask(rights)
+        if mask is None:
+            return f"its parent's access list has rights not understood ({rights})"
+        if sid in (me, "SY", "BA", "OW", "S-1-5-18", "S-1-5-32-544", "S-1-3-4") or not mask & PARENT_FORBIDDEN:
+            continue
+        return f"its parent's access list lets {sid} remove or re-own what it holds ({rights})"
     return None
 
 
@@ -483,6 +552,7 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
         record["owner_sid"] = _sddl_and_owner(RUN)[1]
         record["manifests_sddl"] = _sddl_and_owner(RUN / "manifests")[0]
     try:
+        _rights_and_handshake(record)  # before any export (the Codex lead's decision of 2026-12-05)
         record["filesystem"] = _volume_name(root) if WINDOWS else subprocess.run(
             ["df", "-T", str(root)] if sys.platform.startswith("linux") else ["mount"], capture_output=True,
             text=True).stdout
@@ -566,3 +636,49 @@ async def _done(call, out: dict) -> dict:
         job = out["job"]["id"] if "job" in out else out["id"]  # a started export, or a job's status
         out = await call("cdexp_job_status", job_id=job, wait_seconds=60)
     return out
+
+
+# -- Before any export: the second account's effective rights, and the handshake -----------------------------------------
+
+
+def handshake_refused(answer: dict, nonce: str) -> str | None:
+    """Why the second account's answer does not complete the handshake, or None: it must be that account's (read on one
+    handle, its owner checked, by _attack_record), carry this run's nonce, and hold exactly HANDSHAKE_ROWS, each ok."""
+    if "refused" in answer:
+        return f"{ANSWER_REFUSED}: {answer['refused']}"
+    if answer.get("nonce") != nonce:
+        return "the answer's nonce is not this run's"
+    rows = answer.get("rows") if isinstance(answer.get("rows"), list) else []
+    got = [(r.get("check"), r.get("object")) for r in rows if isinstance(r, dict)]
+    if sorted(got) != sorted(HANDSHAKE_ROWS) or len(got) != len(rows):
+        return f"the answer's rows are not exactly the handshake's checks ({got})"
+    failed = [r for r in rows if r.get("outcome") != "ok"]
+    if failed:
+        return f"{failed[0].get('object')}: {failed[0].get('check')} failed ({failed[0].get('error')})"
+    return None
+
+
+def _rights_and_handshake(record: dict) -> None:
+    """The second account's effective rights on BASE, run.json, the tool folder and its files (none forbidden), then
+    the handshake within HANDSHAKE_WAIT. Either failing is NOT RUN: nothing is exported."""
+    rights = swap_rights.check(ACCOUNT, Path(BASE), Path(TOOL), record.get("second_account_sid"))
+    record["effective_rights"] = rights
+    if rights["refused"]:
+        pytest.fail(f"NOT RUN: {rights['refused']}")
+    nonce = __import__("secrets").token_hex(32)  # 256 bits from this process's own randomness
+    tmp = RUN / "manifests" / ".hello.json"
+    tmp.write_text(json.dumps({"nonce": nonce, "written": time.time()}))
+    os.chmod(tmp, 0o644)
+    tmp.rename(RUN / "manifests" / "hello.json")
+    print(f"\nhandshake: waiting for the second account's answer (up to {HANDSHAKE_WAIT} s)", flush=True)
+    answer, began = RUN / "results" / "hello.json", time.time()
+    while not answer.exists() and time.time() - began < HANDSHAKE_WAIT:
+        time.sleep(0.25)
+    time.sleep(0.25)  # written whole in one call by the attacker; a moment for it to be closed
+    record["handshake"] = _attack_record(answer) if answer.exists() else {
+        "refused": f"no answer within {HANDSHAKE_WAIT} s"}
+    (RUN / "manifests" / "hello.json").unlink()
+    why = handshake_refused(record["handshake"], nonce)
+    if why:
+        record["handshake_refused"] = why
+        pytest.fail(f"NOT RUN: the handshake: {why}")
