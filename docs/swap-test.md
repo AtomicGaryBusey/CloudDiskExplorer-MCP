@@ -74,7 +74,11 @@ and the marker), or it is not used.
    `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it. Send the owner the
    step 3 command with the paths filled in.
 2. **Owner:** make the account, named `cdexptest`.
-3. **Owner:** run the one command; it waits up to 30 minutes for the engineer's harness:
+3. **Owner:** run the one command, in the foreground (never with a trailing `&`), and only after the engineer says
+   the harness is not running yet: the attacker acts only on a run started after it (the Mac's repeat of 2026-12-05
+   lost its first try to a backgrounded `sudo` stopped at its password prompt, which began the attacker after the
+   run). On macOS and Linux, run `sudo -v` first so no prompt comes. It waits up to 30 minutes for the engineer's
+   harness:
    - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
    - Linux: `sudo -u cdexptest /usr/bin/python3 -I -u /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
    - Windows: `runas /user:cdexptest "cmd /c PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
