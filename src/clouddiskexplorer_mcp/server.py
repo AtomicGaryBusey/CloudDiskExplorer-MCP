@@ -218,7 +218,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
-    "mail": frozenset({"path", "bodies"}),
+    "mail": frozenset({"path", "bodies", "message"}),
     "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name"}),
     "ext-journal": frozenset({"journal_volume"}),
     "text-logs": frozenset({"path", "grep", "after", "before", "collapse"}),
@@ -12849,7 +12849,10 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("evtx", "events"): ("evtx-event-pairs", "094149b4"),
                  ("prefetch", "run_counts"): ("prefetch-list-run-counts", "2f88cfa7"),
                  ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
-                 ("ext-deleted", "name"): ("ext-deleted-names", "2253802a")}
+                 ("ext-deleted", "name"): ("ext-deleted-names", "2253802a"),
+                 ("mail", "message"): ("mail-message", "53a88fd0")}
+MAIL_MESSAGES_MAX = 1000  # cdexp 53a88fd0: identifiers in one mail --message run
+MAIL_MESSAGE_CHARS = 64
 DOC_META_PREVIEW_MAX = 64 * 1024  # cdexp docmeta.MAX_PREVIEW
 
 
@@ -12888,6 +12891,13 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
             raise _option_error(f"doc-meta preview: characters of text, 1 to {DOC_META_PREVIEW_MAX}", preview)
     if kind == "ext-deleted" and options.get("name") not in (None, [], ""):
         _texts_option(kind, "name", options, "a glob, or a list of them (likely_name, names and names_now, any case)")
+    if kind == "mail" and options.get("message") not in (None, [], ""):
+        # cdexp 53a88fd0 (mail-message): only the rows whose identifier is one of these, each with its whole body.
+        value = [options["message"]] if isinstance(options["message"], str) else options["message"]
+        if not (isinstance(value, list) and 1 <= len(value) <= MAIL_MESSAGES_MAX
+                and all(isinstance(v, str) and v.strip() and len(v) <= MAIL_MESSAGE_CHARS for v in value)):
+            raise _option_error(f"mail message: a row's identifier as text (up to {MAIL_MESSAGE_CHARS} characters), "
+                                f"or a list of 1 to {MAIL_MESSAGES_MAX}", options["message"])
 
 
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
@@ -14107,6 +14117,11 @@ _help_more("doc-meta", (
     "5a112bb+) a Word 97-2003 .doc's too (its main text in order, fields as their results, table cells as lines); an "
     "encrypted or Word 6/95 .doc gets none, its note saying why. .xls and .ppt text is not read."))
 _help_more("mail", "With feature mail-diff (cdexp 5477eee+) rows carry message_id (Outlook's own, else the headers').")
+_help_more("mail", (  # cdexp 53a88fd0
+    "message (feature mail-message, cdexp 53a88fd0+, refused without it): a row's identifier, or a list of up to 1000: "
+    "only those messages, each with its whole body, and no other message's text; give the store as path to name one "
+    "message (an identifier is its store's own). Rows recovered from unused space have none. A page whose bodies "
+    "were left out gives read_bodies, this call for the rows it shows."))
 # cdexp adoptions (2026-11-12): cdexp 46f0ae9..6215081, with a1f6be6's and 6215081's semantics.
 _help_more("mail", (
     "With mail-attachment-hashes (cdexp f7d61f4+): attachment_sha256, each attachment's SHA-256 in the order of "
@@ -16898,6 +16913,53 @@ MAIL_PARTY_COLUMNS = frozenset({"from", "to", "cc", "recipients", "sender"})  # 
 FROM_OWNER_NOTE = ("from_owner (a column of this job) says whether each message was sent from the store owner's own "
                    "account: cdexp's inference per store; where {\"from_owner\": {\"eq\": true}} reads the messages "
                    "the owner sent")
+# cdexp 53a88fd0 (mail-message, asked after round r1203's DL PC r3 item 3: "return the body when that column is
+# requested"): mail with message reads only the rows whose identifier is one of those given, each whole, and no other
+# message's text. Where a page says its bodies were left out, and cdexp declares it, `read_bodies` is that call for the
+# rows shown: their identifiers (numbers only: a PST node, an mbox message's number, an Outlook Express id; never
+# evidence text) and the job's own path, as this server started it. Never run unasked: a body is personal data.
+BODIES_CALL_NOTE = ("read_bodies: cdexp_run_analysis reading only the messages shown here, each with its whole body "
+                    "(no other message's text): personal data, read only as the question needs")
+BODIES_CALL_NO_PATH = ("; the job named no store (path), so a message with the same identifier in another store is read "
+                       "too: each row names its store")
+_MAIL_IDENTIFIER = re.compile(r"[0-9]{1,64}")  # an explicit range: ASCII digits only, no flag needed
+
+
+def _mail_identifier(value: Any) -> str | None:
+    """A row's identifier as cdexp's message option takes it: a non-negative integer or decimal text; else None (a
+    boolean too: its text, True, is no number)."""
+    if isinstance(value, int) and value >= 0:
+        value = str(value)
+    return value if isinstance(value, str) and _MAIL_IDENTIFIER.fullmatch(value) else None
+
+
+async def _bodies_ready(job_id: str) -> tuple | None:
+    """The run of a mail job this server started (its options known), where cdexp declares mail-message; else None."""
+    run = _runs.get(job_id)
+    if not run:
+        return None
+    try:
+        features = await _features()
+    except Exception:  # noqa: BLE001 - a pointer never fails a call
+        return None
+    return run if "mail-message" in (features or []) else None
+
+
+def _bodies_call(run: tuple, rows: list[Any]) -> dict[str, Any]:
+    """read_bodies for a mail page whose bodies were left out, or {}: the rows shown with an identifier, read from the
+    whole rows (columns may leave identifier out; rows recovered from unused space have none)."""
+    ids = list(dict.fromkeys(i for i in (_mail_identifier(r.get("identifier")) for r in rows if isinstance(r, dict))
+                             if i is not None))  # a page holds fewer than cdexp's 1000
+    if not ids:
+        return {}
+    disk, volume, _, options = run
+    path = options.get("path")
+    call = {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": disk, "volume": volume, "kind": "mail",
+        "options": {"message": ids, **({"path": path} if path not in (None, "", []) else {})}}}
+    return {"read_bodies": call, "read_bodies_note": BODIES_CALL_NOTE + ("" if path else BODIES_CALL_NO_PATH)}
+
+
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
                     'as the question needs)')
 COLUMNS_MAX = 128  # column keys listed with a finished job
@@ -21045,6 +21107,12 @@ async def cdexp_job_results(
         extra["stopped"] = "page_budget"
         extra["stopped_note"] = PAGE_BUDGET_STOP_NOTE.format(shown=len(rows), asked=asked_rows)
     shown = whole[:len(rows)]  # _fit keeps a prefix: review of 6695436 (400 notes counted, 38 rows shown)
+    # Round r1203, item 16: a page asked a mail job run without bodies for its body column, which is then empty.
+    if page.get("analysis") == "mail" and columns and "body" in columns \
+            and (_runs.get(str(job_id)) or (None, None, None, {}))[3].get("bodies") is not True \
+            and str(job_id) in _runs:
+        extra["bodies_note"] = MAIL_BODIES_NOTE
+    bodies_run = await _bodies_ready(str(job_id)) if page.get("analysis") == "mail" else None
 
     def shown_notes(kept: int) -> dict[str, Any]:
         """What is said of the first `kept` rows shown (backlog item 70: said again for fewer, after a refit)."""
@@ -21071,6 +21139,8 @@ async def cdexp_job_results(
         notes.update(_continued_in_where(page.get("analysis"), where, shown))
         notes.update(_sticky_rows_note(page.get("analysis"), shown))
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
+        if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
+            notes.update(_bodies_call(bodies_run, shown))
         return notes
 
     said_of_shown = shown_notes(len(rows))
@@ -21079,11 +21149,6 @@ async def cdexp_job_results(
     # shows every cloud entry with one (it had reached the agent only on the flag, one call before its report).
     if page.get("analysis") == "browser-history":  # round r1203, item 5
         extra.update(await _search_once_call(job_id, shown, known))
-    # Round r1203, item 16: a page asked a mail job run without bodies for its body column, which is then empty.
-    if page.get("analysis") == "mail" and columns and "body" in columns \
-            and (_runs.get(str(job_id)) or (None, None, None, {}))[3].get("bodies") is not True \
-            and str(job_id) in _runs:
-        extra["bodies_note"] = MAIL_BODIES_NOTE
     # Round r1205, item 13: two runs asked for a "from this account" flag; mail's from_owner (cdexp's inference per
     # store) was among the job's columns, unused. A where on the sender or recipients, where the job has from_owner and
     # the where does not test it, says so.

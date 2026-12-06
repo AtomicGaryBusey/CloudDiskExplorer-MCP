@@ -4318,6 +4318,19 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (18, part) cdexp_read_files: an item whose path's last part holds a colon, not found, with no stream given, carries
     STREAM_IN_PATH_NOTE (give the stream's name in stream, the path alone in paths): a run passed file:Zone.Identifier
     as a path. 4 mutants, all killed after one got a case.
+- **cdexp 53a88fd0 (2026-12-05, feature mail-message; asked after round r1203's DL PC r3 friction item 3, "return the
+  body when that column is requested"; `tests/test_mail_message.py`).** mail takes `message`: a row's identifier, or a
+  list of 1 to MAIL_MESSAGES_MAX (1000) of up to 64 characters each, checked here as cdexp checks it and refused without
+  the feature (R1203_OPTIONS: an older cdexp ignores it and reads every message); it narrows (the capped note names it).
+  A mail page whose bodies were left out (bodies_note), of a job this server started (its options known), where cdexp
+  declares the feature, gives `read_bodies`: that call for the rows shown, their identifiers taken from the whole rows
+  (columns may leave identifier out), numbers only (`_mail_identifier`: an integer or ASCII decimal text; never
+  evidence text in a call), with the job's own path, else BODIES_CALL_NO_PATH (another store's message with the same
+  identifier is read too). Offered, never run: a body is personal data. Said of the rows shown (`shown_notes`), so a
+  refit page names only the rows it keeps. A failing feature lookup gives no call, never the page's error (the first
+  full run: a leftover run and a fake client failed every such page). 16 mutants: all killed but three, each dead code,
+  removed (a 1000 cap a page never reaches: its budget, which counts this call, stops at about 890 rows; re.ASCII on an
+  explicit [0-9]; a boolean check that the digits pattern already refuses). Help and README row.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

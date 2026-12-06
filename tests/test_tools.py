@@ -4392,7 +4392,7 @@ async def test_mail_runs_and_reads_outlook_stores(call, indexed_ntfs):
     rows = await _rows(call, "ntfs", "mail")  # no .pst or .ost on this volume: done, with no rows
     assert rows == []
     help_ = await call("cdexp_analysis_help", kind="mail")
-    assert help_["options"] == ["bodies", "path"] and help_["formats"] == ["csv", "json"]
+    assert help_["options"] == ["bodies", "message", "path"] and help_["formats"] == ["csv", "json"]  # message: 53a88fd0
     assert all(word in help_["help"] for word in ("fe31f69", ".pst", ".ost", "orphan", "body_preview", "untrusted", "mbox", ".dbx"))
     with pytest.raises(ToolFailed, match="mail does not take kinds"):
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="mail", options={"kinds": ["visit"]})

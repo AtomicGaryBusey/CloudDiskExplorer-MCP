@@ -462,6 +462,7 @@ It was last checked against cdexp `8302027`.
 | A hashed diff's whole-volume excludes take nothing off on a FAT32 volume whose current FAT is not the first (mirroring off), on exFAT TexFAT (the second FAT active), and, with `deleted`, on an exFAT volume with no allocation bitmap cdexp could read; the refusal says so. cdexp_ls, cdexp_find and cdexp_stat count deleted exFAT entries read with no free check (`exfat_unchecked_rows`), and, on a volume with no bitmap, files an older index labels "clusters in use again" (`exfat_relabel_rows`: rebuild the index) | `4c06bef6` (features `fat-active-copy`, `exfat-no-bitmap`); without them as before |
 | cdexp_case_notes reads the open case's notes and bookmarks; cdexp_case_note and cdexp_bookmark write them where `CDEXP_MCP_CASE_WRITE` is set | `cf346834` (feature `case-notes`; refused without it) |
 | the lines cdexp_case_note and cdexp_bookmark write also carry `written_by` (an AI agent, through this server), which cdexp records and shows; the text mark is kept beside it | `a9970861` (feature `case-written-by`) |
+| mail `message` (one message's whole body by its identifier, no other message's text), and `read_bodies` on a mail page whose bodies were left out | `53a88fd0` (feature `mail-message`) |
 
 ## Changes that break older callers
 

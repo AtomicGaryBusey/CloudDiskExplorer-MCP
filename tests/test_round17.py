@@ -242,7 +242,7 @@ async def test_where_schema_still_shows_the_tests():
     ("journal", ["A journal is narrowed before it is listed", "under", "name", "since and until", "ref",
                  "closes_only: true", "run the journal job again"], ["summary", "keep_unresolved", "rules"]),
     ("evtx", ["Run the evtx job again narrowed by its own options (after, before, events, ids, path, providers:"], ["sort"]),
-    ("mail", ["Run the mail job again narrowed by its own options (path:"], ["bodies"]),
+    ("mail", ["Run the mail job again narrowed by its own options (message, path:"], ["bodies"]),  # message: 53a88fd0
     ("packages", ["Narrow the analysis's own options"], ["Run the"]),  # a kind with no options
     ("recycle-bin", ["Run the recycle-bin job again narrowed by its own options (path:"], []),
     ("<script>", ["Narrow the analysis's own options"], ["<script>"]),  # an unknown kind is never echoed
