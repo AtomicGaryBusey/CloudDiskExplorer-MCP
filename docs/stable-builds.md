@@ -83,6 +83,14 @@ cloud-synced root warning, kind ps-history, cdexp_read_files' read_call, the sui
 existing parent folders checked private before anything is made (Linux's step 0 of the swap test). The swap runner's
 step 0 through the server came after it (bac69cd), and is test code only.
 
+Deployed: Windows 11 x64 (2026-12-05, the owner's decision by pop-up: after the Codex lead's read of x64's
+second-account run at de69c63, without waiting for ARM64's): both tags' signatures good (`git tag -v` against the
+cdexp release key, SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU); from the 20261204b pair, requirements.lock and
+uv.lock unchanged; cdexp's venv from requirements.lock with hashes and wheels only, `uv sync --frozen`; doctor exit 0 (19
+ok, 5 missing: unrar, PhotoRec, az, aws, gcloud, none on the deployed server's PATH); the registered entry point is the
+venv's .exe; a fresh server from it gave 48 tools, server_info cdexp 17a5eb9a and mcp_server {tag mcp-stable-20261204c,
+commit 81c87f3, dirty false}; its cdexp gui stopped when stdin closed. The swap test's folders were not touched.
+
 ### mcp-stable-20261204b: fb52ea0 (named 2026-12-04)
 
 cdexp: `stable-20261204b` (39843d71d58cdd698a732fa6272c1f7d55958170). Each run's header names both commits.
