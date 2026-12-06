@@ -156,7 +156,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
-                     "attribute_history"]
+                     "attribute_history", "unix_owner", "writer_utc_offsets"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -307,6 +307,7 @@ EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
+FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
 DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
 ANALYSIS_PARTIAL_FEATURE = "analysis-partial"  # cdexp 2f07dd5: a cancelled analysis keeps its rows
 RECYCLE_REMOVED_FEATURE = "recycle-bin-removed"  # cdexp 979739e: recycle-bin's removed and removed_how
@@ -707,7 +708,10 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 "type_mismatch", "carved", "ext_recovery",  # cdexp 26779b6: an ext name or inode read where it is
                 "xfs_recovery",  # backlog item 87 (cdexp 4c06bef6, xfs-slack-recovery): an XFS slack name's inode
                 "known_bad",  # overnight item b (known-bad-confirm): the sets a hashset job matched it to
-                "recovery_note"):  # overnight item c4 (jffs2-deleted, qnx-deleted): what a deleted entry was read from
+                "recovery_note",  # overnight item c4 (jffs2-deleted, qnx-deleted): what a deleted entry was read from
+                # cdexp 0161e57b and its exFAT work (unix-owner, writer-utc-offsets): an ext or XFS entry's uid and gid;
+                # an exFAT entry macOS wrote, the writer's real offset beside utc_offsets' recorded one
+                "unix_owner", "writer_utc_offsets"):
         if entry.get(key):
             out[key] = entry[key]
     times = entry.get("times")
@@ -5970,6 +5974,9 @@ async def cdexp_find(
         "The change time (ctime: the inode's on ext, XFS, HFS+ and APFS; the MFT entry's modified time on NTFS; none on "
         "FAT), which a forger setting the other times often leaves: ISO 8601 as for created_after, cdexp 3bb37a7+"))] = "",
     changed_before: Annotated[str, Field(max_length=40, description="As changed_after, exclusive")] = "",
+    mode: Annotated[str, Field(max_length=32, description=(
+        "ext and XFS only (cdexp d7f55df1+, feature find-mode): entries whose POSIX mode has every bit named: setuid, "
+        "setgid, sticky, world-writable, or octal bits such as 4000"))] = "",
     rows_as: RowsAs = "objects",
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
@@ -5990,6 +5997,9 @@ async def cdexp_find(
     if changed:
         await _require(FIND_CHANGED_FEATURE, "3bb37a7")  # an older cdexp ignores them: every entry, as if in range
         extra.update(changed)
+    if mode.strip():
+        await _require(FIND_MODE_FEATURE, "d7f55df1")  # an older cdexp ignores it: every entry, as if each had the bits
+        extra["mode"] = mode.strip()
     extra.update(await _owner_param(full, fields))  # cdexp 26779b6: owner on ext rows, asked for
     extra.update(await _allocated_param(fields))  # cdexp f29c0fd: each file's on-disk bytes, asked for
     extra.update(await _shared_param(fields))  # cdexp 50f94aa: what of its extents other live entries hold too
@@ -14129,6 +14139,12 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "clock_note; time keeps what the browser recorded, and a stretch the clock ran twice is left as written and "
     "said. A time the browser took from elsewhere (a synced visit) is corrected too: read it against the profile's "
     "sync state."))
+_help_more("persistence", (  # cdexp bfaef56f, 583a1473
+    "On a Linux root, rows of kind setuid file, setgid file and setuid and setgid file: unusual ones first and counted "
+    "(/usr/local is not the distribution's)."))
+_help_more("text-logs", (  # cdexp 4c0134b7: an IRC client's logs (its name is on the case-name denylist: generic here)
+    "It reads an IRC client's chat logs too (each row's kind names the client), dated by their sessions and put on UTC "
+    "by the zone of record."))
 _help_more("mail", (  # cdexp 53a88fd0
     "message (feature mail-message, cdexp 53a88fd0+, refused without it): a row's identifier, or a list of up to 1000: "
     "only those messages, each with its whole body, and no other message's text; give the store as path to name one "

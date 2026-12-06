@@ -4337,6 +4337,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   COVERING_EXTRAS and NOT_NARROWING (two columns on the same rows); help. test_adopt1112's options test now allows,
   beyond the tested cdexp's options, only options newer than it that are refused without their feature (it had failed
   against cdexp's live main, which has this one, while passing against the stable pin). 3 mutants, all killed.
+- **cdexp adoptions (2026-12-06; cdexp 0161e57b, d7f55df1, bfaef56f, 4c0134b7; `tests/test_adopt1206.py`).** cdexp_find
+  takes `mode` (setuid, setgid, sticky, world-writable or octal bits; ext and XFS, cdexp's 400 elsewhere), refused
+  without find-mode (an older cdexp ignores it and gives every entry). EntryField and the summary (`_brief`) keep
+  `unix_owner` (ext and XFS uid and gid) and `writer_utc_offsets` (exFAT entries macOS wrote: the writer's real offset
+  beside utc_offsets' recorded one). Help: persistence's Linux setuid rows; text-logs reads an IRC client's chat logs,
+  named generically (the client's name is on the case-name denylist: the first full run of this change failed
+  test_round21 on it). 5 mutants, all killed. Still to adopt: kind webapps (cdexp b7ea48f4).
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

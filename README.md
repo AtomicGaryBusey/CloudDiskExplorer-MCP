@@ -463,6 +463,7 @@ It was last checked against cdexp `8302027`.
 | cdexp_case_notes reads the open case's notes and bookmarks; cdexp_case_note and cdexp_bookmark write them where `CDEXP_MCP_CASE_WRITE` is set | `cf346834` (feature `case-notes`; refused without it) |
 | the lines cdexp_case_note and cdexp_bookmark write also carry `written_by` (an AI agent, through this server), which cdexp records and shows; the text mark is kept beside it | `a9970861` (feature `case-written-by`) |
 | mail `message` (one message's whole body by its identifier, no other message's text), and `read_bodies` on a mail page whose bodies were left out | `53a88fd0` (feature `mail-message`) |
+| cdexp_find `mode` (setuid, setgid, sticky, world-writable or octal bits; ext and XFS), entries' `unix_owner` and `writer_utc_offsets`, persistence's Linux setuid rows and text-logs' IRC chat logs in the help | `0161e57b`, `d7f55df1`, `bfaef56f`, `4c0134b7` (features `find-mode`, `unix-owner`, `writer-utc-offsets`) |
 
 ## Changes that break older callers
 
