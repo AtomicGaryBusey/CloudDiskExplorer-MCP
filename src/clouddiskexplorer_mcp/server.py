@@ -209,7 +209,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset({"path", "contents_info"}),
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events"}),
-    "browser-history": frozenset({"path", "kinds", "after", "before", "search_once"}),
+    "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected"}),
     "lnk": frozenset({"path", "all"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
@@ -5146,7 +5146,9 @@ COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractio
                              "old_pages", "history",
                              # cdexp adoptions (2026-11-12): recycle-bin's contents_info adds columns to the same rows;
                              # browser-history's search_once merges only search rows (_narrows says when that narrows).
-                             "contents_info", "search_once"})
+                             "contents_info", "search_once",
+                             # cdexp 22eb63a0: browser-history's clock_corrected adds two columns to the same rows
+                             "clock_corrected"})
 
 
 def _narrows(kind: Any, key: str, options: dict[str, Any]) -> bool:
@@ -12850,7 +12852,8 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("prefetch", "run_counts"): ("prefetch-list-run-counts", "2f88cfa7"),
                  ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
                  ("ext-deleted", "name"): ("ext-deleted-names", "2253802a"),
-                 ("mail", "message"): ("mail-message", "53a88fd0")}
+                 ("mail", "message"): ("mail-message", "53a88fd0"),
+                 ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0")}
 MAIL_MESSAGES_MAX = 1000  # cdexp 53a88fd0: identifiers in one mail --message run
 MAIL_MESSAGE_CHARS = 64
 DOC_META_PREVIEW_MAX = 64 * 1024  # cdexp docmeta.MAX_PREVIEW
@@ -12891,6 +12894,9 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
             raise _option_error(f"doc-meta preview: characters of text, 1 to {DOC_META_PREVIEW_MAX}", preview)
     if kind == "ext-deleted" and options.get("name") not in (None, [], ""):
         _texts_option(kind, "name", options, "a glob, or a list of them (likely_name, names and names_now, any case)")
+    if kind == "browser-history" and "clock_corrected" in options \
+            and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0: NTFS only, as timeline's
+        raise _option_error("browser-history clock_corrected: true or false", options["clock_corrected"])
     if kind == "mail" and options.get("message") not in (None, [], ""):
         # cdexp 53a88fd0 (mail-message): only the rows whose identifier is one of these, each with its whole body.
         value = [options["message"]] if isinstance(options["message"], str) else options["message"]
@@ -14117,6 +14123,12 @@ _help_more("doc-meta", (
     "5a112bb+) a Word 97-2003 .doc's too (its main text in order, fields as their results, table cells as lines); an "
     "encrypted or Word 6/95 .doc gets none, its note saying why. .xls and .ppt text is not read."))
 _help_more("mail", "With feature mail-diff (cdexp 5477eee+) rows carry message_id (Outlook's own, else the headers').")
+_help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
+    "clock_corrected (feature browser-clock-corrected, cdexp 22eb63a0+, refused without it; NTFS only, as timeline's): "
+    "beside each time Windows wrote on a wrong clock that a large clock change later set right, time_corrected and "
+    "clock_note; time keeps what the browser recorded, and a stretch the clock ran twice is left as written and "
+    "said. A time the browser took from elsewhere (a synced visit) is corrected too: read it against the profile's "
+    "sync state."))
 _help_more("mail", (  # cdexp 53a88fd0
     "message (feature mail-message, cdexp 53a88fd0+, refused without it): a row's identifier, or a list of up to 1000: "
     "only those messages, each with its whole body, and no other message's text; give the store as path to name one "

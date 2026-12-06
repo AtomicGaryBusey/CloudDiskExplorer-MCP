@@ -117,3 +117,24 @@ async def test_a_features_failure_gives_no_call_and_no_error(call, monkeypatch):
     monkeypatch.setattr(srv, "_features", broken)
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
     assert "bodies_note" in out and "read_bodies" not in out
+
+
+# -- cdexp 22eb63a0 (feature browser-clock-corrected): browser-history's clock_corrected --------------------------------
+def test_browser_history_takes_clock_corrected_as_a_boolean():
+    srv._check_r1203_options("browser-history", {"clock_corrected": True})
+    srv._check_r1203_options("browser-history", {"clock_corrected": False})
+    with pytest.raises(srv.ToolError, match="clock_corrected: true or false"):
+        srv._check_r1203_options("browser-history", {"clock_corrected": "yes"})
+    assert "clock_corrected" in srv.ANALYSIS_OPTIONS["browser-history"]
+    assert "clock_corrected" in srv.COVERING_EXTRAS and "clock_corrected" in srv.NOT_NARROWING
+    assert "time_corrected" in srv.ANALYSIS_HELP["browser-history"]
+
+
+async def test_clock_corrected_needs_the_feature(call, monkeypatch):
+    async def features():
+        return ["browser-history"]
+
+    monkeypatch.setattr(srv, "_features", features)
+    with pytest.raises(Exception, match="browser-clock-corrected"):
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="browser-history",
+                   options={"clock_corrected": True})

@@ -41,7 +41,10 @@ def test_cdexp_declares_every_feature_adopted_and_the_readme_names_each():
 def test_the_new_options_are_cdexps():
     kinds = _cdexp_kinds()
     for kind in ("recycle-bin", "browser-history"):
-        assert srv.ANALYSIS_OPTIONS[kind] == kinds[kind] - {"format", "output"}, kind
+        ours, theirs = srv.ANALYSIS_OPTIONS[kind], kinds[kind] - {"format", "output"}
+        # every option of the cdexp tested against; beyond it, only options newer than that cdexp, each refused
+        # without its feature (R1203_OPTIONS): browser-history's clock_corrected came after the stable pin
+        assert theirs <= ours and ours - theirs <= {key for k, key in srv.R1203_OPTIONS if k == kind}, kind
     assert "contents_info" in srv.ANALYSIS_OPTIONS["recycle-bin"]
     assert "search_once" in srv.ANALYSIS_OPTIONS["browser-history"]
 

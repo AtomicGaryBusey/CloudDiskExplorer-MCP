@@ -4331,6 +4331,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   full run: a leftover run and a fake client failed every such page). 16 mutants: all killed but three, each dead code,
   removed (a 1000 cap a page never reaches: its budget, which counts this call, stops at about 890 rows; re.ASCII on an
   explicit [0-9]; a boolean check that the digits pattern already refuses). Help and README row.
+- **cdexp 22eb63a0 (2026-12-05, feature browser-clock-corrected; round r1204's ask).** browser-history takes
+  `clock_corrected` (a boolean; NTFS only, as timeline's): beside each time Windows wrote on a wrong clock that a large
+  clock change later set right, time_corrected and clock_note. Refused without the feature (R1203_OPTIONS), in
+  COVERING_EXTRAS and NOT_NARROWING (two columns on the same rows); help. test_adopt1112's options test now allows,
+  beyond the tested cdexp's options, only options newer than it that are refused without their feature (it had failed
+  against cdexp's live main, which has this one, while passing against the stable pin). 3 mutants, all killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
