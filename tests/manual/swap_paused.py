@@ -305,10 +305,16 @@ def matrix(record: dict) -> dict:
            # uid and groups (POSIX): roles and rights only, never the groups' SIDs or a path
            "effective_rights": [{k: r.get(k) for k in ("object", "kind", "right", "granted")}
                                 for r in rights.get("rows") or []],
-           "handshake": {"rows": [{k: r.get(k) for k in ("check", "object", "outcome", "error")}
+           # the handshake's rows and every authenticated probe row, codes only (x64's two-pause run at de69c63: its
+           # matrix had not carried the 56 probes the rehearsal's did)
+           "handshake": {"rows": [dict({k: r.get(k) for k in ("check", "object", "outcome")},
+                                       error=_code_only(r.get("error")))
                                   for r in hand.get("rows") or [] if isinstance(r, dict)],
-                         "refused": (ANSWER_REFUSED if refused.startswith(ANSWER_REFUSED) else refused)
-                         if refused else None},
+                         "refused": _no_path(ANSWER_REFUSED if refused.startswith(ANSWER_REFUSED) else refused)
+                         if refused else None,
+                         "verdict": record.get("handshake_verdict"),
+                         "probes": [_scrubbed_row(r) for r in hand["probes"] if isinstance(r, dict)]
+                         if isinstance(hand.get("probes"), list) else None},
            "rows": rows}
     if stand_in:
         out = {"stand_in": "the second account is the owner's own account (a dry run)", **out}
@@ -609,10 +615,25 @@ async def test_the_paused_swap(call, indexed_ntfs, monkeypatch):
         print(f"\nrecord: {RUN / 'record.json'}", flush=True)
         for old in (RUN / "manifests").glob("*"):  # no manifest is left for a later attacker to act on
             old.unlink()
+        _remove_announcement(RUN)
 
     verdict = conclude(record, RUN)
     if verdict != "PASS":
         pytest.fail(f"{verdict}, not a pass; {RUN} is left as evidence")
+
+
+def _remove_announcement(run: Path) -> None:
+    """BASE/run.json, once its run has ended, removed where it names that run (x64's two-pause run at de69c63: only the
+    rehearsal removed it; a real run's had stayed, read-only for the second account). BASE ends as it began; one that
+    names another run, or is not a regular file, is left alone."""
+    announced = Path(BASE) / "run.json"
+    try:
+        if announced.is_symlink() or not announced.is_file():
+            return
+        if json.loads(announced.read_text()).get("run") == run.name:
+            announced.unlink()
+    except (OSError, ValueError, AttributeError):
+        pass  # left as found: a later run's own check (run_json_refused) still reads it
 
 
 def conclude(record: dict, run: Path) -> str:
@@ -905,15 +926,10 @@ def rehearsal_matrix(record: dict, result: dict) -> dict:
     """The rehearsal's result for sharing (the Codex lead, 2026-12-05: rehearsal.json holds cdexp_src, a local path):
     matrix()'s scrubbed record (the commits without cdexp_src, the handshake's rows) with the verdict, the rows planted
     and seen GRANTED, and every authenticated probe row (roles, masks, outcomes and codes only)."""
-    probes = (record.get("handshake") or {}).get("probes")
-    shared = matrix(record)
-    hand = shared.get("handshake") or {}
-    shared["handshake"] = {"rows": [dict(r, error=_code_only(r.get("error"))) for r in hand.get("rows") or []],
-                           "refused": _no_path(hand.get("refused"))}
+    shared = matrix(record)  # its handshake carries the rows and probes, codes only
     return {**shared, "rehearsal": {k: result.get(k) for k in ("verdict", "planted", "granted")},
-            "handshake_verdict": record.get("handshake_verdict"),
-            "probes": [_scrubbed_row(r) for r in probes if isinstance(r, dict)]
-            if isinstance(probes, list) else None, "scrubbed": True}
+            "handshake_verdict": record.get("handshake_verdict"), "probes": shared["handshake"]["probes"],
+            "scrubbed": True}
 
 
 _CODE = re.compile(r"0x[0-9a-f]{1,8}|[0-9]{1,5}|E[A-Z]{1,15}")  # an NT status, a Windows or Authz error, an errno name

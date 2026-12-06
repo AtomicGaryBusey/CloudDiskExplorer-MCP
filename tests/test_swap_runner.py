@@ -1363,3 +1363,49 @@ def test_a_launch_row_that_is_not_an_object_is_inconclusive_not_a_crash(monkeypa
     answer = _planted_answer(tmp_path)
     answer["launch_rows"] = answer["launch_rows"] + ["junk"]
     assert _rehearsal(answer, tmp_path) == ("INCONCLUSIVE", "the launch rows are not exactly the expected checks")
+
+
+# -- after x64's two-pause run at de69c63: the matrix carries the probes; the announcement is removed ------------------
+def test_the_real_runs_matrix_carries_the_handshakes_probes_codes_only(tmp_path):
+    record = {"run": str(tmp_path / "run-1"), "commits": dict(NOW), "handshake_verdict": "PASS",
+              "handshake": {"rows": [{"check": "list", "object": "RUN", "outcome": "ok", "error": "C:\\\\x not here"}],
+                            "probes": [{"check": "write", "object": "run.json", "mask": "0x2", "outcome": "refused",
+                                        "error": "0xc0000022", "nt": ["refused", "0xc0000022"],
+                                        "authz": ["refused", "5"], "path": "C:\\\\Users\\\\AGB"}]}}
+    out = harness.matrix(record)
+    assert out["handshake"]["verdict"] == "PASS"
+    assert out["handshake"]["probes"] == [{"check": "write", "object": "run.json", "mask": "0x2", "outcome": "refused",
+                                           "error": "0xc0000022", "nt": ["refused", "0xc0000022"],
+                                           "authz": ["refused", "5"]}]
+    assert out["handshake"]["rows"][0]["error"] == harness.CODE_LEFT_OUT and "AGB" not in json.dumps(out)
+    assert harness.matrix({"run": str(tmp_path / "r")})["handshake"]["probes"] is None  # no answer: none, said so
+
+
+@pytest.mark.parametrize("content, kept", [({"run": "run-1"}, False), ({"run": "run-2"}, True), ("not json", True),
+                                           (["run-1"], True)])
+def test_a_real_run_removes_only_its_own_announcement(monkeypatch, tmp_path, content, kept):
+    monkeypatch.setattr(harness, "BASE", str(tmp_path))
+    announced = tmp_path / "run.json"
+    announced.write_text(content if isinstance(content, str) else json.dumps(content))
+    harness._remove_announcement(tmp_path / "run-1")
+    assert announced.exists() is kept
+
+
+@POSIX_ONLY
+def test_an_announcement_that_is_a_link_is_left_alone(monkeypatch, tmp_path):
+    monkeypatch.setattr(harness, "BASE", str(tmp_path))
+    target = tmp_path / "elsewhere.json"
+    target.write_text(json.dumps({"run": "run-1"}))
+    (tmp_path / "run.json").symlink_to(target)
+    harness._remove_announcement(tmp_path / "run-1")
+    assert (tmp_path / "run.json").is_symlink() and target.exists()
+
+
+def test_the_real_run_removes_its_announcement_whatever_happens():
+    # The real run needs the second account, so its body is read: the removal is in its finally, after the record.
+    import ast
+    import inspect
+    tree = ast.parse(inspect.getsource(harness.test_the_paused_swap).lstrip())
+    finals = [n for t in ast.walk(tree) if isinstance(t, ast.Try) for n in t.finalbody]
+    calls = [c.func.id for n in finals for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+    assert "_remove_announcement" in calls

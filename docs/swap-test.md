@@ -123,6 +123,8 @@ than read (a killed rehearsal leaves its planted right there): check it and remo
    recorded as diagnostics only. Then it pauses twice and prints RESULT and the record's path. BASE is refused, too,
    when its parent lets anyone but the owner, SYSTEM or Administrators remove, rename or re-own what it holds. The
    harness's verdict is the one of record; the attacker's printed verdict sits in a file other accounts may change.
+   The run removes BASE/run.json as it ends, where it names this run, so BASE ends as it began; matrix.json carries
+   the handshake's rows and every authenticated probe row (codes only), as the rehearsal's matrix does.
 5. **Engineer:** send the MCP principal `RUN/record.json`'s sha256, matrix.json, the attacker's output file and the
    harness's output. On FAIL, INCONCLUSIVE or NOT RUN leave RUN in place until the principal has seen it.
 6. **Owner:** delete the account. **Engineer:** delete the tool folder; delete RUN only after the MCP principal has
