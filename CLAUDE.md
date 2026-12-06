@@ -4348,6 +4348,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   usual web roots, with their versions from their own files (round r1204's item 15: a run found the Drupal and
   OpenDocMan versions by hand); `_require`d, no options, csv and json, help, a Linux triage line where declared
   (TRIAGE_LINUX_NEWER; test_adopt1112's two exact lists of those lines name it), README row. 2 mutants, both killed.
+  cdexp 95f8e4cb flagged two output-only changes: persistence-setuid (named in persistence's help) and text-logs'
+  IRC-log flag (not named: its name holds the client's, on the case-name denylist). Neither gates anything here.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

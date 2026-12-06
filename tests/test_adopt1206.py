@@ -70,3 +70,7 @@ def test_webapps_has_help_formats_and_a_linux_triage_line():
     assert srv.ANALYSIS_HELP["webapps"].startswith("webapps (Linux, cdexp 4838cbc6+, feature webapps")
     assert srv.RESULT_FORMATS["webapps"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["webapps"] == frozenset()
     assert any(feature == "webapps" for feature, _ in srv.TRIAGE_LINUX_NEWER) and "webapps" in srv.NEWER_KINDS
+
+
+def test_the_persistence_help_names_its_setuid_flag():
+    assert "persistence-setuid" in srv.ANALYSIS_HELP["persistence"]

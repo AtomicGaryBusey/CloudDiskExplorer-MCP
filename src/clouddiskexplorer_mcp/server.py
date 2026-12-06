@@ -14153,8 +14153,10 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "said. A time the browser took from elsewhere (a synced visit) is corrected too: read it against the profile's "
     "sync state."))
 _help_more("persistence", (  # cdexp bfaef56f, 583a1473
-    "On a Linux root, rows of kind setuid file, setgid file and setuid and setgid file: unusual ones first and counted "
-    "(/usr/local is not the distribution's)."))
+    "On a Linux root (feature persistence-setuid, cdexp 95f8e4cb+ declares it), rows of kind setuid file, setgid file "
+    "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's)."))
+# text-logs' IRC logs have a flag too (cdexp 95f8e4cb), whose name holds the client's, on the case-name denylist: the
+# help above says what it reads and names no flag. Neither flag gates anything here: both change only what a kind returns.
 _help_more("text-logs", (  # cdexp 4c0134b7: an IRC client's logs (its name is on the case-name denylist: generic here)
     "It reads an IRC client's chat logs too (each row's kind names the client), dated by their sessions and put on UTC "
     "by the zone of record."))
