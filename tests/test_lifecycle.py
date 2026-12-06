@@ -42,6 +42,10 @@ if WINDOWS:
         getattr(_k32, _name).restype = wintypes.BOOL
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.CloseHandle.restype = wintypes.BOOL
+    _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _k32.OpenProcess.restype = wintypes.HANDLE
+    _k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+    _k32.GetProcessTimes.restype = wintypes.BOOL
     _TH32CS_SNAPPROCESS = 0x2
     _INVALID_HANDLE = wintypes.HANDLE(-1).value
 
@@ -74,15 +78,43 @@ def _processes_win() -> dict[int, int]:
     return {pid: parent for pid, (parent, _) in _snapshot_win().items()}
 
 
+def _created_win(pid: int) -> int | None:
+    """A process's creation time (100 ns units), or None where it cannot be read (gone, or not ours to query)."""
+    handle = _k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (ctypes.c_uint64() for _ in range(4))
+        if not _k32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel),
+                                    ctypes.byref(user)):
+            return None
+        return created.value
+    finally:
+        _k32.CloseHandle(handle)
+
+
 def _children_win(pid: int) -> list[int]:
     """Every descendant of `pid` now, children first. On Windows the server is a tree (the console script's
     trampoline, the venv's redirector, the interpreter), and so is its cdexp gui (cdexp.exe, redirector,
-    interpreter): what must be gone is all of it, not one pid."""
+    interpreter): what must be gone is all of it, not one pid.
+
+    Windows keeps a process's parent pid after the parent has exited, and reuses pids, so a process whose recorded
+    parent is a recycled pid of the tree is not its child (RTX, 2026-12-05: under load its own check script's
+    bash.exe and conhost.exe were counted as the server's). A child is taken only where it was created after the
+    parent it names; where either time cannot be read it is taken (a survivor is never hidden)."""
     table = _processes_win()
+    created = {}
+
+    def when(p):
+        if p not in created:
+            created[p] = _created_win(p)
+        return created[p]
+
     found, frontier = [], [pid]
     while frontier:
         frontier = [child for child, parent in table.items() if parent in frontier and child not in found
-                    and child != pid]
+                    and child != pid and not (when(child) is not None and when(parent) is not None
+                                              and when(child) < when(parent))]
         found += frontier
     return found
 
@@ -257,6 +289,10 @@ def test_startup_timeout_is_a_total_not_per_line(tmp_path, monkeypatch):
     monkeypatch.setattr(process, "STARTUP_SECONDS", 1.0)
     server = process.CdexpServer(executable=str(chatty), watch_parent=False)
     started = time.monotonic()
-    with pytest.raises(process.CdexpStartError, match="no session URL"):
+    with pytest.raises(process.CdexpStartError) as raised:
         server.connection()
+    if WINDOWS and "status 3221225794" in str(raised.value):  # 0xC0000142: Windows could not start the stand-in
+        pytest.skip("Windows could not start the stand-in under load (0xC0000142, DLL initialization failed): "
+                    "nothing about the timeout was tested (RTX, 2026-12-05)")
+    assert "no session URL" in str(raised.value)
     assert time.monotonic() - started < 3

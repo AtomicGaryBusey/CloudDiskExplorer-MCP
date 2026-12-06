@@ -3781,7 +3781,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   runs, export is refused with the root left empty, and stdin EOF, Ctrl+Break and a kill each leave no cdexp. The tests
   run there (64e6f9b, 15446cf): test_windows.py's stand-ins skip on win32 and its twins test the real thing;
   test_lifecycle.py uses RTX's Toolhelp helper (every descendant of the server must be gone, not one pid). At 15446cf,
-  test_windows.py and test_lifecycle.py on Windows give 13 passed, 5 skipped. Not handled: a Windows run with no
+  test_windows.py and test_lifecycle.py on Windows give 13 passed, 5 skipped. (2026-12-05, from RTX under load: the
+  descendant walk takes a child only where it was created after the parent it names, since Windows keeps a dead
+  parent's pid in its children and reuses pids, which had counted RTX's own check script as the server's; and the
+  startup-timeout test skips, saying so, where Windows could not start its stand-in at all (0xC0000142). Test-only;
+  their Windows paths are for RTX to run.) Not handled: a Windows run with no
   console (CTRL_BREAK_EVENT needs one); a client that kills uv.exe but keeps its pipe ends open leaves the tree
   running (uv run puts no job object around it; the console script's trampoline does end its children).
 - **Offsets as numbers (owner decision, 2026-12-02; `tests/test_offset_numbers.py`, 6 mutants, all killed, and one
