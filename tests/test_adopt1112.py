@@ -544,12 +544,12 @@ def test_a_large_linux_network_finding_is_halved_by_its_lists():
 
 def test_linux_triage_names_persistence_and_network_where_declared():
     lines = dict(srv.TRIAGE_LINUX_NEWER)
-    assert set(lines) == {"persistence-linux", "network-linux"}
+    assert set(lines) == {"persistence-linux", "network-linux", "webapps"}  # webapps: cdexp 4838cbc6
     assert lines["persistence-linux"].startswith("persistence (") and "authorized keys" in lines["persistence-linux"]
     assert lines["network-linux"].startswith("cdexp_network (")
 
 
-@pytest.mark.parametrize("features, named", [(["packages", "persistence-linux", "network-linux"], True),
+@pytest.mark.parametrize("features, named", [(["packages", "persistence-linux", "network-linux", "webapps"], True),
                                              (["packages"], False)])
 async def test_linux_triage_names_persistence_and_network(call, monkeypatch, features, named):
     await _indexed(call, "linux")

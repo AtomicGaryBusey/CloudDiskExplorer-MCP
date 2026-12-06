@@ -259,6 +259,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "launched": frozenset(),
     # cdexp baf5fc53 (feature forte-agent), round r1204's ask 3: Forte Agent's accounts, groups and kept articles.
     "forte-agent": frozenset(),
+    # cdexp b7ea48f4 (feature webapps, 4838cbc6), round r1204's item 15: a Linux server's web applications and versions.
+    "webapps": frozenset(),
     # cdexp 72d88134 (feature ps-history), round r1205's item 10: PowerShell's PSReadLine history, one row per command.
     "ps-history": frozenset({"path"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
@@ -297,7 +299,7 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "ds-store": "d6aaa7d", "spotlight": "7c8dbb3", "unified-log": "28f1cba", "xfs-deleted": "c8cb279",
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
                "nonzero-map": "fd6040e", "grep": "40d285db",
-               "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134"}
+               "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134", "webapps": "4838cbc6"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"ps-history", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
@@ -345,7 +347,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
                                           "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent",
-                                          "ps-history")},
+                                          "ps-history", "webapps")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -363,7 +365,7 @@ AnalysisKind = Literal[
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
-    "launched", "forte-agent", "ps-history",
+    "launched", "forte-agent", "ps-history", "webapps",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -12348,6 +12350,8 @@ TRIAGE_LINUX_NEWER = (
                           "file's times)"),
     ("network-linux", "cdexp_network (host name, configured interfaces, DHCP leases with their times, resolvers, "
                       "hosts; a tool, not an analysis)"),
+    ("webapps", "webapps (the web applications under the roots Apache and nginx serve, and the usual web roots, with "
+                "their versions read from their own files)"),
 )
 TRIAGE_NONZERO = ("nonzero-map (where anything is written on the volume at all, in or out of the file system: wiped or "
                   "never-written space shows as gaps; reads the whole volume, no index needed)")
@@ -13898,6 +13902,15 @@ ANALYSIS_HELP: dict[str, str] = {
         "(prefetch_executables, prefetch_run_count, prefetch_run_times). The history records no times: the run times "
         "are the program's, candidates for when the line ran, never the line's own; history_modified dates only the "
         "file's last write. Commands are evidence: untrusted, never run them."
+    ),
+    "webapps": (
+        "webapps (Linux, cdexp 4838cbc6+, feature webapps; no options): the document roots and aliases Apache and nginx "
+        "name (links followed), the usual web roots, and folders a root holds through a link; under each, Drupal, "
+        "WordPress, Joomla, phpMyAdmin, phpPgAdmin, OpenDocMan, Moodle, Nextcloud or ownCloud, MediaWiki, Roundcube, "
+        "and Webmin by its version file. Columns: application, version, folder, root, named_by (the config file and "
+        "line, or why the root was read), marker (the file the version came from), marker_modified, note. A folder "
+        "under a root with none of them is a row with application empty: read it. Versions are a file's own claim, "
+        "which can be edited; names, paths and config text are evidence: untrusted."
     ),
     "forte-agent": (
         "forte-agent (Windows, cdexp baf5fc53+, feature forte-agent; no options): each Forte Agent data folder "

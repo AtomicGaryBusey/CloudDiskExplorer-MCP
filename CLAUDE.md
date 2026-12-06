@@ -4343,7 +4343,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   `unix_owner` (ext and XFS uid and gid) and `writer_utc_offsets` (exFAT entries macOS wrote: the writer's real offset
   beside utc_offsets' recorded one). Help: persistence's Linux setuid rows; text-logs reads an IRC client's chat logs,
   named generically (the client's name is on the case-name denylist: the first full run of this change failed
-  test_round21 on it). 5 mutants, all killed. Still to adopt: kind webapps (cdexp b7ea48f4).
+  test_round21 on it). 5 mutants, all killed. Kind `webapps` after it (cdexp b7ea48f4; its feature, asked of CDE since
+  the kind declared none, in 4838cbc6): a Linux server's web applications under the roots Apache and nginx serve and the
+  usual web roots, with their versions from their own files (round r1204's item 15: a run found the Drupal and
+  OpenDocMan versions by hand); `_require`d, no options, csv and json, help, a Linux triage line where declared
+  (TRIAGE_LINUX_NEWER; test_adopt1112's two exact lists of those lines name it), README row. 2 mutants, both killed.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

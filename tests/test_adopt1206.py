@@ -50,3 +50,23 @@ def test_the_brief_keeps_unix_owner_and_writer_offsets():
 def test_the_fields_and_help_name_them():
     assert {"unix_owner", "writer_utc_offsets"} <= set(srv.EntryField.__args__)
     assert "setuid file" in srv.ANALYSIS_HELP["persistence"] and "IRC client's chat logs" in srv.ANALYSIS_HELP["text-logs"]
+
+
+# -- kind webapps (cdexp b7ea48f4, feature webapps from 4838cbc6; round r1204's item 15) --------------------------------
+async def test_webapps_runs_where_declared_and_takes_no_options(call, monkeypatch):
+    from test_round26 import _features, _post
+    posted = _post(monkeypatch)
+    _features(monkeypatch, ["webapps"])
+    await call("cdexp_run_analysis", disk="ext", volume="0", kind="webapps")
+    assert posted[-1][0][-1] == "webapps"
+    with pytest.raises(Exception, match="does not take"):
+        await call("cdexp_run_analysis", disk="ext", volume="0", kind="webapps", options={"path": "/var/www"})
+    _features(monkeypatch, [])
+    with pytest.raises(Exception, match="webapps"):
+        await call("cdexp_run_analysis", disk="ext", volume="0", kind="webapps")
+
+
+def test_webapps_has_help_formats_and_a_linux_triage_line():
+    assert srv.ANALYSIS_HELP["webapps"].startswith("webapps (Linux, cdexp 4838cbc6+, feature webapps")
+    assert srv.RESULT_FORMATS["webapps"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["webapps"] == frozenset()
+    assert any(feature == "webapps" for feature, _ in srv.TRIAGE_LINUX_NEWER) and "webapps" in srv.NEWER_KINDS
