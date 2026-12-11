@@ -103,6 +103,10 @@ per-user base had been uninstalled), `uv sync --frozen`; the servers running fro
 executable path first; doctor exit 0 (18 ok, 2 missing: az and aws; 1 warning: gcloud a .CMD); registration unchanged;
 after the owner's reconnect, server_info cdexp 17a5eb9a and mcp_server {tag mcp-stable-20261210, commit db3f508, dirty
 false}; an export verified (1 of 1). The swap test's trees and BASE were not touched.
+Windows 11 x64 (2026-12-11, the owner's decision by pop-up): both tags good; the servers running from mcp-stable stopped
+by executable path first; `uv sync --frozen`; doctor exit 0 (21 ok, 3 missing: az, aws, gcloud); registration unchanged
+(no export root); the live server's server_info mcp_server {tag mcp-stable-20261210, commit db3f508, dirty false}; an
+export (a separate run of the deployed server, its root outside AppData) verified, 1 of 1. Linux ARM64: asked.
 
 ### mcp-stable-20261204c: 81c87f3 (named 2026-12-04)
 

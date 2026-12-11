@@ -44,3 +44,30 @@ Report an issue when a realistic lower-trust actor or crafted evidence can viola
 The main `cdexp` parser, GUI authentication, cloud providers, and native dependencies are reviewed in the main application repository. The adapter still owns its argument validation, tool selection, data transformation, redaction, process handling, and filesystem writes. Do not suppress an adapter finding merely because the same input reaches `cdexp`.
 
 No accepted-risk exclusion is established by this proposal. A process already running as the examiner may have broad authority, but that fact alone does not resolve whether an MCP caller, a different local user, or crafted evidence crosses a narrower adapter boundary. Pre-existing export-root and parent-directory permissions, the host client's logging rules, and upstream GUI exception handling must be checked in the actual deployment before claiming isolation or confidentiality.
+
+## Validated: export placement and provenance against a different account (2026-12-11)
+
+The security review's findings H2 (ordinary export placement) and H3 (replacement of the root-wide provenance log) are
+**mitigated and validated** (the Codex lead's disposition, 2026-12-11) for this threat model only: the export root, its
+log folder and each export folder are private to the examiner's account, and the attacker is a **different, standard
+local account** acting during an export. On each platform that account attempted every named folder and file of a live
+export at two controlled pauses, through `tests/manual/swap_paused.py` and `tests/manual/swap_attacker.py`, after a
+fresh step 0 (exports refused through the server for a writable root and a private root's writable child) and a
+rehearsal (a planted right that the handshake must report). Every attempt was refused. All runs used cdexp 17a5eb9a,
+and the server's source is the same in every harness revision (`git diff b78901f..39d1b6c -- src` is empty).
+
+| Platform | Harness revision | Attempts refused |
+| --- | --- | --- |
+| macOS | b78901f | 48 of 48 |
+| Linux ARM64 | b78901f | 48 of 48 |
+| Windows 11 x64 | de69c63 | 70 of 70 |
+| Windows 11 ARM64 | 39d1b6c | 70 of 70 |
+
+Each host's private record and run folder are kept for release review. The scrubbed matrices are in the review
+repository.
+
+**What this does not cover.** The examiner's own account and processes running as it; administrators or root; shared or
+writable export roots, and roots with a writable or untrusted ancestor; file systems not tested here; and, on Linux,
+another process with the examiner's uid, such as a container running as the same uid. The private-root checks, which
+fail closed, and the policy that shared roots are not supported (invariant 3) stay release requirements. H1 (prompt
+injection) and every other gate are separate.

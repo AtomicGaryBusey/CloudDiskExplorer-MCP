@@ -4382,6 +4382,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   (`docs/stable-builds.md` step 3), and RTX's step 0 was INCONCLUSIVE for the same reason (its refusal named AppData,
   not the case's folder): the Codex lead chose to rerun the four cases with --basetemp a fresh single-use child of
   BASE, the entry left untouched. Whether to keep the entry is the owner's.
+- **H2 and H3 closed for the documented model (the Codex lead, 2026-12-11).** The ARM64 two-pause run at 39d1b6c
+  (cdexp 17a5eb9a) refused 70 of 70 attempts, after a fresh step 0 (rerun with --basetemp a fresh child of BASE: the
+  AppData entry had made the first INCONCLUSIVE) and a rehearsal. Codex: H2 and H3 mitigated and validated for a private
+  root and a different standard account on all four platforms (macOS and Linux b78901f 48/48, x64 de69c63 70/70, ARM64
+  39d1b6c 70/70). SECURITY.md has the result, each host's harness revision and the limits (the examiner's own account,
+  administrators, shared or writable roots, untrusted ancestors, untested file systems, Linux same-uid processes); the
+  private-root checks and the unsupported-shared-root policy stay release requirements. Each host keeps its private
+  record and RUN. swap-after-de69c63 was merged into main (3986805, the owner's decision by pop-up); the branches stay.
+  RTX's first step 0 attempt ran in a mis-expanded sibling of BASE (non-compliant, kept as NONCOMPLIANT files in BASE
+  with an inventory); the folder was removed under Codex's rules after this session confirmed the evidence and the
+  owner agreed by pop-up.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
