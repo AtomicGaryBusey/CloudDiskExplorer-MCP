@@ -72,6 +72,27 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261211b: be80dcf (named 2026-12-11)
+
+cdexp: `stable-20261211` (2f96828c3a7c5e182abf3f524c139cec81c4dd83), its signature verified here and on x64. be80dcf's
+src and tests are 0e801c2's (the commits since are documentation). The Codex lead cleared 0e801c2 as a stable
+candidate for the SHA-384 export delta (20261211T1645Z), SHA-384 manifest verification supported with cdexp 2eb00603
+or later: this build is the first to pair with one. Scoped, not a release decision; the H2/H3 limits still apply; any
+further change to output placement, manifest interpretation or the paired cdexp needs its own impact review.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 2f96828c, the checkout clean before and after) | 1 | 7,264 passed, 0 failed, 39 skipped (the live manifest-sha384 test ran) | 7 min 17 s |
+| Windows 11 x64 (CPython 3.13.14, a clean worktree at be80dcf and a clean cdexp test checkout at stable-20261211, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,216 passed, 0 failed, 87 skipped (the same platform set as 2aec959's; the live manifest-sha384 test ran); the same 7,303 collected | 25 min 40 s, alone |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+The four hosts' focused checks of 0e801c2 (with Cloud Disk Explorer (Mac) and the review repository): every host passed
+against both cdexp 17a5eb9a and 2eb00603, the manifest-sha384 test skipping against 17a5eb9a only.
+
+Has, since mcp-stable-20261211: SHA-384 (an exported file's re-hash, compared wherever the manifest has the column, a
+blank cell failing; the file records; cdexp_hash_range and cdexp_export_range), the hashset help's whole-row verdicts.
+
 ### mcp-stable-20261211: 2aec959 (named 2026-12-11)
 
 cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a). The Codex lead cleared 2aec959 with this cdexp as a
