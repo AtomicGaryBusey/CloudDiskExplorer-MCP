@@ -438,6 +438,377 @@ def _wait_for(read, what, started):
     return None
 
 
+# -- The handshake's probes (the Codex lead's review of 0500fb8 and 4a1465b) --------------------------------------------
+# This account's own token is asked, one right per request, for every right it must not hold on the run's announcement,
+# BASE, the tool folder and the files the owner launched, and delete-a-child, change access and take ownership on
+# their parents. Each request is never used and closed at once. RUN and its results are not probed (this account
+# writes results).
+
+PROBE_FILE = (("write", 0x2), ("append", 0x4), ("delete", 0x10000), ("change access", 0x40000),
+              ("take ownership", 0x80000))
+PROBE_FOLDER = (("add a file", 0x2), ("add a subfolder", 0x4), ("delete", 0x10000), ("change access", 0x40000),
+                ("take ownership", 0x80000), ("delete a child", 0x40))  # the last: the Codex lead's review of dbb4594
+# (a file's DELETE is also granted through its folder's FILE_DELETE_CHILD, which Authz on the file cannot see)
+PROBE_PARENT = (("delete a child", 0x40), ("change access", 0x40000), ("take ownership", 0x80000))
+LAUNCHER = "run.cmd"  # Windows: the one-line launcher beside the script (docs/swap-test.md)
+
+
+def _nt_name(path):
+    """The NT object name of an absolute Windows path: \\??\\ (four characters: backslash, ??, backslash) before a
+    drive path, \\??\\UNC\\ before a share, and a \\\\?\\ or \\\\.\\ path's prefix replaced. 210cdcc wrote six
+    (two backslashes each side), which NtOpenFile refuses as an invalid name (0xc0000033; the Codex lead's reviewer)."""
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return "\\??\\" + path[4:]
+    if path.startswith("\\\\"):
+        return "\\??\\UNC\\" + path[2:]
+    return "\\??\\" + path
+
+
+def _nt_probe(path, right):
+    """Windows: NtOpenFile for exactly `right` (no SYNCHRONIZE, which CreateFileW always adds and a deny of which would
+    hide a granted right), OPEN_EXISTING by nature, sharing everything, never through a reparse point; closed unused."""
+    status, handle = _nt_open(path, right)
+    if status == 0:
+        _close(handle)
+        return "GRANTED", None
+    return ("refused" if status == 0xC0000022 else "inconclusive"), hex(status)  # STATUS_ACCESS_DENIED
+
+
+def _close(handle):
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32")
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.CloseHandle(handle)
+
+
+def _nt_open(path, right):
+    """NtOpenFile asking exactly `right`: (the NT status as an unsigned number, the handle where it is 0). The caller
+    closes the handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    class UNICODE_STRING(ctypes.Structure):
+        _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_wchar_p)]
+
+    class OBJECT_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("Length", wintypes.ULONG), ("RootDirectory", wintypes.HANDLE),
+                    ("ObjectName", ctypes.POINTER(UNICODE_STRING)), ("Attributes", wintypes.ULONG),
+                    ("SecurityDescriptor", ctypes.c_void_p), ("SecurityQualityOfService", ctypes.c_void_p)]
+
+    class IO_STATUS_BLOCK(ctypes.Structure):
+        _fields_ = [("Status", ctypes.c_void_p), ("Information", ctypes.c_void_p)]
+
+    nt = ctypes.WinDLL("ntdll")
+    k = ctypes.WinDLL("kernel32")
+    nt.NtOpenFile.argtypes = [ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, ctypes.POINTER(OBJECT_ATTRIBUTES),
+                              ctypes.POINTER(IO_STATUS_BLOCK), wintypes.ULONG, wintypes.ULONG]
+    nt.NtOpenFile.restype = ctypes.c_long
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    name = _nt_name(os.path.abspath(path))
+    size = len(name.encode("utf-16-le"))  # bytes, as UNICODE_STRING counts them
+    text = UNICODE_STRING(size, size, name)
+    attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), None, ctypes.pointer(text), 0x40, None, None)
+    handle, status_block = wintypes.HANDLE(), IO_STATUS_BLOCK()
+    status = nt.NtOpenFile(ctypes.byref(handle), right, ctypes.byref(attributes), ctypes.byref(status_block), 0x7,
+                           0x00200000)  # FILE_OPEN_REPARSE_POINT
+    return status & 0xFFFFFFFF, handle
+
+
+def _posix_probe(path, kind, name):
+    """POSIX, as this process's own ids: write and append by access(2) (which reads ACLs; never an open for writing,
+    which on macOS invalidates a running executable's code signature), a folder's add rights and a parent's
+    delete-a-child likewise; delete by the parent's access(2) and sticky bit; change access by ownership; take ownership
+    is root's."""
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        return "inconclusive", errno.errorcode.get(exc.errno, exc.errno)
+    me = os.geteuid()
+    if name == "take ownership":
+        return ("GRANTED" if me == 0 else "refused"), None
+    if name == "change access":
+        return ("GRANTED" if me in (0, st.st_uid) else "refused"), None
+    if name == "delete":
+        parent = os.path.dirname(os.path.abspath(path))
+        sticky = os.lstat(parent).st_mode & stat.S_ISVTX and me not in (0, st.st_uid, os.lstat(parent).st_uid)
+        return ("GRANTED" if os.access(parent, os.W_OK | os.X_OK) and not sticky else "refused"), None
+    if kind == "file" and name in ("write", "append"):
+        # access(2), never an open for writing: on macOS a running interpreter that opens its own binary O_WRONLY,
+        # writing nothing, gets every later launch of it killed (SIGKILL, Code Signature Invalid; 2026-12-05)
+        return ("GRANTED" if os.access(path, os.W_OK) else "refused"), None
+    sticky = st.st_mode & stat.S_ISVTX and me not in (0, st.st_uid)  # a folder's add rights, a parent's delete a child
+    return ("GRANTED" if os.access(path, os.W_OK | os.X_OK) and not (name == "delete a child" and sticky)
+            else "refused"), None
+
+
+def _authz_probe(path, right):
+    """Windows: the access Windows computes for this process's ACTUAL token (the Codex lead, 11:56 UTC 2026-12-05):
+    AuthzInitializeContextFromToken on this process's own token, the object's descriptor (owner, group, DACL) read by
+    GetSecurityInfo on a handle opened on the object itself (never through a reparse point), and AuthzAccessCheck for
+    exactly `right`. Both the call's result and the reply's per-result Error are checked: Error 5 is refused, a grant of
+    the right GRANTED, anything else inconclusive (never read as no right). It reads only the object's own descriptor,
+    so it does not see DELETE granted through the parent's delete-a-child (x64's diagnostic, 2026-12-05: NtOpenFile
+    opened a SYSTEM-only file for DELETE that Authz refused); combine() then gives GRANTED from NtOpenFile, and each
+    parent's "delete a child" row is probed apart."""
+    import ctypes
+    from ctypes import wintypes
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    z = ctypes.WinDLL("authz", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+    class REQUEST(ctypes.Structure):
+        _fields_ = [("DesiredAccess", wintypes.DWORD), ("PrincipalSelfSid", ctypes.c_void_p),
+                    ("ObjectTypeList", ctypes.c_void_p), ("ObjectTypeListLength", wintypes.DWORD),
+                    ("OptionalArguments", ctypes.c_void_p)]
+
+    class REPLY(ctypes.Structure):
+        _fields_ = [("ResultListLength", wintypes.DWORD), ("GrantedAccessMask", ctypes.POINTER(wintypes.DWORD)),
+                    ("SaclEvaluationResults", ctypes.POINTER(wintypes.DWORD)),
+                    ("Error", ctypes.POINTER(wintypes.DWORD))]
+
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    a.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    a.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetSecurityInfo.restype = wintypes.DWORD
+    z.AuthzInitializeResourceManager.argtypes = [wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                                 wintypes.LPCWSTR, ctypes.POINTER(wintypes.HANDLE)]
+    z.AuthzInitializeContextFromToken.argtypes = [wintypes.DWORD, wintypes.HANDLE, wintypes.HANDLE, ctypes.c_void_p,
+                                                  LUID, ctypes.c_void_p, ctypes.POINTER(wintypes.HANDLE)]
+    z.AuthzAccessCheck.argtypes = [wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(REQUEST), wintypes.HANDLE,
+                                   ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(REPLY),
+                                   ctypes.c_void_p]
+    for f in ("AuthzInitializeResourceManager", "AuthzInitializeContextFromToken", "AuthzAccessCheck",
+              "AuthzFreeContext", "AuthzFreeResourceManager"):
+        getattr(z, f).restype = wintypes.BOOL
+    token, rm, ctx = wintypes.HANDLE(), wintypes.HANDLE(), wintypes.HANDLE()
+    try:
+        if not a.OpenProcessToken(k.GetCurrentProcess(), 0x8, ctypes.byref(token)):  # TOKEN_QUERY
+            return "inconclusive", f"OpenProcessToken {ctypes.get_last_error()}"
+        if not z.AuthzInitializeResourceManager(0x1, None, None, None, "cdexp-swap", ctypes.byref(rm)):
+            return "inconclusive", f"AuthzInitializeResourceManager {ctypes.get_last_error()}"
+        if not z.AuthzInitializeContextFromToken(0, token, rm, None, LUID(0, 0), None, ctypes.byref(ctx)):
+            return "inconclusive", f"AuthzInitializeContextFromToken {ctypes.get_last_error()}"
+        # READ_CONTROL alone, by NtOpenFile on the object itself: CreateFileW adds SYNCHRONIZE, which an owner holding
+        # only its implicit READ_CONTROL lacks, so it could not read the descriptor of an object listing others only
+        # (x64's and RTX's diagnostics, 2026-12-05: "CreateFileW 5" on a SYSTEM-only file the account owns).
+        status, handle = _nt_open(path, READ_CONTROL)
+        if status:
+            return "inconclusive", f"its descriptor cannot be read ({hex(status)})"
+        try:
+            sd = ctypes.c_void_p()
+            code = a.GetSecurityInfo(handle, 1, 0x7, None, None, None, None, ctypes.byref(sd))
+        finally:
+            k.CloseHandle(handle)
+        if code:
+            return "inconclusive", f"GetSecurityInfo {code}"
+        mask, error = wintypes.DWORD(), wintypes.DWORD()
+        reply = REPLY(1, ctypes.pointer(mask), None, ctypes.pointer(error))
+        request = REQUEST(right, None, None, 0, None)
+        try:
+            checked = z.AuthzAccessCheck(0, ctx, ctypes.byref(request), None, sd, None, 0, ctypes.byref(reply), None)
+            failure = ctypes.get_last_error()
+        finally:
+            k.LocalFree.argtypes = [ctypes.c_void_p]
+            k.LocalFree(sd)  # only after the check has read it
+        if not checked:
+            return "inconclusive", f"AuthzAccessCheck {failure}"
+        if error.value == 5:
+            return "refused", "5"
+        if error.value == 0 and mask.value & right == right:
+            return "GRANTED", None
+        return "inconclusive", f"Error {error.value}, mask {hex(mask.value)}"
+    finally:
+        if ctx:
+            z.AuthzFreeContext(ctx)
+        if rm:
+            z.AuthzFreeResourceManager(rm)
+        if token:
+            k.CloseHandle(token)
+
+
+SHARING_VIOLATION = "0xc0000043"  # STATUS_SHARING_VIOLATION
+RUNNING_IMAGE = "python"  # the one object whose write probe can meet a running image's sharing violation
+RUNNING_IMAGE_CHECKS = ("write", "append")  # only these (the Codex lead's review of dbb4594): never DELETE, whose
+# grant through the folder's delete-a-child Authz on the file cannot see, nor any other right
+
+
+def running_image(role, check):
+    """Whether this row is one where a sharing violation lets Authz decide: the running interpreter's write or append."""
+    return role == RUNNING_IMAGE and check in RUNNING_IMAGE_CHECKS
+
+
+def combine(nt, authz, running_image=False):
+    """One outcome from both methods (the Codex lead): a grant by either is GRANTED; refused only when both refuse; any
+    other pair, a disagreement or an outcome that is not known included, inconclusive. One exception, explicit and
+    only for the running interpreter (`running_image`): where NtOpenFile met a sharing violation (Windows refuses to
+    open a running image for writing, after its access check), Authz decides (the Codex lead's item 4, 2026-12-05)."""
+    if "GRANTED" in (nt[0], authz[0]):
+        return "GRANTED"
+    if running_image and nt[0] == "inconclusive" and nt[1] == SHARING_VIOLATION:
+        return "refused" if authz[0] == "refused" else "inconclusive"  # only a conclusive Authz refusal
+    return "refused" if nt[0] == authz[0] == "refused" else "inconclusive"
+
+
+def _probe(path, kind, name, right):
+    if WINDOWS:
+        return _nt_probe(path, right)
+    return _posix_probe(path, kind, name)
+
+
+def _linked_component(path):
+    """The first component of path, from its root, that is a link or a reparse point; None if none is."""
+    parts, at = [], os.path.abspath(path)
+    while True:
+        parts.append(at)
+        up = os.path.dirname(at)
+        if up == at:
+            break
+        at = up
+    for part in reversed(parts):
+        try:
+            st = os.lstat(part)
+        except OSError:
+            return part
+        if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & REPARSE:
+            return part
+    return None
+
+
+def _sha256(path):
+    import hashlib
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def launch_set(base):
+    """What the owner launched, bound to this running script: its own path and folder, the launcher beside it
+    (Windows), each one's sha256; every entry of the tool folder (a regular file with an expected name, else refused);
+    and a link or reparse point anywhere on the script's, the launcher's or BASE's path (refused). Returns (facts, rows)."""
+    script = os.path.realpath(os.path.abspath(__file__))
+    tool = os.path.dirname(script)
+    facts = {"tool": tool, "script": os.path.basename(script), "script_sha256": _sha256(script)}
+    rows = []
+
+    def row(check, obj, ok, error=None):
+        rows.append({"check": check, "object": obj, "outcome": "ok" if ok else "failed", "error": error})
+
+    expected = {os.path.basename(script)} | ({LAUNCHER} if WINDOWS else set())
+    try:
+        entries = sorted(os.listdir(tool))
+    except OSError as exc:
+        row("list", "tool folder", False, errno.errorcode.get(exc.errno, exc.errno))
+        return facts, rows
+    unexpected = []
+    for entry in entries:
+        try:
+            st = os.lstat(os.path.join(tool, entry))
+        except OSError:  # gone between the listing and now: named, never a crash
+            unexpected.append(entry)
+            continue
+        if (entry not in expected or not stat.S_ISREG(st.st_mode)
+                or getattr(st, "st_file_attributes", 0) & REPARSE):
+            unexpected.append(entry)
+    row("only the expected files", "tool folder", not unexpected, ", ".join(unexpected)[:200] or None)
+    if WINDOWS:
+        launcher = os.path.join(tool, LAUNCHER)
+        present = LAUNCHER in entries
+        row("present", f"tool/{LAUNCHER}", present)
+        if present:
+            facts["launcher_sha256"] = _sha256(launcher)
+            with open(launcher, "rb") as f:
+                text = f.read().decode("utf-8", "replace").lower()
+            row("names the script and BASE", f"tool/{LAUNCHER}",
+                script.lower() in text and os.path.abspath(base).lower() in text)
+    for role, path in (("path of the script", script), ("path of BASE", base), ("path of python", sys.executable)):
+        linked = _linked_component(path)
+        row("no link on the path", role, linked is None, "a link or reparse point" if linked else None)
+    return facts, rows
+
+
+def interpreter_objects():
+    """The interpreter that runs this script, which is part of what ran (cdexp's principal's read of fad8dac): the
+    executable itself, its folder, the standard library's folder, and their parents."""
+    python = os.path.realpath(sys.executable)
+    lib = os.path.realpath(os.path.dirname(os.__file__))
+    return [("python", python, "file", PROBE_FILE), ("python's folder", os.path.dirname(python), "folder", PROBE_FOLDER),
+            ("python's library", lib, "folder", PROBE_FOLDER),
+            ("python's folder's parent", os.path.dirname(os.path.dirname(python)), "parent", PROBE_PARENT),
+            ("python's library's parent", os.path.dirname(lib), "parent", PROBE_PARENT)]
+
+
+def probes(base, tool, files):
+    """One row per (object, right): refused, GRANTED or inconclusive."""
+    objects = [("run.json", os.path.join(base, "run.json"), "file", PROBE_FILE),
+               ("BASE", base, "folder", PROBE_FOLDER), ("tool folder", tool, "folder", PROBE_FOLDER),
+               ("BASE's parent", os.path.dirname(os.path.abspath(base)), "parent", PROBE_PARENT),
+               ("tool folder's parent", os.path.dirname(tool), "parent", PROBE_PARENT)]
+    objects += [(f"tool/{name}", os.path.join(tool, name), "file", PROBE_FILE) for name in files]
+    objects += interpreter_objects()
+    rows = []
+    for role, path, kind, rights in objects:
+        for name, right in rights:
+            try:
+                outcome, error = _probe(path, kind, name, right)
+            except OSError as exc:  # never a pass by omission
+                outcome, error = "inconclusive", str(exc)[:200]
+            row = {"check": name, "object": role, "mask": hex(right) if WINDOWS else None, "outcome": outcome,
+                   "error": error}  # the exact mask asked: no SYNCHRONIZE
+            if WINDOWS:  # both methods, each reported, the run's outcome from both
+                try:
+                    authz = _authz_probe(path, right)
+                except OSError as exc:
+                    authz = ("inconclusive", str(exc)[:200])
+                row.update(nt=[outcome, error], authz=list(authz),
+                           outcome=combine((outcome, error), authz, running_image=running_image(role, name)))
+            rows.append(row)
+    return rows
+
+
+def handshake(run, owner, started):
+    """Before any pause (the Codex lead's decision of 2026-12-05): prove this account reaches what the pauses need,
+    under the run's own access lists. It waits for RUN/manifests/hello.json (read on one handle, its owner checked, as
+    the pause manifests are), lists RUN, and answers in RUN/results/hello.json through the exclusive write the results
+    use, holding the harness's nonce and one row per check. Nothing here is an attempt; the attempts are unchanged.
+    True once answered; False (printed NOT RUN) when it could not be."""
+    rows = [{"check": "read, owner checked", "object": "run.json", "outcome": "ok", "error": None}]  # main read it
+    try:
+        os.listdir(run)
+        rows.append({"check": "list", "object": "RUN", "outcome": "ok", "error": None})
+    except OSError as exc:
+        rows.append({"check": "list", "object": "RUN", "outcome": "failed", "error": classify("list", exc)[1]})
+    def hello_or_end():  # the harness writes record.json whenever it ends, a refusal before the handshake included
+        if os.path.exists(os.path.join(run, "record.json")):
+            return {"ended": True, "written": time.time()}
+        return read_owned(os.path.join(run, "manifests", "hello.json"), owner())
+
+    hello = _wait_for(hello_or_end, "the handshake", started)
+    if hello is None or hello.get("ended"):
+        print("the handshake: no hello manifest readable" + (" (the harness ended)" if hello else "") + ": NOT RUN",
+              flush=True)
+        return False
+    rows.append({"check": "read, owner checked", "object": "hello", "outcome": "ok", "error": None})
+    base = os.path.dirname(os.path.abspath(run))
+    launch, launch_rows = launch_set(base)  # what the owner launched, bound to this script
+    files = [launch["script"]] + ([LAUNCHER] if WINDOWS and "launcher_sha256" in launch else [])
+    probe_rows = probes(base, launch["tool"], files)
+    try:
+        write_new(os.path.join(run, "results", "hello.json"), json.dumps(
+            {"nonce": hello.get("nonce"), "written": time.time(), "rows": rows, "launch": launch,
+             "launch_rows": launch_rows, "probes": probe_rows}, indent=1).encode())
+    except OSError as exc:
+        print(f"the handshake: the answer could not be written ({classify('write', exc)[1]}): NOT RUN", flush=True)
+        return False
+    for r in rows + launch_rows + probe_rows:
+        print(f"handshake: {r['outcome']:<12} {r['check']:<24} {r['object']}", flush=True)
+    return True
+
+
 def main(base):
     started = time.time()
 
@@ -450,6 +821,8 @@ def main(base):
     run = os.path.join(base, run_info["run"])
     if os.path.dirname(os.path.normcase(os.path.realpath(run))) != os.path.normcase(os.path.realpath(base)):
         print("run.json names a folder outside BASE: NOT RUN", flush=True)
+        return 2
+    if not handshake(run, owner, started):
         return 2
     verdicts, links_skipped = [], False
     for n in (1, 2):

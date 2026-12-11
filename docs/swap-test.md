@@ -71,25 +71,76 @@ and the marker), or it is not used.
    folder made under a writable parent before the refusal, fixed in 81c87f3. Step 0 is this command now.)
 1. **Engineer:** make a folder of your own for the attacker script, failing if the name is taken (macOS:
    `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
-   `C:\Users\Public\cdexp-swap-tool`, made new), and copy `tests/manual/swap_attacker.py` into it. Send the owner the
-   step 3 command with the paths filled in.
-2. **Owner:** make the account, named `cdexptest`.
-3. **Owner:** run the one command, in the foreground (never with a trailing `&`), and only after the engineer says
-   the harness is not running yet: the attacker acts only on a run started after it (the Mac's repeat of 2026-12-05
-   lost its first try to a backgrounded `sudo` stopped at its password prompt, which began the attacker after the
-   run). On macOS and Linux, run `sudo -v` first so no prompt comes. It waits up to 30 minutes for the engineer's
-   harness:
-   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Linux: `sudo -u cdexptest /usr/bin/python3 -I -u /tmp/cdexp-swap-tool/swap_attacker.py /tmp/cdexp-swap > /tmp/swap-attacker.txt 2>&1`
-   - Windows: `runas /user:cdexptest "cmd /c PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\cdexp-swap-tool\swap-attacker.txt 2>&1"`
-     (PYTHON: the full path of a Python the account can run; runas asks for the new account's password and gives no
-     console, so the output goes to the file.)
-4. **Engineer:** within those 30 minutes, run
+   `C:\Users\Public\cdexp-swap-tool`, made new), and put in it the commit's own bytes of `tests/manual/swap_attacker.py`
+   from `git show COMMIT:tests/manual/swap_attacker.py` (a checkout can differ: Git for Windows' autocrlf, x64
+   2026-12-05). Record its sha256. Windows: protect the folder so the second account can only read and run
+   (`icacls DIR /inheritance:r /grant:r "YOU:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   "*S-1-5-32-545:(OI)(CI)RX"`: Public's inherited list gives every interactive account Modify), and write the
+   one-line launcher `run.cmd` there, so no command is pasted across lines:
+   `@PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\Documents\swap-attacker.txt 2>&1`
+   (PYTHON: the full path of an all-users Python the account can run). Record its sha256 and the folder's SDDL.
+2. **Owner:** make the account, named `cdexptest`, a standard user (Windows: `net user cdexptest * /add` from an
+   administrator prompt). On Linux, check first that its uid is not one a running container uses. **Engineer:**
+   check that no process of that account is running.
+3. **The rehearsal (the gate's positive control, the Codex lead's review of 0500fb8).** The owner starts the attacker as
+   below; the engineer runs `SWAP_RUN=1 SWAP_REHEARSE=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s
+   tests/manual/swap_paused.py`. It makes a run, gives the second account one forbidden right on run.json (Windows
+   WRITE_DAC; POSIX write), and requires the handshake to come back FAIL and its answer to be whole (the nonce, the handshake rows, the launch, tool and script binding, every expected probe row well formed) with exactly that probe GRANTED and every other refused (`rehearsal_verdict`; an answer holding only the planted row is INCONCLUSIVE); it then
+   removes run.json and writes `BASE/rehearsal.json` (`REHEARSAL: PASS`; private: it names cdexp's checkout) and `BASE/rehearsal-matrix.json` (scrubbed: commits, verdict, the planted and granted rows and every authenticated probe row, for the review repository). On Windows the plant adds read and WRITE_DAC to the second account's entry on run.json (`/grant`, never `/grant:r`, which would take its read away). The real run refuses to start without a
+   passing rehearsal of the same commits, platform and clean tree from the last day. The owner then starts the
+   attacker again for step 4.
+   - macOS: `sudo -u cdexptest /usr/bin/python3 -I -u /Users/Shared/cdexp-swap-tool/swap_attacker.py /Users/Shared/cdexp-swap 2>&1 | tee /tmp/swap-attacker.txt`
+   - Linux: the same with `/tmp/cdexp-swap-tool` and `/tmp/cdexp-swap`
+   - Windows: `runas /user:cdexptest C:\Users\Public\cdexp-swap-tool\run.cmd` (a window opens and stays blank while
+     it waits; the engineer sees it start: the output file owned by cdexptest, and a python.exe of that account whose
+     command line names swap_attacker.py)
+
+   Always in the foreground (never with a trailing `&`), after `sudo -v` on macOS and Linux, and before the engineer
+   starts the harness: the attacker acts only on a run started after it.
+4. **Engineer:** with the attacker started again, within 30 minutes, run
    `SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
-   (with cdexp's test checkout set, as for the suite). It pauses twice, then prints RESULT and the record's path.
-5. **Engineer:** send the MCP principal `RUN/record.json`, the attacker's output file and the harness's output. On
-   FAIL or INCONCLUSIVE leave RUN in place until the principal has seen it.
-6. **Owner:** delete the account. **Engineer:** delete the copied script; delete RUN only after the MCP principal has
+   (with cdexp's test checkout set, as for the suite; `SWAP_TOOL` if the tool folder is elsewhere). Before any export
+   the attacker, under its own token, answers a handshake within 60 s (a hello manifest with a 256-bit nonce): it reads
+   run.json and the manifest with their owners checked and lists RUN; it binds to what was launched (its own path and
+   folder, the sha256 of its own bytes, which must be the commit's (`git show`), the launcher beside it on Windows,
+   naming the script and BASE, every tool-folder entry an expected regular file, no link or reparse point anywhere
+   on the script's or BASE's path); and it asks, one right per request and never using it, for every right it must
+   not hold: write, append, delete, change access and take ownership on run.json, the script and the launcher; add a
+   file, add a subfolder, delete, change access and take ownership on BASE and the tool folder; delete a child,
+   change access and take ownership on their parents (Windows: NtOpenFile with exactly that mask, no SYNCHRONIZE,
+   which CreateFileW adds and a deny of which would hide a granted right), and on Windows also Authz from its own process
+token (AuthzInitializeContextFromToken; AuthzAccessCheck for that one bit against the descriptor read on a handle to
+the object itself, its result and per-result error checked). Both are reported per row; a grant by either fails the
+run, and a refusal needs both. One exception: where NtOpenFile meets a sharing violation on the running interpreter
+(Windows refuses to open a running image for writing, after its access check), a conclusive Authz refusal decides
+that row: for write and append only, never DELETE (a file's DELETE is also granted through its folder's
+delete-a-child, which Authz on the file cannot see). Every protected folder (BASE, the tool folder, python's folder and
+library) is probed for delete-a-child itself, besides its parent. The
+harness checks every row field by field (each method's outcome and code, the mask, and the outcome recomputed from
+both) and reads anything else as INCONCLUSIVE. A real run will not start while BASE/run.json grants anyone else more
+than read (a killed rehearsal leaves its planted right there): check it and remove it first. Any right granted is FAIL, anything but a
+   refusal INCONCLUSIVE; either is NOT RUN, nothing exported. The harness's Authz model of the account's rights is
+   recorded as diagnostics only. Then it pauses twice and prints RESULT and the record's path. BASE is refused, too,
+   when its parent lets anyone but the owner, SYSTEM or Administrators remove, rename or re-own what it holds. The
+   harness's verdict is the one of record; the attacker's printed verdict sits in a file other accounts may change.
+   The run removes BASE/run.json as it ends, where it names this run, so BASE ends as it began; matrix.json carries
+   the handshake's rows and every authenticated probe row (codes only), as the rehearsal's matrix does.
+5. **Engineer:** send the MCP principal `RUN/record.json`'s sha256, matrix.json, the attacker's output file and the
+   harness's output. On FAIL, INCONCLUSIVE or NOT RUN leave RUN in place until the principal has seen it.
+6. **Owner:** delete the account. **Engineer:** delete the tool folder; delete RUN only after the MCP principal has
    confirmed having record.json and matrix.json (links and junctions first, without following them).
+
+Never test a right by opening an executable for writing on POSIX, even writing nothing: on macOS a running
+interpreter that opened its own binary O_WRONLY got every later launch of that binary killed (SIGKILL, Code Signature
+Invalid) for about 30 s (2026-12-05: the interpreter probe, run by the unit tests as the binary's owner, took down
+miniconda's python3.13 and everything using it until the opens stopped). The probes ask by access(2) on POSIX and by
+handle opens on Windows; a test fails on any write flag.
+
+A stand-in run (the owner's own account playing the second one) cannot rehearse access faults: every right is its
+own. The Windows attempt of 2026-12-05 found two from a real second account (run.json unreadable to it; results
+unreadable to the harness); the rights check and the handshake now find such faults in under a minute. Windows'
+C:\Users\Public grants INTERACTIVE add-file and add-subfolder on itself, and modify and delete-a-child only to what it
+holds (inherit-only), so an existing BASE or tool folder there cannot be removed or renamed through it (x64's listing
+of 2026-12-05).
 
 A platform where the paused test cannot be run safely is reported as "not run", with the reason.
