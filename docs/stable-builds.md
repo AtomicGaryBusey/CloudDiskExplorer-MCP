@@ -109,7 +109,11 @@ owner's reconnect, server_info mcp_server {tag mcp-stable-20261211, commit 2aec9
 executable path; `uv sync --frozen` (opentelemetry-api to 1.46.1, the only change); doctor exit 0 (21 ok, 3 missing:
 az, aws, gcloud); registration unchanged; server_info mcp_server {tag mcp-stable-20261211, commit 2aec959, dirty false},
 live and in a fresh start; an export (a separate run of the deployed server, its root outside AppData) verified, 1 of 1.
-The swap worktree untouched. Linux ARM64: asked.
+The swap worktree untouched. Linux ARM64 (ZGX): the tag good; `uv sync --frozen` (opentelemetry-api to 1.46.1); doctor
+22 ok, 2 missing (aws, gcloud); registration unchanged (the export root the owner chose); 20261210 never went live,
+the owner's reconnect went straight to 20261211; server_info mcp_server {tag mcp-stable-20261211, commit 2aec959, dirty
+false}, one server process; an export of a fixture's /etc (2 of 2 verified, the folder held by cdexp, files 0600 and
+folders 0700), its logs in the folder and the root's; the fixture removed from cdexp's saved sources after.
 
 ### mcp-stable-20261210: db3f508 (named 2026-12-10)
 
