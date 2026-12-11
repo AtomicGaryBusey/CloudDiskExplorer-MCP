@@ -97,6 +97,13 @@ offers compared as the volume's file system compares names, Defender's scan stor
 unseen cdexp_flagged check no longer counting its calls as given, and the swap test's step 0 through the server (test
 code). The cdexp features it adopts are gated, so against stable-20261204c they are refused or left out as before.
 
+Deployed: Windows 11 ARM64 (RTX, 2026-12-10, the owner's decision by pop-up): both tags' signatures good; cdexp's venv
+rebuilt from requirements.lock with hashes and wheels only, on the all-users python.org 3.13.17 ARM64 (the old venv's
+per-user base had been uninstalled), `uv sync --frozen`; the servers running from the stable checkouts stopped by
+executable path first; doctor exit 0 (18 ok, 2 missing: az and aws; 1 warning: gcloud a .CMD); registration unchanged;
+after the owner's reconnect, server_info cdexp 17a5eb9a and mcp_server {tag mcp-stable-20261210, commit db3f508, dirty
+false}; an export verified (1 of 1). The swap test's trees and BASE were not touched.
+
 ### mcp-stable-20261204c: 81c87f3 (named 2026-12-04)
 
 cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a), its signature verified before the runs. Each run's
