@@ -4578,8 +4578,14 @@ _offer_files: dict[tuple[Any, Any, str], dict[str, bool] | None] = {}
 _offer_exact: set[tuple[Any, Any, str]] = set()
 
 
+# cdexp dde9096a: ZFS tells names apart by case by default; a dataset made with casesensitivity insensitive or mixed
+# folds them, and cdexp does not give that property yet (CDE 2026-12-10), so a run there naming a file in another case
+# covers no offer: an offer too many, never one lost.
+CASE_SENSITIVE_FS = (*LINUX_FS, "zfs")
+
+
 async def _case_sensitive(disk: Any, volume: Any) -> bool:
-    return str(await _fs_type(disk, volume) or "").startswith(LINUX_FS)
+    return str(await _fs_type(disk, volume) or "").startswith(CASE_SENSITIVE_FS)
 
 
 def _folded_path(path: Any, exact: bool = False) -> str:
@@ -5799,9 +5805,11 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
 # are listed on NTFS (records not in use), FAT, exFAT, ReFS (node slack) and UDF (identifiers), and in some archives.
 # cdexp 511e61a reads ReiserFS 3.6 (its fs_type "reiserfs") live tree only: no deleted items, no journal; 33dd47b
 # F2FS ("f2fs") too, and neither its compressed files nor fscrypt names and contents (listed as stored, with a note).
-# cdexp 45912b9: EROFS, read-only, so no deleted files at all.
-NO_DELETED_FS = frozenset({"ext", "xfs", "iso9660", "hfs", "apfs", "reiserfs", "f2fs", "erofs"})
-NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+, APFS, ReiserFS 3.6, F2FS or EROFS) "
+# cdexp 45912b9: EROFS, read-only, so no deleted files at all. cdexp dde9096a (feature zfs): a ZFS pool's datasets
+# and snapshots, live entries only (no freed-dnode or older-txg recovery yet, CDE 2026-12-10).
+NO_DELETED_FS = frozenset({"ext", "xfs", "iso9660", "hfs", "apfs", "reiserfs", "f2fs", "erofs", "zfs"})
+NO_DELETED_NOTE = ("cdexp's index of this file system (ext, XFS, ISO 9660, HFS+, APFS, ReiserFS 3.6, F2FS, EROFS or "
+                   "ZFS) "
                    "lists live entries only: "
                    "deleted entries are not looked for here, so 0 matches says nothing about deleted files. Search "
                    "the raw bytes with cdexp_search_bytes")
@@ -14721,7 +14729,7 @@ NONZERO_LIVE_COST_NOTE = ("live needs the volume's index, and its first use on a
 # no live_note). Without the feature nothing changes: a cdexp from 382a1f8 to before 50f94aa places APFS files and
 # cannot say so, and is treated as one that does not, so the note claims no version: only that this server cannot tell.
 # summary.live_not_available still decides wherever cdexp gives it.
-NO_FILE_PLACES = frozenset({"apfs"})
+NO_FILE_PLACES = frozenset({"apfs", "zfs"})  # cdexp dde9096a: ZFS gives no runs (its blocks are compressed and checksummed)
 APFS_EXTENTS_FEATURE = "apfs-extents"
 FAT_FOLDERS_FEATURE = "fat-folders-live"  # cdexp 56881b9: FAT and exFAT folders' own clusters count as live
 NONZERO_LIVE_UNPLACED_NOTE = ("live_note: this volume's file system is APFS, this cdexp does not declare apfs-extents "
@@ -14734,8 +14742,10 @@ NONZERO_LIVE_UNPLACED_NOTE = ("live_note: this volume's file system is APFS, thi
 
 async def _no_file_places(fs_type: Any) -> bool:
     """Whether fs_type is a file system this cdexp is not known to place files on: APFS (NO_FILE_PLACES) unless cdexp
-    declares apfs-extents (features not read: not declared)."""
-    return fs_type in NO_FILE_PLACES and not await _declared(APFS_EXTENTS_FEATURE)
+    declares apfs-extents (features not read: not declared), and ZFS always (cdexp gives its files no runs)."""
+    if fs_type not in NO_FILE_PLACES:
+        return False
+    return fs_type != "apfs" or not await _declared(APFS_EXTENTS_FEATURE)
 
 
 def _nonzero_live_numbers(summary: Any) -> dict[str, int] | None:
@@ -14820,8 +14830,9 @@ async def _root_short(answer: dict[str, Any]) -> bool:
     return any(count is None or count > 0 for count in counts)
 
 
-# File systems where two files can share extents (APFS clones, Btrfs and XFS reflinks, ReFS block clones).
-SHARED_EXTENT_FS = frozenset({"apfs", "btrfs", "xfs", "refs"})
+# File systems where two files can share extents (APFS clones, Btrfs and XFS reflinks, ReFS block clones, ZFS clones
+# and snapshots, cdexp dde9096a).
+SHARED_EXTENT_FS = frozenset({"apfs", "btrfs", "xfs", "refs", "zfs"})
 
 
 async def _shares_extents(disk: str, volume: str) -> bool:
@@ -18698,8 +18709,9 @@ async def _live_unplaced_note(disk: Any, volume: Any, summary: Any) -> dict[str,
     """NONZERO_LIVE_UNPLACED_NOTE for a map run with live (live_bytes in its summary) on a volume this cdexp is not
     known to place files on (_no_file_places), whose summary lacks live_not_available; {} otherwise, or on an error."""
     try:
-        if isinstance(summary, dict) and "live_bytes" in summary and "live_not_available" not in summary \
-                and await _no_file_places(await _fs_type(disk, volume)):
+        fs_type = await _fs_type(disk, volume) if isinstance(summary, dict) and "live_bytes" in summary \
+            and "live_not_available" not in summary else None
+        if fs_type == "apfs" and await _no_file_places(fs_type):  # the note's words are APFS's
             return {"live_note": NONZERO_LIVE_UNPLACED_NOTE}
     except Exception:  # noqa: BLE001 - a note only
         pass

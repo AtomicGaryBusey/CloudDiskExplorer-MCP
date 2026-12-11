@@ -4354,6 +4354,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   (TRIAGE_LINUX_NEWER; test_adopt1112's two exact lists of those lines name it), README row. 2 mutants, both killed.
   cdexp 95f8e4cb flagged two output-only changes: persistence-setuid (named in persistence's help) and text-logs'
   IRC-log flag (not named: its name holds the client's, on the case-name denylist). Neither gates anything here.
+- **ZFS (2026-12-10; cdexp dde9096a, feature zfs; `tests/test_zfs.py`; 6 mutants, all killed).** A ZFS pool's datasets
+  and snapshots are volumes `PART:zfsID`, fs_type "zfs". It joins NO_DELETED_FS (live entries only: cdexp recovers no
+  freed dnodes or older txgs yet; NO_DELETED_NOTE names it), SHARED_EXTENT_FS (clones and snapshots share blocks, so a
+  whole-volume side's excludes take nothing off) and NO_FILE_PLACES (no runs: `_no_file_places` is always true for it,
+  whatever apfs-extents says; NONZERO_LIVE_UNPLACED_NOTE, whose words are APFS's, is given on APFS only). Names are
+  compared as written (`CASE_SENSITIVE_FS`, LINUX_FS plus zfs; not LINUX_FS itself, which also drives Linux-only checks):
+  a dataset made case-insensitive folds names, which cdexp does not report yet, so a run there naming a file in another
+  case covers no offer (an offer too many, never one lost). cdexp e1d62c33 (each GPT partition one sector larger):
+  nothing here keeps a volume's size across a cdexp restart. Not done: a Linux root on ZFS gets no Linux checks
+  (packages, /etc doubts): LINUX_FS does not name zfs, since ZFS is as often FreeBSD's or a NAS's.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
