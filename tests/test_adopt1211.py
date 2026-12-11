@@ -57,3 +57,12 @@ async def test_a_file_record_carries_the_manifests_sha384(tmp_path, monkeypatch)
 
 def test_a_sha384_cell_is_never_cut():
     assert srv._keep_cell("sha384", "not hex at all") and srv._keep_cell("contents_sha384", "not hex at all")
+
+
+async def test_hash_range_gives_sha384_and_hash_ranges_keeps_its_page(call):
+    from test_tools import FLOPPY, FLOPPY_SIZE
+    one = await call("cdexp_hash_range", disk="hidden", volume=FLOPPY, offset=str(FLOPPY_SIZE - 10), length=10)
+    assert len(one["sha384"]) == 96
+    many = await call("cdexp_hash_ranges", disk="hidden", volume=FLOPPY,
+                      items=[{"offset": str(FLOPPY_SIZE - 10), "length": 10}])
+    assert "sha384" not in many["items"][0] and many["items"][0]["sha256"] == one["sha256"]

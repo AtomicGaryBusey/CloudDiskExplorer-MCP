@@ -10191,7 +10191,7 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     else:
         (offset, length), = spans
         expected = length if size is None else min(length, size - offset)
-    digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
+    digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()]  # SHA-384: cdexp 0a147220's beside
     block = bytearray()
     # max_seconds already ends a wait for a chunk (asyncio.timeout); the watch polls cdexp during a stall, so that a
     # timeout can say the source was waiting out an outage (backlog 2026-11-12).
@@ -10249,7 +10249,7 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
         raise ToolError(f"the read ended after {progress['bytes']} of the {expected} bytes in the range: no hash "
                         "is given for an incomplete read")
     return {"bytes": progress["bytes"], "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
-            "sha256": digests[2].hexdigest(),
+            "sha256": digests[2].hexdigest(), "sha384": digests[3].hexdigest(),
             **({"read_retries": cut["retries"] - seeded} if cut["retries"] > seeded else {})}
 
 
@@ -10435,6 +10435,7 @@ async def cdexp_hash_ranges(
             async with asyncio.timeout(left):
                 got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch,
                                       retry_by=deadline, cuts=cuts)
+                got.pop("sha384", None)  # SHA-384 on cdexp_hash_range and export_range: 100 items keep one page
         except TimeoutError:
             stopped = "max_seconds"
             break
@@ -16713,7 +16714,7 @@ async def cdexp_export_range(
             "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, **where,
                        "size": size},
             "destination": str(destination), "bytes": got["bytes"],
-            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256")}, "check": check, **short, **noted,
+            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256", "sha384")}, "check": check, **short, **noted,
             # Backlog item 13: the download was cut off and read on from the first byte not received, this many times.
             **({"read_retries": got["read_retries"]} if got.get("read_retries") else {})}])
         status = "done" if verified else "not_verified"

@@ -320,7 +320,9 @@ async def test_range_export_writes_the_range_and_its_provenance(call, export_roo
                                 "offset": 1 << 20, "length": 1474560, "size": (1 << 20) + 1474560}
     assert record["destination"] == str(file) and record["bytes"] == len(data)
     assert record["hashes"] == {"md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
-                                "sha256": hashlib.sha256(data).hexdigest()} and record["check"]["verified"]
+                                "sha256": hashlib.sha256(data).hexdigest(),
+                                "sha384": hashlib.sha384(data).hexdigest()} and record["check"]["verified"]
+    assert out["sha384"] == hashlib.sha384(data).hexdigest()  # beside cdexp 0a147220's manifest column
     assert end["status"] == "done" and end["error"] is None and end["bytes_written"] == len(data)
 
 
