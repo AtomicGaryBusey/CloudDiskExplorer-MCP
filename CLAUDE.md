@@ -3028,7 +3028,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     entry read per item; asked of CDE, whose download route serves the target's text); a where scan that read every row
     and matched none still leaves the job unread (round 37's review decided a page with no rows reads nothing); a mail job
     compared by a mail-diff is still unread (mail-diff reads the stores, not that job's rows); offset_read_as's wording
-    (no concrete change asked).
+    (no concrete change asked). (Checked 2026-12-10: (7) and (8) were done since, by backlog item 53: a whole-volume
+    side is sized by cdexp's diff-root total for "/", and cdexp_read_file and cdexp_read_files give a link's `link`
+    from download-kind-header.)
 - **cdexp adoptions (2026-11-13)** (backlog items 52, 49 and 50; cdexp 62ae75c..bbd1c13; `tests/test_adopt1113.py`;
   86 mutants, all killed after seven survivors got cases: two were artifacts of the mutants themselves ("X" is in
   "EVTX"; a help word the test did not read), and five got stronger cases (cdexp's cut mark as a literal, the waiting
