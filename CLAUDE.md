@@ -3494,7 +3494,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     was added. `offset` pages flagged only, as before.
   - Equivalent mutant: K's number `< start` for `<= start`. J itself is never read (it is unread), so it never
     supersedes itself.
-  - Not done: a superseded job's own flags stay in `flagged` (they are its rows' findings, and K carries its own).
+  - (Done 2026-12-11, the owner's backlog pick:) a superseded job's own flags are left out of `flagged` and counted on its
+    `superseded` entry (`flags_left_out`; SUPERSEDED_NOTE says the superseding run's flags are drawn from its rows,
+    which hold every row the job gave). tests/test_superseded.py; 4 mutants, all killed.
   - (2026-12-03) Mid-session, wherever unread_jobs is given (cdexp_list_jobs, a finished job's status), `superseded_jobs`
     counts the other jobs left out of it as superseded, with SUPERSEDED_JOBS_NOTE, so a falling count is explained;
     given also when no job is unread. 4 mutants, all killed.

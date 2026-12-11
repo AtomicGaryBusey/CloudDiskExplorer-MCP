@@ -20053,7 +20053,9 @@ def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
 # server started it), and so must K's. Nothing is dropped silently: cdexp_flagged lists J under superseded.
 SUPERSEDED_NOTE = ("superseded: finished analyses with rows that nothing read, each left out of unread because a later "
                    "run of the same analysis here, on the same disk and volume, with the same options or wider ones "
-                   "(superseded_by), was read in its place: that run's rows hold every row this one gave")
+                   "(superseded_by), was read in its place: that run's rows hold every row this one gave. Its own "
+                   "flags are left out of flagged (flags_left_out counts them): the superseding run's flags are drawn "
+                   "from those rows")
 
 
 def _job_number(job: dict[str, Any]) -> int | None:
@@ -20158,6 +20160,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     unreadable: list[str] = []
     unreadable_failures: dict[str, int] = {}  # review of 1085ac1: the job list's read_failures of each unreadable job
     unread, superseded = _unread_split(jobs, generation)
+    by_superseded = {item["job_id"]: item for item in superseded}
     checked = 0
     for job in jobs if isinstance(jobs, list) else []:
         if not (isinstance(job, dict) and job.get("kind") == "analysis"
@@ -20188,6 +20191,10 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
                 unreadable.append(job_id)
                 continue
         checked += 1
+        if job_id in by_superseded:  # the owner's backlog pick (2026-12-11): its flags are its superseding run's too
+            if _flag_checked[job_id]:
+                by_superseded[job_id]["flags_left_out"] = len(_flag_checked[job_id])
+            continue
         place = {"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"), "volume": job.get("volume")}
         flagged += [{**place, **flag} for flag in _flag_checked[job_id]]
     flagged += _tool_flags_now(generation)  # round 37, item 1

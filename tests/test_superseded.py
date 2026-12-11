@@ -205,14 +205,33 @@ async def test_offset_paging_still_holds_beside_superseded(call, monkeypatch):
     for i in range(1, n + 1):
         _ran(i, {})
         srv._flag_checked[f"1-{i}"] = [{"flag": "cdrom_records"}]
+    srv._flag_checked[f"1-{n}"] = [{"flag": f} for f in ("cdrom_records", "read_failures", "known_bad", "concurrent_jobs")]
     srv._results_read[f"1-{n}"] = True
     _jobs_listed(monkeypatch, [_job(i) for i in range(1, n + 1)])
     whole = await call("cdexp_flagged")
     assert _ids(whole["superseded"]) == [f"1-{i}" for i in range(1, n)]
     assert {i["superseded_by"] for i in whole["superseded"]} == {f"1-{n}"}
     page = await call("cdexp_flagged", offset=2)
-    assert page["flagged"] == whole["flagged"][2:] and page["flagged_total"] == n
+    assert page["flagged"] == whole["flagged"][2:] and page["flagged_total"] == 4
     assert page["superseded"] == whole["superseded"]
+
+
+async def test_a_superseded_jobs_flags_are_left_out_and_counted(call, monkeypatch):
+    # The owner's backlog pick (2026-12-11): the superseding run's flags hold them.
+    _generation(monkeypatch)
+    _ran(1, {"providers": ["cdrom"]})
+    _ran(2, {})
+    srv._flag_checked["1-1"] = [{"flag": "cdrom_records"}, {"flag": "read_failures"}]
+    srv._flag_checked["1-2"] = [{"flag": "cdrom_records"}]
+    srv._results_read["1-2"] = True
+    _jobs_listed(monkeypatch, [_job(1), _job(2)])
+    out = await call("cdexp_flagged")
+    assert [f["job_id"] for f in out["flagged"]] == ["1-2"]
+    (gone,) = out["superseded"]
+    assert gone["job_id"] == "1-1" and gone["flags_left_out"] == 2
+    assert "flags_left_out" in out["superseded_note"]
+    srv._flag_checked["1-1"] = []  # a superseded job with no flags says nothing of them
+    assert "flags_left_out" not in (await call("cdexp_flagged"))["superseded"][0]
 
 
 @pytest.mark.parametrize("j_id, k_id", [(1, "2"), ("1", 2), (1, True), (False, 2)])
