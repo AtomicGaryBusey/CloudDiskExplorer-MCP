@@ -122,6 +122,12 @@ uv.lock unchanged; cdexp's venv from requirements.lock with hashes and wheels on
 ok, 5 missing: unrar, PhotoRec, az, aws, gcloud, none on the deployed server's PATH); the registered entry point is the
 venv's .exe; a fresh server from it gave 48 tools, server_info cdexp 17a5eb9a and mcp_server {tag mcp-stable-20261204c,
 commit 81c87f3, dirty false}; its cdexp gui stopped when stdin closed. The swap test's folders were not touched.
+Linux ARM64 (ZGX, 2026-12-10, the owner's decision by pop-up): both tags' signatures good; no lock or pyproject change
+from b; cdexp's venv from requirements.lock with hashes and wheels only, `uv sync --frozen`; doctor exit 0 (22 ok, 2
+missing: aws and gcloud); local-scope registration with CDEXP_MCP_EXPORT_ROOT the owner chose (a 0700 folder); after the
+owner's reconnect, server_info cdexp 17a5eb9a and mcp_server {tag mcp-stable-20261204c, commit 81c87f3, dirty false};
+an export of a fixture's /etc (2 of 2, verified), every file and folder written 0700/0600 though the server's umask was
+0002; the fixture removed from cdexp's saved sources after.
 
 ### mcp-stable-20261204b: fb52ea0 (named 2026-12-04)
 
