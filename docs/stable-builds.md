@@ -37,6 +37,8 @@ The same as cdexp's:
    letting another principal change it, the export root check correctly refuses every export made under it, and
    about 53 export tests fail together (all naming that folder). Use a folder whose list grants only SYSTEM,
    Administrators and this account, for example a fresh child of a private runs folder.
+   **On Linux, a `--basetemp` whose parent already exists must not be group-writable** (ZGX, 2026-12-10: under Ubuntu's
+   umask 0002, 61 export tests refused it): conftest's umask 022 applies only to what the run makes. Make it 0700.
 4. **The name.** When both tier-1 platforms pass, this session names the build `mcp-stable-YYYYMMDD` (a letter after
    it for a second one the same day): it adds the record below, tags the commit with a tag of that name **signed with
    the cdexp release key** (owner decision, 2026-12-04), and pushes both to `origin` (Hobby Forgejo and GitHub).
@@ -80,7 +82,11 @@ both commits.
 | macOS (this Mac, cdexp pinned at 17a5eb9a by tests/pin-cdexp.sh), at 2097fc8 (db3f508 changes only CLAUDE.md) | 1 | 7,143 passed, 0 failed, 30 skipped | 7 min 15 s |
 | Windows 11 x64 (CPython 3.13.14, standard user, Developer Mode off), `--basetemp` under a private runs folder outside AppData | 1 | 7,103 passed, 0 failed, 70 skipped (all platform: 21 POSIX private-root, 14 POSIX shell, 13 swap-runner POSIX, 5 Windows stand-ins, 4 macOS ACLs, 3 symbolic links without Developer Mode, 5 regex-deadline, 2 POSIX modes, 1 O_PATH, 1 statfs, 1 O_APPEND); same 7,173 collected | 21 min 55 s, alone |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, Python 3.13.14, umask 022) | 2 | 7,136 passed, 0 failed, 37 skipped (all platform: 19 winfs handle layer, 4 macOS ACLs, 3 Windows only, 3 Windows' check, 3 macOS footprint watch, 2 Windows security APIs, 1 token SID, 1 owner SID on the handle, 1 macOS statfs); both tags' signatures good | 8 min 2 s |
+
+ZGX's first pass failed 61 export tests, each refusing a group-writable folder: its basetemp sat under a folder made
+under the host's umask 0002. conftest's umask 022 covers what the tests make, not a basetemp parent that already
+exists, so a Linux runner keeps its basetemp under a folder made 0700. A condition of that run, not of the code.
 
 x64's first pass at db3f508, with pytest's default basetemp, failed 53 export tests, every one refusing because of an
 access entry on AppData of unknown origin (step 3's note; CLAUDE.md): a condition of that machine, not of the code.
