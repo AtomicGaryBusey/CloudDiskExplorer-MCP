@@ -49,8 +49,7 @@ async def test_a_path_cdexp_refuses_is_logged_as_refused_in_the_root_log(call, i
     assert _records(folder_log) == []  # never by the folder's path
 
 
-@pytest.mark.parametrize(("code", "reason"), [("output_changed", "output_changed"), ("Some Text!", "unknown"),
-                                               ("bad_request", "bad_request")])
+@pytest.mark.parametrize(("code", "reason"), [("output_changed", "output_changed"), ("bad_request", "bad_request")])
 async def test_a_structured_refusal_gives_cdexps_code_or_unknown_never_its_text(call, indexed_ntfs, export_root,
                                                                                 monkeypatch, code, reason):  # noqa: F811
     _post_failing(monkeypatch, CdexpApiError(409 if code == "output_changed" else 400, code, "naming /secret/path"))
@@ -85,19 +84,24 @@ async def test_a_refusal_after_the_folder_was_replaced_writes_nothing_into_the_r
     (CdexpApiError(200, "bad_response", "not JSON"), "bad_response"),
     (CdexpApiError(500, "internal", "a failure after the job started"), "internal"),
     (CdexpApiError(404, "http_error", "cdexp gui answered HTTP 404"), "http_error"),  # no cdexp body: not its refusal
+    (CdexpApiError(400, "", "an error with no code"), "unknown"),  # the review of 7254ac5: no code, no refusal
+    (CdexpApiError(400, "Some Text!", "naming /secret/path"), "unknown"),  # not a code cdexp names
+    (CdexpApiError(500, "output_changed", "a 5xx carrying the code"), "output_changed"),  # never "nothing was written"
 ])
 async def test_a_request_whose_outcome_is_not_known_is_never_called_refused(call, indexed_ntfs, export_root,
                                                                            monkeypatch, exc, reason):  # noqa: F811
     # The review's F1: cdexp may have started the job (here, a marker the stand-in writes) and then lost its answer.
     marker = export_root / "unconfirmed" / "exported-evidence.bin"
     _post_failing(monkeypatch, exc, before=lambda: marker.write_bytes(b"bytes cdexp wrote"))
-    with pytest.raises(Exception, match="not known: it may be running"):
+    with pytest.raises(Exception, match="not known: it may be running") as raised:
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                    purpose="an answer lost after the job started", folder="unconfirmed")
     (record,) = _records(_logs(export_root, "unconfirmed")[1])
     assert record["record"] == "unconfirmed" and record["reason"] == reason
     assert record["write_state"] == "unknown" and record["export_may_be_running"] is True
     assert "no_export_bytes_written" not in record and marker.exists()
+    assert "/secret/path" not in json.dumps(record)
+    assert "nothing was written" not in str(raised.value)  # the error tells the log's uncertain story
 
 
 async def test_an_answer_with_no_job_is_unconfirmed(call, indexed_ntfs, export_root, monkeypatch):  # noqa: F811

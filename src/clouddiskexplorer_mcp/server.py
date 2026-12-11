@@ -16440,7 +16440,7 @@ async def cdexp_export(
     streams: Annotated[bool | None, Field(description=(
         "false: cdexp's cp --no-streams: only the files' main data, without what is copied beside them as NAME[...]: "
         "NTFS and ReFS alternate data streams, UDF named streams, NTFS extended attributes ($EA), a directory's "
-        "hidden $DATA, and a deduplicated file's before-recall copy. Default: cdexp's, which copies them"))] = None,
+        "hidden $DATA, a deduplicated file's before-recall copy, and HFS+, APFS, JFFS2 and ZFS extended attributes. Default: cdexp's, which copies them"))] = None,
     deleted_names: Annotated[bool, Field(description=(
         "True when every path is a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's "
         "directory blocks): only a deleted entry at each path is copied, never a live file of the same name (cdexp "
@@ -16521,9 +16521,11 @@ async def cdexp_export(
         # jobs.start: no job ran. Only cdexp's own structured refusal counts (client._error's code from its JSON body):
         # a 4xx with no such body (http_error), status 0 (a lost or timed-out answer, a server that exited), a 5xx and
         # bad_response (a 2xx that is not JSON) leave the outcome open.
-        known = 400 <= (exc.status or 0) < 500 and exc.code != "http_error"
+        # The Codex review of 7254ac5: a 4xx JSON error with no code (client._error gives "") is no structured
+        # refusal either; only a code cdexp names (`[a-z_]{1,32}`, not http_error) is.
+        known = 400 <= (exc.status or 0) < 500 and code not in ("unknown", "http_error")
         unlogged = await logged("refused" if known else "unconfirmed", code)
-        if exc.code == "output_changed":
+        if known and exc.code == "output_changed":  # a 5xx carrying the code is unconfirmed, as its record says
             raise ToolError(FOLDER_REFUSED + unlogged) from None
         if not known:
             raise ToolError(f"{_describe(exc)}. {EXPORT_UNCONFIRMED}{unlogged}") from None

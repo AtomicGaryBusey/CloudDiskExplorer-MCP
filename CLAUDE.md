@@ -4415,6 +4415,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   server-level step 0 on all four platforms (a structured refusal, output_changed, an identity failure, an ambiguous
   transport failure, a substituted folder); the two-pause matrices are not repeated, since _parents_private,
   privateroot, winfs, the output anchor and the harness are unchanged.
+  The Codex review of 7254ac5 (F2 closed, SECURITY.md accepted), its two F1 edges fixed: a 4xx whose code is empty
+  (client._error's "" for a JSON error with no code) or not `[a-z_]{1,32}` is no structured refusal, so `unconfirmed`;
+  and FOLDER_REFUSED ("nothing was written") is said only for a known refusal, so a 5xx carrying output_changed tells
+  the log's uncertain story. And `tests/test_response_loss.py`, the controlled response loss Codex asked for, against
+  the real cdexp gui in every host's suite: an httpx transport sends the export POST, reads cdexp's whole answer and
+  drops it as a read timeout; the job cdexp started runs on and writes the file, the root's log says unconfirmed
+  (reason timeout), and the folder's log stays empty. 12 mutants, all killed. cdexp_export's `streams` description
+  names HFS+, APFS, JFFS2 and ZFS extended attributes (cdexp 2d509635's zfs-xattrs: export copies every indexed
+  stream).
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
