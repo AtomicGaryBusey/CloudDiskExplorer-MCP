@@ -4515,6 +4515,10 @@ REBUILT_COSTS = frozenset({"lnk-all"})
 OFFER_COST = "_cost"  # an offer's (why, count, why before its cost words, those words); never shown
 _offers: dict[tuple[str, str], dict[str, Any]] = {}  # (generation, the arguments as JSON) -> the offer
 _job_offers: dict[tuple[str, str], set[str]] = {}  # (generation, tagged job ID) -> the arguments it offered, as JSON
+# Review of 5c4129e (D2), its "not changed": cdexp_flagged's own check of a job (`_finished(shown=False)`) shows the
+# agent nothing, so the calls it builds are not recorded as given by that job: a later page past offset 0 had said
+# next_calls_given for calls no page showed. They are still kept in _offers (cdexp_flagged lists them itself).
+_offers_unseen: contextvars.ContextVar[bool] = contextvars.ContextVar("cdexp_mcp_offers_unseen", default=False)
 
 
 def _offer_key(arguments: dict[str, Any]) -> str:
@@ -4543,7 +4547,7 @@ async def _remember_offers(calls: list[dict[str, Any]], job_id: str | None,
             if cost is not None and isinstance(offer["why"], str) and offer["why"].startswith(cost[2] + cost[3]):
                 offer[OFFER_COST] = cost
             _offers[(generation, key)] = offer
-        if job_id is not None:
+        if job_id is not None and not _offers_unseen.get():
             _job_offers.setdefault((generation, str(job_id)), set()).add(key)
     for held in (_offers, _job_offers):
         while len(held) > OFFERS_MAX:
@@ -18405,8 +18409,12 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out.update(_shadow_note(rows, str(job.get("id")), shown))
     # Round r1112, item 1: a job's own pace is kept before its next_calls are built, which price calls by it (lnk all).
     await _keep_paces(job, page, partial)
-    out.update(await _job_next_calls(str(job.get("id")), job.get("disk"), job.get("volume"), analysis,
-                                     page.get("summary")))
+    unseen = _offers_unseen.set(not shown)
+    try:
+        out.update(await _job_next_calls(str(job.get("id")), job.get("disk"), job.get("volume"), analysis,
+                                         page.get("summary")))
+    finally:
+        _offers_unseen.reset(unseen)
     out.update(_diff_unread(analysis, page.get("summary")))
     out.update(_roots_shown(analysis, page.get("summary")))  # backlog item 10
     out.update(_diff_noise_counts(analysis, page.get("summary")))

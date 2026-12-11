@@ -279,3 +279,22 @@ async def test_a_raw_probe_that_gave_nothing_is_not_tried_again_for_a_while(monk
     srv._probe_failed[("raw", "d", "1")] -= srv.PROBE_FAILED_SECONDS
     await srv._search_too_costly("d", "1", 0, 2 << 30, 60, None)
     assert probes == ["1", "1"]
+
+
+# -- D2's "not changed": an unseen check records no call as given by its job ------------------------------------------
+
+async def test_an_unseen_checks_calls_are_not_given_by_its_job(monkeypatch):
+    _job(monkeypatch, BURN_ROWS, "lnk", ["lnk"])
+    monkeypatch.setattr(srv.client, "generation", _generation)
+    call = {"tool": "cdexp_run_analysis", "arguments": {"disk": "d", "volume": "1", "kind": "evtx"}, "why": "w"}
+
+    async def job_next_calls(job_id, *_a, **_kw):
+        await srv._remember_offers([call], job_id)
+        return {"next_calls": [call]}
+    monkeypatch.setattr(srv, "_job_next_calls", job_next_calls)
+    job = _done("lnk")
+    await srv._finished(job, shown=False)
+    assert srv._job_offers == {} and len(srv._offers) == 1  # still listed by cdexp_flagged itself
+    assert srv._offers_unseen.get() is False  # reset after the check
+    await srv._finished(job)
+    assert srv._job_offers == {("1", str(job["id"])): {srv._offer_key(call["arguments"])}}

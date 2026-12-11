@@ -2551,8 +2551,11 @@ before relying on it. When it was created, it matched an independent `ast` count
       probe, a file read in 0.05 s was estimated at over 0.5 s).
     - (D2) shadow_note's and burn_note's "whole once" was used up by cdexp_flagged's own `_finished` check, which the
       agent never sees. `_finished(job, shown=False)` (cdexp_flagged) gives the notes without marking them given
-      (`mark` on `_shadow_note`, `_burn_note`, `_burn_note_at`). Not changed: that check still records its next_calls
-      in `_job_offers`, so a later page past offset 0 can say next_calls_given for calls only the check made.
+      (`mark` on `_shadow_note`, `_burn_note`, `_burn_note_at`). Not changed then: that check still recorded its next_calls
+      in `_job_offers`, so a later page past offset 0 could say next_calls_given for calls only the check made. Fixed
+      2026-12-10: `_offers_unseen` (a contextvar set while `_finished(shown=False)` builds its calls) keeps
+      `_remember_offers` from recording them as the job's; they stay in `_offers`, which cdexp_flagged lists itself.
+      A test in `tests/test_lists1b.py`; 3 mutants, all killed.
     - (D3) Noise and the diff's suggested excludes leave out only Internet Explorer's own cache, as cdexp c0ee7e2's
       diff noise does (`IE_CACHE_NOISE`: INetCache/IE, INetCache/Low/IE, Temporary Internet Files/Content.IE5 and
       Low/Content.IE5; and `_APP_CONTAINER_CACHE`, an app container's AC/INetCache except its Content.* and
