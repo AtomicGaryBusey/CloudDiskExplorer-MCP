@@ -85,7 +85,7 @@ work after 2aec959 is under that review and is not in this build).
 | macOS (this Mac, cdexp pinned at 17a5eb9a) | 1 | 7,256 passed, 0 failed, 39 skipped | 7 min 18 s |
 | Windows 11 x64 (CPython 3.13.14, standard user, a clean worktree at 2aec959 and a clean cdexp test checkout at 17a5eb9a, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,208 passed, 0 failed, 87 skipped (all platform; the same 7,295 collected) | 23 min 4 s, alone |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, Python 3.13.14, a new detached worktree at the tag, the cdexp test checkout clean at 17a5eb9a; `--basetemp` absent, under a 0700 parent) | 2 | 7,249 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good | 8 min 6 s |
 
 The delta checks Codex asked for, at 2aec959 against 17a5eb9a on all four hosts, each with an absent, unique
 `--basetemp` child of a protected base and a clean checkout: tests/test_export_refused.py, tests/test_swap_identity.py

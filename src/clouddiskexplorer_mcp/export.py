@@ -360,11 +360,13 @@ class Manifest:
                 raise ValueError(f"the manifest lacks columns {missing}: not cdexp's")
         # A blank line (a \r\r\n row end, from a manifest written in text mode on Windows: Cloud Disk Explorer
         # (Windows x86), 2026-12-03) is no row; each had become a blank file record.
-        return [dict(zip(self.columns, row)) for row in rows if row]
+        # Every header column gets a value, blank where a row is shorter than the header: a cut row would otherwise lose
+        # its sha384 key and pass as a manifest with no such column (the Codex review of 2aec959..ea914d2, item 3).
+        return [{c: row[i] if i < len(row) else "" for i, c in enumerate(self.columns)} for row in rows if row]
 
 
 def rehash(path: str) -> dict[str, Any]:
-    """MD5, SHA-1 and SHA-256 of the file as it now is on the examiner's disk."""
+    """MD5, SHA-1, SHA-256 and SHA-384 of the file as it now is on the examiner's disk."""
     with open(path, "rb") as f:
         return _hash(f)
 
@@ -402,9 +404,11 @@ def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
         ours = rehash(str(output))
     except OSError as exc:
         return {"verified": False, "error": f"cannot read the exported file ({type(exc).__name__})"}
-    # cdexp 222e7290..0a147220 (feature manifest-sha384): a manifest's last column, sha384, is compared too where the
-    # row has one (a manifest an older build began has none).
-    keys = ("md5", "sha1", "sha256", *(("sha384",) if row.get("sha384") else ()))
+    # cdexp 222e7290..0a147220 (feature manifest-sha384): a manifest whose header has the sha384 column gives every
+    # copied row a sha384 (every cdexp writer since 222e7290; its case report reads a blank one as an edited row,
+    # 2eb00603), so there it is compared, and a blank one fails. A manifest an older build began has no such column:
+    # its rows keep MD5, SHA-1 and SHA-256 only. (The Codex review of 2aec959..ea914d2, item 3.)
+    keys = ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))
     match = all(ours[k] == (row.get(k) or "").lower() for k in keys) and str(ours["bytes"]) == row.get("size")
     return {"verified": match, **({} if match else {"found": ours})}
 

@@ -16257,7 +16257,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
                    "path": source_path, "ref": row.get("ref") or None, "deleted": row.get("deleted") == "1"},
         "destination": row.get("output"),
         "bytes": int(row["size"]) if (row.get("size") or "").isdigit() else row.get("size"),
-        "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if row.get("sha384") else ()))},
+        "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))},
         "check": await asyncio.to_thread(export.verify, row, target),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
@@ -16700,7 +16700,7 @@ async def cdexp_export_range(
         stop = threading.Event()
         try:
             found = await _to_end(export.rehash_at, folder_fd, file_name, deadline, stop, stop=stop)
-            verified = all(found[k] == got[k] for k in ("bytes", "md5", "sha1", "sha256"))
+            verified = all(found[k] == got[k] for k in ("bytes", "md5", "sha1", "sha256", "sha384"))  # review of ea914d2
             check: dict[str, Any] = {"verified": verified, **({} if verified else {"found": found})}
         except TimeoutError:
             verified, check = False, {"verified": False, "error": f"the re-hash of the written file did not finish "

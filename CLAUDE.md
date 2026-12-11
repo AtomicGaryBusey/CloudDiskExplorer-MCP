@@ -4444,8 +4444,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   stable that includes it needs the Codex lead's review as the refused-export record did. Then the range tools, which
   hash as they write (`_read_range`): cdexp_hash_range and cdexp_export_range give sha384 too (the export's `file`
   record's `hashes` included); cdexp_hash_ranges' items leave it out, so 100 items with 64-character labels still fit
-  one page. The export's re-hash check stays bytes, md5, sha1 and sha256 (a sha384 compare beside an equal sha256 was a
-  mutant no test could kill: dead, removed). 3 more mutants, all killed. check-image's and custody's sha384 pass
+  one page. 3 more mutants, all killed. The Codex review of 2aec959..ea914d2 (needs changes, fixed): (1) the range
+  export's read-back compares sha384 again: I had removed it as dead (equal SHA-256 implies equal SHA-384 for real
+  files), but a check must hold what it claims, and a test now injects a read-back differing in SHA-384 alone (not
+  verified, both digests kept); (2) a live test against a cdexp that declares manifest-sha384 (a pin of 2eb00603314421d87e57539ad8b43851e8f78173)
+  checks that the manifest row and the file record carry the same SHA-384, skipping against an older cdexp; (3) cdexp's
+  contract (every writer fills sha384 on each copied row since 222e7290; its case report reads a blank one as an edited
+  row, 2eb00603): export.verify compares sha384 wherever the manifest's header has the column, so a blank cell fails,
+  and Manifest gives every header column a value (blank where a row is short), so a cut row cannot drop its sha384 key
+  and pass as an older manifest. 4 mutants, all killed. check-image's and custody's sha384 pass
   through as cdexp gives them.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
