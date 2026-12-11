@@ -85,7 +85,7 @@ further change to output placement, manifest interpretation or the paired cdexp 
 | macOS (this Mac, cdexp pinned at 2f96828c, the checkout clean before and after) | 1 | 7,264 passed, 0 failed, 39 skipped (the live manifest-sha384 test ran) | 7 min 17 s |
 | Windows 11 x64 (CPython 3.13.14, a clean worktree at be80dcf and a clean cdexp test checkout at stable-20261211, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,216 passed, 0 failed, 87 skipped (the same platform set as 2aec959's; the live manifest-sha384 test ran); the same 7,303 collected | 25 min 40 s, alone |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, Python 3.13.14, a new detached worktree at the tag, the cdexp test checkout clean at stable-20261211; `--basetemp` absent, under a 0700 parent) | 2 | 7,257 passed, 0 failed, 46 skipped (all Windows- or macOS-only; the live manifest-sha384 test ran); both tags' signatures good | 8 min 6 s |
 
 The four hosts' focused checks of 0e801c2 (with Cloud Disk Explorer (Mac) and the review repository): every host passed
 against both cdexp 17a5eb9a and 2eb00603, the manifest-sha384 test skipping against 17a5eb9a only.
