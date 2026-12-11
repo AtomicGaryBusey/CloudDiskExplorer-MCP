@@ -2758,9 +2758,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     not _fit's cdexp_stat pointer. (3) journal_volume, clock_corrected and into_images are in NOT_NARROWING, so the
     capped note never names them. (4) MAIL_DIFF_MEANING and the help say cdexp's moved also covers a copy deleted on
     one side only in the same folder. (5) mail-diff's started result carries each side's index_warning, as diff's.
-    (7) Under HIDE_SOURCES, an other_disk given inside options forces learning the sources too. Not fixed: (6) diff
-    rows inside an image still reach the per-file offer memory (only as optional files: diff rows carry no
-    file_type), a variant of P1.
+    (7) Under HIDE_SOURCES, an other_disk given inside options forces learning the sources too. Not fixed then: (6) diff
+    rows inside an image reaching the per-file offer memory. Checked 2026-12-10, already fixed: the filter moved into
+    `_diff_groups`, which the offer memory reads (backlog item 10's group rows); a direct test pins it (its mutant,
+    the filter removed, killed).
   - Not done: evtx-driver-packets (decoded text only; evtx's help is held under 1,300 characters); Forte Agent in
     MAIL_CLIENTS (374b942) is checked by the existing test that reads ops.UNREAD_MAIL; Postgres hash sets (an admin
     action, never offered); next_calls from mail-diff rows; CDE's request for the Chrome double search rows.

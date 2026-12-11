@@ -376,3 +376,13 @@ async def test_blind_mode_learns_an_other_disk_given_as_an_option(call, monkeypa
     monkeypatch.setattr(srv, "_saved_sources", {"pc": "a", "old": "b"})
     await _run(call, "mail-diff", {"other_disk": "old", "other_volume": "2"})
     assert forced[-1] is False
+
+
+def test_rows_inside_an_image_reach_no_sides_files():
+    # Review of 240b6d8 (6): the per-file offer memory (pcap, sticky-notes) reads each side's rows from _diff_groups,
+    # so a capture inside a changed image is no file of either side (it lies in no volume here).
+    srv._job_options["9-2"] = {"other_disk": "old", "other_volume": "2"}
+    row = {"change": "added", "path": "/vm.vhd#/x/cap.pcap", "file_type": "pcap capture"}
+    inside = {**row, "detail": srv.INSIDE_IMAGE + "; modified time"}
+    groups = srv._diff_groups([row, inside, {**inside, "change": "removed"}], "9-2", {})
+    assert [rows for rows, _ in groups] == [[], [row]]
