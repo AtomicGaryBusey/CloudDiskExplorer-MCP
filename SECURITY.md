@@ -13,7 +13,7 @@ Report security issues privately through the repository's GitHub **Security → 
 
 The server exposes MCP tools over stdio to a local AI client. It launches `cdexp gui` as a child, retains the GUI session token, and calls its loopback HTTP API. The server can inspect saved disks and their contents, run analyses, create transient inner disks, cancel or clear jobs, export evidence under an operator configured root, and optionally add case notes. On macOS, an operator may enable 1Password-backed disk opening and unlocking, with a native approval dialog for each use. The adapter runs with the examiner's operating-system identity.
 
-Supported fleet deployments include Windows x86, Windows ARM64, Linux ARM64, and macOS ARM64. Windows and POSIX export paths use different filesystem primitives. The secret approval path is macOS-specific. A platform-specific control should be verified on each platform on which it is claimed to work.
+Supported fleet deployments include Windows x64 (x86-64), Windows ARM64, Linux ARM64, and macOS ARM64. Windows and POSIX export paths use different filesystem primitives. The secret approval path is macOS-specific. A platform-specific control should be verified on each platform on which it is claimed to work.
 
 ## Threat model and trust boundaries
 
@@ -28,7 +28,7 @@ Supported fleet deployments include Windows x86, Windows ARM64, Linux ARM64, and
 
 1. Tool arguments must not turn a read-only tool into host filesystem access, arbitrary GUI API access, cloud administration, or an unintended durable write.
 2. Searches and parsers of untrusted evidence must honor their advertised resource bounds, including time within an individual regex match, memory, bytes scanned, result size, and concurrency. A regex search with a deadline matches in a bounded child process that is ended at the deadline plus a stated margin (`textutil.MatchProcess`).
-3. Export is disabled without an explicit root. Every write, rehash, and provenance append must stay bound to that root and a new export folder despite links, junctions, case folding, replacement races, and hostile evidence names. Existing files must not be overwritten, and partial or unverifiable exports must be identified. Shared export roots are not supported (owner decision, 2026-12-04): the root, its log folder and each export folder must be private to the examiner's account, which the server checks at the start of every export, as each folder is made, and before each provenance append, refusing with the folder and the reason (`privateroot.py`, `winfs.check_private`).
+3. Export is disabled without an explicit root. Every write, rehash, and provenance append must stay bound to that root and a new export folder despite links, junctions, case folding, replacement races, and hostile evidence names. Existing files must not be overwritten, and partial or unverifiable exports must be identified. Shared export roots are not supported (owner decision, 2026-12-04): the root, its log folder and each export folder must be private to the examiner's account, which the server checks at the start of every export, as each folder is made, and before each provenance append, refusing with the folder and the reason (`privateroot.py`, `winfs.check_private`). This invariant is a design and release requirement. The four-platform validation below proves its mitigation only for private roots against a different standard local account; it does not prove resistance to races by the examiner's own account, by administrators, or on every file system.
 4. Case notes and bookmarks are disabled unless explicitly configured, marked as agent-written, and limited to the active case.
 5. Secret references must be restricted to the configured prefix. On macOS, approval must precede each secret read; denial and timeout must fail closed. Secret values must not enter tool results, command lines, URLs, persistent files, or logs.
 6. GUI session tokens and download tickets must not appear in tool results, logs, errors, or host-visible process arguments. Loopback transport and token checks are enforced by `cdexp`; the adapter must not bypass them.
@@ -43,7 +43,7 @@ Report an issue when a realistic lower-trust actor or crafted evidence can viola
 
 The main `cdexp` parser, GUI authentication, cloud providers, and native dependencies are reviewed in the main application repository. The adapter still owns its argument validation, tool selection, data transformation, redaction, process handling, and filesystem writes. Do not suppress an adapter finding merely because the same input reaches `cdexp`.
 
-No accepted-risk exclusion is established by this proposal. A process already running as the examiner may have broad authority, but that fact alone does not resolve whether an MCP caller, a different local user, or crafted evidence crosses a narrower adapter boundary. Pre-existing export-root and parent-directory permissions, the host client's logging rules, and upstream GUI exception handling must be checked in the actual deployment before claiming isolation or confidentiality.
+The policy makes no blanket exclusion for local or same-user findings. A process already running as the examiner may have broad authority, but that fact alone does not resolve whether an MCP caller, a different local user, or crafted evidence crosses a narrower adapter boundary. Pre-existing export-root and parent-directory permissions, the host client's logging rules, and upstream GUI exception handling must be checked in the actual deployment before claiming isolation or confidentiality.
 
 ## Validated: export placement and provenance against a different account (2026-12-11)
 
@@ -52,8 +52,10 @@ The security review's findings H2 (ordinary export placement) and H3 (replacemen
 log folder and each export folder are private to the examiner's account, and the attacker is a **different, standard
 local account** acting during an export. On each platform that account attempted every named folder and file of a live
 export at two controlled pauses, through `tests/manual/swap_paused.py` and `tests/manual/swap_attacker.py`, after a
-fresh step 0 (exports refused through the server for a writable root and a private root's writable child) and a
-rehearsal (a planted right that the handshake must report). Every attempt was refused. All runs used cdexp 17a5eb9a,
+fresh server-level step 0 (exports refused through the server for a writable root and a private root's writable
+child): all four platforms had step 0 and the two-pause second-account attempts. Windows 11 x64 and Windows 11 ARM64
+additionally had the planted-right rehearsal and the handshake checked against the second account's real token; the
+macOS and Linux harness revision (b78901f) has neither. Every attempt was refused. All runs used cdexp 17a5eb9a,
 and the server's source is the same in every harness revision (`git diff b78901f..39d1b6c -- src` is empty).
 
 | Platform | Harness revision | Attempts refused |
@@ -67,7 +69,9 @@ Each host's private record and run folder are kept for release review. The scrub
 repository.
 
 **What this does not cover.** The examiner's own account and processes running as it; administrators or root; shared or
-writable export roots, and roots with a writable or untrusted ancestor; file systems not tested here; and, on Linux,
-another process with the examiner's uid, such as a container running as the same uid. The private-root checks, which
+writable export roots, and roots with a writable or untrusted ancestor; and file systems not tested here. On the
+Linux host, a running container's uid matched the second account's (the attacker's) uid; a read-only inspection of
+its mounts before the run found no path or mount reaching the run's folder, which supports attributing that run's
+attempts to the second account, but no audit was taken during the run, and that remains a limitation. The private-root checks, which
 fail closed, and the policy that shared roots are not supported (invariant 3) stay release requirements. H1 (prompt
 injection) and every other gate are separate.
