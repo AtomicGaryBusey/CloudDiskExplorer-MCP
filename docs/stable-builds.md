@@ -104,7 +104,12 @@ by executable path; cdexp-stable reinstalled in its venv from requirements.lock 
 with hashes and wheels only, mcp-stable `uv sync --frozen`; doctor exit 0 (18 ok, 2 missing, 1 warning); registration
 unchanged; after the owner's reconnect, server_info commit 2f96828c and mcp_server {tag mcp-stable-20261211b, commit
 be80dcf, dirty false}; an export verified (1 of 1), its manifest's sha384 equal to the file record's. The swap trees and
-BASE untouched. Linux ARM64: asked.
+BASE untouched. Linux ARM64 (ZGX): both tags good; cdexp-stable from requirements.lock with hashes and wheels only,
+mcp-stable `uv sync --frozen`; doctor 22 ok, 2 missing (aws, gcloud); registration unchanged; after the owner's
+reconnect, server_info commit 2f96828c and mcp_server {tag mcp-stable-20261211b, commit be80dcf, dirty false}, one
+server process; an export of a fixture's /etc (2 of 2 verified, the folder held by cdexp), the manifest's header ending
+in sha384 and each file record's SHA-384 equal to one recomputed from the written file; files 0600, folders 0700. The
+fleet runs this pair on all three hosts.
 
 ### mcp-stable-20261211: 2aec959 (named 2026-12-11)
 
