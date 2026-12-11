@@ -70,6 +70,27 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261210: db3f508 (named 2026-12-10)
+
+cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a), the same pair as before. Each run's header names
+both commits.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 17a5eb9a by tests/pin-cdexp.sh), at 2097fc8 (db3f508 changes only CLAUDE.md) | 1 | 7,143 passed, 0 failed, 30 skipped | 7 min 15 s |
+| Windows 11 x64 (CPython 3.13.14, standard user, Developer Mode off), `--basetemp` under a private runs folder outside AppData | 1 | 7,103 passed, 0 failed, 70 skipped (all platform: 21 POSIX private-root, 14 POSIX shell, 13 swap-runner POSIX, 5 Windows stand-ins, 4 macOS ACLs, 3 symbolic links without Developer Mode, 5 regex-deadline, 2 POSIX modes, 1 O_PATH, 1 statfs, 1 O_APPEND); same 7,173 collected | 21 min 55 s, alone |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+x64's first pass at db3f508, with pytest's default basetemp, failed 53 export tests, every one refusing because of an
+access entry on AppData of unknown origin (step 3's note; CLAUDE.md): a condition of that machine, not of the code.
+
+Has, since mcp-stable-20261204c: ZFS volumes (cdexp's zfs), kind webapps, cdexp_find mode, mail's message,
+browser-history's clock_corrected, unix_owner and writer_utc_offsets kept in entries, being_read on unread jobs, per-file
+offers compared as the volume's file system compares names, Defender's scan store pointer on every noise setting, an
+unseen cdexp_flagged check no longer counting its calls as given, and the swap test's step 0 through the server (test
+code). The cdexp features it adopts are gated, so against stable-20261204c they are refused or left out as before.
+
 ### mcp-stable-20261204c: 81c87f3 (named 2026-12-04)
 
 cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a), its signature verified before the runs. Each run's
