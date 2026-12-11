@@ -4430,6 +4430,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   dependency of mcp, not imported here, and reached only through HTTP headers this stdio server never parses. uv.lock
   moved it alone to 1.46.1 (`uv lock --upgrade-package opentelemetry-api`). Deployed stable checkouts keep their frozen
   lock until the next named build.
+- **cdexp adoptions (2026-12-11; `tests/test_adopt1211.py`).** hashset's help names cdexp cb005297's whole-row verdicts
+  (feature hashset-rows): conflict (a row's MD5 or SHA-1 equals the file's while another of its hashes differs: report
+  it) and md5-only (an MD5-only row: a lead, never set aside), and known-good's stricter rule (a row with a SHA-256 or
+  SHA-1 whose every hash agrees). Verdicts pass through as cdexp gives them. Help text only (its test fails without each
+  phrase). cdexp's other fixes of that review (preservation samples' frame, the case report's rows_total, EBS blocks
+  refused without a matching SHA-256) are in routes this server does not offer: nothing to change.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
