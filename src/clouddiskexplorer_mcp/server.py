@@ -13618,7 +13618,8 @@ ANALYSIS_HELP: dict[str, str] = {
         'default: files in any set; known-bad; not-known-good: every file no known-good set holds, known-bad ones '
         'included; all), deleted (false; true hashes deleted files too: their clusters may have been reused, so a '
         'hash may not be the file\'s), max_size (bytes: a larger file is listed unhashed, with a note). Columns: '
-        'path, deleted, size, md5, sha1, sha256, verdict (known-bad, known-good or null), sets (each set matched, '
+        'path, deleted, size, md5, sha1, sha256, sha384 (cdexp feature hashset-sha384; a set can name a sha384 '
+        'column), verdict (known-bad, known-good or null), sets (each set matched, '
         'its kind and the algorithm), note. A match is equal hashes by the strongest algorithm both have; a file a '
         'known-bad set holds is known-bad even if a known-good set holds it too. With cdexp cb005297+ (feature '
         'hashset-rows) a set\'s rows match whole, and verdict can also be conflict (a row\'s MD5 or SHA-1 equals '
@@ -16255,7 +16256,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
                    "path": source_path, "ref": row.get("ref") or None, "deleted": row.get("deleted") == "1"},
         "destination": row.get("output"),
         "bytes": int(row["size"]) if (row.get("size") or "").isdigit() else row.get("size"),
-        "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256")},
+        "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if row.get("sha384") else ()))},
         "check": await asyncio.to_thread(export.verify, row, target),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
@@ -21769,11 +21770,12 @@ def _out_of_time_order(rows: list[Any]) -> bool:
 
 # Values agents pass back to other tools, never cut (review of round 22): refs and offsets (decimal strings above
 # 2^53), data runs, hashes, paths. By column name, and by value: a decimal number, or hex digits only (a hash).
-CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "data_runs", "runs", "md5", "sha1", "sha256", "sha512", "crc32",
+CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "data_runs", "runs", "md5", "sha1", "sha256", "sha384", "sha512",
+                             "crc32",
                              "crc", "hash", "id", "record", "usn",
                              "not_live",  # backlog item 58: nonzero-map's not-live ranges, OFFSET+LENGTH;...
                              "removed"})  # cdexp 979739e: recycle-bin's removed time (removed_how is cut as text)
-CELL_KEEP_ENDS = ("_ref", "offset", "_runs", "_hash", "_path", "_md5", "_sha1", "_sha256", "_crc32", "_id")
+CELL_KEEP_ENDS = ("_ref", "offset", "_runs", "_hash", "_path", "_md5", "_sha1", "_sha256", "_sha384", "_crc32", "_id")
 _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
 
 

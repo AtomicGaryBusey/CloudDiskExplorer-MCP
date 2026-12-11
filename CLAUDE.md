@@ -4436,6 +4436,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   SHA-1 whose every hash agrees). Verdicts pass through as cdexp gives them. Help text only (its test fails without each
   phrase). cdexp's other fixes of that review (preservation samples' frame, the case report's rows_total, EBS blocks
   refused without a matching SHA-256) are in routes this server does not offer: nothing to change.
+  SHA-384 (cdexp 222e7290..0a147220, the owner's approval there): an export manifest's new last column `sha384`
+  (manifest-sha384) is checked by this server's own re-hash too (`export._hash` computes it; `export.verify` compares it
+  where the row has one; a manifest an older build began has none and is verified as before), and cdexp_export's file
+  record's `hashes` carries it. hashset's help names its sha384 column (hashset-sha384); `sha384` columns are never cut
+  (CELL_KEEP_NAMES, CELL_KEEP_ENDS). 7 mutants, all killed. This touches export.py's re-hash and the file record, so a
+  stable that includes it needs the Codex lead's review as the refused-export record did. Not done: cdexp_export_range
+  hashes while writing (md5, sha1, sha256) and gives no sha384; check-image's and custody's sha384 pass through as
+  cdexp gives them.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each

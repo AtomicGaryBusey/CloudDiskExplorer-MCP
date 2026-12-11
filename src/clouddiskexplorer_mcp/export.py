@@ -380,7 +380,7 @@ def rehash_at(dir_fd: Any, name: str, deadline: float | None = None,
 
 
 def _hash(f: Any, deadline: float | None = None, stop: threading.Event | None = None) -> dict[str, Any]:
-    digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
+    digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()]
     size = 0
     while chunk := f.read(1 << 20):
         if (deadline is not None and time.monotonic() > deadline) or (stop is not None and stop.is_set()):
@@ -389,7 +389,7 @@ def _hash(f: Any, deadline: float | None = None, stop: threading.Event | None = 
         for digest in digests:
             digest.update(chunk)
     return {"bytes": size, "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
-            "sha256": digests[2].hexdigest()}
+            "sha256": digests[2].hexdigest(), "sha384": digests[3].hexdigest()}
 
 
 def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
@@ -402,8 +402,10 @@ def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
         ours = rehash(str(output))
     except OSError as exc:
         return {"verified": False, "error": f"cannot read the exported file ({type(exc).__name__})"}
-    match = all(ours[k] == (row.get(k) or "").lower() for k in ("md5", "sha1", "sha256")) and \
-        str(ours["bytes"]) == row.get("size")
+    # cdexp 222e7290..0a147220 (feature manifest-sha384): a manifest's last column, sha384, is compared too where the
+    # row has one (a manifest an older build began has none).
+    keys = ("md5", "sha1", "sha256", *(("sha384",) if row.get("sha384") else ()))
+    match = all(ours[k] == (row.get(k) or "").lower() for k in keys) and str(ours["bytes"]) == row.get("size")
     return {"verified": match, **({} if match else {"found": ours})}
 
 
