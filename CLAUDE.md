@@ -4393,6 +4393,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   RTX's first step 0 attempt ran in a mis-expanded sibling of BASE (non-compliant, kept as NONCOMPLIANT files in BASE
   with an inventory); the folder was removed under Codex's rules after this session confirmed the evidence and the
   owner agreed by pop-up.
+- **A refused export is logged (2026-12-11; x64's deploy check of mcp-stable-20261210; `tests/test_export_refused.py`;
+  8 mutants, all killed).** cdexp_export makes its new folder and the folder's log (O_EXCL) before asking cdexp. Where
+  cdexp then refused the request (x64: a path Git Bash had rewritten, not_found), or the folder's identity could not be
+  taken, the folder kept an empty log and the root's log said nothing. Now a `refused` record goes to both: the request
+  (the same `requested` the export record carries), the folder, `reason` (cdexp's error code where it is
+  `[a-z_]{1,32}`, else "unknown"; folder_changed for the identity case; never cdexp's text, which can name paths) and
+  `nothing_written`. A log that cannot take it is said in the error, never claimed. Where the folder is not the one
+  made and checked (folder_changed, cdexp's output_changed), the record goes to the root's log only: the folder's path
+  names something else then. The first version wrote it into the decoy, and the suite's swap test
+  (test_swap_identity) caught it before commit. cdexp_export_range needed nothing: its failures already end in an `end`
+  record.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
