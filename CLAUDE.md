@@ -4404,6 +4404,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   names something else then. The first version wrote it into the decoy, and the suite's swap test
   (test_swap_identity) caught it before commit. cdexp_export_range needed nothing: its failures already end in an `end`
   record.
+- **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
+  on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
+  Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
+  dependency of mcp, not imported here, and reached only through HTTP headers this stdio server never parses. uv.lock
+  moved it alone to 1.46.1 (`uv lock --upgrade-package opentelemetry-api`). Deployed stable checkouts keep their frozen
+  lock until the next named build.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
