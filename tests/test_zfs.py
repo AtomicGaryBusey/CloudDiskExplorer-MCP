@@ -69,3 +69,42 @@ async def test_the_txg_pointer_is_zfs_only(call, indexed_ntfs, monkeypatch):
     _features(monkeypatch, ["zfs-txg", "find-filters"])
     out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
     assert out["deleted_note"] == srv.NO_DELETED_NOTE
+
+
+# -- kind zfs-history (cdexp 5ea7638e, feature zfs-history) ---------------------------------------------------------------
+
+async def test_zfs_history_runs_where_declared_and_takes_no_options(call, monkeypatch):
+    from test_round26 import _features, _post
+    posted = _post(monkeypatch)
+    _features(monkeypatch, ["zfs-history"])
+    await call("cdexp_run_analysis", disk="pool", volume="0:zfs274", kind="zfs-history")
+    assert posted[-1][0][-1] == "zfs-history"
+    with pytest.raises(Exception, match="does not take"):
+        await call("cdexp_run_analysis", disk="pool", volume="0:zfs274", kind="zfs-history", options={"path": "/"})
+    _features(monkeypatch, [])
+    with pytest.raises(Exception, match="zfs-history"):
+        await call("cdexp_run_analysis", disk="pool", volume="0:zfs274", kind="zfs-history")
+
+
+def test_zfs_history_has_help_and_formats():
+    assert srv.ANALYSIS_HELP["zfs-history"].startswith("zfs-history (a ZFS dataset's volume, cdexp 5ea7638e+")
+    assert srv.RESULT_FORMATS["zfs-history"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["zfs-history"] == frozenset()
+    assert srv.NEWER_KINDS["zfs-history"] == "5ea7638e"
+
+
+@pytest.mark.parametrize("declared", [True, False])
+async def test_zfs_triage_suggests_zfs_history_where_declared(call, monkeypatch, declared):
+    from test_round33 import _features
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "pool"):
+            return {"volumes": [{"label": "0:zfs274", "size": 1 << 20, "fs_type": "zfs"}]}, {}
+        if segments[-1] == "find":
+            return [{"path": "/a", "kind": "file", "name": "a"}] * 3, {}
+        return [], {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_server_filters", {})
+    _features(monkeypatch, ["find-filters", *(["zfs-history"] if declared else [])])
+    out = await call("cdexp_triage", disk="pool", volume="0:zfs274")
+    assert (srv.TRIAGE_ZFS_HISTORY in out["suggested_analyses"]) == declared

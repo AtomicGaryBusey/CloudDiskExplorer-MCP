@@ -4372,6 +4372,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   is declared. The shadow-copy logic matches "@vss" only, and the one rule treating any "@" label as a view, not a place
   on the disk (unread rows' check), is right for "@txg" too. 3 mutants, all killed after one got a case. Not adopted:
   zfs-encryption's keyfile_base64 (a key file is a new kind of secret: owner decision, as AFF4's certificate bags).
+  Kind `zfs-history` (cdexp 5ea7638e, feature zfs-history; no options, csv and json): the pool's history as `zpool
+  history -il` gives it (time, txg, kind, command, event, detail, dataset, hostname, uid, zone); `_require`d, help, a ZFS
+  triage line where declared (TRIAGE_ZFS_HISTORY), README row. 4 mutants, all killed.
 - **An untrusted ancestor on both Windows hosts (2026-12-10).** Since that evening `C:\Users\<account>\AppData` on
   x64 and RTX carries an explicit full-control entry for an AppContainer capability SID (S-1-15-3-...), of unknown
   origin (not attributed to any program: the Codex lead's request). privateroot's walk refuses it, correctly: above the
