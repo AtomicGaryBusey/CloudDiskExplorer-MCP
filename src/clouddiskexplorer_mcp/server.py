@@ -16288,6 +16288,9 @@ def _cloud_note(base: Path) -> dict[str, str]:
 
 
 OUTPUT_IDENTITY_FEATURE = "export-output-identity"  # cdexp 7464b4bc
+EXPORT_UNCONFIRMED = ("Whether cdexp started the export is not known: it may be running, and may have written into the "
+                      "folder. cdexp_list_jobs shows an export job if it did; the root's provenance log records this as "
+                      "unconfirmed")
 FOLDER_REFUSED = ("the export folder is no longer the one this server made and checked (it was renamed, replaced or "
                   "removed meanwhile): cdexp refused to write into it, and nothing was written. Export again")
 FOLDER_CHANGED = ("the export folder is no longer the one this server made and checked (it was renamed, replaced or "
@@ -16478,26 +16481,31 @@ async def cdexp_export(
     requested = {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted,
                  **({} if streams is None else {"streams": streams}), **({"deleted_names": True} if deleted_names else {})}
 
-    async def refused(reason: str, folder_ours: bool = True) -> str:
+    async def logged(record: str, reason: str) -> str:
         """x64's deploy check of 2026-12-11: an export cdexp refused (or the folder changed before it was asked) had
-        left the new folder with an empty log and the root's log with nothing. A `refused` record goes to both: what
-        was asked, the folder, and the reason (a fixed code, or cdexp's error code: never its text). '' once it is in
-        both, else what went wrong (said in the error, never claimed). Where the folder is not the one made and
-        checked (folder_changed, cdexp's output_changed), the folder's path names something else now: nothing is written
-        there, only to the root's log (the suite's swap test caught the first version writing into the decoy)."""
+        left the new folder with an empty log and the root's log with nothing. A record of it goes to the root's log
+        only (the Codex review of cf11bca, F2: after the request, the folder's path may name another folder, and an
+        append by path is not bound to the one made and checked): what was asked, the folder, and the reason (a fixed
+        code, or cdexp's error code: never its text, which can name paths). `refused` only where it is known that no
+        export job ran (no_export_bytes_written: no evidence bytes; the record and the folder itself were written);
+        `unconfirmed` (write_state unknown, export_may_be_running) for every other outcome of a request that was sent
+        (F1: cdexp's start_export starts the job before it answers, so a lost answer, a server error or a malformed one
+        does not show that nothing was written). '' once logged, else what went wrong (said in the error)."""
+        entry: dict[str, Any] = {"record": record, "at": _utc_now(), "purpose": purpose, "requested": requested,
+                                 "folder": str(target), "reason": reason}
+        entry.update({"no_export_bytes_written": True} if record == "refused" else
+                     {"write_state": "unknown", "export_may_be_running": True})
         try:
-            await _to_end(export.append, logs if folder_ours else logs[1:], [{
-                "record": "refused", "at": _utc_now(), "purpose": purpose, "requested": requested,
-                "folder": str(target), "reason": reason, "nothing_written": True}])
+            await _to_end(export.append, logs[1:], [entry])
         except OSError as exc:
-            return f"; the refusal could not be logged ({_os_error(exc)})"
+            return f"; this could not be logged in the root's provenance log ({_os_error(exc)})"
         return ""
 
     # Taken just after the folder was made and checked, as the last step before cdexp is asked to write by path; the
     # follower compares it while cdexp writes. (Closing the window itself is cdexp's: writes relative to a handle.)
     identity = await asyncio.to_thread(_folder_identity, target)
     if identity is None:
-        raise ToolError(f"{FOLDER_CHANGED}; refused before anything was written{await refused('folder_changed', False)}")
+        raise ToolError(f"{FOLDER_CHANGED}; refused before anything was written{await logged('refused', 'folder_changed')}")
     # cdexp 7464b4bc (export-output-identity): cdexp opens the folder once, checks it is this one, and writes every
     # file relative to it, so a swap after our check is refused before any byte (409 output_changed). On Windows too
     # since cdexp's Windows half (cdexp/winat.py) passed on both Windows hosts (RTX 72d88134, x64 b8a55036; NTFS).
@@ -16508,16 +16516,24 @@ async def cdexp_export(
             "recursive": recursive, "deleted": deleted, **({} if streams is None else {"streams": streams}),
             **({"output_identity": {"device": str(identity[0]), "inode": str(identity[1])}} if held else {})}))
     except CdexpApiError as exc:
-        unlogged = await refused(exc.code if re.fullmatch(r"[a-z_]{1,32}", str(exc.code)) else "unknown",
-                                 folder_ours=exc.code != "output_changed")
+        code = exc.code if re.fullmatch(r"[a-z_]{1,32}", str(exc.code)) else "unknown"
+        # cdexp's start_export (17a5eb9a) raises every 4xx (the paths, collect_targets, the output anchor's 409) before
+        # jobs.start: no job ran. Only cdexp's own structured refusal counts (client._error's code from its JSON body):
+        # a 4xx with no such body (http_error), status 0 (a lost or timed-out answer, a server that exited), a 5xx and
+        # bad_response (a 2xx that is not JSON) leave the outcome open.
+        known = 400 <= (exc.status or 0) < 500 and exc.code != "http_error"
+        unlogged = await logged("refused" if known else "unconfirmed", code)
         if exc.code == "output_changed":
             raise ToolError(FOLDER_REFUSED + unlogged) from None
+        if not known:
+            raise ToolError(f"{_describe(exc)}. {EXPORT_UNCONFIRMED}{unlogged}") from None
         if unlogged:
             raise ToolError(f"{_describe(exc)}{unlogged}") from None
         raise
     job = started.get("job") if isinstance(started, dict) else None
     if not isinstance(job, dict) or "id" not in job:
-        raise ToolError("cdexp did not start an export job")
+        raise ToolError(f"cdexp did not start an export job. {EXPORT_UNCONFIRMED}"
+                        f"{await logged('unconfirmed', 'bad_response')}")
     header = {
         "record": "export", "job": job["id"], "started_at": _utc_now(), "purpose": purpose,
         "requested": requested,

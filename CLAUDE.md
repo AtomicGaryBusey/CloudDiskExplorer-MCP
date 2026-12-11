@@ -4397,16 +4397,24 @@ before relying on it. When it was created, it matched an independent `ast` count
   with an inventory); the folder was removed under Codex's rules after this session confirmed the evidence and the
   owner agreed by pop-up.
 - **A refused export is logged (2026-12-11; x64's deploy check of mcp-stable-20261210; `tests/test_export_refused.py`;
-  8 mutants, all killed).** cdexp_export makes its new folder and the folder's log (O_EXCL) before asking cdexp. Where
-  cdexp then refused the request (x64: a path Git Bash had rewritten, not_found), or the folder's identity could not be
-  taken, the folder kept an empty log and the root's log said nothing. Now a `refused` record goes to both: the request
-  (the same `requested` the export record carries), the folder, `reason` (cdexp's error code where it is
-  `[a-z_]{1,32}`, else "unknown"; folder_changed for the identity case; never cdexp's text, which can name paths) and
-  `nothing_written`. A log that cannot take it is said in the error, never claimed. Where the folder is not the one
-  made and checked (folder_changed, cdexp's output_changed), the record goes to the root's log only: the folder's path
-  names something else then. The first version wrote it into the decoy, and the suite's swap test
-  (test_swap_identity) caught it before commit. cdexp_export_range needed nothing: its failures already end in an `end`
-  record.
+  the Codex review of cf11bca, NEEDS CHANGES, fixed).** cdexp_export makes its new folder and the folder's log (O_EXCL)
+  before asking cdexp. Where cdexp then refused the request (x64: a path Git Bash had rewritten, not_found), or the
+  folder's identity could not be taken, the folder kept an empty log and the root's log said nothing. cf11bca wrote a
+  `refused` record (nothing_written) to both logs. The review's two findings, both fixed: (F1) a request that was sent
+  but whose answer was lost, timed out, a 5xx, not JSON, a 4xx without cdexp's own JSON body (http_error), or a 2xx
+  with no job, does not show that nothing was written (cdexp's start_export starts the job before it answers; checked
+  at 17a5eb9a: every 4xx it raises comes before jobs.start), so it is recorded `unconfirmed` (write_state unknown,
+  export_may_be_running) and the tool's error says so (EXPORT_UNCONFIRMED); only cdexp's structured 4xx, and the
+  identity failure before any request, are `refused` with no_export_bytes_written. (F2) every such record goes to the
+  root's log only, never by the folder's path, which after the request may name a replacement (a test replaces the
+  folder before a not_found: nothing is written into the replacement). reason is cdexp's code where it is
+  `[a-z_]{1,32}`, else "unknown", never its text. A root log that cannot take it is said in the error. SECURITY.md
+  invariant 3 says what these records hold (the purpose, the paths, the folder). 11 mutants: 10 killed, 1 not applied
+  (its line is shared, and the "unknown" case covers it); one survivor first (a dead bad_response test, which a 2xx
+  never reaches) became the http_error rule, killed. Codex's revalidation: the focused tests, test_swap_identity, and a
+  server-level step 0 on all four platforms (a structured refusal, output_changed, an identity failure, an ambiguous
+  transport failure, a substituted folder); the two-pause matrices are not repeated, since _parents_private,
+  privateroot, winfs, the output anchor and the harness are unchanged.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

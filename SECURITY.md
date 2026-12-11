@@ -28,7 +28,7 @@ Supported fleet deployments include Windows x64 (x86-64), Windows ARM64, Linux A
 
 1. Tool arguments must not turn a read-only tool into host filesystem access, arbitrary GUI API access, cloud administration, or an unintended durable write.
 2. Searches and parsers of untrusted evidence must honor their advertised resource bounds, including time within an individual regex match, memory, bytes scanned, result size, and concurrency. A regex search with a deadline matches in a bounded child process that is ended at the deadline plus a stated margin (`textutil.MatchProcess`).
-3. Export is disabled without an explicit root. Every write, rehash, and provenance append must stay bound to that root and a new export folder despite links, junctions, case folding, replacement races, and hostile evidence names. Existing files must not be overwritten, and partial or unverifiable exports must be identified. Shared export roots are not supported (owner decision, 2026-12-04): the root, its log folder and each export folder must be private to the examiner's account, which the server checks at the start of every export, as each folder is made, and before each provenance append, refusing with the folder and the reason (`privateroot.py`, `winfs.check_private`). This invariant is a design and release requirement. The four-platform validation below proves its mitigation only for private roots against a different standard local account; it does not prove resistance to races by the examiner's own account, by administrators, or on every file system.
+3. Export is disabled without an explicit root. Every write, rehash, and provenance append must stay bound to that root and a new export folder despite links, junctions, case folding, replacement races, and hostile evidence names. Existing files must not be overwritten, and partial or unverifiable exports must be identified. Shared export roots are not supported (owner decision, 2026-12-04): the root, its log folder and each export folder must be private to the examiner's account, which the server checks at the start of every export, as each folder is made, and before each provenance append, refusing with the folder and the reason (`privateroot.py`, `winfs.check_private`). An export cdexp refuses, or whose outcome is not known, is recorded in the root's provenance log only (`refused`, or `unconfirmed` where the job may have started), never through the new folder's path; like a successful export's record, it holds the purpose, the paths asked for and the folder, so the root's log is protected, kept and deleted as the evidence is. This invariant is a design and release requirement. The four-platform validation below proves its mitigation only for private roots against a different standard local account; it does not prove resistance to races by the examiner's own account, by administrators, or on every file system.
 4. Case notes and bookmarks are disabled unless explicitly configured, marked as agent-written, and limited to the active case.
 5. Secret references must be restricted to the configured prefix. On macOS, approval must precede each secret read; denial and timeout must fail closed. Secret values must not enter tool results, command lines, URLs, persistent files, or logs.
 6. GUI session tokens and download tickets must not appear in tool results, logs, errors, or host-visible process arguments. Loopback transport and token checks are enforced by `cdexp`; the adapter must not bypass them.
@@ -56,7 +56,9 @@ fresh server-level step 0 (exports refused through the server for a writable roo
 child): all four platforms had step 0 and the two-pause second-account attempts. Windows 11 x64 and Windows 11 ARM64
 additionally had the planted-right rehearsal and the handshake checked against the second account's real token; the
 macOS and Linux harness revision (b78901f) has neither. Every attempt was refused. All runs used cdexp 17a5eb9a,
-and the server's source is the same in every harness revision (`git diff b78901f..39d1b6c -- src` is empty).
+and the server's source is the same in every harness revision (`git diff b78901f..39d1b6c -- src` is empty). This
+evidence is of those exact server revisions; a later build cites it only for code it leaves unchanged (a change to the
+export path, such as the logging of refused exports, needs its own focused checks).
 
 | Platform | Harness revision | Attempts refused |
 | --- | --- | --- |
@@ -70,8 +72,9 @@ repository.
 
 **What this does not cover.** The examiner's own account and processes running as it; administrators or root; shared or
 writable export roots, and roots with a writable or untrusted ancestor; and file systems not tested here. On the
-Linux host, a running container's uid matched the second account's (the attacker's) uid; a read-only inspection of
-its mounts before the run found no path or mount reaching the run's folder, which supports attributing that run's
-attempts to the second account, but no audit was taken during the run, and that remains a limitation. The private-root checks, which
+Linux host, a running container's uid matched the second account's (the attacker's) uid; one read-only inspection of
+its mounts after the run (its configuration reportedly unchanged) found no path or mount reaching the run's folder,
+which supports attributing that run's attempts to the second account, but no audit was taken during the run, and that
+remains a limitation. The private-root checks, which
 fail closed, and the policy that shared roots are not supported (invariant 3) stay release requirements. H1 (prompt
 injection) and every other gate are separate.
