@@ -4366,6 +4366,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   case covers no offer (an offer too many, never one lost). cdexp e1d62c33 (each GPT partition one sector larger):
   nothing here keeps a volume's size across a cdexp restart. Not done: a Linux root on ZFS gets no Linux checks
   (packages, /etc doubts): LINUX_FS does not name zfs, since ZFS is as often FreeBSD's or a NAS's.
+  cdexp 0f0cb642 (feature zfs-txg): a dataset as it stood at an earlier pool state opens as volume LABEL@txgN (not
+  listed, opened on demand like LABEL@vssN; the pool partition's description names the txgs kept), reading files since
+  deleted or changed. An empty deleted "only" find on ZFS gives NO_DELETED_ZFS_NOTE (it points there) where the feature
+  is declared. The shadow-copy logic matches "@vss" only, and the one rule treating any "@" label as a view, not a place
+  on the disk (unread rows' check), is right for "@txg" too. 3 mutants, all killed after one got a case. Not adopted:
+  zfs-encryption's keyfile_base64 (a key file is a new kind of secret: owner decision, as AFF4's certificate bags).
 - **An untrusted ancestor on both Windows hosts (2026-12-10).** Since that evening `C:\Users\<account>\AppData` on
   x64 and RTX carries an explicit full-control entry for an AppContainer capability SID (S-1-15-3-...), of unknown
   origin (not attributed to any program: the Codex lead's request). privateroot's walk refuses it, correctly: above the

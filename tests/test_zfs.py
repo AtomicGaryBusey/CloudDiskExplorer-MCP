@@ -48,3 +48,24 @@ async def test_a_zfs_maps_live_counts_say_nothing_but_get_no_apfs_note(monkeypat
 async def test_zfs_names_are_compared_as_written(monkeypatch, fs_type, sensitive):
     _fs(monkeypatch, fs_type)
     assert await srv._case_sensitive("d", "0:zfs274") is sensitive
+
+
+# -- cdexp 0f0cb642 (zfs-txg): an empty deleted "only" find on ZFS points at earlier pool states ------------------------
+
+@pytest.mark.parametrize(("features", "zfs_note"), [(["zfs-txg", "find-filters"], True), (["find-filters"], False)])
+async def test_find_deleted_only_on_zfs_points_at_earlier_pool_states(call, indexed_ntfs, monkeypatch, features,
+                                                                      zfs_note):
+    from test_items8586 import _features
+    _fs(monkeypatch, "zfs")
+    _features(monkeypatch, features)
+    out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
+    assert out["deleted_note"] == (srv.NO_DELETED_ZFS_NOTE if zfs_note else srv.NO_DELETED_NOTE)
+    assert "@txg" in srv.NO_DELETED_ZFS_NOTE and srv.NO_DELETED_ZFS_NOTE.startswith(srv.NO_DELETED_NOTE)
+
+
+async def test_the_txg_pointer_is_zfs_only(call, indexed_ntfs, monkeypatch):
+    from test_items8586 import _features
+    _fs(monkeypatch, "apfs")
+    _features(monkeypatch, ["zfs-txg", "find-filters"])
+    out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
+    assert out["deleted_note"] == srv.NO_DELETED_NOTE

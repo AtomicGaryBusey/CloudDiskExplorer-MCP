@@ -5828,6 +5828,15 @@ NO_DELETED_EXT_NOTE = NO_DELETED_NOTE + ("; on ext, cdexp_run_analysis kind ext-
 NO_DELETED_XFS_NOTE = NO_DELETED_NOTE + ("; on XFS, cdexp_run_analysis kind xfs-deleted lists the free inodes that "
                                          "keep their extents, with names, and reads a free inode's old blocks while "
                                          "they are free")
+# cdexp 0f0cb642 (feature zfs-txg): a ZFS dataset as it stood at an earlier pool state opens as volume LABEL@txgN (not
+# listed as a volume, opened on demand, like LABEL@vssN), and reads files since deleted or changed; the pool partition's
+# description in cdexp_disk_info names the txgs kept.
+ZFS_TXG_FEATURE = "zfs-txg"
+NO_DELETED_ZFS_NOTE = NO_DELETED_NOTE + ("; on ZFS, an earlier pool state can still hold files since deleted or "
+                                         "changed: cdexp_disk_info's description of the pool's partition names the "
+                                         "transaction groups kept (txg N), and volume LABEL@txgN (this volume's label, "
+                                         "then @txg and the number) reads the dataset as it stood then, with every "
+                                         "volume tool, after cdexp_index_volume on it")
 NO_DELETED_XFS_LS = ("; cdexp_ls of a folder also lists the deleted names left in its directory blocks, after its "
                      "indexed entries (a folder kept in its inode keeps none)")
 # NTFS lists deleted entries from MFT records not in use, but a deleted file's record is soon reused (round 16).
@@ -6071,6 +6080,7 @@ async def cdexp_find(
                                   if fs_type == "xfs" and "xfs-deleted" in features else
                                   NO_DELETED_F2FS_NOTE if fs_type == "f2fs" and "f2fs-deleted" in features else
                                   NO_DELETED_REISERFS_NOTE if fs_type == "reiserfs" and "reiserfs-deleted" in features
+                                  else NO_DELETED_ZFS_NOTE if fs_type == "zfs" and ZFS_TXG_FEATURE in features
                                   else NO_DELETED_NOTE)
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
         result["deleted_note"] = NO_DELETED_NTFS_NOTE
