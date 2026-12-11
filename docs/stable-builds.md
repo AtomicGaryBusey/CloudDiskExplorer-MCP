@@ -101,6 +101,12 @@ unconfirmed exports recorded in the root's provenance log (the Codex reviews of 
 pool states and kind zfs-history, uv.lock's opentelemetry-api 1.46.1 (Dependabot alert 1), and SECURITY.md's H2/H3
 section.
 
+Deployed (the owner's decision by pop-up, 2026-12-11, on all three hosts): Windows 11 ARM64 (RTX): both tags good,
+the stable checkouts clean; the servers running from them stopped by executable path; `uv sync --frozen` (opentelemetry-api
+1.45.1 to 1.46.1, the only change); doctor exit 0 (18 ok, 2 missing, 1 warning); registration unchanged; after the
+owner's reconnect, server_info mcp_server {tag mcp-stable-20261211, commit 2aec959, dirty false}; an export verified
+(1 of 1). The swap trees and BASE untouched. Windows 11 x64 and Linux ARM64: asked.
+
 ### mcp-stable-20261210: db3f508 (named 2026-12-10)
 
 cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a), the same pair as before. Each run's header names
