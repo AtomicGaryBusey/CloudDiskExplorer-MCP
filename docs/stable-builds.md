@@ -72,6 +72,35 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261211: 2aec959 (named 2026-12-11)
+
+cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a). The Codex lead cleared 2aec959 with this cdexp as a
+stable candidate for the refused-export provenance delta (20261211T0945Z): scoped, not a release decision, and not
+extending H2/H3 to same-principal or administrator races. Any further change to the classification, the root-log path,
+the private-root controls, the output anchor or the tested cdexp revision needs its own impact review (main's SHA-384
+work after 2aec959 is under that review and is not in this build).
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 17a5eb9a) | 1 | 7,256 passed, 0 failed, 39 skipped | 7 min 18 s |
+| Windows 11 x64 (CPython 3.13.14, standard user, a clean worktree at 2aec959 and a clean cdexp test checkout at 17a5eb9a, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,208 passed, 0 failed, 87 skipped (all platform; the same 7,295 collected) | 23 min 4 s, alone |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+The delta checks Codex asked for, at 2aec959 against 17a5eb9a on all four hosts, each with an absent, unique
+`--basetemp` child of a protected base and a clean checkout: tests/test_export_refused.py, tests/test_swap_identity.py
+and tests/test_response_loss.py (macOS and Linux 26 passed; Windows x64 and ARM64 24 passed, 2 POSIX-mode skips;
+test_response_loss against the real cdexp gui on all four), and the server-level step 0 (PASS, 4 of 4 refused, on
+all four; the Mac's step0-matrix.json sha256 d83bf8eaaacad4e8200613ed3c06a44c180a63af9da66314fb0193955f33c4ab, the
+others with Cloud Disk Explorer (Mac) and the review repository). The Mac's first step 0 at 2aec959 ran in a checkout
+holding two untracked files that were not this session's, so it recorded mcp_dirty true and was set aside; the record
+above is from a clean worktree.
+
+Has, since mcp-stable-20261210: the swap test's harness merged (tests/manual as verified at 39d1b6c), refused and
+unconfirmed exports recorded in the root's provenance log (the Codex reviews of cf11bca and 7254ac5), ZFS earlier
+pool states and kind zfs-history, uv.lock's opentelemetry-api 1.46.1 (Dependabot alert 1), and SECURITY.md's H2/H3
+section.
+
 ### mcp-stable-20261210: db3f508 (named 2026-12-10)
 
 cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a), the same pair as before. Each run's header names
