@@ -105,7 +105,11 @@ Deployed (the owner's decision by pop-up, 2026-12-11, on all three hosts): Windo
 the stable checkouts clean; the servers running from them stopped by executable path; `uv sync --frozen` (opentelemetry-api
 1.45.1 to 1.46.1, the only change); doctor exit 0 (18 ok, 2 missing, 1 warning); registration unchanged; after the
 owner's reconnect, server_info mcp_server {tag mcp-stable-20261211, commit 2aec959, dirty false}; an export verified
-(1 of 1). The swap trees and BASE untouched. Windows 11 x64 and Linux ARM64: asked.
+(1 of 1). The swap trees and BASE untouched. Windows 11 x64: both tags good; the mcp-stable servers stopped by
+executable path; `uv sync --frozen` (opentelemetry-api to 1.46.1, the only change); doctor exit 0 (21 ok, 3 missing:
+az, aws, gcloud); registration unchanged; server_info mcp_server {tag mcp-stable-20261211, commit 2aec959, dirty false},
+live and in a fresh start; an export (a separate run of the deployed server, its root outside AppData) verified, 1 of 1.
+The swap worktree untouched. Linux ARM64: asked.
 
 ### mcp-stable-20261210: db3f508 (named 2026-12-10)
 
