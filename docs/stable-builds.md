@@ -32,6 +32,11 @@ The same as cdexp's:
    with cdexp's Python, and cdexp-stable's venv is built from `requirements.lock` alone, so those fixtures fail in
    setup. Use a checkout of cdexp at the paired tag (or commit) with its test requirements installed
    (`requirements-test.lock`), or `tests/pin-cdexp.sh` on POSIX, and set `CDEXP_MCP_CDEXP` and `CDEXP_FIXTURES` from it.
+   **On Windows, pass `--basetemp` outside the user's profile folders** (x64 and RTX, 2026-12-10): pytest's default
+   basetemp is under `AppData\Local\Temp`, and where an ancestor folder (there, `AppData`) carries an access entry
+   letting another principal change it, the export root check correctly refuses every export made under it, and
+   about 53 export tests fail together (all naming that folder). Use a folder whose list grants only SYSTEM,
+   Administrators and this account, for example a fresh child of a private runs folder.
 4. **The name.** When both tier-1 platforms pass, this session names the build `mcp-stable-YYYYMMDD` (a letter after
    it for a second one the same day): it adds the record below, tags the commit with a tag of that name **signed with
    the cdexp release key** (owner decision, 2026-12-04), and pushes both to `origin` (Hobby Forgejo and GitHub).

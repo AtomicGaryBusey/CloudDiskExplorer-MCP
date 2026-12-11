@@ -4366,6 +4366,16 @@ before relying on it. When it was created, it matched an independent `ast` count
   case covers no offer (an offer too many, never one lost). cdexp e1d62c33 (each GPT partition one sector larger):
   nothing here keeps a volume's size across a cdexp restart. Not done: a Linux root on ZFS gets no Linux checks
   (packages, /etc doubts): LINUX_FS does not name zfs, since ZFS is as often FreeBSD's or a NAS's.
+- **An untrusted ancestor on both Windows hosts (2026-12-10).** Since that evening `C:\Users\<account>\AppData` on
+  x64 and RTX carries an explicit full-control entry for an AppContainer capability SID (S-1-15-3-...), of unknown
+  origin (not attributed to any program: the Codex lead's request). privateroot's walk refuses it, correctly: above the
+  root, a SID not trusted that holds delete, delete-child, permission or ownership rights. So while it is there every
+  export root under AppData is refused, and a suite run with pytest's default basetemp (under AppData\Local\Temp) fails
+  about 53 export tests at once (x64 at db3f508: 53 failed, 7050 passed, 70 skipped; the nine files again with
+  --basetemp outside AppData: 0 failed). No code change. Windows tier runs pass --basetemp outside the profile
+  (`docs/stable-builds.md` step 3), and RTX's step 0 was INCONCLUSIVE for the same reason (its refusal named AppData,
+  not the case's folder): the Codex lead chose to rerun the four cases with --basetemp a fresh single-use child of
+  BASE, the entry left untouched. Whether to keep the entry is the owner's.
 - Tool descriptions stay under 1,848 characters (`test_every_tool_description_is_read_whole`): Claude Code cuts them
   and the server's instructions at 4,096 characters (2,048 before v2.1.296; CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH
   overrides), so the instructions stay under 3,896, and round 6's agent never saw diff's options at the end of `cdexp_run_analysis`'s 5,292. Each
