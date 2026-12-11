@@ -99,7 +99,12 @@ hashes and wheels only (cdexp 0.1.1.dev0+g2f96828c), mcp-stable `uv sync --froze
 ok, 3 missing: az, aws, gcloud); registration unchanged; server_info commit 2f96828c and mcp_server {tag
 mcp-stable-20261211b, commit be80dcf, dirty false}, live and in a fresh start; an export verified (1 of 1) whose
 manifest carries sha384 (its header's last column) and whose file record's hashes.sha384 equals it and an independent
-hashlib.sha384 of the file. The swap worktree untouched. Windows 11 ARM64 and Linux ARM64: asked.
+hashlib.sha384 of the file. The swap worktree untouched. Windows 11 ARM64 (RTX): both tags good; the servers stopped
+by executable path; cdexp-stable reinstalled in its venv from requirements.lock (byte-identical to stable-20261204c's)
+with hashes and wheels only, mcp-stable `uv sync --frozen`; doctor exit 0 (18 ok, 2 missing, 1 warning); registration
+unchanged; after the owner's reconnect, server_info commit 2f96828c and mcp_server {tag mcp-stable-20261211b, commit
+be80dcf, dirty false}; an export verified (1 of 1), its manifest's sha384 equal to the file record's. The swap trees and
+BASE untouched. Linux ARM64: asked.
 
 ### mcp-stable-20261211: 2aec959 (named 2026-12-11)
 
