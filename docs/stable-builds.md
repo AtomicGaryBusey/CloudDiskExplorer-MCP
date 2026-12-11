@@ -93,6 +93,14 @@ against both cdexp 17a5eb9a and 2eb00603, the manifest-sha384 test skipping agai
 Has, since mcp-stable-20261211: SHA-384 (an exported file's re-hash, compared wherever the manifest has the column, a
 blank cell failing; the file records; cdexp_hash_range and cdexp_export_range), the hashset help's whole-row verdicts.
 
+Deployed (the owner's decision by pop-up, 2026-12-11, on all three hosts, with cdexp stable-20261211): Windows 11 x64:
+both tags good; the stable checkouts' servers stopped by executable path; cdexp-stable from requirements.lock with
+hashes and wheels only (cdexp 0.1.1.dev0+g2f96828c), mcp-stable `uv sync --frozen` (no lock change); doctor exit 0 (21
+ok, 3 missing: az, aws, gcloud); registration unchanged; server_info commit 2f96828c and mcp_server {tag
+mcp-stable-20261211b, commit be80dcf, dirty false}, live and in a fresh start; an export verified (1 of 1) whose
+manifest carries sha384 (its header's last column) and whose file record's hashes.sha384 equals it and an independent
+hashlib.sha384 of the file. The swap worktree untouched. Windows 11 ARM64 and Linux ARM64: asked.
+
 ### mcp-stable-20261211: 2aec959 (named 2026-12-11)
 
 cdexp: `stable-20261204c` (17a5eb9ab9a0e48419399925f335383b8bab216a). The Codex lead cleared 2aec959 with this cdexp as a
