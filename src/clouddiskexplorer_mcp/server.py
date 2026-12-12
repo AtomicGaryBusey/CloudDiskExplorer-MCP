@@ -20037,8 +20037,35 @@ def _unread_split(jobs: Any, generation: Any) -> tuple[list[dict[str, Any]], lis
             unread.append({"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"),
                            "volume": job.get("volume"), "rows": rows,
                            **({"partial": True} if _partial(job) else {}),  # cdexp 2f07dd5: cancelled, rows kept
-                           **({"being_read": True} if _reading.get(job_id) else {})})
+                           **({"being_read": True} if _reading.get(job_id) else {}),
+                           **_compared_by(job, job_id, listed, generation)})
     return unread, superseded
+
+
+# The owner's backlog pick (2026-12-11, by pop-up: a note, the job staying unread): a mail job whose stores a read
+# mail-diff compared names that diff. Its rows are the messages that differ between the two volumes only, so the mail
+# job's other messages were not read: it stays unread, never superseded.
+MAIL_COMPARED_NOTE = ("compared_by: a mail-diff whose rows were read compared this mail job's volume with another; "
+                      "its rows are only the messages that differ between the two, so this job's other messages "
+                      "were not read there")
+
+
+def _compared_by(job: dict[str, Any], job_id: str, listed: list[dict[str, Any]], generation: Any) -> dict[str, Any]:
+    """{compared_by: [mail-diff job IDs]} for an unread mail job this server started, where a read mail-diff this
+    server started has the job's disk and volume as either of its sides; {} otherwise."""
+    if job.get("analysis") != "mail" or job_id not in _runs:
+        return {}
+    place = _runs[job_id][:2]
+    found = []
+    for other in listed:
+        other_id = f"{generation}-{other.get('id')}"
+        run = _runs.get(other_id)
+        if not (run and run[2] == "mail-diff" and other.get("status") == "done" and _results_read.get(other_id)):
+            continue
+        sides = {run[:2], (run[3].get("other_disk"), run[3].get("other_volume"))}
+        if place in sides:
+            found.append(other_id)
+    return {"compared_by": found} if found else {}
 
 
 def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
@@ -20206,6 +20233,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(offset=offset, flagged_total=total)
     if unread:
         out.update(unread=unread, unread_note=UNREAD_NOTE)
+        if any(item.get("compared_by") for item in unread):
+            out["compared_by_note"] = MAIL_COMPARED_NOTE
         if any(item.get("being_read") for item in unread):
             out["being_read_note"] = BEING_READ_NOTE
     if superseded:  # owner decision (2026-11-13): never dropped silently

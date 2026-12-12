@@ -258,3 +258,43 @@ async def test_list_jobs_says_how_many_were_superseded(call, monkeypatch):
     listed = await call("cdexp_list_jobs")
     assert "unread_jobs" not in listed and listed["superseded_jobs"] == 1
     assert "superseded_jobs" not in await srv._unread_jobs([_job(1), _job(2), _job(3, kind="lnk")], but="1-1")
+
+
+# -- the owner's backlog pick (2026-12-11): a mail job a read mail-diff compared stays unread, naming the diff -----------
+
+async def test_a_mail_job_compared_by_a_read_mail_diff_stays_unread_and_names_it(call, monkeypatch):
+    _generation(monkeypatch)
+    _ran(1, {"path": "/Users/a/AppData"}, kind="mail")
+    _ran(2, {}, kind="mail", disk="old")  # the other side's own mail job
+    _ran(3, {"other_disk": "old", "other_volume": "2"}, kind="mail-diff")
+    _ran(4, {}, kind="mail", volume="9")  # another volume: no diff compared it
+    _jobs_listed(monkeypatch, [_job(1, kind="mail"), _job(2, kind="mail", disk="old"), _job(3, kind="mail-diff"),
+                               _job(4, kind="mail", volume="9")])
+    out = await call("cdexp_flagged")
+    assert "compared_by_note" not in out  # the diff's rows not read yet
+    srv._results_read["1-3"] = True
+    out = await call("cdexp_flagged")
+    by = {i["job_id"]: i.get("compared_by") for i in out["unread"]}
+    assert by == {"1-1": ["1-3"], "1-2": ["1-3"], "1-4": None}  # still unread, each named; never superseded
+    assert "only the messages that differ" in out["compared_by_note"] and "superseded" not in out
+
+
+async def test_only_a_mail_job_and_only_a_finished_diff_count(call, monkeypatch):
+    _generation(monkeypatch)
+    _ran(1, {}, kind="evtx")  # another kind at the diff's place
+    _ran(2, {}, kind="mail")
+    _ran(3, {"other_disk": "old", "other_volume": "2"}, kind="mail-diff")
+    srv._results_read["1-3"] = True  # read, but still running: its rows are not all there
+    _jobs_listed(monkeypatch, [_job(1), _job(2, kind="mail"), _job(3, kind="mail-diff", status="running")])
+    out = await call("cdexp_flagged")
+    assert all("compared_by" not in i for i in out["unread"])
+
+
+async def test_another_kind_beside_a_read_diff_is_not_compared(call, monkeypatch):
+    _generation(monkeypatch)
+    _ran(1, {}, kind="evtx")
+    _ran(3, {"other_disk": "old", "other_volume": "2"}, kind="mail-diff")
+    srv._results_read["1-3"] = True
+    _jobs_listed(monkeypatch, [_job(1), _job(3, kind="mail-diff")])
+    (item,) = (await call("cdexp_flagged"))["unread"]
+    assert item["job_id"] == "1-1" and "compared_by" not in item

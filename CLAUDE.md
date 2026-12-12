@@ -3027,7 +3027,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     exact; the refusal stands either way; a cdexp ask: used bytes per volume); (8) a symlink's `link` in cdexp_read_files (an
     entry read per item; asked of CDE, whose download route serves the target's text); a where scan that read every row
     and matched none still leaves the job unread (round 37's review decided a page with no rows reads nothing); a mail job
-    compared by a mail-diff is still unread (mail-diff reads the stores, not that job's rows); offset_read_as's wording
+    compared by a mail-diff is still unread (mail-diff reads the stores, not that job's rows; since 2026-12-11, the
+    owner's choice by pop-up after this session raised that a diff's rows are only the messages that differ, it stays
+    unread and its entry names the read mail-diff whose sides hold its disk and volume: `compared_by`, with
+    MAIL_COMPARED_NOTE; tests/test_superseded.py, 6 mutants, all killed); offset_read_as's wording
     (no concrete change asked). (Checked 2026-12-10: (7) and (8) were done since, by backlog item 53: a whole-volume
     side is sized by cdexp's diff-root total for "/", and cdexp_read_file and cdexp_read_files give a link's `link`
     from download-kind-header.)
