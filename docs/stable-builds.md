@@ -92,7 +92,11 @@ x64: both tags good (cdexp-stable at 2f96828c, porcelain empty); the mcp-stable 
 left); mcp-stable at 90cd301, porcelain empty, `uv sync --frozen` exit 0; registration unchanged; doctor exit 0 (21 ok, 3
 missing: az, aws, gcloud); server_info mcp_server {tag mcp-stable-20261211c, commit 90cd301, dirty false}, cdexp commit
 2f96828c, dirty false; an export (its root outside AppData) verified, 1 of 1, its manifest's sha384 equal to the file
-record's. Windows 11 ARM64 and Linux ARM64: asked.
+record's. Windows 11 ARM64 (RTX): the tag good; the two servers under the stable checkouts
+stopped by executable path; mcp-stable at 90cd301, `uv sync --frozen` exit 0, both stable checkouts clean after;
+cdexp-stable untouched at stable-20261211, its doctor 18 ok, 2 missing, 1 warning, 3 not on this platform; registration
+unchanged; after the owner's /mcp, server_info mcp_server {tag mcp-stable-20261211c, commit 90cd301, dirty false}, cdexp
+commit 2f96828c, dirty false; an export verified, 1 of 1. Linux ARM64: asked.
 
 ### mcp-stable-20261211b: be80dcf (named 2026-12-11)
 
