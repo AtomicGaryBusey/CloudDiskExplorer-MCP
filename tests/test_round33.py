@@ -500,17 +500,17 @@ def test_a_locked_aff4_points_at_cdexp_unlock():
     assert "an encrypted AFF4 container" in srv.IMAGE_LOCKED_NOTE
     assert 'cdexp_unlock, volume "image" and method image_password' in srv.IMAGE_LOCKED_NOTE
     assert srv.IMAGE_LOCKED_NOTE.endswith(srv.AFF4_CERTIFICATE_NOTE)
-    assert "cdexp unlock DISK -v image --keyfile" in srv.AFF4_CERTIFICATE_NOTE
+    assert "method image_keyfile" in srv.AFF4_CERTIFICATE_NOTE  # since the owner's backlog pick, 2026-12-11
 
 
-async def test_unlocks_text_names_aff4_and_leaves_certificates_to_the_examiner():
+async def test_unlocks_text_names_aff4_and_the_certificate_key():
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_unlock")
     props = tool.input_schema["properties"]
     assert "an encrypted AFF4 container" in props["volume"]["description"]
-    assert "AFF4 container's password; its certificate key bags are not offered" in props["method"]["description"]
-    assert "unlocked by the examiner with cdexp unlock --keyfile" in tool.description
-    # Certificate key bags are not offered: image_password sends a password, never a private key.
+    assert "image_keyfile (the certificate's private key" in props["method"]["description"]
+    assert "a certificate's private key" in tool.description
     assert srv.UNLOCK_FIELDS["image_password"] == "password"
+    assert srv.UNLOCK_FIELDS["image_keyfile"] == "keyfile_base64"
 
 
 AFF4_PASSWORD = "aff4-Secret-Passw0rd"

@@ -680,10 +680,12 @@ def _source_waiting_note(retry_after: Any = None) -> str:
 # cdexp 973eca6 (qcow2 LUKS) and encrypted Apple images: the whole image is locked (423 image_locked, whose extra names
 # cdexp's CLI command). The route here is cdexp_unlock's volume "image"; fixed text, never cdexp's. cdexp 6a8a0bc: an
 # encrypted AFF4 container takes its password the same way (the same route and body, 422 bad_key, 429 after 5). Its
-# certificate key bags (b647c08, keyfile_base64) are not offered: a private key is a new kind of secret, and needs the
-# owner's decision.
-AFF4_CERTIFICATE_NOTE = ("an AFF4 container that only a certificate's private key opens is unlocked by the examiner "
-                         "(cdexp unlock DISK -v image --keyfile), not here")
+# certificate key bags (b647c08, keyfile_base64) are offered since the owner's backlog pick of 2026-12-11: method
+# image_keyfile, the private key held in 1Password base64, approved as any key; cdexp before b647c08 refuses the field
+# (400), so no feature is needed.
+AFF4_CERTIFICATE_NOTE = ("one that a certificate's private key opens (an AFF4 container's key bags, an Apple image "
+                         "encrypted to a certificate, FTK Imager's AD encryption) takes method image_keyfile, the "
+                         "key's 1Password reference stored base64")
 IMAGE_LOCKED_NOTE = ("the whole image is encrypted (an Apple disk image, a LUKS-encrypted qcow2, or an encrypted AFF4 "
                      "container): unlock it with cdexp_unlock, volume \"image\" and method image_password, with the "
                      "password's 1Password reference (a person approves it; a LUKS image or an AFF4 container takes a "
@@ -11816,9 +11818,12 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
 
 _approval = asyncio.Lock()  # one dialog at a time
 SECRETS_SINCE = "34b9ca2"
-UnlockMethod = Literal["recovery_password", "passphrase", "password", "bek", "keyfile", "image_password"]
+UnlockMethod = Literal["recovery_password", "passphrase", "password", "bek", "keyfile", "image_password",
+                       "image_keyfile"]
 UNLOCK_FIELDS = {"recovery_password": "recovery_password", "passphrase": "passphrase", "password": "password",
-                 "bek": "bek_base64", "keyfile": "keyfile_base64", "image_password": "password"}
+                 "bek": "bek_base64", "keyfile": "keyfile_base64", "image_password": "password",
+                 "image_keyfile": "keyfile_base64"}
+IMAGE_METHODS = ("image_password", "image_keyfile")  # the whole image: POST disks/{disk}/unlock-image
 SecretRef = Annotated[str, Field(max_length=300, description=(
     "The secret's 1Password reference, for example op://Agents/cdexp-web01/password; only references starting "
     "with the prefix a person configured are accepted. Never the secret itself"))]
@@ -11913,20 +11918,21 @@ async def cdexp_open_secret_disk(
 async def cdexp_unlock(
     disk: Disk,
     volume: Annotated[str, Field(description=(
-        "The locked volume's label from cdexp_disk_info; for image_password, \"image\" (the whole image: an "
-        "encrypted Apple disk image, a LUKS-encrypted qcow2 or an encrypted AFF4 container)"))],
+        "The locked volume's label from cdexp_disk_info; for image_password and image_keyfile, \"image\" (the "
+        "whole image: an encrypted Apple disk image, a LUKS-encrypted qcow2 or an encrypted AFF4 container)"))],
     method: Annotated[UnlockMethod, Field(description=(
         "What the secret is: recovery_password (BitLocker), passphrase (LUKS, APFS/FileVault), password (an "
-        "encrypted zip, 7z or RAR archive), bek (a BitLocker .BEK file) or keyfile (a LUKS key file), both "
-        "stored base64, or image_password (an encrypted Apple disk image, a LUKS-encrypted qcow2 image, or an "
-        "encrypted AFF4 container's password; its certificate key bags are not offered)"))],
+        "encrypted zip, 7z or RAR archive), bek (a BitLocker .BEK file) or keyfile (a LUKS key file, or a ZFS "
+        "dataset's raw or hex key file), both stored base64, image_password (an encrypted Apple disk image, a "
+        "LUKS-encrypted qcow2 image, or an encrypted AFF4 container's password), or image_keyfile (the "
+        "certificate's private key such an image is encrypted to, stored base64)"))],
     purpose: Purpose,
     secret_ref: SecretRef = "",
     secret_refs: SecretRefs = None,
 ) -> dict[str, Any]:
     """Unlock an encrypted volume (BitLocker, LUKS, FileVault, an archive), or an encrypted Apple disk image,
-    LUKS qcow2 image or AFF4 container (volume "image"; an AFF4 container that only a certificate's private key
-    opens is unlocked by the examiner with cdexp unlock --keyfile), with a key held in 1Password. A person approves each use in a dialog on the Mac first, which can take up to two minutes;
+    LUKS qcow2 image or AFF4 container (volume "image", by password or a certificate's private key), with a key
+    held in 1Password. A person approves each use in a dialog on the Mac first, which can take up to two minutes;
     you never see the key. cdexp checks it and holds it in memory only: nothing is saved, and after cdexp gui
     restarts the volume is locked again. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
     await _require("unlock-unsaved", SECRETS_SINCE)
@@ -11938,10 +11944,10 @@ async def cdexp_unlock(
                             "an encrypted APFS volume (method passphrase) only")
         await _require(UNLOCK_PASSWORDS_FEATURE, "30413110")  # before any dialog
         secret_refs = list(dict.fromkeys(ref.strip() for ref in secret_refs))  # a reference named twice: once
-    image = method == "image_password"
+    image = method in IMAGE_METHODS
     if image != (volume == "image"):
-        raise ToolError("image_password unlocks volume \"image\" (a whole encrypted Apple disk image, LUKS "
-                        "qcow2 image or AFF4 container), and only it")
+        raise ToolError("image_password and image_keyfile unlock volume \"image\" (a whole encrypted Apple disk "
+                        "image, LUKS qcow2 image or AFF4 container), and only they do")
     # The dialog names only a disk and volume that exist, so an agent cannot dress up the question.
     if not any(d.get("name") == disk for d in (await client.get("disks"))[0]):
         raise ToolError(f"no disk named {disk!r}: cdexp_list_disks lists them")
@@ -11958,7 +11964,7 @@ async def cdexp_unlock(
         unlocked = await _post_secret(secrets, *segments, body={"passwords": secrets, "save": False})
         return _unlock_answer(unlocked)
     secret = await _approved_secret(f"unlock {what} ({method.replace('_', ' ')}) with", secret_ref, purpose)
-    if method in ("bek", "keyfile") and not re.fullmatch(r"[A-Za-z0-9+/=\s]+", secret):
+    if method in ("bek", "keyfile", "image_keyfile") and not re.fullmatch(r"[A-Za-z0-9+/=\s]+", secret):
         raise ToolError(f"the secret at {secret_ref} is not base64: store key files with store-secret --file")
     segments = ("disks", disk, "unlock-image") if image else ("disks", disk, "volumes", volume, "unlock")
     unlocked = await _post_secret(secret, *segments, body={UNLOCK_FIELDS[method]: secret, "save": False})

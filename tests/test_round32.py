@@ -472,3 +472,28 @@ def test_the_sams_last_logons_get_utc_times():
 def test_cdexps_round_32_answers_are_described(where, words):
     for w in words:
         assert w in where(), w
+
+
+
+# -- the owner's backlog pick (2026-12-11): a certificate's private key for a whole image --------------------------------
+
+async def test_an_image_keyfile_goes_to_unlock_image_as_keyfile_base64(call, outputs, prefix, features_on, monkeypatch):
+    posted = _image_disk(monkeypatch, lambda body: {"unlocked": True, "encryption": "image", "saved": False})
+    monkeypatch.setattr(vault, "read", lambda ref: b"S0VZ\n")
+    start = len(outputs)
+    out = await call("cdexp_unlock", disk="vm", volume="image", method="image_keyfile",
+                     secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+    assert posted == [(("disks", "vm", "unlock-image"), {"keyfile_base64": "S0VZ", "save": False})]
+    assert out["unlocked"] and "note" in out
+    assert all("S0VZ" not in text for text in outputs[start:])
+
+
+async def test_an_image_keyfile_must_be_base64_and_for_volume_image(call, prefix, features_on, monkeypatch):
+    _image_disk(monkeypatch, lambda body: pytest.fail("nothing may be posted"))
+    monkeypatch.setattr(vault, "read", lambda ref: b"-----BEGIN PRIVATE KEY-----")
+    with pytest.raises(ToolFailed, match="not base64"):
+        await call("cdexp_unlock", disk="vm", volume="image", method="image_keyfile",
+                   secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+    with pytest.raises(ToolFailed, match="image_keyfile unlock volume"):
+        await call("cdexp_unlock", disk="vm", volume="0", method="image_keyfile",
+                   secret_ref="op://Agents/cdexp-vm/key", purpose="test")

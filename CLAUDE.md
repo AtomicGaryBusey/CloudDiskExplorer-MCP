@@ -2184,7 +2184,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     - Encrypted AFF4 (6a8a0bc) uses the qcow2 LUKS route and body (POST unlock-image {password, save: false}; 423
       image_locked, 422 bad_key, 429 after 5), so cdexp_unlock's image_password covers it. Its text and
       IMAGE_LOCKED_NOTE name it. Certificate key bags (b647c08, keyfile_base64) are not offered, because a private
-      key is a new kind of secret and needs an owner decision. AFF4_CERTIFICATE_NOTE and the tool's text say the
+      key is a new kind of secret and needs an owner decision. (Offered since 2026-12-11: method image_keyfile, the owner's backlog pick.) AFF4_CERTIFICATE_NOTE and the tool's text say the
       examiner unlocks such a container (cdexp unlock DISK -v image --keyfile).
   - Not done: scorer's items 6-15 (IE history first on XP, search-index and vss google-drive counts, a 4616 probe,
     doc-meta by_content, journal exclude_name, jump list kinds, a prefetch names mode, auth.log repeats, the smaller
@@ -3897,6 +3897,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   3. Export on Windows: port the folder protections natively (not left off). Opening and creating by handle, never
      by path, as dir_fd does on POSIX; tested on the Windows machines (RTX and the Windows laptop).
   4. cdexp's limits, validation and result-provenance routes: left out for now.
+- **Certificate key files (the owner's backlog pick, 2026-12-11; `tests/test_round32.py`, 4 mutants, all killed).**
+  cdexp_unlock's method `image_keyfile` sends a certificate's private key (held in 1Password base64, refused here when
+  it is not base64, approved in the same dialog as any key, redacted as one is) to cdexp's unlock-image as
+  `keyfile_base64` with `save: false`, for volume "image" only: an AFF4 container's certificate key bags (b647c08), an
+  Apple image encrypted to a certificate, FTK Imager's AD encryption. No feature: a cdexp before b647c08 refuses the
+  field (400), so nothing is ignored silently. AFF4_CERTIFICATE_NOTE (part of IMAGE_LOCKED_NOTE) points at it, no
+  longer at the examiner. A ZFS dataset's raw or hex key file was already method `keyfile` on its volume (cdexp's
+  volume unlock takes keyfile_base64 for ZFS): the method's description says so now.
 - **Overnight item d (2026-12-03, owner decision 2): several unlock passwords** (cdexp 30413110, feature
   unlock-passwords; `tests/test_overnight_d.py`; 12 mutants, all killed; `mut_d.py` in the session scratchpad).
   cdexp_unlock takes `secret_refs` (1 to 16 references, cdexp's limit) instead of `secret_ref` (exactly one of the
