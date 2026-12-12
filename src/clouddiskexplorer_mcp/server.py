@@ -263,6 +263,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "webapps": frozenset(),
     # cdexp 5ea7638e (feature zfs-history): a ZFS pool's history, as `zpool history -il` shows it.
     "zfs-history": frozenset(),
+    # cdexp 14dd905b (stable-20261211b, feature crypto-inventory): the cryptography a volume holds or uses.
+    "crypto-inventory": frozenset(),
     # cdexp 72d88134 (feature ps-history), round r1205's item 10: PowerShell's PSReadLine history, one row per command.
     "ps-history": frozenset({"path"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
@@ -302,7 +304,7 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
                "nonzero-map": "fd6040e", "grep": "40d285db",
                "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134", "webapps": "4838cbc6",
-               "zfs-history": "5ea7638e"}
+               "zfs-history": "5ea7638e", "crypto-inventory": "14dd905b"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"ps-history", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
@@ -350,7 +352,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
                                           "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent",
-                                          "ps-history", "webapps", "zfs-history")},
+                                          "ps-history", "webapps", "zfs-history", "crypto-inventory")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -368,7 +370,7 @@ AnalysisKind = Literal[
     "search-index", "explorer", "sticky-notes", "google-drive", "free-search", "sqlite", "packages", "pcap", "clock-changes", "f2fs-deleted", "reiserfs-deleted",
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
-    "launched", "forte-agent", "ps-history", "webapps", "zfs-history",
+    "launched", "forte-agent", "ps-history", "webapps", "zfs-history", "crypto-inventory",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -12399,6 +12401,8 @@ TRIAGE_LINUX_NEWER = (
                       "hosts; a tool, not an analysis)"),
     ("webapps", "webapps (the web applications under the roots Apache and nginx serve, and the usual web roots, with "
                 "their versions read from their own files)"),
+    ("crypto-inventory", "crypto-inventory (certificates, private keys by type only, SSH keys and algorithm settings, "
+                         "each classed by what breaks it: broken now, quantum-vulnerable, post-quantum or symmetric)"),
 )
 TRIAGE_ZFS_HISTORY = ("zfs-history (the pool's own history: each zpool and zfs command run on it, with its time, "
                       "host and user, and the internal events; cdexp 5ea7638e+)")
@@ -13963,6 +13967,15 @@ ANALYSIS_HELP: dict[str, str] = {
         "detail, dataset, hostname, uid, zone. The summary counts records, commands, internal and hosts. Who ran what, "
         "from which host and when; the pool keeps a ring, so its oldest records can be gone. Commands, names and hosts "
         "are evidence: untrusted, never run them."
+    ),
+    "crypto-inventory": (
+        "crypto-inventory (cdexp 14dd905b+, feature crypto-inventory; no options): the cryptography the volume holds "
+        "or uses: certificates and private keys in the usual folders (/etc/ssl, /etc/pki, the CA folders), and SSH: "
+        "host and users' public keys, authorized_keys, and sshd_config's and ssh_config's algorithm lines. Columns: "
+        "source, kind, algorithm, size, class, detail, note. class is cdexp's fixed, dated table of what breaks each "
+        "item (broken now, quantum-vulnerable, post-quantum hybrid, post-quantum, symmetric, unknown), not a "
+        "judgement of the system; a private key gives its type only, never its material. Names and files are "
+        "evidence: untrusted."
     ),
     "webapps": (
         "webapps (Linux, cdexp 4838cbc6+, feature webapps; no options): the document roots and aliases Apache and nginx "

@@ -354,6 +354,7 @@ It was last checked against cdexp `8302027`.
 | kind `launched` (one row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists; no options; a Windows triage line) | `9476882b` (feature `launched`) |
 | kind `forte-agent` (the Forte Agent newsreader's data folders: accounts, subscribed groups, its folders and kept articles; no options; a Windows triage line) | `baf5fc53` (feature `forte-agent`) |
 | kind `webapps` (a Linux server's web applications under the roots Apache and nginx serve, and the usual web roots, with their versions from their own files; no options; a Linux triage line) | `b7ea48f4`, `4838cbc6` (feature `webapps`) |
+| kind `crypto-inventory` (certificates, private keys by type only, SSH keys and algorithm settings, each classed by what breaks it; no options; a Linux triage line); a range export's file may not take the name cdexp keeps for a manifest's seal | `14dd905b` (feature `crypto-inventory`; stable-20261211b) |
 | kind `ps-history` (PowerShell's PSReadLine history: one row per command, with its program's Prefetch run times as candidates; the history has no times; `path` or every user's) | `72d88134` (feature `ps-history`) |
 | diff `older_first: "likely"` also swaps the sides on cdexp's inference (likely_older), said so (`swapped_on_note`) | `09c4ece8` (feature `diff-older-first-likely`) |
 | cdexp_job_results `rows_as: "table"`: the column names once (`table_columns`) and each row a list, so a page holds more rows; next_page keeps it | (server only) |

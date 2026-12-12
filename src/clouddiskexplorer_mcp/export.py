@@ -123,6 +123,9 @@ def default_name(disk: str, volume: str, when: str) -> str:
 # A range export's one file: a plain name, never a path, never hidden, never one of the export's own files.
 _FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._ -]{0,199}")
 RESERVED = frozenset({LOG_NAME.casefold(), MANIFEST_NAME.casefold()})  # casefold: APFS folds case
+# cdexp 14dd905b (stable-20261211b)'s evidence seal: files.SEAL_NAME, the names it keeps at an export folder's top for
+# the manifest's seal. A range export's file of such a name could pass for a seal, so it is refused, as the log's is.
+SEAL_NAME = re.compile(r"cdexp-manifest\.csv\.seal(-[^/\\]*)?\.json", re.IGNORECASE)
 
 
 def file_name(name: str) -> str:
@@ -132,6 +135,8 @@ def file_name(name: str) -> str:
                           f"with a dot or ending in a dot or space, at most 200 characters: {name!r}")
     if name.casefold() in RESERVED:
         raise ExportError(f"name {name!r} is the export's own provenance log or manifest: choose another")
+    if SEAL_NAME.fullmatch(name):
+        raise ExportError(f"name {name!r} is the name cdexp keeps for a manifest's seal: choose another")
     return name
 
 

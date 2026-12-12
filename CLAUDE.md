@@ -4444,6 +4444,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   (reason timeout), and the folder's log stays empty. 12 mutants, all killed. cdexp_export's `streams` description
   names HFS+, APFS, JFFS2 and ZFS extended attributes (cdexp 2d509635's zfs-xattrs: export copies every indexed
   stream).
+- **cdexp stable-20261211b (14dd905b, 2026-12-11; `tests/test_adopt1211b.py`; 5 mutants, all killed).** adc7737 passed
+  the full suite against it unchanged (7,277 passed, 39 skipped). Its evidence seal keeps `cdexp-manifest.csv.seal.json`
+  and `.seal-TIME.json` at an export folder's top (files.SEAL_NAME): no file this server writes has such a name, but a
+  range export's agent-given `name` could, and would pass for a seal, so `export.file_name` refuses it (SEAL_NAME,
+  cdexp's pattern, which a test reads from cdexp's source where it has one). Kind `crypto-inventory` (feature
+  crypto-inventory; no options; csv and json): certificates, private keys by type only, SSH keys and algorithm lines,
+  each in cdexp's fixed, dated class table; help, a Linux triage line (TRIAGE_LINUX_NEWER), README row. Not offered:
+  sealing itself (`cdexp seal`, `--seal` on cp and collect: the export tools send no seal), decided with the owner if
+  it is ever wanted.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
