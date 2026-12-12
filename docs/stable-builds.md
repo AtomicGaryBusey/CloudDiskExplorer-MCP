@@ -77,6 +77,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261211d: 0beafbc (named 2026-12-11)
+
+cdexp: `stable-20261211b` (14dd905bd71ea39bdb330954204130eac40b9327), a new pairing: cdexp's evidence seal and kind
+crypto-inventory. Named at the owner's choice (by pop-up: the Codex lead's review first). The Codex lead VERIFIED
+2a269b9's seal-name refusal (a range export's file may not take the name cdexp keeps for a manifest's seal) and
+adc7737's cdexp_unlock image_keyfile for the implemented path; a real 1Password-to-cdexp unlock with a synthetic key
+is still unverified (one consenting run on the Mac was not approved in its dialog and read no key). Its two notes are
+in 0beafbc (a strict base64 check before any POST; the seal names in the server-level bad-names test). Also since
+mcp-stable-20261211c: search_files' probe skips a known_bad file; kind crypto-inventory.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 14dd905b, its own `--basetemp`) | 1 | 7,290 passed, 0 failed, 39 skipped | 7 min 11 s |
+| Windows 11 x64 (a fresh worktree at 0beafbc and the cdexp test checkout at stable-20261211b, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,242 passed, 0 failed, 87 skipped (the same platform set); the same 7,329 collected | 22 min 51 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261211c: 90cd301 (named 2026-12-11)
 
 cdexp: `stable-20261211` (2f96828c3a7c5e182abf3f524c139cec81c4dd83), the pair already deployed. Named at the owner's
