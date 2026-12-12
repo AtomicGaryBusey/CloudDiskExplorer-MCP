@@ -103,7 +103,11 @@ sha384 equal to the file record's and to an independent hash. Linux ARM64 (ZGX):
 installed from requirements.lock with hashes and wheels only, mcp-stable `uv sync --frozen`; doctor 22 ok, 2 missing
 (aws, gcloud); registration unchanged; the server restarted by its executable path (the owner's practice there) and
 respawned by Claude Code; server_info as on x64; an export verified, 2 of 2, sha384 equal to an independent hash,
-folders 0700 and files 0600. Windows 11 ARM64: asked.
+folders 0700 and files 0600. Windows 11 ARM64 (RTX): both tags good; the four servers under
+the stable checkouts stopped by executable path; cdexp-stable reinstalled from requirements.lock with hashes and wheels
+only (the lock unchanged since stable-20261211), mcp-stable `uv sync --frozen`, both checkouts clean after; doctor 19 ok,
+2 missing, 3 not on this platform, exit 0; registration unchanged; after the owner's /mcp, server_info as above; an export
+verified, 1 of 1. All three hosts run the pair stable-20261211b and mcp-stable-20261211d.
 
 ### mcp-stable-20261211c: 90cd301 (named 2026-12-11)
 
