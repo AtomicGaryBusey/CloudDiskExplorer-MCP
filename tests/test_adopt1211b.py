@@ -41,3 +41,12 @@ async def test_crypto_inventory_is_refused_without_its_feature(call, monkeypatch
     monkeypatch.setattr(srv, "_features", features)
     with pytest.raises(Exception, match="crypto-inventory"):
         await call("cdexp_run_analysis", disk="d", volume="0", kind="crypto-inventory")
+
+
+def test_recycle_bins_help_names_other_names():
+    help_ = srv.ANALYSIS_HELP["recycle-bin"]
+    assert "other_names" in help_ and "last_seen" in help_ and "not wholly recycled" in help_
+    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    if "other_names" not in source:
+        pytest.skip("this cdexp has no other_names (before cdexp's recycle-bin change)")
+    assert '"other_names"' in source

@@ -23305,6 +23305,11 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("recycle-bin", (  # cdexp b3f0a4d4 (round r1205's item 11): the journal's other names of an item's file
+    "other_names (cdexp b3f0a4d4+): where the change journal shows the item's file had another name outside the bin "
+    "while it lay there (a hard link), a list of {path, last_seen}, the folders' paths as they were then, with a "
+    "note: the file was not wholly recycled, and that name's own end is in the journal (lifecycles); a restore's "
+    "move out does not count. Paths are evidence: untrusted."))
 
 
 _strict_tools()

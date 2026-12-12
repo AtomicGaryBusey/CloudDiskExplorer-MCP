@@ -4461,6 +4461,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   each in cdexp's fixed, dated class table; help, a Linux triage line (TRIAGE_LINUX_NEWER), README row. Not offered:
   sealing itself (`cdexp seal`, `--seal` on cp and collect: the export tools send no seal), decided with the owner if
   it is ever wanted.
+  cdexp b3f0a4d4 (round r1205's item 11, the DL PC's recycled sample pictures with hard links in Desktop\temp): a
+  recycle-bin row's `other_names` ({path, last_seen}: the journal's names of the item's file outside the bin while it
+  lay there, with a note) is in the recycle-bin help; it passes through as cdexp gives it (max_cell_chars cuts a JSON
+  list to whole items). `system --against` is CLI-only (no route or feature): nothing to adopt. 1 mutant, killed.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
