@@ -72,6 +72,21 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261211c: 90cd301 (named 2026-12-11)
+
+cdexp: `stable-20261211` (2f96828c3a7c5e182abf3f524c139cec81c4dd83), the pair already deployed. Named at the owner's
+request. Its changes since mcp-stable-20261211b (the owner's backlog picks) touch no export path, output placement,
+manifest interpretation, private-root control or paired cdexp, so Codex's conditions on 2aec959 and 0e801c2 call for
+no new review: a superseded job's own flags left out of cdexp_flagged's flagged (1ffc297), an unread mail job naming
+the read mail-diff that compared it (b651e9c), and the Linux checks on a Linux root on ZFS (90cd301).
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 2f96828c) | 1 | 7,273 passed, 0 failed, 39 skipped | 7 min 12 s |
+| Windows 11 x64 (CPython 3.13.14, a fresh worktree at 90cd301 and the cdexp test checkout at stable-20261211, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,225 passed, 0 failed, 87 skipped (the same platform set); the same 7,312 collected | 20 min 50 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261211b: be80dcf (named 2026-12-11)
 
 cdexp: `stable-20261211` (2f96828c3a7c5e182abf3f524c139cec81c4dd83), its signature verified here and on x64. be80dcf's
