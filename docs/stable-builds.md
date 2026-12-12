@@ -101,7 +101,12 @@ verified, 1 of 1 (sha256 and sha384 as at earlier deploys). Linux ARM64 (ZGX, th
 lock change; cdexp from requirements.lock with hashes (0.1.1.dev0+gd6a6b10d), mcp-stable `uv sync --frozen`, both trees
 clean; doctor 23 ok, 2 missing (aws, gcloud), OpenZFS's dRAID maps found; registration unchanged; the server restarted by
 its executable path and respawned; server_info as on x64; an export verified, 2 of 2, sha384 equal to an independent
-hash, folders 0700 and files 0600. Windows 11 ARM64: asked.
+hash, folders 0700 and files 0600. Windows 11 ARM64 (RTX, the owner's pop-up there): both tags good; four
+servers stopped by executable path; cdexp-stable reinstalled from requirements.lock with hashes (the lock unchanged),
+mcp-stable `uv sync --frozen`, both checkouts clean; doctor exit 0, 19 ok, 3 missing (the third OpenZFS's dRAID maps,
+which this host's setup does not name), 3 not on this platform; registration unchanged; after the owner's /mcp,
+server_info cdexp d6a6b10d and mcp_server {tag mcp-stable-20261212, commit d639f63, dirty false}; an export verified, 1
+of 1, its manifest with sha384. All three hosts run the pair stable-20261212 and mcp-stable-20261212.
 
 ### mcp-stable-20261211d: 0beafbc (named 2026-12-11)
 
