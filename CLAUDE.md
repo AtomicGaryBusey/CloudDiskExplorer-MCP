@@ -3923,7 +3923,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   for that exact pair (no observed disclosure on the checked surfaces; macOS only). The private record (the harness,
   its whole output, record.json with the pins and counts) is in ~/CloudDiskExplorer-evaldata/e2e-image-keyfile-20261212;
   the run's working folder (its stderr log and case record) was removed before the record was asked for, as
-  record.json says.
+  record.json says, so those two zero counts are **attested and not independently rechecked** (the Codex lead's
+  disposition, 20261212T1945Z: closed, no repeat). For later secret-path integration runs (its rule): keep a scrubbed,
+  hash-linked result and only the minimum safe extracts needed to recheck the conclusions (such as the stderr log and
+  case record, secrets absent by design), never a raw key or a request body that carries one.
 - **Overnight item d (2026-12-03, owner decision 2): several unlock passwords** (cdexp 30413110, feature
   unlock-passwords; `tests/test_overnight_d.py`; 12 mutants, all killed; `mut_d.py` in the session scratchpad).
   cdexp_unlock takes `secret_refs` (1 to 16 references, cdexp's limit) instead of `secret_ref` (exactly one of the
