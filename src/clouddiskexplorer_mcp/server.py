@@ -9836,7 +9836,14 @@ async def _probe_files(disk: str, volume: str, rows: list[dict[str, Any]],
                 body: dict[str, Any] = {"path": row.get("path")}
                 if row.get("ref") is not None:
                     body["ref"] = row["ref"]
-                ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+                try:
+                    ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
+                except CdexpApiError as exc:
+                    # The owner's backlog pick (2026-12-11): a file a hashset job matched to a known-bad set is refused
+                    # whatever the source's pace, so it says nothing of it: skipped, the next file read instead.
+                    if exc.code == KNOWN_BAD:
+                        continue
+                    raise
                 stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
                 whole = True
                 try:

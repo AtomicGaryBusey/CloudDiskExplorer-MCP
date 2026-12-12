@@ -298,3 +298,28 @@ async def test_an_unseen_checks_calls_are_not_given_by_its_job(monkeypatch):
     assert srv._offers_unseen.get() is False  # reset after the check
     await srv._finished(job)
     assert srv._job_offers == {("1", str(job["id"])): {srv._offer_key(call["arguments"])}}
+
+
+# -- the owner's backlog pick (2026-12-11): a known-bad file says nothing of the source's pace -----------------------
+
+@pytest.mark.parametrize(("code", "measured"), [("known_bad", True), ("timeout", False)])
+async def test_the_files_probe_skips_a_known_bad_file(monkeypatch, code, measured):
+    from clouddiskexplorer_mcp.client import CdexpApiError
+
+    async def post(*segments, body=None):
+        if body["path"] == "/bad":
+            raise CdexpApiError(409, code, "refused")
+        return {"ticket": "t"}
+
+    async def chunks(_segments, _ticket):
+        yield b"x" * 1000
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv.client, "chunks", chunks)
+    rows = [{"path": "/bad", "ref": 0}, {"path": "/a", "ref": 1}, {"path": "/b", "ref": 2}]
+    out = await REAL_PROBE_FILES("d", "1", rows, 60)
+    if measured:
+        files, got, _ = out
+        assert (files, got) == (2, 2000)  # the next files read and counted
+    else:
+        assert out is None  # any other refusal is still a failed probe

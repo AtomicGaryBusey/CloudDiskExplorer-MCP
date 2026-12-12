@@ -2578,7 +2578,8 @@ before relying on it. When it was created, it matched an independent `ast` count
       probe (raw or files) that gave nothing is not tried again on that volume for `PROBE_FAILED_SECONDS` (300 s;
       `_probe_failed`, reset per test by conftest).
   - Not done: cdexp_flagged's unread with calls in flight (item 12 of section 6, low), and find's journal pointer for
-    reused MFT records. (The first done 2026-12-05: cdexp_errors counts the calls of READING_TOOLS (cdexp_job_results,
+    reused MFT records (done by round r1203's item 13, checked 2026-12-11: an empty deleted "only" find on NTFS gives
+    the journal's lifecycles as read_with; the score's ask, lists-2026-11-04 section 6 item 6, was that case). (The first done 2026-12-05: cdexp_errors counts the calls of READING_TOOLS (cdexp_job_results,
     cdexp_job_result_text) under way per job (`_reading`, by `_reading_key`, the unread list's "G-N" form), and an
     unread job with one under way gives `being_read` and cdexp_flagged BEING_READ_NOTE; it stays listed, since a read
     can end with no rows. tests/test_round36.py; 7 mutants, all killed after one got a case.)
@@ -3353,8 +3354,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     disk and volume whose runs share a byte with it and have unread_bytes (`unread_rows_overlapped`, `unread_rows_jobs`,
     RANGE_UNREAD_NOTE); each job's unread rows' runs are read once within UNREAD_CHECK_SECONDS and kept per job
     (`_unread_extents`, forgotten by a clear); a job not read in time or over 50,000 rows is `unread_rows_unchecked`;
-    export_range puts the fields in its export and file records too. Not done: cdexp_hash_ranges' items (one check per
-    item would cost a job read per call; left for the backlog), and disk-wide ranges (the rows' offsets are the volume's).
+    export_range puts the fields in its export and file records too. Not done then: cdexp_hash_ranges' items and disk-wide
+    ranges (both done by item 72, below: one index read per call; checked 2026-12-11).
   - **65, info-commit (cdexp 452ecab).** cdexp_server_info gives `commit` (40 lower-case hex digits, else null where
     cdexp sends one). evals/realworld/run.sh writes OUTDIR/cdexp-commit.txt beside model.txt: cdexp's Python's
     `about.commit()` (the function /api/info reads), checked as 40 hex digits, else "unknown" (an installed package, a
@@ -3836,8 +3837,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   match is the finding, cdexp_stat gives the metadata, the hashset job's rows the hashes, a person can read it in
   cdexp). This server never sends `confirm_known_bad` (**owner decision pending**: whether agents may). ls and find
   rows' `known_bad` (the sets) is kept in the summary and with `fields`, and counted where shared_inode_rows is
-  (`known_bad_rows`, KNOWN_BAD_ROWS_NOTE). Not done: the internal file reads (capture check, probes) take a known_bad
-  refusal as an unknown answer, as any other error.
+  (`known_bad_rows`, KNOWN_BAD_ROWS_NOTE). The internal file reads (the owner's backlog pick, 2026-12-11): search_files'
+  files probe skips a file cdexp refuses as known_bad and reads the next (the refusal says nothing of the source's
+  pace; any other refusal still fails the probe); the capture check keeps it as unknown, decided (a known-bad file
+  named as a capture may be one: its head cannot be read). tests/test_lists1b.py; 3 mutants, all killed.
 - **Overnight item c1 (2026-12-03): a whole NTFS extended attribute** (cdexp 30413110, feature download-ea;
   `tests/test_overnight_c1.py`, live on cdexp's ntfs-meta image; 7 mutants, all killed after one weak mutant's test was
   tightened; `mut_c1.py` in the session scratchpad). `Variant` takes `ea`: cdexp_read_file and cdexp_search_file read
