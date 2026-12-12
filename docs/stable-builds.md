@@ -87,6 +87,13 @@ the read mail-diff that compared it (b651e9c), and the Linux checks on a Linux r
 | Windows 11 ARM64 (RTX, CPython 3.13.18, a clean worktree detached at the tag and a clean cdexp test checkout at stable-20261211, porcelain empty before and after; `--basetemp` an absent child of a protected base outside the profile) | 2 | 7,228 passed, 0 failed, 0 errors, 84 skipped; the tag's signature good | 19 min 45 s |
 | Linux ARM64 (ZGX, Python 3.13.14, a new detached worktree at the tag, the cdexp test checkout clean at stable-20261211; `--basetemp` absent, under a 0700 parent) | 2 | 7,266 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good | 8 min 3 s |
 
+Deployed (the owner's decision by pop-up, 2026-12-11, on all three hosts; cdexp stays at stable-20261211): Windows 11
+x64: both tags good (cdexp-stable at 2f96828c, porcelain empty); the mcp-stable servers stopped by executable path (none
+left); mcp-stable at 90cd301, porcelain empty, `uv sync --frozen` exit 0; registration unchanged; doctor exit 0 (21 ok, 3
+missing: az, aws, gcloud); server_info mcp_server {tag mcp-stable-20261211c, commit 90cd301, dirty false}, cdexp commit
+2f96828c, dirty false; an export (its root outside AppData) verified, 1 of 1, its manifest's sha384 equal to the file
+record's. Windows 11 ARM64 and Linux ARM64: asked.
+
 ### mcp-stable-20261211b: be80dcf (named 2026-12-11)
 
 cdexp: `stable-20261211` (2f96828c3a7c5e182abf3f524c139cec81c4dd83), its signature verified here and on x64. be80dcf's
