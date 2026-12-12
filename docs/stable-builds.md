@@ -84,7 +84,7 @@ the read mail-diff that compared it (b651e9c), and the Linux checks on a Linux r
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 2f96828c) | 1 | 7,273 passed, 0 failed, 39 skipped | 7 min 12 s |
 | Windows 11 x64 (CPython 3.13.14, a fresh worktree at 90cd301 and the cdexp test checkout at stable-20261211, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,225 passed, 0 failed, 87 skipped (the same platform set); the same 7,312 collected | 20 min 50 s |
-| Windows 11 ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, CPython 3.13.18, a clean worktree detached at the tag and a clean cdexp test checkout at stable-20261211, porcelain empty before and after; `--basetemp` an absent child of a protected base outside the profile) | 2 | 7,228 passed, 0 failed, 0 errors, 84 skipped; the tag's signature good | 19 min 45 s |
 | Linux ARM64 (ZGX, Python 3.13.14, a new detached worktree at the tag, the cdexp test checkout clean at stable-20261211; `--basetemp` absent, under a 0700 parent) | 2 | 7,266 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good | 8 min 3 s |
 
 ### mcp-stable-20261211b: be80dcf (named 2026-12-11)
