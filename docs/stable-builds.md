@@ -77,6 +77,21 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261212: d639f63 (named 2026-12-12)
+
+cdexp: `stable-20261212` (d6a6b10d39ac51b722b241d98a51dc48e797e0f9), a new pairing (ZFS dRAID, a timestamp with a seal,
+SHA-384 in Postgres hash sets, recycle-bin's other_names, the fixed-text key refusal). Named at the owner's choice by
+pop-up. Since mcp-stable-20261211d: the recycle-bin help names other_names; documentation. cdexp_unlock's image_keyfile
+was run end to end on this cdexp (macOS, MCP e5c5bf0, the same unlock code): the Codex lead VERIFIED it, no observed
+disclosure on the checked surfaces, the stderr and case-record zero counts attested and not independently rechecked.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at d6a6b10d, the checkout clean, its own `--basetemp`) | 1 | 7,291 passed, 0 failed, 39 skipped | 7 min 18 s |
+| Windows 11 x64 (CPython 3.13.14, a fresh worktree at d639f63 and the cdexp test checkout at stable-20261212, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,243 passed, 0 failed, 87 skipped (the same platform set); the same 7,330 collected | 22 min 18 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261211d: 0beafbc (named 2026-12-11)
 
 cdexp: `stable-20261211b` (14dd905bd71ea39bdb330954204130eac40b9327), a new pairing: cdexp's evidence seal and kind
