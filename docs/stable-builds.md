@@ -92,7 +92,7 @@ mcp-stable-20261211c: search_files' probe skips a known_bad file; kind crypto-in
 | macOS (this Mac, cdexp pinned at 14dd905b, its own `--basetemp`) | 1 | 7,290 passed, 0 failed, 39 skipped | 7 min 11 s |
 | Windows 11 x64 (a fresh worktree at 0beafbc and the cdexp test checkout at stable-20261211b, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,242 passed, 0 failed, 87 skipped (the same platform set); the same 7,329 collected | 22 min 51 s |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag, the cdexp test checkout clean at stable-20261211b; `--basetemp` absent, under a 0700 parent) | 2 | 7,283 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good | 8 min 2 s |
 
 ### mcp-stable-20261211c: 90cd301 (named 2026-12-11)
 
