@@ -97,7 +97,11 @@ Windows 11 x64: both tags good; four stable processes stopped by executable path
 requirements.lock with hashes (cdexp 0.1.1.dev0+gd6a6b10d), mcp-stable `uv sync --frozen`, both trees clean; doctor
 exit 0 (23 ok, 2 missing: aws, and OpenZFS's dRAID maps, cdexp's new check); registration unchanged; server_info
 cdexp d6a6b10d and mcp_server {tag mcp-stable-20261212, commit d639f63, dirty false}; an export outside AppData
-verified, 1 of 1 (sha256 and sha384 as at earlier deploys). Windows 11 ARM64 and Linux ARM64: tier 2 and deploy asked.
+verified, 1 of 1 (sha256 and sha384 as at earlier deploys). Linux ARM64 (ZGX, the owner's pop-up there, the restart included): both tags good; no
+lock change; cdexp from requirements.lock with hashes (0.1.1.dev0+gd6a6b10d), mcp-stable `uv sync --frozen`, both trees
+clean; doctor 23 ok, 2 missing (aws, gcloud), OpenZFS's dRAID maps found; registration unchanged; the server restarted by
+its executable path and respawned; server_info as on x64; an export verified, 2 of 2, sha384 equal to an independent
+hash, folders 0700 and files 0600. Windows 11 ARM64: asked.
 
 ### mcp-stable-20261211d: 0beafbc (named 2026-12-11)
 
