@@ -94,6 +94,17 @@ mcp-stable-20261211c: search_files' probe skips a known_bad file; kind crypto-in
 | Windows 11 ARM64 (RTX, CPython 3.13.18, a clean worktree detached at the tag and a clean cdexp test checkout at stable-20261211b, porcelain empty before and after; `--basetemp` an absent child of a protected base outside the profile) | 2 | 7,245 passed, 0 failed, 0 errors, 84 skipped; the tag's signature good | 19 min 35 s |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag, the cdexp test checkout clean at stable-20261211b; `--basetemp` absent, under a 0700 parent) | 2 | 7,283 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good | 8 min 2 s |
 
+Deployed (the owner's decision by pop-up, 2026-12-12, on all three hosts, with cdexp stable-20261211b): Windows 11
+x64: both tags good; the stable checkouts' servers stopped by executable path (none left); cdexp-stable from
+requirements.lock with hashes and wheels only (cdexp 0.1.1.dev0+g14dd905b), mcp-stable `uv sync --frozen`; doctor exit 0
+(23 ok, 1 missing: aws); registration unchanged; server_info cdexp commit 14dd905b and mcp_server {tag
+mcp-stable-20261211d, commit 0beafbc, dirty false}; an export (its root outside AppData) verified, 1 of 1, the manifest's
+sha384 equal to the file record's and to an independent hash. Linux ARM64 (ZGX): both tags good; no lock change; cdexp
+installed from requirements.lock with hashes and wheels only, mcp-stable `uv sync --frozen`; doctor 22 ok, 2 missing
+(aws, gcloud); registration unchanged; the server restarted by its executable path (the owner's practice there) and
+respawned by Claude Code; server_info as on x64; an export verified, 2 of 2, sha384 equal to an independent hash,
+folders 0700 and files 0600. Windows 11 ARM64: asked.
+
 ### mcp-stable-20261211c: 90cd301 (named 2026-12-11)
 
 cdexp: `stable-20261211` (2f96828c3a7c5e182abf3f524c139cec81c4dd83), the pair already deployed. Named at the owner's
