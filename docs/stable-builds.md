@@ -89,7 +89,7 @@ disclosure on the checked surfaces, the stderr and case-record zero counts attes
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at d6a6b10d, the checkout clean, its own `--basetemp`) | 1 | 7,291 passed, 0 failed, 39 skipped | 7 min 18 s |
 | Windows 11 x64 (CPython 3.13.14, a fresh worktree at d639f63 and the cdexp test checkout at stable-20261212, porcelain empty before and after; `--basetemp` an absent child of a private runs folder) | 1 | 7,243 passed, 0 failed, 87 skipped (the same platform set); the same 7,330 collected | 22 min 18 s |
-| Windows 11 ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, CPython 3.13.18, a clean worktree detached at the tag and a clean cdexp test checkout at stable-20261212, porcelain empty before and after; `--basetemp` an absent child of a protected base outside the profile) | 2 | 7,246 passed, 0 failed, 0 errors, 84 skipped; the tag's signature good | 19 min 50 s |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag, the cdexp test checkout clean at stable-20261212; `--basetemp` absent, under a 0700 parent) | 2 | 7,284 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good | 7 min 55 s |
 
 Deployed (the owner's approval of cdexp stable-20261212, confirmed by pop-up on each host to cover this pair):
