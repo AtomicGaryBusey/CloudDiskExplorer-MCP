@@ -4369,8 +4369,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   compared as written (`CASE_SENSITIVE_FS`, LINUX_FS plus zfs; not LINUX_FS itself, which also drives Linux-only checks):
   a dataset made case-insensitive folds names, which cdexp does not report yet, so a run there naming a file in another
   case covers no offer (an offer too many, never one lost). cdexp e1d62c33 (each GPT partition one sector larger):
-  nothing here keeps a volume's size across a cdexp restart. Not done: a Linux root on ZFS gets no Linux checks
-  (packages, /etc doubts): LINUX_FS does not name zfs, since ZFS is as often FreeBSD's or a NAS's.
+  nothing here keeps a volume's size across a cdexp restart. A Linux root on ZFS (the owner's backlog pick, 2026-12-11)
+  gets the Linux checks by what the volume holds, not by its file system (LINUX_FS still does not name zfs, which is as
+  often FreeBSD's or a NAS's): `_etc_doubt` on ZFS where /etc is (its entry read decides); the packages offer's
+  linux-packages check on ZFS (dpkg's or rpm's files themselves show a Linux root); cdexp_system's linux_note on ZFS only
+  where that check finds a package database (/etc/passwd alone would name FreeBSD too); triage already used
+  `_has_linux_root` (/etc/passwd or /etc/shadow). 5 mutants, all killed.
   cdexp 0f0cb642 (feature zfs-txg): a dataset as it stood at an earlier pool state opens as volume LABEL@txgN (not
   listed, opened on demand like LABEL@vssN; the pool partition's description names the txgs kept), reading files since
   deleted or changed. An empty deleted "only" find on ZFS gives NO_DELETED_ZFS_NOTE (it points there) where the feature

@@ -108,3 +108,44 @@ async def test_zfs_triage_suggests_zfs_history_where_declared(call, monkeypatch,
     _features(monkeypatch, ["find-filters", *(["zfs-history"] if declared else [])])
     out = await call("cdexp_triage", disk="pool", volume="0:zfs274")
     assert (srv.TRIAGE_ZFS_HISTORY in out["suggested_analyses"]) == declared
+
+
+# -- the owner's backlog pick (2026-12-11): a Linux root on ZFS gets the Linux checks, by what the volume holds -----------
+
+async def test_an_etc_doubt_is_given_on_zfs_as_on_ext(monkeypatch):
+    for fs_type, expected in (("zfs", True), ("ext4", True), ("fat", False)):
+        _fs(monkeypatch, fs_type)
+        monkeypatch.setattr(srv, "_prefetch_stopped", {("d", "0"): None})
+        assert bool(await srv._etc_doubt("d", "0")) is expected, fs_type
+
+
+async def test_the_packages_check_reads_a_zfs_root(monkeypatch):
+    _fs(monkeypatch, "zfs")
+    monkeypatch.setattr(srv, "_has_cache", {})
+
+    async def get(*segments, params=None):
+        if segments[-1] == "entry" and params == {"path": "/var/lib/dpkg/status"}:
+            return {"path": "/var/lib/dpkg/status", "kind": "file", "deleted": False}, {}
+        from clouddiskexplorer_mcp.client import CdexpApiError
+        raise CdexpApiError(404, "not_found", "no such path")
+    monkeypatch.setattr(srv.client, "get", get)
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv.client, "generation", generation)
+    assert await srv._volume_check("d", "0:zfs274", "linux-packages") is True
+
+
+@pytest.mark.parametrize(("packages", "noted"), [(True, True), (False, False), (None, False)])
+async def test_system_names_the_linux_tools_on_zfs_only_with_a_package_database(call, monkeypatch, packages, noted):
+    _fs(monkeypatch, "zfs")
+
+    async def check(disk, volume, need):
+        assert need == "linux-packages"
+        return packages
+    monkeypatch.setattr(srv, "_volume_check", check)
+
+    async def findings(*args, **kwargs):
+        return {"_untrusted": srv.UNTRUSTED, "found": []}
+    monkeypatch.setattr(srv, "_windows_findings", findings)
+    out = await call("cdexp_system", disk="pool", volume="0:zfs274")
+    assert ("linux_note" in out) is noted

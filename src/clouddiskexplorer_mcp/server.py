@@ -1053,7 +1053,9 @@ async def _etc_doubt(disk: str, volume: str) -> dict[str, Any]:
         # Backlog 2026-11-12, item 21: while cdexp waits out an outage of the source (layout_skipped), the volume's
         # file system is not known, and neither is whether the answer read what it rests on.
         return {"etc_note": ETC_WAITING_NOTE}
-    if not str(fs_type or "").startswith(LINUX_FS):  # review of the r1110 change (1)
+    # The owner's backlog pick (2026-12-11): a root on ZFS (Linux's or FreeBSD's) has an /etc to doubt as well; the
+    # entry read below finds whether it has one.
+    if not (str(fs_type or "").startswith(LINUX_FS) or fs_type == "zfs"):  # review of the r1110 change (1)
         return {}
     key = (disk, volume)
     why = ("its build logged reads that failed" if key in _prefetch_stopped else
@@ -4000,7 +4002,8 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
                 has = _recoverable(fs_type)
             else:
                 has = False
-                if fs_type.startswith(LINUX_FS):
+                # ZFS too (the owner's backlog pick, 2026-12-11): the package files themselves show a Linux root.
+                if fs_type.startswith(LINUX_FS) or fs_type == "zfs":
                     for path in PACKAGE_FILES:
                         try:
                             entry, _ = await client.get("disks", disk, "volumes", volume, "entry",
@@ -11209,7 +11212,11 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
         data.update(await _system_shadows(disk, volume))
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
         try:
-            linux = str(await _fs_type(disk, volume) or "").startswith(LINUX_FS)
+            fs_type = str(await _fs_type(disk, volume) or "")
+            # A root on ZFS counts where it holds a Linux package database (the owner's backlog pick, 2026-12-11):
+            # /etc/passwd alone would name a FreeBSD root too.
+            linux = fs_type.startswith(LINUX_FS) or (
+                fs_type == "zfs" and await _volume_check(disk, volume, "linux-packages") is True)
         except Exception:  # noqa: BLE001 - never the reason a call fails
             linux = False
         if linux:
