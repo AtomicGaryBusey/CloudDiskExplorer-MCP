@@ -92,6 +92,13 @@ disclosure on the checked surfaces, the stderr and case-record zero counts attes
 | Windows 11 ARM64 | 2 | (pending) | |
 | Linux ARM64 | 2 | (pending) | |
 
+Deployed (the owner's approval of cdexp stable-20261212, confirmed by pop-up on each host to cover this pair):
+Windows 11 x64: both tags good; four stable processes stopped by executable path (none left); cdexp-stable from
+requirements.lock with hashes (cdexp 0.1.1.dev0+gd6a6b10d), mcp-stable `uv sync --frozen`, both trees clean; doctor
+exit 0 (23 ok, 2 missing: aws, and OpenZFS's dRAID maps, cdexp's new check); registration unchanged; server_info
+cdexp d6a6b10d and mcp_server {tag mcp-stable-20261212, commit d639f63, dirty false}; an export outside AppData
+verified, 1 of 1 (sha256 and sha384 as at earlier deploys). Windows 11 ARM64 and Linux ARM64: tier 2 and deploy asked.
+
 ### mcp-stable-20261211d: 0beafbc (named 2026-12-11)
 
 cdexp: `stable-20261211b` (14dd905bd71ea39bdb330954204130eac40b9327), a new pairing: cdexp's evidence seal and kind
