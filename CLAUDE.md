@@ -3919,8 +3919,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   (Mac) made both, and deleted the item after). The owner approved the dialog; cdexp_unlock gave unlocked true, saved
   false; the image indexed and listed /e2e/hello.txt. The marker and 24 slices of the key's base64 (compared in code,
   never printed) appear 0 times in the tool results, the server's and cdexp gui's stderr and the case record. Two earlier
-  attempts timed out in the dialog (shown, likely behind the app window), reading no key. The harness is a scratchpad
-  script, not in the repository.
+  attempts timed out in the dialog (shown, likely behind the app window), reading no key. The Codex lead VERIFIED it
+  for that exact pair (no observed disclosure on the checked surfaces; macOS only). The private record (the harness,
+  its whole output, record.json with the pins and counts) is in ~/CloudDiskExplorer-evaldata/e2e-image-keyfile-20261212;
+  the run's working folder (its stderr log and case record) was removed before the record was asked for, as
+  record.json says.
 - **Overnight item d (2026-12-03, owner decision 2): several unlock passwords** (cdexp 30413110, feature
   unlock-passwords; `tests/test_overnight_d.py`; 12 mutants, all killed; `mut_d.py` in the session scratchpad).
   cdexp_unlock takes `secret_refs` (1 to 16 references, cdexp's limit) instead of `secret_ref` (exactly one of the
