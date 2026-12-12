@@ -3913,6 +3913,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   b64decode with validate=True: no whitespace inside, padded, nothing stray; the old check took inner whitespace that
   cdexp refuses), in fixed words naming only the reference; and test_export's BAD_NAMES holds the seal names, so the
   server-level test asserts a reserved name makes no folder. 3 mutants, all killed.
+  **The consenting macOS end-to-end run passed (2026-12-12, the owner at the Mac, at their own request):** MCP e5c5bf0,
+  cdexp pinned at d6a6b10d, an isolated config with a case opened and closed; a disposable RSA-2048 key held in
+  1Password (base64, a marker in a PEM comment line) and an encrypted AFF4 that only it opens (Cloud Disk Explorer
+  (Mac) made both, and deleted the item after). The owner approved the dialog; cdexp_unlock gave unlocked true, saved
+  false; the image indexed and listed /e2e/hello.txt. The marker and 24 slices of the key's base64 (compared in code,
+  never printed) appear 0 times in the tool results, the server's and cdexp gui's stderr and the case record. Two earlier
+  attempts timed out in the dialog (shown, likely behind the app window), reading no key. The harness is a scratchpad
+  script, not in the repository.
 - **Overnight item d (2026-12-03, owner decision 2): several unlock passwords** (cdexp 30413110, feature
   unlock-passwords; `tests/test_overnight_d.py`; 12 mutants, all killed; `mut_d.py` in the session scratchpad).
   cdexp_unlock takes `secret_refs` (1 to 16 references, cdexp's limit) instead of `secret_ref` (exactly one of the
