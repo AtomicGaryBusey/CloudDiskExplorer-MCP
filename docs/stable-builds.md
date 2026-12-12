@@ -96,7 +96,12 @@ record's. Windows 11 ARM64 (RTX): the tag good; the two servers under the stable
 stopped by executable path; mcp-stable at 90cd301, `uv sync --frozen` exit 0, both stable checkouts clean after;
 cdexp-stable untouched at stable-20261211, its doctor 18 ok, 2 missing, 1 warning, 3 not on this platform; registration
 unchanged; after the owner's /mcp, server_info mcp_server {tag mcp-stable-20261211c, commit 90cd301, dirty false}, cdexp
-commit 2f96828c, dirty false; an export verified, 1 of 1. Linux ARM64: asked.
+commit 2f96828c, dirty false; an export verified, 1 of 1. Linux ARM64 (ZGX): the tag good; `uv sync --frozen` (no lock change); cdexp
+unchanged at 2f96828c, doctor 22 ok, 2 missing (aws, gcloud); registration unchanged; the old server stopped by its
+executable path (with the owner's OK) and respawned by Claude Code on the next call; server_info mcp_server {tag
+mcp-stable-20261211c, commit 90cd301, dirty false}, cdexp commit 2f96828c, dirty false; an export verified, 2 of 2, the
+folder held by cdexp, the manifest's sha384 column and the file records' sha384 equal to an independent hash, folders
+0700 and files 0600. All three hosts run the pair stable-20261211 and mcp-stable-20261211c.
 
 ### mcp-stable-20261211b: be80dcf (named 2026-12-11)
 
