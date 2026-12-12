@@ -3905,6 +3905,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   field (400), so nothing is ignored silently. AFF4_CERTIFICATE_NOTE (part of IMAGE_LOCKED_NOTE) points at it, no
   longer at the examiner. A ZFS dataset's raw or hex key file was already method `keyfile` on its volume (cdexp's
   volume unlock takes keyfile_base64 for ZFS): the method's description says so now.
+  **The Codex lead's verdicts (2026-12-12, relayed by Cloud Disk Explorer (Mac)): 2a269b9's seal-name refusal VERIFIED
+  (cdexp's pattern, validated before root_log or _new_folder, six names run on Windows ARM64); adc7737's image_keyfile
+  VERIFIED for the implemented path, a real 1Password-to-cdexp unlock still unverified (a consenting macOS run with a
+  throwaway synthetic key and an encrypted image is the owner's decision, brought by Cloud Disk Explorer (Mac)).** Its
+  two notes, done: a key file (bek, keyfile, image_keyfile) is checked by cdexp's own strict decode (`_strict_base64`,
+  b64decode with validate=True: no whitespace inside, padded, nothing stray; the old check took inner whitespace that
+  cdexp refuses), in fixed words naming only the reference; and test_export's BAD_NAMES holds the seal names, so the
+  server-level test asserts a reserved name makes no folder. 3 mutants, all killed.
 - **Overnight item d (2026-12-03, owner decision 2): several unlock passwords** (cdexp 30413110, feature
   unlock-passwords; `tests/test_overnight_d.py`; 12 mutants, all killed; `mut_d.py` in the session scratchpad).
   cdexp_unlock takes `secret_refs` (1 to 16 references, cdexp's limit) instead of `secret_ref` (exactly one of the

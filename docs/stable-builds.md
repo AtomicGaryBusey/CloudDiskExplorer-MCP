@@ -39,6 +39,11 @@ The same as cdexp's:
    Administrators and this account, for example a fresh child of a private runs folder.
    **On Linux, a `--basetemp` whose parent already exists must not be group-writable** (ZGX, 2026-12-10: under Ubuntu's
    umask 0002, 61 export tests refused it): conftest's umask 022 applies only to what the run makes. Make it 0700.
+   **On any machine where other pytest runs share the user, pass a `--basetemp` of the run's own** (the Mac,
+   2026-12-12: twice, 17 and 91 failures, every one a saved test disk gone mid-run; each rerun with its own basetemp
+   passed). pytest's default basetemp is one of `pytest-of-USER/pytest-N`, and each run keeps only the three newest,
+   so another session's pytest runs can delete a running suite's folder and its cdexp config. An absent folder in a
+   private scratch directory does it.
 4. **The name.** When both tier-1 platforms pass, this session names the build `mcp-stable-YYYYMMDD` (a letter after
    it for a second one the same day): it adds the record below, tags the commit with a tag of that name **signed with
    the cdexp release key** (owner decision, 2026-12-04), and pushes both to `origin` (Hobby Forgejo and GitHub).

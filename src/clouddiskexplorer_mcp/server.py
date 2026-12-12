@@ -11966,11 +11966,23 @@ async def cdexp_unlock(
         unlocked = await _post_secret(secrets, *segments, body={"passwords": secrets, "save": False})
         return _unlock_answer(unlocked)
     secret = await _approved_secret(f"unlock {what} ({method.replace('_', ' ')}) with", secret_ref, purpose)
-    if method in ("bek", "keyfile", "image_keyfile") and not re.fullmatch(r"[A-Za-z0-9+/=\s]+", secret):
-        raise ToolError(f"the secret at {secret_ref} is not base64: store key files with store-secret --file")
+    if method in ("bek", "keyfile", "image_keyfile") and not _strict_base64(secret):
+        # Codex's verdict on adc7737: checked as cdexp's unlock routes decode it (validate=True: no whitespace or
+        # stray characters, padded), so a key cdexp would refuse is refused here, in fixed words, before any POST.
+        raise ToolError(f"the secret at {secret_ref} is not base64 on one line, as cdexp takes it: store key files "
+                        "with store-secret --file")
     segments = ("disks", disk, "unlock-image") if image else ("disks", disk, "volumes", volume, "unlock")
     unlocked = await _post_secret(secret, *segments, body={UNLOCK_FIELDS[method]: secret, "save": False})
     return _unlock_answer(unlocked)
+
+
+def _strict_base64(text: str) -> bool:
+    """Whether cdexp's unlock routes decode text (base64.b64decode with validate=True) to at least one byte. Never
+    says why: the text is a key."""
+    try:
+        return bool(base64.b64decode(text, validate=True))
+    except (binascii.Error, ValueError):
+        return False
 
 
 def _unlock_answer(unlocked: Any) -> dict[str, Any]:

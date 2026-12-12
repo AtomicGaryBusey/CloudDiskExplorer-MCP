@@ -260,7 +260,9 @@ async def test_fat_rows_find_their_exact_entry(call, export_root):
 # -- range export ------------------------------------------------------------------------------
 
 BAD_NAMES = ("../x", "a/b", "a\\b", ".hidden", "cdexp-mcp-provenance.jsonl", "CDEXP-MANIFEST.CSV", "x\x1by",
-             "trailing.", "trailing ", "C:x", "é.bin")
+             "trailing.", "trailing ", "C:x", "é.bin",
+             # cdexp 14dd905b's seal names (Codex's verdict on 2a269b9: a reserved name creates no folder)
+             "cdexp-manifest.csv.seal.json", "CDEXP-MANIFEST.CSV.SEAL-20261212T0000Z.JSON")
 
 
 def test_range_file_names_are_plain_and_never_ours():

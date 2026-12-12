@@ -497,3 +497,14 @@ async def test_an_image_keyfile_must_be_base64_and_for_volume_image(call, prefix
     with pytest.raises(ToolFailed, match="image_keyfile unlock volume"):
         await call("cdexp_unlock", disk="vm", volume="0", method="image_keyfile",
                    secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+
+
+@pytest.mark.parametrize("stored", [b"S0VZ\nS0VZ", b"S0V", b"S0VZ=", b"S0 VZ"])
+async def test_a_key_cdexp_would_not_decode_is_refused_before_any_post(call, prefix, features_on, monkeypatch, stored):
+    # Codex's verdict on adc7737: the check is cdexp's own strict decode (no whitespace inside, padded, nothing stray)
+    _image_disk(monkeypatch, lambda body: pytest.fail("nothing may be posted"))
+    monkeypatch.setattr(vault, "read", lambda ref: stored)
+    with pytest.raises(ToolFailed, match="not base64 on one line") as refused:
+        await call("cdexp_unlock", disk="vm", volume="image", method="image_keyfile",
+                   secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+    assert stored.decode() not in str(refused.value)
