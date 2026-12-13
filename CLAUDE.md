@@ -4624,6 +4624,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     value there, not null) and WHERE_FILLED_NOTE (0: empty in every row read; else its values did not pass): Linux
     r3 could not tell "nothing that day" from an empty column. A wrong column name was already refused, with the
     nearest names. Nothing when no row was read. 4 mutants, all killed after one got a case.
+  - (17, with cdexp f8def56e, feature diff-root-images) A diff with into_images and hash: each side's images are
+    sized by diff-root with images=1 and the side's root (`_images_sized`: count, logical_bytes, unsized, read
+    strictly), and the side counts its bytes plus its images' logical bytes, the gate's small-volume exit skipped for
+    it (USB r1's side was small and its VM image hashed inside at about 2 MB/s). An image not sized, or an answer not
+    known, refuses with a token (DIFF_IMAGES_UNSIZED, DIFF_IMAGES_UNKNOWN), whatever the sizes; DIFF_IMAGES_WORDS names
+    the counted contents. Sources both local still start (the gate's own exemption); without the feature, as before
+    (the outer volumes, "more with into_images"). 11 mutants, all killed, after a test-selection slip was fixed and a
+    dead check (a count of 0 beside logical bytes) was removed.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

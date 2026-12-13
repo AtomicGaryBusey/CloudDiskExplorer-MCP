@@ -661,3 +661,82 @@ async def test_a_where_on_a_job_with_no_rows_counts_nothing(call, monkeypatch):
     _job(monkeypatch, [], "persistence")
     out = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2030-01-01"}}, count_only=True)
     assert out["matched"] == 0 and "where_columns_filled" not in out  # no row read: nothing to say of any column
+
+
+# -- item 17: a hashed into_images diff counts the images' contents (cdexp f8def56e, diff-root-images) -----------------
+
+def _into_gate(monkeypatch, images: dict, outer: int = 1 << 30, place: str = "remote", features=None):
+    """Two small sides (1 GiB each by default), compared from "/", read over a network; diff-root's images answer per
+    disk (a value, or an exception to raise)."""
+    features = {srv.DIFF_ROOT_BYTES, srv.DIFF_ROOT_IMAGES} if features is None else features
+    asked: list = []
+
+    async def size(_d, _v):
+        return outer
+
+    async def root(_d, _v, _g=None):
+        return "/"
+
+    async def declared(feature):
+        return feature in features
+
+    async def answer(_d, _v, _g, _r):
+        return {"root": "/", "bytes": outer}
+
+    async def no(*_a, **_k):
+        return False
+
+    async def where(_d):
+        return place
+
+    async def get(*segments, params=None):
+        asked.append((segments, params))
+        got = images[segments[1]]
+        if isinstance(got, Exception):
+            raise got
+        return {"root": "/", "images": got}, {}
+
+    for name, fn in [("_volume_size", size), ("_tm_root", root), ("_declared", declared), ("_root_answer", answer),
+                     ("_root_short", no), ("_disk_place", where)]:
+        monkeypatch.setattr(srv, name, fn)
+    monkeypatch.setattr(srv, "_pace", lambda *_a: None)
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+OPTS_INTO = {"hash": True, "into_images": True, "other_disk": "b", "other_volume": "1"}
+SIZED = {"count": 1, "listed": [], "logical_bytes": 40 << 30, "unsized": 0}
+NONE = {"count": 0, "listed": [], "logical_bytes": 0, "unsized": 0}
+
+
+async def test_a_small_side_holding_a_large_image_is_refused(monkeypatch):
+    asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE})
+    text = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
+    assert text and srv.DIFF_IMAGES_WORDS.format(side="A", count=1, logical=40 << 30) in text
+    assert "more with into_images" not in text  # counted, not hinted at
+    assert all(p == {"images": "1", "root": "/"} for _s, p in asked) and len(asked) == 2
+
+
+async def test_small_images_start_and_none_are_asked_without_into_images(monkeypatch):
+    _into_gate(monkeypatch, {"a": {**SIZED, "logical_bytes": 1 << 20}, "b": NONE})
+    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None  # 1 GiB and a bit: under the bound
+    asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE})
+    assert await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False}) is None and asked == []
+
+
+@_pytest.mark.parametrize("b_answer, words", [
+    ({**NONE, "unsized": 2}, srv.DIFF_IMAGES_UNSIZED.format(side="B", unsized=2)),
+    (RuntimeError("no answer"), srv.DIFF_IMAGES_UNKNOWN.format(side="B")),
+    ({"count": 1, "logical_bytes": True, "unsized": 0}, srv.DIFF_IMAGES_UNKNOWN.format(side="B")),  # read strictly
+    ("no", srv.DIFF_IMAGES_UNKNOWN.format(side="B"))])
+async def test_images_not_sized_refuse_even_small_sides(monkeypatch, b_answer, words):
+    _into_gate(monkeypatch, {"a": NONE, "b": b_answer})
+    text = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
+    assert text and words in text
+
+
+async def test_local_sides_and_an_older_cdexp_keep_the_old_rule(monkeypatch):
+    _into_gate(monkeypatch, {"a": SIZED, "b": {**NONE, "unsized": 1}}, place="local")
+    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None  # both local: the gate's own exemption
+    asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE}, features={srv.DIFF_ROOT_BYTES})
+    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None and asked == []  # small outer sides, as before

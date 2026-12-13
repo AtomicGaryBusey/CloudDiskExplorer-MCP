@@ -15628,6 +15628,37 @@ def _largest_words(largest: list[list[dict[str, Any]]], sizes: list[float], rate
     return words
 
 
+# Round r1212, item 17 (USB r1): a diff with into_images and hash hashed inside a VM image at about 2 MB/s and was
+# cancelled; the gate had sized the outer volumes only, and a side of 4 GiB or less was never gated. cdexp f8def56e
+# (diff-root-images): diff-root with images=1 gives the image files diff opens under the root, their logical (inner)
+# sizes read from their headers, and how many it could not size. A hashed into_images side is sized as its bytes plus
+# its images' logical bytes; a side with an image not sized, or whose answer is not known, is refused rather than
+# started blind. Without the feature, as before (the outer volumes only).
+DIFF_ROOT_IMAGES = "diff-root-images"
+DIFF_IMAGES_WORDS = (" Side {side} holds {count} disk image file(s) that into_images opens, whose contents (hashed "
+                     "inside them) come to {logical} bytes as their headers give them; they are counted.")
+DIFF_IMAGES_UNSIZED = (" Side {side} holds {unsized} disk image file(s) whose contents could not be sized (cdexp sizes "
+                       "the 100 largest within 30 s, and an image that does not open has none): into_images would hash "
+                       "inside them, so this estimate is short by their contents.")
+DIFF_IMAGES_UNKNOWN = (" Side {side}'s disk image files could not be sized (cdexp gave no answer for them): into_images "
+                       "would hash inside them, so this estimate is short by their contents.")
+
+
+async def _images_sized(disk: str, volume: str, given: Any) -> tuple[int, int, int] | None:
+    """(count, logical_bytes, unsized) of the image files diff opens under this side's root, read strictly from
+    cdexp's diff-root with images=1; None where the answer is not known."""
+    params = {"images": "1", **({"root": given} if isinstance(given, str) and given else {})}
+    try:
+        answer, _ = await client.get("disks", disk, "volumes", volume, "diff-root", params=params)
+    except Exception:  # noqa: BLE001 - not known, which refuses
+        return None
+    images = answer.get("images") if isinstance(answer, dict) else None
+    if not isinstance(images, dict):
+        return None
+    counts = [_taken_off(images.get(k)) for k in ("count", "logical_bytes", "unsized")]
+    return None if any(n is None for n in counts) else tuple(counts)  # type: ignore[return-value]
+
+
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
     is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
@@ -15643,7 +15674,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             if size is None and await _source_waits(d):
                 return DIFF_HASH_WAITING
         return None
-    if max(sizes) <= COST_LARGE:
+    into = options.get("into_images") is True and await _declared(DIFF_ROOT_IMAGES)  # round r1212, item 17
+    if max(sizes) <= COST_LARGE and not into:
         return None
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
@@ -15714,7 +15746,21 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         # files over it that are not listed stay counted, so the estimate is still an upper bound.
         sizes = [max(0, size - sum(item["size"] for item in side if item["size"] > cap))
                  for size, side in zip(sizes, largest)]
-    if max(sizes) <= COST_LARGE:
+    image_words, blind = "", False
+    if into:  # round r1212, item 17: each side's images' contents, which into_images hashes too
+        for i, ((d, v), root, g) in enumerate(zip(sides, roots, given)):
+            sized = await _images_sized(d, v, "/" if root == "/" else g)
+            side = "AB"[i]
+            if sized is None:
+                image_words, blind = image_words + DIFF_IMAGES_UNKNOWN.format(side=side), True
+                continue
+            count, logical, unsized = sized
+            sizes[i] += logical
+            if logical:
+                image_words += DIFF_IMAGES_WORDS.format(side=side, count=count, logical=logical)
+            if unsized:
+                image_words, blind = image_words + DIFF_IMAGES_UNSIZED.format(side=side, unsized=unsized), True
+    if max(sizes) <= COST_LARGE and not blind:
         return None
     places = [await _disk_place(d) for d, _ in sides]
     if all(place == "local" for place in places):
@@ -15744,7 +15790,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
-            + (", more with into_images" if options.get("into_images") else "") + "." + folders + DIFF_HASH_SUGGEST
+            + (", more with into_images" if options.get("into_images") and not into else "") + "." + folders
+            + image_words + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE)) + ". To hash them anyway")
 
 
