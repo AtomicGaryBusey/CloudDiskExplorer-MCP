@@ -371,3 +371,20 @@ async def test_a_linux_system_finding_fits_a_page_and_needs_no_linux_note(call, 
     assert found["system"] == "linux" and 0 < len(found["boots"]) < 3000 and found["boots_count"] == 3000
     assert "linux_note" not in out
     assert len(srv.pydantic_core.to_json(out, indent=2)) <= srv.PAGE_BUDGET
+
+
+# -- item 8: distinct gives each value's first and last time where the rows have a time --------------------------------
+
+async def test_distinct_gives_each_values_first_and_last_time(call, monkeypatch):
+    rows = [{"search_terms": "ftp server", "time": "2021-04-29T16:01:53Z"},
+            {"search_terms": "ftp server", "time": "2021-04-30T01:00:00Z"},
+            {"search_terms": "ftp server", "time": "2021-04-29T15:59:00.5Z"},  # the latest is not the last row
+            {"search_terms": "ftp server", "time": None},  # a row with no time changes neither
+            {"search_terms": "kali", "time": None},
+            {"search_terms": "kali", "time": "not a time"}]
+    _job(monkeypatch, rows, "browser-history", ["browser-history"])
+    out = await call("cdexp_job_results", job_id="1-1", distinct="search_terms")
+    by = {v["value"]: v for v in out["distinct"]["values"]}
+    assert by["ftp server"]["first_time"] == "2021-04-29T15:59:00.5Z"
+    assert by["ftp server"]["last_time"] == "2021-04-30T01:00:00Z"
+    assert "first_time" not in by["kali"]  # no time in cdexp's form: nothing said

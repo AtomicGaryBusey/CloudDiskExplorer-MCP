@@ -12987,8 +12987,8 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
 # last_time) was never used in 18 runs. A page of a browser-history job this server started without it, whose rows
 # shown repeat a search's terms, gives the same run with search_once (counts only: no terms echoed), where declared.
 SEARCH_TERMS_NOTE = ("{n} row(s) shown repeat a search's terms already shown on this page: search_terms_call reads "
-                     "this job's searches once each, with how many rows each has and the first one's offset (no new "
-                     "run)")
+                     "this job's searches once each, with how many rows each has, the first one's offset, and its "
+                     "first_time and last_time (no new run)")
 SEARCH_ONCE_NOTE = ("{n} row(s) shown repeat a search's terms already shown on this page: browser-history with "
                     "search_once: true (search_once_call) gives one row per search, with times_seen and last_time")
 
@@ -22780,11 +22780,18 @@ class _Matched:
     def _tally(self, row: dict[str, Any]) -> None:
         cell = self._get(row, self.distinct)  # type: ignore[arg-type]
         key = json.dumps(cell, sort_keys=True, ensure_ascii=False, default=str)
+        # Round r1212, item 8: three W10 runs wanted each search's first time, not only its count. A row's time (a UTC
+        # ISO 8601 text, cdexp's form, which orders as text) gives each value's earliest and latest.
+        when = row.get("time")
+        when = when if isinstance(when, str) and _DISTINCT_TIME.fullmatch(when) else None
         seen = self.values.get(key)
         if seen is None:
-            self.values[key] = [cell, 1, self.count]
+            self.values[key] = [cell, 1, self.count, when, when]
         else:
             seen[1] += 1
+            if when is not None:
+                seen[3] = when if seen[3] is None or when < seen[3] else seen[3]
+                seen[4] = when if seen[4] is None or when > seen[4] else seen[4]
 
     def feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         """Match rows in order; the number of rows looked at (fewer than given once the deadline has passed)."""
@@ -22900,8 +22907,9 @@ class _Matched:
         A page of about 40 KB holds some 400 short values (about 90 bytes each as the SDK sends them)."""
         ordered = sorted(self.values.values(), key=lambda v: (-v[1], v[2]))
         listed = []
-        for value, count, first in ordered[offset:offset + limit]:
-            item: dict[str, Any] = {"value": value, "count": count, "first_offset": base + first}
+        for value, count, first, earliest, latest in ordered[offset:offset + limit]:
+            item: dict[str, Any] = {"value": value, "count": count, "first_offset": base + first,
+                                    **({"first_time": earliest, "last_time": latest} if earliest else {})}
             if isinstance(value, str) and len(value) > DISTINCT_VALUE_MAX:
                 item["value"], item["value_cut"] = value[:DISTINCT_VALUE_MAX], len(value)
             elif isinstance(value, (list, dict)):
@@ -22915,6 +22923,9 @@ class _Matched:
                 "values": listed, "other_values": len(ordered) - len(listed),
                 "other_rows": self.count - sum(v["count"] for v in listed),
                 "next_offset": end if end < len(ordered) else None}
+
+
+_DISTINCT_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z")
 
 
 # Round 26: timeline's times are seconds since 1970 (cdexp's ops.run_timeline, for its bodyfile); an ISO 8601 bound on

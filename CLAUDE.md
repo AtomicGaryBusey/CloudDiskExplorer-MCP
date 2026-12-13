@@ -4567,6 +4567,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     hostname, zone, kernels, boots from the kernel logs, install_clues) is in the tool's description, its kernels, boots
     and install_clues trimmed to a page with the other lists (SYSTEM_LISTS; SYSTEM_LINUX_OVERSIZED where even that is
     too large). LINUX_SYSTEM_NOTE stays for a cdexp without it (it fires only when nothing was found). 1 mutant, killed.
+  - (8) distinct gives each value's first_time and last_time where its rows carry a time in cdexp's UTC ISO 8601 form
+    (`_DISTINCT_TIME`, ordered as text); SEARCH_TERMS_NOTE says so (three W10 runs wanted each search's first time). 5
+    mutants, all killed (a first run's "kills" were void: the test failed unmutated, reading the wrong key; fixed).
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
