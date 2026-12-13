@@ -4252,6 +4252,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     times) are given once with NOTE_REPEAT_MARK and the count (`_fold_notes`), and `notes_folded` counts the copies left
     out. Checked, nothing to change: mail has no default columns, so body_preview is added only where the agent's own
     columns name subject (r1109's rule). 5 mutants, all killed.
+    **Correction (2026-12-13, from cdexp 04bf731d):** those ".ost: None" notes were not noise. From cdexp f7d61f42
+    (2026-11-11) to before 04bf731d, mail dropped every live message of a PST or OST read by libpff: each message row's
+    own "note" field made cdexp's parent take the row for a note, leaving a "None" note in its place. Every named
+    stable from stable-20261204 to stable-20261213 has it. So the repeats folded here were the missing messages, and
+    any eval agent's "no messages" or "only recovered messages" from an Outlook store in rounds since 2026-11-11 (the
+    Data Leakage PC's OST among them) is unreliable. The fold changed nothing cdexp gave; the reading of it here was
+    wrong.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
