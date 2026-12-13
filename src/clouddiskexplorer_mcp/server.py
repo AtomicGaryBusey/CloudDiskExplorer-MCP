@@ -18729,6 +18729,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     elif analysis == "journal":
         await _journal_burn_again(str(job.get("id")), job.get("disk"), job.get("volume"), out)
         out.update(_journal_listed(analysis, page.get("summary"), page.get("total")))  # round 36, item 5
+        out.update(_journal_under(analysis, job.get("id")))  # round r1212, item 7
         out.update(_deleted_as_counts(page.get("summary")))  # cdexp adoptions (2026-11-04), item 6
     elif analysis == "execution":
         out["execution_note"] = EXECUTION_NOTE
@@ -20129,6 +20130,22 @@ JOURNAL_LISTED_NOTE = ("cdexp's \"N of M records listed\" is no page and no cap:
                        "never listed, are counted apart, in a note of their own when there are any). cdexp_job_results pages the rows: offset and "
                        "limit, then next_offset for the next page (a page also stops at about 40 KB); with where, "
                        "rows_from as next_rows_from says when a call is capped")
+
+
+# Round r1212, item 7: all three W10 runs read a journal run with lifecycles and under, and lost files' later records
+# (the rename into the Recycle Bin, a wiper's renames elsewhere): "Saying in the row that the file's later lifecycle was
+# filtered out would help". A job this server started with both says so, once a page carries the job's notes.
+JOURNAL_UNDER_NOTE = ("under_note: this job was run with under, so a file's records outside that folder are left out "
+                      "(its move into the Recycle Bin or another folder, renames and its deletion there): a lifecycle "
+                      "here can end early, and deleted_as can miss how it ended. To follow one file wherever it went, "
+                      "run journal with lifecycles and name (its name, as a pattern) and no under")
+
+
+def _journal_under(analysis: Any, job_id: Any) -> dict[str, str]:
+    options = _job_options.get(str(job_id)) if analysis == "journal" else None
+    if isinstance(options, dict) and options.get("lifecycles") and options.get("under") not in (None, "", "/"):
+        return {"under_note": JOURNAL_UNDER_NOTE}
+    return {}
 
 
 def _journal_listed(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
@@ -21674,6 +21691,7 @@ async def cdexp_job_results(
                                          DRIVE_ROWS_REPEAT_NOTE.format(last=given - 1, n=given))
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
     extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
+    extra.update(_journal_under(page.get("analysis"), job_id))  # round r1212, item 7
     if not offset and page.get("analysis") == "nonzero-map":  # backlog item 12: the raw tools for its runs
         place = _runs.get(tagged)
         if place is None:

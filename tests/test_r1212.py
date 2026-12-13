@@ -322,3 +322,24 @@ def test_the_mac_offset_note_says_the_times_shown_are_utc():
 def test_persistence_help_names_enabled_package_units_and_the_checked_note():
     help_ = srv.ANALYSIS_HELP["persistence"]
     assert "the unit file is X, read" in help_ and '"checked:"' in help_ and "when the unit was enabled" in help_
+
+
+# -- item 7: a journal run with lifecycles and under says what under leaves out -----------------------------------------
+
+@_pytest.mark.parametrize("options, said", [
+    ({"lifecycles": True, "under": "/Users/john/Desktop"}, True),
+    ({"lifecycles": True}, False), ({"under": "/Users/john"}, False), ({"lifecycles": True, "under": "/"}, False)])
+async def test_a_journal_with_lifecycles_and_under_says_what_it_leaves_out(call, monkeypatch, options, said):
+    _job(monkeypatch, [{"file": "1-1", "names": "[]"}], "journal", ["journal"])
+    _generation(monkeypatch)
+    srv._remember_run("1-1", "pc", "2", "journal", options)
+    srv._remember_options("1-1", options)  # as cdexp_run_analysis remembers both
+    assert ("under_note" in await srv._finished(_done("journal"))) is said
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert (page.get("under_note") == srv.JOURNAL_UNDER_NOTE) is said
+
+
+def test_only_a_journal_gets_the_under_note(monkeypatch):
+    monkeypatch.setattr(srv, "_job_options", {"1-1": {"lifecycles": True, "under": "/Users"}})
+    assert srv._journal_under("journal", "1-1") == {"under_note": srv.JOURNAL_UNDER_NOTE}
+    assert srv._journal_under("text-logs", "1-1") == {}

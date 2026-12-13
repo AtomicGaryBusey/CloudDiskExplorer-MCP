@@ -4559,6 +4559,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (cdexp's item 4a) persistence's help names cdexp 1c587398 as corrected by its security review in e4698d67: an
     enabled Linux unit read through its link without all (the link's row and times; scope package only for the two
     packages' unit folders) and the "checked:" coverage note.
+  - (7) A journal job this server started with lifecycles and an under other than "/" gives under_note
+    (JOURNAL_UNDER_NOTE) on its status and pages: a file's records outside that folder (the move into the Recycle Bin,
+    renames and its deletion elsewhere) are left out, so a lifecycle can end early, and name with no under follows one
+    file (all three W10 runs lost such records). 5 mutants, all killed after one got a case.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
