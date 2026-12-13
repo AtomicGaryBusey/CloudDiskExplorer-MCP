@@ -19752,7 +19752,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
-                  "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note")
+                  "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
+                  "renamed_folders", "renamed_folders_at_least", "renamed_folders_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -19884,9 +19885,25 @@ ROW_COUNTERS = {
     "recycle-bin": lambda rows: _bin_purged(rows),
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
-                                          if kind in UNREAD_COUNTED_KINDS else {})})
+                                          if kind in UNREAD_COUNTED_KINDS else {}),
+                                       **({"renamed_folders": sum(map(_renamed_folder, rows))}
+                                          if kind == "udf-history" else {})})
        for kind in TYPE_MISMATCH_KINDS},
 }
+
+
+# Round r1212, item 5: all three DL runs read a disc's renamed folders as two each (find lists a deleted folder under
+# its earlier name and the live one under its later name; only udf-history's earlier_names pairs them). A finished
+# udf-history job counts its folders with earlier names, with where reading them; counts only, never a name.
+RENAMED_FOLDERS_WHERE = {"kind": {"eq": "dir"}, "earlier_names": {"exists": True}}
+RENAMED_FOLDERS_NOTE = ("renamed_folders counts this job's folders that had earlier names on this disc: a find or ls "
+                        "lists each such folder under each of its names (one deleted, one not), which are one folder; "
+                        "cdexp_job_results with where " + json.dumps(RENAMED_FOLDERS_WHERE) + " reads them, each with "
+                        "its earlier_names")
+
+
+def _renamed_folder(row: Any) -> bool:
+    return isinstance(row, dict) and row.get("kind") == "dir" and bool(row.get("earlier_names"))
 
 
 # Round r1212, item 2: all three hacking-case runs called cdexp_network first (no adapter address on Windows XP), took
@@ -20118,7 +20135,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)

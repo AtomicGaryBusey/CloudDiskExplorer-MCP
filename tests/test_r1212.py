@@ -393,3 +393,25 @@ async def test_distinct_gives_each_values_first_and_last_time(call, monkeypatch)
 def test_webapps_help_names_packaged_and_removed_applications():
     help_ = srv.ANALYSIS_HELP["webapps"]
     assert "webapps-packaged" in help_ and "removed_packages" in help_ and "server_packages" in help_
+
+
+# -- item 5: a finished udf-history job counts its folders with earlier names ----------------------------------------------
+
+UDF_ROWS = [{"path": "/design", "kind": "dir", "earlier_names": "de"},
+            {"path": "/design/a.docx", "kind": "file", "earlier_names": "x.docx"},  # a file: not counted
+            {"path": "/other", "kind": "dir", "earlier_names": None}]
+
+
+async def test_a_udf_history_job_counts_its_renamed_folders(monkeypatch):
+    _job(monkeypatch, UDF_ROWS, "udf-history", ["udf-history"])
+    _generation(monkeypatch)
+    out = await srv._finished(_done("udf-history"))
+    assert out["renamed_folders"] == 1 and out["renamed_folders_note"] == srv.RENAMED_FOLDERS_NOTE
+    tests = srv._where_tests(srv.RENAMED_FOLDERS_WHERE)
+    assert [r for r in UDF_ROWS if all(srv._passes(r.get(k), t) for k, t in tests.items())] == UDF_ROWS[:1]
+
+
+async def test_no_count_without_renamed_folders(monkeypatch):
+    _job(monkeypatch, UDF_ROWS[1:], "udf-history", ["udf-history"])
+    _generation(monkeypatch)
+    assert "renamed_folders" not in await srv._finished(_done("udf-history"))

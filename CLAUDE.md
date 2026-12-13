@@ -4573,6 +4573,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (cdexp's item 4b) webapps' help names cdexp d3bafb3b (webapps-packaged): packaged applications, removed ones with
     dpkg's version and a note, the web server's and PHP's packages, summary.server_packages and removed_packages. In
     general words (the case-name check holds).
+  - (5) A finished udf-history job counts its folders with earlier names (`renamed_folders`, RENAMED_FOLDERS_NOTE with
+    RENAMED_FOLDERS_WHERE), first on its status and started result: a find lists each such folder under each name
+    (all three DL runs read five renamed folders as ten). Counts only. 4 mutants, all killed. test_adopt1113d's
+    udf-history counter case expects the count too.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
