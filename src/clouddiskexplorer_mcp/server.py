@@ -219,7 +219,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies", "message"}),
-    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name"}),
+    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files"}),
     "ext-journal": frozenset({"journal_volume"}),
     "text-logs": frozenset({"path", "grep", "after", "before", "collapse"}),
     "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
@@ -12798,6 +12798,9 @@ _YARA_INCLUDE = re.compile(r'^[ \t]*include[ \t]+"', re.M)
 YARA_NO_INCLUDE = ("yara rules: include is refused here, as cdexp refuses it over its API (rules are text only, never "
                    "a file on this computer): paste the included rules' text instead")
 XFS_KINDS = ("xfs-deleted", "xfs-log")
+# cdexp 715dbc2a (round r1212, item 2: three Linux runs dropped PostgreSQL's churn and an inode's earlier files by hand
+# from 15,835 rows): ext-deleted's exclude (globs on parent_dir and the likely path) and earlier_files false.
+EXT_DELETED_EXCLUDE_FEATURE = "ext-deleted-exclude"
 # Round r1212, item 12: two Linux runs started ps-history with no path and got no rows and no word why. Its default
 # reads Windows profiles' PSReadLine history; on a Linux file system that run is refused, naming where PowerShell on
 # Linux keeps its history (a path the agent can give).
@@ -13067,6 +13070,11 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
             raise _option_error(f"doc-meta preview: characters of text, 1 to {DOC_META_PREVIEW_MAX}", preview)
     if kind == "ext-deleted" and options.get("name") not in (None, [], ""):
         _texts_option(kind, "name", options, "a glob, or a list of them (likely_name, names and names_now, any case)")
+    if kind == "ext-deleted" and options.get("exclude") not in (None, [], ""):  # cdexp 715dbc2a (round r1212, item 2)
+        _texts_option(kind, "exclude", options, "a glob, or a list of them (the inode's parent_dir or likely path, any "
+                                                "case): such inodes are left out with their earlier files")
+    if kind == "ext-deleted" and "earlier_files" in options and not isinstance(options["earlier_files"], bool):
+        raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
     if kind == "browser-history" and "clock_corrected" in options \
             and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0: NTFS only, as timeline's
         raise _option_error("browser-history clock_corrected: true or false", options["clock_corrected"])
@@ -16216,6 +16224,9 @@ async def cdexp_run_analysis(
         await _require(DIFF_SIDES_ORDER_FEATURE, "fbfe6f8")  # an older cdexp ignores it: the sides as given
     if kind == "diff" and options.get("older_first") == "likely":  # cdexp 09c4ece8: an older one swaps on certainty
         await _require(DIFF_OLDER_LIKELY_FEATURE, "09c4ece8")
+    if kind == "ext-deleted" and (options.get("exclude") not in (None, [], "")
+                                  or options.get("earlier_files") is False):
+        await _require(EXT_DELETED_EXCLUDE_FEATURE, "715dbc2a")  # an older cdexp ignores both: every row
     message = options.get("message") if kind == "mail" else None
     if any(isinstance(m, str) and m.startswith("unused@") for m in ([message] if isinstance(message, str)
                                                                      else message if isinstance(message, list) else [])):
@@ -23469,6 +23480,11 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("ext-deleted", (  # cdexp 715dbc2a (round r1212, item 2)
+    "exclude (cdexp 715dbc2a+, feature ext-deleted-exclude, refused without it): a glob or a list, any case, matched "
+    "on an inode's parent_dir and likely path; such inodes are left out with their earlier files before any data is "
+    "read (summary.excluded counts them), e.g. a database's churning folder. earlier_files: false leaves the earlier-"
+    "file rows out; every inode row has earlier_files_count."))
 _help_more("recycle-bin", (  # cdexp b3f0a4d4 (round r1205's item 11): the journal's other names of an item's file
     "other_names (cdexp b3f0a4d4+): where the change journal shows the item's file had another name outside the bin "
     "while it lay there (a hard link), a list of {path, last_seen}, the folders' paths as they were then, with a "

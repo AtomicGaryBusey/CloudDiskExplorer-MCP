@@ -231,3 +231,30 @@ async def test_the_finished_mail_job_and_its_first_page_leave_forte_out_after_it
     _ext_runs(monkeypatch, [("1-1", "pc", "2", "mail", {}, "done"), ("1-3", "pc", "2", "forte-agent", {}, "done")])
     assert (await srv._finished(_done("mail")))["clients_not_read"] == 2
     assert (await call("cdexp_job_results", job_id="1-1"))["clients_not_read"] == 2
+
+
+# -- cdexp 715dbc2a (feature ext-deleted-exclude): ext-deleted's exclude and earlier_files ------------------------------
+
+@_pytest.mark.parametrize("options", [{"exclude": "/var/lib/postgresql/*"}, {"earlier_files": False},
+                                      {"exclude": ["/a/*", "/b/*"], "earlier_files": False}])
+async def test_ext_deleted_exclude_and_earlier_files_need_the_feature(call, monkeypatch, options):
+    from test_round22 import _runs as _started
+    _started(monkeypatch, 1 << 30, ["ext-deleted"])
+    with _pytest.raises(Exception, match="ext-deleted-exclude"):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind="ext-deleted", options=options)
+    _started(monkeypatch, 1 << 30, ["ext-deleted", "ext-deleted-exclude"])
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="ext-deleted", options=options)
+    assert "job" in out
+
+
+async def test_earlier_files_true_needs_no_feature(call, monkeypatch):
+    from test_round22 import _runs as _started
+    _started(monkeypatch, 1 << 30, ["ext-deleted"])
+    assert "job" in await call("cdexp_run_analysis", disk="meta", volume="0", kind="ext-deleted",
+                               options={"earlier_files": True})
+
+
+@_pytest.mark.parametrize("options", [{"exclude": 3}, {"exclude": [""]}, {"earlier_files": "no"}])
+def test_ext_deleted_options_are_checked(options):
+    with _pytest.raises(srv.ToolError):
+        srv._check_r1203_options("ext-deleted", dict(options))

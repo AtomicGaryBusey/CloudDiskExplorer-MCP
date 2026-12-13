@@ -4534,6 +4534,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     RTX's run on Windows ARM64 found the new test reading cdexp's ops.py with read_text() and no encoding: Windows
     decodes it as cp1252, so the "é" in the name did not match. Every test that reads cdexp's source (17 reads in six
     files) now says encoding="utf-8"; the others passed on Windows only because what they compared was ASCII.
+  - (cdexp's item 2, from this round's evidence) ext-deleted takes `exclude` (globs on an inode's parent_dir and likely
+    path; such inodes left out with their earlier files before any data is read) and `earlier_files` (false leaves the
+    earlier-file rows out): cdexp 715dbc2a, feature ext-deleted-exclude, refused without it (an older cdexp ignores
+    both and lists every row); earlier_files true needs none. Checked as cdexp checks them; help. 5 mutants, all
+    killed. test_tools' ext-deleted option list names them.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
