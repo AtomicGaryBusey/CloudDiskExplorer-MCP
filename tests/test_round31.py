@@ -272,13 +272,19 @@ async def test_a_zone_change_offers_clock_changes(call, monkeypatch, finding, of
         why = out["next_calls"][0]["why"]
         assert why == srv.NEXT_WHY["clock-changes-zone"] and EVIDENCE not in why
         assert out["clock_note"] == srv.CLOCK_NOTE  # the note stays beside the call
+    # Round r1212, item 20: the change flagged first, by index, whatever the offer.
+    assert (list(out)[1:3] == ["zone_changed", "zone_changed_note"] and out["zone_changed"] == [0]) is offered
+    assert ("zone_changed" in out) is offered
 
 
 @pytest.mark.parametrize("vista, features", [(False, ("timezone", "clock-changes")), (True, ("timezone",))])
 async def test_no_clock_changes_offer_without_the_logs_or_the_feature(call, monkeypatch, vista, features):
-    found = [{"source": "Windows registry", "location": "system", "name": EVIDENCE, "history": [RUN_A, RUN_B]}]
+    found = [{"source": "Windows registry", "location": "elsewhere", "name": EVIDENCE},
+             {"source": "Windows registry", "location": "system", "name": EVIDENCE, "history": [RUN_A, RUN_B]}]
     _zone(monkeypatch, found, vista=vista, features=features)
-    assert "next_calls" not in await call("cdexp_timezone", disk="pc", volume="2")
+    out = await call("cdexp_timezone", disk="pc", volume="2")
+    assert "next_calls" not in out
+    assert out["zone_changed"] == [1]  # round r1212, item 20: flagged with no offer, by its index
 
 
 async def test_a_finished_evtx_offers_clock_changes_once(monkeypatch):

@@ -4606,6 +4606,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     on its status, its first results page and the started result (IMAGE_VERIFIED_TOP): DL r3 read "0 row(s)" as
     unchecked. 6 mutants, all killed; the started result's use of IMAGE_VERIFIED_TOP is not mutation-tested (as for
     the other TOP lists).
+  - (20, part) cdexp_timezone gives `zone_changed` (the indexes of findings `_zone_changed` reads as a change: an
+    earlier zone's changed, history naming more than one zone, a run out of order) and ZONE_CHANGED_NOTE first,
+    offered clock-changes or not: W10 r3 found the change only in caution, among other cautions. 4 mutants, all killed.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

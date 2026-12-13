@@ -10952,9 +10952,17 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
     if any(isinstance(f, dict) and f.get("source") == "Windows registry" for f in found):
         # A zone says how to read the clock; a clock set wrong is another matter.
         data.update(await _clock_note(disk, volume))
-    if any(_zone_changed(f) for f in found):  # round 31, item 5: the call, not only clock_note's prose
+    changed = [i for i, f in enumerate(found) if _zone_changed(f)]
+    if changed:  # round 31, item 5: the call, not only clock_note's prose
         _merge_calls(data, await _offer_on(disk, volume, "clock-changes-zone"))
+        # Round r1212, item 20 (W10 r3 item 3): the change was in caution only, among others: a flag first.
+        data = {"zone_changed": changed, "zone_changed_note": ZONE_CHANGED_NOTE, **data}
     return {"_untrusted": UNTRUSTED, **data}
+
+
+ZONE_CHANGED_NOTE = ("these findings (indexes into found) show the zone changed (an earlier zone's changed, history "
+                     "naming more than one zone, or a run out of time order): the zone found held only from the "
+                     "change on, so read times written before it in the zone that held then (caution says where)")
 
 
 def _zone_changed(finding: Any) -> bool:
