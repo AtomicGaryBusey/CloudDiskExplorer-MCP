@@ -587,3 +587,48 @@ def test_two_entries_are_no_archive_file():
     import asyncio
     rows = [{"kind": "file", "path": "/a.zip"}] * 2
     assert asyncio.run(srv._archive_pointer("d", "1", "/a.zip", rows)) == {}
+
+
+# -- item 20: check-image's verdict first, since its rows are findings only ------------------------------------------
+
+def _check_image_job(monkeypatch, summary):
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        if segments == ("info",):
+            return {"features": []}, {}
+        if segments == ("jobs",):
+            return [{"id": 1, "kind": "analysis", "status": "done", "analysis": "check-image", "message": "done",
+                     "result": {"rows": 0}}], {}
+        return {"analysis": "check-image", "total": 0, "offset": int(params["offset"]), "columns": [], "rows": [],
+                "summary": summary}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+@_pytest.mark.parametrize("verified", [True, False, None, "true", 1])
+async def test_check_image_gives_its_verdict_first(call, monkeypatch, verified):
+    summary = {"chunks checked": 10, "damaged chunks": 0, **({"verified": verified} if verified is not None else {})}
+    _check_image_job(monkeypatch, summary)
+    job = {"id": "1-91", "kind": "analysis", "status": "done", "analysis": "check-image", "result": {"rows": 0}}
+    out = await srv._finished(job)
+    page = await call("cdexp_job_results", job_id="1-91")
+    if isinstance(verified, bool):  # cdexp's boolean only
+        for got in (out, page):
+            assert got["image_verified"] is verified
+            assert got["image_verified_note"] == srv.IMAGE_VERIFIED_NOTE[verified]
+        assert [k for k in page if k != "_untrusted"][0] == "image_verified"  # first on the page
+        async def unread(but=None):  # the other unread jobs come right after what is hoisted
+            return {"unread_jobs": 1}
+
+        monkeypatch.setattr(srv, "_unread_jobs", unread)
+        status = await call("cdexp_job_status", job_id="1-1")
+        assert [k for k in status if k != "_untrusted"][:2] == list(srv.IMAGE_VERIFIED_TOP)  # first on the status
+    else:
+        assert "image_verified" not in out and "image_verified" not in page
+
+
+def test_only_check_image_gives_a_verdict():
+    assert srv._image_verified("check-disk", {"verified": True}) == {}

@@ -16401,8 +16401,8 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + STORES_TOP + CLIENTS_TOP
-               + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
+        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP + STORES_TOP
+               + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
             top.update(await _unread_jobs(but=str(job.get("id"))))
@@ -16487,8 +16487,8 @@ async def cdexp_run_analysis(
         # Complete-lists runs (2026-11-04), item 13: event_ids read as ids went unseen at the end of the result.
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
-        head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP, *STORES_TOP,
-                                        *STICKY_TOP,
+        head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
+                                        *IMAGE_VERIFIED_TOP, *STORES_TOP, *STICKY_TOP,
                                         *BURN_TOP,
                                         *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
@@ -18164,6 +18164,25 @@ PARTIAL_TOP = ("partial_rows", "partial_note")  # said first
 READ_FAILURES_TOP = ("read_failures", "read_failures_note")
 
 
+# Round r1212, item 20 (DL r3 item 6): check-image's "0 row(s)" read as unchecked. Its rows are findings only, and
+# cdexp's summary.verified (a boolean) is the verdict: first on the finished job and its first results page.
+IMAGE_VERIFIED_TOP = ("image_verified", "image_verified_note")
+IMAGE_VERIFIED_NOTE = {
+    True: ("cdexp verified the image: every chunk read, none damaged, and the MD5 or SHA-1 stored at acquisition "
+           "matched (the summary's md5 check and sha1 check). The rows list findings only, so none is the expected "
+           "result"),
+    False: ("cdexp did not verify the image: a chunk was damaged, a table was repaired, a stored hash differed, or "
+            "the image stored no MD5 or SHA-1 to check against. The summary's damaged chunks, md5 check and sha1 "
+            "check say which, and the rows list each damaged range")}
+
+
+def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
+    verified = summary.get("verified") if analysis == "check-image" and isinstance(summary, dict) else None
+    if not isinstance(verified, bool):
+        return {}
+    return {"image_verified": verified, "image_verified_note": IMAGE_VERIFIED_NOTE[verified]}
+
+
 def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
     """read_failures (a count above 0, from the job or its result's summary) and its fixed note; none without one.
     reads_recovered (cdexp 5cdea2e), where above 0, adds its note."""
@@ -18880,7 +18899,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
                     "why": BY_CONTENT_CALL_WHY.format(n=typed)}
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
-    out = {**_read_failures(job, page.get("summary")), **_unread_note(analysis, page.get("summary"), job, forte),
+    out = {**_read_failures(job, page.get("summary")), **_image_verified(analysis, page.get("summary")),
+           **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
@@ -20725,7 +20745,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
-                if isinstance(job, dict) and k in job}
+                + IMAGE_VERIFIED_TOP if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
         result["notes_here"] = here
@@ -21375,7 +21395,8 @@ async def cdexp_job_results(
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
         place = (_runs.get(str(job_id)) or (None, None))[:2]
         forte = page.get("analysis") == "mail" and await _forte_read(*place)  # round r1212, item 9
-        failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"), forte_read=forte)}
+        failures = {**failures, **_image_verified(page.get("analysis"), page.get("summary")),
+                    **_unread_note(page.get("analysis"), page.get("summary"), forte_read=forte)}
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),

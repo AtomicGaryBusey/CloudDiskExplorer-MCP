@@ -4601,6 +4601,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     gives `archive_note` (ARCHIVE_LS_NOTE: ls gives the file's own entry, not its members; cdexp_open_inner opens an
     image inside) and `check_archive_call` with the agent's own path (USB r2 listed a .zip). 7 mutants, all killed;
     an eighth (the path's trailing "/" stripped) was equivalent for a file's path and was dropped.
+  - (20, part) A finished check-image's verdict comes first (`image_verified`, cdexp's summary.verified, a boolean
+    only, and IMAGE_VERIFIED_NOTE, which names the four reasons it can be false and that the rows are findings only)
+    on its status, its first results page and the started result (IMAGE_VERIFIED_TOP): DL r3 read "0 row(s)" as
+    unchecked. 6 mutants, all killed; the started result's use of IMAGE_VERIFIED_TOP is not mutation-tested (as for
+    the other TOP lists).
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on
