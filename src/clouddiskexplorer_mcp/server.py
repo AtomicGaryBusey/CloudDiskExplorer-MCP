@@ -23511,6 +23511,13 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("persistence", (  # cdexp 1c587398 and e4698d67 (round r1212, item 4a)
+    "On Linux from cdexp e4698d67, an enabled unit (a link in /etc/systemd) is read through its link without all: the "
+    "row is the link's (its path and times: when the unit was enabled), with the unit file's ExecStart and User and the "
+    "note \"the unit file is X, read\"; scope package only for a file in /lib/systemd/system or /usr/lib/systemd/"
+    "system, and a link to a file elsewhere keeps the link's scope with a note saying so. A note starting \"checked:\" "
+    "says whether /etc/ld.so.preload is present, how many authorized keys were found in how many homes, and which unit "
+    "folders were read. all still adds every package unit, enabled or not."))
 _help_more("packages", (  # cdexp a45887a3 (round r1212, item 4d)
     "From cdexp a45887a3: a package dpkg.log or apt's history shows but dpkg's status does not list as installed is a "
     "row of its own, source \"(dpkg's status and the logs)\", action \"state now: removed, its configuration files "

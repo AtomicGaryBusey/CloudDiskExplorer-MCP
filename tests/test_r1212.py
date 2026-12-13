@@ -317,3 +317,8 @@ def test_packages_help_names_the_rows_of_packages_no_longer_installed():
 
 def test_the_mac_offset_note_says_the_times_shown_are_utc():
     assert "already UTC" in srv.MAC_OFFSET_NOTE and "times.KEY.utc" in srv.MAC_OFFSET_NOTE
+
+
+def test_persistence_help_names_enabled_package_units_and_the_checked_note():
+    help_ = srv.ANALYSIS_HELP["persistence"]
+    assert "the unit file is X, read" in help_ and '"checked:"' in help_ and "when the unit was enabled" in help_

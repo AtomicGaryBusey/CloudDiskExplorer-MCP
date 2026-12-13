@@ -4556,6 +4556,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (15) MAC_OFFSET_NOTE adds that the btime, mtime and atime shown (ending in Z) are already UTC, the recorded offset
     applied as each time's basis says (checked on USB r1's transcript: find's times equal cdexp_stat's times.KEY.utc,
     the inverted-sign atime included). Two USB runs each spent a cdexp_stat call to learn it.
+  - (cdexp's item 4a) persistence's help names cdexp 1c587398 as corrected by its security review in e4698d67: an
+    enabled Linux unit read through its link without all (the link's row and times; scope package only for the two
+    packages' unit folders) and the "checked:" coverage note.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
