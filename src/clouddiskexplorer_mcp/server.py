@@ -21255,9 +21255,11 @@ async def cdexp_job_results(
     shown_unknown = [c for c in unknown if c not in tested]
     if shown_unknown and len(shown_unknown) == len(unknown) and len(set(columns or []) - set(shown_unknown)):
         columns = [c for c in columns or [] if c not in shown_unknown]
-        aliased = {**aliased, "columns_unknown": shown_unknown,
-                   "columns_unknown_note": COLUMNS_UNKNOWN_NOTE + _nearest_columns(shown_unknown, known,
-                                                                                   page.get("analysis"))}
+        # Round r1212, item 16: an agent called these "silently dropped" (HC r3): they lead the page now, with the
+        # job's failures, instead of among the page's late notes.
+        failures = {**failures, "columns_unknown": shown_unknown,
+                    "columns_unknown_note": COLUMNS_UNKNOWN_NOTE + _nearest_columns(shown_unknown, known,
+                                                                                    page.get("analysis"))}
         unknown = []
     if unknown:
         raise ToolError(f"this job's rows have no column {', '.join(map(repr, unknown))}: its columns are "

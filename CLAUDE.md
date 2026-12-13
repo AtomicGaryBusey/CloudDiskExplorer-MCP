@@ -4548,6 +4548,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     the merge copied one record's process and account onto the other), summary.changes_distinct and
     summary.affected_windows (each large change's window and offset). Rows and summary pass through as cdexp gives
     them; the jump count already counted a change once.
+  - (16, part) columns_unknown and its note (columns to show that the job lacks, left out) lead a cdexp_job_results
+    page, with the job's failures, instead of among its late notes (HC r3 called them "silently dropped"); rows and
+    where pages alike. 1 mutant, killed. Not done: the started result naming lnk's and prefetch's default columns.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

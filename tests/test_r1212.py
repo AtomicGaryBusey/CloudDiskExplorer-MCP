@@ -294,3 +294,15 @@ def test_clock_changes_help_names_cdexps_windows_and_pairs():
     help_ = srv.ANALYSIS_HELP["clock-changes"]
     for word in ("also_in", "changes_distinct", "affected_windows", "clock_moved_seconds"):
         assert word in help_, word
+
+
+# -- item 16: unknown columns to show lead the page -----------------------------------------------------------------------
+
+@_pytest.mark.parametrize("where", [None, {"target_path": {"contains": "x"}}])
+async def test_unknown_columns_lead_the_page(call, monkeypatch, where):
+    _job(monkeypatch, [{"lnk": "/a.lnk", "target_path": "C:\\x", "user": "u"}], "lnk", ["lnk"])
+    out = await call("cdexp_job_results", job_id="1-1", columns=["lnk", "lnk_path", "target"],
+                     **({"where": where} if where else {}))
+    keys = list(out)
+    assert out["columns_unknown"] == ["lnk_path", "target"]
+    assert keys.index("columns_unknown") < keys.index("total") and keys.index("columns_unknown") < keys.index("rows")
