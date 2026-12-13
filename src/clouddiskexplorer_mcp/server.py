@@ -23509,6 +23509,12 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("packages", (  # cdexp a45887a3 (round r1212, item 4d)
+    "From cdexp a45887a3: a package dpkg.log or apt's history shows but dpkg's status does not list as installed is a "
+    "row of its own, source \"(dpkg's status and the logs)\", action \"state now: removed, its configuration files "
+    "kept\", \"purged\" or \"not in dpkg's status (purged, or its record lost)\", its time, version and note from the "
+    "logs' last record of it; summary.not_installed_now counts them: a package installed and later removed shows "
+    "here."))
 _help_more("clock-changes", (  # cdexp 1b7f1faa and 80e908ff (round r1212, item 5)
     "From cdexp 80e908ff: a change both logs recorded keeps both rows, each naming the other in also_in (neither's "
     "process or account is taken for the other's: both are the logs' own words, which can be written); "

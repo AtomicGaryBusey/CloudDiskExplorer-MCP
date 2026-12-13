@@ -306,3 +306,8 @@ async def test_unknown_columns_lead_the_page(call, monkeypatch, where):
     keys = list(out)
     assert out["columns_unknown"] == ["lnk_path", "target"]
     assert keys.index("columns_unknown") < keys.index("total") and keys.index("columns_unknown") < keys.index("rows")
+
+
+def test_packages_help_names_the_rows_of_packages_no_longer_installed():
+    help_ = srv.ANALYSIS_HELP["packages"]
+    assert "not_installed_now" in help_ and "dpkg's status and the logs" in help_
