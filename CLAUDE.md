@@ -4616,6 +4616,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     explorer columns_added note says what they tell): HC r2 could not check a where by one user against the other
     hives, and DL PC r1 read RecentDocs' per-extension position-0 rows as repeats. Checked, nothing to change:
     WHERE_KEPT_ALL_NOTE already names distinct (DL PC r3 item 4). 5 mutants, all killed after one got a case.
+  - (20, part) prefetch's help says when a whole prefetch is refused (no path, name or list; a volume over COST_LARGE;
+    over PREFETCH_MANY .pf files) and that confirm_cost goes beside options, from the gate's own constants: two W10
+    runs met the refusal with no word of it before ("never refused for its cost", not "at once": test_repeat1's D3
+    test bans that phrase). 2 mutants, both killed.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

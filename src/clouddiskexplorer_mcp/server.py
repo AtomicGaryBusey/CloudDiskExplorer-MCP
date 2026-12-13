@@ -23713,6 +23713,11 @@ _help_more("mail", (  # cdexp 7de4037f (round r1212, item 6a)
     "accounts (each SMTP and NNTP Email Address under Software\\Microsoft\\Internet Account Manager\\Accounts in their "
     "NTUSER.DAT, named with the hive in the from_owner note): false on a message from another address, null where a "
     "message has no usable one."))
+# Round r1212, item 20 (W10 r1 and r3, item 1): a whole prefetch was refused with no word of the gate beforehand.
+_help_more("prefetch", (
+    f"A whole prefetch (no path, name or list) of a volume over {COST_LARGE >> 30} GiB whose Prefetch folder holds "
+    f"over {PREFETCH_MANY} .pf files is refused for its time until run again with the refusal's confirm_cost token "
+    "(an argument of cdexp_run_analysis, beside options); one with name, path or list is never refused for its cost."))
 _help_more("webapps", (  # cdexp d3bafb3b (round r1212, item 4b)
     "With webapps-packaged (cdexp d3bafb3b+): applications installed as distribution packages are rows too, from "
     "their packages' folders, named_by saying so; a package removed since is a row with dpkg's version and a note that "

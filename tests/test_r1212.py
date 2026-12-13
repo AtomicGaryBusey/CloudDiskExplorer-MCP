@@ -632,3 +632,10 @@ async def test_check_image_gives_its_verdict_first(call, monkeypatch, verified):
 
 def test_only_check_image_gives_a_verdict():
     assert srv._image_verified("check-disk", {"verified": True}) == {}
+
+
+def test_prefetch_help_says_when_a_whole_run_is_refused():
+    # Round r1212, item 20: the gate, from its own constants.
+    help_ = srv.ANALYSIS_HELP["prefetch"]
+    assert f"over {srv.COST_LARGE >> 30} GiB" in help_ and f"over {srv.PREFETCH_MANY} .pf files" in help_
+    assert "confirm_cost" in help_
