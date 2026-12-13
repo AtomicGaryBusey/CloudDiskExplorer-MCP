@@ -4582,6 +4582,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     client's chat logs (HC r1 item 7: no run started text-logs there). The client's name and cdexp's feature for it are
     on the case-name denylist (test_round21 reads every string literal), so this server cannot name or detect them,
     and building the name to pass the test would defeat its purpose; cdexp's text-logs reads them by default.
+  - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
+    call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
+    files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on
+    NTFS). 4 mutants: 3 killed, 1 equivalent (a hex test: a hex pattern is latin-1 by then, which the pointer declines),
+    its check removed; the test's hex case had been refused earlier, for its encodings, and now reaches the cost check.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

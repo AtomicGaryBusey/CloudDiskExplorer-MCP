@@ -8934,6 +8934,13 @@ async def cdexp_search_bytes(
                                            entered + max_seconds)
         if refused:
             pointer = await _free_search_pointer(disk, volume, pattern, regex or hex, case_sensitive)
+            # Round r1212, item 19: no route to the files' contents was given. (A hex pattern is latin-1 by now, which
+            # the grep pointer declines: no test of hex is needed here.)
+            if not pointer and volume:
+                grep = await _grep_pointer({"disk": disk, "volume": volume, "pattern": pattern, "regex": regex,
+                                            "encodings": encodings, "case_sensitive": case_sensitive,
+                                            "multiline": multiline, "dotall": dotall}, "include")
+                pointer = GREP_FILES_ONLY + grep.lstrip() if grep else ""
             raise ToolError(refused + ("" if not pointer or refused.endswith(".") else ".") + pointer)
     range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
@@ -9459,6 +9466,10 @@ SEARCH_FILES_NARROWED = ("; live files only (deleted \"exclude\") are under the 
 # DOTALL, inside a group of its own). latin-1 gives none. noise "exclude" is not carried (grep has no noise): said so.
 GREP_POINTER = (" The same search runs in cdexp as a job with no find limit, followed with cdexp_job_status and "
                 "cancelled with cdexp_cancel_job (each match: path, offset, context; see cdexp_analysis_help kind grep): ")
+# Round r1212, item 19: a raw search of an NTFS volume refused for its cost named no cheaper way to the files' contents
+# (USB r2). grep reads the indexed files only, never free space or slack, so it is offered as that, not as the same
+# search.
+GREP_FILES_ONLY = (" For the volume's files' contents only (not free space or slack, which this search also reads): ")
 GREP_POINTER_NOISE = (" (noise \"exclude\" is not applied there: add exclude patterns for the folders to leave out)")
 GREP_LITERAL_ENCODINGS = frozenset({"utf-8", "utf-16le"})
 

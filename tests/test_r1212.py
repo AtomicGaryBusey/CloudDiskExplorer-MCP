@@ -420,3 +420,38 @@ async def test_no_count_without_renamed_folders(monkeypatch):
 def test_mail_help_names_outlook_express_owner_accounts():
     help_ = srv.ANALYSIS_HELP["mail"]
     assert "mail-owner-oe-accounts" in help_ and "Internet Account Manager" in help_
+
+
+# -- item 19: a raw search refused for its cost, off ext, points at grep for the files' contents ------------------------
+
+@_pytest.mark.parametrize("fs_type, features, hex_, pointed", [
+    ("ntfs", ["grep"], False, True), ("ntfs", [], False, False), ("ntfs", ["grep"], True, False),
+    ("ntfs", ["grep"], "case", True),  # case_sensitive carried over
+    ("ext4", ["grep", "free-search"], False, False)])  # ext: the free-search pointer instead
+async def test_a_costly_raw_search_points_at_grep_for_files_only(monkeypatch, fs_type, features, hex_, pointed):
+    from test_round20 import _search
+    from test_round25 import _features
+
+    async def range_size(_disk, _volume, _offset, _deadline=None):
+        return 5 << 30
+
+    async def fs(_disk, _volume):
+        return fs_type
+
+    async def get(*segments, params=None):
+        raise srv.CdexpApiError(404, "not_found", "no")
+
+    monkeypatch.setattr(srv, "_range_size", range_size)
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, features)
+    with _pytest.raises(srv.ToolError) as refused:
+        await _search(disk="d", volume="1", pattern="4142" if hex_ is True else ["secret", "other"],
+                      hex=hex_ is True, case_sensitive=hex_ == "case", length=5 << 30, encodings=None)
+    text = str(refused.value)
+    assert "too costly" in text or "GiB" in text, text[:200]  # the cost refusal itself, not an earlier one
+    assert (srv.GREP_FILES_ONLY in text) is pointed
+    if pointed:
+        made = json.loads(text.split(srv.GREP_POINTER.strip(), 1)[1])
+        assert made["arguments"]["kind"] == "grep" and made["arguments"]["options"]["text"] == ["secret", "other"]
+        assert made["arguments"]["options"]["ignore_case"] is (hex_ != "case")
