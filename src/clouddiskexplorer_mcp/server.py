@@ -12549,6 +12549,7 @@ def _is_str(value: Any) -> bool:
 # is path when it names one folder; event_ids is evtx's ids.
 OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS - {"sqlite"} | FOLDER_PATH_KINDS},
                   ("evtx", "event_ids"): "ids", ("yara", "rules_text"): "rules",  # cdexp's CLI calls it rule text
+                  ("evtx", "event_id"): "ids",  # round r1212, item 13: USB r1 passed event_id and was refused
                   **{("unified-log", alias): name for alias, name in (("since", "after"), ("until", "before"))},
                   # Round 23: evtx with since (the journal's name for it) was refused; cdexp's evtx and
                   # browser-history call the range after (inclusive) and before (exclusive).
@@ -12784,6 +12785,13 @@ _YARA_INCLUDE = re.compile(r'^[ \t]*include[ \t]+"', re.M)
 YARA_NO_INCLUDE = ("yara rules: include is refused here, as cdexp refuses it over its API (rules are text only, never "
                    "a file on this computer): paste the included rules' text instead")
 XFS_KINDS = ("xfs-deleted", "xfs-log")
+# Round r1212, item 12: two Linux runs started ps-history with no path and got no rows and no word why. Its default
+# reads Windows profiles' PSReadLine history; on a Linux file system that run is refused, naming where PowerShell on
+# Linux keeps its history (a path the agent can give).
+PS_HISTORY_LINUX = ("ps-history with no path reads Windows profiles' PSReadLine history (AppData), which a {fs} volume "
+                    "does not have. PowerShell on Linux keeps its history in "
+                    "~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt: give that file (under /home/USER or "
+                    "/root) as path; for shell history, read ~/.bash_history with cdexp_read_file")
 XFS_ONLY = ("{kind} reads XFS volumes only, as cdexp does (it refuses the kind elsewhere); this volume's file system "
             "is {fs}. cdexp_disk_info lists each volume's fs_type")
 INSTALLS_FILES_FEATURE = "installs-files"  # cdexp 1245cf3: installs' files and check (an older cdexp ignores them)
@@ -16113,6 +16121,10 @@ async def cdexp_run_analysis(
         await _require("prefetch-files", "0ee1a64")  # an older cdexp lists files always and ignores the option
     if kind == "installs" and {"files", "check"} & set(options):
         await _require(INSTALLS_FILES_FEATURE, "1245cf3")  # an older cdexp ignores them: the history, not the files
+    if kind == "ps-history" and options.get("path") in (None, "", []):
+        fs_type = await _fs_type(disk, volume)
+        if isinstance(fs_type, str) and fs_type.startswith(LINUX_FS):
+            raise ToolError(PS_HISTORY_LINUX.format(fs=fs_type if re.fullmatch(r"[a-z0-9]{1,16}", fs_type) else "Linux"))
     if kind in XFS_KINDS:
         fs_type = await _fs_type(disk, volume)
         if fs_type is not None and fs_type != "xfs":  # cdexp refuses it too (its KINDS: ("xfs",))

@@ -152,3 +152,41 @@ def test_carve_in_cdexps_notes_points_at_the_search_and_range_tools():
     words = srv._cli_words({"notes": [note]})
     assert any("cdexp_search_bytes" in w and "cdexp_export_range" in w and "not an analysis" in w for w in words)
     assert not any("cdexp_search_bytes (hex" in w for w in srv._cli_words({"notes": ["17 files carved from free space"]}))
+
+
+# -- item 13: evtx's event_id is read as ids ----------------------------------------------------------------------------
+
+async def test_evtx_event_id_is_read_as_ids(call, monkeypatch):
+    from test_round22 import _runs as _started
+    _started(monkeypatch, 1 << 30, ["evtx"])
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="evtx", options={"event_id": [4624]})
+    assert any("event_id was read as ids" in n for n in out["options_read_as"])
+
+
+def test_an_unknown_evtx_option_names_evtxs_options():
+    import pytest as _pytest
+    with _pytest.raises(srv.ToolError, match=r"allowed: after, before, .*ids, path, providers"):
+        srv._check_options("evtx", {"eventid": [1]}, set())
+
+
+# -- item 12: ps-history with no path on a Linux volume is refused, naming where Linux PowerShell keeps it ----------------
+
+import pytest as _pytest  # noqa: E402
+
+
+@_pytest.mark.parametrize("fs, options, refused", [("ext4", {}, True), ("xfs", {"path": ""}, True),
+                                                    ("ext4", {"path": "/root/.local/share/powershell"}, False),
+                                                    ("ntfs", {}, False), (None, {}, False)])
+async def test_ps_history_on_linux(call, monkeypatch, fs, options, refused):
+    from test_round22 import _runs as _started
+    _started(monkeypatch, 1 << 30, ["ps-history"])
+
+    async def fs_type(*_a, **_k):
+        return fs
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    if refused:
+        with _pytest.raises(Exception, match="ConsoleHost_history"):
+            await call("cdexp_run_analysis", disk="meta", volume="0", kind="ps-history", options=options)
+    else:
+        out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="ps-history", options=options)
+        assert "job" in out

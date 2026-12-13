@@ -4520,6 +4520,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     "`carve` finds them by their contents", which no analysis here is): cdexp_search_bytes with the signature,
     cdexp_file_types, cdexp_export_range. Keyed with its backticks, so "carved" in other notes does not trigger it. 2
     mutants, both killed. cdexp's own wording is asked of Cloud Disk Explorer (Mac) (section 4b item 8).
+  - (13) evtx's `event_id` is read as `ids` (OPTION_ALIASES, beside event_ids), with options_read_as; an unknown evtx
+    option's error already named evtx's options. 1 mutant, killed.
+  - (12) ps-history with no path on a Linux file system (LINUX_FS, by `_fs_type`; not known: started) is refused with
+    PS_HISTORY_LINUX: the default reads Windows profiles' PSReadLine history, and PowerShell on Linux keeps it in
+    ~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt, given as path (two Linux runs had started it and
+    got nothing). 4 mutants, all killed.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
