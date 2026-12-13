@@ -6550,6 +6550,18 @@ EXECUTABLE_NOTE = ("an executable (an ELF, PE, MZ or Mach-O header at its start)
                    "not base64; encoding base64 or hex gives the bytes")
 
 
+# Round r1212, item 20 (W10 r2 item 6): a read_file of a Windows 10 Prefetch file gave its compressed bytes (MAM and
+# 0x04, Xpress Huffman), which no encoding makes readable. A file's start in Prefetch's format, compressed or not
+# (SCCA at byte 4), points at the analysis that decodes it.
+PREFETCH_BYTES_NOTE = ("these bytes are a Windows Prefetch file (compressed on Windows 10 and later, so not readable "
+                       "here): cdexp_run_analysis kind prefetch decodes it (with name, the program's name, for one "
+                       "program's files)")
+
+
+def _prefetch_start(data: bytes) -> bool:
+    return data[:4] == b"MAM\x04" or data[4:8] == b"SCCA"
+
+
 def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, offset: int,
                strings_min_length: int, budget: int = PAGE_BUDGET, start: bool = False) -> dict[str, Any]:
     """`data` encoded, cut to what fits `budget` (a page) beside `out`; `returned` and `cut_to_fit` say so.
@@ -6560,6 +6572,9 @@ def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, of
             and filetypes.identify(data).get("type") in EXECUTABLE_TYPES):
         encoding, note = "strings", {"encoding_note": EXECUTABLE_NOTE}
         encoded = {**_encode(data, encoding, offset, strings_min_length), **note}
+    if start and _prefetch_start(data):  # round r1212, item 20
+        note = {**note, "prefetch_note": PREFETCH_BYTES_NOTE}
+        encoded = {**encoded, **note}
     shown = len(data)
     while _size({**out, **encoded}) > budget and shown > 16:  # base64 and hex outgrow a page below 64 KiB
         shown = shown * 3 // 4

@@ -531,3 +531,17 @@ async def test_a_doc_meta_with_rows_offers_no_by_content(monkeypatch):
     out = await srv._finished({"id": "1-83", "kind": "analysis", "status": "done", "analysis": "doc-meta",
                                "result": {"rows": 1}, "disk": "d", "volume": "1"})
     assert "by_content_call" not in out and out["by_content_note"] == srv.DOC_META_BY_CONTENT_NOTE
+
+
+# -- item 20: the start of a Prefetch file read as bytes points at the prefetch analysis --------------------------------
+
+@_pytest.mark.parametrize("data, start, noted", [
+    (b"MAM\x04" + bytes(60), True, True),  # Windows 10 and later: compressed
+    (b"\x1e\x00\x00\x00SCCA" + bytes(56), True, True),  # uncompressed (XP to 8.1)
+    (b"MAM\x04" + bytes(60), False, False),  # not the file's start
+    (b"MAM\x05" + bytes(60), True, False), (b"\x1e\x00\x00\x00SCCB" + bytes(56), True, False),
+    (b"SCCA" + bytes(60), True, False)])  # SCCA only at byte 4
+def test_a_prefetch_files_start_points_at_the_prefetch_analysis(data, start, noted):
+    for encoding in ("auto", "hex"):
+        out = srv._fit_bytes({}, data, encoding, 0, 4, start=start)
+        assert (out.get("prefetch_note") == srv.PREFETCH_BYTES_NOTE) is noted
