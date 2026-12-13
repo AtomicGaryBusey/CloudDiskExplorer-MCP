@@ -12985,6 +12985,31 @@ SEARCH_ONCE_NOTE = ("{n} row(s) shown repeat a search's terms already shown on t
                     "search_once: true (search_once_call) gives one row per search, with times_seen and last_time")
 
 
+# Round r1212, item 11: two Linux runs filled a text-logs page with about 170 copies of one sshd message, and one said
+# "Having `collapse` show up in the job's summary would have helped". A page of a text-logs job this server started
+# without collapse, whose rows shown repeat the row before (same file, host, program and message: the lines cdexp's
+# collapse folds into one), COLLAPSE_REPEATS_MIN times or more, gives the same run with collapse, where declared.
+COLLAPSE_REPEATS_MIN = 10
+COLLAPSE_NOTE = ("{n} row(s) shown repeat the row before (the same file, host, program and message): text-logs with "
+                 "collapse: true (collapse_call) gives each run of them as one row, with collapsed (how many lines) "
+                 "and last_time")
+
+
+async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
+    """collapse_call and its note for a text-logs page whose rows repeat the row before; {} otherwise."""
+    run = _runs.get(str(job_id))
+    if run is None or run[2] != "text-logs" or not isinstance(run[3], dict) or run[3].get("collapse") is True:
+        return {}
+    keys = [tuple(r.get(k) for k in ("file", "host", "program", "message")) if isinstance(r, dict) else None
+            for r in shown]
+    repeats = sum(1 for before, here in zip(keys, keys[1:]) if here is not None and here == before and here[3])
+    if repeats < COLLAPSE_REPEATS_MIN or not await _declared("text-logs-collapse"):
+        return {}
+    return {"collapse_call": {"tool": "cdexp_run_analysis", "arguments": {
+                "disk": run[0], "volume": run[1], "kind": "text-logs", "options": {**run[3], "collapse": True}}},
+            "collapse_note": COLLAPSE_NOTE.format(n=repeats)}
+
+
 async def _search_once_call(job_id: Any, shown: list[Any], known: set[Any]) -> dict[str, Any]:
     """search_once_call and its note for a browser-history page whose rows repeat a search; {} otherwise."""
     run = _runs.get(str(job_id))
@@ -21529,6 +21554,8 @@ async def cdexp_job_results(
     # shows every cloud entry with one (it had reached the agent only on the flag, one call before its report).
     if page.get("analysis") == "browser-history":  # round r1203, item 5
         extra.update(await _search_once_call(job_id, shown, known))
+    if page.get("analysis") == "text-logs":  # round r1212, item 11: the whole rows (columns may leave keys out)
+        extra.update(await _collapse_call(job_id, whole[:len(shown)]))
     # Round r1205, item 13: two runs asked for a "from this account" flag; mail's from_owner (cdexp's inference per
     # store) was among the job's columns, unused. A where on the sender or recipients, where the job has from_owner and
     # the where does not test it, says so.

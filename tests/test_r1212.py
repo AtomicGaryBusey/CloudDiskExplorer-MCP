@@ -258,3 +258,33 @@ async def test_earlier_files_true_needs_no_feature(call, monkeypatch):
 def test_ext_deleted_options_are_checked(options):
     with _pytest.raises(srv.ToolError):
         srv._check_r1203_options("ext-deleted", dict(options))
+
+
+# -- item 11: a text-logs page of one repeated message offers the same run with collapse ---------------------------------
+
+def _log_rows(n, message="Disconnecting: Too many authentication failures"):
+    return [{"file": "/var/log/auth.log", "host": "web", "program": "sshd", "message": message, "line": i}
+            for i in range(n)]
+
+
+async def test_a_page_of_repeats_offers_collapse(call, monkeypatch):
+    _job(monkeypatch, _log_rows(15) + [{"file": "/var/log/auth.log", "host": "web", "program": "su", "message": "x"}],
+         "text-logs", ["text-logs", "text-logs-collapse"])
+    srv._remember_run("1-1", "pc", "2", "text-logs", {"path": "/var/log"})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["line", "message"])
+    assert out["collapse_call"] == {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": "pc", "volume": "2", "kind": "text-logs", "options": {"path": "/var/log", "collapse": True}}}
+    assert out["collapse_note"] == srv.COLLAPSE_NOTE.format(n=14)
+
+
+@_pytest.mark.parametrize("rows, features, options", [
+    (_log_rows(10), ["text-logs", "text-logs-collapse"], {}),  # 9 repeats: under the minimum
+    (_log_rows(15), ["text-logs"], {}),  # not declared
+    (_log_rows(15), ["text-logs", "text-logs-collapse"], {"collapse": True}),  # already collapsed
+    ([{**r, "message": f"m{i}"} for i, r in enumerate(_log_rows(15))], ["text-logs", "text-logs-collapse"], {}),
+    (_log_rows(15, message=None), ["text-logs", "text-logs-collapse"], {}),  # no message: nothing to fold
+])
+async def test_no_collapse_call_otherwise(call, monkeypatch, rows, features, options):
+    _job(monkeypatch, rows, "text-logs", features)
+    srv._remember_run("1-1", "pc", "2", "text-logs", options)
+    assert "collapse_call" not in await call("cdexp_job_results", job_id="1-1")

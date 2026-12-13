@@ -4539,6 +4539,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     earlier-file rows out): cdexp 715dbc2a, feature ext-deleted-exclude, refused without it (an older cdexp ignores
     both and lists every row); earlier_files true needs none. Checked as cdexp checks them; help. 5 mutants, all
     killed. test_tools' ext-deleted option list names them.
+  - (11) A text-logs page of a job this server started without collapse, whose rows shown repeat the row before
+    (same file, host, program and a message) COLLAPSE_REPEATS_MIN (10) times or more, gives collapse_call (the job's
+    own options plus collapse: true) and COLLAPSE_NOTE, where cdexp declares text-logs-collapse: two Linux runs had
+    paged about 170 copies of one sshd message. 7 mutants, all killed after one got a case.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
