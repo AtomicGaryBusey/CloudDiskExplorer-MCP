@@ -4516,6 +4516,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     a recovered message's identifier is unused@OFFSET. Where declared, `_mail_identifier` takes that form
     (`_MAIL_UNUSED_IDENTIFIER`, fixed text and a number) and read_bodies names such rows as any other; a message option
     holding unused@ is refused without the feature. 7 mutants, all killed.
+  - (10, next by the standing order, smallest first) CLI_WORDS has "`carve`" (cdexp's fat-orphans and check-disk say
+    "`carve` finds them by their contents", which no analysis here is): cdexp_search_bytes with the signature,
+    cdexp_file_types, cdexp_export_range. Keyed with its backticks, so "carved" in other notes does not trigger it. 2
+    mutants, both killed. cdexp's own wording is asked of Cloud Disk Explorer (Mac) (section 4b item 8).
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

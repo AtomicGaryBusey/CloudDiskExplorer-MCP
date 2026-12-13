@@ -142,3 +142,13 @@ async def test_a_job_results_call_names_a_note_given_on_an_earlier_page(call, mo
     second = await call("cdexp_job_results", job_id="1-1", limit=1, offset=1)
     long_notes = [k for k, v in first.items() if k.endswith("_note") and isinstance(v, str) and len(v) >= srv.ONCE_MIN]
     assert long_notes and all(second.get(k) in (srv.NOTE_GIVEN_ON_JOB, None) for k in long_notes)
+
+
+# -- item 10: cdexp's "`carve`" gets this server's words ------------------------------------------------------------------
+
+def test_carve_in_cdexps_notes_points_at_the_search_and_range_tools():
+    note = ("Files may still be in the free space with no name or folder: `carve` finds them by their contents "
+            "(`free-search` for a known string)")
+    words = srv._cli_words({"notes": [note]})
+    assert any("cdexp_search_bytes" in w and "cdexp_export_range" in w and "not an analysis" in w for w in words)
+    assert not any("cdexp_search_bytes (hex" in w for w in srv._cli_words({"notes": ["17 files carved from free space"]}))

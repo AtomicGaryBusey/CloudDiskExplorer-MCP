@@ -22945,6 +22945,12 @@ CLI_WORDS = {
     # Round r1205, item 3: five runs read clock-changes' "timeline --clock-corrected" as not offered here.
     "--clock-corrected": "\"timeline --clock-corrected\": cdexp_run_analysis timeline with options clock_corrected: "
                          "true (NTFS; times written on a fast clock moved back by its jumps, an estimate)",
+    # Round r1212, item 10: fat-orphans and check-disk say "`carve` finds them by their contents", which no analysis
+    # here is (DL r1 and r3: "the hint leads nowhere"); free-search reads ext only.
+    "`carve`": "\"`carve` finds them by their contents\": signature carving is not an analysis offered here. "
+               "cdexp_search_bytes (hex: true, the file type's signature) over the volume or a free range finds where "
+               "each such file starts; cdexp_file_types names what is at an offset; cdexp_export_range writes the bytes "
+               "once a length is known (free-search, for a known string, reads ext volumes only)",
 }
 
 
