@@ -4577,6 +4577,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     RENAMED_FOLDERS_WHERE), first on its status and started result: a find lists each such folder under each name
     (all three DL runs read five renamed folders as ten). Counts only. 4 mutants, all killed. test_adopt1113d's
     udf-history counter case expects the count too.
+  - (cdexp's item 6a) mail's help names cdexp 7de4037f (mail-owner-oe-accounts): an Outlook Express store's from_owner
+    from the user's own accounts in NTUSER.DAT. Not done, decided: a pointer from this server at text-logs for an IRC
+    client's chat logs (HC r1 item 7: no run started text-logs there). The client's name and cdexp's feature for it are
+    on the case-name denylist (test_round21 reads every string literal), so this server cannot name or detect them,
+    and building the name to pass the test would defeat its purpose; cdexp's text-logs reads them by default.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

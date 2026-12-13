@@ -415,3 +415,8 @@ async def test_no_count_without_renamed_folders(monkeypatch):
     _job(monkeypatch, UDF_ROWS[1:], "udf-history", ["udf-history"])
     _generation(monkeypatch)
     assert "renamed_folders" not in await srv._finished(_done("udf-history"))
+
+
+def test_mail_help_names_outlook_express_owner_accounts():
+    help_ = srv.ANALYSIS_HELP["mail"]
+    assert "mail-owner-oe-accounts" in help_ and "Internet Account Manager" in help_

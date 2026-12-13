@@ -23563,6 +23563,11 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("mail", (  # cdexp 7de4037f (round r1212, item 6a)
+    "With mail-owner-oe-accounts (cdexp 7de4037f+), an Outlook Express store's from_owner comes from the user's own "
+    "accounts (each SMTP and NNTP Email Address under Software\\Microsoft\\Internet Account Manager\\Accounts in their "
+    "NTUSER.DAT, named with the hive in the from_owner note): false on a message from another address, null where a "
+    "message has no usable one."))
 _help_more("webapps", (  # cdexp d3bafb3b (round r1212, item 4b)
     "With webapps-packaged (cdexp d3bafb3b+): applications installed as distribution packages are rows too, from "
     "their packages' folders, named_by saying so; a package removed since is a row with dpkg's version and a note that "
