@@ -388,3 +388,8 @@ async def test_distinct_gives_each_values_first_and_last_time(call, monkeypatch)
     assert by["ftp server"]["first_time"] == "2021-04-29T15:59:00.5Z"
     assert by["ftp server"]["last_time"] == "2021-04-30T01:00:00Z"
     assert "first_time" not in by["kali"]  # no time in cdexp's form: nothing said
+
+
+def test_webapps_help_names_packaged_and_removed_applications():
+    help_ = srv.ANALYSIS_HELP["webapps"]
+    assert "webapps-packaged" in help_ and "removed_packages" in help_ and "server_packages" in help_

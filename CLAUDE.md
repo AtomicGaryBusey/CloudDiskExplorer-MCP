@@ -4570,6 +4570,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (8) distinct gives each value's first_time and last_time where its rows carry a time in cdexp's UTC ISO 8601 form
     (`_DISTINCT_TIME`, ordered as text); SEARCH_TERMS_NOTE says so (three W10 runs wanted each search's first time). 5
     mutants, all killed (a first run's "kills" were void: the test failed unmutated, reading the wrong key; fixed).
+  - (cdexp's item 4b) webapps' help names cdexp d3bafb3b (webapps-packaged): packaged applications, removed ones with
+    dpkg's version and a note, the web server's and PHP's packages, summary.server_packages and removed_packages. In
+    general words (the case-name check holds).
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

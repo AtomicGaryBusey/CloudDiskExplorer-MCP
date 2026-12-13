@@ -23546,6 +23546,12 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("webapps", (  # cdexp d3bafb3b (round r1212, item 4b)
+    "With webapps-packaged (cdexp d3bafb3b+): applications installed as distribution packages are rows too, from "
+    "their packages' folders, named_by saying so; a package removed since is a row with dpkg's version and a note that "
+    "its folder is gone and its configuration left (packages gives when it was removed); and the web server's and "
+    "PHP's installed packages are rows with their versions. summary.server_packages and summary.removed_packages "
+    "count them."))
 _help_more("persistence", (  # cdexp 1c587398 and e4698d67 (round r1212, item 4a)
     "On Linux from cdexp e4698d67, an enabled unit (a link in /etc/systemd) is read through its link without all: the "
     "row is the link's (its path and times: when the unit was enabled), with the unit file's ExecStart and User and the "
