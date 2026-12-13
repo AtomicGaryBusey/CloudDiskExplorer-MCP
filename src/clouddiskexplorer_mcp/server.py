@@ -11266,6 +11266,11 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
                      "/etc/shadow, /etc/group and their backups (/etc/passwd- ...) can be read with cdexp_read_file")
 
 
+# cdexp 24864031 and bc22161e (linux-system, round r1212's item 4c): a Linux finding's lists, halved to fit a page as
+# the others' are.
+SYSTEM_LISTS = ("programs", "profiles", "os_installs", "kernels", "boots", "install_clues")
+SYSTEM_LINUX_OVERSIZED = ("too large for a page even with its lists and text cut: read /etc/os-release, /etc/hostname, "
+                          "/boot and the kernel logs (/var/log/kern.log, syslog, messages) with cdexp_read_file")
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written",
                           "user_last_logon", "latest_last_logon"})  # cdexp 24ad4e0: last_logon.sam's
 # A program's install_date is the installer's own text ("20190314", "03/14/2019"), never ns: only its key's write is.
@@ -11291,10 +11296,11 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     copy) and user (the SAM account of that SID; none for a domain or deleted account). Times are ns since 1970 UTC,
     also as RFC 3339 in *_utc. Needs the volume's index; a SYSTEM hive that cannot be
     read gives system_error, the SOFTWARE findings still shown. A macOS volume gives system "macos" (macos-system):
-    product, version, build, names, model, setup_done and os_installs, times also as *_utc."""
-    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, ("programs", "profiles", "os_installs"),
-                                   since="e1d0b27",
-                                   within=PROGRAM_TIMES)
+    product, version, build, names, model, setup_done and os_installs, times also as *_utc. A Linux root gives
+    system "linux" (linux-system, cdexp 24864031+): release, hostname, zone, kernels, boots from the kernel logs
+    (logged: syslog's local time, no year) and install_clues (files' own times, which can be set)."""
+    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_LISTS, since="e1d0b27",
+                                   within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED})
     if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
         # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
         sticky = await _sticky_present(disk, volume)

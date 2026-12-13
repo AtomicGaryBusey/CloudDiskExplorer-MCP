@@ -343,3 +343,31 @@ def test_only_a_journal_gets_the_under_note(monkeypatch):
     monkeypatch.setattr(srv, "_job_options", {"1-1": {"lifecycles": True, "under": "/Users"}})
     assert srv._journal_under("journal", "1-1") == {"under_note": srv.JOURNAL_UNDER_NOTE}
     assert srv._journal_under("text-logs", "1-1") == {}
+
+
+# -- cdexp 24864031 (linux-system, item 4c): cdexp_system's Linux finding is trimmed to a page -----------------------------
+
+async def test_a_linux_system_finding_fits_a_page_and_needs_no_linux_note(call, monkeypatch):
+    boots = [{"logged": f"Oct  5 0{i % 10}:00:00", "host": "web", "kernel": "4.4.0-" + "x" * 80, "log": "/var/log/kern.log"}
+             for i in range(3000)]
+    finding = {"system": "linux", "name": "Ubuntu", "version": "16.04", "hostname": "web",
+               "kernels": [{"kernel": "4.4.0", "found": ["/boot/vmlinuz-4.4.0"]}], "boots": boots, "boots_count": 3000,
+               "install_clues": [{"path": "/lost+found", "what": "x", "created": 1, "modified": 1}]}
+
+    async def get(*segments, params=None):
+        return {"found": [finding]}, {}
+    monkeypatch.setattr(srv.client, "get", get)
+
+    async def features():
+        return ["system", "linux-system"]
+    monkeypatch.setattr(srv, "_features", features)
+
+    async def nothing(*a, **k):
+        return {}
+    for name in ("_system_shadows", "_sticky_present"):
+        monkeypatch.setattr(srv, name, nothing)
+    out = await call("cdexp_system", disk="web", volume="0")
+    found = out["found"][0]
+    assert found["system"] == "linux" and 0 < len(found["boots"]) < 3000 and found["boots_count"] == 3000
+    assert "linux_note" not in out
+    assert len(srv.pydantic_core.to_json(out, indent=2)) <= srv.PAGE_BUDGET
