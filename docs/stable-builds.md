@@ -77,6 +77,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261213: da45328 (named 2026-12-13)
+
+cdexp: `stable-20261213` (126445a53b3419d1e260db885c7fb9ae2ef1a7e1), a new pairing carrying all of round r1212's cdexp
+work (ext-deleted exclude and earlier_files, clock-changes' also_in and affected windows, packages and webapps'
+removed packages, Linux system findings, persistence's coverage note, Outlook Express owners from the user's accounts,
+recovered mail identifiers unused@N, chat identities). Named at the owner's choice by pop-up ("pair now"). Since
+mcp-stable-20261212: round r1212's server fixes (shorter pages, notes once per job, the XP address rows, ext slack
+pointers, mail bodies for recovered messages, lnk routine kinds, renamed UDF folders, the grep pointer, distinct's
+first and last times, and the adoptions above).
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 126445a5, the checkout clean at da45328, its own `--basetemp`) | 1 | 7,367 passed, 0 failed, 39 skipped | 7 min 17 s |
+| Windows 11 x64 (a fresh worktree at da45328 after `uv sync --frozen` and the cdexp test checkout at stable-20261213, porcelain empty before and after; `--basetemp` an absent child of a private runs folder; both commits in the report header) | 1 | 7,319 passed, 0 failed, 87 skipped (15 file and reason groups, the same as mcp-stable-20261212's) | 26 min 35 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261212: d639f63 (named 2026-12-12)
 
 cdexp: `stable-20261212` (d6a6b10d39ac51b722b241d98a51dc48e797e0f9), a new pairing (ZFS dRAID, a timestamp with a seal,
