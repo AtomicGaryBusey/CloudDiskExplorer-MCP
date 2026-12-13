@@ -470,3 +470,64 @@ async def test_windows_triage_names_text_logs_where_chat_identities_are_declared
         monkeypatch.setattr(srv, "_features", feats)
         lines = await srv._triage_newer()
         assert any("chat_identities" in line for line in lines) is named
+
+
+# -- item 14: a zero-row doc-meta over a folder where cdexp_file_types found Office content offers by_content ----------
+
+@_pytest.mark.parametrize("entries, folder, offered", [
+    ([{"path": "/Users/u/Desktop/a.txt", "file_type": "Word document"}], "/Users/u/Desktop", 1),
+    ([{"path": "/Users/u/Desktop/a.txt", "signature": {"type": "xlsx"}}], "/users/U/desktop/", 1),  # folded, slashes
+    ([{"path": "/Users/u/Desktop/a.txt", "type": "ppt"}], ["/Other", "/Users"], 1),  # raw shape; a list of folders
+    ([{"path": "/Users/u/Desktop/a.pdf", "file_type": "PDF document"}], "/Users/u/Desktop", 0),  # not by_content's
+    ([{"path": "/Users/u/Desktop/a.txt", "signature": {"type": "zip"}}], "/Users/u/Desktop", 0),  # a plain zip
+    ([{"path": "/Users/u/Desktopx/a.txt", "file_type": "Word document"}], "/Users/u/Desktop", 0),  # a sibling folder
+    ([{"path": "/Users/u/Desktop", "file_type": "Word document"}], "/Users/u/Desktop", 0),  # the folder itself
+    ([], "/Users/u/Desktop", 0)])
+async def test_an_empty_doc_meta_offers_by_content_where_file_types_found_documents(monkeypatch, entries, folder,
+                                                                                    offered):
+    from test_round20 import _job
+    _job(monkeypatch, [], "doc-meta")
+
+    async def features():
+        return [srv.DOC_META_BY_CONTENT_FEATURE]
+
+    monkeypatch.setattr(srv, "_features", features)
+    srv._note_typed_documents("d", "1", entries)
+    srv._note_typed_documents("d", "2", [{"path": "/Users/u/Desktop/b.txt", "file_type": "Word document"}])  # elsewhere
+    srv._remember_options("1-81", {"path": folder})
+    job = {"id": "1-81", "kind": "analysis", "status": "done", "analysis": "doc-meta", "result": {"rows": 0},
+           "disk": "d", "volume": "1"}
+    out = await srv._finished(job)
+    if offered:
+        call = out["by_content_call"]
+        assert call["arguments"] == {"disk": "d", "volume": "1", "kind": "doc-meta",
+                                     "options": {"path": folder, "by_content": True}}
+        assert call["why"] == srv.BY_CONTENT_CALL_WHY.format(n=offered)
+    else:
+        assert "by_content_call" not in out
+    srv._remember_options("1-82", {"path": folder, "by_content": True})  # already by content: nothing more
+    assert "by_content_call" not in await srv._finished({**job, "id": "1-82"})
+
+
+def test_typed_documents_keep_the_newest(monkeypatch):
+    monkeypatch.setattr(srv, "TYPED_DOCUMENTS_KEPT", 2)
+    srv._note_typed_documents("d", "1", [{"path": f"/f/{i}", "type": "doc"} for i in range(3)])
+    assert srv._typed_under("d", "1", "/f") == 2
+    for path in ("/a/1", "/b/0", "/a/1", "/c/2"):  # /a/1, seen again, becomes the newest: /b/0 goes, not it
+        srv._note_typed_documents("d", "1", [{"path": path, "type": "doc"}])
+    assert srv._typed_under("d", "1", "/a") == 1 and srv._typed_under("d", "1", "/b") == 0
+
+
+async def test_a_doc_meta_with_rows_offers_no_by_content(monkeypatch):
+    from test_round20 import _job
+    _job(monkeypatch, [{"path": "/Users/u/Desktop/a.doc"}], "doc-meta")
+
+    async def features():
+        return [srv.DOC_META_BY_CONTENT_FEATURE]
+
+    monkeypatch.setattr(srv, "_features", features)
+    srv._note_typed_documents("d", "1", [{"path": "/Users/u/Desktop/a.txt", "file_type": "Word document"}])
+    srv._remember_options("1-83", {"path": "/Users/u/Desktop"})
+    out = await srv._finished({"id": "1-83", "kind": "analysis", "status": "done", "analysis": "doc-meta",
+                               "result": {"rows": 1}, "disk": "d", "volume": "1"})
+    assert "by_content_call" not in out and out["by_content_note"] == srv.DOC_META_BY_CONTENT_NOTE

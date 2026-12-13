@@ -3768,6 +3768,48 @@ DOCUMENT_TYPES = ("word document", "excel workbook", "powerpoint presentation", 
                   "visio drawing", "encrypted office document", "ole2 compound file", "office open xml package")
 DOCUMENT_EXTENSIONS = (".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf")
 DOCUMENT_NAME_FIELDS = ("path", "name", "likely_name")
+# Round r1212, item 14: a doc-meta over a folder read 0 rows though cdexp_file_types had just named 17 Office files there
+# by content (DL PC r3). doc-meta's by_content reads a file whose first bytes are OLE or an OOXML package: those types,
+# by cdexp's file_type or this server's signature. The paths it typed so are kept per disk and volume (folded), and a
+# zero-row doc-meta over a folder holding one is offered by_content with its own path.
+BY_CONTENT_TYPES = ("word document", "excel workbook", "powerpoint presentation", "ole2 compound file",
+                    "office open xml package", "encrypted office document")
+BY_CONTENT_SIGNATURES = frozenset({"doc", "xls", "ppt", "docx", "xlsx", "pptx"})
+TYPED_DOCUMENTS_KEPT = 4096  # paths a place; past it the oldest go
+_typed_documents: dict[tuple[Any, Any, str], dict[str, None]] = {}
+
+
+def _by_content_type(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    file_type, signature = entry.get("file_type"), entry.get("signature")
+    ours = signature.get("type") if isinstance(signature, dict) else entry.get("type")
+    return (isinstance(file_type, str) and file_type.casefold().startswith(BY_CONTENT_TYPES)
+            or ours in BY_CONTENT_SIGNATURES)
+
+
+def _note_typed_documents(disk: Any, volume: str, entries: list[Any]) -> None:
+    paths = [e["path"] for e in entries if isinstance(e.get("path"), str) and _by_content_type(e)]
+    if not paths:
+        return
+    kept = _typed_documents.setdefault((client.server.generation, disk, volume), {})
+    for path in paths:
+        kept.pop(path.casefold(), None)
+        kept[path.casefold()] = None
+    for gone in list(kept)[:max(0, len(kept) - TYPED_DOCUMENTS_KEPT)]:
+        del kept[gone]
+
+
+def _typed_under(disk: Any, volume: Any, folders: Any) -> int:
+    """How many paths cdexp_file_types typed as OLE or OOXML here lie strictly under one of folders."""
+    if isinstance(folders, str):
+        folders = [folders]
+    if not isinstance(folders, list):
+        return 0
+    roots = ["/" + f.strip("/").casefold() for f in folders if isinstance(f, str) and f.strip()]
+    roots = [r if r == "/" else r + "/" for r in roots]
+    kept = _typed_documents.get((client.server.generation, disk, volume), {})
+    return sum(1 for p in kept if any(p.startswith(r) for r in roots))
 LINUX_LOG_FOLDERS = ("/var/log", "/var/lib")
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap")
 # What kind pcap's default reads by name (cdexp ops.PCAP_SUFFIXES: .cap and .dmp when their header says so). A capture
@@ -7939,6 +7981,7 @@ async def cdexp_file_types(
     # Review of e385a6f: a capture named otherwise is not read by pcap's default. Round 28: with cdexp's
     # pcap-macs-agents an extensionless one is, so it gets the call instead (_next_calls: the note or the call).
     typed_paths = [e for e in result["items"] if "path" in e]
+    _note_typed_documents(disk, volume, typed_paths)  # round r1212, item 14
     elsewhere = {"pcap-unnamed"} if _unnamed_capture(typed_paths) else set()
     if _unnamed_capture(typed_paths, extensionless_read=True):
         elsewhere.add("pcap-misnamed")
@@ -17623,6 +17666,8 @@ EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file afte
 EXECUTION_NOTE = ("execution reads UserAssist, Shimcache and Amcache only, not Prefetch: run kind prefetch for the "
                   "Prefetch files (run counts and last run times)")
 DOC_META_BY_CONTENT_FEATURE = "doc-meta-by-content"
+BY_CONTENT_CALL_WHY = ("cdexp_file_types found {n} file(s) under these folders that are Office documents by their "
+                      "first bytes, which doc-meta skips by name: by_content reads them")
 DOC_META_BY_CONTENT_NOTE = ("with by_content: true (and the same folders as path), doc-meta also reads the files under "
                             "them whose first bytes are an OLE file's or an OOXML package's, whatever their names: "
                             "renamed documents")
@@ -18788,6 +18833,12 @@ async def _finished(job: Any, shown: bool = True) -> Any:
                 out["doc_meta_note"] = base
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
+            typed = _typed_under(job.get("disk"), job.get("volume"), options["path"]) if empty else 0
+            if typed:  # round r1212, item 14: the agent's own path, a fixed option, a count
+                out["by_content_call"] = {"tool": "cdexp_run_analysis", "arguments": {
+                    "disk": job.get("disk"), "volume": job.get("volume"), "kind": "doc-meta",
+                    "options": {"path": options["path"], "by_content": True}},
+                    "why": BY_CONTENT_CALL_WHY.format(n=typed)}
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     out = {**_read_failures(job, page.get("summary")), **_unread_note(analysis, page.get("summary"), job, forte),

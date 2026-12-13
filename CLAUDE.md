@@ -4585,6 +4585,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     Done after all, generically: cdexp renamed its summary key and feature (126445a5: chat_identities,
     text-logs-chat-identities), so text-logs' help names chat_identities and Windows triage suggests text-logs with no
     path where the feature is declared (TRIAGE_PARITY, appended). 1 mutant, killed.
+  - (14) Checked, nothing to change: an unknown doc-meta option names doc-meta's options, and preview's error names its
+    range. A zero-row doc-meta over folders (not by_content), where cdexp declares doc-meta-by-content and
+    cdexp_file_types typed a file under one of them as OLE or OOXML (cdexp's file_type, BY_CONTENT_TYPES, or this
+    server's signature, BY_CONTENT_SIGNATURES; kept per disk and volume, folded, the newest TYPED_DOCUMENTS_KEPT),
+    gives `by_content_call` (the job's own path, by_content true) with BY_CONTENT_CALL_WHY (a count only): DL PC r3's
+    doc-meta read 0 rows after file_types had found 17 Office files there. 13 mutants, all killed after two got cases
+    and one dead check (the folder itself, which a folder's trailing "/" already leaves out) was removed.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

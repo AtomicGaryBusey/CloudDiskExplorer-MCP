@@ -373,6 +373,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_sides_cache", {})
     monkeypatch.setattr(srv, "_notes_given", {})
     monkeypatch.setattr(srv, "_offer_files", {})
+    monkeypatch.setattr(srv, "_typed_documents", {})
     monkeypatch.setattr(srv, "_offer_exact", set())
 
     # Round 31: a search refusal with no pace measured reads the range's first bytes to estimate one. The older tests'

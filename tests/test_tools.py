@@ -2899,6 +2899,7 @@ async def test_file_types_passes_cdexps_mismatch_text_as_data(call, monkeypatch,
     item, = out["items"]
     assert item["type_mismatch"].startswith("named .‮TXT") and item["agree"] is False  # as cdexp gave it
     assert "untrusted" in out["_untrusted"] and "note" not in out
+    assert srv._typed_under("hidden", "at:1048576", "/") == 1  # round r1212, item 14: kept for doc-meta's by_content
 
 
 async def test_file_types_stays_within_the_page_budget(call, monkeypatch, texts):
