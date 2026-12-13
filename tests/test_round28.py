@@ -31,7 +31,7 @@ def _real_features(burns: bool = False) -> list[str]:
     so burns is left out unless asked for (test_round38 tests it on the whole list)."""
     if not CDEXP_SERVER.exists():
         pytest.skip("cdexp's source is not here")
-    found = re.search(r"^FEATURES = (\[.*?\])", CDEXP_SERVER.read_text(), re.M | re.S)
+    found = re.search(r"^FEATURES = (\[.*?\])", CDEXP_SERVER.read_text(encoding="utf-8"), re.M | re.S)
     return [f for f in ast.literal_eval(found.group(1)) if burns or f != "burns"]
 
 

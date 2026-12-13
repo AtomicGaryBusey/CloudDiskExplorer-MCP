@@ -4531,6 +4531,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     the count (status, first results page, cdexp_flagged) where a forte-agent job this server started on that disk and
     volume is done (`_forte_read`): HC 3/3 had it flagged after that job read it. 7 mutants, all killed after one got
     a case.
+    RTX's run on Windows ARM64 found the new test reading cdexp's ops.py with read_text() and no encoding: Windows
+    decodes it as cp1252, so the "é" in the name did not match. Every test that reads cdexp's source (17 reads in six
+    files) now says encoding="utf-8"; the others passed on Windows only because what they compared was ASCII.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

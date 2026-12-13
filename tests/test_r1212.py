@@ -196,7 +196,7 @@ async def test_ps_history_on_linux(call, monkeypatch, fs, options, refused):
 
 def test_forte_agents_name_is_cdexps_own():
     from conftest import CDEXP_SRC
-    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     if "Agent (news and mail" not in source:
         _pytest.skip("this cdexp has no Forte Agent client name")
     assert f'what = "{srv.FORTE_CLIENT}"' in source

@@ -976,7 +976,7 @@ async def test_a_deleted_udf_folder_points_at_udf_history(monkeypatch):
 
 def test_the_udf_folder_columns_are_udf_historys():
     import ast
-    tree = ast.parse((conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text())
+    tree = ast.parse((conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8"))
     columns = next(ast.literal_eval(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)
                    and any(getattr(t, "id", "") == "UDF_HISTORY_COLUMNS" for t in n.targets))
     assert set(srv.UDF_FOLDER_COLUMNS) <= set(columns)
@@ -1052,7 +1052,7 @@ def test_ext_deleted_earlier_name_rides_with_likely_name():
 
 def test_the_earlier_name_columns_are_cdexps():
     import ast
-    tree = ast.parse((conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text())
+    tree = ast.parse((conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8"))
     names = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     assert {"earlier_name", "earlier_name_seen", "earlier_name_basis", "live-before-reuse",
             "latest-deleted-entry-before-reuse"} <= names
@@ -1073,7 +1073,7 @@ def test_exif_position_brings_gps_edit_signs():
     for column in ("latitude", "longitude"):
         assert srv.COLUMNS_WITH["exif"][column] == ("gps_edit_signs",)
     assert "gps_edit_signs" in srv.COLUMNS_ADDED_NOTES["exif"]
-    tree = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    tree = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     assert '"gps_edit_signs"' in tree and '"latitude"' in tree
 
 
@@ -1131,14 +1131,14 @@ def test_clock_corrected_is_translated():
     note = ("in it was written on the fast clock (`timeline --clock-corrected` corrects those)")
     assert srv._cli_words({"notes": [note]}) == [srv.CLI_WORDS["--clock-corrected"]]
     assert "clock_corrected: true" in srv.CLI_WORDS["--clock-corrected"]
-    assert "--clock-corrected" in (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    assert "--clock-corrected" in (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
 
 
 def test_journal_deleted_as_brings_name_taken_by():
     # round r1205, item 4 (a)
     assert srv.COLUMNS_WITH["journal"] == {"deleted_as": ("name_taken_by",)}
     assert "name_taken_by" in srv.COLUMNS_ADDED_NOTES["journal"]
-    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     assert '"deleted_as"' in text and '"name_taken_by"' in text
 
 
@@ -1165,7 +1165,7 @@ async def test_no_from_owner_note_where_the_job_lacks_it(call, monkeypatch):
 
 
 def test_mail_party_columns_are_cdexps():
-    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     for column in ("from", "to", "cc", "recipients", "sender", "from_owner"):
         assert f'"{column}"' in text
 
@@ -1327,7 +1327,7 @@ async def test_no_distinct_call_without_repeats(call, monkeypatch, options, rows
 # -- round r1205, item 5: launched has default columns ----------------------------------------------------------------
 
 def test_launched_default_columns_are_cdexps():
-    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     for column in srv.COLUMNS_DEFAULT["launched"]:
         assert f'"{column}"' in text
     assert "paths" not in srv.COLUMNS_DEFAULT["launched"] and "prefetch_files" not in srv.COLUMNS_DEFAULT["launched"]
@@ -1367,7 +1367,7 @@ async def test_pcap_rows_are_counted_by_kind(monkeypatch):
 
 
 def test_pcap_row_kinds_are_cdexps():
-    text = "".join((conftest.CDEXP_SRC / "cdexp" / name).read_text() for name in ("ops.py", "pcap.py"))
+    text = "".join((conftest.CDEXP_SRC / "cdexp" / name).read_text(encoding="utf-8") for name in ("ops.py", "pcap.py"))
     for kind in srv.PCAP_ROW_KINDS:
         assert f'"{kind}"' in text
 
@@ -1432,7 +1432,7 @@ def test_mac_offsets_are_counted_and_explained():
 
 
 def test_the_mac_marks_are_cdexps_words():
-    text = (conftest.CDEXP_SRC / "cdexp" / "zoneofrecord.py").read_text()
+    text = (conftest.CDEXP_SRC / "cdexp" / "zoneofrecord.py").read_text(encoding="utf-8")
     for mark in srv.MAC_OFFSET_MARKS:
         assert mark in text
 

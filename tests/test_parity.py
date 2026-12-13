@@ -41,7 +41,7 @@ def _cdexp_kinds() -> dict[str, set[str]]:
     """cdexp's KINDS: each kind's option names, read from its source without running it."""
     if not CDEXP_ANALYSIS.exists():
         pytest.skip("cdexp's source is not here")
-    tree = ast.parse(CDEXP_ANALYSIS.read_text())
+    tree = ast.parse(CDEXP_ANALYSIS.read_text(encoding="utf-8"))
     table = next(node.value for node in tree.body if isinstance(node, ast.Assign)
                  and any(isinstance(t, ast.Name) and t.id == "KINDS" for t in node.targets))
     return {key.value: {k.value for k in value.elts[1].keys} for key, value in zip(table.keys, table.values)}

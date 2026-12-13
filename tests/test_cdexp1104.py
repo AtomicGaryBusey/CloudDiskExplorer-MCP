@@ -59,7 +59,7 @@ def test_the_ext_deleted_help_names_likely_basis_and_its_codes():
 
 
 def test_the_codes_are_cdexps():
-    source = CDEXP_OPS.read_text() if CDEXP_OPS.exists() else pytest.skip("cdexp's source is not here")
+    source = CDEXP_OPS.read_text(encoding="utf-8") if CDEXP_OPS.exists() else pytest.skip("cdexp's source is not here")
     for code in ("live-before-deletion", "only-name-after-creation", "only-name-after-deletion"):
         assert f'likely_basis = "{code}"' in source
 
@@ -124,7 +124,7 @@ async def test_no_read_also_without_the_read_with(call, monkeypatch):
 def test_the_mail_clients_are_cdexps_fixed_names():
     if not CDEXP_OPS.exists():
         pytest.skip("cdexp's source is not here")
-    tree = ast.parse(CDEXP_OPS.read_text())
+    tree = ast.parse(CDEXP_OPS.read_text(encoding="utf-8"))
     value = next(node.value for node in tree.body if isinstance(node, ast.Assign)
                  and any(getattr(t, "id", None) == "UNREAD_MAIL" for t in node.targets))
     assert tuple(what for what, _ in ast.literal_eval(value)) == srv.MAIL_CLIENTS
@@ -289,7 +289,7 @@ def test_the_deleted_as_caveat_is_cdexps():
     help_ = srv.ANALYSIS_HELP["journal"]
     assert "deleted_as" in help_ and "journal-deleted-as" in help_ and ".crdownload" in help_
     if CDEXP_OPS.exists():
-        source = CDEXP_OPS.read_text()
+        source = CDEXP_OPS.read_text(encoding="utf-8")
         assert all(re.search(rf'"{kind}[:"]|f"{kind}:', source) for kind in srv.DELETED_AS_KINDS)
 
 

@@ -20,7 +20,7 @@ def test_other_names_near_a_seals_pass(name):
 
 
 def test_the_seal_pattern_is_cdexps_own():
-    source = (CDEXP_SRC / "cdexp" / "files.py").read_text()
+    source = (CDEXP_SRC / "cdexp" / "files.py").read_text(encoding="utf-8")
     if "SEAL_NAME = re.compile(" not in source:
         pytest.skip("this cdexp has no seal (before 14dd905b's line)")
     assert f"SEAL_NAME = re.compile(r\"{export.SEAL_NAME.pattern}\", re.IGNORECASE)" in source
@@ -46,7 +46,7 @@ async def test_crypto_inventory_is_refused_without_its_feature(call, monkeypatch
 def test_recycle_bins_help_names_other_names():
     help_ = srv.ANALYSIS_HELP["recycle-bin"]
     assert "other_names" in help_ and "last_seen" in help_ and "not wholly recycled" in help_
-    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     if "other_names" not in source:
         pytest.skip("this cdexp has no other_names (before cdexp's recycle-bin change)")
     assert '"other_names"' in source
