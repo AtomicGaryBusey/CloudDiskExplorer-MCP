@@ -16191,6 +16191,10 @@ async def cdexp_run_analysis(
         await _require(DIFF_SIDES_ORDER_FEATURE, "fbfe6f8")  # an older cdexp ignores it: the sides as given
     if kind == "diff" and options.get("older_first") == "likely":  # cdexp 09c4ece8: an older one swaps on certainty
         await _require(DIFF_OLDER_LIKELY_FEATURE, "09c4ece8")
+    message = options.get("message") if kind == "mail" else None
+    if any(isinstance(m, str) and m.startswith("unused@") for m in ([message] if isinstance(message, str)
+                                                                     else message if isinstance(message, list) else [])):
+        await _require(MAIL_UNUSED_FEATURE, "f059dece")  # an older cdexp would match none of them, silently
     for (option_kind, key), (feature, since) in R1203_OPTIONS.items():  # an older cdexp ignores each
         if kind == option_kind and options.get(key) not in (None, False, [], ""):
             await _require(feature, since)
@@ -17177,33 +17181,41 @@ BODIES_CALL_WHOLE_NOTE = ("read_bodies: the rows shown have no identifier (messa
                           "with bodies, every message's whole text (personal data: run it only if the question needs "
                           "the text)")
 _MAIL_IDENTIFIER = re.compile(r"[0-9]{1,64}")  # an explicit range: ASCII digits only, no flag needed
+# cdexp b9d5fa41, declared as mail-message-unused in f059dece (asked after round r1212's item 4): a message recovered
+# from a store's unused space has identifier unused@OFFSET, which message takes. Fixed text and a number: no evidence.
+MAIL_UNUSED_FEATURE = "mail-message-unused"
+_MAIL_UNUSED_IDENTIFIER = re.compile(r"unused@[0-9]{1,20}")
 
 
-def _mail_identifier(value: Any) -> str | None:
-    """A row's identifier as cdexp's message option takes it: a non-negative integer or decimal text; else None (a
-    boolean too: its text, True, is no number)."""
+def _mail_identifier(value: Any, unused: bool = False) -> str | None:
+    """A row's identifier as cdexp's message option takes it: a non-negative integer or decimal text, or, where cdexp
+    declares mail-message-unused, unused@OFFSET; else None (a boolean too: its text, True, is no number)."""
     if isinstance(value, int) and value >= 0:
         value = str(value)
-    return value if isinstance(value, str) and _MAIL_IDENTIFIER.fullmatch(value) else None
+    if not isinstance(value, str):
+        return None
+    return value if _MAIL_IDENTIFIER.fullmatch(value) or (unused and _MAIL_UNUSED_IDENTIFIER.fullmatch(value)) else None
 
 
 async def _bodies_ready(job_id: str) -> tuple | None:
-    """The run of a mail job this server started (its options known), where cdexp declares mail-message; else None."""
+    """(the run, whether cdexp declares mail-message-unused) of a mail job this server started (its options known),
+    where cdexp declares mail-message; else None."""
     run = _runs.get(job_id)
     if not run:
         return None
     try:
-        features = await _features()
+        features = await _features() or []
     except Exception:  # noqa: BLE001 - a pointer never fails a call
         return None
-    return run if "mail-message" in (features or []) else None
+    return (run, MAIL_UNUSED_FEATURE in features) if "mail-message" in features else None
 
 
-def _bodies_call(run: tuple, rows: list[Any]) -> dict[str, Any]:
+def _bodies_call(run: tuple, rows: list[Any], unused: bool = False) -> dict[str, Any]:
     """read_bodies for a mail page whose bodies were left out, or {}: the rows shown with an identifier, read from the
-    whole rows (columns may leave identifier out; rows recovered from unused space have none)."""
-    ids = list(dict.fromkeys(i for i in (_mail_identifier(r.get("identifier")) for r in rows if isinstance(r, dict))
-                             if i is not None))  # a page holds fewer than cdexp's 1000
+    whole rows (columns may leave identifier out; rows recovered from unused space have none before
+    mail-message-unused)."""
+    ids = list(dict.fromkeys(i for i in (_mail_identifier(r.get("identifier"), unused) for r in rows
+                                         if isinstance(r, dict)) if i is not None))  # fewer than cdexp's 1000
     disk, volume, _, options = run
     if not ids:
         if options.get("bodies") is True:  # run with bodies already: recovered messages with no text, the same again
@@ -21469,7 +21481,7 @@ async def cdexp_job_results(
         notes.update(_sticky_rows_note(page.get("analysis"), shown))
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
         if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
-            notes.update(_bodies_call(bodies_run, shown))
+            notes.update(_bodies_call(*bodies_run[:1], shown, bodies_run[1]))
         return notes
 
     said_of_shown = shown_notes(len(rows))

@@ -149,3 +149,40 @@ async def test_a_job_run_with_bodies_is_not_offered_again_for_rows_with_no_ident
     srv._remember_run("1-1", "pc", "2", "mail", {"bodies": True})
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
     assert "bodies_note" in out and "read_bodies" not in out
+
+
+# -- cdexp b9d5fa41 / f059dece (mail-message-unused): recovered messages' unused@OFFSET identifiers ---------------------
+
+RECOVERED = [{"subject": "r", "folder": "(unused space)", "identifier": "unused@1234567", "body": None},
+             {"subject": "s", "folder": "(unused space)", "identifier": "unused@x", "body": None}]  # not cdexp's form
+
+
+async def test_recovered_messages_identifiers_are_used_where_declared(call, monkeypatch):
+    _job(monkeypatch, RECOVERED, "mail", ["mail", "mail-message", "mail-message-unused"], FsVolume("ntfs"))
+    srv._remember_run("1-1", "pc", "2", "mail", {"path": "/x.ost"})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out["read_bodies"]["arguments"]["options"] == {"message": ["unused@1234567"], "path": "/x.ost"}
+    assert out["read_bodies_note"] == srv.BODIES_CALL_NOTE
+
+
+async def test_without_the_feature_they_are_not_identifiers(call, monkeypatch):
+    _job(monkeypatch, RECOVERED, "mail", ["mail", "mail-message"], FsVolume("ntfs"))
+    srv._remember_run("1-1", "pc", "2", "mail", {"path": "/x.ost"})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out["read_bodies_note"] == srv.BODIES_CALL_WHOLE_NOTE  # the whole run, as before
+
+
+@pytest.mark.parametrize("message", ["unused@5", ["3", "unused@5"]])
+async def test_the_message_option_takes_unused_only_where_declared(call, monkeypatch, message):
+    async def features():
+        return ["mail", "mail-message"]
+
+    monkeypatch.setattr(srv, "_features", features)
+    with pytest.raises(Exception, match="mail-message-unused"):
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="mail", options={"message": message})
+
+
+def test_only_cdexps_unused_form_becomes_an_identifier():
+    assert srv._mail_identifier("unused@42", True) == "unused@42"
+    assert srv._mail_identifier("unused@42") is None and srv._mail_identifier("unused@4x2", True) is None
+    assert srv._mail_identifier("xunused@42", True) is None

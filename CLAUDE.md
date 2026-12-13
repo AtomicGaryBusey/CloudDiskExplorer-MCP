@@ -4511,7 +4511,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     on shared rows, the type-mismatch case) is cdexp 11e52336, from this round's rows.
   - (4) Every DL PC mail page was messages recovered from unused space, which have no identifier, so read_bodies was
     never built: where no row shown has one, read_bodies is the job's own run with bodies (BODIES_CALL_WHOLE_NOTE),
-    never for a job already run with bodies. Asked of cdexp: an identifier for recovered messages.
+    never for a job already run with bodies. Asked of cdexp: an identifier for recovered messages. cdexp's answer,
+    b9d5fa41 (declared as mail-message-unused in f059dece, asked for so an older cdexp's silent no-match is refused):
+    a recovered message's identifier is unused@OFFSET. Where declared, `_mail_identifier` takes that form
+    (`_MAIL_UNUSED_IDENTIFIER`, fixed text and a number) and read_bodies names such rows as any other; a message option
+    holding unused@ is refused without the feature. 7 mutants, all killed.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
