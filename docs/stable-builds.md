@@ -100,7 +100,11 @@ da45328); no lock changes; cdexp from the lock with hashes (0.1.1.dev0+g126445a5
 clean; doctor 23 ok, 2 missing (aws, gcloud), 0 warnings; registration unchanged, Connected; one server process after
 the restart; server_info cdexp 126445a5 and mcp_server {tag mcp-stable-20261213, commit da45328, dirty false}; an export
 from the linux-ext4 fixture verified, 2 of 2 (SHA-256 and the provenance's SHA-384 recomputed equal), folders 0700 and
-files 0600.
+files 0600. Windows 11 x64 (the owner's pop-up there): both tags good, re-verified just before install; the four live
+stable processes stopped (none left); cdexp-stable from the lock with hashes (0.1.1.dev0+g126445a5), mcp-stable
+`uv sync --frozen`, both trees clean; registration unchanged, Connected; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS's
+dRAID maps); server_info cdexp 126445a5 and mcp_server {tag mcp-stable-20261213, commit da45328, dirty false}; an export
+outside AppData verified, 1 of 1 (sha256 and sha384 as at earlier deploys).
 
 ### mcp-stable-20261212: d639f63 (named 2026-12-12)
 
