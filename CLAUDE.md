@@ -4609,6 +4609,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (20, part) cdexp_timezone gives `zone_changed` (the indexes of findings `_zone_changed` reads as a change: an
     earlier zone's changed, history naming more than one zone, a run out of order) and ZONE_CHANGED_NOTE first,
     offered clock-changes or not: W10 r3 found the change only in caution, among other cautions. 4 mutants, all killed.
+  - (20, part) A cdexp_read_files item cut by the caller's max_bytes_each gives `truncated_by: "max_bytes_each"`
+    (a cut to the page's share already said cut_to_fit): HC r2 blamed a shared budget for its own 2,500. 2 mutants,
+    both killed.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

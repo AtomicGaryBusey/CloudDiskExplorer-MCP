@@ -441,6 +441,16 @@ async def test_read_files_reads_a_batch_with_errors_per_item(call, indexed_ntfs,
     assert "not_found" in by_path["/big/no-such-file.txt"]["error"]
 
 
+async def test_read_files_names_max_bytes_each_where_it_cut_an_item(call, indexed_ntfs, expected):
+    # Round r1212, item 20: HC r2 took its own max_bytes_each cut for a shared budget.
+    paths = [f"/big/{name}" for name in expected["deleted"]]
+    whole = {i["path"]: i for i in (await call("cdexp_read_files", disk=indexed_ntfs, volume="0", paths=paths))["items"]}
+    assert all(i["truncated"] is False and "truncated_by" not in i for i in whole.values())
+    cut = (await call("cdexp_read_files", disk=indexed_ntfs, volume="0", paths=paths, max_bytes_each=4))["items"]
+    assert cut and all(i["truncated"] is True and i["truncated_by"] == "max_bytes_each" and i["bytes"] == 4
+                       for i in cut)
+
+
 async def test_read_files_stops_at_the_budget(call, indexed_meta):
     batch = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/slack.bin"] * 100,
                        max_bytes_each=65536)

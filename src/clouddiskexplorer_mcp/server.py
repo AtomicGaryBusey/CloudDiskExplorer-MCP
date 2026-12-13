@@ -7837,6 +7837,8 @@ async def cdexp_read_files(
                 item.update(partial=True, stopped="max_seconds", cut_at=len(data), partial_note=PARTIAL_TIME_SHORT)
             elif item["truncated"] is None:
                 item["truncated_note"] = RANGE_END_UNKNOWN_SHORT
+            elif item["truncated"]:  # round r1212, item 20: the caller's own limit, named (HC r2 blamed the page)
+                item["truncated_by"] = "max_bytes_each"
             if kinds:
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
