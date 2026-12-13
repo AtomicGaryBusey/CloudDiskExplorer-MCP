@@ -4550,7 +4550,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     them; the jump count already counted a change once.
   - (16, part) columns_unknown and its note (columns to show that the job lacks, left out) lead a cdexp_job_results
     page, with the job's failures, instead of among its late notes (HC r3 called them "silently dropped"); rows and
-    where pages alike. 1 mutant, killed. Not done: the started result naming lnk's and prefetch's default columns.
+    where pages alike. 1 mutant, killed. Checked, nothing more to do: a finished job's status and started result
+    already carry its whole `columns` list (`_finished`), so the real names (target_path, prefetch's file and
+    executable_path) are there before any page; HC r3 guessed names without reading it.
   - (cdexp's item 4d) packages' help names cdexp a45887a3's rows for packages the logs show but dpkg's status no longer
     lists (removed, purged, or record lost) and summary.not_installed_now; rows pass through as given.
   - (15) MAC_OFFSET_NOTE adds that the btime, mtime and atime shown (ending in Z) are already UTC, the recorded offset
