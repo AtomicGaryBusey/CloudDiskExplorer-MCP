@@ -2599,6 +2599,9 @@ SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     # Round r1203, item 3 (the shadow copy's Drive checksum, half a row three rounds running): a page that left these out
     # of a google-drive job's cloud entries said nothing of it. Counted on cloud-entry rows only (SUBSTANCE_ROWS).
     "google-drive": ("checksum", "doc_id", "shared"),
+    # Round r1212, item 1a: recycle-bin's default columns leave other_names out (its lists filled a page at 13 rows); a
+    # page whose rows have it says so here.
+    "recycle-bin": ("other_names",),
 }
 SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "google-drive": lambda row: row.get("event") == "cloud entry",
@@ -15547,10 +15550,12 @@ _LNK_RECENT = re.compile(r"/(?:users/[^/]+/appdata/roaming/microsoft/(?:windows|
 LNK_FOLDER_KINDS = (("Desktop", "/desktop/"), ("Start Menu", "/start menu/"),
                     ("network shortcuts (NetHood)", ("/nethood/", "/network shortcuts/")),
                     ("Quick Launch and taskbar", "/quick launch/"),
-                    ("program folders", ("/program files/", "/program files (x86)/", "/programdata/")))
+                    ("program folders", ("/program files/", "/program files (x86)/", "/programdata/")),
+                    # Round r1212, item 6: Windows' own shortcut folders, which every run declined as routine.
+                    ("Windows' own folders", ("/sendto/", "/winx/", "/links/", "$orphan", "^/windows/")))
 # Round r1205, item 1: the kinds whose shortcuts alone make lnk all not worth offering: installers' menu and program
 # links, which every run declined as already known.
-LNK_ROUTINE_KINDS = frozenset({"Start Menu", "program folders"})
+LNK_ROUTINE_KINDS = frozenset({"Start Menu", "program folders", "Quick Launch and taskbar", "Windows' own folders"})
 LNK_KINDS_WORDS = "; the shortcuts it adds, by folder: {kinds}"
 
 
@@ -15564,7 +15569,9 @@ def _lnk_kinds(paths: list[str]) -> dict[str, int]:
         if _LNK_RECENT.fullmatch(folded):
             continue
         for name, marks in LNK_FOLDER_KINDS:
-            if any(m in folded for m in ((marks,) if isinstance(marks, str) else marks)):
+            # A mark starting "^" matches at the path's start only (the volume's /Windows, never AppData's).
+            if any(folded.startswith(m[1:]) if m.startswith("^") else m in folded
+                   for m in ((marks,) if isinstance(marks, str) else marks)):
                 counts[name] += 1
                 break
         else:
@@ -17149,6 +17156,13 @@ COLUMNS_DEFAULT = {
     # shimcache and amcache cells are long lists. Each program's verdict, last run and where it came from first.
     "launched": ("program", "ran", "last_run", "last_run_from", "prefetch_runs", "userassist_runs", "bam_last",
                  "users", "sources", "note"),
+    # Round r1212, item 1a: two DL PC pages stopped at 13 of 16 rows on other_names (cdexp b3f0a4d4's lists of an item's
+    # file's other names, eight or more each). Every other column of cdexp's RECYCLE_COLUMNS; substance_left_out names
+    # the rows that have other_names, read with columns.
+    "recycle-bin": ("original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
+                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
+                    "contents_sha256", "contents_read_from", "members", "members_total", "record_file",
+                    "record_file_deleted", "note"),
 }
 # cdexp's ops.run_execution: what each source's time is (its time_is, the same on every row of that source).
 EXECUTION_TIME_IS = {"userassist": "last run", "shimcache": "file last modified", "amcache": "key written",
@@ -17275,8 +17289,8 @@ def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
 
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (a jump list's or shortcut's app_id, target times and "
-                        "machine_id; a launched row's paths, prefetch_files, shimcache and amcache), which columns "
-                        "gives")
+                        "machine_id; a launched row's paths, prefetch_files, shimcache and amcache; a recycle-bin "
+                        "row's other_names), which columns gives")
 # cdexp's per-store notes that only count messages (dbx.py, mbox.py): the ones collapsed with where or columns. A
 # store not read, read in part (a size or message limit, libpff's output cap or time limit), or of an unknown kind
 # keeps its note.

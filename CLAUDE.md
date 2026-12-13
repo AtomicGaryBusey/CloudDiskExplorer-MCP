@@ -4479,6 +4479,20 @@ before relying on it. When it was created, it matched an independent `ast` count
   recycle-bin row's `other_names` ({path, last_seen}: the journal's names of the item's file outside the bin while it
   lay there, with a note) is in the recycle-bin help; it passes through as cdexp gives it (max_cell_chars cuts a JSON
   list to whole items). `system --against` is CLI-only (no route or feature): nothing to adopt. 1 mutant, killed.
+- **Round r1212 (2026-12-12)** (the deployed pair: server code mcp-stable-20261212, cdexp stable-20261212 d6a6b10d from
+  `cdexp-pin/d6a6b10d` with its readers, opus-5-5; scored in `~/CloudDiskExplorer-evaldata/scores/r1212/`): asked 100%
+  (26/26 in all three runs), unasked 2.17, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 50 of 72, 980 turns,
+  30.8 minutes a set (r1205 48.8: all of it tool time). Its section 4b went to Cloud Disk Explorer (Mac). The owner
+  picked (by pop-up) section 4a items 1, 2, 3, 4 and 6. Done first (`tests/test_r1110.py`, `tests/test_r1203.py`,
+  `tests/test_r1113.py`; 6 mutants, all killed):
+  - (1a) recycle-bin has default columns (COLUMNS_DEFAULT: cdexp's RECYCLE_COLUMNS less other_names, whose lists
+    filled two pages at 13 rows), and other_names is its SUBSTANCE_COLUMNS entry, so a page names the rows that have
+    it; columns asking for it give it.
+  - (6) lnk all was offered 10 times and taken 0: every offer counted Quick Launch and taskbar or "other" shortcuts.
+    LNK_ROUTINE_KINDS adds "Quick Launch and taskbar" and a new kind, "Windows' own folders" (SendTo, WinX, Links,
+    $Orphan, and the volume's own /Windows, a "^" mark matching at the path's start only, so AppData's
+    Microsoft/Windows folders and /Windows.old stay other). test_r1203's Quick Launch case now expects the hold-back, and
+    test_adopt1113c's /Windows shortcut counts as Windows' own folders.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

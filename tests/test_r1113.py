@@ -166,7 +166,7 @@ LNK_PATHS = [
 
 def test_lnk_kinds_counts_the_shortcuts_outside_recent_by_folder_kind():
     assert srv._lnk_kinds(LNK_PATHS) == {"Desktop": 2, "Start Menu": 1, "network shortcuts (NetHood)": 2,
-                                         "Quick Launch and taskbar": 1, "other": 3}
+                                         "Quick Launch and taskbar": 1, "Windows' own folders": 1, "other": 2}
     assert srv._lnk_kinds([p.replace("/", "\\") for p in LNK_PATHS[4:6]]) == {"Desktop": 2}
     assert srv._lnk_kinds(LNK_PATHS[:4]) == {}
 
@@ -181,7 +181,7 @@ async def test_lnk_alls_cost_words_name_the_kinds_it_adds(monkeypatch):
     words = await srv._lnk_all_cost("pc", "1", 13)
     # Backlog item 70: the count is the listing's own (one find for both), not a second find's
     assert words.startswith("; the shortcuts it adds, by folder: Desktop 2, Start Menu 1, network shortcuts "
-                            f"(NetHood) 2, Quick Launch and taskbar 1, other 3; cost: {len(LNK_PATHS)} .lnk file(s)")
+                            f"(NetHood) 2, Quick Launch and taskbar 1, Windows' own folders 1, other 2; cost: {len(LNK_PATHS)} .lnk file(s)")
     monkeypatch.setattr(srv, "_disk_place", lambda disk: _local())
     assert (await srv._lnk_all_cost("pc", "1", 13)).startswith("; the shortcuts it adds, by folder: Desktop 2")
     assert "quick" in await srv._lnk_all_cost("pc", "1", 13)

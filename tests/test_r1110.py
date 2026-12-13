@@ -671,3 +671,18 @@ async def test_older_first_needs_its_feature(call, monkeypatch):
 def test_doc_meta_help_names_word_97_2003_previews():
     help_ = srv.ANALYSIS_HELP["doc-meta"]
     assert "doc-meta-doc-text" in help_ and "Word 97-2003 .doc" in help_ and "doc-meta-xls-ppt-text" in help_  # 2026-11-12: .xls and .ppt read too
+
+
+# -- round r1212, item 1a: recycle-bin's default columns leave other_names out ------------------------------------------
+
+async def test_recycle_bin_pages_leave_other_names_out_by_default_and_say_so(call, monkeypatch):
+    names = [{"path": f"/Users/a/Desktop/temp/{i}", "last_seen": "2015-03-25T15:13:39Z"} for i in range(8)]
+    row = {"original_path": "C:\\x.jpg", "deleted": "2015-03-24T20:11:42Z", "contents_kind": "file (deleted)",
+           "other_names": names, "record_file": "/$Recycle.Bin/S-1/$IX.jpg", "note": ""}
+    _job(monkeypatch, [row, {**row, "other_names": None}], "recycle-bin", ["recycle-bin"])
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["columns_default"] == [c for c in srv.COLUMNS_DEFAULT["recycle-bin"] if c in row]  # the job's own
+    assert "other_names" not in srv.COLUMNS_DEFAULT["recycle-bin"] and "other_names" not in out["rows"][0] and out["rows"][0]["record_file"] == "/$Recycle.Bin/S-1/$IX.jpg"
+    assert out["substance_left_out"] == {"other_names": 1}  # the one row that has them
+    asked = await call("cdexp_job_results", job_id="1-1", columns=["original_path", "other_names"])
+    assert asked["rows"][0]["other_names"] == names and "substance_left_out" not in asked

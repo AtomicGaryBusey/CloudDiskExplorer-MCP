@@ -645,7 +645,7 @@ async def test_lnk_alls_cost_reads_the_listing_once(monkeypatch):
     monkeypatch.setattr(srv, "_lnk_files", never)
     monkeypatch.setattr(srv, "_disk_place", place)
     words = await srv._lnk_all_cost("pc", "1", 1)
-    assert calls == [("pc", "1")] and "Desktop 1, other 1" in words and "cost: 2 .lnk file(s)" in words
+    assert calls == [("pc", "1")] and "Desktop 1, Windows' own folders 1" in words  # r1212: /Windows is its own kind and "cost: 2 .lnk file(s)" in words
 
 
 def test_no_new_text_names_an_evaluation_case():

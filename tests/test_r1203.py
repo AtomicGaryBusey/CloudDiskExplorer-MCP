@@ -1101,7 +1101,11 @@ RECENT = "/Users/a/AppData/Roaming/Microsoft/Windows/Recent/x.lnk"
 @pytest.mark.parametrize("paths, held", [
     ([START, PROGRAM, RECENT], True),
     ([START], True),
-    ([START, "/Users/a/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/q.lnk"], False),
+    # Round r1212, item 6: Quick Launch and taskbar, and Windows' own folders, are routine too
+    ([START, "/Users/a/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/q.lnk"], True),
+    ([START, "/Users/a/AppData/Roaming/Microsoft/Windows/SendTo/Mail.lnk", "/Windows/WinSxS/x/y.lnk",
+      "/Users/a/AppData/Local/Microsoft/Windows/WinX/Group1/1.lnk", "/$OrphanFiles/z.lnk"], True),
+    ([START, "/Windows.old/Users/a/Documents/w.lnk"], False),  # /Windows.old is no Windows folder: other
     ([START, "/Users/a/Documents/odd.lnk"], False),  # other
     ([START, "/Users/a/Desktop/d.lnk"], False),  # Desktop, where the default does not read it
     ([RECENT], False),  # nothing outside Recent: not decided here
@@ -1608,3 +1612,10 @@ async def test_a_read_files_item_cut_to_its_share_gives_the_call_that_reads_it(c
     assert len(texts[-1].encode()) <= srv.PAGE_BUDGET + 2000
     whole = await call("cdexp_read_files", disk=indexed_meta, volume="0", paths=["/slack.bin"], max_bytes_each=16)
     assert "read_call" not in whole["items"][0]
+
+
+
+def test_windows_own_folders_match_only_the_volumes_windows():
+    assert srv._lnk_kinds(["/Windows/System32/a.lnk"]) == {"Windows' own folders": 1}
+    # AppData's Microsoft/Windows folders are a user's, not /Windows: Recent's subfolder stays other
+    assert srv._lnk_kinds(["/Users/a/AppData/Roaming/Microsoft/Windows/Recent/sub/d.lnk"]) == {"other": 1}
