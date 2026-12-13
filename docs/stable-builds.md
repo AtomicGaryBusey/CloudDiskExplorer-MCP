@@ -92,7 +92,7 @@ first and last times, and the adoptions above).
 | macOS (this Mac, cdexp pinned at 126445a5, the checkout clean at da45328, its own `--basetemp`) | 1 | 7,367 passed, 0 failed, 39 skipped | 7 min 17 s |
 | Windows 11 x64 (a fresh worktree at da45328 after `uv sync --frozen` and the cdexp test checkout at stable-20261213, porcelain empty before and after; `--basetemp` an absent child of a private runs folder; both commits in the report header) | 1 | 7,319 passed, 0 failed, 87 skipped (15 file and reason groups, the same as mcp-stable-20261212's) | 26 min 35 s |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout clean at 126445a5; `--basetemp` absent under a 0700 parent, removed after; both commits in the report header) | 2 | 7,360 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good, checked against an allowed_signers kept outside every checkout | 7 min 55 s |
 
 ### mcp-stable-20261212: d639f63 (named 2026-12-12)
 
