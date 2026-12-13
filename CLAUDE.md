@@ -4612,6 +4612,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (20, part) A cdexp_read_files item cut by the caller's max_bytes_each gives `truncated_by: "max_bytes_each"`
     (a cut to the page's share already said cut_to_fit): HC r2 blamed a shared budget for its own 2,500. 2 mutants,
     both killed.
+  - (20, part) explorer's value, text, position or target asked in columns bring user and key (COLUMNS_WITH; the
+    explorer columns_added note says what they tell): HC r2 could not check a where by one user against the other
+    hives, and DL PC r1 read RecentDocs' per-extension position-0 rows as repeats. Checked, nothing to change:
+    WHERE_KEPT_ALL_NOTE already names distinct (DL PC r3 item 4). 5 mutants, all killed after one got a case.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

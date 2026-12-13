@@ -408,13 +408,21 @@ async def test_case_sensitive_in_a_call_and_its_checks(call, monkeypatch):
 # -- 5: explorer ------------------------------------------------------------------------------------------------------
 
 async def test_explorers_value_brings_text_and_text_is_its_substance(call, monkeypatch):
-    rows = [{"list": "WordWheelQuery", "position": 0, "value": "0", "text": "words", "target": None}]
+    rows = [{"user": "u", "list": "WordWheelQuery", "key": "K", "position": 0, "value": "0", "text": "words",
+             "target": None}]
     _job(monkeypatch, rows, "explorer", ["explorer"])
     out = await call("cdexp_job_results", job_id="1-1", columns=["value", "target"])
-    assert out["columns_added"] == ["text"] and out["rows"][0]["text"] == "words"
+    # Round r1212, item 20: user and key come with them (whose hive, which list).
+    assert out["columns_added"] == ["text", "user", "key"] and out["rows"][0]["text"] == "words"
     assert out["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["explorer"]
     left = await call("cdexp_job_results", job_id="1-1", columns=["list", "position"])
-    assert left["substance_left_out"] == {"text": 1}
+    assert left["substance_left_out"] == {"text": 1} and left["columns_added"] == ["user", "key"]
+    for column in ("text", "target"):
+        alone = await call("cdexp_job_results", job_id="1-1", columns=[column])
+        assert alone["columns_added"] == ["user", "key"], column
+    assert (await call("cdexp_job_results", job_id="1-1", columns=["value"]))["columns_added"] == ["text", "user", "key"]
+    named = await call("cdexp_job_results", job_id="1-1", columns=["text", "user", "key"])
+    assert "columns_added" not in named  # asked for already
 
 
 # -- 6: chunks not decoded --------------------------------------------------------------------------------------------

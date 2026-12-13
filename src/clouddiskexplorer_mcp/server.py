@@ -17493,7 +17493,10 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "text-logs": {"time": ("time_from",)},
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
-    "explorer": {"value": ("text",)},
+    # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
+    # the other hives, and without key RecentDocs' position-0 rows of each extension's subkey read as repeats.
+    "explorer": {"value": ("text", "user", "key"), "text": ("user", "key"), "position": ("user", "key"),
+                 "target": ("user", "key")},
     # Backlog item 54 (cdexp 13cc012): a search row whose URL keeps the search run in its fragment says so in state,
     # naming both searches; a URL shown without state (or cut) read as a wrong pairing.
     "browser-history": {"url": ("state",)},
@@ -17520,7 +17523,8 @@ COLUMNS_ADDED_NOTES = {
                         "gone or another search's, a freed history record, local time with no zone"),
     "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
-                 "words searched for, the document or command named"),
+                 "words searched for, the document or command named; user and key say whose hive and which list "
+                 "(RecentDocs keeps a list per extension, each with its own position 0)"),
     "journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                 "name_taken_by names the file that took this one's name, where deleted_as says it was replaced"),
     "exif": ("columns_added: columns not asked for, added because a column asked for is read with them: gps_edit_signs "
