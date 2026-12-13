@@ -1,0 +1,144 @@
+"""Round r1212's server-side fixes (the owner's picks): item 2, the evtx job's address rows; item 4, read_bodies where
+the mail rows shown have no identifier (in test_mail_message.py)."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from test_round26 import _job
+from test_round28 import _generation
+from test_r1113 import _done
+
+import clouddiskexplorer_mcp.server as srv
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.setattr(srv, "_runs", {})
+    monkeypatch.setattr(srv, "_job_options", {})
+
+
+EVTX_ROWS = [
+    {"provider": "Dhcp", "event_id": 1007, "decoded": "a card configured its address itself: 169.254.1.2"},
+    {"provider": "W32Time", "event_id": 35, "decoded": "this machine 192.168.1.5:123, the server 10.0.0.1:123"},
+    {"provider": "W32Time", "event_id": 35, "decoded": None},  # no decoded text: not counted
+    {"provider": "Dhcp", "event_id": 1003, "decoded": "x"},  # another event of the provider
+    {"provider": "Service Control Manager", "event_id": 7036, "decoded": "y"},
+]
+
+
+async def test_a_finished_evtx_job_counts_the_rows_that_name_an_address(monkeypatch):
+    _job(monkeypatch, EVTX_ROWS, "evtx", ["evtx"])
+    _generation(monkeypatch)
+    out = await srv._finished(_done("evtx"))
+    assert out["address_rows"] == 2 and out["address_rows_note"] == srv.ADDRESS_ROWS_NOTE
+    assert json.dumps(srv.ADDRESS_WHERE) in srv.ADDRESS_ROWS_NOTE
+    assert "address_rows" in srv.ROW_COUNTS_TOP
+
+
+async def test_the_first_results_page_leads_with_it(call, monkeypatch):
+    _job(monkeypatch, EVTX_ROWS, "evtx", ["evtx"])
+    _generation(monkeypatch)
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["address_rows"] == 2 and list(out).index("address_rows") < list(out).index("rows")
+
+
+async def test_no_count_without_such_rows(monkeypatch):
+    _job(monkeypatch, EVTX_ROWS[2:], "evtx", ["evtx"])
+    _generation(monkeypatch)
+    assert "address_rows" not in await srv._finished(_done("evtx"))
+
+
+def test_the_where_reads_exactly_the_counted_rows():
+    tests = srv._where_tests(srv.ADDRESS_WHERE)
+    picked = [r for r in EVTX_ROWS if all(srv._passes(r.get(k), t) for k, t in tests.items())]
+    assert picked == [r for r in EVTX_ROWS if srv._address_row(r)]
+
+
+# -- item 3: ls of deleted ext names whose inode is another file's points at the ext-deleted job ----------------------
+
+SHARED = {"path": "/tmp/ccK6FJ39.s", "deleted": True, "ref": 1177373,
+          "ext_recovery": {"inode": 1177373, "inode_names": 2, "inode_fields": {"size": 0}}}
+REUSED = {"path": "/tmp/resolvconf.config.x", "deleted": True, "ref": None,  # cdexp 11e52336: a directory holds it now
+          "ext_recovery": {"inode": 1177366, "inode_names": 1, "inode_fields": {"kind": "directory"}}}
+OWN = {"path": "/tmp/a", "deleted": True, "ref": 9, "ext_recovery": {"inode": 9, "inode_names": 1, "inode_fields": None}}
+
+
+def _ext_runs(monkeypatch, runs):
+    for job_id, disk, volume, kind, options, _ in runs:
+        srv._remember_run(job_id, disk, volume, kind, options)
+
+    async def known():
+        return runs
+    monkeypatch.setattr(srv, "_runs_known", known)
+
+
+@pytest.mark.parametrize("row", [SHARED, REUSED])
+async def test_rows_with_another_files_inode_point_at_the_done_ext_deleted_job(monkeypatch, row):
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done"),
+                            ("1-4", "web", "other", "ext-deleted", {}, "done")])
+    out = await srv._ext_slack_pointer("web", "root", "tmp/", [OWN, row])
+    assert out["read_instead"] == {"tool": "cdexp_job_results", "arguments": {
+        "job_id": "1-3", "where": {"parent_dir": {"eq": "/tmp"}}, "columns": srv.EXT_SLACK_COLUMNS},
+        "why": srv.EXT_SLACK_WHY.format(job_id="1-3")}
+
+
+@pytest.mark.parametrize("rows, runs", [
+    ([OWN], [("1-3", "web", "root", "ext-deleted", {}, "done")]),  # the name's own inode: nothing to weigh
+    ([SHARED], [("1-3", "web", "root", "ext-deleted", {}, "running")]),  # not done
+    ([SHARED], []),  # none ran here
+])
+async def test_no_pointer_otherwise(monkeypatch, rows, runs):
+    _ext_runs(monkeypatch, runs)
+    assert await srv._ext_slack_pointer("web", "root", "/tmp", rows) == {}
+
+
+async def test_ls_carries_the_pointer(call, monkeypatch):
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
+
+    async def get(*segments, params=None):
+        if segments[-1] == "ls":
+            return [SHARED], {"X-Cdexp-Truncated": "0"}
+        return {"volumes": [{"label": "root", "fs_type": "ext4"}]}, {}
+
+    async def nothing(*args, **kwargs):
+        return {}
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_next_calls", nothing)
+    out = await call("cdexp_ls", disk="web", volume="root", path="/tmp")
+    assert out["read_instead"]["arguments"]["job_id"] == "1-3"
+
+
+# -- item 1c: forte-agent's default columns leave the articles' bodies out ---------------------------------------------
+
+async def test_forte_agent_pages_leave_bodies_out_by_default_and_say_so(call, monkeypatch):
+    row = {"folder": "Data", "kind": "article", "group": "alt.x", "subject": "s", "body": "a long article ...", "note": ""}
+    _job(monkeypatch, [row, {**row, "kind": "group", "body": None}], "forte-agent", ["forte-agent"])
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert "body" not in srv.COLUMNS_DEFAULT["forte-agent"] and "body" not in out["rows"][0]
+    assert out["substance_left_out"] == {"body": 1}
+
+
+# -- item 1b: a job's long notes are given whole once, then named ------------------------------------------------------
+
+def test_a_long_note_is_given_whole_once_a_job_and_always_at_offset_0(monkeypatch):
+    monkeypatch.setattr(srv, "_job_notes_given", {})
+    note = "n" * srv.ONCE_MIN
+    page = {"narrow_note": note, "short_note": "s", "rows": [1]}
+    assert srv._job_notes_once("1-1", 0, page)["narrow_note"] == note
+    later = srv._job_notes_once("1-1", 50, page)
+    assert later["narrow_note"] == srv.NOTE_GIVEN_ON_JOB and later["short_note"] == "s" and later["rows"] == [1]
+    assert srv._job_notes_once("1-1", 0, page)["narrow_note"] == note  # offset 0 gives it again
+    assert srv._job_notes_once("1-2", 50, page)["narrow_note"] == note  # another job's first sight of it
+    changed = srv._job_notes_once("1-1", 100, {"narrow_note": note + "x"})
+    assert changed["narrow_note"] == note + "x"  # a different note is new
+
+
+async def test_a_job_results_call_names_a_note_given_on_an_earlier_page(call, monkeypatch):
+    monkeypatch.setattr(srv, "_job_notes_given", {})
+    rows = [{"kind": "article", "body": "b" * 50, "note": ""} for _ in range(3)]
+    _job(monkeypatch, rows, "forte-agent", ["forte-agent"])
+    first = await call("cdexp_job_results", job_id="1-1", limit=1)
+    second = await call("cdexp_job_results", job_id="1-1", limit=1, offset=1)
+    long_notes = [k for k, v in first.items() if k.endswith("_note") and isinstance(v, str) and len(v) >= srv.ONCE_MIN]
+    assert long_notes and all(second.get(k) in (srv.NOTE_GIVEN_ON_JOB, None) for k in long_notes)

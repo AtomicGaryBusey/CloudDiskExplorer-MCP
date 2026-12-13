@@ -580,7 +580,8 @@ async def test_a_diffs_unread_directories_are_cut_to_fit_a_page(call, monkeypatc
     assert len(srv.pydantic_core.to_json(first, indent=2)) < srv.PAGE_BUDGET + 4000
     later = await call("cdexp_job_results", job_id="1-1", offset=10)
     assert "unread_directories" not in later["summary"] and later["unread_directories_count"] == 1000
-    assert later["not_compared_note"] == srv.DIFF_UNREAD_NOTE
+    # round r1212, item 1b: given whole at offset 0, named on the later page (the key stays: the warning is still said)
+    assert first["not_compared_note"] == srv.DIFF_UNREAD_NOTE and later["not_compared_note"] == srv.NOTE_GIVEN_ON_JOB
     summary["unread_directories"] = {"/a": ["A"]}
     whole = await call("cdexp_job_results", job_id="1-1")
     assert whole["summary"]["unread_directories"] == {"/a": ["A"]} and "unread_directories_cut" not in whole

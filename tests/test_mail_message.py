@@ -55,11 +55,14 @@ async def test_no_call_for_a_job_this_server_did_not_start(call, monkeypatch):
     assert "read_bodies" not in await call("cdexp_job_results", job_id="1-1", columns=["body"])
 
 
-async def test_no_call_where_no_row_shown_has_an_identifier(call, monkeypatch):
+async def test_where_no_row_shown_has_an_identifier_the_call_is_the_whole_run_with_bodies(call, monkeypatch):
+    # Round r1212, item 4: every DL PC page shown was recovered messages (no identifier), and each run did this by hand
     _job(monkeypatch, [ROWS[2], ROWS[3]], "mail", ["mail", "mail-message"], FsVolume("ntfs"))
-    srv._remember_run("1-1", "pc", "2", "mail", {})
+    srv._remember_run("1-1", "pc", "2", "mail", {"path": "/Users/u/x.ost"})
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
-    assert "bodies_note" in out and "read_bodies" not in out
+    assert "bodies_note" in out and out["read_bodies_note"] == srv.BODIES_CALL_WHOLE_NOTE
+    assert out["read_bodies"] == {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": "pc", "volume": "2", "kind": "mail", "options": {"path": "/Users/u/x.ost", "bodies": True}}}
 
 
 def test_only_numbers_become_identifiers():
@@ -138,3 +141,11 @@ async def test_clock_corrected_needs_the_feature(call, monkeypatch):
     with pytest.raises(Exception, match="browser-clock-corrected"):
         await call("cdexp_run_analysis", disk="pc", volume="2", kind="browser-history",
                    options={"clock_corrected": True})
+
+
+async def test_a_job_run_with_bodies_is_not_offered_again_for_rows_with_no_identifier(call, monkeypatch):
+    # a body cdexp could not read even with bodies: the bodies note fires, but the same run again would read nothing new
+    _job(monkeypatch, [{**ROWS[2], "body_length": 120}], "mail", ["mail", "mail-message"], FsVolume("ntfs"))
+    srv._remember_run("1-1", "pc", "2", "mail", {"bodies": True})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert "bodies_note" in out and "read_bodies" not in out

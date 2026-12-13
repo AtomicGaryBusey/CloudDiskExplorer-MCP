@@ -440,6 +440,8 @@ def cdexp_errors(fn):
                 if beside:
                     result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}), **beside,
                               **result}
+            if fn.__name__ == "cdexp_job_results" and outer:
+                result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result)
             return _once(result)
         except CdexpApiError as exc:
             if exc.code not in LEARN_SKIPPED:
@@ -524,6 +526,33 @@ IN_FLIGHT_CODES = ("timeout", "source_unreachable")  # cdexp 7e675fa: a source t
 # already gave whole is given as a pointer to the first. cdexp's rows (rows, rows_here) are evidence, never touched.
 ONCE_MIN = 150
 ONCE_SKIP = frozenset({"rows", "rows_here"})
+
+
+# Round r1212, item 1b: an inner diff's pages repeated about 2 KB of this server's own notes (narrow_note, by_folder,
+# noise, mail, the sides' order) on every page, crowding out rows (USB r1 and r3). A top-level note of ONCE_MIN
+# characters or more that a page of the same job already gave whole is named in a few words on later pages; offset 0
+# always gives every note whole, so reading the first page again recovers it. Kept per job (by its digest), bounded.
+NOTE_GIVEN_ON_JOB = "given whole on an earlier page of this job (cdexp_job_results at offset 0 gives it again)"
+_job_notes_given: dict[tuple[str, str], set[str]] = {}  # (job_id, key) -> digests given
+JOB_NOTES_KEPT = 4096
+
+
+def _job_notes_once(job_id: Any, offset: Any, result: Any) -> Any:
+    if not isinstance(result, dict) or not isinstance(job_id, str):
+        return result
+    first = not offset
+    out = {}
+    for key, value in result.items():
+        if isinstance(key, str) and key.endswith("_note") and isinstance(value, str) and len(value) >= ONCE_MIN:
+            digest = hashlib.sha256(value.encode()).hexdigest()
+            given = _job_notes_given.setdefault((job_id, key), set())
+            if digest in given and not first:
+                value = NOTE_GIVEN_ON_JOB
+            given.add(digest)
+            while len(_job_notes_given) > JOB_NOTES_KEPT:
+                del _job_notes_given[next(iter(_job_notes_given))]
+        out[key] = value
+    return out
 
 
 def _once(result: Any) -> Any:
@@ -2376,6 +2405,7 @@ async def cdexp_ls(
            **_shared_inodes(shown), **await _xfs_slack(shown, disk, volume),
            **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume), **await _udf_folder_pointer(disk, volume, shown),
+           **await _ext_slack_pointer(disk, volume, path, shown),
            **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
     if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
@@ -2602,6 +2632,7 @@ SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     # Round r1212, item 1a: recycle-bin's default columns leave other_names out (its lists filled a page at 13 rows); a
     # page whose rows have it says so here.
     "recycle-bin": ("other_names",),
+    "forte-agent": ("body",),  # round r1212, item 1c
 }
 SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "google-drive": lambda row: row.get("event") == "cloud entry",
@@ -5898,6 +5929,45 @@ async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[s
     return {"read_instead": {"tool": "cdexp_job_results",
                              "arguments": {"job_id": job_id, "columns": UDF_FOLDER_COLUMNS},
                              "why": UDF_FOLDER_WHY.format(job_id=job_id)}}
+
+
+# Round r1212, item 3: all three Linux runs read /tmp's deleted ext names with a later file's times and owner (shared
+# inodes, and from cdexp 11e52336 an inode another kind of file holds now: its fields only in ext_recovery.inode_fields),
+# and cross-checked each against ext-deleted by hand. Where such rows are shown and an ext-deleted job this server
+# started on that disk and volume is done, read_instead gives that job's rows for this folder (parent_dir equal to the
+# ls path, the caller's own argument), with the columns that say which file each inode held under which name.
+EXT_SLACK_WHY = ("deleted names shown here have their inode's size, times and owner given apart (ext_recovery.inode_fields"
+                 ": the last file to hold the inode, not necessarily that name's); ext-deleted job {job_id} weighs the "
+                 "names each inode had (likely_name, earlier_name and their bases): its rows for this folder")
+EXT_SLACK_COLUMNS = ["inode", "kind", "uid", "created", "modified", "deleted", "names", "likely_name", "likely_basis",
+                     "earlier_name", "earlier_name_basis", "parent_dir"]
+
+
+def _ext_slack_other(row: Any) -> bool:
+    """A deleted ext name whose inode's fields are given apart: shared by several names, or another file's now."""
+    recovery = row.get("ext_recovery") if isinstance(row, dict) else None
+    return isinstance(recovery, dict) and ((_taken_off(recovery.get("inode_names")) or 0) > 1
+                                           or isinstance(recovery.get("inode_fields"), dict))
+
+
+async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
+    if not any(_ext_slack_other(r) for r in rows):
+        return {}
+    if not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
+        return {}  # this server's memory first: no request unless one ran here
+    try:
+        runs = await _runs_known()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    done = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted") and r[5] == "done"]
+    if not done:
+        return {}
+    job_id = done[-1][0]
+    folder = "/" + path.strip("/") if path.strip("/") else "/"
+    return {"read_instead": {"tool": "cdexp_job_results",
+                             "arguments": {"job_id": job_id, "where": {"parent_dir": {"eq": folder}},
+                                           "columns": EXT_SLACK_COLUMNS},
+                             "why": EXT_SLACK_WHY.format(job_id=job_id)}}
 
 
 def _literal_part(pattern: str) -> str:
@@ -17099,6 +17169,13 @@ BODIES_CALL_NOTE = ("read_bodies: cdexp_run_analysis reading only the messages s
                     "(no other message's text): personal data, read only as the question needs")
 BODIES_CALL_NO_PATH = ("; the job named no store (path), so a message with the same identifier in another store is read "
                        "too: each row names its store")
+# Round r1212, item 4: every DL PC mail page shown was messages recovered from a store's unused space, which have no
+# identifier, so no read_bodies was built, and all three runs ran the whole job again with bodies by hand. Where no row
+# shown has one, read_bodies is that run: the job's own options with bodies true (no message can be chosen).
+BODIES_CALL_WHOLE_NOTE = ("read_bodies: the rows shown have no identifier (messages recovered from a store's unused "
+                          "space, or an index's items), so no call can read only them: this is the job's own run again "
+                          "with bodies, every message's whole text (personal data: run it only if the question needs "
+                          "the text)")
 _MAIL_IDENTIFIER = re.compile(r"[0-9]{1,64}")  # an explicit range: ASCII digits only, no flag needed
 
 
@@ -17127,9 +17204,13 @@ def _bodies_call(run: tuple, rows: list[Any]) -> dict[str, Any]:
     whole rows (columns may leave identifier out; rows recovered from unused space have none)."""
     ids = list(dict.fromkeys(i for i in (_mail_identifier(r.get("identifier")) for r in rows if isinstance(r, dict))
                              if i is not None))  # a page holds fewer than cdexp's 1000
-    if not ids:
-        return {}
     disk, volume, _, options = run
+    if not ids:
+        if options.get("bodies") is True:  # run with bodies already: recovered messages with no text, the same again
+            return {}
+        return {"read_bodies": {"tool": "cdexp_run_analysis", "arguments": {
+                    "disk": disk, "volume": volume, "kind": "mail", "options": {**options, "bodies": True}}},
+                "read_bodies_note": BODIES_CALL_WHOLE_NOTE}
     path = options.get("path")
     call = {"tool": "cdexp_run_analysis", "arguments": {
         "disk": disk, "volume": volume, "kind": "mail",
@@ -17159,6 +17240,10 @@ COLUMNS_DEFAULT = {
     # Round r1212, item 1a: two DL PC pages stopped at 13 of 16 rows on other_names (cdexp b3f0a4d4's lists of an item's
     # file's other names, eight or more each). Every other column of cdexp's RECYCLE_COLUMNS; substance_left_out names
     # the rows that have other_names, read with columns.
+    # Round r1212, item 1c: a forte-agent page stopped at the budget inside the articles' bodies (HC r2). Every other
+    # column of cdexp's FORTE_COLUMNS; body is its SUBSTANCE_COLUMNS entry, named on a page that leaves it out.
+    "forte-agent": ("folder", "kind", "group", "subscribed", "store", "articles", "name", "address", "server", "subject",
+                    "date", "message_id", "newsgroups", "newsreader", "from_this_account", "note"),
     "recycle-bin": ("original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                     "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
                     "contents_sha256", "contents_read_from", "members", "members_total", "record_file",
@@ -17290,7 +17375,7 @@ def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (a jump list's or shortcut's app_id, target times and "
                         "machine_id; a launched row's paths, prefetch_files, shimcache and amcache; a recycle-bin "
-                        "row's other_names), which columns gives")
+                        "row's other_names; a forte-agent article's body), which columns gives")
 # cdexp's per-store notes that only count messages (dbx.py, mbox.py): the ones collapsed with where or columns. A
 # store not read, read in part (a size or message limit, libpff's output cap or time limit), or of an unknown kind
 # keeps its note.
@@ -19584,7 +19669,7 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
-                  "explorer_searches_note")
+                  "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -19705,9 +19790,10 @@ def _mail_attachment_row(row: Any) -> bool:
 
 # The kinds whose row counts also lead their first results page (round r1110c, item 1): clock-changes jobs are small,
 # where a browser-history or pcap job read again after a where scan would cost a second pass.
-FIRST_PAGE_COUNTS = frozenset({"clock-changes", "explorer"})  # explorer: a few hives' lists (round r1113, item 2)
+FIRST_PAGE_COUNTS = frozenset({"clock-changes", "explorer", "evtx"})  # explorer: a few hives' lists (round r1113, item 2)
 ROW_COUNTERS = {
     "explorer": lambda rows: {"explorer_searches": sum(map(_explorer_search_row, rows))},
+    "evtx": lambda rows: {"address_rows": sum(map(_address_row, rows))},
     "clock-changes": _clock_counts,
     "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
@@ -19718,6 +19804,24 @@ ROW_COUNTERS = {
                                           if kind in UNREAD_COUNTED_KINDS else {})})
        for kind in TYPE_MISMATCH_KINDS},
 }
+
+
+# Round r1212, item 2: all three hacking-case runs called cdexp_network first (no adapter address on Windows XP), took
+# its evtx offer next, and pieced the address together from three tools, though the evtx job's own decoded rows name
+# it: Dhcp 1007 (an address a card configured, with its MAC) and W32Time 35 (this machine's address as the time server
+# saw it). A finished evtx job counts such rows with decoded text, and says where reads them; counts only.
+ADDRESS_EVENTS = {("dhcp", 1007), ("w32time", 35)}
+ADDRESS_WHERE = {"provider": {"in": ["Dhcp", "W32Time"]}, "event_id": {"in": [1007, 35]}, "decoded": {"exists": True}}
+ADDRESS_ROWS_NOTE = ("address_rows counts this job's Dhcp 1007 and W32Time 35 records with decoded text: each names an "
+                     "address this machine had (Dhcp 1007: one a network card configured, with its MAC; W32Time 35: "
+                     "this machine's address and port as it reached a time server), where the registry may keep none "
+                     "(cdexp_network). cdexp_job_results with where " + json.dumps(ADDRESS_WHERE) + " reads them; "
+                     "report each address with its time")
+
+
+def _address_row(row: Any) -> bool:
+    return isinstance(row, dict) and bool(row.get("decoded")) and isinstance(row.get("provider"), str) \
+        and (row["provider"].casefold(), row.get("event_id")) in ADDRESS_EVENTS
 
 
 # Round r1205, item 14: two runs read a pcap summary's names count against a page of flows. The job's rows counted by
@@ -19931,7 +20035,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)

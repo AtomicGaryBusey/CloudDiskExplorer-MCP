@@ -4493,6 +4493,25 @@ before relying on it. When it was created, it matched an independent `ast` count
     $Orphan, and the volume's own /Windows, a "^" mark matching at the path's start only, so AppData's
     Microsoft/Windows folders and /Windows.old stay other). test_r1203's Quick Launch case now expects the hold-back, and
     test_adopt1113c's /Windows shortcut counts as Windows' own folders.
+  Then (`tests/test_r1212.py`, `tests/test_mail_message.py`; 19 mutants, all killed after one test got a row whose
+  case can occur and two dead checks were removed):
+  - (1b) cdexp_job_results gives a top-level note of ONCE_MIN characters or more whole once a job (`_job_notes_once`,
+    in cdexp_errors, by digest, per job and key, bounded): later pages name it with NOTE_GIVEN_ON_JOB, and offset 0
+    always gives it whole. An inner diff's pages had repeated about 2 KB of narrow, by_folder, noise, mail and
+    sides-order notes on every page. test_round24's diff page past offset 0 now expects not_compared_note named (its
+    key, the warning, stays on every page).
+  - (1c) forte-agent has default columns (cdexp's FORTE_COLUMNS less body), and body is its SUBSTANCE_COLUMNS entry.
+  - (2) A finished evtx job counts its Dhcp 1007 and W32Time 35 rows with decoded text (`address_rows`,
+    ADDRESS_ROWS_NOTE with ADDRESS_WHERE), first on the status, the started result and the first results page: all
+    three hacking-case runs called cdexp_network (no XP adapter address) before the evtx job existed, so its
+    read_instead could not fire, and they pieced the address together by hand.
+  - (3) An ls page showing deleted ext names whose inode's fields are given apart (shared, or from cdexp 11e52336 an
+    inode another kind of file holds now) gives read_instead to a done ext-deleted job of this server on that volume:
+    its rows with parent_dir the ls path (the caller's own argument), and EXT_SLACK_COLUMNS. cdexp's half (null owner
+    on shared rows, the type-mismatch case) is cdexp 11e52336, from this round's rows.
+  - (4) Every DL PC mail page was messages recovered from unused space, which have no identifier, so read_bodies was
+    never built: where no row shown has one, read_bodies is the job's own run with bodies (BODIES_CALL_WHOLE_NOTE),
+    never for a job already run with bodies. Asked of cdexp: an identifier for recovered messages.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
