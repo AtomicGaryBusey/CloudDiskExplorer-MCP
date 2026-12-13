@@ -455,3 +455,18 @@ async def test_a_costly_raw_search_points_at_grep_for_files_only(monkeypatch, fs
         made = json.loads(text.split(srv.GREP_POINTER.strip(), 1)[1])
         assert made["arguments"]["kind"] == "grep" and made["arguments"]["options"]["text"] == ["secret", "other"]
         assert made["arguments"]["options"]["ignore_case"] is (hex_ != "case")
+
+
+# -- cdexp 126445a5 (text-logs-chat-identities): triage and help name the chat identities, generically ------------------
+
+def test_text_logs_help_names_chat_identities():
+    assert "chat_identities" in srv.ANALYSIS_HELP["text-logs"]
+
+
+async def test_windows_triage_names_text_logs_where_chat_identities_are_declared(monkeypatch):
+    for features, named in ((["text-logs-chat-identities"], True), ([], False)):
+        async def feats(features=features):
+            return features
+        monkeypatch.setattr(srv, "_features", feats)
+        lines = await srv._triage_newer()
+        assert any("chat_identities" in line for line in lines) is named

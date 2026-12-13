@@ -4582,6 +4582,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     client's chat logs (HC r1 item 7: no run started text-logs there). The client's name and cdexp's feature for it are
     on the case-name denylist (test_round21 reads every string literal), so this server cannot name or detect them,
     and building the name to pass the test would defeat its purpose; cdexp's text-logs reads them by default.
+    Done after all, generically: cdexp renamed its summary key and feature (126445a5: chat_identities,
+    text-logs-chat-identities), so text-logs' help names chat_identities and Windows triage suggests text-logs with no
+    path where the feature is declared (TRIAGE_PARITY, appended). 1 mutant, killed.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

@@ -12478,6 +12478,11 @@ TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
                         "folders and the full articles it kept)"),
         ("ps-history", "ps-history (PowerShell's command history, PSReadLine: each command a user typed, with the "
                        "program it ran and that program's Prefetch run times as candidates; the history has no times)"),
+        # cdexp 126445a5 (round r1212, item 6b: no run started text-logs on an XP laptop whose chat client's logs and
+        # settings were read by hand): text-logs with no path reads a chat client's logs it knows and gives the user's
+        # identities from its settings file.
+        ("text-logs-chat-identities", "text-logs with no path (a chat client's logs it knows, and the user's chat "
+                                      "identities from the client's settings file: summary.chat_identities)"),
     ],
     "macos": [
         ("persistence", "persistence (launchd jobs, background items, login hooks: what starts by itself)"),
@@ -23574,6 +23579,10 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("text-logs", (  # cdexp 126445a5 (round r1212, item 6b)
+    "With text-logs-chat-identities (cdexp 126445a5+), where text-logs reads a chat client's logs its "
+    "summary.chat_identities lists each settings file's identities: client, file, nick, alternate_nick, full_name, "
+    "email, server, network, ident_userid and log_folder (the user's own words, settable)."))
 _help_more("mail", (  # cdexp 7de4037f (round r1212, item 6a)
     "With mail-owner-oe-accounts (cdexp 7de4037f+), an Outlook Express store's from_owner comes from the user's own "
     "accounts (each SMTP and NNTP Email Address under Software\\Microsoft\\Internet Account Manager\\Accounts in their "
