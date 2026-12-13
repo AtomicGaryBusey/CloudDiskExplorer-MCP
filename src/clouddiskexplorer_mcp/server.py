@@ -2768,7 +2768,9 @@ def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
 MAC_OFFSET_MARKS = ("recorded by macOS, which inverts the offset's sign", "macOS's inverted sign")
 MAC_OFFSET_NOTE = ("mac_offset_rows counts the entries here that macOS wrote on exFAT: macOS records the UTC offset with "
                    "its sign inverted (+240 written by a clock at UTC-04:00), so utc_offsets are as recorded, not the "
-                   "writer's zone. Each such time's times.KEY.basis says so, and times.KEY.local is the writer's clock")
+                   "writer's zone. Each such time's times.KEY.basis says so, and times.KEY.local is the writer's clock. "
+                   "The btime, mtime and atime shown (ending in Z) are already UTC, each recorded offset applied as its "
+                   "basis says (times.KEY.utc): no further shift")  # round r1212, item 15 (USB r1 and r3 each asked)
 
 
 def _mac_offsets(rows: list[Any]) -> dict[str, Any]:

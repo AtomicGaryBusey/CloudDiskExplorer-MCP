@@ -4553,6 +4553,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     where pages alike. 1 mutant, killed. Not done: the started result naming lnk's and prefetch's default columns.
   - (cdexp's item 4d) packages' help names cdexp a45887a3's rows for packages the logs show but dpkg's status no longer
     lists (removed, purged, or record lost) and summary.not_installed_now; rows pass through as given.
+  - (15) MAC_OFFSET_NOTE adds that the btime, mtime and atime shown (ending in Z) are already UTC, the recorded offset
+    applied as each time's basis says (checked on USB r1's transcript: find's times equal cdexp_stat's times.KEY.utc,
+    the inverted-sign atime included). Two USB runs each spent a cdexp_stat call to learn it.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

@@ -311,3 +311,9 @@ async def test_unknown_columns_lead_the_page(call, monkeypatch, where):
 def test_packages_help_names_the_rows_of_packages_no_longer_installed():
     help_ = srv.ANALYSIS_HELP["packages"]
     assert "not_installed_now" in help_ and "dpkg's status and the logs" in help_
+
+
+# -- item 15: the exFAT macOS note says the times shown are already UTC ---------------------------------------------------
+
+def test_the_mac_offset_note_says_the_times_shown_are_utc():
+    assert "already UTC" in srv.MAC_OFFSET_NOTE and "times.KEY.utc" in srv.MAC_OFFSET_NOTE
