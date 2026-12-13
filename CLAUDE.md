@@ -4543,6 +4543,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     (same file, host, program and a message) COLLAPSE_REPEATS_MIN (10) times or more, gives collapse_call (the job's
     own options plus collapse: true) and COLLAPSE_NOTE, where cdexp declares text-logs-collapse: two Linux runs had
     paged about 170 copies of one sshd message. 7 mutants, all killed after one got a case.
+  - (cdexp's item 5, from this round's evidence) clock-changes' help names cdexp 80e908ff's `also_in` (a change both
+    logs recorded keeps both rows, each naming the other: 1b7f1faa merged them, which its security review undid, since
+    the merge copied one record's process and account onto the other), summary.changes_distinct and
+    summary.affected_windows (each large change's window and offset). Rows and summary pass through as cdexp gives
+    them; the jump count already counted a change once.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a

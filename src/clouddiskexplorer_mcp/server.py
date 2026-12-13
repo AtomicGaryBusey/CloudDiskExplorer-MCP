@@ -23507,6 +23507,13 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("clock-changes", (  # cdexp 1b7f1faa and 80e908ff (round r1212, item 5)
+    "From cdexp 80e908ff: a change both logs recorded keeps both rows, each naming the other in also_in (neither's "
+    "process or account is taken for the other's: both are the logs' own words, which can be written); "
+    "summary.changes_distinct counts each change once, and summary.affected_windows has one entry per large change "
+    "(from: its new time; until: the next large change's old time, null for the last; clock_moved_seconds; "
+    "change_logged; its record): a time recorded inside a window was written on the clock that change set, and "
+    "whether that clock was right is wrong_since, already_past_old and stamped_early's call."))
 _help_more("ext-deleted", (  # cdexp 715dbc2a (round r1212, item 2)
     "exclude (cdexp 715dbc2a+, feature ext-deleted-exclude, refused without it): a glob or a list, any case, matched "
     "on an inode's parent_dir and likely path; such inodes are left out with their earlier files before any data is "

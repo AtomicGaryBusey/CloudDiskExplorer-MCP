@@ -288,3 +288,9 @@ async def test_no_collapse_call_otherwise(call, monkeypatch, rows, features, opt
     _job(monkeypatch, rows, "text-logs", features)
     srv._remember_run("1-1", "pc", "2", "text-logs", options)
     assert "collapse_call" not in await call("cdexp_job_results", job_id="1-1")
+
+
+def test_clock_changes_help_names_cdexps_windows_and_pairs():
+    help_ = srv.ANALYSIS_HELP["clock-changes"]
+    for word in ("also_in", "changes_distinct", "affected_windows", "clock_moved_seconds"):
+        assert word in help_, word
