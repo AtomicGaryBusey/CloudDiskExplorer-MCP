@@ -3567,6 +3567,9 @@ STORES_TOP = ("stores_not_read", "stores_not_read_note", "missing_readers", "mis
 MAIL_CLIENTS = ("Windows Live Mail, Windows Mail or loose messages (.eml)", "Apple Mail (.emlx)",
                 "Outlook for Mac (.olk14Message, .olk15Message)", "Lotus Notes databases (.nsf)",
                 "Eudora mailboxes (.mbx)")
+# Round r1212, item 9: cdexp's ops.run_mail names Forte Agent's Data folders with this fixed text (not in UNREAD_MAIL),
+# so it was counted and never named, and cdexp_flagged kept flagging it after a forte-agent job had read them (HC 3/3).
+FORTE_CLIENT = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
 CLIENTS_NOT_READ_NOTE = ("clients_not_read counts other mail programs' files on this volume (cdexp finds them by name; "
                          "clients_not_read_by gives each program's count), which mail does not parse: their messages "
                          "are not in these rows, though the job says done. Do not take the rows as all the mail there "
@@ -3617,20 +3620,30 @@ def _unread_bytes(value: Any) -> int | None:
     return n if isinstance(n, int) and n > 0 else None
 
 
-def _clients_unread(summary: Any) -> tuple[int | None, dict[str, int]]:
+def _clients_unread(summary: Any, forte_read: bool = False) -> tuple[int | None, dict[str, int]]:
     """A mail job's other programs' mail files not read: their total (None for none), and the count of each of
-    cdexp's fixed names."""
+    cdexp's fixed names; Forte Agent's left out where a done forte-agent job read them (forte_read)."""
     listed = summary.get("clients_not_read") if isinstance(summary, dict) else None
     if not isinstance(listed, dict):
         return None, {}
     total, by = 0, {}
     for what, n in list(listed.items())[:64]:
         n = _count(n)
-        if n:
+        if n and not (forte_read and what == FORTE_CLIENT):
             total += n
-            if what in MAIL_CLIENTS:
+            if what in MAIL_CLIENTS or what == FORTE_CLIENT:
                 by[what] = n
     return total or None, by
+
+
+async def _forte_read(disk: Any, volume: Any) -> bool:
+    """Whether a forte-agent job this server started on this disk and volume is done (it reads Forte Agent's files)."""
+    if not any(run[:3] == (disk, volume, "forte-agent") for run in _runs.values()):
+        return False  # this server's memory first: no request unless one ran here
+    try:
+        return any(r[1:4] == (disk, volume, "forte-agent") and r[5] == "done" for r in await _runs_known())
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return False
 
 
 # Round r1112, item 6: an agent read cdexp's "a record could not be decoded (...); the chunk's later records are not
@@ -3651,18 +3664,18 @@ def _decode_failures(summary: Any) -> int | None:
     return _count(sum(1 for n in notes if isinstance(n, str) and DECODE_MARK in n) if isinstance(notes, list) else 0)
 
 
-def _unread_note(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]:
+def _unread_note(analysis: Any, summary: Any, job: Any = None, forte_read: bool = False) -> dict[str, Any]:
     """What a finished job says it left unread, first on it: mail stores (_stores_note), other mail programs'
     files, videos exif does not read, chunks of event logs not decoded; {} for none."""
     undecoded = _decode_failures(summary)
     return {**({"chunks_not_decoded": undecoded, "chunks_not_decoded_note": DECODE_NOTE} if undecoded else {}),
-            **_unread_other(analysis, summary, job)}
+            **_unread_other(analysis, summary, job, forte_read)}
 
 
-def _unread_other(analysis: Any, summary: Any, job: Any = None) -> dict[str, Any]:
+def _unread_other(analysis: Any, summary: Any, job: Any = None, forte_read: bool = False) -> dict[str, Any]:
     """_unread_note's mail stores, other mail programs' files and exif's videos."""
     if analysis == "mail":
-        total, by = _clients_unread(summary)
+        total, by = _clients_unread(summary, forte_read)
         clients = {"clients_not_read": total, **({"clients_not_read_by": by} if by else {}),
                    "clients_not_read_note": CLIENTS_NOT_READ_NOTE} if total else {}
         return {**_stores_note(analysis, summary, job), **clients}
@@ -18715,7 +18728,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         if options.get("path") and not options.get("by_content") and DOC_META_BY_CONTENT_FEATURE in features:
             out["by_content_note"] = DOC_META_BY_CONTENT_NOTE
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
-    out = {**_read_failures(job, page.get("summary")), **_unread_note(analysis, page.get("summary"), job),
+    forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
+    out = {**_read_failures(job, page.get("summary")), **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
@@ -21175,7 +21189,9 @@ async def cdexp_job_results(
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
-        failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"))}
+        place = (_runs.get(str(job_id)) or (None, None))[:2]
+        forte = page.get("analysis") == "mail" and await _forte_read(*place)  # round r1212, item 9
+        failures = {**failures, **_unread_note(page.get("analysis"), page.get("summary"), forte_read=forte)}
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),

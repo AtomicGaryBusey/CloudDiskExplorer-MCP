@@ -190,3 +190,44 @@ async def test_ps_history_on_linux(call, monkeypatch, fs, options, refused):
     else:
         out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="ps-history", options=options)
         assert "job" in out
+
+
+# -- item 9: Forte Agent's files leave clients_not_read once a forte-agent job read them ---------------------------------
+
+def test_forte_agents_name_is_cdexps_own():
+    from conftest import CDEXP_SRC
+    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text()
+    if "Agent (news and mail" not in source:
+        _pytest.skip("this cdexp has no Forte Agent client name")
+    assert f'what = "{srv.FORTE_CLIENT}"' in source
+
+
+SUMMARY = {"clients_not_read": {srv.FORTE_CLIENT: 15, srv.MAIL_CLIENTS[0]: 2}}
+
+
+def test_forte_agent_is_named_and_counted():
+    total, by = srv._clients_unread(SUMMARY)
+    assert total == 17 and by == {srv.FORTE_CLIENT: 15, srv.MAIL_CLIENTS[0]: 2}
+    total, by = srv._clients_unread(SUMMARY, forte_read=True)
+    assert total == 2 and by == {srv.MAIL_CLIENTS[0]: 2}
+    assert srv._clients_unread({"clients_not_read": {srv.FORTE_CLIENT: 15}}, forte_read=True) == (None, {})
+
+
+@_pytest.mark.parametrize("runs, read", [
+    ([("1-3", "laptop", "1", "forte-agent", {}, "done")], True),
+    ([("1-3", "laptop", "1", "forte-agent", {}, "running")], False),
+    ([("1-3", "laptop", "2", "forte-agent", {}, "done")], False),  # another volume's
+    ([("1-3", "laptop", "1", "forte-agent", {}, "running"), ("1-4", "laptop", "2", "forte-agent", {}, "done")], False),
+    ([], False),
+])
+async def test_forte_read_needs_a_done_job_on_the_same_place(monkeypatch, runs, read):
+    _ext_runs(monkeypatch, runs)
+    assert await srv._forte_read("laptop", "1") is read
+
+
+async def test_the_finished_mail_job_and_its_first_page_leave_forte_out_after_its_job(call, monkeypatch):
+    _job(monkeypatch, [{"subject": "a"}], "mail", ["mail"], summary=SUMMARY)
+    _generation(monkeypatch)
+    _ext_runs(monkeypatch, [("1-1", "pc", "2", "mail", {}, "done"), ("1-3", "pc", "2", "forte-agent", {}, "done")])
+    assert (await srv._finished(_done("mail")))["clients_not_read"] == 2
+    assert (await call("cdexp_job_results", job_id="1-1"))["clients_not_read"] == 2

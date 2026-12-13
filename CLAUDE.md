@@ -4526,6 +4526,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     PS_HISTORY_LINUX: the default reads Windows profiles' PSReadLine history, and PowerShell on Linux keeps it in
     ~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt, given as path (two Linux runs had started it and
     got nothing). 4 mutants, all killed.
+  - (9) cdexp names Forte Agent's Data folders in a mail job's clients_not_read with fixed text outside UNREAD_MAIL
+    (FORTE_CLIENT, which a test reads from cdexp's source): it is named in clients_not_read_by now, and left out of
+    the count (status, first results page, cdexp_flagged) where a forte-agent job this server started on that disk and
+    volume is done (`_forte_read`): HC 3/3 had it flagged after that job read it. 7 mutants, all killed after one got
+    a case.
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
