@@ -740,3 +740,51 @@ async def test_local_sides_and_an_older_cdexp_keep_the_old_rule(monkeypatch):
     assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None  # both local: the gate's own exemption
     asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE}, features={srv.DIFF_ROOT_BYTES})
     assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None and asked == []  # small outer sides, as before
+
+
+# -- cdexp 04bf731d: a mail job's "PATH: None" notes stand for messages not listed, said first ----------------------
+
+def _mail_job(monkeypatch, notes):
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        if segments == ("info",):
+            return {"features": []}, {}
+        if segments == ("jobs",):
+            return [{"id": 1, "kind": "analysis", "status": "done", "analysis": "mail", "message": "done",
+                     "result": {"rows": 1}}], {}
+        return {"analysis": "mail", "total": 1, "offset": int(params["offset"]),
+                "columns": [{"key": "subject", "label": "subject"}],
+                "rows": [{"subject": "s", "folder": "(unused space)"}], "summary": {"notes": notes}}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+@_pytest.mark.parametrize("notes, lost", [
+    (["/Users/u/AppData/Local/Microsoft/Outlook/a.ost: None"] * 14, 14),
+    (["/u/a.ost: None", "/u/b.pst: more than 1000 messages", "/u/a.ost: message 3 not read (x)"], 1),
+    (["/u/a.ost: Nonesuch", "None", "/u/a.ost: None of the folders"], 0),  # only the exact form
+    ([], 0)])
+async def test_mail_notes_of_none_say_rows_were_lost(call, monkeypatch, notes, lost):
+    _mail_job(monkeypatch, notes)
+    out = await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "mail",
+                               "result": {"rows": 1}})
+    page = await call("cdexp_job_results", job_id="1-1")
+    for got in (out, page):
+        assert got.get("mail_rows_lost_notes") == (lost or None)
+        assert (got.get("mail_rows_lost_note") == srv.MAIL_ROWS_LOST_NOTE) is bool(lost)
+    if lost:
+        assert [k for k in page if k != "_untrusted"][0] == "mail_rows_lost_notes"  # first on the page
+
+        async def unread(but=None):
+            return {"unread_jobs": 1}
+
+        monkeypatch.setattr(srv, "_unread_jobs", unread)
+        status = await call("cdexp_job_status", job_id="1-1")
+        assert [k for k in status if k != "_untrusted"][:2] == list(srv.MAIL_ROWS_LOST_TOP)
+
+
+def test_only_mail_counts_none_notes():
+    assert srv._mail_rows_lost("text-logs", {"notes": ["/x: None"]}) == {}

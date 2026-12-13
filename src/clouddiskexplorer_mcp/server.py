@@ -16458,7 +16458,8 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP + STORES_TOP
+        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP
+               + MAIL_ROWS_LOST_TOP + STORES_TOP
                + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
@@ -16545,7 +16546,7 @@ async def cdexp_run_analysis(
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
-                                        *IMAGE_VERIFIED_TOP, *STORES_TOP, *STICKY_TOP,
+                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *STORES_TOP, *STICKY_TOP,
                                         *BURN_TOP,
                                         *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
@@ -18237,6 +18238,23 @@ IMAGE_VERIFIED_NOTE = {
             "check say which, and the rows list each damaged range")}
 
 
+# cdexp 04bf731d: from f7d61f42 to before it, mail dropped every live message of a PST or OST read by libpff, each
+# leaving a note of "PATH: None" (round r1204 folded fourteen as noise). On a fixed cdexp no code path writes one
+# (cdexp's answer), so such a note, on any build, means rows were lost: said first, counted, never echoed.
+MAIL_NONE_NOTE = re.compile(r".*: None", re.S)
+MAIL_ROWS_LOST_TOP = ("mail_rows_lost_notes", "mail_rows_lost_note")
+MAIL_ROWS_LOST_NOTE = ("this mail job's summary has notes of the form \"PATH: None\": each stands for a message cdexp "
+                       "did not list (a cdexp before 04bf731d dropped every live message of an Outlook PST or OST this "
+                       "way; on a later cdexp it is a new bug to report). Its rows are not the store's whole contents: "
+                       "do not conclude a store holds no messages, or only recovered ones, from them")
+
+
+def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
+    notes = summary.get("notes") if analysis == "mail" and isinstance(summary, dict) else None
+    lost = sum(1 for n in notes if isinstance(n, str) and MAIL_NONE_NOTE.fullmatch(n)) if isinstance(notes, list) else 0
+    return {"mail_rows_lost_notes": lost, "mail_rows_lost_note": MAIL_ROWS_LOST_NOTE} if lost else {}
+
+
 def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
     verified = summary.get("verified") if analysis == "check-image" and isinstance(summary, dict) else None
     if not isinstance(verified, bool):
@@ -18961,6 +18979,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     out = {**_read_failures(job, page.get("summary")), **_image_verified(analysis, page.get("summary")),
+           **_mail_rows_lost(analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
@@ -20806,7 +20825,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
-                + IMAGE_VERIFIED_TOP if isinstance(job, dict) and k in job}
+                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
         result["notes_here"] = here
@@ -21457,6 +21476,7 @@ async def cdexp_job_results(
         place = (_runs.get(str(job_id)) or (None, None))[:2]
         forte = page.get("analysis") == "mail" and await _forte_read(*place)  # round r1212, item 9
         failures = {**failures, **_image_verified(page.get("analysis"), page.get("summary")),
+                    **_mail_rows_lost(page.get("analysis"), page.get("summary")),
                     **_unread_note(page.get("analysis"), page.get("summary"), forte_read=forte)}
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}

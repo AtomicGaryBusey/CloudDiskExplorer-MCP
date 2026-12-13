@@ -4259,6 +4259,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     any eval agent's "no messages" or "only recovered messages" from an Outlook store in rounds since 2026-11-11 (the
     Data Leakage PC's OST among them) is unreliable. The fold changed nothing cdexp gave; the reading of it here was
     wrong.
+    Guard since: a mail job's summary notes of the exact form "PATH: None" (`MAIL_NONE_NOTE`, fullmatch) are counted
+    as `mail_rows_lost_notes` with MAIL_ROWS_LOST_NOTE, first on the job's status, its first results page and the
+    started result (MAIL_ROWS_LOST_TOP): its rows are not the store's whole contents. On a fixed cdexp no code path
+    writes one (cdexp's answer), so there it is a new bug to report. Counted, never echoed; `_fold_notes` unchanged.
+    6 mutants, all killed, after a redundant \Z (beside fullmatch) was removed.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
