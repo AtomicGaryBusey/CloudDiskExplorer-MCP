@@ -545,3 +545,45 @@ def test_a_prefetch_files_start_points_at_the_prefetch_analysis(data, start, not
     for encoding in ("auto", "hex"):
         out = srv._fit_bytes({}, data, encoding, 0, 4, start=start)
         assert (out.get("prefetch_note") == srv.PREFETCH_BYTES_NOTE) is noted
+
+
+# -- item 20: cdexp_ls of an archive file points at check-archive with the agent's own path -----------------------------
+
+@_pytest.mark.parametrize("path, entry, declared, pointed", [
+    ("/Users/u/Downloads/stuff.ZIP", {"kind": "file"}, True, True),  # any case
+    ("/Users/u/Downloads/a.tar.gz", {"kind": "file"}, True, True),
+    ("/Users/u/Downloads/a.zip", {"kind": "file"}, False, False),  # no check-archive-path
+    ("/Users/u/Downloads/a.zip", {"kind": "dir"}, True, False),  # a folder named .zip lists its own entries
+    ("/Users/u/Downloads/a.zip", {"kind": "file", "deleted": True}, True, False),
+    ("/Users/u/Downloads/a.zipx", {"kind": "file"}, True, False),
+    ("/Users/u/Downloads/a.txt", {"kind": "file"}, True, False)])
+async def test_ls_of_an_archive_file_points_at_check_archive(call, monkeypatch, path, entry, declared, pointed):
+    row = {"path": path, "name": path.rsplit("/", 1)[1], "ref": 7, "deleted": False, **entry}
+
+    async def get(*segments, params=None):
+        if segments[-1] == "ls":
+            return [row], {"X-Cdexp-Truncated": "0"}
+        raise AssertionError(segments)
+
+    async def declared_(feature):
+        return declared and feature == srv.CHECK_ARCHIVE_PATH_FEATURE
+
+    async def nothing(*args, **kwargs):
+        return {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_declared", declared_)
+    monkeypatch.setattr(srv, "_next_calls", nothing)
+    out = await call("cdexp_ls", disk="d", volume="1", path=path)
+    if pointed:
+        assert out["archive_note"] == srv.ARCHIVE_LS_NOTE
+        assert out["check_archive_call"]["arguments"] == {"disk": "d", "volume": "1", "kind": "check-archive",
+                                                          "options": {"path": path}}
+    else:
+        assert "check_archive_call" not in out and "archive_note" not in out
+
+
+def test_two_entries_are_no_archive_file():
+    import asyncio
+    rows = [{"kind": "file", "path": "/a.zip"}] * 2
+    assert asyncio.run(srv._archive_pointer("d", "1", "/a.zip", rows)) == {}

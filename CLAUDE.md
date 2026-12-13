@@ -4596,6 +4596,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     Windows 10's compressed form (MAM and 0x04) or the older uncompressed one (SCCA at byte 4), gives `prefetch_note`
     (PREFETCH_BYTES_NOTE: kind prefetch decodes it, with name for one program), in any encoding: W10 r2 read a .pf's
     compressed bytes. 5 mutants, all killed.
+  - (20, part) cdexp_ls of a path that comes back as one live file named as an archive cdexp reads (ARCHIVE_NAME:
+    zip, 7z, rar, cab, tar and its compressed forms, AD1, L01, any case), where cdexp declares check-archive-path,
+    gives `archive_note` (ARCHIVE_LS_NOTE: ls gives the file's own entry, not its members; cdexp_open_inner opens an
+    image inside) and `check_archive_call` with the agent's own path (USB r2 listed a .zip). 7 mutants, all killed;
+    an eighth (the path's trailing "/" stripped) was equivalent for a file's path and was dropped.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on

@@ -2405,7 +2405,7 @@ async def cdexp_ls(
            **_shared_inodes(shown), **await _xfs_slack(shown, disk, volume),
            **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume), **await _udf_folder_pointer(disk, volume, shown),
-           **await _ext_slack_pointer(disk, volume, path, shown),
+           **await _ext_slack_pointer(disk, volume, path, shown), **await _archive_pointer(disk, volume, path, shown),
            **_index_warning(disk, volume, path), **await _next_calls(rows, disk, volume)}
     note = headers.get("X-Cdexp-Note")
     if note:  # why a directory lists nothing: a deleted one whose cluster is in use again (it can name a path)
@@ -6005,6 +6005,30 @@ def _ext_slack_other(row: Any) -> bool:
     recovery = row.get("ext_recovery") if isinstance(row, dict) else None
     return isinstance(recovery, dict) and ((_taken_off(recovery.get("inode_names")) or 0) > 1
                                            or isinstance(recovery.get("inode_fields"), dict))
+
+
+# Round r1212, item 20 (USB r2 item 7): cdexp_ls of an archive file gives its own entry, not its members. Where the
+# path listed is one live file named as an archive cdexp reads (archive/__init__.py's kinds, by name here; cdexp itself
+# reads them by content), and cdexp declares check-archive-path, the call that reads its members, with the agent's own
+# path. An image file (VHD, E01, ...) opens with cdexp_open_inner, which the note names.
+ARCHIVE_NAME = re.compile(r"\.(zip|7z|rar|cab|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|ad1|l01|lx01)\Z", re.IGNORECASE)
+ARCHIVE_LS_NOTE = ("this path is an archive file, so ls gives its own entry, not its members: check_archive_call lists "
+                   "and verifies them (each member's path, size and hashes); cdexp_open_inner opens a disk image "
+                   "inside it")
+
+
+async def _archive_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
+    if (len(rows) != 1 or not isinstance(rows[0], dict) or rows[0].get("kind") == "dir" or rows[0].get("deleted")
+            or not ARCHIVE_NAME.search(path.rstrip("/"))):
+        return {}
+    try:
+        if not await _declared(CHECK_ARCHIVE_PATH_FEATURE):
+            return {}
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    return {"archive_note": ARCHIVE_LS_NOTE,
+            "check_archive_call": {"tool": "cdexp_run_analysis", "arguments": {
+                "disk": disk, "volume": volume, "kind": "check-archive", "options": {"path": path}}}}
 
 
 async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
