@@ -22787,6 +22787,9 @@ WHERE_VALUES_SEEN_NOTE = ("where_values_seen: for each eq or in column that matc
                           "tested first, at most 10): evidence, under _untrusted. A value written otherwise (a space "
                           "for an underscore, another case with case_sensitive) matches none of those tested: test "
                           "one of these")
+WHERE_FILLED_NOTE = ("no row read matched: for each column tested, how many of the rows read had a value there (not "
+                     "null). 0 means that column is empty in every row read, so no test on its values could match; "
+                     "otherwise its values just did not pass (distinct shows them)")
 WHERE_ABSENT_NOTE = ("an eq or in test of where_absent_columns matched no row read, and none of its text values is in "
                      "any of that column's cells read, whole or inside, ignoring case: a plain string or an any test of "
                      "them would match nothing there either. The text may be in another column, or written otherwise")
@@ -22846,6 +22849,9 @@ class _Matched:
         # Round 33, item 1: on a journal, the rows read that name burn working files, and how many of them passed.
         self.burn, self.burn_seen, self.burn_passed = burn, 0, 0
         where = where or {}
+        # Round r1212, item 20 (Linux r3 item 9): a where on modified matched nothing, and "nothing that day" could not
+        # be told from a column with no values. Each column tested: the rows read with a value (not null) there.
+        self.filled, self.looked = {k: 0 for k in where}, 0
         # Diagnostics. Columns tested with eq or in, and whether that test (alone) held in any row read, or else
         # whether one of its text values was found inside a cell (case ignored): eq and in compare whole values.
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
@@ -22986,6 +22992,10 @@ class _Matched:
                 self.timed_out = True
                 return i
             passed = all(_passes(self._get(row, key), test) for key, test in where.items())
+            self.looked += 1
+            for key in self.filled:
+                if self._get(row, key) is not None:
+                    self.filled[key] += 1
             if diagnose:
                 self._diagnose(row, where, passed)
             if self.burn and _is_burn_file(row):
@@ -23025,6 +23035,9 @@ class _Matched:
         if seen:
             out["where_values_seen"] = {"_untrusted": UNTRUSTED, **seen}
             out["where_values_seen_note"] = WHERE_VALUES_SEEN_NOTE
+        if self.count == 0 and self.looked and self.filled:  # round r1212, item 20
+            out["where_columns_filled"] = dict(self.filled)
+            out["where_columns_filled_note"] = WHERE_FILLED_NOTE
         every = sorted(self.contained_lists) if self.count == 0 else []
         if every:
             out["where_contains_all_columns"] = every

@@ -639,3 +639,25 @@ def test_prefetch_help_says_when_a_whole_run_is_refused():
     help_ = srv.ANALYSIS_HELP["prefetch"]
     assert f"over {srv.COST_LARGE >> 30} GiB" in help_ and f"over {srv.PREFETCH_MANY} .pf files" in help_
     assert "confirm_cost" in help_
+
+
+# -- item 20: a where that matched nothing says how many rows read had a value in each column tested -------------------
+
+async def test_a_where_matching_nothing_counts_each_columns_values(call, monkeypatch):
+    from test_round20 import _job
+    rows = [{"path": f"/etc/x{i}", "modified": "2020-01-0%dT00:00:00Z" % (i % 9 + 1) if i % 2 else None,
+             "note": None} for i in range(10)]
+    _job(monkeypatch, rows, "persistence")
+    out = await call("cdexp_job_results", job_id="1-1",
+                     where={"modified": {"gte": "2030-01-01"}, "note": {"exists": True}}, count_only=True)
+    assert out["matched"] == 0 and out["where_columns_filled"] == {"modified": 5, "note": 0}
+    assert out["where_columns_filled_note"] == srv.WHERE_FILLED_NOTE
+    some = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2020-01-02"}}, count_only=True)
+    assert some["matched"] > 0 and "where_columns_filled" not in some  # only when nothing matched
+
+
+async def test_a_where_on_a_job_with_no_rows_counts_nothing(call, monkeypatch):
+    from test_round20 import _job
+    _job(monkeypatch, [], "persistence")
+    out = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2030-01-01"}}, count_only=True)
+    assert out["matched"] == 0 and "where_columns_filled" not in out  # no row read: nothing to say of any column

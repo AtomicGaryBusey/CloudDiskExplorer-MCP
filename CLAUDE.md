@@ -4620,6 +4620,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     over PREFETCH_MANY .pf files) and that confirm_cost goes beside options, from the gate's own constants: two W10
     runs met the refusal with no word of it before ("never refused for its cost", not "at once": test_repeat1's D3
     test bans that phrase). 2 mutants, both killed.
+  - (20, last) A where that matched no row read gives `where_columns_filled` (each column tested: the rows read with a
+    value there, not null) and WHERE_FILLED_NOTE (0: empty in every row read; else its values did not pass): Linux
+    r3 could not tell "nothing that day" from an empty column. A wrong column name was already refused, with the
+    nearest names. Nothing when no row was read. 4 mutants, all killed after one got a case.
   - (19) cdexp_search_bytes refused for its cost on a volume where the free-search pointer does not apply gives the grep
     call for the same patterns (`_grep_pointer`, where cdexp declares grep), led by GREP_FILES_ONLY: grep reads the
     files' contents only, not the free space or slack the raw search also covers (USB r2 found no cheaper route on
