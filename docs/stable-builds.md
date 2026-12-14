@@ -94,7 +94,7 @@ order and older_first_call; 11: the ext slack pointer at a running or new ext-de
 | macOS (this Mac, cdexp pinned at 12cb3eec, the checkout clean at 3218f4d, its own `--basetemp`) | 1 | 7,463 passed, 0 failed, 39 skipped (exit 0) | 13 min 31 s |
 | Windows 11 x64 (a fresh worktree at 3218f4d after `uv sync --frozen` and the cdexp test checkout at stable-20261214, tag verified; porcelain empty before and after; `--basetemp` a fresh child outside the profile; both commits in the report header) | 1 | 7,415 passed, 0 failed, 87 skipped (the same reasons as at 514bab7); 7,502 collected, as on the Mac; its wrapper did not capture pytest's exit code | 30 min 34 s |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout clean at 12cb3eec; `--basetemp` absent under a 0700 parent, removed after; both commits in the report header) | 2 | 7,456 passed, 0 failed, 46 skipped (all Windows- or macOS-only), exit 0; 7,502 collected; both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 48 s |
 
 Deployed: Windows 11 x64 (2026-12-14 15:10, the owner's pop-up there): both tags good (mcp-stable-20261214 d4d6cc3f
 to 3218f4d9, stable-20261214 0e69b809 to 12cb3eec); the four live stable processes stopped; cdexp-stable from the
