@@ -4286,6 +4286,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     Three older tests that expected a job's note whole again on a where's first page now expect the pointer. 8 mutants,
     all killed, after a test-selection slip (a test named "note", run with -k "notes") was fixed and a tool-level check
     that accepted a missing note was made to require the pointer.
+  - (5, part) A diff's older_first and its labels are COVERING_EXTRAS (they swap or name the sides: the same rows), so
+    an unread diff is superseded by a later one that adds them (USB r2's 1-3 and 1-4); the reverse stays unread, as
+    sort does. A clock-changes status or started result whose large_jumps name every row's record (none left out, none
+    past a change's cap of JUMP_RECORDS_SHOWN; one row a record) counts as a read, as rows_here does
+    (`_jumps_cover_rows`); a small change's row, an unnumbered record or a capped list leaves it unread. 7 mutants, all
+    killed.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

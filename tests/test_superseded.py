@@ -43,6 +43,10 @@ def _ids(items):
     ({"providers": ["cdrom"]}, {"providers": ["disk"]}, False),
     ({"sort": "time"}, {}, False),  # J asked for more than K did
     ({}, {"since": "2020-01-01T00:00:00Z"}, False),
+    # Round r1214, item 5: a diff's older_first and labels swap or name its sides: the same rows.
+    ({}, {"older_first": True}, True), ({}, {"label_a": "before", "label_b": "after"}, True),
+    ({}, {"older_first": "likely"}, True),
+    ({"older_first": True}, {}, False),  # J asked for the swap K did not make: left unread, as sort is
 ])
 def test_coverage_decides(j_options, k_options, superseded):
     _ran(1, j_options)
@@ -298,3 +302,28 @@ async def test_another_kind_beside_a_read_diff_is_not_compared(call, monkeypatch
     _jobs_listed(monkeypatch, [_job(1), _job(3, kind="mail-diff")])
     (item,) = (await call("cdexp_flagged"))["unread"]
     assert item["job_id"] == "1-1" and "compared_by" not in item
+
+
+# -- round r1214, item 5: a clock-changes result whose large_jumps names every row counts as read ---------------------
+
+def _jump(*numbers):
+    return {"logged": "t", "seconds": -3600, "records": [{"source": "System log, Kernel-General 1", "record": n}
+                                                         for n in numbers]}
+
+
+@pytest.mark.parametrize("jumps, rows, left_out, read", [
+    ([_jump(1, 2), _jump(3)], 3, None, True),  # every row's record named
+    ([_jump(1, 2)], 3, None, False),  # a small change's row not among them
+    ([_jump(1, 2), _jump(3)], 3, 1, False),  # a change left out of the list
+    ([_jump(1, 2, 3, 4)], 6, None, False),  # a change's records past its cap of 4
+    ([], 0, None, False),
+])
+def test_large_jumps_naming_every_row_count_as_read(jumps, rows, left_out, read):
+    job = {"id": "1-5", "kind": "analysis", "analysis": "clock-changes", "status": "done", "result": {"rows": rows},
+           "large_jumps": jumps, **({"large_jumps_left_out": left_out} if left_out else {})}
+    srv._shown(job)
+    assert bool(srv._results_read.get("1-5")) is read
+    other = {**job, "analysis": "evtx"}  # another kind's large_jumps (none has) reads nothing
+    other["id"] = "1-6"
+    srv._shown(other)
+    assert not srv._results_read.get("1-6")

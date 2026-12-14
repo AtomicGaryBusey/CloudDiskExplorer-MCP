@@ -5277,7 +5277,11 @@ COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractio
                              # browser-history's search_once merges only search rows (_narrows says when that narrows).
                              "contents_info", "search_once",
                              # cdexp 22eb63a0: browser-history's clock_corrected adds two columns to the same rows
-                             "clock_corrected"})
+                             "clock_corrected",
+                             # Round r1214, item 5 (USB r2: diff 1-3 not superseded by 1-4, the same sides with
+                             # older_first): a diff's older_first swaps its sides and the labels name them, the same
+                             # rows either way.
+                             "older_first", "label_a", "label_b"})
 
 
 def _narrows(kind: Any, key: str, options: dict[str, Any]) -> bool:
@@ -19742,9 +19746,22 @@ DRIVE_ROWS_GIVEN_ALL_NOTE = ("all {n} of this shadow copy job's rows were given 
 DRIVE_ROWS_REPEAT_ALL_NOTE = ("these are the rows given already in rows_here on this job's status: all {n} of them")
 
 
+def _jumps_cover_rows(job: dict[str, Any]) -> bool:
+    """Round r1214, item 5: a clock-changes result whose large_jumps names every row's record (one row a record; none
+    left out, none past a change's record cap) showed all its rows, so it counts as read, as rows_here does."""
+    jumps = job.get("large_jumps")
+    total = (job.get("result") or {}).get("rows") if isinstance(job.get("result"), dict) else None
+    if job.get("analysis") != "clock-changes" or not isinstance(jumps, list) or job.get("large_jumps_left_out"):
+        return False
+    named = sum(len(j["records"]) for j in jumps if isinstance(j, dict) and isinstance(j.get("records"), list))
+    return isinstance(total, int) and not isinstance(total, bool) and 0 < total <= named
+
+
 def _shown(job: Any) -> Any:
     """A finished job's result as it is about to be shown (run_analysis, job_status): its rows count as read when
     rows_here gives them; a shadow copy's google-drive rows_here, given once already, is replaced by a pointer."""
+    if isinstance(job, dict) and "rows_here" not in job and _jumps_cover_rows(job):
+        _mark_read(str(job.get("id")))
     if not isinstance(job, dict) or "rows_here" not in job:
         return job
     job_id = str(job.get("id"))
