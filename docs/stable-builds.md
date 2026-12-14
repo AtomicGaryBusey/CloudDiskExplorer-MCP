@@ -121,7 +121,11 @@ unchanged, Connected; doctor exit 0 (22 ok, 2 missing: unrar, OpenZFS's dRAID ma
 3.13.2, where 3.13.6 or later ends a damaged tar header's listing instead of looping); server_info cdexp 12cb3eec and
 mcp_server {tag mcp-stable-20261214, commit 3218f4d9, dirty false}, from a server the client started again on its next
 call; cdexp_list_disks answered with the owner's saved disks. No export check: export is not turned on in this Mac's
-registration. The fleet, this Mac included, is on this pair.
+registration. The fleet, this Mac included, is on this pair. Then (the owner's pop-up in Cloud Disk Explorer (Mac)'s
+session) cdexp-stable's venv was rebuilt on Python 3.13.9 (MacPorts) from the lock with hashes, the checkout still at
+the tag, the old venv kept aside for rollback; doctor 23 ok, 2 missing, 0 warnings. This server, stopped for the
+rebuild, started again on its next call: server_info cdexp 12cb3eec and mcp_server {tag mcp-stable-20261214, commit
+3218f4d9, dirty false}, its cdexp gui on the new venv's Python 3.13.9, cdexp_list_disks answered, Connected.
 
 ### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
 
