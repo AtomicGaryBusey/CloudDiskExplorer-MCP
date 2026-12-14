@@ -174,7 +174,7 @@ async def test_slow_whole_runs_on_large_volumes_need_confirm_cost(call, monkeypa
     if refused:
         with pytest.raises(ToolFailed) as failed:
             await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
-        assert srv.COST_REFUSED[refused] in str(failed.value) and not started
+        assert srv.COST_REFUSED[refused].rsplit(" To run it anyway", 1)[0] in str(failed.value) and not started
         with pytest.raises(ToolFailed, match="true is not enough"):  # round 24: only the token confirms
             await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options, confirm_cost=True)
         confirmed = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options,

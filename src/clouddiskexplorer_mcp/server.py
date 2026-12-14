@@ -16029,7 +16029,33 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
             return None
         return COST_REFUSED[kind] + _prefetch_estimate(disk, count, volume, await _declared(PREFETCH_LIST_FEATURE)) \
             + PREFETCH_ANYWAY
+    if kind in ("exif", "doc-meta"):
+        return _wide_paths_words(disk, volume, kind, options, COST_REFUSED[kind])
     return COST_REFUSED[kind]
+
+
+# Round r1214, item 12 (DL PC r1 and r2: a list mixing narrow paths with /Users was refused whole, and "I had to guess
+# which narrower folders were acceptable"). Of the paths given, the ones that make exif or doc-meta by_content wide
+# (_exif_wide) are named, and where others remain, the same call with only those starts at once: next_call, the
+# agent's own arguments (ASCII JSON). Put before the refusal's closing "To run it anyway".
+WIDE_PATHS_WORDS = " The path(s) that make it wide: {wide}."
+WIDE_PATHS_REST = " The others alone start at once; next_call: {call}."
+
+
+def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any], refusal: str) -> str:
+    paths = options.get("path")
+    paths = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
+    wide = [p for p in paths if isinstance(p, str) and _exif_wide([p])]
+    rest = [p for p in paths if isinstance(p, str) and p not in wide]
+    if not wide:
+        return refusal
+    words = WIDE_PATHS_WORDS.format(wide=json.dumps(wide))
+    if rest:
+        call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind,
+                                                            "options": {**options, "path": rest}}}
+        words += WIDE_PATHS_REST.format(call=json.dumps(call))
+    end = refusal.rfind(" To run it anyway")
+    return refusal[:end] + words + refusal[end:] if end >= 0 else refusal + words
 
 
 # Round 30, item 6: W10's prefetch refusal gave no time, and the confirmed run took about 6 minutes over a network.

@@ -4321,6 +4321,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     (SIDES_NOT_SWAPPED_NOTE, the call with "likely"). Never for a mail-diff, or a job started elsewhere. 7 mutants,
     all killed, after a dead check (swapped false: cdexp swaps only on asking, then reports older A) was removed and a
     mail-diff case added.
+  - (12) A wide exif or doc-meta by_content refusal names, before its closing "To run it anyway", the paths given that
+    make it wide (WIDE_PATHS_WORDS, by `_exif_wide`) and, where others remain, the same call with only those
+    (WIDE_PATHS_REST, the agent's own arguments as ASCII JSON): DL PC r1 and r2 had a mixed list refused whole. The
+    refusal already named a user's Desktop, Documents and Downloads. Three older tests (rounds 19, 22 and the
+    leftovers) that held the whole refusal as one string now hold its text before "To run it anyway". 6 mutants, all
+    killed.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

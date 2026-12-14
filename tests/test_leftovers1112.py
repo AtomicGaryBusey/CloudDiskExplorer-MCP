@@ -317,7 +317,7 @@ async def test_doc_meta_by_content_over_a_wide_folder_needs_confirm_cost(call, m
     if refused:
         with pytest.raises(ToolFailed) as failed:
             await call("cdexp_run_analysis", disk="meta", volume="0", kind="doc-meta", options=options)
-        assert srv.COST_REFUSED["doc-meta"] in str(failed.value) and not started
+        assert srv.COST_REFUSED["doc-meta"].rsplit(" To run it anyway", 1)[0] in str(failed.value) and not started
         confirmed = await call("cdexp_run_analysis", disk="meta", volume="0", kind="doc-meta", options=options,
                                confirm_cost=cost_token(str(failed.value)))
         assert confirmed["cost_note"] == srv.DOC_META_BY_CONTENT_COST_NOTE and len(started) == 1

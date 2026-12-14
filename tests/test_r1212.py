@@ -968,3 +968,30 @@ def test_a_mail_diff_gets_no_diff_rerun():
     import asyncio
     srv._remember_run("1-3", "a", "1", "mail-diff", OPTS_DIFF)
     assert asyncio.run(srv._diff_rerun("1-3", "mail-diff", {"sides_order": {"older": "B", "swapped": False}})) == {}
+
+
+# -- round r1214, item 12: a refused wide exif or doc-meta names its wide paths and starts the rest ---------------------
+
+@_pytest.mark.parametrize("kind, options, wide, rest", [
+    ("doc-meta", {"by_content": True, "path": ["/Users", "/Users/u/Desktop", "/tmp"]}, ["/Users"],
+     ["/Users/u/Desktop", "/tmp"]),
+    ("doc-meta", {"by_content": True, "path": "/Users/u"}, ["/Users/u"], None),  # a user's folder alone: nothing else
+    ("exif", {"path": ["/", "/DCIM"]}, ["/"], ["/DCIM"]),
+])
+async def test_a_wide_refusal_names_its_wide_paths(monkeypatch, kind, options, wide, rest):
+    async def size(_d, _v):
+        return 10 << 30
+
+    async def waits(_d):
+        return False
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_source_waits", waits)
+    text = await srv._too_costly("pc", "2", kind, options)
+    assert srv.WIDE_PATHS_WORDS.format(wide=json.dumps(wide)) in text
+    assert text.endswith(" To run it anyway") and text.index(json.dumps(wide)) < text.rindex(" To run it anyway")
+    if rest is None:
+        assert "next_call" not in text
+    else:
+        call = json.loads(text.split("next_call: ", 1)[1].rsplit(". To run it anyway", 1)[0])
+        assert call["arguments"] == {"disk": "pc", "volume": "2", "kind": kind, "options": {**options, "path": rest}}

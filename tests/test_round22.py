@@ -255,7 +255,7 @@ async def test_wide_exif_and_large_prefetch_need_confirm_cost(call, monkeypatch,
         return
     with pytest.raises(ToolFailed) as failed:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
-    assert srv.COST_REFUSED[kind] in str(failed.value) and not started
+    assert srv.COST_REFUSED[kind].rsplit(" To run it anyway", 1)[0] in str(failed.value) and not started
     out = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options,
                      confirm_cost=cost_token(str(failed.value)))
     assert out["cost_note"] == srv.COST_NOTES[kind] and len(started) == 1 and "confirm_cost" not in started[0]
