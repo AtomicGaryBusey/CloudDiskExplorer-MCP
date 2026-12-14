@@ -96,6 +96,13 @@ order and older_first_call; 11: the ext slack pointer at a running or new ext-de
 | Windows 11 ARM64 | 2 | (pending) | |
 | Linux ARM64 | 2 | (pending) | |
 
+Deployed: Windows 11 x64 (2026-12-14 15:10, the owner's pop-up there): both tags good (mcp-stable-20261214 d4d6cc3f
+to 3218f4d9, stable-20261214 0e69b809 to 12cb3eec); the four live stable processes stopped; cdexp-stable from the
+lock with hashes (0.1.1.dev0+g12cb3eec), mcp-stable `uv sync --frozen`, both trees clean; registration unchanged,
+Connected; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp 12cb3eec and mcp_server {tag
+mcp-stable-20261214, commit 3218f4d9, dirty false}; an export from the ext4 fixture verified, 1 of 1 (a second run of
+the check script by mistake was refused, its folder already existing, and changed nothing).
+
 ### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
 
 cdexp: `stable-20261213b` (04bf731db53c68dd483b4140fb55ad6607e10074), a new pairing: cdexp's Outlook mail fix (from
