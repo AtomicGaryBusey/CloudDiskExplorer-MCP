@@ -847,7 +847,7 @@ def test_a_new_where_at_offset_0_names_notes_already_given(asked):
 
 
 @_pytest.mark.parametrize("key", ["where_note", "offset_where_note", "past_end_note", "skipped_note",
-                                  "rows_not_read_note", "burn_files_dropped_note"])
+                                  "rows_not_read_note", "burn_files_dropped_note", "read_bodies_stores_note"])
 def test_notes_about_the_call_are_never_named(key):
     note = "n" * srv.ONCE_MIN
     for offset in (0, 0, 50):  # given before, a where's page and a later page alike

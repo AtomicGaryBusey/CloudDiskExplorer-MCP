@@ -186,3 +186,25 @@ def test_only_cdexps_unused_form_becomes_an_identifier():
     assert srv._mail_identifier("unused@42", True) == "unused@42"
     assert srv._mail_identifier("unused@42") is None and srv._mail_identifier("unused@4x2", True) is None
     assert srv._mail_identifier("xunused@42", True) is None
+
+
+# -- round r1214, item 5: identifiers that repeat across stores are said, and the STORE#IDENTIFIER form named ---------
+
+MBOX = [{"subject": "a", "identifier": 3, "store": "/home/u/Mail/Sent", "body": None},
+        {"subject": "b", "identifier": 3, "store": "/home/u/Mail/Drafts", "body": None},
+        {"subject": "c", "identifier": 4, "store": "/home/u/Mail/Sent", "body": None}]
+
+
+@pytest.mark.parametrize("rows, features, note", [
+    (MBOX, ["mail", "mail-message", "mail-message-store"],
+     srv.BODIES_STORES_NOTE.format(stores=2, repeated=1) + srv.BODIES_STORES_FORM),
+    (MBOX, ["mail", "mail-message"], srv.BODIES_STORES_NOTE.format(stores=2, repeated=1)),  # an older cdexp: no form
+    (MBOX[:1] + MBOX[2:], ["mail", "mail-message", "mail-message-store"], None),  # one store
+    ([{**MBOX[0]}, {**MBOX[1], "identifier": 5}], ["mail", "mail-message", "mail-message-store"], None),  # no repeat
+])
+async def test_identifiers_repeating_across_stores_are_said(call, monkeypatch, rows, features, note):
+    _job(monkeypatch, rows, "mail", features, FsVolume("ext4"))
+    srv._remember_run("1-1", "pc", "2", "mail", {})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out.get("read_bodies_stores_note") == note
+    assert "/home/u/Mail" not in str(out["read_bodies"])  # the stores, evidence, never in the call

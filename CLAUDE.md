@@ -4292,6 +4292,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     past a change's cap of JUMP_RECORDS_SHOWN; one row a record) counts as a read, as rows_here does
     (`_jumps_cover_rows`); a small change's row, an unnumbered record or a capped list leaves it unread. 7 mutants, all
     killed.
+  - (5, mail bodies; cdexp 80553f2e, mail-message-store) Where the rows shown with identifiers come from more than one
+    store and an identifier repeats across them (mbox numbers restart per store; USB r2 and r3), read_bodies gives
+    `read_bodies_stores_note` (counts only), naming the STORE#IDENTIFIER form where cdexp declares mail-message-store.
+    Not built, decided: a call per store, which would carry each row's store path (evidence) into its arguments, as
+    no call here does. read_bodies' notes describe the page's rows, so `read_bodies` joins CALL_NOTE_PREFIXES (never
+    named once per job). 5 mutants, all killed, after a dead check (two stores, implied by a repeat) was removed.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

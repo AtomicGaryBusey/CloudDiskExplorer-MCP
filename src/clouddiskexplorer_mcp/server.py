@@ -539,7 +539,7 @@ NOTE_GIVEN_ON_JOB = ("given whole on an earlier page of this job (cdexp_job_resu
 NOTES_WHOLE_ON = ("where", "distinct", "count_only", "columns_only")
 # Notes about the call itself, not the job (what this where matched, dropped or skipped, where an offset landed): a new
 # call needs them whole, so they are never named (the r1214 change met them in rounds 19's and 33's tests).
-CALL_NOTE_PREFIXES = ("where_", "offset_", "past_end", "skipped_", "rows_not_read")
+CALL_NOTE_PREFIXES = ("where_", "offset_", "past_end", "skipped_", "rows_not_read", "read_bodies")  # the page's rows
 _job_notes_given: dict[tuple[str, str], set[str]] = {}  # (job_id, key) -> digests given
 JOB_NOTES_KEPT = 4096
 
@@ -17439,7 +17439,8 @@ def _mail_identifier(value: Any, unused: bool = False) -> str | None:
 
 
 async def _bodies_ready(job_id: str) -> tuple | None:
-    """(the run, whether cdexp declares mail-message-unused) of a mail job this server started (its options known),
+    """(the run, whether cdexp declares mail-message-unused, and mail-message-store) of a mail job this server started
+    (its options known),
     where cdexp declares mail-message; else None."""
     run = _runs.get(job_id)
     if not run:
@@ -17448,10 +17449,38 @@ async def _bodies_ready(job_id: str) -> tuple | None:
         features = await _features() or []
     except Exception:  # noqa: BLE001 - a pointer never fails a call
         return None
-    return (run, MAIL_UNUSED_FEATURE in features) if "mail-message" in features else None
+    return ((run, MAIL_UNUSED_FEATURE in features, MAIL_STORE_FEATURE in features) if "mail-message" in features
+            else None)
 
 
-def _bodies_call(run: tuple, rows: list[Any], unused: bool = False) -> dict[str, Any]:
+# Round r1214, item 5 (USB r2 and r3): an mbox store's identifiers restart in each store, so read_bodies' message read
+# a number in every store ("Sent 3 and Drafts 3 differ"). A call built per store would carry each row's store path,
+# evidence, into its arguments, which no call here does (round 27; the review of 6fd03f2). So where the rows shown with
+# identifiers come from more than one store and an identifier repeats across them, read_bodies says so in counts, and,
+# where cdexp declares mail-message-store (80553f2e), names the STORE#IDENTIFIER form for the agent to build.
+MAIL_STORE_FEATURE = "mail-message-store"
+BODIES_STORES_NOTE = ("the rows shown come from {stores} stores, and {repeated} identifier(s) among them appear in more "
+                      "than one: message reads that identifier in every store")
+BODIES_STORES_FORM = ("; give it as STORE#IDENTIFIER (a row's store and identifier joined by #) to read one store's "
+                      "message only")
+
+
+def _bodies_stores(rows: list[Any], unused: bool, store_form: bool) -> dict[str, Any]:
+    by_id: dict[str, set[str]] = {}
+    for r in rows:
+        if isinstance(r, dict) and isinstance(r.get("store"), str):
+            ident = _mail_identifier(r.get("identifier"), unused)
+            if ident is not None:
+                by_id.setdefault(ident, set()).add(r["store"])
+    stores = len({s for v in by_id.values() for s in v})
+    repeated = sum(1 for v in by_id.values() if len(v) > 1)
+    if not repeated:  # an identifier in two stores: two stores at least
+        return {}
+    return {"read_bodies_stores_note": BODIES_STORES_NOTE.format(stores=stores, repeated=repeated)
+            + (BODIES_STORES_FORM if store_form else "")}
+
+
+def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: bool = False) -> dict[str, Any]:
     """read_bodies for a mail page whose bodies were left out, or {}: the rows shown with an identifier, read from the
     whole rows (columns may leave identifier out; rows recovered from unused space have none before
     mail-message-unused)."""
@@ -17468,7 +17497,8 @@ def _bodies_call(run: tuple, rows: list[Any], unused: bool = False) -> dict[str,
     call = {"tool": "cdexp_run_analysis", "arguments": {
         "disk": disk, "volume": volume, "kind": "mail",
         "options": {"message": ids, **({"path": path} if path not in (None, "", []) else {})}}}
-    return {"read_bodies": call, "read_bodies_note": BODIES_CALL_NOTE + ("" if path else BODIES_CALL_NO_PATH)}
+    return {"read_bodies": call, "read_bodies_note": BODIES_CALL_NOTE + ("" if path else BODIES_CALL_NO_PATH),
+            **_bodies_stores(rows, unused, store_form)}
 
 
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
@@ -21831,7 +21861,7 @@ async def cdexp_job_results(
         notes.update(_sticky_rows_note(page.get("analysis"), shown))
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
         if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
-            notes.update(_bodies_call(*bodies_run[:1], shown, bodies_run[1]))
+            notes.update(_bodies_call(bodies_run[0], shown, bodies_run[1], bodies_run[2]))
         return notes
 
     said_of_shown = shown_notes(len(rows))
