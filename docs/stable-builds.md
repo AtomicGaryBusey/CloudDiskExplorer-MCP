@@ -101,7 +101,13 @@ to 3218f4d9, stable-20261214 0e69b809 to 12cb3eec); the four live stable process
 lock with hashes (0.1.1.dev0+g12cb3eec), mcp-stable `uv sync --frozen`, both trees clean; registration unchanged,
 Connected; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp 12cb3eec and mcp_server {tag
 mcp-stable-20261214, commit 3218f4d9, dirty false}; an export from the ext4 fixture verified, 1 of 1 (a second run of
-the check script by mistake was refused, its folder already existing, and changed nothing).
+the check script by mistake was refused, its folder already existing, and changed nothing). Linux ARM64 (ZGX, the owner's pop-up there, the
+restart by pkill included; no newer stable tag since the approval): both tags good; cdexp's lock change since 04bf731d
+only drops entries for Python below 3.11 (the venv is 3.14), no MCP lock changes; cdexp from the lock with hashes
+(0.1.1.dev0+g12cb3eec), mcp `uv sync --frozen`, both trees clean; doctor 23 ok, 2 missing (aws, gcloud), 0 warnings;
+registration unchanged, Connected; one server process after the restart; server_info cdexp 12cb3eec and mcp_server {tag
+mcp-stable-20261214, commit 3218f4d9, dirty false}; an export from the linux-ext4 fixture verified, 2 of 2 (SHA-256 and
+the provenance's SHA-384 recomputed equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
 
