@@ -4536,7 +4536,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
                     or _burns_cover(call["arguments"], known) \
                     or _path_runs_cover(call["arguments"], known):  # round 38: burns; round r1104: runs with path
                 if why in XP_EVTX_WHYS:  # round 36, item 3: the run's rows, read with the where that keeps W32Time
-                    read = _xp_read_instead(call["arguments"], known)
+                    read = _xp_read_instead(call["arguments"], known, why)
                     if read is not None and read["arguments"] not in [r["arguments"] for r in instead]:
                         instead.append(read)
                 return  # round 28: already run (or running) in this cdexp gui
@@ -5393,16 +5393,34 @@ XP_READ_INSTEAD_WHY = ("an earlier evtx run here ({job_id}) read this volume's W
                        "both, instead of running evtx again")
 
 
-def _xp_read_instead(arguments: dict[str, Any], runs: list[KnownRun]) -> dict[str, Any] | None:
+# Round r1214, item 8 (3 HC logs: cdexp_network gave no XP address and the agents assembled it from evtx by hand):
+# from cdexp_network's DHCP offer, the covering run is read with ADDRESS_WHERE (the decoded Dhcp 1007 and W32Time 35
+# records that name the address), with that job's address_rows where its rows were counted already.
+XP_ADDRESS_READ_WHY = ("an earlier evtx run here ({job_id}) read this volume's Windows XP .evt logs whole: this where "
+                       "reads its decoded Dhcp 1007 and W32Time 35 records, which name the address this machine was "
+                       "given and the time source reached from it, instead of running evtx again")
+XP_ADDRESS_COUNTED = " ({n} such record(s) in its rows)"
+
+
+def _xp_read_instead(arguments: dict[str, Any], runs: list[KnownRun], why: str = "") -> dict[str, Any] | None:
     """For the XP evtx offer (no options) that a run this server started covers: read_instead on that run's rows
-    with XP_WHERE (done runs first); None where the covering run's options are not known or narrow it."""
+    with XP_WHERE, or for cdexp_network's DHCP offer ADDRESS_WHERE (done runs first); None where the covering run's
+    options are not known or narrow it."""
     for run in sorted(runs, key=lambda r: r[5] != "done"):
         job_id, disk, volume, kind, options, status = run
         if (disk, volume, kind) != (arguments.get("disk"), arguments.get("volume"), arguments.get("kind")) \
                 or options is None or status not in RUN_COVERS or not _covered(arguments, [run[1:5]]):
             continue
+        running = READ_INSTEAD_RUNNING if status == "running" else ""
+        if why == "evtx-dhcp":
+            held = _row_counts_cache.get((client.server.generation, job_id))
+            n = held[0].get("address_rows") if held and isinstance(held[0], dict) else None
+            counted = XP_ADDRESS_COUNTED.format(n=n) if isinstance(n, int) and not isinstance(n, bool) else ""
+            return {"tool": "cdexp_job_results",
+                    "arguments": {"job_id": job_id, "where": json.loads(json.dumps(ADDRESS_WHERE))},
+                    "why": XP_ADDRESS_READ_WHY.format(job_id=job_id) + counted + running}
         return {"tool": "cdexp_job_results", "arguments": {"job_id": job_id, "where": json.loads(json.dumps(XP_WHERE))},
-                "why": XP_READ_INSTEAD_WHY.format(job_id=job_id) + (READ_INSTEAD_RUNNING if status == "running" else "")}
+                "why": XP_READ_INSTEAD_WHY.format(job_id=job_id) + running}
     return None
 
 

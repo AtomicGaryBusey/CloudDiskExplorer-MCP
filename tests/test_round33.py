@@ -348,9 +348,15 @@ async def test_an_evtx_already_run_is_not_offered_from_network(call, monkeypatch
     srv._remember_run("1-4", "pc", "2", "evtx", {})
     out = await call("cdexp_network", disk="pc", volume="2")
     assert "next_calls" not in out
-    # round r1205, item 8: the run's rows are pointed at instead, with the XP address where
+    # round r1205, item 8: the run's rows are pointed at instead; round r1214, item 8: with the address records' where
     assert out["read_instead"] == [{"tool": "cdexp_job_results", "arguments": {
-        "job_id": "1-4", "where": srv.XP_WHERE}, "why": out["read_instead"][0]["why"]}]
+        "job_id": "1-4", "where": srv.ADDRESS_WHERE}, "why": srv.XP_ADDRESS_READ_WHY.format(job_id="1-4")}]
+    monkeypatch.setattr(srv.client.server, "generation", 7)  # the count is the generation's, never another's
+    srv._row_counts_cache[(7, "1-4")] = ({"address_rows": 3}, True)
+    srv._row_counts_cache[(6, "1-4")] = ({"address_rows": 9}, True)
+    out = await call("cdexp_network", disk="pc", volume="2")
+    assert out["read_instead"][0]["why"] == (srv.XP_ADDRESS_READ_WHY.format(job_id="1-4")
+                                             + srv.XP_ADDRESS_COUNTED.format(n=3))
 
 
 # -- 6: the free-search pointer's own estimate -------------------------------------------------------------------------

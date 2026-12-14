@@ -4309,6 +4309,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     most CLOCK_WINDOWS_SHOWN, `affected_windows_left_out` past it), `unlogged_clock_steps` (inferred_windows no logged
     change explains) and CLOCK_WINDOWS_NOTE (name each reported time's window and shift). No source text. 9 mutants,
     all killed.
+  - (8) cdexp_network's XP DHCP offer, covered by an evtx run this server started, gives read_instead with
+    ADDRESS_WHERE (the decoded Dhcp 1007 and W32Time 35 records) and XP_ADDRESS_READ_WHY, adding that job's
+    address_rows where its rows were counted (`_row_counts_cache`, this generation's only); the general XP evtx offer
+    keeps XP_WHERE. Round 33's test of the network pointer now expects the address where. 5 mutants, all killed after
+    the test got a generation of its own (in tests it is 0, which made the key's mutant equivalent).
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
