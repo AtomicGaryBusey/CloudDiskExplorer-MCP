@@ -77,6 +77,25 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261214: 3218f4d (named 2026-12-14)
+
+cdexp: `stable-20261214` (12cb3eecaad3c0558f9cbc2edd1546381434d3b6, tag object 0e69b809), a new pairing carrying all
+of round r1214's cdexp work (5360b1aa, the text-logs collapse, the clock-changes steps, 80553f2e's mail-message-store,
+0a01f1ac), PST high encryption, and a5b04b7e (the GUI opens multi-disk sources whose paths have spaces). Named at the
+owner's choice by pop-up ("Pair a new stable"). Since mcp-stable-20261213b: round r1214's server items (1: a job's long
+notes named once on later pages, and find and ls pages pointing at rows_as table; 2: the packages offer's whole-history
+reason; 4: column aliases; 5: older_first and labels cover, a clock-changes job read through its large_jumps, the
+mail bodies' stores note; 7: an offset another filter's page gave; 8: the XP address read; 9 and 10: a diff's side
+order and older_first_call; 11: the ext slack pointer at a running or new ext-deleted run; 12: the wide paths named;
+13: clock-changes' affected windows). The commits after 3218f4d change docs/stable-builds.md only.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 12cb3eec, the checkout clean at 3218f4d, its own `--basetemp`) | 1 | 7,463 passed, 0 failed, 39 skipped (exit 0) | 13 min 31 s |
+| Windows 11 x64 (a fresh worktree at 3218f4d after `uv sync --frozen` and the cdexp test checkout at stable-20261214, tag verified; porcelain empty before and after; `--basetemp` a fresh child outside the profile; both commits in the report header) | 1 | 7,415 passed, 0 failed, 87 skipped (the same reasons as at 514bab7); 7,502 collected, as on the Mac; its wrapper did not capture pytest's exit code | 30 min 34 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
 
 cdexp: `stable-20261213b` (04bf731db53c68dd483b4140fb55ad6607e10074), a new pairing: cdexp's Outlook mail fix (from
