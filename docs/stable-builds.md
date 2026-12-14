@@ -107,7 +107,12 @@ only drops entries for Python below 3.11 (the venv is 3.14), no MCP lock changes
 (0.1.1.dev0+g12cb3eec), mcp `uv sync --frozen`, both trees clean; doctor 23 ok, 2 missing (aws, gcloud), 0 warnings;
 registration unchanged, Connected; one server process after the restart; server_info cdexp 12cb3eec and mcp_server {tag
 mcp-stable-20261214, commit 3218f4d9, dirty false}; an export from the linux-ext4 fixture verified, 2 of 2 (SHA-256 and
-the provenance's SHA-384 recomputed equal), folders 0700 and files 0600.
+the provenance's SHA-384 recomputed equal), folders 0700 and files 0600. Windows 11 ARM64 (RTX, the owner's pop-up
+there, after both tier-2 passes): both tags good against its own trusted signers file; both checkouts detached at the
+tags, clean; cdexp from the lock with hashes, mcp `uv sync --frozen`; the old servers stopped by executable path, the
+client restarting the server by itself; doctor exit 0 (20 ok, 2 missing, 0 warnings, 3 not on this platform);
+server_info cdexp 12cb3eec and mcp_server {tag mcp-stable-20261214, commit 3218f4d9, dirty false}; an export from the
+win-traps fixture verified, 1 of 1 (the same SHA-256 as at the 20261213b deploy). The fleet is on this pair.
 
 ### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
 
