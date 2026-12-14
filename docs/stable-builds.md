@@ -92,7 +92,7 @@ where_columns_filled, the hashed into_images gate on diff-root-images) and a gua
 | macOS (this Mac, cdexp pinned at 04bf731d, the checkout clean at 514bab7, its own `--basetemp`) | 1 | 7,413 passed, 0 failed, 39 skipped | 11 min 44 s |
 | Windows 11 x64 (a fresh worktree at 514bab7 after `uv sync --frozen` and the cdexp test checkout at stable-20261213b, porcelain empty before and after; `--basetemp` an absent child of a private runs folder; both commits in the report header) | 1 | 7,365 passed, 0 failed, 87 skipped (the same 15 groups as mcp-stable-20261213's); 7,452 collected, as on the Mac | 27 min 14 s |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout clean at 04bf731d; `--basetemp` absent under a 0700 parent, removed after; both commits in the report header) | 2 | 7,406 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 57 s |
 
 ### mcp-stable-20261213: da45328 (named 2026-12-13)
 
