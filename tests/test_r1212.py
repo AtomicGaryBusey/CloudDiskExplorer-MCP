@@ -911,3 +911,60 @@ def test_clock_windows_are_capped(monkeypatch):
     assert out["affected_windows"] == [{k: W1[k] for k in ("from", "until", "clock_moved_seconds")}]
     assert out["affected_windows_left_out"] == 1
     assert srv._clock_windows("evtx", {"affected_windows": [W1]}) == {}
+
+
+# -- round r1214, items 9 and 10: a diff whose sides are reversed, or not swapped on likely_older, says so first --------
+
+def _diff_job(monkeypatch, order, features=()):
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        if segments == ("info",):
+            return {"features": list(features)}, {}
+        return {"analysis": "diff", "total": 0, "offset": int(params["offset"]), "columns": [], "rows": [],
+                "summary": {"sides_order": order}}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+OPTS_DIFF = {"other_disk": "b", "other_volume": "1"}
+
+
+@_pytest.mark.parametrize("options, order, features, note, value", [
+    (OPTS_DIFF, {"older": "B", "swapped": False}, (), "SIDES_REVERSED_NOTE", True),
+    ({**OPTS_DIFF, "older_first": True}, {"older": None, "likely_older": "B", "swapped": False},
+     ("diff-older-first-likely",), "SIDES_NOT_SWAPPED_NOTE", "likely"),
+    ({**OPTS_DIFF, "older_first": True}, {"older": None, "likely_older": "B", "swapped": False}, (), None, None),
+    (OPTS_DIFF, {"older": "A", "swapped": False}, (), None, None),  # already in order
+    ({**OPTS_DIFF, "older_first": True}, {"older": "A", "swapped": True}, (), None, None),  # swapped as asked
+    (OPTS_DIFF, {"older": None, "likely_older": "B", "swapped": False}, ("diff-older-first-likely",), None, None),
+    ({**OPTS_DIFF, "older_first": "likely"}, {"older": "B", "swapped": False}, (), None, None),  # asked already
+])
+async def test_a_diff_in_the_wrong_order_says_so_first(call, monkeypatch, options, order, features, note, value):
+    _diff_job(monkeypatch, order, features)
+    srv._remember_run("1-1", "a", "1", "diff", options)
+    page = await call("cdexp_job_results", job_id="1-1")
+    out = await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "diff",
+                               "result": {"rows": 0}})
+    for got in (page, out):
+        if note is None:
+            assert "older_first_call" not in got and "sides_reversed_note" not in got
+            continue
+        assert got["sides_reversed_note"] == getattr(srv, note)
+        assert got["older_first_call"]["arguments"] == {"disk": "a", "volume": "1", "kind": "diff",
+                                                        "options": {**options, "older_first": value}}
+    if note:
+        assert [k for k in page if k != "_untrusted"][0] == "sides_reversed_note"
+
+
+async def test_a_diff_started_elsewhere_gets_no_rerun(call, monkeypatch):
+    _diff_job(monkeypatch, {"older": "B", "swapped": False})
+    assert "older_first_call" not in await call("cdexp_job_results", job_id="1-1")  # its options are not known
+
+
+def test_a_mail_diff_gets_no_diff_rerun():
+    import asyncio
+    srv._remember_run("1-3", "a", "1", "mail-diff", OPTS_DIFF)
+    assert asyncio.run(srv._diff_rerun("1-3", "mail-diff", {"sides_order": {"older": "B", "swapped": False}})) == {}

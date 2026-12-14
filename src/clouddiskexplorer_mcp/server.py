@@ -16501,7 +16501,7 @@ async def cdexp_run_analysis(
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP
-               + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + STORES_TOP
+               + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
                + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
@@ -16588,7 +16588,7 @@ async def cdexp_run_analysis(
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
-                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *CLOCK_WINDOWS_TOP,
+                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
                                         *STORES_TOP, *STICKY_TOP,
                                         *BURN_TOP,
                                         *ROW_COUNTS_TOP) if k in started}
@@ -18373,6 +18373,39 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
             "affected_windows_note": CLOCK_WINDOWS_NOTE}
 
 
+# Round r1214, items 9 and 10 (DL PC r1, USB r2: "added" read as "only in the older side" until a rerun; USB r2's
+# older_first: true swapped nothing where only likely_older was known). From cdexp's own summary.sides_order, for a diff
+# this server started (its options known): older B with nothing swapped and older_first not asked, or older_first true
+# meeting older null with likely_older B where cdexp declares the "likely" form. The job's own options are the call's,
+# with older_first set: no evidence.
+DIFF_RERUN_TOP = ("sides_reversed_note", "older_first_call")
+SIDES_REVERSED_NOTE = ("cdexp knows side B is the older (summary.sides_order), and this diff was run with A first: "
+                       "\"added\" here means only on the older side, and \"removed\" only on the later. "
+                       "older_first_call runs it again with the earlier side as A")
+SIDES_NOT_SWAPPED_NOTE = ("older_first: true swapped nothing: cdexp knows no order of these sides (older null), only "
+                          "its inference likely_older B, from the sides' own file times. older_first_call runs it "
+                          "again with older_first \"likely\", which swaps on that inference (say so where you rely "
+                          "on it)")
+
+
+async def _diff_rerun(job_id: str, analysis: Any, summary: Any) -> dict[str, Any]:
+    run = _runs.get(job_id)
+    order = summary.get("sides_order") if analysis == "diff" and isinstance(summary, dict) else None
+    if not run or not isinstance(order, dict):  # a swap is only on asking, and reports older A: nothing to test
+        return {}
+    disk, volume, _, options = run
+    asked = options.get("older_first")
+    if order.get("older") == "B" and not asked:
+        note, value = SIDES_REVERSED_NOTE, True
+    elif (asked is True and order.get("older") is None and order.get("likely_older") == "B"
+          and await _declared(DIFF_OLDER_LIKELY_FEATURE)):
+        note, value = SIDES_NOT_SWAPPED_NOTE, "likely"
+    else:
+        return {}
+    return {"sides_reversed_note": note, "older_first_call": {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": disk, "volume": volume, "kind": "diff", "options": {**options, "older_first": value}}}}
+
+
 def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
     verified = summary.get("verified") if analysis == "check-image" and isinstance(summary, dict) else None
     if not isinstance(verified, bool):
@@ -19098,6 +19131,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     out = {**_read_failures(job, page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **_clock_windows(analysis, page.get("summary")),
+           **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
@@ -20956,7 +20990,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
-                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP
+                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
@@ -21610,6 +21644,7 @@ async def cdexp_job_results(
         failures = {**failures, **_image_verified(page.get("analysis"), page.get("summary")),
                     **_mail_rows_lost(page.get("analysis"), page.get("summary")),
                     **_clock_windows(page.get("analysis"), page.get("summary")),
+                    **await _diff_rerun(str(job_id), page.get("analysis"), page.get("summary")),
                     **_unread_note(page.get("analysis"), page.get("summary"), forte_read=forte)}
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}

@@ -4314,6 +4314,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     address_rows where its rows were counted (`_row_counts_cache`, this generation's only); the general XP evtx offer
     keeps XP_WHERE. Round 33's test of the network pointer now expects the address where. 5 mutants, all killed after
     the test got a generation of its own (in tests it is 0, which made the key's mutant equivalent).
+  - (9, 10) A diff this server started (options known) leads (DIFF_RERUN_TOP) with `sides_reversed_note` and
+    `older_first_call` (the job's own options with older_first set) where cdexp's summary.sides_order says older B
+    and older_first was not asked (SIDES_REVERSED_NOTE: "added" means only on the older side), or where
+    older_first: true met older null with likely_older B and cdexp declares diff-older-first-likely
+    (SIDES_NOT_SWAPPED_NOTE, the call with "likely"). Never for a mail-diff, or a job started elsewhere. 7 mutants,
+    all killed, after a dead check (swapped false: cdexp swaps only on asking, then reports older A) was removed and a
+    mail-diff case added.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
