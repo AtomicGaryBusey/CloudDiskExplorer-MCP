@@ -4327,6 +4327,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     refusal already named a user's Desktop, Documents and Downloads. Three older tests (rounds 19, 22 and the
     leftovers) that held the whole refusal as one string now hold its text before "To run it anyway". 6 mutants, all
     killed.
+  - (11) The ls pointer for ext slack rows whose inode is given apart also points at an ext-deleted job still running
+    (READ_INSTEAD_RUNNING; a done job's rows first), and where none ran here gives `ext_deleted_call` (the run, no
+    options, EXT_SLACK_RUN_WHY). cdexp's job list is still asked only where this server remembers such a run. The
+    older test that expected nothing for a running job or none now expects these. 5 mutants, all killed after a case
+    with both a done and a running job was added.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

@@ -85,12 +85,30 @@ async def test_rows_with_another_files_inode_point_at_the_done_ext_deleted_job(m
 
 @pytest.mark.parametrize("rows, runs", [
     ([OWN], [("1-3", "web", "root", "ext-deleted", {}, "done")]),  # the name's own inode: nothing to weigh
-    ([SHARED], [("1-3", "web", "root", "ext-deleted", {}, "running")]),  # not done
-    ([SHARED], []),  # none ran here
+    ([SHARED], [("1-3", "web", "root", "ext-deleted", {}, "error")]),  # failed: nothing to read, nothing to offer
 ])
 async def test_no_pointer_otherwise(monkeypatch, rows, runs):
     _ext_runs(monkeypatch, runs)
     assert await srv._ext_slack_pointer("web", "root", "/tmp", rows) == {}
+
+
+async def test_a_running_ext_deleted_is_pointed_at_and_none_is_offered(monkeypatch):
+    # Round r1214, item 11: while ext-deleted runs, its rows are pointed at (they come once it is done); where none ran
+    # here, the run itself.
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "running")])
+    out = await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
+    assert out["read_instead"]["arguments"]["job_id"] == "1-3"
+    assert out["read_instead"]["why"] == srv.EXT_SLACK_WHY.format(job_id="1-3") + srv.READ_INSTEAD_RUNNING
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done"),
+                            ("1-5", "web", "root", "ext-deleted", {}, "running")])
+    out = await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
+    assert out["read_instead"]["arguments"]["job_id"] == "1-3"  # a done job's rows over a running one's
+    assert out["read_instead"]["why"] == srv.EXT_SLACK_WHY.format(job_id="1-3")
+    monkeypatch.setattr(srv, "_runs", {})  # none remembered here
+    _ext_runs(monkeypatch, [])
+    out = await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
+    assert out == {"ext_deleted_call": {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": "web", "volume": "root", "kind": "ext-deleted", "options": {}}, "why": srv.EXT_SLACK_RUN_WHY}}
 
 
 async def test_ls_carries_the_pointer(call, monkeypatch):

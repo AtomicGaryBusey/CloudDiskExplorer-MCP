@@ -6073,24 +6073,36 @@ async def _archive_pointer(disk: str, volume: str, path: str, rows: list[Any]) -
                 "disk": disk, "volume": volume, "kind": "check-archive", "options": {"path": path}}}}
 
 
+# Round r1214, item 11 (Linux 3/3 misread slack rows; read_instead fired once): the pointer also while ext-deleted runs
+# (its rows come once it is done), and where none ran here, the run itself (no options).
+EXT_SLACK_RUN_WHY = ("deleted names shown here have their inode's size, times and owner given apart (ext_recovery."
+                     "inode_fields: the last file to hold the inode, not necessarily that name's); ext-deleted weighs "
+                     "the names each inode had (likely_name, earlier_name and their bases), then read its rows with "
+                     "parent_dir this folder")
+
+
 async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
     if not any(_ext_slack_other(r) for r in rows):
         return {}
     if not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
-        return {}  # this server's memory first: no request unless one ran here
+        # this server's memory first: no request unless one ran here; none did, so the run itself
+        return {"ext_deleted_call": {"tool": "cdexp_run_analysis", "arguments": {
+            "disk": disk, "volume": volume, "kind": "ext-deleted", "options": {}}, "why": EXT_SLACK_RUN_WHY}}
     try:
         runs = await _runs_known()
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
-    done = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted") and r[5] == "done"]
+    mine = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted")]
+    done = [r for r in mine if r[5] == "done"] or [r for r in mine if r[5] == "running"]
     if not done:
         return {}
-    job_id = done[-1][0]
+    job_id, status = done[-1][0], done[-1][5]
     folder = "/" + path.strip("/") if path.strip("/") else "/"
     return {"read_instead": {"tool": "cdexp_job_results",
                              "arguments": {"job_id": job_id, "where": {"parent_dir": {"eq": folder}},
                                            "columns": EXT_SLACK_COLUMNS},
-                             "why": EXT_SLACK_WHY.format(job_id=job_id)}}
+                             "why": EXT_SLACK_WHY.format(job_id=job_id)
+                             + (READ_INSTEAD_RUNNING if status == "running" else "")}}
 
 
 def _literal_part(pattern: str) -> str:
