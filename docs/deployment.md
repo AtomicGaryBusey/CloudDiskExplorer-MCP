@@ -90,7 +90,10 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    session starts. Restart Claude Code itself after installing a helper program (unrar, PhotoRec), since the server
    inherits the PATH Claude Code was launched with. After a **first** registration (no server of that name before), `/mcp` does not
    reach it: it reconnects only servers the session already knew, so restart the session (`claude --continue` keeps
-   the conversation; Windows x64, 2026-12-04).
+   the conversation; Windows x64, 2026-12-04). Observed on the Claude desktop app's Code tab (Windows ARM64,
+   2026-12-14), and with pkill on Linux ARM64: once the old server processes are stopped by their executable's path,
+   the client starts the server again on the next call, on the new pair, with no `/mcp` needed. `server_info` (step 6)
+   is what shows which pair answered.
 6. **Check**, every time:
    - `cdexp doctor`, run as the server runs it (cdexp-stable's own cdexp, by full path), exits 0;
    - `claude mcp get clouddiskexplorer` says Connected;

@@ -104,7 +104,11 @@ and there): both tags good, re-verified just before install; the four live stabl
 cdexp-stable from the lock with hashes (0.1.1.dev0+g04bf731d), mcp-stable `uv sync --frozen`, both trees clean;
 registration unchanged, Connected; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS's dRAID maps); server_info cdexp
 04bf731d and mcp_server {tag mcp-stable-20261213b, commit 514bab76, dirty false}; an export outside AppData verified,
-1 of 1 (sha256 and sha384 as at earlier deploys).
+1 of 1 (sha256 and sha384 as at earlier deploys). Windows 11 ARM64 (RTX, the owner's pop-up there): both tags good
+against its own trusted signers file; both checkouts detached at the tags, clean; cdexp from the lock with hashes, mcp
+`uv sync --frozen`; the old servers stopped by executable path; doctor exit 0 (20 ok, 2 missing, 0 warnings, 3 not on
+this platform, as before); server_info cdexp 04bf731d and mcp_server {tag mcp-stable-20261213b, commit 514bab76, dirty
+false}; an export from the win-traps fixture verified, 1 of 1. The fleet is on this pair.
 
 ### mcp-stable-20261213: da45328 (named 2026-12-13)
 
