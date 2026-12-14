@@ -55,7 +55,8 @@ async def test_a_mail_results_page_with_an_outlook_store_points_at_the_search_in
     out = await call("cdexp_job_results", job_id="1-1")
     assert out["search_index_note"] == srv.SEARCH_INDEX_MAIL_NOTE
     out = await call("cdexp_job_results", job_id="1-1", where={"subject": "s"}, columns=["subject"])
-    assert out["search_index_note"] == srv.SEARCH_INDEX_MAIL_NOTE  # the store column left out still counts
+    # The store column left out still counts; round r1214: given whole above, so this where's first page names it.
+    assert out["search_index_note"] == srv.NOTE_GIVEN_ON_JOB
     assert "search_index_note" not in await call("cdexp_job_results", job_id="1-1", offset=1)
     _job(monkeypatch, MAIL, "mail", [])
     assert "search_index_note" not in await call("cdexp_job_results", job_id="1-1")

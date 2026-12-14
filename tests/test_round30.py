@@ -207,9 +207,11 @@ async def test_drive_results_first_page_says_what_only_this_job_holds(call, monk
     if volume == "2":
         srv._remember_run("1-9", "pc", "2@vss1", "google-drive", {})
         _jobs_listed(monkeypatch, [_analysis(1, "google-drive"), _analysis(9, "google-drive", volume="2@vss1")])
-    for out in (await call("cdexp_job_results", job_id="1-1"),
-                await call("cdexp_job_results", job_id="1-1", columns=["event"], where={"event": "x"})):
-        assert out["drive_both_note"] == srv.DRIVE_BOTH_NOTE and out["drive_only_here"] == only
+    for n, out in enumerate((await call("cdexp_job_results", job_id="1-1"),
+                             await call("cdexp_job_results", job_id="1-1", columns=["event"], where={"event": "x"}))):
+        # Round r1214: a where's first page names a note the plain first page gave whole.
+        assert out["drive_both_note"] == (srv.DRIVE_BOTH_NOTE if n == 0 else srv.NOTE_GIVEN_ON_JOB)
+        assert out["drive_only_here"] == only
     later = await call("cdexp_job_results", job_id="1-1", offset=1)
     assert "drive_both_note" not in later and "drive_only_here" not in later
     assert (await srv._finished(_done("google-drive", volume=volume)))["drive_only_here"] == only

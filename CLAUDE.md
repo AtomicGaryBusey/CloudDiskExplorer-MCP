@@ -4278,6 +4278,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (4) COLUMN_ALIASES: text-logs path as file, evtx message as decoded, lnk lnk_path as lnk and target as
     target_path, jumplists target as target_path, prefetch pf as file (a bare lnk path stays COLUMN_HINTS': it could
     mean either). A test reads each target from cdexp's ops.py column lists. 6 mutants, all killed.
+  - (1, notes) A long note already given on a job is named (NOTE_GIVEN_ON_JOB) on any later page but a plain first
+    page: offset 0 with no where, distinct, count_only or columns_only (NOTES_WHOLE_ON), which still gives every note
+    whole; the pointer says so. USB r3's new wheres at offset 0 had each repeated 1.5 KB of notes. Notes about the call
+    itself are never named, at any offset (CALL_NOTE_PREFIXES: where_, offset_, past_end, skipped_, rows_not_read; and
+    *_dropped_note): a new where needs its own diagnostics (the first suite met them in rounds 19's and 33's tests).
+    Three older tests that expected a job's note whole again on a where's first page now expect the pointer. 8 mutants,
+    all killed, after a test-selection slip (a test named "note", run with -k "notes") was fixed and a tool-level check
+    that accepted a missing note was made to require the pointer.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

@@ -142,6 +142,12 @@ async def test_a_job_results_call_names_a_note_given_on_an_earlier_page(call, mo
     second = await call("cdexp_job_results", job_id="1-1", limit=1, offset=1)
     long_notes = [k for k, v in first.items() if k.endswith("_note") and isinstance(v, str) and len(v) >= srv.ONCE_MIN]
     assert long_notes and all(second.get(k) in (srv.NOTE_GIVEN_ON_JOB, None) for k in long_notes)
+    # Round r1214, item 1: a where at offset 0 names them too; a plain offset-0 page gives them whole.
+    where = await call("cdexp_job_results", job_id="1-1", limit=1, where={"kind": {"eq": "article"}})
+    named = [k for k in long_notes if where.get(k) == srv.NOTE_GIVEN_ON_JOB]
+    assert named and all(where.get(k) in (srv.NOTE_GIVEN_ON_JOB, None) for k in long_notes)
+    plain = await call("cdexp_job_results", job_id="1-1", limit=1)
+    assert all(plain[k] == first[k] for k in long_notes)
 
 
 # -- item 10: cdexp's "`carve`" gets this server's words ------------------------------------------------------------------
@@ -825,3 +831,26 @@ def test_r1214_aliases_name_cdexps_own_columns():
                     for m in re.finditer(rf"^{name} = (\[[^\]]*\])", source, re.M))
         assert found, (analysis, read)
         assert srv.COLUMN_ALIASES[analysis][asked] == read
+
+
+# -- round r1214, item 1: a new where at offset 0 does not give the job's long notes whole again ------------------------
+
+@_pytest.mark.parametrize("asked", [{"where": {"a": 1}}, {"distinct": "a"}, {"count_only": True},
+                                    {"columns_only": True}])
+def test_a_new_where_at_offset_0_names_notes_already_given(asked):
+    note = "n" * srv.ONCE_MIN
+    page = {"narrow_note": note}
+    assert srv._job_notes_once("1-5", 0, page, asked)["narrow_note"] == note  # first sight: whole
+    assert srv._job_notes_once("1-5", 0, page, asked)["narrow_note"] == srv.NOTE_GIVEN_ON_JOB  # again: named
+    assert srv._job_notes_once("1-5", 0, page, {**asked, **{k: None for k in asked}})["narrow_note"] == note  # plain
+    assert srv._job_notes_once("1-5", 0, page, {"where": None, "limit": 5})["narrow_note"] == note  # still plain
+
+
+@_pytest.mark.parametrize("key", ["where_note", "offset_where_note", "past_end_note", "skipped_note",
+                                  "rows_not_read_note", "burn_files_dropped_note"])
+def test_notes_about_the_call_are_never_named(key):
+    note = "n" * srv.ONCE_MIN
+    for offset in (0, 0, 50):  # given before, a where's page and a later page alike
+        assert srv._job_notes_once("1-7", offset, {key: note}, {"where": {"a": 1}})[key] == note
+    assert srv._job_notes_once("1-7", 50, {"columns_note": note})["columns_note"] == note  # a job note: first sight
+    assert srv._job_notes_once("1-7", 50, {"columns_note": note})["columns_note"] == srv.NOTE_GIVEN_ON_JOB

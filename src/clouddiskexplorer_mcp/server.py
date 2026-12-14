@@ -441,7 +441,7 @@ def cdexp_errors(fn):
                     result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}), **beside,
                               **result}
             if fn.__name__ == "cdexp_job_results" and outer:
-                result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result)
+                result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result, kwargs)
             return _once(result)
         except CdexpApiError as exc:
             if exc.code not in LEARN_SKIPPED:
@@ -532,18 +532,26 @@ ONCE_SKIP = frozenset({"rows", "rows_here"})
 # noise, mail, the sides' order) on every page, crowding out rows (USB r1 and r3). A top-level note of ONCE_MIN
 # characters or more that a page of the same job already gave whole is named in a few words on later pages; offset 0
 # always gives every note whole, so reading the first page again recovers it. Kept per job (by its digest), bounded.
-NOTE_GIVEN_ON_JOB = "given whole on an earlier page of this job (cdexp_job_results at offset 0 gives it again)"
+# Round r1214, item 1: agents went back to offset 0 with a new where, and every note came whole again (USB r3: 1.5 KB a
+# page). Only a plain first page (offset 0 with no where, distinct, count_only or columns_only) gives them whole always.
+NOTE_GIVEN_ON_JOB = ("given whole on an earlier page of this job (cdexp_job_results at offset 0 with no where, distinct, "
+                     "count_only or columns_only gives it again)")
+NOTES_WHOLE_ON = ("where", "distinct", "count_only", "columns_only")
+# Notes about the call itself, not the job (what this where matched, dropped or skipped, where an offset landed): a new
+# call needs them whole, so they are never named (the r1214 change met them in rounds 19's and 33's tests).
+CALL_NOTE_PREFIXES = ("where_", "offset_", "past_end", "skipped_", "rows_not_read")
 _job_notes_given: dict[tuple[str, str], set[str]] = {}  # (job_id, key) -> digests given
 JOB_NOTES_KEPT = 4096
 
 
-def _job_notes_once(job_id: Any, offset: Any, result: Any) -> Any:
+def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any] | None = None) -> Any:
     if not isinstance(result, dict) or not isinstance(job_id, str):
         return result
-    first = not offset
+    first = not offset and not any((asked or {}).get(k) for k in NOTES_WHOLE_ON)
     out = {}
     for key, value in result.items():
-        if isinstance(key, str) and key.endswith("_note") and isinstance(value, str) and len(value) >= ONCE_MIN:
+        if (isinstance(key, str) and key.endswith("_note") and isinstance(value, str) and len(value) >= ONCE_MIN
+                and not key.startswith(CALL_NOTE_PREFIXES) and not key.endswith("_dropped_note")):
             digest = hashlib.sha256(value.encode()).hexdigest()
             given = _job_notes_given.setdefault((job_id, key), set())
             if digest in given and not first:

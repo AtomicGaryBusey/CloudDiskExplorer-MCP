@@ -213,8 +213,11 @@ async def test_sticky_rows_say_they_are_the_notes_own_words(call, monkeypatch):
     _job(monkeypatch, [STICKY_ROW], "sticky-notes", ["sticky-notes"], FsVolume("ntfs"))
     out = await srv._finished(_done("sticky-notes"))
     assert out["rows_here"] == [STICKY_ROW] and out["sticky_note"] == srv.STICKY_ROWS_NOTE
-    for kwargs in ({}, {"columns": ["text", "created"]}, {"offset": 0, "where": {"text": EVIDENCE}}):
+    for kwargs in ({}, {"columns": ["text", "created"]}):
         assert (await call("cdexp_job_results", job_id="1-1", **kwargs))["sticky_note"] == srv.STICKY_ROWS_NOTE
+    # Round r1214: a where's first page names it once a page gave it whole.
+    where = await call("cdexp_job_results", job_id="1-1", offset=0, where={"text": EVIDENCE})
+    assert where["sticky_note"] == srv.NOTE_GIVEN_ON_JOB
     for words in ("own content", "as its user wrote it", "id_time", "a finding to report, with its times"):
         assert words in srv.STICKY_ROWS_NOTE, words
     assert EVIDENCE not in srv.STICKY_ROWS_NOTE
