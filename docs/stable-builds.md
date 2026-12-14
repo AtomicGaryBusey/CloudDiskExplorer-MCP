@@ -77,6 +77,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
+
+cdexp: `stable-20261213b` (04bf731db53c68dd483b4140fb55ad6607e10074), a new pairing: cdexp's Outlook mail fix (from
+f7d61f42 to before 04bf731d, mail dropped every live message of a PST or OST read by libpff; every named stable up to
+stable-20261213 has it), PST version 23's encrypted unused space, and diff-root's image sizes (f8def56e). Named at the
+owner's choice by pop-up. Since mcp-stable-20261213: round r1212's last server items (doc-meta's by_content call, the
+Prefetch and archive pointers, check-image's verdict first, zone_changed, truncated_by, explorer's user and key,
+where_columns_filled, the hashed into_images gate on diff-root-images) and a guard that counts a mail job's
+"PATH: None" notes (mail_rows_lost_notes). The two commits after 514bab7 change docs/stable-builds.md only.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 04bf731d, the checkout clean at 514bab7, its own `--basetemp`) | 1 | 7,413 passed, 0 failed, 39 skipped | 11 min 44 s |
+| Windows 11 x64 (a fresh worktree at 514bab7 after `uv sync --frozen` and the cdexp test checkout at stable-20261213b, porcelain empty before and after; `--basetemp` an absent child of a private runs folder; both commits in the report header) | 1 | 7,365 passed, 0 failed, 87 skipped (the same 15 groups as mcp-stable-20261213's); 7,452 collected, as on the Mac | 27 min 14 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261213: da45328 (named 2026-12-13)
 
 cdexp: `stable-20261213` (126445a53b3419d1e260db885c7fb9ae2ef1a7e1), a new pairing carrying all of round r1212's cdexp
