@@ -3341,9 +3341,13 @@ NEXT_WHY = {
                      "files too (it checks their first bytes), and lists each capture's conversations, with the "
                      "Ethernet addresses and user agents in them, and the names in them (DNS, HTTP hosts, TLS server "
                      "names); no path is needed"),
+    # Round r1214, item 2: two runs declined it because dpkg.log's last write predated the incident ("nothing was
+    # installed then"), and lost a program installed by hand earlier. The records are a history, whenever written.
     "packages": ("this Linux volume holds dpkg's or rpm's package records (or dpkg's and apt's logs): packages lists "
                  "what is installed, and when each package was installed, upgraded or removed, with apt's command "
-                 "line and who asked"),
+                 "line and who asked, and counts the installs typed by hand (summary.installs_by_hand). It covers the "
+                 "system's whole history, so it is worth running even where the logs' last write is older than the "
+                 "events in question: a program installed by hand before them is listed too"),
     # Round 30, item 7: on the XP laptop neither ran in rounds 28-30 (triage named both in prose). Offered from triage
     # where the volume has no Vista-or-later logs and holds what each reads, with no options.
     "evtx-evt": ("this volume has no Vista-or-later event logs, and holds Windows XP's .evt logs in "
@@ -12606,7 +12610,7 @@ TRIAGE_DELETED = {
 TRIAGE_PCAP = ("pcap (packet captures on this volume: each one's conversations and the DNS, HTTP and TLS names in "
                "them)")
 TRIAGE_PACKAGES = ("packages (dpkg, apt and rpm: what is installed, and when each package was installed, upgraded "
-                   "or removed, with apt's command line and who asked)")
+                   "or removed, with apt's command line and who asked; the installs typed by hand, at any time)")
 TRIAGE_LINUX_NEWER = (
     ("persistence-linux", "persistence (what starts by itself: cron, anacron and at jobs, systemd units and drop-ins, "
                           "init and upstart scripts, rc.local, ld.so.preload, SSH authorized keys; each with its "
@@ -17500,14 +17504,19 @@ EXECUTION_DEFAULT_NOTE = (
 # read as the other kind's nearest column, where the job has that one, and the page says so (columns_read_as).
 COLUMN_ALIASES: dict[str, dict[str, str]] = {
     "jumplists": {"lnk": "jumplist", "app": "application", "time": "last_access", "entry_time": "last_access",
-                  "entry_modified": "last_access", "lnk_modified": "last_access", "lnk_accessed": "last_access"},
-    "lnk": {"jumplist": "lnk", "last_access": "lnk_modified", "time": "lnk_modified", "entry_time": "lnk_modified"},
+                  "entry_modified": "last_access", "lnk_modified": "last_access", "lnk_accessed": "last_access",
+                  "target": "target_path"},  # round r1214, item 4
+    # Round r1214, item 4 (lnk_path and target asked, cdexp's ops.LNK_COLUMNS). A bare path stays a COLUMN_HINTS
+    # entry: it could mean the .lnk file or its target.
+    "lnk": {"jumplist": "lnk", "last_access": "lnk_modified", "time": "lnk_modified", "entry_time": "lnk_modified",
+            "lnk_path": "lnk", "target": "target_path"},
     # Round r1110, item 5: names agents asked other kinds for, each a lost call (cdexp's ops.EVTX_COLUMNS,
     # MAIL_COLUMNS, BROWSER_COLUMNS).
-    "evtx": {"time": "time_created"},  # review of the r1110 change: "log" could mean file or channel, so none
+    "evtx": {"time": "time_created", "message": "decoded"},  # "log" could mean file or channel, so none; round r1214
+    "text-logs": {"path": "file"},  # round r1214, item 4 (cdexp's ops.TEXT_LOG_COLUMNS)
     "mail": {"preview": "body_preview", "attachment_names": "attachments"},
     "browser-history": {"file": "database", "visit_time": "time"},  # round r1110b, item 7
-    "prefetch": {"previous_runs": "run_times"},  # round r1110b, item 7 (cdexp's ops.PREFETCH_COLUMNS)
+    "prefetch": {"previous_runs": "run_times", "pf": "file"},  # round r1110b, item 7; r1214, item 4 (PREFETCH_COLUMNS)
 }
 COLUMNS_READ_AS_NOTE = ("lnk and jumplists name some columns differently: the names in columns_read_as were read as "
                         "this job's columns beside them. They are not the same fields: jumplists' last_access is the "

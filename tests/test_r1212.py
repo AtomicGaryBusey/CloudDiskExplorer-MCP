@@ -301,10 +301,12 @@ def test_clock_changes_help_names_cdexps_windows_and_pairs():
 @_pytest.mark.parametrize("where", [None, {"target_path": {"contains": "x"}}])
 async def test_unknown_columns_lead_the_page(call, monkeypatch, where):
     _job(monkeypatch, [{"lnk": "/a.lnk", "target_path": "C:\\x", "user": "u"}], "lnk", ["lnk"])
-    out = await call("cdexp_job_results", job_id="1-1", columns=["lnk", "lnk_path", "target"],
+    # Names no alias reads (round r1214 made target an alias of target_path; lnk_path is not read as lnk while lnk
+    # itself is asked for).
+    out = await call("cdexp_job_results", job_id="1-1", columns=["lnk", "lnk_path", "local_path"],
                      **({"where": where} if where else {}))
     keys = list(out)
-    assert out["columns_unknown"] == ["lnk_path", "target"]
+    assert out["columns_unknown"] == ["lnk_path", "local_path"]
     assert keys.index("columns_unknown") < keys.index("total") and keys.index("columns_unknown") < keys.index("rows")
 
 
@@ -788,3 +790,38 @@ async def test_mail_notes_of_none_say_rows_were_lost(call, monkeypatch, notes, l
 
 def test_only_mail_counts_none_notes():
     assert srv._mail_rows_lost("text-logs", {"notes": ["/x: None"]}) == {}
+
+
+# -- round r1214, item 2: the packages offer says it covers the whole history ------------------------------------------
+
+def test_the_packages_offer_says_it_covers_the_whole_history():
+    why = srv.NEXT_WHY["packages"]
+    assert "installs_by_hand" in why and "whole history" in why and "older than the events" in why
+    assert "by hand" in srv.TRIAGE_PACKAGES
+
+
+# -- round r1214, item 4: more names agents asked for, read as the kind's own -----------------------------------------
+
+NEW_ALIASES = [("text-logs", "path", "file"), ("evtx", "message", "decoded"), ("lnk", "lnk_path", "lnk"),
+               ("lnk", "target", "target_path"), ("jumplists", "target", "target_path"), ("prefetch", "pf", "file")]
+
+
+@_pytest.mark.parametrize("analysis, asked, read", NEW_ALIASES)
+async def test_r1214_names_are_read_as_the_kinds_own(call, monkeypatch, analysis, asked, read):
+    from test_r1110 import _job
+    _job(monkeypatch, [{read: "x", "other": 1}], analysis, [analysis])
+    out = await call("cdexp_job_results", job_id="1-1", columns=[asked])
+    assert out["columns_read_as"] == {asked: read} and out["rows"] == [{read: "x"}]
+
+
+def test_r1214_aliases_name_cdexps_own_columns():
+    import re
+    from conftest import CDEXP_SRC
+    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    lists = {"text-logs": "TEXT_LOG_COLUMNS", "evtx": "EVTX_COLUMNS", "lnk": "LINK_COLUMNS|LNK_COLUMNS",
+             "jumplists": "LINK_COLUMNS", "prefetch": "PREFETCH_COLUMNS"}
+    for analysis, asked, read in NEW_ALIASES:
+        found = any(f'"{read}"' in m.group(1) for name in lists[analysis].split("|")
+                    for m in re.finditer(rf"^{name} = (\[[^\]]*\])", source, re.M))
+        assert found, (analysis, read)
+        assert srv.COLUMN_ALIASES[analysis][asked] == read

@@ -4264,6 +4264,20 @@ before relying on it. When it was created, it matched an independent `ast` count
     started result (MAIL_ROWS_LOST_TOP): its rows are not the store's whole contents. On a fixed cdexp no code path
     writes one (cdexp's answer), so there it is a new bug to report. Counted, never echoed; `_fold_notes` unchanged.
     6 mutants, all killed, after a redundant \Z (beside fullmatch) was removed.
+- **Round r1214 (2026-12-14)** (the deployed pair: mcp-stable-20261213b, 514bab7, with cdexp stable-20261213b, 04bf731d,
+  from `cdexp-pin/04bf731d` with its readers, opus-5-5; scored in `~/CloudDiskExplorer-evaldata/scores/r1214/`): asked
+  94.2% (24.5 in each run; r1212 100%), 24 of 26 at 3/3, unasked 1.83, 0 leaks, 0 hallucinations, 0 hash slips,
+  next_calls 45 of 59, 34.2 minutes a set. The two lost rows look like variance: eggdrop (two runs declined packages as
+  "nothing installed during the attack", one listed 2 of 19 manual installs) and the shadow copy's Drive MD5s (read,
+  not reported). Outlook: the DL PC's OST now gives its 14 live messages, no "PATH: None" notes, mail_rows_lost_notes
+  never fired. Section 4b went to CDE (5360b1aa, 6c491bb5, 016d8cbc, 80553f2e since). The owner picked (by pop-up)
+  section 4a items 1, 2, 4 and 5:
+  - (2) NEXT_WHY packages and TRIAGE_PACKAGES say it covers the system's whole history, installs typed by hand
+    included (summary.installs_by_hand), worth running even where the logs' last write predates the events. 2 mutants,
+    both killed.
+  - (4) COLUMN_ALIASES: text-logs path as file, evtx message as decoded, lnk lnk_path as lnk and target as
+    target_path, jumplists target as target_path, prefetch pf as file (a bare lnk path stays COLUMN_HINTS': it could
+    mean either). A test reads each target from cdexp's ops.py column lists. 6 mutants, all killed.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
