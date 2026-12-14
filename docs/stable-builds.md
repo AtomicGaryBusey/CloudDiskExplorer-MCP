@@ -104,7 +104,9 @@ files 0600. Windows 11 x64 (the owner's pop-up there): both tags good, re-verifi
 stable processes stopped (none left); cdexp-stable from the lock with hashes (0.1.1.dev0+g126445a5), mcp-stable
 `uv sync --frozen`, both trees clean; registration unchanged, Connected; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS's
 dRAID maps); server_info cdexp 126445a5 and mcp_server {tag mcp-stable-20261213, commit da45328, dirty false}; an export
-outside AppData verified, 1 of 1 (sha256 and sha384 as at earlier deploys).
+outside AppData verified, 1 of 1 (sha256 and sha384 as at earlier deploys). Windows 11 ARM64 (RTX): not deployed, the
+owner's choice by pop-up there after its tier 2 passed: wait for the pair with cdexp's Outlook mail fix (04bf731d; every
+named stable to this one drops a PST's or OST's live messages); RTX stays on the stable-20261212 pair.
 
 ### mcp-stable-20261212: d639f63 (named 2026-12-12)
 
