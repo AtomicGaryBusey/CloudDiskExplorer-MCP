@@ -24,6 +24,7 @@ import getpass
 import hashlib
 import heapq
 import importlib.metadata
+import inspect
 import json
 import os
 import stat
@@ -442,6 +443,8 @@ def cdexp_errors(fn):
                               **result}
             if fn.__name__ == "cdexp_job_results" and outer:
                 result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result, kwargs)
+            if fn.__name__ in ("cdexp_find", "cdexp_ls") and outer:
+                result = _entry_offsets(fn, kwargs, result)
             return _once(result)
         except CdexpApiError as exc:
             if exc.code not in LEARN_SKIPPED:
@@ -542,6 +545,39 @@ NOTES_WHOLE_ON = ("where", "distinct", "count_only", "columns_only")
 CALL_NOTE_PREFIXES = ("where_", "offset_", "past_end", "skipped_", "rows_not_read", "read_bodies")  # the page's rows
 _job_notes_given: dict[tuple[str, str], set[str]] = {}  # (job_id, key) -> digests given
 JOB_NOTES_KEPT = 4096
+
+
+# Round r1214, item 7 (HC r3 item 3): find's offset 268 from an unfiltered call, reused with exclude, skipped entries
+# with no word. The next_offset each find or ls page gave is kept by its filter (its arguments less those that only
+# shape the page); an offset another filter's page gave, and this one's never did,
+# gets SKIPPED_ENTRIES_NOTE and the same call from offset 0. An offset no page gave is the agent's own: nothing said.
+PAGE_ONLY_ARGS = frozenset({"offset", "limit", "full", "fields", "rows_as", "count_only"})
+SKIPPED_ENTRIES_NOTE = ("offset {offset} was the next_offset of a page with other filters: these filters' matches are "
+                        "counted apart, so the ones before it were skipped. from_start_call reads them from the start")
+_entry_pages: dict[tuple[str, Any, Any, str], set[int]] = {}
+ENTRY_PAGES_KEPT = 1024
+
+
+def _entry_offsets(fn: Any, kwargs: dict[str, Any], result: Any) -> Any:
+    if not isinstance(result, dict):
+        return result
+    defaults = {k: p.default for k, p in inspect.signature(fn).parameters.items()}
+    # The tool's defaults are filled in before this wrapper sees the call, so a default given aloud is the same filter.
+    filters = {k: v for k, v in kwargs.items() if k not in PAGE_ONLY_ARGS and k not in ("disk", "volume")}
+    key = (fn.__name__, kwargs.get("disk"), kwargs.get("volume"), json.dumps(filters, sort_keys=True, default=str))
+    offset = kwargs.get("offset")
+    if isinstance(offset, int) and not isinstance(offset, bool) and offset > 0 \
+            and offset not in _entry_pages.get(key, ()) \
+            and any(k[:3] == key[:3] and k != key and offset in given for k, given in _entry_pages.items()):
+        given = {k: v for k, v in kwargs.items()
+                 if defaults.get(k, inspect.Parameter.empty) is inspect.Parameter.empty or v != defaults[k]}
+        result = {"skipped_entries_note": SKIPPED_ENTRIES_NOTE.format(offset=offset),
+                  "from_start_call": {"tool": fn.__name__, "arguments": {**given, "offset": 0}}, **result}
+    if isinstance(result.get("next_offset"), int):
+        _entry_pages.setdefault(key, set()).add(result["next_offset"])
+        while len(_entry_pages) > ENTRY_PAGES_KEPT:
+            del _entry_pages[next(iter(_entry_pages))]
+    return result
 
 
 def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any] | None = None) -> Any:

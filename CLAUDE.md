@@ -4332,6 +4332,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     options, EXT_SLACK_RUN_WHY). cdexp's job list is still asked only where this server remembers such a run. The
     older test that expected nothing for a running job or none now expects these. 5 mutants, all killed after a case
     with both a done and a running job was added.
+  - (7) find and ls keep each next_offset their pages gave by filter (`_entry_pages`: the tool, disk, volume and the
+    arguments less PAGE_ONLY_ARGS; the tool's defaults are filled in before the wrapper, so a default given aloud is
+    the same filter). An offset another filter's page gave, and this filter's never did, leads the page with
+    SKIPPED_ENTRIES_NOTE and `from_start_call` (the call from offset 0, arguments at their defaults left out); an
+    offset no page gave is the agent's own and says nothing (HC r3: an unfiltered offset reused with exclude). 6
+    mutants, all killed, after a dead check (dropping defaults from the key) was removed and two cases added.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,
