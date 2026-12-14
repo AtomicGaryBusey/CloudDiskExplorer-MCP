@@ -94,6 +94,13 @@ where_columns_filled, the hashed into_images gate on diff-root-images) and a gua
 | Windows 11 ARM64 | 2 | (pending) | |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout clean at 04bf731d; `--basetemp` absent under a 0700 parent, removed after; both commits in the report header) | 2 | 7,406 passed, 0 failed, 46 skipped (all Windows- or macOS-only); both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 57 s |
 
+Deployed: Linux ARM64 (ZGX, the owner's pop-up there, the restart by pkill included; no newer stable tag since the
+approval): both tags good (04bf731d, 514bab76); no lock changes; cdexp from the lock with hashes
+(0.1.1.dev0+g04bf731d), mcp `uv sync --frozen`, both trees clean; doctor 23 ok, 2 missing (aws, gcloud), 0 warnings;
+registration unchanged, Connected; one server process after the restart; server_info cdexp 04bf731d and mcp_server {tag
+mcp-stable-20261213b, commit 514bab76, dirty false}; an export from the linux-ext4 fixture verified, 2 of 2 (SHA-256
+and the provenance's SHA-384 recomputed equal), folders 0700 and files 0600.
+
 ### mcp-stable-20261213: da45328 (named 2026-12-13)
 
 cdexp: `stable-20261213` (126445a53b3419d1e260db885c7fb9ae2ef1a7e1), a new pairing carrying all of round r1212's cdexp
