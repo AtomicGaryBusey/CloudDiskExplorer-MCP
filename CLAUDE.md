@@ -4298,6 +4298,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     Not built, decided: a call per store, which would carry each row's store path (evidence) into its arguments, as
     no call here does. read_bodies' notes describe the page's rows, so `read_bodies` joins CALL_NOTE_PREFIXES (never
     named once per job). 5 mutants, all killed, after a dead check (two stores, implied by a repeat) was removed.
+  - (1, pages) A find or ls page stopped at the budget, given as objects, adds ENTRIES_TABLE_SENTENCE (rows_as
+    "table" names each field once a page) to its stopped_note; a table page does not. Not built, decided: the compact
+    default fields the score asked for (path, kind, size, mtime, deleted): entries are already BRIEF_FIELDS, and
+    leaving out ref (a deleted file's @N) or btime (evidence) would buy some ten entries a page. 5 mutants, all killed
+    after the ls paths got table cases.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

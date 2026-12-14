@@ -320,7 +320,10 @@ async def test_find_says_when_the_page_budget_stopped_it(call, monkeypatch):
     _find(monkeypatch, [{"path": f"/d/{LONG}{i}", "kind": "file", "name": f"{LONG}{i}"} for i in range(300)])
     out = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=300)
     assert out["stopped"] == "page_budget" and out["next_offset"] == len(out["entries"]) < 300
-    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300)
+    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300) + srv.ENTRIES_TABLE_SENTENCE
+    # Round r1214, item 1: a table page is told nothing of the table it already is.
+    table = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=300, rows_as="table")
+    assert table["stopped"] == "page_budget" and srv.ENTRIES_TABLE_SENTENCE not in table["stopped_note"]
     small = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=5)
     assert "stopped" not in small and small["next_offset"] == 5
     last = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=10, offset=295)
@@ -349,7 +352,7 @@ async def test_ls_says_when_the_page_budget_stopped_it(call, monkeypatch):
     _ls(monkeypatch, rows)
     out = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=300)
     assert out["stopped"] == "page_budget" and out["next_offset"] == len(out["entries"]) < 300
-    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300)
+    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300) + srv.ENTRIES_TABLE_SENTENCE
     assert "stopped" not in await call("cdexp_ls", disk="web", volume="2", path="/d", limit=5)
     last = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=295)
     assert "stopped" not in last and len(last["entries"]) == 5  # fewer than limit, but every one left
@@ -357,9 +360,14 @@ async def test_ls_says_when_the_page_budget_stopped_it(call, monkeypatch):
     _ls(monkeypatch, deleted)
     out = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=300, deleted="only")
     assert out["stopped"] == "page_budget"
-    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300)
+    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300) + srv.ENTRIES_TABLE_SENTENCE
     out = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=295, deleted="only")
     assert "stopped" not in out and len(out["entries"]) == 5
+    # Round r1214, item 1: a table page (either ls path) is told nothing of the table it already is.
+    for deleted_ in ("only", "include"):
+        _ls(monkeypatch, deleted if deleted_ == "only" else rows)
+        table = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=300, deleted=deleted_, rows_as="table")
+        assert table["stopped"] == "page_budget" and srv.ENTRIES_TABLE_SENTENCE not in table["stopped_note"]
 
 
 def test_budget_stop_only_when_fewer_were_shown_than_asked():

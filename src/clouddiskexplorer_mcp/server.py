@@ -2256,11 +2256,19 @@ ENTRIES_BUDGET_STOP_NOTE = ("stopped at the page budget (about 40 KB): this page
                             "wanted) fit more entries on a page")
 
 
-def _budget_stop(shown: int, asked: int) -> dict[str, Any]:
+# Round r1214, item 1 (find/ls pages stopped at the budget in 8 logs): rows_as "table" gives each field's name once a
+# page (job pages as a table held a median 131.5 rows against 11 as objects), said where the page was objects. The
+# compact default fields the score asked for were not built: the entries are already a short summary (BRIEF_FIELDS),
+# and leaving out ref or btime would hide evidence for some ten more entries a page.
+ENTRIES_TABLE_SENTENCE = "; rows_as \"table\" (each field named once a page) fits more again"
+
+
+def _budget_stop(shown: int, asked: int, table: bool = False) -> dict[str, Any]:
     """stopped and its note where a page of entries holds fewer than were asked for and available; {} otherwise."""
     if shown >= asked:
         return {}
-    return {"stopped": "page_budget", "stopped_note": ENTRIES_BUDGET_STOP_NOTE.format(shown=shown, asked=asked)}
+    return {"stopped": "page_budget", "stopped_note": ENTRIES_BUDGET_STOP_NOTE.format(shown=shown, asked=asked)
+            + ("" if table else ENTRIES_TABLE_SENTENCE)}
 
 
 def _page(rows: list[dict[str, Any]], offset: int, limit: int, full: bool,
@@ -2382,7 +2390,7 @@ async def cdexp_ls(
             raise ToolError(f"{path} has more than {scanned} entries, too many to scan for deleted ones; use "
                             "cdexp_find with a pattern narrow enough to match fewer than 5000")
         page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
-        stop = _budget_stop(len(page), len(rows[offset:offset + limit]))
+        stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table")
         total = len(rows)
         shown = rows[offset:offset + len(page)]  # the rows the page shows (rows holds every deleted one found)
     else:
@@ -2400,7 +2408,7 @@ async def cdexp_ls(
                 # the indexed entries and within limit, so offset + the entries returned is its next page as is.
                 rows = await _past_slack(rows, segments, path, offset)
             page = _fit_entries([_shape(r, full, fields) for r in rows[:limit]], rows_as == "table")
-            stop = _budget_stop(len(page), len(rows[:limit]))
+            stop = _budget_stop(len(page), len(rows[:limit]), rows_as == "table")
             more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
             next_offset = offset + len(page) if more else None
             # Past the end (an offset beyond the last entry) the count is not known from this page.
@@ -6302,7 +6310,7 @@ async def cdexp_find(
     if count_only:
         return result
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
-    result.update(_budget_stop(len(page), len(rows[offset:offset + limit])))  # round r1113, item 3
+    result.update(_budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table"))  # round r1113, item 3
     result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
