@@ -112,7 +112,16 @@ there, after both tier-2 passes): both tags good against its own trusted signers
 tags, clean; cdexp from the lock with hashes, mcp `uv sync --frozen`; the old servers stopped by executable path, the
 client restarting the server by itself; doctor exit 0 (20 ok, 2 missing, 0 warnings, 3 not on this platform);
 server_info cdexp 12cb3eec and mcp_server {tag mcp-stable-20261214, commit 3218f4d9, dirty false}; an export from the
-win-traps fixture verified, 1 of 1 (the same SHA-256 as at the 20261213b deploy). The fleet is on this pair.
+win-traps fixture verified, 1 of 1 (the same SHA-256 as at the 20261213b deploy). macOS (this Mac's own registration, the owner's pop-up here; it
+had stayed on mcp-stable-20261204b and stable-20261204b): both tags good against this repository's
+release/allowed_signers (fingerprint checked); both checkouts clean before and after; the five old server processes
+stopped by their executable's path, none left; cdexp-stable from the lock with hashes (exit 0, pip check clean,
+0.1.1.dev0+g12cb3eec), mcp-stable `uv sync --frozen` (one package changed: opentelemetry-api 1.46.1); registration
+unchanged, Connected; doctor exit 0 (22 ok, 2 missing: unrar, OpenZFS's dRAID maps; 1 warning: the venv's Python
+3.13.2, where 3.13.6 or later ends a damaged tar header's listing instead of looping); server_info cdexp 12cb3eec and
+mcp_server {tag mcp-stable-20261214, commit 3218f4d9, dirty false}, from a server the client started again on its next
+call; cdexp_list_disks answered with the owner's saved disks. No export check: export is not turned on in this Mac's
+registration. The fleet, this Mac included, is on this pair.
 
 ### mcp-stable-20261213b: 514bab7 (named 2026-12-13)
 
