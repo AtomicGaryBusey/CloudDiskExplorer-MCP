@@ -16483,7 +16483,7 @@ async def cdexp_run_analysis(
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP
-               + MAIL_ROWS_LOST_TOP + STORES_TOP
+               + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + STORES_TOP
                + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
@@ -16570,7 +16570,8 @@ async def cdexp_run_analysis(
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
-                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *STORES_TOP, *STICKY_TOP,
+                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *CLOCK_WINDOWS_TOP,
+                                        *STORES_TOP, *STICKY_TOP,
                                         *BURN_TOP,
                                         *ROW_COUNTS_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
@@ -18314,6 +18315,46 @@ def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
     return {"mail_rows_lost_notes": lost, "mail_rows_lost_note": MAIL_ROWS_LOST_NOTE} if lost else {}
 
 
+# Round r1214, item 13 (4 logs: clock-changes "does not say plainly which user-activity times are affected"). cdexp
+# 1b7f1faa's summary.affected_windows (each large change's window: from its new time to the next large change's old
+# time, the clock moved clock_moved_seconds from the one before it) leads the job, read strictly (ISO times, whole
+# seconds), at most CLOCK_WINDOWS_SHOWN; cdexp ace078ff's inferred_windows with no logged change explaining them are
+# counted. Numbers and times only: no source text.
+CLOCK_WINDOWS_TOP = ("affected_windows", "affected_windows_left_out", "unlogged_clock_steps", "affected_windows_note")
+CLOCK_WINDOWS_SHOWN = 20
+CLOCK_WINDOWS_NOTE = ("affected_windows: each large clock change's window, from (its new time) until (the next large "
+                      "change's old time; null: to the log's end). A time written in a window was written on a clock "
+                      "that read clock_moved_seconds away from the one before it (positive: set ahead): name, for "
+                      "each user-activity time you report, the window it falls in and the shift. "
+                      "unlogged_clock_steps counts the log's own records stepping back with no logged change to "
+                      "explain them "
+                      "(summary.inferred_windows): an inference, a clock set right silently")
+
+
+def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
+    if analysis != "clock-changes" or not isinstance(summary, dict):
+        return {}
+    windows = []
+    for w in summary.get("affected_windows") or [] if isinstance(summary.get("affected_windows"), list) else []:
+        if not isinstance(w, dict):
+            continue
+        start, until, moved = w.get("from"), w.get("until"), w.get("clock_moved_seconds")
+        if (isinstance(start, str) and _DISTINCT_TIME.fullmatch(start)
+                and (until is None or isinstance(until, str) and _DISTINCT_TIME.fullmatch(until))
+                and isinstance(moved, int) and not isinstance(moved, bool)):
+            windows.append({"from": start, "until": until, "clock_moved_seconds": moved})
+    inferred = summary.get("inferred_windows")
+    unlogged = sum(1 for w in inferred if isinstance(w, dict) and w.get("explained_by") is None) \
+        if isinstance(inferred, list) else 0
+    if not windows and not unlogged:
+        return {}
+    return {**({"affected_windows": windows[:CLOCK_WINDOWS_SHOWN]} if windows else {}),
+            **({"affected_windows_left_out": len(windows) - CLOCK_WINDOWS_SHOWN}
+               if len(windows) > CLOCK_WINDOWS_SHOWN else {}),
+            **({"unlogged_clock_steps": unlogged} if unlogged else {}),
+            "affected_windows_note": CLOCK_WINDOWS_NOTE}
+
+
 def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
     verified = summary.get("verified") if analysis == "check-image" and isinstance(summary, dict) else None
     if not isinstance(verified, bool):
@@ -19038,7 +19079,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     out = {**_read_failures(job, page.get("summary")), **_image_verified(analysis, page.get("summary")),
-           **_mail_rows_lost(analysis, page.get("summary")),
+           **_mail_rows_lost(analysis, page.get("summary")), **_clock_windows(analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
@@ -20897,7 +20938,8 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
-                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP if isinstance(job, dict) and k in job}
+                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP
+                if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
         result["notes_here"] = here
@@ -21549,6 +21591,7 @@ async def cdexp_job_results(
         forte = page.get("analysis") == "mail" and await _forte_read(*place)  # round r1212, item 9
         failures = {**failures, **_image_verified(page.get("analysis"), page.get("summary")),
                     **_mail_rows_lost(page.get("analysis"), page.get("summary")),
+                    **_clock_windows(page.get("analysis"), page.get("summary")),
                     **_unread_note(page.get("analysis"), page.get("summary"), forte_read=forte)}
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}

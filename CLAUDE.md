@@ -4303,6 +4303,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     default fields the score asked for (path, kind, size, mtime, deleted): entries are already BRIEF_FIELDS, and
     leaving out ref (a deleted file's @N) or btime (evidence) would buy some ten entries a page. 5 mutants, all killed
     after the ls paths got table cases.
+  The owner then picked (by pop-up) section 4a items 7 to 13 as well:
+  - (13) A finished clock-changes job leads (status, started result, first results page: CLOCK_WINDOWS_TOP) with
+    `affected_windows` (cdexp's summary.affected_windows: from, until and clock_moved_seconds only, read strictly, at
+    most CLOCK_WINDOWS_SHOWN, `affected_windows_left_out` past it), `unlogged_clock_steps` (inferred_windows no logged
+    change explains) and CLOCK_WINDOWS_NOTE (name each reported time's window and shift). No source text. 9 mutants,
+    all killed.
   - Kind `forte-agent` (cdexp baf5fc53, feature forte-agent; round r1204's ask 3): the Forte Agent newsreader's data
     folders (accounts, subscribed groups, its folders, full articles kept; a saved password said to be saved, never
     given); no options; `_require`d; help (generic: no case named; test_round21 holds it), a Windows triage line,

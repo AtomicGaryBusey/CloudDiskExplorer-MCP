@@ -854,3 +854,60 @@ def test_notes_about_the_call_are_never_named(key):
         assert srv._job_notes_once("1-7", offset, {key: note}, {"where": {"a": 1}})[key] == note
     assert srv._job_notes_once("1-7", 50, {"columns_note": note})["columns_note"] == note  # a job note: first sight
     assert srv._job_notes_once("1-7", 50, {"columns_note": note})["columns_note"] == srv.NOTE_GIVEN_ON_JOB
+
+
+# -- round r1214, item 13: a clock-changes job leads with its affected windows ------------------------------------------
+
+W1 = {"from": "2021-04-29T10:00:00.0000000Z", "until": "2021-04-29T12:00:00.0000000Z", "clock_moved_seconds": -10798,
+      "change_logged": "x", "change": "System log, Kernel-General 1 (record 5)"}
+W2 = {**W1, "from": "2021-04-30T01:00:00.123456789Z", "until": None, "clock_moved_seconds": 3600}
+
+
+def _clock_job(monkeypatch, summary):
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*segments, params=None):
+        if segments == ("info",):
+            return {"features": []}, {}
+        if segments == ("jobs",):
+            return [{"id": 1, "kind": "analysis", "status": "done", "analysis": "clock-changes", "message": "done",
+                     "result": {"rows": 0}}], {}
+        return {"analysis": "clock-changes", "total": 0, "offset": int(params["offset"]), "columns": [], "rows": [],
+                "summary": summary}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+@_pytest.mark.parametrize("summary, windows, unlogged", [
+    ({"affected_windows": [W1, W2]}, [W1, W2], None),
+    ({"affected_windows": [W1, {**W2, "from": "yesterday"}, {**W2, "clock_moved_seconds": True}, "x"]}, [W1], None),
+    ({"affected_windows": [], "inferred_windows": [{"explained_by": None}, {"explained_by": "S (record 2)"}]}, None, 1),
+    ({"affected_windows": []}, None, None)])
+async def test_clock_changes_leads_with_its_windows(call, monkeypatch, summary, windows, unlogged):
+    _clock_job(monkeypatch, summary)
+    out = await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "clock-changes",
+                               "result": {"rows": 0}})
+    page = await call("cdexp_job_results", job_id="1-1")
+    shown = [{k: w[k] for k in ("from", "until", "clock_moved_seconds")} for w in windows] if windows else None
+    for got in (out, page):
+        assert got.get("affected_windows") == shown and got.get("unlogged_clock_steps") == unlogged
+        assert (got.get("affected_windows_note") == srv.CLOCK_WINDOWS_NOTE) is bool(windows or unlogged)
+        assert "change" not in str(got.get("affected_windows"))  # cdexp's source text is not echoed
+    if windows:
+
+        async def unread(but=None):
+            return {"unread_jobs": 1}
+
+        monkeypatch.setattr(srv, "_unread_jobs", unread)
+        status = await call("cdexp_job_status", job_id="1-1")
+        assert [k for k in status if k != "_untrusted"][0] == "affected_windows"
+
+
+def test_clock_windows_are_capped(monkeypatch):
+    monkeypatch.setattr(srv, "CLOCK_WINDOWS_SHOWN", 1)
+    out = srv._clock_windows("clock-changes", {"affected_windows": [W1, W2]})
+    assert out["affected_windows"] == [{k: W1[k] for k in ("from", "until", "clock_moved_seconds")}]
+    assert out["affected_windows_left_out"] == 1
+    assert srv._clock_windows("evtx", {"affected_windows": [W1]}) == {}
