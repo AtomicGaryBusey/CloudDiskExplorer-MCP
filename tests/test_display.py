@@ -89,7 +89,8 @@ def test_a_display_key_from_evidence_never_suppresses_the_escape():
     again = srv._with_display(srv._with_display({"name": "a\u202e"}))
     assert again == {"name": "a\u202e", srv.DISPLAY_KEY: {"name": "a\\u202e"}}  # a second pass changes nothing
     t = srv._with_display({"entry_columns": ["path", srv.DISPLAY_KEY], "entries": [["/a\u202e", "forged"], ["/b", "f"]]})
-    assert t["entries"] == [["/a\u202e", {"path": "/a\\u202e"}], ["/b", None]]
+    # The engineering review's D-905: the forged cell is kept apart, never dropped.
+    assert t["entries"] == [["/a\u202e", {"path": "/a\\u202e"}, "forged"], ["/b", None, "f"]]
     t2 = srv._with_display({"entry_columns": ["path", "display"], "entries": [["/a\u202e", "x"]]})
     assert t2["entry_columns"] == ["path", "display", srv.DISPLAY_KEY]
 

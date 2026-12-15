@@ -417,7 +417,9 @@ def sniff(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     if head.startswith(b"BM") and len(head) >= 18 and struct.unpack_from("<I", head, 14)[0] in (12, 40, 52, 56, 64,
                                                                                                108, 124):
         return _hit("bmp", head, 0, 2), None
-    if (at := head.find(b"%PDF-", 0, 1024)) >= 0:  # readers accept a PDF header anywhere in the first 1 KB
+    if (at := head.find(b"%PDF-", 0, 1024)) >= 0 and (not _text_before(head[:at]) or head[at - 1:at] in (b"\n", b"\r")):
+        # Readers accept a PDF header anywhere in the first 1 KB. Engineering review D-902: not in the middle of a line
+        # of text (a .txt mentioning "%PDF-1.4" read as a PDF); a header on its own line after junk still is one.
         return _hit("pdf", head, at, 5), None
     boot = _boot(head)
     if boot:
@@ -433,12 +435,21 @@ def sniff(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     return _text(head), None
 
 
+def _text_before(prefix: bytes) -> bool:
+    """Whether bytes before a signature are text (a line of words), not a binary or zero-filled lead-in."""
+    if not prefix:
+        return False
+    decoded = textutil.decode(prefix)
+    return decoded["encoding"] != "base64" and bool(str(decoded.get("data") or "").strip())
+
+
 def _text(head: bytes) -> dict[str, Any]:
     decoded = textutil.decode(head)
     if decoded["encoding"] == "base64":
         return _plain("unknown")
-    start = decoded["data"].lstrip("﻿ \t\r\n").lower()
-    kind = ("xml" if start.startswith("<?xml") else "html" if start.startswith(("<!doctype html", "<html"))
+    start = decoded["data"].lstrip("\ufeff \t\r\n").lower()
+    # Engineering review D-902: an SVG need not start with an XML declaration.
+    kind = ("xml" if start.startswith(("<?xml", "<svg")) else "html" if start.startswith(("<!doctype html", "<html"))
             else "rtf" if start.startswith("{\\rtf") else "script" if start.startswith("#!") else "text")
     return _plain(kind, encoding=decoded["encoding"])
 

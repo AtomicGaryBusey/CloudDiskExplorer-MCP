@@ -4526,6 +4526,16 @@ before relying on it. When it was created, it matched an independent `ast` count
     not next_page) and refits with rows=True; D-915, check-volume ram_slack and integrity and check-times history must
     be booleans (cdexp reads them with bool(): "false" ran the slower check), and check-times only one or a list of
     TIMES_CHECKS; D-916, the started result's head includes CLIENTS_TOP, VIDEOS_TOP, UNREAD_BYTES_TOP and ZIPSCAN_TOP.
+  - D-902 (MCP part): filetypes reads an SVG with no XML declaration as xml (a .svg was a mismatch), and takes a
+    %PDF- after offset 0 only where no text precedes it on its line (`_text_before`: a zero, binary or blank lead-in,
+    or junk then a header that starts its own line, as readers take; a .txt mentioning "%PDF-1.4" mid-line was a PDF).
+    D-905: a table's `_display` cell that is not the server's is kept in a `_display_was` column, as a dict's is (it had
+    been written over). D-911: cdexp_system is trimmed again (`_trim_lists`) once its offers and copies are added. The
+    first suite: 2 failed (test_display expected the forged cell dropped; test_filetypes holds junk then a header a
+    PDF), so the rule became the line-start one. 7 mutants, all killed. Left, with reasons: D-903 (a cdexp before
+    ff519d1, and Windows' X_OK), D-303 (Windows mapped shares: GetDriveTypeW, not testable here), D-1003 (cdexp's own
+    escaping, which `_printable` copies: Cloud Disk Explorer's call first), D-603 (one shared httpx client: own backlog
+    item 3 decided against it on measured cost).
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

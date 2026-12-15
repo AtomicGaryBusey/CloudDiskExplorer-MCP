@@ -762,8 +762,14 @@ def _with_display(result: Any) -> Any:
                  and (s := _display_of(row[i])) is not None} if isinstance(row, list) else {}
             shown.append(d or None)
         if at is not None:  # the server's own column, from an earlier pass: written again, never trusted
-            return header, [[*row[:at], d, *row[at + 1:]] if isinstance(row, list) else row
-                            for row, d in zip(rows, shown)]
+            written = [[*row[:at], d, *row[at + 1:]] if isinstance(row, list) else row for row, d in zip(rows, shown)]
+            # Engineering review D-905: a cell there that is not the server's is kept apart, as a dict's is.
+            was = [row[at] if isinstance(row, list) and at < len(row) and row[at] != d else None
+                   for row, d in zip(rows, shown)]
+            if any(w is not None for w in was) and DISPLAY_COLLIDED not in header:
+                return [*header, DISPLAY_COLLIDED], [[*r, w] if isinstance(r, list) else r
+                                                     for r, w in zip(written, was)]
+            return header, written
         if not any(shown):
             return None
         return [*header, DISPLAY_KEY], [[*row, d] if isinstance(row, list) else row for row, d in zip(rows, shown)]
@@ -11782,6 +11788,8 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
             for why in MACOS_SYSTEM_WHYS:
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
+        if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
+            await asyncio.to_thread(_trim_lists, data, SYSTEM_LISTS, PAGE_BUDGET, {"linux": SYSTEM_LINUX_OVERSIZED})
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
         try:
             fs_type = str(await _fs_type(disk, volume) or "")

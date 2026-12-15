@@ -316,3 +316,43 @@ async def test_clients_not_read_leads_before_options_read_as(call, monkeypatch):
     keys = list(out)
     for key in ("clients_not_read", "videos_not_read", "scan_on"):
         assert keys.index(key) < keys.index("options_read_as"), key
+
+
+# -- D-902: an SVG with no XML declaration is XML; %PDF- after text is not a PDF --------------------------------------
+
+@pytest.mark.parametrize("name, data, kind, mismatch", [
+    ("a.svg", b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "xml", False),
+    ("a.txt", b"# notes: the file mentions %PDF-1.4 here\n", "text", False),
+    ("e.pdf", b"junk\n%PDF-1.4\n", "pdf", False),  # a header on its own line after junk: readers take it
+    ("f.pdf", b"   %PDF-1.4\n", "pdf", False),  # spaces only before it: no text
+    ("a.pdf", b"%PDF-1.4\n", "pdf", False),
+    ("b.pdf", b"\x00" * 20 + b"%PDF-1.4\n", "pdf", False),  # a zero lead-in: readers take it
+    ("c.pdf", b"\x89\x01\x02\xff" + b"%PDF-1.4\n", "pdf", False),  # a binary lead-in too
+    ("d.pdf", b"\r\n  \n" + b"%PDF-1.4\n", "pdf", False),  # blank lines first: no text, so still a PDF
+])
+def test_svg_and_pdf_are_told_by_what_comes_first(name, data, kind, mismatch):
+    from clouddiskexplorer_mcp import filetypes
+    found = filetypes.identify(data)
+    assert found["type"] == kind and filetypes.compare(found, name)["mismatch"] is mismatch
+
+
+# -- D-905: a table's _display cell that is not the server's is kept apart ---------------------------------------------
+
+def test_a_tables_foreign_display_cell_is_kept_apart():
+    out = srv._with_display({"entry_columns": ["name", srv.DISPLAY_KEY],
+                             "entries": [["ab", "evidence"], ["x\u202e", None]]})
+    assert out["entry_columns"] == ["name", srv.DISPLAY_KEY, srv.DISPLAY_COLLIDED]
+    assert out["entries"] == [["ab", None, "evidence"], ["x\u202e", {"name": "x\\u202e"}, None]]
+    again = srv._with_display({"entry_columns": ["name"], "entries": [["x\u202e"]]})
+    assert srv._with_display(again) == again  # the server's own column, written again, changes nothing
+
+
+# -- D-911: cdexp_system is measured again after its offers and copies -------------------------------------------------
+
+async def test_system_stays_within_its_page_after_the_offers(call, monkeypatch):
+    from test_round34 import _system
+    big = {"location": "system", "programs": [{"name": f"program {i}", "x": "y" * 400} for i in range(200)]}
+    _system(monkeypatch, found=(big,))
+    out = await call("cdexp_system", disk="pc", volume="2")
+    assert srv._size(out) <= srv.PAGE_BUDGET and out["next_calls"]
+    assert out["found"][0].get("programs_total") == 200
