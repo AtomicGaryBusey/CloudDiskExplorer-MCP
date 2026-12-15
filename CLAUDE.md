@@ -4525,6 +4525,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (the clock-changes unread
     case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows zone label in cdexp_timezone's
     words.
+  - cdexp 5b6f7f49 and d880f879 (feature mail-message-store-index; r1216's 4b, USB r2 and r3): summary.per_store
+    numbers each store read and message takes N#IDENTIFIER. Where declared and a page's identifiers repeat across
+    stores, read_bodies names each row's message as its store's number and identifier (`_store_indexes`, integers
+    only; only where every row's store is numbered, else the bare identifiers as before), with BODIES_INDEXED_NOTE: no
+    store path (evidence) in the call. An N#IDENTIFIER the agent gives needs the feature (an older cdexp reads N as a
+    store's name and says only "not found"). The mail help names it and summary.kinds and summary.from_owner. 5
+    mutants, all killed.
   - **Carving (owner decision, 2026-12-15, by pop-up: offered under the export root; cdexp 521cb983, feature carve, with
     021329f7's carve-output-identity, both required; `tests/test_carve.py`).** `cdexp_carve(disk, purpose, volume ""
     for the whole disk, types (PhotoRec's names, `[a-z0-9]{1,12}`, at most 64, cdexp's own check), free_only (a volume

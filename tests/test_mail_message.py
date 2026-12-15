@@ -208,3 +208,46 @@ async def test_identifiers_repeating_across_stores_are_said(call, monkeypatch, r
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
     assert out.get("read_bodies_stores_note") == note
     assert "/home/u/Mail" not in str(out["read_bodies"])  # the stores, evidence, never in the call
+
+
+# -- cdexp 5b6f7f49, d880f879 (mail-message-store-index): a store's number in place of its path ---------------------
+
+PER_STORE = {"notes": ["a note"], "per_store": [{"index": 1, "store": "/home/u/Mail/Drafts", "messages": 1},
+                                                {"index": 2, "store": "/home/u/Mail/Sent", "messages": 2}]}
+INDEXED = ["mail", "mail-message", "mail-message-store", "mail-message-store-index"]
+
+
+async def test_repeating_identifiers_are_named_by_store_number_where_declared(call, monkeypatch):
+    _job(monkeypatch, MBOX, "mail", INDEXED, FsVolume("ext4"), summary=PER_STORE)
+    srv._remember_run("1-1", "pc", "2", "mail", {})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out["read_bodies"]["arguments"]["options"]["message"] == ["2#3", "1#3", "2#4"]
+    assert out["read_bodies_stores_note"].endswith(srv.BODIES_INDEXED_NOTE)
+    assert "/home/u/Mail" not in str(out["read_bodies"])
+
+
+@pytest.mark.parametrize("features, summary", [
+    (INDEXED[:-1], PER_STORE),  # not declared: the bare identifiers, as before
+    (INDEXED, {"notes": ["a note"], "per_store": [{"index": 2, "store": "/home/u/Mail/Sent"}]}),  # a store unnumbered
+    (INDEXED, {"notes": ["a note"], "per_store": [{"index": True, "store": "/home/u/Mail/Sent"},
+                                                  {"index": 1, "store": "/home/u/Mail/Drafts"}]}),  # not a number
+])
+async def test_bare_identifiers_where_a_number_is_not_known(call, monkeypatch, features, summary):
+    _job(monkeypatch, MBOX, "mail", features, FsVolume("ext4"), summary=summary)
+    srv._remember_run("1-1", "pc", "2", "mail", {})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out["read_bodies"]["arguments"]["options"]["message"] == ["3", "4"]
+
+
+async def test_a_store_number_form_needs_the_feature(call, monkeypatch):
+    async def features():
+        return ["mail", "mail-message"]
+
+    monkeypatch.setattr(srv, "_features", features)
+    with pytest.raises(Exception, match="mail-message-store-index"):
+        await call("cdexp_run_analysis", disk="pc", volume="2", kind="mail", options={"message": ["3#12345"]})
+
+
+def test_the_help_names_the_store_number_form_and_the_counts():
+    help_ = srv.ANALYSIS_HELP["mail"]
+    assert "N#IDENTIFIER" in help_ and "mail-message-store-index" in help_ and "summary.kinds" in help_

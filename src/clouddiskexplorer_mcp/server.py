@@ -15094,6 +15094,11 @@ _help_more("mail", (  # cdexp 53a88fd0
     "only those messages, each with its whole body, and no other message's text; give the store as path to name one "
     "message (an identifier is its store's own). Rows recovered from unused space have none. A page whose bodies "
     "were left out gives read_bodies, this call for the rows it shows."))
+_help_more("mail", (  # cdexp 5b6f7f49, d880f879
+    "With mail-message-store-index (cdexp d880f879+, refused without it): summary.per_store numbers each store read "
+    "(index), and message takes N#IDENTIFIER, one store's message by its number; the notes say \"store N\", one note "
+    "naming the stores by number. summary.kinds counts mail and news, summary.from_owner yes, no and unknown, over "
+    "every message read."))
 # cdexp adoptions (2026-11-12): cdexp 46f0ae9..6215081, with a1f6be6's and 6215081's semantics.
 _help_more("mail", (
     "With mail-attachment-hashes (cdexp f7d61f4+): attachment_sha256, each attachment's SHA-256 in the order of "
@@ -17078,6 +17083,11 @@ async def cdexp_run_analysis(
                                                                          else message if isinstance(message, list)
                                                                          else [])):
         await _require(MAIL_STORE_PATH_FEATURE, "11640546")  # round r1215, item 3: an older cdexp refuses it
+    if any(isinstance(m, str) and MAIL_STORE_INDEX.fullmatch(m) for m in ([message] if isinstance(message, str)
+                                                                         else message if isinstance(message, list)
+                                                                         else [])):
+        # cdexp d880f879: an older cdexp reads N#IDENTIFIER as a store named N, and answers only "not found"
+        await _require(MAIL_STORE_INDEX_FEATURE, "5b6f7f49, declared in d880f879")
     for (option_kind, key), (feature, since) in R1203_OPTIONS.items():  # an older cdexp ignores each
         if kind == option_kind and options.get(key) not in (None, False, [], ""):
             await _require(feature, since)
@@ -18252,7 +18262,8 @@ async def _bodies_ready(job_id: str) -> tuple | None:
     except Exception:  # noqa: BLE001 - a pointer never fails a call
         return None
     store_form = "path" if MAIL_STORE_PATH_FEATURE in features else MAIL_STORE_FEATURE in features
-    return (run, MAIL_UNUSED_FEATURE in features, store_form) if "mail-message" in features else None
+    return (run, MAIL_UNUSED_FEATURE in features, store_form, MAIL_STORE_INDEX_FEATURE in features) \
+        if "mail-message" in features else None
 
 
 # Round r1214, item 5 (USB r2 and r3): an mbox store's identifiers restart in each store, so read_bodies' message read
@@ -18288,7 +18299,27 @@ def _bodies_stores(rows: list[Any], unused: bool, store_form: bool | str) -> dic
             + (BODIES_STORES_PATH_FORM if too_long else BODIES_STORES_FORM if store_form else "")}
 
 
-def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: bool = False) -> dict[str, Any]:
+# cdexp 5b6f7f49 and d880f879 (feature mail-message-store-index; r1216's 4b, USB r2 and r3): per_store numbers each
+# store read (index), and message takes N#IDENTIFIER, so a call can name one store's message by its number, no path
+# (evidence) in it. Where declared and identifiers repeat across stores, read_bodies names every row's message so.
+MAIL_STORE_INDEX_FEATURE = "mail-message-store-index"
+MAIL_STORE_INDEX = re.compile(r"[0-9]{1,6}#.+", re.S)
+BODIES_INDEXED_NOTE = ("; read_bodies names each message by its store's number (summary.per_store's index) and its "
+                       "identifier, N#IDENTIFIER, so each reads one store's message only")
+
+
+def _store_indexes(summary: Any) -> dict[str, int]:
+    """summary.per_store's store -> index (cdexp 5b6f7f49), integers only; {} where there is none."""
+    out: dict[str, int] = {}
+    for entry in summary.get("per_store") or [] if isinstance(summary, dict) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("store"), str) and isinstance(entry.get("index"), int) \
+                and not isinstance(entry.get("index"), bool) and entry["index"] >= 0:
+            out[entry["store"]] = entry["index"]
+    return out
+
+
+def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: bool = False,
+                 indexes: dict[str, int] | None = None) -> dict[str, Any]:
     """read_bodies for a mail page whose bodies were left out, or {}: the rows shown with an identifier, read from the
     whole rows (columns may leave identifier out; rows recovered from unused space have none before
     mail-message-unused)."""
@@ -18302,11 +18333,20 @@ def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: 
                     "disk": disk, "volume": volume, "kind": "mail", "options": {**options, "bodies": True}}},
                 "read_bodies_note": BODIES_CALL_WHOLE_NOTE}
     path = options.get("path")
+    stores = _bodies_stores(rows, unused, store_form)
+    indexed = None
+    if stores and indexes:
+        named = [(r.get("store"), _mail_identifier(r.get("identifier"), unused)) for r in rows if isinstance(r, dict)]
+        named = [(s, i) for s, i in named if i is not None]
+        if named and all(s in indexes for s, _ in named):  # every row's store numbered: no row left ambiguous
+            indexed = list(dict.fromkeys(f"{indexes[s]}#{i}" for s, i in named))
     call = {"tool": "cdexp_run_analysis", "arguments": {
         "disk": disk, "volume": volume, "kind": "mail",
-        "options": {"message": ids, **({"path": path} if path not in (None, "", []) else {})}}}
+        "options": {"message": indexed or ids, **({"path": path} if path not in (None, "", []) else {})}}}
+    if indexed:
+        stores = {"read_bodies_stores_note": stores["read_bodies_stores_note"].split(";")[0] + BODIES_INDEXED_NOTE}
     return {"read_bodies": call, "read_bodies_note": BODIES_CALL_NOTE + ("" if path else BODIES_CALL_NO_PATH),
-            **_bodies_stores(rows, unused, store_form)}
+            **stores}
 
 
 MAIL_BODIES_NOTE = ('run mail again with options {"bodies": true} for each message\'s whole text (personal data: only '
@@ -22944,7 +22984,8 @@ async def cdexp_job_results(
         notes.update(_sticky_rows_note(page.get("analysis"), shown))
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
         if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
-            notes.update(_bodies_call(bodies_run[0], shown, bodies_run[1], bodies_run[2]))
+            notes.update(_bodies_call(bodies_run[0], shown, bodies_run[1], bodies_run[2],
+                                      _store_indexes(page.get("summary")) if bodies_run[3] else None))
         return notes
 
     said_of_shown = shown_notes(len(rows))
