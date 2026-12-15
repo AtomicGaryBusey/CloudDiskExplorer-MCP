@@ -91,9 +91,15 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    inherits the PATH Claude Code was launched with. After a **first** registration (no server of that name before), `/mcp` does not
    reach it: it reconnects only servers the session already knew, so restart the session (`claude --continue` keeps
    the conversation; Windows x64, 2026-12-04). Observed on the Claude desktop app's Code tab (Windows ARM64,
-   2026-12-14), and with pkill on Linux ARM64: once the old server processes are stopped by their executable's path,
+   2026-12-14), on the same app on macOS (2026-12-15), with pkill on Linux ARM64, and on Windows x64 with no server
+   running at the swap (2026-12-15): once the old server processes are stopped by their executable's path,
    the client starts the server again on the next call, on the new pair, with no `/mcp` needed. `server_info` (step 6)
-   is what shows which pair answered.
+   is what shows which pair answered. The order, as the fleet agreed (2026-12-15): stop every process under the
+   mcp-stable and cdexp-stable venvs, by full path, before the swap; finish both installs with no tool call between
+   (a call then starts a half-updated server); then one call, checked by server_info. Stopping them by that path ends
+   other sessions' servers from it too, each started again at its own next call. A connector the app shows as failed
+   is reconnected with the app's reconnect-connector tool. Not yet tried: the CLI alone and Remote Control. `/mcp` is
+   the owner's fallback only.
 6. **Check**, every time:
    - `cdexp doctor`, run as the server runs it (cdexp-stable's own cdexp, by full path), exits 0;
    - `claude mcp get clouddiskexplorer` says Connected;

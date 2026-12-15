@@ -2932,6 +2932,9 @@ SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     # page whose rows have it says so here.
     "recycle-bin": ("other_names",),
     "forte-agent": ("body",),  # round r1212, item 1c
+    # Round r1216, item 1: launched's default columns leave sources out, and a run read a program's evidence as one
+    # artifact's; a page leaving it out now names it.
+    "launched": ("sources",),
 }
 SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "google-drive": lambda row: row.get("event") == "cloud entry",
@@ -2978,8 +2981,14 @@ def _substance_left_out(analysis: Any, known: set[Any], columns: list[str], show
 # itself. A count and fixed words only.
 CONTINUED_LEFT_OUT_NOTE = ("continued_left_out counts this page's rows that have no time of their own: cdexp gave each "
                            "the previous line's time (kind \"continuation\", time_from \"previous line\"; its note names "
-                           "that line). columns leaves out both time_from and kind, which show it: add "
+                           "that line; from cdexp 213ae35e time is null, time_from \"none of its own\" and time_after the "
+                           "line before's). columns leaves out both time_from and kind, which show it: add "
                            "\"time_from\" or \"kind\" to columns before reading these rows' times as their own")
+
+
+# cdexp 213ae35e (round r1216's 4b): a continuation's time and time_local are null and time_after gives the line
+# before's; its time_from is "none of its own" (before it, "previous line" with that time).
+CONTINUED_FROM = frozenset({"previous line", "none of its own"})
 
 
 def _continued_left_out(analysis: Any, columns: list[str], shown: list[Any]) -> dict[str, Any]:
@@ -2988,7 +2997,7 @@ def _continued_left_out(analysis: Any, columns: list[str], shown: list[Any]) -> 
     if analysis != "text-logs" or "time_from" in columns or "kind" in columns:
         return {}
     count = sum(1 for r in shown if isinstance(r, dict)
-                and (r.get("time_from") == "previous line" or r.get("kind") == "continuation"))
+                and (r.get("time_from") in CONTINUED_FROM or r.get("kind") == "continuation"))
     return {"continued_left_out": count, "continued_left_out_note": CONTINUED_LEFT_OUT_NOTE} if count else {}
 
 
@@ -3003,7 +3012,7 @@ def _continued_in_where(analysis: Any, where: Any, shown: list[Any]) -> dict[str
     if analysis != "text-logs" or not isinstance(where, dict) or "time" not in where:
         return {}
     count = sum(1 for r in shown if isinstance(r, dict)
-                and (r.get("time_from") == "previous line" or r.get("kind") == "continuation"))
+                and (r.get("time_from") in CONTINUED_FROM or r.get("kind") == "continuation"))
     return {"continued_in_where": count, "continued_in_where_note": CONTINUED_WHERE_NOTE} if count else {}
 
 
@@ -8357,6 +8366,9 @@ async def cdexp_file_types(
                     entry["agree_note"] = "cdexp gave no type for this file: signature is this server's alone"
                 elif ours.get("undetermined"):
                     entry["agree_note"] = UNDETERMINED_AGREE_NOTE
+                    # Round r1216, item 8: two runs read our family's mismatch beside cdexp's verdict as a second
+                    # verdict; only the family and why its subtype is not known are kept.
+                    entry["signature"] = {k: ours[k] for k in SIGNATURE_UNDETERMINED_KEYS if k in ours}
                     # Round 23 (asked since round 22): one verdict to read, rather than two that look at odds.
                     entry["verdict"] = {"by": "cdexp", "file_type": cdexp_says["file_type"],
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
@@ -8411,9 +8423,10 @@ async def _sniff_within(disk: str, stream: AsyncIterator[bytes], deadline: float
 
 
 UNDETERMINED_AGREE_NOTE = ("this server's signature read stopped before it named the subtype (undetermined): prefer "
-                           "cdexp's file_type and type_mismatch, which read the whole structure; agree is null, and "
-                           "verdict is cdexp's (by: cdexp): its file_type, and mismatch true where it gave a "
-                           "type_mismatch")
+                           "cdexp's file_type and type_mismatch, which read the whole structure; agree is null, "
+                           "signature keeps only the family and why, and verdict is cdexp's (by: cdexp): its "
+                           "file_type, and mismatch true where it gave a type_mismatch")
+SIGNATURE_UNDETERMINED_KEYS = ("type", "undetermined", "read_retries")
 
 
 SEARCH_DEFAULT_SCAN, SEARCH_MAX_SCAN = 256 << 20, 4 << 30
@@ -11850,6 +11863,17 @@ USB_TIMES = {"devices": frozenset({"key_written", "installed", "first_installed"
                                             "last_removal"})}
 
 
+USB_LINK_FILE = {"lnk": "lnk", "jumplists": "jumplist"}
+USB_READS_MAX = 4
+UNPAIRED_NOTE = ("unpaired_volumes counts volumes (volume_names) with no device paired; each one's unpaired says why. "
+                 "Shortcuts and jump list entries record the volume serial of the drive their target was on, and "
+                 "cdexp names the USB volume it matches (usb_volume): ")
+UNPAIRED_READ = ("read_with reads those rows of this volume's finished lnk and jumplists jobs; compare their "
+                 "volume_serial with the unpaired volume's")
+UNPAIRED_RUN = ("run cdexp_run_analysis kind lnk (and jumplists) on this volume, then read their rows with a where "
+                "of usb_volume exists")
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
@@ -11866,8 +11890,25 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     mount_paired_by says how it was paired with a device, a label pairing not proven. Windows 7 records no
     last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. Times are ns
     since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index."""
-    return await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
+    data = await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
                                    within=USB_TIMES)
+    # Round r1216, item 11: two runs met a volume with no device paired (unpaired) and no next step. Where a lnk or
+    # jumplists job of any options is done on this disk and volume, its rows that cdexp paired with a USB volume
+    # (usb_volume, which names the stick by its serial) are one read away; the where names no evidence.
+    unpaired = sum(1 for f in data.get("found", []) if isinstance(f, dict) for v in f.get("volume_names") or []
+                   if isinstance(v, dict) and v.get("unpaired"))
+    if unpaired:
+        reads = [{"tool": "cdexp_job_results", "arguments": {
+                    "job_id": job_id, "where": {"usb_volume": {"exists": True}},
+                    "columns": [USB_LINK_FILE[kind], "user", "target_path", "volume_serial", "volume_label",
+                                "drive_type", "target_created", "target_modified", "usb_volume"]}}
+                 for job_id, d, v, kind, _options, status in await _runs_known()
+                 if d == disk and v == volume and kind in USB_LINK_FILE and status == "done"]
+        data["unpaired_volumes"] = unpaired
+        data["unpaired_note"] = UNPAIRED_NOTE + (UNPAIRED_READ if reads else UNPAIRED_RUN)
+        if reads:
+            data["read_with"] = reads[:USB_READS_MAX]
+    return data
 
 
 @mcp.tool(annotations=READ)
@@ -11902,8 +11943,22 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
                               "and on Windows XP the wireless networks (profiles with source WZC, cdexp "
                               "a9fb3b4+; older builds: SOFTWARE\\Microsoft\\WZCSVC with cdexp_registry). XP keeps no "
                               "adapter MAC in the registry")
+        # Round r1216, item 5: all three XP runs found the address in a program's own settings file, by guessing
+        # where to look. The search is generic (settings files under Program Files, an IPv4 address in them), never a
+        # product's name; the disk and volume are the caller's.
+        data["search_calls"] = [{"tool": "cdexp_search_files", "arguments": {
+            "disk": disk, "volume": volume, "pattern": IPV4_PATTERN, "regex": True, "name": name,
+            "under": "/Program Files", "deleted": "exclude", "max_files": 500}} for name in SETTINGS_FILE_NAMES]
+        data["search_calls_note"] = SETTINGS_SEARCH_NOTE
         _merge_calls(data, await _offer_on(disk, volume, "evtx-dhcp"))  # round 33, item 5
     return data
+
+
+IPV4_PATTERN = r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b"
+SETTINGS_FILE_NAMES = ("*.ini", "*.cfg")
+SETTINGS_SEARCH_NOTE = ("search_calls: ready searches of settings files (*.ini, *.cfg) under /Program Files for an "
+                        "IPv4 address, where installed programs often keep the address they used; a match is a lead, "
+                        "to read in its file (cdexp_read_file), not by itself the machine's address")
 
 
 REG_LIMIT = 500
@@ -12091,7 +12146,8 @@ REG_SEGMENTS_FEATURE, REG_SEGMENTS_MAX = "registry-segments", 512  # cdexp's MAX
 REG_SUBKEY_VALUES_MAX = 50  # subkeys whose values one call reads: one request each (cdexp keeps the hive parsed)
 REG_SUBKEY_VALUES_SECONDS = 60
 REG_SUBKEY_NOTES = {
-    "cut": "only the values that fit were kept: read this subkey with cdexp_registry",
+    "cut": ("only the values that fit were kept: read_call reads this subkey alone (by its place, limit 1), with "
+            "the page's room for it"),
     "max_seconds": ("stopped reading subkeys' values after 60 seconds: the page ends at the last subkey read; call "
                     "again with subkey_offset=next_subkey_offset"),
     "source_waiting": ("stopped reading subkeys' values: the disk's source is waiting out an outage "
@@ -12123,7 +12179,7 @@ REG_CASE_FEATURE = "registry-case-duplicates"  # cdexp a826212: exact names firs
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str],
                          base: list[str] | None = None, unordered: bool = False,
-                         exact: bool = False) -> dict[str, Any]:
+                         exact: bool = False, share: int = PAGE_BUDGET // 8) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
     `folded` counts the key's subkey names in each of their case foldings (_name_folds). `base`: the key's names
@@ -12147,7 +12203,7 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
     parts = [p.casefold() for p in ([*base, name] if base is not None else re.split(r"[\\/]", path)) if p]
     values = [_registry_value(v, parts) for v in data.get("values", [])
               if names is None or str(v.get("name", "")).casefold() in names]
-    shown = _fit(values, PAGE_BUDGET // 8)
+    shown = _fit(values, share)
     out = {**subkey, "values_total": len(values), "values": shown}
     if len(shown) < len(values) or any("oversized" in v for v in shown):
         out["values_note"] = REG_SUBKEY_NOTES["cut"]
@@ -12232,19 +12288,34 @@ async def cdexp_registry(
         waited = _Watch(disk)
         exact = REG_CASE_FEATURE in (await _features() or [])
         folded = Counter(f for s in subkeys for f in _name_folds(str(s.get("name", "")), exact))  # every page's names
+        # Round r1216, item 12: each subkey's share of the page grows as fewer are listed, so that a subkey read
+        # alone (its read_call, below) has the subkeys' whole room (two thirds of the page).
+        # (Four fifths of it: nested one level deeper, the values' indentation adds to their size in the page.)
+        share = max(PAGE_BUDGET // 8, PAGE_BUDGET * 2 // 3 // max(1, len(listed[:REG_SUBKEY_VALUES_MAX])) * 4 // 5)
         for subkey in listed[:REG_SUBKEY_VALUES_MAX]:
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
             try:
                 read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base,
-                                                 out_of_sequence, exact))
+                                                 out_of_sequence, exact, share))
             except CdexpApiError as exc:
                 if exc.code != SOURCE_WAITING or not read:  # none read: the call's error, with its note
                     raise
                 stopped = SOURCE_WAITING  # backlog items 18 and 22: the page ends at the last subkey read
                 waited.refused(exc)
                 break
+        # Round r1216, item 12: two runs met a cut subkey with no ready call. Each gets one: this call's own
+        # arguments with the subkey's place (never its name, which is evidence) and limit 1.
+        if len(listed) > 1:
+            for at, entry in enumerate(read):
+                if entry.get("values_note") == REG_SUBKEY_NOTES["cut"]:
+                    entry["read_call"] = {"tool": "cdexp_registry", "arguments": {
+                        "disk": disk, "volume": volume, "hive": hive,
+                        **({"segments": list(segments)} if segments is not None else {"key": key}),
+                        "subkey_values": True, "subkey_offset": subkey_offset + at, "limit": 1,
+                        **({"value_names": list(value_names)} if value_names is not None else {}),
+                        **({"out_of_sequence": True} if out_of_sequence else {})}}
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -13524,6 +13595,33 @@ async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     return {"collapse_call": {"tool": "cdexp_run_analysis", "arguments": {
                 "disk": run[0], "volume": run[1], "kind": "text-logs", "options": {**run[3], "collapse": True}}},
             "collapse_note": COLLAPSE_NOTE.format(n=repeats)}
+
+
+# Round r1216, item 4: in all three Linux runs a few inodes' earlier files (a database's churning statistics files)
+# filled ext-deleted's first page, and each run left them out by hand, inode number by inode number. A first page of an
+# ext-deleted job this server started without earlier_files false, whose rows shown are mostly earlier files of at most
+# EARLIER_INODES_FEW inodes, gives the same run with earlier_files: false, where cdexp declares ext-deleted-exclude.
+EARLIER_INODES_FEW = 5
+EARLIER_FILES_NOTE = ("{n} of the {m} row(s) shown are inodes' earlier files, of {k} inode(s): ext-deleted with "
+                      "earlier_files: false (earlier_files_call) leaves those rows out; exclude (a glob on parent_dir or "
+                      "the likely path) leaves a folder's inodes out with them")
+
+
+async def _earlier_files_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
+    """earlier_files_call and its note for an ext-deleted first page mostly of a few inodes' earlier files; {}
+    otherwise."""
+    run = _runs.get(str(job_id))
+    if run is None or run[2] != "ext-deleted" or not isinstance(run[3], dict) or run[3].get("earlier_files") is False:
+        return {}
+    earlier = [r for r in shown if isinstance(r, dict) and r.get("earlier_file")]
+    inodes = {str(r.get("inode")) for r in earlier}
+    if not shown or len(earlier) * 2 <= len(shown) or len(inodes) > EARLIER_INODES_FEW \
+            or not await _declared(EXT_DELETED_EXCLUDE_FEATURE):
+        return {}
+    return {"earlier_files_call": {"tool": "cdexp_run_analysis", "arguments": {
+                "disk": run[0], "volume": run[1], "kind": "ext-deleted",
+                "options": {**run[3], "earlier_files": False}}},
+            "earlier_files_note": EARLIER_FILES_NOTE.format(n=len(earlier), m=len(shown), k=len(inodes))}
 
 
 async def _search_once_call(job_id: Any, shown: list[Any], known: set[Any]) -> dict[str, Any]:
@@ -16283,8 +16381,11 @@ LNK_FOLDER_KINDS = (("Desktop", "/desktop/"), ("Start Menu", "/start menu/"),
                     ("network shortcuts (NetHood)", ("/nethood/", "/network shortcuts/")),
                     ("Quick Launch and taskbar", "/quick launch/"),
                     ("program folders", ("/program files/", "/program files (x86)/", "/programdata/")),
+                    # Round r1216, item 7: shortcuts Windows moved aside ($Orphan) are evidence, not routine: their
+                    # own kind, never in LNK_ROUTINE_KINDS, so they keep the lnk all offer (two runs asked for it).
+                    ("orphaned shortcuts", "$orphan"),
                     # Round r1212, item 6: Windows' own shortcut folders, which every run declined as routine.
-                    ("Windows' own folders", ("/sendto/", "/winx/", "/links/", "$orphan", "^/windows/")))
+                    ("Windows' own folders", ("/sendto/", "/winx/", "/links/", "^/windows/")))
 # Round r1205, item 1: the kinds whose shortcuts alone make lnk all not worth offering: installers' menu and program
 # links, which every run declined as already known.
 LNK_ROUTINE_KINDS = frozenset({"Start Menu", "program folders", "Quick Launch and taskbar", "Windows' own folders"})
@@ -16432,8 +16533,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         count = await _prefetch_files(disk, volume)
         if count is None or count <= PREFETCH_MANY:
             return None
-        return COST_REFUSED[kind] + _prefetch_estimate(disk, count, volume, await _declared(PREFETCH_LIST_FEATURE)) \
-            + PREFETCH_ANYWAY
+        return COST_REFUSED[kind] + (PREFETCH_LAUNCHED if await _declared(LAUNCHED_FEATURE) else "") \
+            + _prefetch_estimate(disk, count, volume, await _declared(PREFETCH_LIST_FEATURE)) + PREFETCH_ANYWAY
     if kind in ("exif", "doc-meta"):
         return _wide_paths_words(disk, volume, kind, options, COST_REFUSED[kind])
     return COST_REFUSED[kind]
@@ -16501,6 +16602,11 @@ PREFETCH_LIST_ONLY = (" To see first which programs have a Prefetch file, prefet
                       "same call where the files each program loaded matter, rather than a second run for them.")
 PREFETCH_LIST_COST = ("; or prefetch with {\"list\": true} first lists which programs have one (feature "
                       "prefetch-list), reading none")
+# Round r1216, item 9: two runs met the refusal and went list, then name, not knowing that kind launched already gives
+# every program's Prefetch run times and counts (it reads each .pf's header, joined with UserAssist, BAM and the rest).
+LAUNCHED_FEATURE = "launched"
+PREFETCH_LAUNCHED = (" Where run times and counts are what matters, cdexp_run_analysis kind launched gives them for every "
+                     "program Windows recorded as run (Prefetch's among them), in one job, without this cost.")
 PREFETCH_NAMES_ONLY = (" To see first which programs have a Prefetch file, cdexp_find with pattern \"*.pf\", under "
                        "\"/Windows/Prefetch\", limit 1000, deleted \"exclude\" and streams false lists them, reading "
                        "none: each is named EXECUTABLE-HASH.pf. Then prefetch with name reads only those that matter; give "
@@ -18053,6 +18159,9 @@ COLUMN_ALIASES: dict[str, dict[str, str]] = {
     "mail": {"preview": "body_preview", "attachment_names": "attachments"},
     "browser-history": {"file": "database", "visit_time": "time"},  # round r1110b, item 7
     "prefetch": {"previous_runs": "run_times", "pf": "file"},  # round r1110b, item 7; r1214, item 4 (PREFETCH_COLUMNS)
+    # Round r1216, item 1: names asked of these kinds (cdexp's ops.LAUNCHED_COLUMNS and CLOCK_COLUMNS).
+    "launched": {"user": "users"},
+    "clock-changes": {"time": "logged", "account": "user"},
 }
 COLUMNS_READ_AS_NOTE = ("lnk and jumplists name some columns differently: the names in columns_read_as were read as "
                         "this job's columns beside them. They are not the same fields: jumplists' last_access is the "
@@ -18083,7 +18192,7 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "mail": {"subject": ("body_preview",)},
     # Round r1110c, item 4: in 3 of 3 Linux runs the continuation lines carrying the exploit showed the line before
     # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
-    "text-logs": {"time": ("time_from",)},
+    "text-logs": {"time": ("time_from", "time_after")},  # time_after: cdexp 213ae35e's continuation time
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
     # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
@@ -18109,7 +18218,8 @@ COLUMNS_ADDED_NOTES = {
              "what a message relevant to the question says, not only its subject (max_cell_chars shortens it)"),
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                   "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
-                  "own and shows the line before it's, so it may have been written later"),
+                  "own and shows the line before it's, so it may have been written later (from cdexp 213ae35e, "
+                  "\"none of its own\": time null, time_after the line before's)"),
     "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
                         "search actually run) after an earlier one in its query string, a search row whose URL row is "
@@ -19537,6 +19647,24 @@ async def _page_paces(job_id: str, page: dict[str, Any]) -> None:
         return
 
 
+# Round r1216, item 6: a mail job's status was about 13 KB in all three runs on one case, 12 KB of it cdexp's message
+# repeating its notes per store, each with the store's whole path. On the status the message is cut at a note's end
+# before MAIL_MESSAGE_KEEP characters; the notes are the summary's, which the first results page gives (notes said of
+# several stores folded once).
+MAIL_MESSAGE_KEEP = 1500
+MAIL_MESSAGE_CUT_NOTE = ("message_cut: cdexp's message repeats its notes for each store; it is cut here at "
+                         "{kept} of {whole} characters. The rest are the job's notes, per store: cdexp_job_results at "
+                         "offset 0 gives them all (a note said of several stores once, with the stores)")
+
+
+def _cut_mail_message(message: str) -> dict[str, Any]:
+    """message cut at the last note's end ("; ") before MAIL_MESSAGE_KEEP, with message_cut and its note."""
+    at = message.rfind("; ", 0, MAIL_MESSAGE_KEEP)
+    kept = message[:at] if at > 0 else message[:MAIL_MESSAGE_KEEP]
+    return {"message": kept + CELL_CUT_MARK, "message_cut": len(message),
+            "message_cut_note": MAIL_MESSAGE_CUT_NOTE.format(kept=len(kept), whole=len(message))}
+
+
 async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -19563,6 +19691,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out = {**job, "columns": keys[:COLUMNS_MAX]}
     rows = page.get("rows") or []
     analysis = job.get("analysis")
+    if analysis == "mail" and isinstance(out.get("message"), str) and len(out["message"]) > MAIL_MESSAGE_KEEP:
+        out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
     if analysis == "mail" and _outlook_rows(rows):
@@ -21083,10 +21213,17 @@ JOURNAL_UNDER_NOTE = ("under_note: this job was run with under, so a file's reco
                       "run journal with lifecycles and name (its name, as a pattern) and no under")
 
 
-def _journal_under(analysis: Any, job_id: Any) -> dict[str, str]:
+def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
     options = _job_options.get(str(job_id)) if analysis == "journal" else None
     if isinstance(options, dict) and options.get("lifecycles") and options.get("under") not in (None, "", "/"):
-        return {"under_note": JOURNAL_UNDER_NOTE}
+        # Round r1216, item 3: all three W10 runs read the note and ran the job again by hand; the call is the job's
+        # own options less under (the caller's own, no evidence), where this server knows its disk and volume.
+        run = _runs.get(str(job_id))
+        rest = {k: v for k, v in options.items() if k not in ("under", "keep_unresolved")}
+        return {"under_note": JOURNAL_UNDER_NOTE,
+                **({"without_under_call": {"tool": "cdexp_run_analysis", "arguments": {
+                    "disk": run[0], "volume": run[1], "kind": "journal", "options": rest}}}
+                   if run is not None and run[2] == "journal" else {})}
     return {}
 
 
@@ -22100,6 +22237,10 @@ COLUMN_HINTS: dict[str, dict[str, tuple[tuple[str, ...], str]]] = {
                            "jumplist (the jump list file read) or target_path (what an entry points to)")},
     "browser-history": {"source": (("browser", "database"),
                                    "browser (which browser) or database (the history file read)")},
+    # Round r1216, item 1: launched counts runs per source, never in one column.
+    "launched": {"run_count": (("prefetch_runs", "userassist_runs"),
+                               "prefetch_runs (Prefetch's run count) or userassist_runs (UserAssist's), each its own "
+                               "source's count")},
 }
 
 
@@ -22131,6 +22272,11 @@ CANCEL_WAIT = 3.0
 CANCEL_PENDING_NOTE = ("the cancel was requested and the job is still running: it stops at its next check for "
                        "cancellation (an export before its next file, an analysis or index build at its next "
                        "progress step); follow it with cdexp_job_status")
+
+
+# Round r1216, item 2: max_cell_chars, a number or an object of column to characters.
+CellChars = Annotated[int, Field(ge=16, le=100_000)]
+CELL_CHARS_COLUMNS_MAX = 64
 
 
 @mcp.tool(annotations=LOCAL_READ)
@@ -22174,9 +22320,11 @@ async def cdexp_job_results(
     count_only: Annotated[bool, Field(description=(
         "Only the count: matched (the rows passing where, with rows_read and capped as for rows; without where, "
         "every row), and no rows (columns and max_cell_chars are then left aside)"))] = False,
-    max_cell_chars: Annotated[int | None, Field(ge=16, le=100_000, description=(
+    max_cell_chars: Annotated[CellChars | dict[str, CellChars] | None, Field(description=(
         "Cut each text cell longer than this to this many characters, ending it with \"" + "[...cut]" + "\" "
-        "(cells_cut counts them): for long URLs or data fields. Never cut: notes, refs, offsets, data runs, hashes, ids and "
+        "(cells_cut counts them): for long URLs or data fields. Or an object, column to characters ({\"url\": 120, "
+        "\"*\": 400}: \"*\" for the others; a column it does not name, with no \"*\", is not cut). Never cut: notes, "
+        "refs, offsets, data runs, hashes, ids and "
         "paths (by column name), and decimal numbers or hex digits (by value), which other tools take back; a "
         "journal lifecycle's names and name_times only past 8000 characters"))] = None,
     columns_only: Annotated[bool, Field(description=(
@@ -22221,6 +22369,9 @@ async def cdexp_job_results(
     ignored = [n for n, v in (("columns", columns), ("max_cell_chars", max_cell_chars)) if v] if count_only else []
     if ignored:
         columns = max_cell_chars = None
+    if isinstance(max_cell_chars, dict) and not 0 < len(max_cell_chars) <= CELL_CHARS_COLUMNS_MAX:
+        raise ToolError(f"max_cell_chars as an object names 1 to {CELL_CHARS_COLUMNS_MAX} columns (\"*\" for the "
+                        "others)")
     where = _where_tests(where) if where else None
     number = await _job_in(job_id)
     scan = where is not None or distinct is not None
@@ -22583,6 +22734,8 @@ async def cdexp_job_results(
         extra.update(await _search_once_call(job_id, shown, known))
     if page.get("analysis") == "text-logs":  # round r1212, item 11: the whole rows (columns may leave keys out)
         extra.update(await _collapse_call(job_id, whole[:len(shown)]))
+    if page.get("analysis") == "ext-deleted" and offset == 0 and where is None:  # round r1216, item 4
+        extra.update(await _earlier_files_call(job_id, whole[:len(shown)]))
     # Round r1205, item 13: two runs asked for a "from this account" flag; mail's from_owner (cdexp's inference per
     # store) was among the job's columns, unused. A where on the sender or recipients, where the job has from_owner and
     # the where does not test it, says so.
@@ -23442,15 +23595,20 @@ def _names_most(names: Any, most: int) -> int:
     return max(most, NAMES_KEEP_CHARS) if _names_list(names) else most
 
 
-def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full: list[Any] | None = None,
-               lists: list[dict[str, Any]] | None = None) -> tuple[list[Any], int]:
+def _cut_cells(rows: list[Any], most_given: int | dict[str, int], whole: list[int] | None = None,
+               full: list[Any] | None = None, lists: list[dict[str, Any]] | None = None) -> tuple[list[Any], int]:
     """Rows with each text cell longer than `most` characters cut to them and marked, except identifiers (_keep_cell);
     " | "-joined entries by whole entries (_cut_joined), the index of each row so cut appended to `whole`; how many
     were cut. With `lists` (cdexp declares separator-safe-lists), a joined cell whose JSON list gives it back is cut
     by that list's entries (exact: not named in `whole`), and a JSON list cell to whole items, each so cut appended to
-    `lists`; `full` holds each row's every column, where `rows` shows some."""
+    `lists`; `full` holds each row's every column, where `rows` shows some. Round r1216, item 2: `most_given` is a
+    number for every column, or a column's own (an object; "*" for the columns it does not name, else none cut)."""
     cut = 0
     out = []
+    if isinstance(most_given, dict):
+        per_column, rest = {k: v for k, v in most_given.items() if k != "*"}, most_given.get("*")
+    else:
+        per_column, rest = {}, most_given
     for at, row in enumerate(rows):
         if not isinstance(row, dict):
             out.append(row)
@@ -23458,6 +23616,12 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
         source = full[at] if full is not None and at < len(full) and isinstance(full[at], dict) else row
         shown = {}
         for key, value in row.items():
+            most = per_column.get(str(key), rest)
+            if str(key) == "name_times":
+                most = per_column.get("names", rest)  # cut only as names is, whatever it is given
+            if most is None:  # a column the object does not cut
+                shown[key] = value
+                continue
             if str(key) == "name_times":
                 # Cut only as names is (repeated runs, item 5): never on its own, so the two stay aligned.
                 names_most = _names_most(row.get("names"), most)
@@ -24078,6 +24242,12 @@ CLI_WORDS = {
                "cdexp_search_bytes (hex: true, the file type's signature) over the volume or a free range finds where "
                "each such file starts; cdexp_file_types names what is at an offset; cdexp_export_range writes the bytes "
                "once a length is known (free-search, for a known string, reads ext volumes only)",
+    # Round r1216, item 10: fat-orphans now says "`cdexp carve` (PhotoRec)", which the key above, with its backticks,
+    # never matched (DL 3/3: no notes_here).
+    "cdexp carve": "\"cdexp carve\": signature carving is a CLI command, not offered here. cdexp_search_bytes (hex: "
+                   "true, the file type's signature) over the volume or a free range finds where each such file "
+                   "starts; cdexp_file_types names what is at an offset; cdexp_export_range writes the bytes once a "
+                   "length is known",
 }
 
 

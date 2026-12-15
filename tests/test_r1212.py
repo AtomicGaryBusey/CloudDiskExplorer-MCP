@@ -367,6 +367,7 @@ async def test_a_journal_with_lifecycles_and_under_says_what_it_leaves_out(call,
 
 def test_only_a_journal_gets_the_under_note(monkeypatch):
     monkeypatch.setattr(srv, "_job_options", {"1-1": {"lifecycles": True, "under": "/Users"}})
+    monkeypatch.setattr(srv, "_runs", {})  # no run known: the note alone (round r1216's call needs one)
     assert srv._journal_under("journal", "1-1") == {"under_note": srv.JOURNAL_UNDER_NOTE}
     assert srv._journal_under("text-logs", "1-1") == {}
 

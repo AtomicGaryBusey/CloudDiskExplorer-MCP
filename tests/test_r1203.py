@@ -1104,7 +1104,8 @@ RECENT = "/Users/a/AppData/Roaming/Microsoft/Windows/Recent/x.lnk"
     # Round r1212, item 6: Quick Launch and taskbar, and Windows' own folders, are routine too
     ([START, "/Users/a/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/q.lnk"], True),
     ([START, "/Users/a/AppData/Roaming/Microsoft/Windows/SendTo/Mail.lnk", "/Windows/WinSxS/x/y.lnk",
-      "/Users/a/AppData/Local/Microsoft/Windows/WinX/Group1/1.lnk", "/$OrphanFiles/z.lnk"], True),
+      "/Users/a/AppData/Local/Microsoft/Windows/WinX/Group1/1.lnk"], True),
+    ([START, "/$OrphanFiles/z.lnk"], False),  # round r1216, item 7: orphaned shortcuts are evidence, not routine
     ([START, "/Windows.old/Users/a/Documents/w.lnk"], False),  # /Windows.old is no Windows folder: other
     ([START, "/Users/a/Documents/odd.lnk"], False),  # other
     ([START, "/Users/a/Desktop/d.lnk"], False),  # Desktop, where the default does not read it

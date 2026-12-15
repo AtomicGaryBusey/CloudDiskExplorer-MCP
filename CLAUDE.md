@@ -4446,6 +4446,50 @@ before relying on it. When it was created, it matched an independent `ast` count
     (text-logs-collapse-repeated) in their help; and, since r1215's agents never found browser-history's and timeline's,
     CLOCK_WINDOWS_NOTE (on every clock-changes job with windows) names clock_corrected on those four kinds. Not in a named
     cdexp stable yet (stable-20261214b is 131d72eb). 6 mutants, all killed.
+- **Round r1216 (2026-12-15)** (the deployed pair: mcp-stable-20261215, 8a16e09, with cdexp stable-20261215, b5d092d2,
+  from `cdexp-pin/b5d092d2` with its readers, opus-5-5; scored in `~/CloudDiskExplorer-evaldata/scores/r1216/`): asked
+  98.1% in each run (r1215 96.8%), 25 of 26 at 3/3 (the shadow copy's Drive MD5s the one left), unasked 2.0, 0 leaks, 0
+  invented facts, 1 hash slip, next_calls 47 of 65, 30.9 minutes a set (39.2). r1215's fixes that showed: large_jumps
+  once a job (clock results 265 to 217 KB, the clock flags 24 to 3.9 KB), notes_given_on_job, the long STORE#IDENTIFIER,
+  a running job's status, dropped_null leading. Section 4b went to CDE; the owner picked (by pop-up) every group of 4a
+  (`tests/test_r1216.py`; 32 mutants, all killed after one, the cut subkey's call offset, got a case starting past 0):
+  - (1) COLUMN_ALIASES: launched user as users, clock-changes time as logged and account as user (cdexp's
+    LAUNCHED_COLUMNS and CLOCK_COLUMNS); COLUMN_HINTS: launched run_count names prefetch_runs and userassist_runs (each
+    source's count); launched's sources is its SUBSTANCE_COLUMNS entry (its default columns leave it out). Checked, no
+    change: lnk's path refused at HC r1 was a where on it (a where on a missing column must refuse), and its nearest
+    names were given (COLUMN_HINTS).
+  - (2) max_cell_chars takes a number or an object of column to characters (1 to 64; "*" for the others, else a column
+    not named is not cut; CellChars 16 to 100,000); name_times is cut as names is. next_page and skipped_call carry it.
+  - (3) A journal run with lifecycles and under (JOURNAL_UNDER_NOTE) also gives `without_under_call`: the job's own
+    options less under and keep_unresolved, where this server knows its disk and volume.
+  - (4) An ext-deleted first page (offset 0, no where) of a job this server started without earlier_files false, whose
+    rows shown are mostly earlier files of at most EARLIER_INODES_FEW (5) inodes, gives `earlier_files_call` (the job's
+    options plus earlier_files: false) and EARLIER_FILES_NOTE (counts only), where cdexp declares ext-deleted-exclude.
+  - (5) cdexp_network with no adapter address gives `search_calls`: cdexp_search_files for an IPv4 address
+    (IPV4_PATTERN, regex) in *.ini and *.cfg under /Program Files (SETTINGS_FILE_NAMES), deleted exclude, with
+    SETTINGS_SEARCH_NOTE (a lead to read in its file); generic, naming no product.
+  - (6) A mail job's message over MAIL_MESSAGE_KEEP (1,500) characters is cut on its status at the last note's end
+    before it (`message_cut`, MAIL_MESSAGE_CUT_NOTE: the notes are on the first results page); other kinds' are kept.
+  - (7) $Orphan shortcuts are their own kind ("orphaned shortcuts"), not routine: they keep the lnk all offer.
+  - (8) cdexp_file_types: where our subtype is undetermined and cdexp's verdict decides, signature keeps only type,
+    undetermined and read_retries (SIGNATURE_UNDETERMINED_KEYS): two runs read our family's mismatch as a second
+    verdict.
+  - (9) The prefetch refusal names kind launched first (PREFETCH_LAUNCHED, where declared): run times and counts of
+    every program in one job.
+  - (10) CLI_WORDS has "cdexp carve" (fat-orphans now says "`cdexp carve` (PhotoRec)", which the "`carve`" key, with its
+    backticks, never matched).
+  - (11) cdexp_usb with volumes cdexp left unpaired gives `unpaired_volumes`, UNPAIRED_NOTE and `read_with` for this
+    disk and volume's done lnk and jumplists jobs (where usb_volume exists: cdexp's pairing of a shortcut's volume
+    serial with a USB volume; no serial or label in the call), else words to run them.
+  - (12) subkey_values gives each cut subkey `read_call`: this call's own arguments with the subkey's place
+    (subkey_offset, never its name) and limit 1; a subkey's share of the page grows as fewer are listed (four fifths of
+    two thirds of the page, alone), so the call reads more of it.
+  - cdexp 213ae35e (r1216's 4b): a text-logs continuation's time is null, time_from "none of its own" and time_after
+    the line before's; both forms count as continuations (CONTINUED_FROM), and a page's time brings time_after.
+  - docs/deployment.md step 5 has the fleet's way to put a session on a new build without `/mcp` (asked by Windows x64
+    for the owner).
+  - Not done: 4a item 13 (read_bodies across stores, kept), item 14's small items; cdexp 353c2bed's Windows zone label in
+    cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
