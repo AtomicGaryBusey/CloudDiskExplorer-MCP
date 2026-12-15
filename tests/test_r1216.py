@@ -356,3 +356,32 @@ async def test_no_linux_offer_without_a_readable_linux_finding(call, monkeypatch
     from test_backlog_macos_offers import _cdexp, _offered
     _cdexp(monkeypatch, found, ["persistence", "packages"])
     assert not {"persistence", "packages"} & set(_offered(await call("cdexp_system", disk="d", volume="1")))
+
+
+# -- recycle-bin items on the volume, not hashed, offer contents_info (cdexp b0d80289's note; owner's pick) -----------
+
+@pytest.mark.parametrize("rows, features, why", [
+    ([{"contents_kind": "file"}, {"contents_kind": "file"}], ["recycle-bin", "recycle-bin-contents-info"],
+     "recycle-bin-hashes"),
+    ([{"contents_kind": "file"}], ["recycle-bin"], None),  # an older cdexp: no contents_info
+    ([{"contents_kind": "file", "contents_sha256": "a" * 64, "contents_type": "PDF"}],
+     ["recycle-bin", "recycle-bin-contents-info"], None),  # hashed
+    ([{"contents_kind": "folder"}, {"contents_kind": "not on the volume"}],
+     ["recycle-bin", "recycle-bin-contents-info"], None),  # nothing on the volume to hash
+])
+async def test_items_on_the_volume_not_hashed_offer_contents_info(monkeypatch, rows, features, why):
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+    _job26(monkeypatch, rows, "recycle-bin", features)
+    out = await srv._finished(_done("recycle-bin"))
+    calls = [c for c in out.get("next_calls", []) if c["arguments"].get("kind") == "recycle-bin"]
+    assert bool(calls) is (why is not None)
+    if why:
+        assert calls[0]["arguments"]["options"] == {"contents_info": True}
+        assert calls[0]["why"].startswith(f"{len(rows)} of this job's items have their contents on the volume")
+        assert "does not mean the contents could not be read" in calls[0]["why"]
+
+
+def test_only_cdexps_exact_word_counts_as_on_the_volume():
+    shadow = {"contents_kind": "not on the volume; in shadow copy 1@vss1:/$Recycle.Bin/S-1/$R1.doc (a file)"}
+    assert srv._unhashed_items([shadow, {"contents_kind": "File"}, {"contents_kind": "file"}]) == 1

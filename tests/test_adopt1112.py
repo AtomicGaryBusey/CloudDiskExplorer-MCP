@@ -152,7 +152,9 @@ SHADOW_ITEM = {"original_path": "C:\\Users\\a\\" + EVIDENCE + ".docx", "contents
     ([SHADOW_ITEM, SHADOW_ITEM], ["recycle-bin", "recycle-bin-contents-info"], True),
     ([SHADOW_ITEM], ["recycle-bin"], False),  # an older cdexp
     ([{**SHADOW_ITEM, "contents_sha256": "a" * 64}], ["recycle-bin", "recycle-bin-contents-info"], False),  # hashed
-    ([{"original_path": "C:\\x", "contents_kind": "file"}], ["recycle-bin", "recycle-bin-contents-info"], False),
+    # Round r1216: an item on the volume, not hashed, is offered too (recycle-bin-hashes, test_r1216)
+    ([{"original_path": "C:\\x", "contents_kind": "file", "contents_sha256": "a" * 64}],
+     ["recycle-bin", "recycle-bin-contents-info"], False),
 ])
 async def test_shadow_only_items_offer_contents_info(call, monkeypatch, rows, features, offered):
     _job(monkeypatch, rows, "recycle-bin", features)

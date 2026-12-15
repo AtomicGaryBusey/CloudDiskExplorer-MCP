@@ -4491,6 +4491,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (14, part) A readable Linux finding on cdexp_system (system "linux") offers persistence (why `linux-persistence`)
     and packages (`packages`, its linux-packages need) by next_calls' rules (LINUX_SYSTEM_WHYS); a Windows finding, or
     an errored Linux one beside it, offers neither. 5 mutants, all killed after one got the errored-beside-Windows case.
+  - Recycle Bin hashes (W10 r1, HC r2 read an empty contents_sha256 as contents not readable; cdexp b0d80289's note;
+    the owner's pick by pop-up: offer, not hash by default): a recycle-bin job whose items are on the volume
+    (contents_kind exactly "file", cdexp's word) with no contents_sha256 or contents_type offers the same run with
+    contents_info: true (why `recycle-bin-hashes`, an OWN_KIND_WHYS, feature recycle-bin-contents-info), beside the
+    shadow-copy offer. test_adopt1112's case of a "file" item now gives it a hash. 5 mutants, all killed after one (a
+    substring test for the word) got a case.
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items; cdexp 353c2bed's Windows
     zone label in cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;

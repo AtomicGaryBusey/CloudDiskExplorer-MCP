@@ -3769,6 +3769,14 @@ NEXT_WHY = {
                              "item's contents, on the volume or else in the first shadow copy that holds them "
                              "(contents_type, contents_type_mismatch, contents_sha256, contents_read_from); it reads "
                              "every item's contents, minutes over a network for large ones"),
+    # Round r1216 (W10 r1, HC r2; cdexp b0d80289's note, the owner's pick by pop-up): items whose contents are on the
+    # volume (contents_kind "file") carry no hash unless contents_info was asked, and two runs read the empty hash as
+    # contents not readable.
+    "recycle-bin-hashes": ("{n} of this job's items have their contents on the volume (contents_kind file), not typed "
+                           "or hashed because this run did not ask: empty contents_sha256 does not mean the contents "
+                           "could not be read. recycle-bin with contents_info: true types and hashes each item's "
+                           "contents (contents_type, contents_type_mismatch, contents_sha256); it reads every item's "
+                           "contents, minutes over a network for large ones"),
     # Backlog item 53 (cdexp 167368b, feature nonzero-live): a map run without live, offered with live on the same
     # numbers, so that its runs say how much of each is in live files (and not_recovered can take them off).
     "nonzero-live": ("this map does not say which of its non-zero bytes live files hold: nonzero-map with live: true "
@@ -3788,7 +3796,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
              "sticky-notes-present": "sticky-notes", "explorer-system": "explorer",
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
-             "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin",
+             "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin", "recycle-bin-hashes": "recycle-bin",
              "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine",
              "linux-persistence": "persistence",
              "macos-installs": "installs", "macos-tcc": "tcc", "macos-recent": "recent",
@@ -3807,26 +3815,27 @@ PCAP_AGENTS_FEATURE = "pcap-macs-agents"
 # Whys whose call takes other options than their kind's NEXT_OPTIONS (round 30: evtx with none, for XP's .evt).
 WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "browser-ie": {}, "lnk-all": {"all": True},
                                           "recycle-bin-contents": {"contents_info": True},
+                                          "recycle-bin-hashes": {"contents_info": True},
                                           "nonzero-live": {"live": True}}  # and the map's own numbers (offer)
 NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "journal-names", "evtx-evt": "evtx-evt",
                 "evtx-dhcp": "evtx-evt",
                 "browser-ie": "browser-index-dat",
                 "pcap-content": PCAP_AGENTS_FEATURE, "lnk-all": "lnk-coverage",
-                "recycle-bin-contents": "recycle-bin-contents-info", "nonzero-live": "nonzero-live"}  # hashset's offer needs hashsets-list too (_hashset_offer)
+                "recycle-bin-contents": "recycle-bin-contents-info", "recycle-bin-hashes": "recycle-bin-contents-info", "nonzero-live": "nonzero-live"}  # hashset's offer needs hashsets-list too (_hashset_offer)
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "nonzero-live",
+             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "recycle-bin-hashes", "nonzero-live",
              "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent",
              "udf-history-folders", "linux-persistence")
 MACOS_SYSTEM_WHYS = ("macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
 LINUX_SYSTEM_WHYS = ("linux-persistence", "packages")
 # Whys of a job's own kind that its own pages offer: a wider run of it (round r1110c, item 3: lnk all; cdexp b6e55b3:
 # recycle-bin with contents_info).
-OWN_KIND_WHYS = frozenset({"lnk-all", "recycle-bin-contents", "nonzero-live"})
+OWN_KIND_WHYS = frozenset({"lnk-all", "recycle-bin-contents", "recycle-bin-hashes", "nonzero-live"})
 # What cdexp's sticky-notes and google-drive read without a path (ops.STICKY_FILES, ops.GDRIVE_FILES), on paths folded
 # and with \ as / (_row_paths), a drive letter allowed (recycle-bin and lnk rows); for google-drive also the client's
 # folder and an account folder. Review of 6695436: an unanchored match gave a call that read nothing for a file under
@@ -4069,6 +4078,13 @@ def _shadow_only_items(rows: list[Any]) -> int:
                and SHADOW_MARK in r["contents_kind"] and not r.get("contents_sha256") and not r.get("contents_type"))
 
 
+def _unhashed_items(rows: list[Any]) -> int:
+    """Recycle Bin rows whose contents are on the volume (contents_kind exactly "file", cdexp's word) with no
+    contents_sha256 and no contents_type: a run without contents_info (round r1216)."""
+    return sum(1 for r in rows if isinstance(r, dict) and r.get("contents_kind") == "file"
+               and not r.get("contents_sha256") and not r.get("contents_type"))
+
+
 def _lnk_elsewhere(summary: Any, wide: bool = False) -> int:
     """A default lnk job's summary.elsewhere (cdexp 98b38d4, lnk-coverage): the other .lnk files on the volume it did
     not read; 0 where it is not a positive integer. wide: note a summary showing cdexp f837fded's wider default."""
@@ -4237,6 +4253,8 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
         wanted.append("nonzero-live")
     if analysis == "recycle-bin" and _shadow_only_items(rows):  # cdexp b6e55b3: typed and hashed in one run
         wanted.append("recycle-bin-contents")
+    if analysis == "recycle-bin" and _unhashed_items(rows):  # round r1216: on the volume, not asked
+        wanted.append("recycle-bin-hashes")
     if analysis == "evtx" and any(isinstance(r, dict) and str(r.get("provider", "")).casefold() == "cdrom"
                                   for r in rows):
         wanted.append("journal-burn")  # round 28: the disc records' staging files, which the journal holds
@@ -4769,13 +4787,14 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
                   "search-index-indexed-rows": _indexed_rows(group),
                   "lnk-all": _lnk_elsewhere(summary, wide=True) if analysis == "lnk" else 0,
                   "recycle-bin-contents": _shadow_only_items(group) if analysis == "recycle-bin" else 0,
+                  "recycle-bin-hashes": _unhashed_items(group) if analysis == "recycle-bin" else 0,
                   "nonzero-live": _nonzero_live_numbers(summary) if analysis == "nonzero-map" else None}
         out.append((whys, elsewhere, place, counts))
     return out
 
 
 # The counts a why quotes, each of a page's rows: summed over pages (the larger for pages that can be the same rows).
-SUMMED_COUNTS = ("search-index-recovered", "search-index-indexed-rows", "recycle-bin-contents")
+SUMMED_COUNTS = ("search-index-recovered", "search-index-indexed-rows", "recycle-bin-contents", "recycle-bin-hashes")
 
 
 def _merge_wanted(a: Wanted, b: Wanted, same_rows: bool = False) -> Wanted:
