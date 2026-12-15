@@ -95,7 +95,14 @@ Deployed: Windows 11 x64 (the owner's pop-up there): both tags good (mcp-stable-
 stable-20261214b c36ae294 to 131d72eb); no live stable processes to stop; cdexp-stable from the lock with hashes
 (0.1.1.dev0+g131d72eb), mcp-stable `uv sync --frozen`, all trees clean; registration Connected; doctor exit 0 (23 ok, 2
 missing, 0 warnings); server_info cdexp 131d72eb and mcp_server {tag mcp-stable-20261214b, commit 3218f4d9, dirty
-false}; an export from the ext4 fixture verified, 1 of 1.
+false}; an export from the ext4 fixture verified, 1 of 1. Linux ARM64 (ZGX, the owner's pop-up there, the restart by
+pkill included; no newer stable tag since the approval): both tags good; cdexp's only change is pyproject's
+requires-python (below 3.15), its lock unchanged (the venv is 3.14); cdexp from the lock with hashes
+(0.1.1.dev0+g131d72eb), mcp `uv sync --frozen`, both trees clean; doctor 23 ok, 2 missing (aws, gcloud), 0 warnings;
+registration unchanged, Connected; one server process after the restart; server_info cdexp 131d72eb and mcp_server
+{tag mcp-stable-20261214b, commit 3218f4d9, dirty false} (the tag named is 20261214b though 20261214 names the same
+commit); an export from the linux-ext4 fixture verified, 2 of 2 (SHA-256 and the provenance's SHA-384 recomputed
+equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261214: 3218f4d (named 2026-12-14)
 
