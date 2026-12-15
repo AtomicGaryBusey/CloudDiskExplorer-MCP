@@ -4390,6 +4390,21 @@ before relying on it. When it was created, it matched an independent `ast` count
     svchost.exe, another program or none named (counts only). conftest resets `_jumps_given`; four older tests that read
     the list twice now clear it or expect the count. `tests/test_r1215.py`; 12 mutants, all killed after one (the
     hoisting order) got a case.
+  - (2) Long pages. NOTE_GIVEN_ON_JOB's pointer per note (W10 r1: 145 of them, 161 bytes each, called boilerplate) is
+    gone: `_job_notes_once` leaves the notes already given out of the page and lists their keys once in
+    `notes_given_on_job`, with NOTE_GIVEN_ON_JOB as `notes_given_on_job_note`. The notes that lead every page by earlier
+    rounds' decisions (`_LEADS_EVERY_PAGE`: concurrent, concurrent reads, partial, read failures, reads recovered) stay
+    whole (the first suite: 4 failed). A mail job's first page folds its notes that say the same of several stores
+    (`_fold_store_notes`: "PATH: TEXT", the path with no colon) into TEXT plus STORE_FOLD_MARK naming the stores, in the
+    first one's place, `store_notes_folded` counting the notes saved; "PATH: None" notes (MAIL_NONE_NOTE) are never
+    folded, and mail_rows_lost_notes counts them before. The older tests that read the pointer read the list now; one
+    whose three stores shared a note gives each its own.
+  - (3) STORE#IDENTIFIER past 64 characters (USB r1 #46). cdexp 11640546 (feature mail-message-store-path) takes the
+    store's path up to 4,096 characters with the identifier at most 64: `_mail_message_ok` checks so (else the old 64),
+    and a value over 64 needs the feature (`_require`). `_bodies_ready` gives the store form as "path" where it is
+    declared; where only mail-message-store is and a row's STORE#IDENTIFIER would pass 64, the stores note ends with
+    BODIES_STORES_PATH_FORM (a call per store: path that store, message its identifiers). 18 mutants, all killed after
+    one (the leading notes' list, read from the code by its own test) got a test naming them.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

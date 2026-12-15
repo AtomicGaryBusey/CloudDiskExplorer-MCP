@@ -545,8 +545,11 @@ ONCE_SKIP = frozenset({"rows", "rows_here"})
 # always gives every note whole, so reading the first page again recovers it. Kept per job (by its digest), bounded.
 # Round r1214, item 1: agents went back to offset 0 with a new where, and every note came whole again (USB r3: 1.5 KB a
 # page). Only a plain first page (offset 0 with no where, distinct, count_only or columns_only) gives them whole always.
-NOTE_GIVEN_ON_JOB = ("given whole on an earlier page of this job (cdexp_job_results at offset 0 with no where, distinct, "
-                     "count_only or columns_only gives it again)")
+# Round r1215, item 2 (W10 r1: 145 such pointers, 161 bytes each, called boilerplate): the notes named are left out of
+# the page and listed once, by key, in notes_given_on_job, with this one note.
+NOTE_GIVEN_ON_JOB = ("notes_given_on_job: these notes of this job were given whole on an earlier page "
+                     "(cdexp_job_results at offset 0 with no where, distinct, count_only or columns_only gives them "
+                     "again)")
 NOTES_WHOLE_ON = ("where", "distinct", "count_only", "columns_only")
 # Notes about the call itself, not the job (what this where matched, dropped or skipped, where an offset landed): a new
 # call needs them whole, so they are never named (the r1214 change met them in rounds 19's and 33's tests).
@@ -588,22 +591,34 @@ def _entry_offsets(fn: Any, kwargs: dict[str, Any], result: Any) -> Any:
     return result
 
 
+# Round r1215, item 2: the notes that lead every page of a job by earlier rounds' decisions (overlapping jobs, a
+# cancelled job's kept rows, failed reads) stay whole there, never left out to the list.
+_LEADS_EVERY_PAGE = frozenset({"concurrent_note", "concurrent_reads_note", "partial_note", "read_failures_note",
+                               "reads_recovered_note"})
+
+
 def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any] | None = None) -> Any:
     if not isinstance(result, dict) or not isinstance(job_id, str):
         return result
     first = not offset and not any((asked or {}).get(k) for k in NOTES_WHOLE_ON)
-    out = {}
+    out: dict[str, Any] = {}
+    named: list[str] = []
     for key, value in result.items():
         if (isinstance(key, str) and key.endswith("_note") and isinstance(value, str) and len(value) >= ONCE_MIN
-                and not key.startswith(CALL_NOTE_PREFIXES) and not key.endswith("_dropped_note")):
+                and not key.startswith(CALL_NOTE_PREFIXES) and not key.endswith("_dropped_note")
+                and key not in _LEADS_EVERY_PAGE):
             digest = hashlib.sha256(value.encode()).hexdigest()
             given = _job_notes_given.setdefault((job_id, key), set())
-            if digest in given and not first:
-                value = NOTE_GIVEN_ON_JOB
+            seen = digest in given
             given.add(digest)
             while len(_job_notes_given) > JOB_NOTES_KEPT:
                 del _job_notes_given[next(iter(_job_notes_given))]
+            if seen and not first:
+                named.append(key)
+                continue
         out[key] = value
+    if named:
+        out.update(notes_given_on_job=named, notes_given_on_job_note=NOTE_GIVEN_ON_JOB)
     return out
 
 
@@ -13440,6 +13455,20 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0")}
 MAIL_MESSAGES_MAX = 1000  # cdexp 53a88fd0: identifiers in one mail --message run
 MAIL_MESSAGE_CHARS = 64
+# Round r1215, item 3 (USB r1 #46: a store's path with "#" and the identifier passed 64 characters, refused here and by
+# cdexp): cdexp 11640546 (feature mail-message-store-path) takes STORE#IDENTIFIER with the store's path up to 4,096
+# characters, the identifier still at most 64. Such a value is checked here and needs that feature.
+MAIL_STORE_PATH_CHARS = 4096
+MAIL_STORE_PATH_FEATURE = "mail-message-store-path"
+
+
+def _mail_message_ok(value: Any) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    if len(value) <= MAIL_MESSAGE_CHARS:
+        return True
+    store, _, ident = value.rpartition("#")
+    return bool(store.strip()) and 0 < len(ident) <= MAIL_MESSAGE_CHARS and len(store) <= MAIL_STORE_PATH_CHARS
 DOC_META_PREVIEW_MAX = 64 * 1024  # cdexp docmeta.MAX_PREVIEW
 
 
@@ -13490,9 +13519,10 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         # cdexp 53a88fd0 (mail-message): only the rows whose identifier is one of these, each with its whole body.
         value = [options["message"]] if isinstance(options["message"], str) else options["message"]
         if not (isinstance(value, list) and 1 <= len(value) <= MAIL_MESSAGES_MAX
-                and all(isinstance(v, str) and v.strip() and len(v) <= MAIL_MESSAGE_CHARS for v in value)):
-            raise _option_error(f"mail message: a row's identifier as text (up to {MAIL_MESSAGE_CHARS} characters), "
-                                f"or a list of 1 to {MAIL_MESSAGES_MAX}", options["message"])
+                and all(_mail_message_ok(v) for v in value)):
+            raise _option_error(f"mail message: a row's identifier as text (up to {MAIL_MESSAGE_CHARS} characters, or "
+                                f"STORE#IDENTIFIER with the store's path up to {MAIL_STORE_PATH_CHARS}), or a list of "
+                                f"1 to {MAIL_MESSAGES_MAX}", options["message"])
 
 
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
@@ -16712,6 +16742,10 @@ async def cdexp_run_analysis(
     if any(isinstance(m, str) and m.startswith("unused@") for m in ([message] if isinstance(message, str)
                                                                      else message if isinstance(message, list) else [])):
         await _require(MAIL_UNUSED_FEATURE, "f059dece")  # an older cdexp would match none of them, silently
+    if any(isinstance(m, str) and len(m) > MAIL_MESSAGE_CHARS for m in ([message] if isinstance(message, str)
+                                                                         else message if isinstance(message, list)
+                                                                         else [])):
+        await _require(MAIL_STORE_PATH_FEATURE, "11640546")  # round r1215, item 3: an older cdexp refuses it
     for (option_kind, key), (feature, since) in R1203_OPTIONS.items():  # an older cdexp ignores each
         if kind == option_kind and options.get(key) not in (None, False, [], ""):
             await _require(feature, since)
@@ -17727,8 +17761,8 @@ async def _bodies_ready(job_id: str) -> tuple | None:
         features = await _features() or []
     except Exception:  # noqa: BLE001 - a pointer never fails a call
         return None
-    return ((run, MAIL_UNUSED_FEATURE in features, MAIL_STORE_FEATURE in features) if "mail-message" in features
-            else None)
+    store_form = "path" if MAIL_STORE_PATH_FEATURE in features else MAIL_STORE_FEATURE in features
+    return (run, MAIL_UNUSED_FEATURE in features, store_form) if "mail-message" in features else None
 
 
 # Round r1214, item 5 (USB r2 and r3): an mbox store's identifiers restart in each store, so read_bodies' message read
@@ -17741,9 +17775,13 @@ BODIES_STORES_NOTE = ("the rows shown come from {stores} stores, and {repeated} 
                       "than one: message reads that identifier in every store")
 BODIES_STORES_FORM = ("; give it as STORE#IDENTIFIER (a row's store and identifier joined by #) to read one store's "
                       "message only")
+# Round r1215, item 3: where cdexp takes STORE#IDENTIFIER only up to 64 characters in all (no mail-message-store-path)
+# and a row's would pass it, the per-store form instead (USB r1 #47, #48 read so).
+BODIES_STORES_PATH_FORM = ("; STORE#IDENTIFIER would pass this cdexp's 64 characters for some rows, so read one store's "
+                           "messages with a call per store instead: options path that store, message its identifiers")
 
 
-def _bodies_stores(rows: list[Any], unused: bool, store_form: bool) -> dict[str, Any]:
+def _bodies_stores(rows: list[Any], unused: bool, store_form: bool | str) -> dict[str, Any]:
     by_id: dict[str, set[str]] = {}
     for r in rows:
         if isinstance(r, dict) and isinstance(r.get("store"), str):
@@ -17754,8 +17792,10 @@ def _bodies_stores(rows: list[Any], unused: bool, store_form: bool) -> dict[str,
     repeated = sum(1 for v in by_id.values() if len(v) > 1)
     if not repeated:  # an identifier in two stores: two stores at least
         return {}
+    too_long = store_form is True and any(len(store) + 1 + len(ident) > MAIL_MESSAGE_CHARS
+                                          for ident, held in by_id.items() for store in held)
     return {"read_bodies_stores_note": BODIES_STORES_NOTE.format(stores=stores, repeated=repeated)
-            + (BODIES_STORES_FORM if store_form else "")}
+            + (BODIES_STORES_PATH_FORM if too_long else BODIES_STORES_FORM if store_form else "")}
 
 
 def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: bool = False) -> dict[str, Any]:
@@ -17926,6 +17966,33 @@ def _fold_notes(notes: list[Any]) -> tuple[list[Any], int]:
         else:
             folded.append(note)
     return folded, len(notes) - len(folded)
+
+
+# Round r1215, item 2 (HC r1 item 2, r2, r3 item 3: a mail page of 5 rows filled by per-store notes; 39 stores' notes
+# read "PATH: OWNER, from Outlook Express's accounts in ..."): a mail job's notes that say the same thing of different
+# stores ("PATH: TEXT", the path without a colon) are given once, TEXT then the stores it is said of. Order is kept
+# (the first one's place); paths are cdexp's, evidence like the notes. store_notes_folded counts the notes saved.
+_STORE_NOTE = re.compile(r"(/[^:\n]*): (.+)", re.S)
+STORE_FOLD_MARK = " [said of {n} stores: {stores}]"
+
+
+def _fold_store_notes(notes: list[Any]) -> tuple[list[Any], int]:
+    said: dict[str, list[str]] = {}
+    for note in notes:
+        m = _STORE_NOTE.fullmatch(note) if isinstance(note, str) else None
+        if m:
+            said.setdefault(m.group(2), []).append(m.group(1))
+    out: list[Any] = []
+    done: set[str] = set()
+    for note in notes:
+        m = _STORE_NOTE.fullmatch(note) if isinstance(note, str) else None
+        if not m or len(said[m.group(2)]) < 2 or m.group(2) == "None":  # "PATH: None" stays (MAIL_NONE_NOTE)
+            out.append(note)
+        elif m.group(2) not in done:
+            done.add(m.group(2))
+            stores = said[m.group(2)]
+            out.append(m.group(2) + STORE_FOLD_MARK.format(n=len(stores), stores="; ".join(stores)))
+    return out, len(notes) - len(out)
 
 
 def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
@@ -22342,6 +22409,11 @@ async def cdexp_job_results(
             if repeats:
                 page = {**page, "summary": {**page["summary"], "notes": folded}}
                 extra["notes_folded"] = repeats
+            if page.get("analysis") == "mail":  # round r1215, item 2
+                stores, saved = _fold_store_notes(page["summary"]["notes"])
+                if saved:
+                    page = {**page, "summary": {**page["summary"], "notes": stores}}
+                    extra["store_notes_folded"] = saved
             notes, again = _notes_once(tagged_once, page["summary"]["notes"])
             if again:
                 page = {**page, "summary": {**page["summary"], "notes": notes}}

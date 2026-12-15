@@ -145,7 +145,7 @@ def test_a_long_note_is_given_whole_once_a_job_and_always_at_offset_0(monkeypatc
     page = {"narrow_note": note, "short_note": "s", "rows": [1]}
     assert srv._job_notes_once("1-1", 0, page)["narrow_note"] == note
     later = srv._job_notes_once("1-1", 50, page)
-    assert later["narrow_note"] == srv.NOTE_GIVEN_ON_JOB and later["short_note"] == "s" and later["rows"] == [1]
+    assert "narrow_note" in later["notes_given_on_job"] and later["short_note"] == "s" and later["rows"] == [1]
     assert srv._job_notes_once("1-1", 0, page)["narrow_note"] == note  # offset 0 gives it again
     assert srv._job_notes_once("1-2", 50, page)["narrow_note"] == note  # another job's first sight of it
     changed = srv._job_notes_once("1-1", 100, {"narrow_note": note + "x"})
@@ -159,11 +159,11 @@ async def test_a_job_results_call_names_a_note_given_on_an_earlier_page(call, mo
     first = await call("cdexp_job_results", job_id="1-1", limit=1)
     second = await call("cdexp_job_results", job_id="1-1", limit=1, offset=1)
     long_notes = [k for k, v in first.items() if k.endswith("_note") and isinstance(v, str) and len(v) >= srv.ONCE_MIN]
-    assert long_notes and all(second.get(k) in (srv.NOTE_GIVEN_ON_JOB, None) for k in long_notes)
+    assert long_notes and all((k in second.get("notes_given_on_job", []) or k not in second) for k in long_notes)
     # Round r1214, item 1: a where at offset 0 names them too; a plain offset-0 page gives them whole.
     where = await call("cdexp_job_results", job_id="1-1", limit=1, where={"kind": {"eq": "article"}})
-    named = [k for k in long_notes if where.get(k) == srv.NOTE_GIVEN_ON_JOB]
-    assert named and all(where.get(k) in (srv.NOTE_GIVEN_ON_JOB, None) for k in long_notes)
+    named = [k for k in long_notes if k in where.get("notes_given_on_job", [])]
+    assert named and all((k in where.get("notes_given_on_job", []) or k not in where) for k in long_notes)
     plain = await call("cdexp_job_results", job_id="1-1", limit=1)
     assert all(plain[k] == first[k] for k in long_notes)
 
@@ -859,7 +859,7 @@ def test_a_new_where_at_offset_0_names_notes_already_given(asked):
     note = "n" * srv.ONCE_MIN
     page = {"narrow_note": note}
     assert srv._job_notes_once("1-5", 0, page, asked)["narrow_note"] == note  # first sight: whole
-    assert srv._job_notes_once("1-5", 0, page, asked)["narrow_note"] == srv.NOTE_GIVEN_ON_JOB  # again: named
+    assert "narrow_note" in srv._job_notes_once("1-5", 0, page, asked)["notes_given_on_job"]  # again: named
     assert srv._job_notes_once("1-5", 0, page, {**asked, **{k: None for k in asked}})["narrow_note"] == note  # plain
     assert srv._job_notes_once("1-5", 0, page, {"where": None, "limit": 5})["narrow_note"] == note  # still plain
 
@@ -871,7 +871,7 @@ def test_notes_about_the_call_are_never_named(key):
     for offset in (0, 0, 50):  # given before, a where's page and a later page alike
         assert srv._job_notes_once("1-7", offset, {key: note}, {"where": {"a": 1}})[key] == note
     assert srv._job_notes_once("1-7", 50, {"columns_note": note})["columns_note"] == note  # a job note: first sight
-    assert srv._job_notes_once("1-7", 50, {"columns_note": note})["columns_note"] == srv.NOTE_GIVEN_ON_JOB
+    assert "columns_note" in srv._job_notes_once("1-7", 50, {"columns_note": note})["notes_given_on_job"]
 
 
 # -- round r1214, item 13: a clock-changes job leads with its affected windows ------------------------------------------

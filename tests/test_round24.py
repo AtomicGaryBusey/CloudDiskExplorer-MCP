@@ -56,7 +56,7 @@ async def test_a_mail_results_page_with_an_outlook_store_points_at_the_search_in
     assert out["search_index_note"] == srv.SEARCH_INDEX_MAIL_NOTE
     out = await call("cdexp_job_results", job_id="1-1", where={"subject": "s"}, columns=["subject"])
     # The store column left out still counts; round r1214: given whole above, so this where's first page names it.
-    assert out["search_index_note"] == srv.NOTE_GIVEN_ON_JOB
+    assert "search_index_note" in out["notes_given_on_job"]
     assert "search_index_note" not in await call("cdexp_job_results", job_id="1-1", offset=1)
     _job(monkeypatch, MAIL, "mail", [])
     assert "search_index_note" not in await call("cdexp_job_results", job_id="1-1")
@@ -213,7 +213,9 @@ async def test_a_diff_that_left_unread_directories_out_says_so(call, monkeypatch
     assert out["summary"]["not_compared"] == 4 and out["summary"]["unread_directories"] == {"/NGDC things": ["A"]}
     assert out["not_compared_note"] == srv.DIFF_UNREAD_NOTE and "rebuild: true" in srv.DIFF_UNREAD_NOTE
     later = await call("cdexp_job_results", job_id="1-1", offset=1)
-    assert later["summary"]["not_compared"] == 4 and later["not_compared_note"]  # past offset 0 too
+    # past offset 0 too: given whole, or (round r1215, item 2) named in notes_given_on_job
+    assert later["summary"]["not_compared"] == 4 and (later.get("not_compared_note")
+                                                      or "not_compared_note" in later["notes_given_on_job"])
     summary = {"notes": [], "not_compared": 0}
     assert "not_compared_note" not in await call("cdexp_job_results", job_id="1-1")
     finished = await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "diff",
@@ -582,7 +584,7 @@ async def test_a_diffs_unread_directories_are_cut_to_fit_a_page(call, monkeypatc
     later = await call("cdexp_job_results", job_id="1-1", offset=10)
     assert "unread_directories" not in later["summary"] and later["unread_directories_count"] == 1000
     # round r1212, item 1b: given whole at offset 0, named on the later page (the key stays: the warning is still said)
-    assert first["not_compared_note"] == srv.DIFF_UNREAD_NOTE and later["not_compared_note"] == srv.NOTE_GIVEN_ON_JOB
+    assert first["not_compared_note"] == srv.DIFF_UNREAD_NOTE and "not_compared_note" in later["notes_given_on_job"]
     summary["unread_directories"] = {"/a": ["A"]}
     whole = await call("cdexp_job_results", job_id="1-1")
     assert whole["summary"]["unread_directories"] == {"/a": ["A"]} and "unread_directories_cut" not in whole

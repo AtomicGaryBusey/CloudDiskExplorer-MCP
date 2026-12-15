@@ -354,7 +354,8 @@ def test_sticky_notes_files_are_remembered_where_sticky_notes_reads_them():
 
 # -- 7: a mail job's long summary notes once per job --------------------------------------------------------------------
 
-LONG = [f"/Users/a/AppData/Local/Microsoft/Outlook/store{i}.pst: an empty store, " + "x" * 160 for i in range(3)]
+# Each note its own text (round r1215, item 2 folds a mail job's notes that say the same of several stores).
+LONG = [f"/Users/a/AppData/Local/Microsoft/Outlook/store{i}.pst: an empty store {i}, " + "x" * 160 for i in range(3)]
 
 
 async def test_long_summary_notes_are_given_once_per_job(call, monkeypatch):

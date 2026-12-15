@@ -210,7 +210,7 @@ async def test_drive_results_first_page_says_what_only_this_job_holds(call, monk
     for n, out in enumerate((await call("cdexp_job_results", job_id="1-1"),
                              await call("cdexp_job_results", job_id="1-1", columns=["event"], where={"event": "x"}))):
         # Round r1214: a where's first page names a note the plain first page gave whole.
-        assert out["drive_both_note"] == (srv.DRIVE_BOTH_NOTE if n == 0 else srv.NOTE_GIVEN_ON_JOB)
+        assert (out["drive_both_note"] == srv.DRIVE_BOTH_NOTE) if n == 0 else ("drive_both_note" in out["notes_given_on_job"])
         assert out["drive_only_here"] == only
     later = await call("cdexp_job_results", job_id="1-1", offset=1)
     assert "drive_both_note" not in later and "drive_only_here" not in later
