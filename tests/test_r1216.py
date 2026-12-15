@@ -327,3 +327,32 @@ async def test_a_cut_subkeys_call_counts_from_the_pages_own_offset(call, monkeyp
                      subkey_offset=1)
     b, big, c = out["subkeys"]
     assert big["read_call"]["arguments"]["subkey_offset"] == 2  # its place in the key, not on the page
+
+
+# -- item 14 (part): a Linux finding offers persistence and packages ---------------------------------------------------
+
+async def test_a_linux_finding_offers_persistence_and_packages(call, monkeypatch):
+    from test_backlog_macos_offers import _cdexp, _offered
+
+    async def check(_d, _v, need):
+        return True if need == "linux-packages" else None
+
+    linux = {"system": "linux", "release": "Ubuntu 14.04", "hostname": "h"}
+    _cdexp(monkeypatch, [linux], ["persistence", "packages"])
+    monkeypatch.setattr(srv, "_volume_check", check)
+    out = await call("cdexp_system", disk="d", volume="1")
+    assert _offered(out) == ["persistence", "packages"]
+    why = next(c["why"] for c in out["next_calls"] if c["arguments"]["kind"] == "persistence")
+    assert "Linux installation" in why and "setuid" in why
+    for why in srv.LINUX_SYSTEM_WHYS:
+        assert why in srv.NEXT_WHY and why in srv.WHY_ORDER
+
+
+@pytest.mark.parametrize("found", [[{"product": "Windows 10 Pro", "programs": []}],
+                                   [{"system": "linux", "error": "no /etc"}],
+                                   [{"product": "Windows 10 Pro", "programs": []},
+                                    {"system": "linux", "error": "no /etc"}]])
+async def test_no_linux_offer_without_a_readable_linux_finding(call, monkeypatch, found):
+    from test_backlog_macos_offers import _cdexp, _offered
+    _cdexp(monkeypatch, found, ["persistence", "packages"])
+    assert not {"persistence", "packages"} & set(_offered(await call("cdexp_system", disk="d", volume="1")))

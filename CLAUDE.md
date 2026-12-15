@@ -4488,8 +4488,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     the line before's; both forms count as continuations (CONTINUED_FROM), and a page's time brings time_after.
   - docs/deployment.md step 5 has the fleet's way to put a session on a new build without `/mcp` (asked by Windows x64
     for the owner).
-  - Not done: 4a item 13 (read_bodies across stores, kept), item 14's small items; cdexp 353c2bed's Windows zone label in
-    cdexp_timezone's words.
+  - (14, part) A readable Linux finding on cdexp_system (system "linux") offers persistence (why `linux-persistence`)
+    and packages (`packages`, its linux-packages need) by next_calls' rules (LINUX_SYSTEM_WHYS); a Windows finding, or
+    an errored Linux one beside it, offers neither. 5 mutants, all killed after one got the errored-beside-Windows case.
+  - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items; cdexp 353c2bed's Windows
+    zone label in cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

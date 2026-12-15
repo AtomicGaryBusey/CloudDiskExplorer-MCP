@@ -3713,6 +3713,10 @@ NEXT_WHY = {
     # Own backlog item 2 (2026-12-03): cdexp_system's macOS finding (macos-system) carries the macOS kinds an agent most
     # often needs and least often runs, each small to read. unified-log, spotlight and fsevents are left to triage:
     # each reads a great deal and wants narrowing first.
+    # Round r1216, item 14 (Linux r3: persistence read as macOS-only): a Linux finding offers it too.
+    "linux-persistence": ("this volume holds a Linux installation: kind persistence lists what starts by itself "
+                          "(systemd units, cron jobs, init scripts, shell start-up files, setuid programs), with each "
+                          "item's program and file times; cost: small text files"),
     "macos-persistence": ("this volume holds a macOS installation: kind persistence lists what starts by itself "
                           "(launchd jobs, background items, login hooks), with each item's program and file times; "
                           "cost: small property lists"),
@@ -3786,6 +3790,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
              "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin",
              "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine",
+             "linux-persistence": "persistence",
              "macos-installs": "installs", "macos-tcc": "tcc", "macos-recent": "recent",
              "udf-history-folders": "udf-history"}  # a why not its kind's name
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
@@ -3816,8 +3821,9 @@ WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-i
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
              "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "nonzero-live",
              "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent",
-             "udf-history-folders")
+             "udf-history-folders", "linux-persistence")
 MACOS_SYSTEM_WHYS = ("macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
+LINUX_SYSTEM_WHYS = ("linux-persistence", "packages")
 # Whys of a job's own kind that its own pages offer: a wider run of it (round r1110c, item 3: lnk all; cdexp b6e55b3:
 # recycle-bin with contents_info).
 OWN_KIND_WHYS = frozenset({"lnk-all", "recycle-bin-contents", "nonzero-live"})
@@ -11799,6 +11805,10 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
         if any(isinstance(f, dict) and f.get("system") == "macos" and not f.get("error")
                for f in data.get("found") or []):
             for why in MACOS_SYSTEM_WHYS:
+                _merge_calls(data, await _offer_on(disk, volume, why))
+        if any(isinstance(f, dict) and f.get("system") == "linux" and not f.get("error")
+               for f in data.get("found") or []):
+            for why in LINUX_SYSTEM_WHYS:  # round r1216, item 14
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
         if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
