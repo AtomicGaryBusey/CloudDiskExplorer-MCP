@@ -4465,7 +4465,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   escaped forms are counted where pages are fitted (`_fit_entries` for ls and find, the rows of cdexp_job_results before
   `_fit`/`_table_fit`), so a page of such names stays within its budget; the wrapper's pass covers every other tool
   (cdexp_stat's entry, tested). 25 tests; 14 mutants, all killed after one (the wrapper's pass, which ls no longer
-  needed) got a case through cdexp_stat. Not read: names that are a dict's keys (streams, unread_directories).
+  needed) got a case through cdexp_stat. (Names that are a dict's keys: read since, below.)
   **Automated security review of 21b8ec0 (2 MEDIUM), fixed:** `_display` is written only on a dict this server
   annotates (one holding a name to escape); a dict whose keys are evidence (a stream named _display) keeps its own, and
   a different value already under `_display` is kept apart as `_display_was` (DISPLAY_COLLIDED), never dropped; a list of
@@ -4481,6 +4481,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   its own; a second pass changes nothing (its value equals what it would write). This settles the two reviews' asks
   together: nothing is dropped, and nothing foreign sits under the server's key (a stream named _display is renamed
   `_display_was` in the result). 18 mutants, all killed.
+  **Names that are a dict's keys (backlog, 2026-12-14):** NAME_KEYED (an entry's streams, find's by_folder, a diff's
+  unread_directories) gives the keys that need it by their place among the dict's keys, as a list's names are:
+  `_display[KEY] = {"keys": {"1": escaped, ...}}` (same cap and `more`). Only those dicts: another dict's keys are
+  fields. 21 mutants with the display code's, all killed.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

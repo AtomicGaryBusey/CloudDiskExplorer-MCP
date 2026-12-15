@@ -178,3 +178,15 @@ def test_fit_counts_the_escaped_forms():
     assert srv._sent_bytes(kept) <= 20_000 + 2000 and srv.DISPLAY_KEY in kept[0]
     n = srv._table_fit(rows, 20_000)
     assert srv._sent_bytes(srv._as_table({"rows": srv._with_display(rows[:n])})) <= 20_000 + 2000
+
+
+@pytest.mark.parametrize("key", ["streams", "by_folder", "unread_directories"])
+def test_a_dicts_keys_that_are_names_are_escaped_by_place(key):
+    """Backlog (2026-12-14): names that are a dict's keys (an entry's streams, find's by_folder, a diff's unread
+    directories) get their escaped forms by their place among the keys."""
+    value = {"/ok": 1, "/b\u202ec": 2}
+    out = srv._with_display({key: value})
+    assert out[key] == value and out[srv.DISPLAY_KEY] == {key: {"keys": {"1": "/b\\u202ec"}}}
+    assert srv.DISPLAY_KEY not in srv._with_display({key: {"/ok": 1}})
+    assert srv._with_display(out) == out  # a second pass changes nothing
+    assert srv.DISPLAY_KEY not in srv._with_display({"other": value})  # only the dicts known to be keyed by names

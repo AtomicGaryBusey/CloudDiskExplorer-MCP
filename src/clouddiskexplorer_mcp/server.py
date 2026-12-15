@@ -718,6 +718,10 @@ def _display_text(value: str) -> str | None:
     return shown if len(shown) <= DISPLAY_MAX else shown[:DISPLAY_MAX - len(DISPLAY_CUT)] + DISPLAY_CUT
 
 
+# Dicts whose keys are names, not fields: an entry's streams (stream name -> size), find's by_folder and a diff's
+# unread_directories (folder -> count or sides). Their keys that need it are given by their place among the dict's
+# keys, as a list's names are: _display[KEY] = {"keys": {"0": escaped, ...}}.
+NAME_KEYED = ("streams", "by_folder", "unread_directories")
 DISPLAY_LIST_MAX = 4096  # characters of a list's escaped names in all; past it, the count of those left out
 
 
@@ -774,6 +778,11 @@ def _with_display(result: Any) -> Any:
             if made is not None:
                 out[head], out[body] = made
         shown = {k: s for k, v in out.items() if _name_key(k) and (s := _display_of(v)) is not None}
+        for k in NAME_KEYED:  # backlog (2026-12-14): a dict whose keys are names (streams, folders)
+            if isinstance(out.get(k), dict):
+                keyed = _display_of(list(out[k]))
+                if keyed is not None:
+                    shown[k] = {"keys": keyed}
         # Security reviews of 21b8ec0 and 8e1c5fa: the server's key holds only the server's annotation. A value already
         # under it that is not the one this server writes there (none, where no name needs one) is never dropped and
         # never left there: it moves to `_display_was` (beside any value that key held). The server's own value, from
