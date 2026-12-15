@@ -77,6 +77,20 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
+
+cdexp: `stable-20261214b` (131d72eb4287a1c8df7f20321f8ab7e04b5c716a, tag object c36ae294): stable-20261214 plus cdexp's
+Python 3.11 fixes (two f-strings that were syntax errors there, and values after options) and requires-python below
+3.15; its locks unchanged. The server's code is mcp-stable-20261214's (3218f4d): only the cdexp it is paired with
+changes. On the fleet's Python 3.13 and 3.14 nothing the server calls behaves differently.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 131d72eb, the checkout clean, code at 3218f4d, its own `--basetemp`) | 1 | 7,463 passed, 0 failed, 39 skipped (exit 0) | 9 min 43 s |
+| Windows 11 x64 (a fresh worktree at 3218f4d after `uv sync --frozen` and the cdexp test checkout at stable-20261214b, tag verified; porcelain empty before and after; `--basetemp` a fresh child outside the profile; both commits in the report header) | 1 | 7,415 passed, 0 failed, 87 skipped (the same reasons as at 12cb3eec), exit 0 | 29 min 52 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261214: 3218f4d (named 2026-12-14)
 
 cdexp: `stable-20261214` (12cb3eecaad3c0558f9cbc2edd1546381434d3b6, tag object 0e69b809), a new pairing carrying all
