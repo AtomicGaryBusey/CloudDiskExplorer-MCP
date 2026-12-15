@@ -210,7 +210,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset({"path", "contents_info"}),
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected"}),
-    "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected"}),
+    "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once"}),
     "lnk": frozenset({"path", "all"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
@@ -2924,6 +2924,8 @@ NOTES_LEFT_OUT_NOTE = ("notes_left_out counts this page's rows whose note column
 # server's fixed words, never a row's text.
 SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     "pcap": ("http", "request", "status"), "mail": ("body_preview", "body"), "sticky-notes": ("text",), "search-index": ("text_preview",),
+    # r1216 (DL PC r2: two copies of one visit read as duplicates, the page's columns leaving same_as out)
+    "browser-history": ("same_as",),
     "explorer": ("text",),  # round r1112, item 5: value is a list's value name ("0"); text is what was typed or opened
     # Round r1203, item 3 (the shadow copy's Drive checksum, half a row three rounds running): a page that left these out
     # of a google-drive job's cloud entries said nothing of it. Counted on cloud-entry rows only (SUBSTANCE_ROWS).
@@ -5618,6 +5620,8 @@ COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractio
                              "contents_info", "search_once",
                              # cdexp 22eb63a0: browser-history's clock_corrected adds two columns to the same rows
                              "clock_corrected",
+                             # cdexp f144a2aa: visits_once leaves out only same_as copies, each of a row it keeps
+                             "visits_once",
                              # Round r1214, item 5 (USB r2: diff 1-3 not superseded by 1-4, the same sides with
                              # older_first): a diff's older_first swaps its sides and the labels name them, the same
                              # rows either way.
@@ -13708,6 +13712,8 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("ext-deleted", "name"): ("ext-deleted-names", "2253802a"),
                  ("mail", "message"): ("mail-message", "53a88fd0"),
                  ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0"),
+                 # cdexp f144a2aa (r1216's 4b, HC r1's "unique visits only"): the same_as copies left out, counted
+                 ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
                  # cdexp 832936f7 (round r1215's ask): evtx and prefetch take it too (an older cdexp ignores it)
                  ("evtx", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
                  ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7")}
@@ -13770,6 +13776,8 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
                                                 "case): such inodes are left out with their earlier files")
     if kind == "ext-deleted" and "earlier_files" in options and not isinstance(options["earlier_files"], bool):
         raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
+    if kind == "browser-history" and "visits_once" in options and not isinstance(options["visits_once"], bool):
+        raise _option_error("browser-history visits_once: true or false", options["visits_once"])
     if kind in ("browser-history", "evtx", "prefetch") and "clock_corrected" in options \
             and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0, 832936f7: NTFS only
         raise _option_error(f"{kind} clock_corrected: true or false", options["clock_corrected"])
@@ -15094,6 +15102,9 @@ _help_more("prefetch", (
     "is the .pf, executable_path the program. Every .pf is read before the first row (to compare them), so a running "
     "job has no rows until its progress line has read them all."))
 _help_more("browser-history", (
+    "visits_once: bool (feature browser-visits-once, cdexp f144a2aa+, refused without it): leaves out the rows marked "
+    "same_as (a visit's copy in another of the browser's containers: Internet Explorer's daily and weekly copies, a "
+    "WebCache's copies from cdexp a1efd1ed+), counted in the copies note. "
     "search_once: bool (feature browser-search-once, cdexp 977e830+, refused without it): one search row per terms in "
     "each database (compared ignoring case, within after and before), the first, with times_seen (how many rows it "
     "stands for) and last_time (the latest), in place of one per page load of the results; Internet Explorer's "
@@ -23749,7 +23760,9 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "journal_volume", "clock_corrected", "into_images", "log_volume",
                            # cdexp adoptions (2026-11-12): more columns on the same rows; search_once merges search rows
                            # only (_narrows says when that narrows).
-                           "contents_info", "search_once"})
+                           "contents_info", "search_once",
+                           # cdexp f144a2aa: copies of rows it keeps, counted in its note
+                           "visits_once"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
                   "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/IE/*\", \"/$Extend*\"], "

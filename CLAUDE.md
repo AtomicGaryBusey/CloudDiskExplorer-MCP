@@ -4500,6 +4500,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (14, part) cdexp_find with deleted "only" that finds nothing on ext, where cdexp declares ext-deleted and no
     ext-deleted run of this server is on that volume, gives `ext_deleted_call` (the run, no options, EXT_FIND_RUN_WHY);
     with a run, round r1203's read_instead of its names stays. 3 mutants, all killed after one (the feature) got a case.
+  - cdexp f144a2aa (feature browser-visits-once; with a1efd1ed, a WebCache's copies across its containers carry
+    same_as and its :Host: records are kind host): browser-history takes `visits_once` (a boolean, R1203_OPTIONS:
+    refused without the feature, since an older cdexp ignores it; in NOT_NARROWING and COVERING_EXTRAS, as its rows left
+    out are copies of rows it keeps), in the help; `same_as` is browser-history's SUBSTANCE_COLUMNS entry, so a page
+    whose columns leave it out names the rows that carry it (DL PC r2 read a visit and its copy as two). 4 mutants, all
+    killed.
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items; cdexp 353c2bed's Windows
     zone label in cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;

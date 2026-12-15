@@ -427,3 +427,25 @@ async def test_no_ext_deleted_call_where_cdexp_lacks_the_kind(call, indexed_ntfs
     monkeypatch.setattr(srv, "_runs", {})
     assert "ext_deleted_call" not in await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such*",
                                                 deleted="only")
+
+
+# -- cdexp f144a2aa: browser-history visits_once; a page leaving same_as out says so ---------------------------------
+
+async def test_visits_once_is_sent_where_declared_and_refused_without(call, monkeypatch):
+    started = _runs(monkeypatch, 1 << 30, [*NEW, "browser-history", "browser-visits-once"])
+    await call("cdexp_run_analysis", disk="meta", volume="0", kind="browser-history", options={"visits_once": True})
+    assert started == [{"visits_once": True}]
+    _runs(monkeypatch, 1 << 30, [*NEW, "browser-history"])
+    with pytest.raises(ToolFailed, match="browser-visits-once"):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind="browser-history", options={"visits_once": True})
+    with pytest.raises(ToolFailed, match="visits_once: true or false"):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind="browser-history", options={"visits_once": "yes"})
+    assert "visits_once" in srv.NOT_NARROWING and "visits_once" in srv.COVERING_EXTRAS
+
+
+async def test_a_page_leaving_same_as_out_names_it(call, monkeypatch):
+    rows = [{"url": "http://a", "time": "t", "same_as": "/W/index.dat (History)"}, {"url": "http://a", "time": "t"}]
+    _job(monkeypatch, rows, "browser-history", ["browser-history"])
+    out = await call("cdexp_job_results", job_id="1-1", columns=["url", "time"])
+    assert "same_as" in str(out.get("substance_left_out"))
+    assert "substance_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["url", "same_as"])
