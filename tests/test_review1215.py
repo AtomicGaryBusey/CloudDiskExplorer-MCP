@@ -210,3 +210,109 @@ def test_triage_shrinks_the_recycle_bins_samples_with_the_rest(monkeypatch):
     srv._shrink_samples(result, [result["anomalies"]["x"], result["deleted"]])
     assert result["recycle_bin"]["paths"] == [] and result["deleted"]["paths"] == []
     assert result["recycle_bin"]["index_files"] == 9  # the count stays
+
+
+# -- D-901: execution's bam and browser-history's host, as cdexp takes them ---------------------------------------------
+
+def test_bam_and_host_are_taken():
+    assert "bam" in srv.EXECUTION_SOURCES and "host" in srv.BROWSER_KINDS
+    import conftest
+    source = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    assert 'EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")' in source
+
+
+# -- D-915: the booleans cdexp reads with bool(), and check-times only, are checked ------------------------------------
+
+@pytest.mark.parametrize("kind, options", [("check-volume", {"ram_slack": "false"}), ("check-volume", {"integrity": 1}),
+                                           ("check-times", {"history": "no"}), ("check-times", {"only": ["x"]}),
+                                           ("check-times", {"only": 3})])
+def test_a_wrong_type_is_refused(kind, options):
+    with pytest.raises(srv.ToolError):
+        srv._check_options(kind, dict(options), set())
+
+
+def test_check_times_only_reads_one_text_as_a_list():
+    options = {"only": "records"}
+    srv._check_options("check-times", options, set())
+    assert options["only"] == ["records"]
+    srv._check_options("check-volume", {"ram_slack": True, "integrity": False}, set())
+    import conftest
+    source = (conftest.CDEXP_SRC / "cdexp" / "gui" / "analysis.py").read_text(encoding="utf-8")
+    assert 'TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}' in source
+
+
+# -- D-912: cdexp_owner keeps job_results' fields and fits an oversized row as a row ------------------------------------
+
+async def test_owner_keeps_job_results_fields(call, monkeypatch):
+    async def run(**kwargs):
+        return {"job": {"id": "1-1", "status": "done"}}
+
+    async def results(**kwargs):
+        return {"rows": [{"offset": 1}], "total": 1, "next_offset": None, "summary": {},
+                "read_failures": 2, "read_failures_note": "n", "next_page": {"x": 1}}
+
+    monkeypatch.setattr(srv, "cdexp_run_analysis", run)
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    out = await call("cdexp_owner", disk="d", volume="0", offsets=[1])
+    assert out["read_failures"] == 2 and out["read_failures_note"] == "n" and "next_page" not in out
+    assert list(out).index("read_failures") < list(out).index("rows")
+
+
+def test_owner_refits_rows_as_rows(monkeypatch):
+    import inspect
+    assert "rows=True)  # D-912" in inspect.getsource(srv.cdexp_owner)
+
+
+# -- D-302: a password keeps its spaces; an encoded copy is redacted; no denial before the first ----------------------
+
+def test_redact_covers_the_percent_encoded_form():
+    from clouddiskexplorer_mcp import vault
+    secret = "p@ss word/with:odd"
+    from urllib.parse import quote
+    text = f"https://h/x?k={quote(secret, safe='')} and {secret}"
+    assert secret not in vault.redact(text, secret) and quote(secret, safe="") not in vault.redact(text, secret)
+
+
+def test_no_denial_is_remembered_at_start(monkeypatch):
+    from clouddiskexplorer_mcp import vault
+    monkeypatch.setattr(vault.time, "monotonic", lambda: 5.0)  # a clock just past its zero
+    monkeypatch.setattr(vault, "_denied_at", None)
+
+    class Done:
+        returncode, stdout = 0, "Approve\n"
+
+    monkeypatch.setattr(vault.subprocess, "run", lambda *a, **k: Done())
+    assert vault.approve("unlock", "op://Agents/x/password", "test") is True  # never refused for a denial not made
+
+
+async def test_a_secret_keeps_its_spaces(monkeypatch):
+    from clouddiskexplorer_mcp import vault
+    monkeypatch.setenv("CDEXP_MCP_SECRET_PREFIX", "op://Agents/")
+    monkeypatch.setattr(vault, "approve", lambda *a, **k: True)
+    monkeypatch.setattr(vault, "read", lambda ref: b"  two spaces both ends  \n")
+    got = await srv._approved_secrets("unlock", ["op://Agents/x/password"], "test")
+    assert got == ["  two spaces both ends  "]
+
+
+# -- D-916: every hoisted group leads a started result, before options_read_as -----------------------------------------
+
+async def test_clients_not_read_leads_before_options_read_as(call, monkeypatch):
+    from test_round22 import _runs
+    _runs(monkeypatch, 1 << 30, ["evtx"])
+
+    async def waited(job, *_a):
+        return {**job, "status": "done"}, 0.0
+
+    async def finished(job, shown=True):
+        return {**job, "clients_not_read": 2, "clients_not_read_note": "c", "videos_not_read": 1, "scan_on": {"x": 1}}
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    monkeypatch.setattr(srv, "_waited", waited)
+    monkeypatch.setattr(srv, "_finished", finished)
+    monkeypatch.setattr(srv, "_unread_jobs", nothing)
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="evtx", options={"event_id": [4624]})
+    keys = list(out)
+    for key in ("clients_not_read", "videos_not_read", "scan_on"):
+        assert keys.index(key) < keys.index("options_read_as"), key

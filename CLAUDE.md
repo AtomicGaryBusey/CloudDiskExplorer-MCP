@@ -4518,6 +4518,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     scan kept page 1's); D-904, timeconv cuts a fraction to nanoseconds (ROUND_FLOOR: rounded, .9999999999 lost a
     second), and a JSON list cell of one item longer than max_cell_chars stays whole JSON, never cut as text. RTX found
     402e510's test of an absolute output POSIX-only ("/abs/'x" has no drive on Windows): built from tmp_path now.
+  - Low, partly (12 mutants, all killed after the ordering got a case): D-302, a 1Password value keeps its own leading
+    and trailing spaces (one trailing line end only is taken off: strip() changed a password, and vault.read passes
+    --no-newline), `vault.redact` also hides the secret's percent-encoded forms, and `vault._denied_at` starts None (0.0
+    refused within 30 s of the monotonic clock's zero); D-901, EXECUTION_SOURCES adds bam and BROWSER_KINDS host, as
+    cdexp takes them; D-912, cdexp_owner keeps job_results' other top-level fields (notes, read failures, concurrency;
+    not next_page) and refits with rows=True; D-915, check-volume ram_slack and integrity and check-times history must
+    be booleans (cdexp reads them with bool(): "false" ran the slower check), and check-times only one or a list of
+    TIMES_CHECKS; D-916, the started result's head includes CLIENTS_TOP, VIDEOS_TOP, UNREAD_BYTES_TOP and ZIPSCAN_TOP.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

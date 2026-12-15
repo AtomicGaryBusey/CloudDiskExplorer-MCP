@@ -310,8 +310,9 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
 PATH_KINDS = frozenset({"ps-history", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
 FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
-BROWSER_KINDS = ("visit", "search", "download")
-EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
+TIMES_CHECKS = frozenset({"mftmirr", "i30", "records", "usn", "logfile", "history"})  # cdexp gui/analysis.py's
+BROWSER_KINDS = ("visit", "search", "download", "host")  # review D-901: cdexp takes host (its day records)
+EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")  # review D-901: as cdexp ops.EXECUTION_SOURCES
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
@@ -12420,7 +12421,9 @@ async def _approved_secrets(operation: str, refs: list[str], purpose: str) -> li
     secrets = []
     for ref, value in zip(refs, values):
         try:
-            secret = value.decode("utf-8").strip()
+            # Engineering review D-302: strip() changed a password with leading or trailing spaces (vault.read passes
+            # --no-newline already); only one trailing line end, if any, is taken off.
+            secret = value.decode("utf-8").removesuffix("\n").removesuffix("\r")
         except UnicodeDecodeError:
             raise ToolError(f"the secret at {ref} is not text (store files base64, with store-secret --file)") from None
         if not secret:
@@ -13866,6 +13869,17 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if options.get("sort", "record") not in EVTX_SORTS:
             raise _option_error('evtx sort: "record" (each file in record order) or "time" (every file\'s rows by '
                                 'time_created)', options["sort"])
+    # Engineering review D-915: cdexp reads these with bool(), so the text "false" ran the slower check; and only must
+    # be a list of TIMES_CHECKS (one text read as a list of it, as elsewhere).
+    for bool_kind, key in (("check-volume", "ram_slack"), ("check-volume", "integrity"), ("check-times", "history")):
+        if kind == bool_kind and key in options and not isinstance(options[key], bool):
+            raise _option_error(f"{kind} {key}: true or false", options[key])
+    if kind == "check-times" and options.get("only") not in (None, [], ""):
+        only = [options["only"]] if isinstance(options["only"], str) else options["only"]
+        if not (isinstance(only, list) and all(isinstance(v, str) and v in TIMES_CHECKS for v in only)):
+            raise _option_error(f"check-times only: one or a list of {', '.join(sorted(TIMES_CHECKS))}",
+                                options["only"])
+        options["only"] = only
     if kind == "check-times" and "also" in options:
         also = options["also"]
         if not isinstance(also, list) or not all(isinstance(item, str) for item in also):
@@ -15168,11 +15182,16 @@ async def cdexp_owner(
         return {**started, "recovered_note": OWNER_RECOVERED_LATER} if place is not None and isinstance(
             started, dict) else started
     rows = await cdexp_job_results(job_id=job["id"], offset=0, limit=RESULT_MAX)
-    out = {"_untrusted": UNTRUSTED, "job": job["id"], "rows": rows.get("rows", []), "total": rows.get("total"),
+    # Engineering review D-912: job_results' other top-level fields (its notes, read failures, concurrent jobs) are kept,
+    # not dropped; next_page (a call to job_results itself) is left out.
+    carried = {k: v for k, v in rows.items()
+               if k not in ("_untrusted", "rows", "total", "next_offset", "summary", "next_page", "next_page_note")}
+    out = {"_untrusted": UNTRUSTED, "job": job["id"], **carried, "rows": rows.get("rows", []), "total": rows.get("total"),
            "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
     if _sent_bytes(out) > PAGE_BUDGET:
         # cdexp_job_results fitted the rows to a page of its own; wrapped here they can pass it (by ~300 bytes).
-        kept = _fit(out["rows"], PAGE_BUDGET - _sent_bytes({**out, "rows": [], "next_offset": 1 << 50}) - 200)
+        kept = _fit(out["rows"], PAGE_BUDGET - _sent_bytes({**out, "rows": [], "next_offset": 1 << 50}) - 200,
+                    rows=True)  # D-912: an oversized row is a row (its short cells), not a file entry
         out["rows"], out["next_offset"] = kept, len(kept)
     if place is not None:
         room = PAGE_BUDGET - _sent_bytes(out) - OWNER_RECOVERED_ROOM - UNREAD_NOTE_ROOM
@@ -17006,11 +17025,12 @@ async def cdexp_run_analysis(
         # Complete-lists runs (2026-11-04), item 13: event_ids read as ids went unseen at the end of the result.
         # Review of 5c4129e (D6): after the job's hoisted findings (read failures first, stores not read, sticky notes,
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
+        # Engineering review D-916: every hoisted group leads (CLIENTS_TOP, VIDEOS_TOP, UNREAD_BYTES_TOP and ZIPSCAN_TOP
+        # had come after options_read_as).
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
                                         *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
-                                        *STORES_TOP, *STICKY_TOP,
-                                        *BURN_TOP,
-                                        *ROW_COUNTS_TOP) if k in started}
+                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
+                                        *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
         started = {**started, "ignored": left_aside, "ignored_note": BLANK_PATH_IGNORED_NOTE if kind == "recycle-bin"

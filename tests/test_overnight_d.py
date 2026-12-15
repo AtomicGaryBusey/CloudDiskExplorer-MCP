@@ -20,7 +20,7 @@ VALUES = {REFS[0]: b"correct horse\n", REFS[1]: b"battery-staple-2026", REFS[2]:
 @pytest.fixture
 def prefix(monkeypatch):
     monkeypatch.setenv(vault.PREFIX_ENV, "op://Agents/cdexp-")
-    monkeypatch.setattr(vault, "_denied_at", 0.0)
+    monkeypatch.setattr(vault, "_denied_at", None)
 
 
 def test_one_dialog_names_every_reference(prefix, monkeypatch):

@@ -24,7 +24,7 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 PREFIX_ENV = "CDEXP_MCP_SECRET_PREFIX"
 OP_ENV = "CDEXP_MCP_OP"
@@ -35,7 +35,7 @@ DENY_COOLDOWN = 30.0  # after a Deny, no dialog for this long: an agent cannot w
 _REF = re.compile(r"op://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+){1,2}")
 _TITLE = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 
-_denied_at = 0.0
+_denied_at: float | None = None  # review D-302: no denial yet (0.0 had refused within 30 s of the clock's zero)
 
 
 class SecretError(Exception):
@@ -81,7 +81,7 @@ end run"""
 def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     """Ask the person at the Mac. True only for a click on Approve."""
     global _denied_at
-    if time.monotonic() - _denied_at < DENY_COOLDOWN:
+    if _denied_at is not None and time.monotonic() - _denied_at < DENY_COOLDOWN:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
     # Owner decision 2026-12-03 (unlock-passwords): several references, each already checked (check_ref), in one dialog.
     refs = [ref] if isinstance(ref, str) else list(ref)
@@ -120,8 +120,10 @@ def redact(text: str, secret: str) -> str:
     signature), also percent-decoded."""
     if not secret:
         raise SecretError("an empty secret")
-    pieces = {p for p in (*re.split(r"[?&#=]", secret), *re.split(r"[?&#=]", unquote(secret))) if len(p) >= 8}
-    for piece in sorted({secret, unquote(secret), *pieces}, key=len, reverse=True):
+    # Engineering review D-302: also percent-encoded, as a URL carrying it would write it.
+    forms = {secret, unquote(secret), quote(secret, safe=""), quote(secret)}
+    pieces = {p for form in forms for p in re.split(r"[?&#=]", form) if len(p) >= 8}
+    for piece in sorted(forms | pieces, key=len, reverse=True):
         text = text.replace(piece, "[secret]")
     return text
 

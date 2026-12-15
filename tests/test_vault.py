@@ -19,7 +19,7 @@ SAS = "https://acct.blob.core.windows.net/vhds/web01.vhd?sv=2022-11-02&sr=b&sig=
 @pytest.fixture
 def prefix(monkeypatch):
     monkeypatch.setenv(vault.PREFIX_ENV, "op://Agents/cdexp-")
-    monkeypatch.setattr(vault, "_denied_at", 0.0)
+    monkeypatch.setattr(vault, "_denied_at", None)
 
 
 # -- no cdexp needed -----------------------------------------------------------------------------
