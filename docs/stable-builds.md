@@ -102,6 +102,11 @@ cdexp-stable from the lock with hashes (binary wheels only; exit 0, pip check cl
 1 warning: 16.8 GiB free under the cache); server_info cdexp b5d092d2 and mcp_server {tag mcp-stable-20261215, commit
 8a16e098, dirty false}, from a server the client started again on its next call; cdexp_list_disks answered with the
 owner's saved disks. No export check: export is not turned on in this Mac's registration.
+Linux ARM64 (ZGX, the owner's pop-up there; no newer stable tag at deploy time): both tags good against the
+allowed_signers kept outside every checkout; no lock changes; cdexp 0.1.1.dev0+gb5d092d2, both checkouts clean;
+doctor 25 ok, 0 missing, 0 warnings; registration unchanged; one server process after the restart by pkill;
+server_info cdexp b5d092d2 and mcp_server {tag mcp-stable-20261215, commit 8a16e098, dirty false}; an export from the
+ext4 fixture verified, 2 of 2 (SHA-256 and the provenance's SHA-384 recomputed equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
 
