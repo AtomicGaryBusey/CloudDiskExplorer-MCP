@@ -460,3 +460,32 @@ def test_a_deleted_entry_says_so_whatever_fields_are_asked():
                                                           "mtime": "2021-04-30T00:25:55Z"}
     assert "deleted" not in srv._shape(live, False, ["size", "mtime"])
     assert srv._shape(live, False, ["deleted"])["deleted"] is False  # asked for: as before
+
+
+# -- item 14 (part): an inner image's volumes with a file system get their index build as ready calls ----------------
+
+async def test_open_inner_gives_each_volume_with_a_file_system_its_index_call(call, monkeypatch):
+    from test_round26 import _features
+
+    async def post(*segments, body=None):
+        return {"name": "inner-1", "volumes": [{"label": "0", "fs_type": "ntfs"}, {"label": "1", "fs_type": None},
+                                               {"label": "2", "fs_type": "fat"}]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["open-inner"])
+    out = await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/stick.zip")
+    assert out["index_calls"] == [{"tool": "cdexp_index_volume", "arguments": {"disk": "inner-1", "volume": "0"}},
+                                  {"tool": "cdexp_index_volume", "arguments": {"disk": "inner-1", "volume": "2"}}]
+    assert out["index_calls_note"] == srv.INNER_INDEX_NOTE
+
+
+async def test_no_index_calls_where_no_volume_has_a_file_system(call, monkeypatch):
+    from test_round26 import _features
+
+    async def post(*segments, body=None):
+        return {"name": "inner-1", "volumes": [{"label": "0", "fs_type": None}]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["open-inner"])
+    out = await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/blob.bin")
+    assert "index_calls" not in out and "warning" in out

@@ -12465,7 +12465,20 @@ async def cdexp_open_inner(
         result["warning"] = ("no volume has a recognised filesystem: cdexp may have read this file as a raw disk "
                              "because it does not know its format, or the image holds no filesystem cdexp reads. "
                              "Its bytes can still be searched with cdexp_search_file on the original disk")
+    # Round r1216, item 14 (USB r2: an image opened from a ZIP, then a refused ls before its index): each volume with a
+    # file system, its index build as a ready call (the disk's name and cdexp's labels, nothing else).
+    indexable = [v.get("label") for v in volumes if isinstance(v, dict) and v.get("fs_type")
+                 and isinstance(v.get("label"), str)]
+    if indexable and isinstance(opened.get("name"), str):
+        result["index_calls"] = [{"tool": "cdexp_index_volume", "arguments": {"disk": opened["name"], "volume": label}}
+                                 for label in indexable[:INNER_INDEX_CALLS_MAX]]
+        result["index_calls_note"] = INNER_INDEX_NOTE
     return result
+
+
+INNER_INDEX_CALLS_MAX = 8
+INNER_INDEX_NOTE = ("index_calls: each volume of this image with a file system, indexed with cdexp_index_volume "
+                    "before cdexp_ls, cdexp_find or an analysis can read it")
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,

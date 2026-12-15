@@ -4509,7 +4509,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - W10 r1 (found by CDE reading the case's index: two entries for one .ini, the live record and the deleted one the
     program replaced on save): cdexp_find and cdexp_ls with fields that leave deleted out keep `deleted: true` on a
     deleted entry (`_shape`), so a table page gains the column where one is deleted. 2 mutants, both killed.
-  - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items; cdexp 353c2bed's Windows
+  - (14, part) cdexp_open_inner gives `index_calls` (cdexp_index_volume for each of the image's volumes with a file
+    system, at most INNER_INDEX_CALLS_MAX (8): the disk's name and cdexp's labels) and INNER_INDEX_NOTE (USB r2 met a
+    refused ls on an image opened from a ZIP before its index). 3 mutants, all killed.
+  - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (where_values_seen for
+    gte/lte, the clock-changes unread case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows
     zone label in cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
