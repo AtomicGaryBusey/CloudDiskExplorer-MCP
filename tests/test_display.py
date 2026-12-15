@@ -77,8 +77,12 @@ def test_a_display_key_from_evidence_never_suppresses_the_escape():
     to skip: the server's key is always written, from the name itself."""
     out = srv._with_display({"name": "a\u202e", "display": "x", srv.DISPLAY_KEY: {"name": "forged"}})
     assert out[srv.DISPLAY_KEY] == {"name": "a\\u202e"} and out["display"] == "x"
-    clean = srv._with_display({"name": "a", srv.DISPLAY_KEY: {"name": "forged"}})
-    assert srv.DISPLAY_KEY not in clean
+    assert out[srv.DISPLAY_COLLIDED] == {"name": "forged"}  # security review of 21b8ec0: kept apart, never dropped
+    # A dict whose keys are evidence (a stream named _display) and that holds no name to escape is left as it is.
+    streams = {"x": 1, srv.DISPLAY_KEY: "evidence"}
+    assert srv._with_display({"streams": streams})["streams"] == streams
+    again = srv._with_display(srv._with_display({"name": "a\u202e"}))
+    assert again == {"name": "a\u202e", srv.DISPLAY_KEY: {"name": "a\\u202e"}}  # a second pass changes nothing
     t = srv._with_display({"entry_columns": ["path", srv.DISPLAY_KEY], "entries": [["/a\u202e", "forged"], ["/b", "f"]]})
     assert t["entries"] == [["/a\u202e", {"path": "/a\\u202e"}], ["/b", None]]
     t2 = srv._with_display({"entry_columns": ["path", "display"], "entries": [["/a\u202e", "x"]]})
@@ -90,7 +94,7 @@ def test_lists_and_more_name_fields(key):
     """Security review of e27cace: a list of names (a lifecycle's names, unreadable_paths) is read item by item."""
     value = ["/ok", "/b\u202ec"] if key.endswith("s") else "b\u202ec"
     shown = srv._with_display({key: value})[srv.DISPLAY_KEY][key]
-    assert shown == (["/ok", "/b\\u202ec"] if key.endswith("s") else "b\\u202ec")
+    assert shown == ({"1": "/b\\u202ec"} if key.endswith("s") else "b\\u202ec")
     assert srv.DISPLAY_KEY not in srv._with_display({key: ["/ok", 3]})
 
 
@@ -150,3 +154,22 @@ async def test_any_tool_gets_display_from_the_wrapper(call, monkeypatch):
     out = await call("cdexp_stat", disk="ntfs", volume="0", path=RLO)
     assert out["entry"]["path"] == RLO
     assert out["entry"][srv.DISPLAY_KEY] == {"path": "/invoice\\u202etxt.exe", "name": "invoice\\u202etxt.exe"}
+
+
+def test_a_long_list_of_names_is_capped_in_all():
+    """Security review of 21b8ec0: only the names that need it, by place, and at most DISPLAY_LIST_MAX in all."""
+    names = ["\u200b" * 100 + str(i) for i in range(50)]
+    shown = srv._with_display({"names": names})[srv.DISPLAY_KEY]["names"]
+    texts = [v for k, v in shown.items() if k != "more"]
+    assert sum(len(t) for t in texts) <= srv.DISPLAY_LIST_MAX
+    assert shown["more"] == 50 - len(texts) > 0
+    assert shown["0"] == "\\u200b" * 100 + "0"
+
+
+def test_fit_counts_the_escaped_forms():
+    """Security review of 21b8ec0: every paged path fits with the escaped forms counted (_fit and _table_fit)."""
+    rows = [{"path": "/" + "\u200b" * 120 + str(i)} for i in range(400)]
+    kept = srv._fit(rows, 20_000, rows=True)
+    assert srv._sent_bytes(kept) <= 20_000 + 2000 and srv.DISPLAY_KEY in kept[0]
+    n = srv._table_fit(rows, 20_000)
+    assert srv._sent_bytes(srv._as_table({"rows": srv._with_display(rows[:n])})) <= 20_000 + 2000

@@ -612,6 +612,7 @@ NAME_ENDS = ("_path", "_name", "_paths", "_names", "_files", "_folder")
 # Security review of e27cace: the server's own key, which no field cdexp gives or evidence sets is named (cdexp's keys
 # never start with "_"); it is always the server's, written over whatever was there, never skipped.
 DISPLAY_KEY = "_display"
+DISPLAY_COLLIDED = "_display_was"  # a different value the dict already held under DISPLAY_KEY, kept and set apart
 DISPLAY_MAX = 1024  # characters of one display form; a longer one ends with DISPLAY_CUT (a page stays near its budget)
 DISPLAY_CUT = "[...cut]"
 _EMOJI = ((0x2300, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0x1F000, 0x1FAFF), (0xFE0F, 0xFE0F))
@@ -647,14 +648,31 @@ def _display_text(value: str) -> str | None:
     return shown if len(shown) <= DISPLAY_MAX else shown[:DISPLAY_MAX - len(DISPLAY_CUT)] + DISPLAY_CUT
 
 
+DISPLAY_LIST_MAX = 4096  # characters of a list's escaped names in all; past it, the count of those left out
+
+
 def _display_of(value: Any) -> Any:
-    """The escaped form of a name that needs one, else None; a list of names (security review of e27cace) gives a list
-    of the same length, each name's escaped form or the name itself, where any of them needs one."""
+    """The escaped form of a name that needs one, else None. A list of names (security review of e27cace) gives only
+    its names that need one, by their place in the list (security review of 21b8ec0: not the whole list again), up to
+    DISPLAY_LIST_MAX characters in all, then `more`, the count of those left out."""
     if isinstance(value, str):
         return _display_text(value)
-    if isinstance(value, list) and any(isinstance(v, str) and _display_text(v) is not None for v in value):
-        return [(_display_text(v) or v) if isinstance(v, str) else v for v in value]
-    return None
+    if not isinstance(value, list):
+        return None
+    shown: dict[str, Any] = {}
+    used = more = 0
+    for i, v in enumerate(value):
+        text = _display_text(v) if isinstance(v, str) else None
+        if text is None:
+            continue
+        if used + len(text) > DISPLAY_LIST_MAX:
+            more += 1
+            continue
+        shown[str(i)] = text
+        used += len(text)
+    if more:
+        shown["more"] = more
+    return shown or None
 
 
 def _with_display(result: Any) -> Any:
@@ -680,13 +698,17 @@ def _with_display(result: Any) -> Any:
             return [walk(v) for v in value]
         if not isinstance(value, dict):
             return value
-        out = {k: walk(v) for k, v in value.items() if k != DISPLAY_KEY}
+        out = {k: walk(v) for k, v in value.items()}
         for head, body in (("entry_columns", "entries"), ("table_columns", "rows")):
             made = table(out.get(head), out.get(body))
             if made is not None:
                 out[head], out[body] = made
         shown = {k: s for k, v in out.items() if _name_key(k) and (s := _display_of(v)) is not None}
-        if shown:
+        # Security review of 21b8ec0: only a dict this server annotates is touched (a dict whose keys are evidence, a
+        # stream named _display, keeps it); a different value already there is kept apart and said, never dropped.
+        if shown and out.get(DISPLAY_KEY) != shown:
+            if DISPLAY_KEY in out:
+                out[DISPLAY_COLLIDED] = out[DISPLAY_KEY]
             out[DISPLAY_KEY] = shown
         return out
 
@@ -2334,6 +2356,7 @@ def _fit(entries: list[dict[str, Any]], budget: int = PAGE_BUDGET, rows: bool = 
     """The leading entries that fit the page budget. One entry too large alone is replaced by its summary,
     and if even that is too large, by a note to read it with cdexp_stat. With rows (an analysis's rows), by its short
     cells and JOB_ROW_OVERSIZED."""
+    entries = _with_display(entries)  # security review of 21b8ec0: names' escaped forms count on every paged path
     used = 0
     for i, entry in enumerate(entries):
         used += _size(entry)
@@ -2443,7 +2466,7 @@ def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
     """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
-    shaped = _with_display(_fold_carved(shaped))  # security review of e27cace: names' escaped forms are counted
+    shaped = _fold_carved(shaped)  # _fit and _table_fit count names' escaped forms (security review of 21b8ec0)
     fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
     return shaped[:fit] if fit else _fit(shaped)
 
@@ -6940,7 +6963,8 @@ async def _fat_entries(disk: str, volume: str, offset: str, length: int, encodin
     if base is not None:
         out["volume_disk_offset"] = base
     shown = _fit(entries, PAGE_BUDGET - _size(out) - 600)
-    if len(shown) == 1 and shown[0] is not entries[0] and isinstance(entries[0], dict):
+    if len(shown) == 1 and isinstance(shown[0], dict) and "oversized" in shown[0] and isinstance(entries[0], dict):
+        # (_fit gives copies since the review of 21b8ec0, so its placeholder is told by its mark, not by identity)
         # Review of 240b6d8 (2): one row too large alone (a long run of long-name slots): _fit's placeholder names
         # cdexp_stat, which cannot read slots; where the row starts and how to read it instead.
         shown = [{**{k: entries[0][k] for k in ("offset", "state", "slots", "long_name_slots") if k in entries[0]},
@@ -22092,7 +22116,6 @@ async def cdexp_job_results(
         folders = _by_folder_cut(_scrub_all(page["summary"]), 0)[0].get("by_folder")
         if not _field_given(f"{await client.generation()}-{number}", "by_folder", folders):
             fit_budget -= _sent_bytes(folders)  # none where _fields_once leaves them out as given before
-    rows = _with_display(rows)  # security review of e27cace: names' escaped forms count against the page
     table = rows_as == "table" and _table_fit(rows, fit_budget) > 0  # round r1203, item 2
     rows = rows[:_table_fit(rows, fit_budget)] if table else _fit(rows, fit_budget, rows=True)
     if rows_as == "table" and not table and rows:
@@ -22350,6 +22373,7 @@ def _table_columns(rows: list[Any]) -> list[str]:
 
 def _table_fit(rows: list[Any], budget: int) -> int:
     """How many of the leading rows fit the budget as a table: the header once, then each row's list."""
+    rows = _with_display(rows)  # security review of 21b8ec0: as _fit, the escaped forms are counted
     header = _table_columns(rows)
     used = _sent_bytes({"table_columns": header})
     for i, row in enumerate(rows):

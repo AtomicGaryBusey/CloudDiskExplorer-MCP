@@ -4399,6 +4399,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   `_fit`/`_table_fit`), so a page of such names stays within its budget; the wrapper's pass covers every other tool
   (cdexp_stat's entry, tested). 25 tests; 14 mutants, all killed after one (the wrapper's pass, which ls no longer
   needed) got a case through cdexp_stat. Not read: names that are a dict's keys (streams, unread_directories).
+  **Automated security review of 21b8ec0 (2 MEDIUM), fixed:** `_display` is written only on a dict this server
+  annotates (one holding a name to escape); a dict whose keys are evidence (a stream named _display) keeps its own, and
+  a different value already under `_display` is kept apart as `_display_was` (DISPLAY_COLLIDED), never dropped; a list of
+  names gives only the names that need it, by their place ("1": ...), at most DISPLAY_LIST_MAX (4,096) characters in all,
+  then `more` (the count left out); and `_fit` and `_table_fit` themselves count the escaped forms, so every paged path
+  is fitted with them (the two calls 21b8ec0 had added at ls's and the results page's fits became redundant and were
+  removed). `_fit` now returns copies: cdexp_read_bytes' decode fat told its oversized placeholder by identity, and
+  tells it by its mark now (the first suite: 1 failed). 27 tests; 16 mutants, all killed after the redundant call
+  showed as a survivor.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8
