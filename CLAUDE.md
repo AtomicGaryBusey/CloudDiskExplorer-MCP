@@ -4383,14 +4383,22 @@ before relying on it. When it was created, it matched an independent `ast` count
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
   `path` and every name stay exact (they round-trip); `_with_display`, in `cdexp_errors` for every tool's result, adds
-  beside each such name (NAME_KEYS, or a key ending _path or _name, at any depth) a `display` object keyed by the field,
+  beside each such name (NAME_KEYS, or a key ending _path or _name, at any depth) an object keyed by the field,
   escaped as cdexp's CLI escapes (`_printable`, cli._printable's rules: \xNN, \uNNNN, \UNNNNNNNN, a zero-width joiner
   between two emoji kept; a test runs cdexp's own and compares), cut at DISPLAY_MAX (1,024) characters; a table page
   (entry_columns, table_columns) gains a display column. Other text (messages, notes) is not a name and is not read; a
   `display` already there is left alone. The instructions say to show `display` to people (room made by dropping the old
   FAT-index sentence: 3,894 characters). The mutation check found that the edit had written a literal U+200D into the
-  source and the test file in place of its escape: both are escaped now. Residual: display is added after a page is
-  fitted, so a page of such names can pass PAGE_BUDGET by up to their escaped forms.
+  source and the test file in place of its escape: both are escaped now. **Automated security review of e27cace (3
+  MEDIUM), fixed:** the key is the server's own `_display` (DISPLAY_KEY: cdexp's keys never start with "_"), always
+  written from the name and never skipped because a `display` or `_display` was already there (one from cdexp or
+  evidence is dropped; a table's `_display` column is written again); a list under a name key (a lifecycle's names,
+  unreadable_paths) gives a list, each name escaped or as it is; NAME_KEYS adds names, paths, files, folder, folders,
+  filename, stream, earlier_names and under, and NAME_ENDS keys ending _paths, _names, _files and _folder; and the
+  escaped forms are counted where pages are fitted (`_fit_entries` for ls and find, the rows of cdexp_job_results before
+  `_fit`/`_table_fit`), so a page of such names stays within its budget; the wrapper's pass covers every other tool
+  (cdexp_stat's entry, tested). 25 tests; 14 mutants, all killed after one (the wrapper's pass, which ls no longer
+  needed) got a case through cdexp_stat. Not read: names that are a dict's keys (streams, unread_directories).
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

@@ -40,26 +40,26 @@ def test_a_spoofing_name_gets_display_and_keeps_its_path():
         {"path": "/clean.txt", "name": "clean.txt", "kind": "file"}]})
     first, second = out["entries"]
     assert first["path"] == RLO  # exact, so it round-trips
-    assert first["display"] == {"path": "/invoice\\u202etxt.exe", "name": "invoice\\u202etxt.exe"}
-    assert "display" not in second
+    assert first[srv.DISPLAY_KEY] == {"path": "/invoice\\u202etxt.exe", "name": "invoice\\u202etxt.exe"}
+    assert srv.DISPLAY_KEY not in second
 
 
 @pytest.mark.parametrize("key, kept", [("message", True), ("note", True), ("text", True), ("target_path", False),
                                        ("likely_name", False), ("file", False), ("parent_dir", False)])
 def test_only_name_fields_are_read(key, kept):
     out = srv._with_display({key: "a\u202eb"})
-    assert ("display" not in out) is kept
+    assert (srv.DISPLAY_KEY not in out) is kept
 
 
 def test_an_emoji_sequence_needs_no_display_but_a_lone_joiner_does():
     family = "\U0001F468\u200d\U0001F469\u200d\U0001F467.jpg"
-    assert "display" not in srv._with_display({"name": family})
-    assert srv._with_display({"name": "x\u200dy"})["display"] == {"name": "x\\u200dy"}
+    assert srv.DISPLAY_KEY not in srv._with_display({"name": family})
+    assert srv._with_display({"name": "x\u200dy"})[srv.DISPLAY_KEY] == {"name": "x\\u200dy"}
 
 
 def test_a_table_page_gains_a_display_column():
     out = srv._with_display({"entry_columns": ["path", "kind"], "entries": [[RLO, "file"], ["/b", "dir"]]})
-    assert out["entry_columns"] == ["path", "kind", "display"]
+    assert out["entry_columns"] == ["path", "kind", srv.DISPLAY_KEY]
     assert out["entries"] == [[RLO, "file", {"path": "/invoice\\u202etxt.exe"}], ["/b", "dir", None]]
     rows = srv._with_display({"table_columns": ["file", "n"], "rows": [["/ok", 1]]})
     assert rows["table_columns"] == ["file", "n"]  # nothing to show: no column
@@ -67,13 +67,43 @@ def test_a_table_page_gains_a_display_column():
 
 def test_nested_names_and_a_long_one():
     out = srv._with_display({"rows": [{"path": "/a", "streams": {"x": 1}, "inner": {"target": "t\u202e"}}]})
-    assert out["rows"][0]["inner"]["display"] == {"target": "t\\u202e"}
-    long = srv._with_display({"name": "\u200b" * 900})["display"]["name"]
+    assert out["rows"][0]["inner"][srv.DISPLAY_KEY] == {"target": "t\\u202e"}
+    long = srv._with_display({"name": "\u200b" * 900})[srv.DISPLAY_KEY]["name"]
     assert len(long) == srv.DISPLAY_MAX and long.endswith(srv.DISPLAY_CUT)
 
 
-def test_a_display_already_there_is_left_alone():
-    assert srv._with_display({"name": "a\u202e", "display": "cdexp's"}) == {"name": "a\u202e", "display": "cdexp's"}
+def test_a_display_key_from_evidence_never_suppresses_the_escape():
+    """Security review of e27cace: a `display` or `_display` already there (from cdexp's data or evidence) is no reason
+    to skip: the server's key is always written, from the name itself."""
+    out = srv._with_display({"name": "a\u202e", "display": "x", srv.DISPLAY_KEY: {"name": "forged"}})
+    assert out[srv.DISPLAY_KEY] == {"name": "a\\u202e"} and out["display"] == "x"
+    clean = srv._with_display({"name": "a", srv.DISPLAY_KEY: {"name": "forged"}})
+    assert srv.DISPLAY_KEY not in clean
+    t = srv._with_display({"entry_columns": ["path", srv.DISPLAY_KEY], "entries": [["/a\u202e", "forged"], ["/b", "f"]]})
+    assert t["entries"] == [["/a\u202e", {"path": "/a\\u202e"}], ["/b", None]]
+    t2 = srv._with_display({"entry_columns": ["path", "display"], "entries": [["/a\u202e", "x"]]})
+    assert t2["entry_columns"] == ["path", "display", srv.DISPLAY_KEY]
+
+
+@pytest.mark.parametrize("key", ["names", "paths", "earlier_names", "unread_paths", "folder", "stream", "filename"])
+def test_lists_and_more_name_fields(key):
+    """Security review of e27cace: a list of names (a lifecycle's names, unreadable_paths) is read item by item."""
+    value = ["/ok", "/b\u202ec"] if key.endswith("s") else "b\u202ec"
+    shown = srv._with_display({key: value})[srv.DISPLAY_KEY][key]
+    assert shown == (["/ok", "/b\\u202ec"] if key.endswith("s") else "b\\u202ec")
+    assert srv.DISPLAY_KEY not in srv._with_display({key: ["/ok", 3]})
+
+
+async def test_a_page_of_spoofing_names_stays_within_its_budget(call, monkeypatch):
+    """Security review of e27cace: the escaped forms are counted when a page is fitted, not added after it."""
+    name = "\u200b" * 120
+    rows = [{"path": f"/{name}{i}", "name": f"{name}{i}", "kind": "file", "ref": i, "deleted": False}
+            for i in range(400)]
+    _ls(monkeypatch, {}, [], rows=rows)
+    for rows_as in ("objects", "table"):
+        out = await call("cdexp_ls", disk="ntfs", volume="0", path="/", limit=400, rows_as=rows_as)
+        assert srv._sent_bytes(out) <= srv.PAGE_BUDGET + 2000
+        assert out.get("next_offset")
 
 
 async def test_cdexp_ls_gives_display_through_the_tool(call, monkeypatch):
@@ -82,10 +112,41 @@ async def test_cdexp_ls_gives_display_through_the_tool(call, monkeypatch):
                                                          "deleted": False}])
     out = await call("cdexp_ls", disk="ntfs", volume="0", path="/")
     entry = next(e for e in out["entries"] if e["path"] == RLO)
-    assert entry["display"]["path"] == "/invoice\\u202etxt.exe"
+    assert entry[srv.DISPLAY_KEY]["path"] == "/invoice\\u202etxt.exe"
     table = await call("cdexp_ls", disk="ntfs", volume="0", path="/", rows_as="table")
-    assert table["entry_columns"][-1] == "display"
+    assert table["entry_columns"][-1] == srv.DISPLAY_KEY
 
 
 def test_the_instructions_point_at_display():
-    assert "`display`" in srv.INSTRUCTIONS and len(srv.INSTRUCTIONS) < 3896
+    assert "`_display`" in srv.INSTRUCTIONS and len(srv.INSTRUCTIONS) < 3896
+
+
+async def test_a_results_page_of_spoofing_names_stays_within_its_budget(call, monkeypatch):
+    from test_round26 import _job
+    name = "\u200b" * 120
+    _job(monkeypatch, [{"path": f"/{name}{i}", "size": i} for i in range(400)], "journal", [])
+    for rows_as in ("objects", "table"):
+        out = await call("cdexp_job_results", job_id="1-1", limit=400, rows_as=rows_as)
+        assert srv._sent_bytes(out) <= srv.PAGE_BUDGET + 2000
+        assert out.get("next_offset")
+
+
+async def test_any_tool_gets_display_from_the_wrapper(call, monkeypatch):
+    """cdexp_stat's entry is fitted by no page helper: the wrapper's pass gives it the escaped form."""
+    async def get(*segments, params=None):
+        assert segments[-1] == "entry"
+        return {"path": RLO, "name": "invoice\u202etxt.exe", "kind": "file", "ref": 9}, {}
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    async def no(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_stat_gaps", no)
+    monkeypatch.setattr(srv, "_exfat_unchecked", nothing)
+    monkeypatch.setattr(srv, "_udf_folder_pointer", nothing)
+    out = await call("cdexp_stat", disk="ntfs", volume="0", path=RLO)
+    assert out["entry"]["path"] == RLO
+    assert out["entry"][srv.DISPLAY_KEY] == {"path": "/invoice\\u202etxt.exe", "name": "invoice\\u202etxt.exe"}
