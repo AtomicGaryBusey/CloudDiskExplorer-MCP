@@ -443,6 +443,14 @@ def cdexp_errors(fn):
                               **result}
             if fn.__name__ == "cdexp_job_results" and outer:
                 result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result, kwargs)
+            if outer and fn.__name__ in ("cdexp_job_results", "cdexp_job_status"):  # round r1215, item 1
+                result = _jumps_once(kwargs.get("job_id"), result, fn.__name__ == "cdexp_job_results" and not kwargs.get(
+                    "offset") and not any(kwargs.get(k) for k in NOTES_WHOLE_ON))
+            elif outer and fn.__name__ == "cdexp_run_analysis" and isinstance(result, dict) \
+                    and isinstance(result.get("job"), dict):
+                result = _jumps_once(str(result["job"].get("id")), result)
+            elif outer and fn.__name__ == "cdexp_flagged":
+                result = _flagged_jumps_once(result)
             if fn.__name__ in ("cdexp_find", "cdexp_ls") and outer:
                 result = _entry_offsets(fn, kwargs, result)
             return _once(_with_display(result))
@@ -597,6 +605,53 @@ def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any]
                 del _job_notes_given[next(iter(_job_notes_given))]
         out[key] = value
     return out
+
+
+# Round r1215, item 1 (6 logs: W10 r3 #24, 32,578 bytes for 23 rows; USB r2, the same list on the started result, in
+# cdexp_flagged and on the results page): a clock-changes job's large_jumps (and their long note) are listed whole once
+# a job, wherever first: its started result, status, results page or cdexp_flagged's flag; after that, and for the
+# job's own copy inside a started result that already gives them, large_jumps_given counts them with a pointer. A plain
+# first results page (offset 0 with no where, distinct, count_only or columns_only) gives them whole always, as notes.
+LARGE_JUMPS_KEYS = ("large_jumps", "large_jumps_at_least")
+LARGE_JUMPS_GIVEN_NOTE = ("large_jumps_given counts this job's large clock changes, listed whole earlier in this "
+                          "conversation (its started result, status, a results page or cdexp_flagged): "
+                          "cdexp_job_results at offset 0 with no where, distinct, count_only or columns_only lists "
+                          "them again, and where " + '{"large": true}' + " reads their rows")
+_jumps_given: dict[str, set[str]] = {}  # tagged job ID -> digests of the large_jumps lists given
+
+
+def _jumps_once(job_id: Any, result: Any, whole: bool = False) -> Any:
+    if not isinstance(result, dict) or not isinstance(job_id, str) or not job_id:
+        return result
+
+    def once(box: dict[str, Any]) -> dict[str, Any]:
+        out = box
+        for key in LARGE_JUMPS_KEYS:
+            jumps = box.get(key)
+            if not isinstance(jumps, list) or not jumps:
+                continue
+            # The same changes, whatever program names a copy keeps (cdexp_flagged's copy has none: _flag_jumps).
+            digest = hashlib.sha256(json.dumps(_flag_jumps(jumps), sort_keys=True, default=str).encode()).hexdigest()
+            given = _jumps_given.setdefault(job_id, set())
+            if digest in given and not whole:
+                out = {k: v for k, v in out.items() if k not in (key, "large_jumps_note")}
+                out.update(large_jumps_given=len(jumps), large_jumps_given_note=LARGE_JUMPS_GIVEN_NOTE)
+            given.add(digest)
+            while len(_jumps_given) > JOB_NOTES_KEPT:
+                del _jumps_given[next(iter(_jumps_given))]
+        return out
+
+    result = once(result)
+    if isinstance(result.get("job"), dict):
+        result = {**result, "job": once(result["job"])}  # the started result's own copy, after its hoisted list
+    return result
+
+
+def _flagged_jumps_once(result: Any) -> Any:
+    if not isinstance(result, dict) or not isinstance(result.get("flagged"), list):
+        return result
+    return {**result, "flagged": [_jumps_once(f.get("job_id"), f) if isinstance(f, dict) else f
+                                  for f in result["flagged"]]}
 
 
 # Owner decision (2026-12-14, from Windows x64's Unicode check): a name read from evidence is given exactly (it must
@@ -20217,6 +20272,28 @@ def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None
 _PROCESS_NAME = re.compile(r"[a-z0-9_.-]{1,64}\.exe", re.ASCII)
 
 
+# Round r1215, item 1 (DL PC r3: "I had to reason myself about which windows affect the reported times"): one fixed
+# line on who changed the clock, counted from each large change's own records' program (`process`/`processes`, which
+# _jump_list gives only where _PROCESS_NAME takes it): svchost.exe (Windows' services, its time service among them),
+# another program, or none named. Counts only: the names stay on the job's own list.
+JUMP_PROGRAMS_NOTE = ("jump_programs counts the large clock changes by the program their own records name: svchost.exe "
+                      "hosts Windows' services, its time service among them (a change it made is most likely a time "
+                      "sync); another program is one that set the clock itself (a user's program, an installer or a "
+                      "virtual machine's guest tools: read that change's own rows); none named: its records name no "
+                      "program. Report which changes another program made, with that change's own process and account")
+
+
+def _jump_programs(jumps: Any) -> dict[str, Any]:
+    if not isinstance(jumps, list) or not jumps:
+        return {}
+    counts = {"svchost.exe": 0, "another program": 0, "none named": 0}
+    for jump in jumps:
+        named = ({jump["process"]} if isinstance(jump, dict) and isinstance(jump.get("process"), str) else
+                 set(jump["processes"]) if isinstance(jump, dict) and isinstance(jump.get("processes"), list) else set())
+        counts["none named" if not named else "another program" if named - {"svchost.exe"} else "svchost.exe"] += 1
+    return {"jump_programs": counts, "jump_programs_note": JUMP_PROGRAMS_NOTE}
+
+
 def _flag_jumps(jumps: Any) -> Any:
     """The large jumps as cdexp_flagged lists them: fixed words and numbers only, so no process's name."""
     if not isinstance(jumps, list):
@@ -20313,7 +20390,8 @@ def _deleted_as_counts(summary: Any) -> dict[str, Any]:
     known = {kind: n for kind in DELETED_AS_KINDS if (n := _count(counts.get(kind)))}
     return {"deleted_as_counts": known, "deleted_as_note": DELETED_AS_NOTE} if known else {}
 ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
-                  "clock_jumps", "clock_jumps_at_least", "large_jumps", "large_jumps_at_least",
+                  "clock_jumps", "clock_jumps_at_least", "jump_programs", "jump_programs_note", "large_jumps",
+                  "large_jumps_at_least", "large_jumps_given", "large_jumps_given_note",
                   "large_jumps_left_out", "large_jumps_note", "jump_processes", "jump_processes_at_least",
                   "jump_processes_note", "clock_jumps_note", "login_names", "login_names_at_least",
                   "login_names_note", "form_posts", "form_posts_at_least", "form_posts_note", "type_mismatches",
@@ -20558,7 +20636,8 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
         jumps = counts.pop("large_jumps", [])
         if not any(counts.values()):
             return {}
-        listed = {"large_jumps" + suffix: jumps[:LARGE_JUMPS_SHOWN], "large_jumps_note": LARGE_JUMPS_NOTE,
+        listed = {**_jump_programs(jumps),
+                  "large_jumps" + suffix: jumps[:LARGE_JUMPS_SHOWN], "large_jumps_note": LARGE_JUMPS_NOTE,
                   **({"large_jumps_left_out": len(jumps) - LARGE_JUMPS_SHOWN} if len(jumps) > LARGE_JUMPS_SHOWN
                      else {})} if jumps else {}
         # Round r1104, item 4: 3 of 3 runs credited one large jump to another jump's process. More than one process

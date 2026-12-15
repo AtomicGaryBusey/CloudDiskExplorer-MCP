@@ -396,6 +396,7 @@ def _per_test_memory(monkeypatch):
     # Backlog item 56: the calls that parsed, the reads each job overlapped and this server's ranges jobs still running.
     monkeypatch.setattr(srv, "_job_read_overlaps", {})
     monkeypatch.setattr(srv, "_job_notes_given", {})  # round r1212, item 1b
+    monkeypatch.setattr(srv, "_jumps_given", {})  # round r1215, item 1
     monkeypatch.setattr(srv, "_route_parses", [])
     monkeypatch.setattr(srv, "_ranges_running", set())
     monkeypatch.setattr(srv, "_layouts_read", {})  # backlog item 61 (b): the disks whose layout cdexp keeps

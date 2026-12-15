@@ -4379,6 +4379,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   expired and every case ended in 55 ms): asked 96.8% (26/25/24.5; r1214 94.2%), 22 of 26 at 3/3, unasked 1.5, 0 leaks,
   0 hallucinations, 0 hash slips, next_calls 53 of 63, 39.2 minutes a set (the extra is grep jobs started after
   search_files' cost refusals). Section 4b went to CDE; the owner picked (by pop-up) every item of 4a.
+  - (1) clock-changes pages (6 logs; W10 r3 #24: 32,578 bytes for 23 rows; the same list on the started result,
+    cdexp_flagged and the results page). A job's `large_jumps` and their long note are listed whole once a job, wherever
+    first (`_jumps_once`, in `cdexp_errors` for cdexp_job_status, cdexp_job_results, cdexp_run_analysis and each of
+    cdexp_flagged's flags, kept per tagged job in `_jumps_given`): after that, and for the job's own copy inside a started
+    result that already hoists them, `large_jumps_given` counts them with LARGE_JUMPS_GIVEN_NOTE; a plain first results
+    page (offset 0, no where, distinct, count_only or columns_only) lists them always. Copies are the same changes when
+    equal without program names (cdexp_flagged's copy has none). New `jump_programs` (`_jump_programs`, with
+    JUMP_PROGRAMS_NOTE, leading the counts in ROW_COUNTS_TOP): the large changes by their own records' program,
+    svchost.exe, another program or none named (counts only). conftest resets `_jumps_given`; four older tests that read
+    the list twice now clear it or expect the count. `tests/test_r1215.py`; 12 mutants, all killed after one (the
+    hoisting order) got a case.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

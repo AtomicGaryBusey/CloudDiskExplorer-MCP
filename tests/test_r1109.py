@@ -279,8 +279,13 @@ async def test_each_large_change_is_listed_once_with_its_times(call, monkeypatch
     assert "someone" not in json.dumps({k: v for k, v in status.items() if k != "rows_here"})
     flagged = await call("cdexp_flagged")
     flag = [f for f in flagged["flagged"] if f["flag"] == "clock_large_jumps"][0]
-    assert flag["large_jumps"] == srv._flag_jumps(status["large_jumps"]) and "evil-clock" not in json.dumps(flagged)
-    assert "svchost" not in json.dumps(flagged) and all("process" not in j for j in flag["large_jumps"])
+    # Round r1215, item 1: the status listed them, so the flag counts them.
+    assert flag["large_jumps_given"] == len(status["large_jumps"]) and "large_jumps" not in flag
+    assert "evil-clock" not in json.dumps(flagged) and "svchost" not in json.dumps(flagged)
+    srv._jumps_given.clear()  # a flag read first lists them, with no program's name
+    flag = [f for f in (await call("cdexp_flagged"))["flagged"] if f["flag"] == "clock_large_jumps"][0]
+    assert flag["large_jumps"] == srv._flag_jumps(status["large_jumps"])
+    assert all("process" not in j for j in flag["large_jumps"])
 
 
 async def test_large_changes_read_over_several_pages_agree_with_the_counts(call, monkeypatch):

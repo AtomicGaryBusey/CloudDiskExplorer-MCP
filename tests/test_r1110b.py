@@ -76,6 +76,7 @@ async def test_a_name_the_scrub_would_change_is_left_out(call, monkeypatch):
 
 async def test_the_flag_never_carries_a_program(call, monkeypatch):
     await _clock_job(call, monkeypatch, JUMPS)
+    srv._jumps_given.clear()  # round r1215, item 1: a flag read before any other copy lists them
     flag = [f for f in (await call("cdexp_flagged"))["flagged"] if f["flag"] == "clock_large_jumps"][0]
     assert flag["large_jumps"] and not any({"process", "processes"} & set(j) for j in flag["large_jumps"])
 
