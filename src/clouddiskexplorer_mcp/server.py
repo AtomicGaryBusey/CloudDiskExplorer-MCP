@@ -11267,6 +11267,12 @@ def _ns_time(value: Any) -> str | None:
 ZONE_SOURCES = ("Unix zoneinfo", "iOS", "Android property")  # findings naming a tz database zone
 
 
+WINDOWS_ZONE_NAME_NOTE = ("a Windows finding's name is Windows' name for the zone, which names its standard time "
+                          "whatever the season (\"... Standard Time\"): the zone has two offsets, standard_offset_utc "
+                          "and daylight_offset_utc, and each time takes the offset of its own date (active_offset_utc: "
+                          "the one in effect when the hive was last written)")
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
@@ -11295,6 +11301,12 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
             finding["offsets_utc"] = {_utc_offset(int(k)) or k: n for k, n in finding["offsets"].items()}
         _zone_history_times(finding)
     data["offsets_are"] = "minutes east of UTC (the *_utc fields say the same as UTC+HH:MM)"
+    # Round r1216 (HC r2, r3: "Central Standard Time" read as the offset in effect though UTC-5 daylight was applied;
+    # cdexp 353c2bed labels it so in its own messages): a Windows finding with two offsets says how its name reads.
+    if any(isinstance(f, dict) and f.get("source") == "Windows registry"
+           and isinstance(f.get("standard_offset"), int) and isinstance(f.get("daylight_offset"), int)
+           and f["standard_offset"] != f["daylight_offset"] for f in data.get("found", [])):
+        data["zone_name_note"] = WINDOWS_ZONE_NAME_NOTE
     # UDF and ISO 9660 record the writer's UTC offset with each volume time: the zone of the machine that made it.
     if "volume-metadata" in (await _features() or []):
         try:

@@ -585,3 +585,29 @@ async def test_only_the_other_kind_is_paired(monkeypatch):
     monkeypatch.setattr(srv, "_runs", {"1-2": ("pc", "3", "udf-history", {})})  # one in memory, gone from the list
     monkeypatch.setattr(srv, "_runs_known", known)
     assert "match_hashes_call" not in await srv._finished(_done("fat-orphans"))
+
+
+# -- r1216 (HC r2, r3): a Windows zone's name reads as standard time whatever the season ------------------------------
+
+@pytest.mark.parametrize("finding, noted", [
+    ({"source": "Windows registry", "location": "system", "name": "Central Standard Time", "standard_offset": -360,
+      "daylight_offset": -300, "active_offset": -300}, True),
+    ({"source": "Windows registry", "location": "system", "name": "UTC", "standard_offset": 0,
+      "daylight_offset": 0}, False),  # no daylight saving: one offset
+    ({"source": "Linux", "location": "system", "name": "America/Chicago", "standard_offset": -360,
+      "daylight_offset": -300}, False),  # a tz database name says nothing of the season
+])
+async def test_a_windows_zone_with_two_offsets_says_how_its_name_reads(call, monkeypatch, finding, noted):
+    import json
+    from test_round26 import Volume, _features
+    _features(monkeypatch, ["timezone"])
+
+    async def get(*segments, params=None):
+        if segments[-1] == "timezone":
+            return {"found": [json.loads(json.dumps(finding))]}, {}
+        return Volume().answer(segments, params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_timezone", disk="pc", volume="2")
+    assert (out.get("zone_name_note") == srv.WINDOWS_ZONE_NAME_NOTE) is noted
+    assert "Central" not in srv.WINDOWS_ZONE_NAME_NOTE  # fixed words, no zone named

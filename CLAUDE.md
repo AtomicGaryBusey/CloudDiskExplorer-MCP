@@ -4529,8 +4529,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (14, checked, no change) USB r3 #50's clock-changes job listed unread after its started result: that result gave 20
     of 24 large changes (large_jumps_left_out 4; clock_jumps.large_records 28), so its rows were not all named, and
     r1215 item 6's rule rightly left it unread (a capped list is no read).
-  - Not done: 4a item 13 (read_bodies across stores, kept); cdexp 353c2bed's Windows zone label in cdexp_timezone's
-    words.
+  - (HC r2, r3; cdexp 353c2bed labels it in its own messages) cdexp_timezone with a Windows registry finding whose
+    standard and daylight offsets differ gives `zone_name_note` (WINDOWS_ZONE_NAME_NOTE: the name is Windows' name for
+    the zone, which names standard time whatever the season; each time takes its own date's offset): fixed words, no
+    zone named, read from the source and the offsets only. 2 mutants, both killed.
+  - Not done: 4a item 13 (read_bodies across stores, kept).
   - cdexp 5b6f7f49 and d880f879 (feature mail-message-store-index; r1216's 4b, USB r2 and r3): summary.per_store
     numbers each store read and message takes N#IDENTIFIER. Where declared and a page's identifiers repeat across
     stores, read_bodies names each row's message as its store's number and identifier (`_store_indexes`, integers
