@@ -88,7 +88,7 @@ changes. On the fleet's Python 3.13 and 3.14 nothing the server calls behaves di
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 131d72eb, the checkout clean, code at 3218f4d, its own `--basetemp`) | 1 | 7,463 passed, 0 failed, 39 skipped (exit 0) | 9 min 43 s |
 | Windows 11 x64 (a fresh worktree at 3218f4d after `uv sync --frozen` and the cdexp test checkout at stable-20261214b, tag verified; porcelain empty before and after; `--basetemp` a fresh child outside the profile; both commits in the report header) | 1 | 7,415 passed, 0 failed, 87 skipped (the same reasons as at 12cb3eec), exit 0 | 29 min 52 s |
-| Windows 11 ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, a clean worktree detached at the tag after `uv sync --frozen` and a clean cdexp test checkout detached at stable-20261214b, porcelain empty after; `--basetemp` a fresh child of a protected base outside AppData; both commits in the report header) | 2 | 7,418 passed, 0 failed, 84 skipped (as for mcp-stable-20261214), exit 0; both tags' signatures good, against its own trusted signers file | 15 min 18 s |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout clean at 131d72eb; `--basetemp` absent under a 0700 parent, removed after; both commits in the report header) | 2 | 7,456 passed, 0 failed, 46 skipped (all Windows- or macOS-only), exit 0; both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 55 s |
 
 Deployed: Windows 11 x64 (the owner's pop-up there): both tags good (mcp-stable-20261214b b1d4c00c to 3218f4d9,
