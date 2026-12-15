@@ -91,6 +91,12 @@ changes. On the fleet's Python 3.13 and 3.14 nothing the server calls behaves di
 | Windows 11 ARM64 | 2 | (pending) | |
 | Linux ARM64 | 2 | (pending) | |
 
+Deployed: Windows 11 x64 (the owner's pop-up there): both tags good (mcp-stable-20261214b b1d4c00c to 3218f4d9,
+stable-20261214b c36ae294 to 131d72eb); no live stable processes to stop; cdexp-stable from the lock with hashes
+(0.1.1.dev0+g131d72eb), mcp-stable `uv sync --frozen`, all trees clean; registration Connected; doctor exit 0 (23 ok, 2
+missing, 0 warnings); server_info cdexp 131d72eb and mcp_server {tag mcp-stable-20261214b, commit 3218f4d9, dirty
+false}; an export from the ext4 fixture verified, 1 of 1.
+
 ### mcp-stable-20261214: 3218f4d (named 2026-12-14)
 
 cdexp: `stable-20261214` (12cb3eecaad3c0558f9cbc2edd1546381434d3b6, tag object 0e69b809), a new pairing carrying all
