@@ -342,3 +342,114 @@ async def test_cdexp_flagged_gives_the_note(call, monkeypatch):
     out = await call("cdexp_flagged")
     entry = [u for u in out["unread"] if u["job_id"] == "1-1"][0]
     assert entry["read_in_part_by"] == ["1-2"] and out["read_in_part_by_note"] == srv.READ_IN_PART_NOTE
+
+
+# -- item 8: a table page stopped by the budget names its heaviest field ------------------------------------------------
+
+def test_a_stopped_table_names_the_heaviest_field():
+    page = [{"path": f"/p{i}", "size": i, "carved": "x" * 300, "_display": {"path": "y" * 900}} for i in range(10)]
+    out = srv._budget_stop(10, 40, True, page)
+    heavy = srv._heaviest_field(page)
+    assert heavy[0] == "carved"  # never path, never the server's own _display
+    assert out["stopped_note"].endswith(srv.ENTRIES_FIELD_SENTENCE.format(field="carved", share=heavy[1],
+                                                                          fit=min(heavy[2], 40)))
+    assert srv.ENTRIES_TABLE_SENTENCE not in out["stopped_note"]
+    assert "takes the most bytes" not in srv._budget_stop(10, 40, False, page)["stopped_note"]  # objects: table first
+    assert srv._budget_stop(40, 40, True, page) == {}
+    assert srv._budget_stop(10, 12, True, page)["stopped_note"].endswith(f"would hold about {min(heavy[2], 12)}")
+    assert heavy[2] > 12  # so the cap at what was asked shows
+    assert srv._heaviest_field([{"path": "/a"}]) is None
+
+
+async def test_find_as_a_table_says_it(call, monkeypatch):
+    rows = [{"path": f"/f{i}", "name": f"f{i}", "kind": "file", "ref": i, "deleted": False, "size": i,
+             "mtime": "2021-01-01T00:00:00Z", "btime": "2021-01-01T00:00:00Z", "carved": "c" * 400}
+            for i in range(300)]
+    from test_unread_slack import _ls
+    _ls(monkeypatch, {}, [], rows=rows)
+    out = await call("cdexp_ls", disk="ntfs", volume="0", path="/", limit=300, rows_as="table")
+    assert out["stopped"] == "page_budget" and "carved takes the most bytes here" in out["stopped_note"]
+    _ls(monkeypatch, {}, [], rows=[{**r, "deleted": True} for r in rows])
+    gone = await call("cdexp_ls", disk="ntfs", volume="0", path="/", limit=300, rows_as="table", deleted="only")
+    assert gone["stopped"] == "page_budget" and "carved takes the most bytes here" in gone["stopped_note"]
+
+
+# -- item 10: a wholly wide exif gives a find of its pictures -----------------------------------------------------------
+
+async def test_a_wide_exif_alone_gives_a_find_of_its_pictures(monkeypatch):
+    async def size(_d, _v):
+        return 10 << 30
+
+    async def waits(_d):
+        return False
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_source_waits", waits)
+    text = await srv._too_costly("pc", "2", "exif", {"path": "/Users/u"})
+    call = json.loads(text.split("or files: ", 1)[1].rsplit(". To run it anyway", 1)[0])
+    assert call == {"tool": "cdexp_find", "arguments": {"disk": "pc", "volume": "2", "pattern": "*.jpg",
+                                                       "under": "/Users/u", "deleted": "exclude", "limit": 1000,
+                                                       "fields": ["path", "size", "mtime"]}}
+    mixed = await srv._too_costly("pc", "2", "exif", {"path": ["/Users/u", "/DCIM"]})
+    assert "find_call" not in mixed  # others remain: they are the narrower call
+    doc = await srv._too_costly("pc", "2", "doc-meta", {"by_content": True, "path": "/Users/u"})
+    assert "find_call" not in doc
+
+
+# -- item 11: results of a running job are its status, not an error -----------------------------------------------------
+
+async def test_results_of_a_running_job_give_its_status(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, [{"a": 1}], "evtx", ["evtx"])
+
+    async def get(*segments, params=None):
+        raise srv.CdexpApiError(409, "not_ready", "the job has no result yet")
+
+    async def status(job_id, wait_seconds=0, ctx=None):
+        return {"id": job_id, "status": "running", "progress": 0.5}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "cdexp_job_status", status)
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["not_ready"] is True and out["not_ready_note"] == srv.NOT_READY_NOTE and out["status"] == "running"
+
+    async def ended(job_id, wait_seconds=0, ctx=None):
+        return {"id": job_id, "status": "error"}
+
+    async def job(job_id):
+        return {"id": job_id, "status": "error", "message": "boom"}
+
+    monkeypatch.setattr(srv, "cdexp_job_status", ended)
+    monkeypatch.setattr(srv, "_job", job)
+    from conftest import ToolFailed
+    with pytest.raises(ToolFailed):
+        await call("cdexp_job_results", job_id="1-1")
+
+
+# -- item 12: small ones -----------------------------------------------------------------------------------------------
+
+async def test_dropped_null_leads_a_where_page(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, [{"a": None, "n": i} for i in range(3)] + [{"a": "x", "n": 9}], "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"a": {"not": "y"}})
+    keys = [k for k in out if k != "_untrusted"]
+    assert keys[0] == "dropped_null" and out["dropped_null"] == {"a": 3}
+
+
+def test_doc_meta_names_its_options_types():
+    with pytest.raises(srv.ToolError, match=r"by_content \(true or false\).*preview \(characters, 1 to 65536\)"):
+        srv._check_options("doc-meta", {"deleted": True}, set())
+    assert set(srv.OPTION_TYPES["doc-meta"]) == set(srv.ANALYSIS_OPTIONS["doc-meta"])
+
+
+def test_xp_where_reads_providers_whole():
+    assert srv.XP_WHERE == {"provider": {"in": ["Dhcp", "W32Time"]}}
+    tests = srv._where_tests(srv.XP_WHERE)
+    keep = [r for r in ({"provider": "Dhcp"}, {"provider": "w32time"}, {"provider": "Microsoft-Windows-Dhcp-Client"})
+            if all(srv._passes(srv._cell(r, k), t) for k, t in tests.items())]
+    assert keep == [{"provider": "Dhcp"}, {"provider": "w32time"}]
+
+
+def test_min_run_below_the_granularity_says_how():
+    with pytest.raises(srv.ToolError, match="give granularity too"):
+        srv._check_nonzero({"min_run": 2048})

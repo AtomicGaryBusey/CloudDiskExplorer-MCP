@@ -4427,6 +4427,18 @@ before relying on it. When it was created, it matched an independent `ast` count
     is named (clock_jumps.large_records, a whole count, at most the records large_jumps names, and above 0), whatever
     its small rows (DL PC r2: 27 rows, listed unread after its status gave large_jumps). 8 mutants, all killed after one
     (a job with no large row) got a case.
+  - (8) A find or ls page as a table still stopped by the budget (USB r1-r3: 136 of 147 entries, 30 KB) ends its
+    stopped_note with ENTRIES_FIELD_SENTENCE (`_heaviest_field`: the field, never path or a key of this server's such as
+    _display, taking the most bytes on the page, its share, and about how many entries a page would hold without it,
+    at most those asked). (10) An exif refusal whose every path is wide gives `find_call` (WIDE_FIND: cdexp_find of
+    *.jpg under the first path, the agent's own, deleted exclude, limit 1000, path, size and mtime). (11)
+    cdexp_job_results on a running job (cdexp's not_ready) gives its status (`_running_status`, through
+    cdexp_job_status) led by not_ready and NOT_READY_NOTE; a job that ended without results is the error as before.
+    (12) A where page that dropped null rows leads with dropped_null; doc-meta's unknown-option refusal names each
+    option's type (OPTION_TYPES, a test holding it to ANALYSIS_OPTIONS); XP_WHERE is `in` ["Dhcp", "W32Time"] (cdexp
+    gives "Dhcp" exactly in the round's rows; `any` matched inside other providers' names); columns_only no longer
+    names limit as ignored; nonzero-map's min_run refusal says to give granularity too. 15 mutants, all killed after
+    one dead guard (a field's bytes never reach the entries') was removed and two got cases.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

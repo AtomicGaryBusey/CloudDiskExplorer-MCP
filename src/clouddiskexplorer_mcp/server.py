@@ -2490,12 +2490,39 @@ ENTRIES_BUDGET_STOP_NOTE = ("stopped at the page budget (about 40 KB): this page
 ENTRIES_TABLE_SENTENCE = "; rows_as \"table\" (each field named once a page) fits more again"
 
 
-def _budget_stop(shown: int, asked: int, table: bool = False) -> dict[str, Any]:
+# Round r1215, item 8 (USB r1-r3 #7: 136 of 147 entries with 8 fields, as a table, 30 KB): a table page still stopped
+# by the budget names the field (other than path) taking the most bytes on it, and about how many entries a page would
+# hold without it. A field's name is this server's or cdexp's own (EntryField), never evidence.
+ENTRIES_FIELD_SENTENCE = ("; {field} takes the most bytes here ({share}% of the entries'): without it in fields, a page "
+                          "would hold about {fit}")
+
+
+def _heaviest_field(page: list[Any] | None) -> tuple[str, int, int] | None:
+    """(field, its share of the entries' bytes in percent, entries a page would hold without it), or None."""
+    entries = [e for e in page or [] if isinstance(e, dict)]
+    if not entries:
+        return None
+    sizes: dict[str, int] = {}
+    for entry in entries:
+        for key, value in entry.items():
+            if key != "path" and not key.startswith("_"):  # _display and the like are no field to leave out
+                sizes[key] = sizes.get(key, 0) + _sent_bytes(value)
+    if not sizes:
+        return None
+    field, heavy = max(sizes.items(), key=lambda kv: kv[1])
+    whole = sum(_sent_bytes(e) for e in entries)  # each entry's text holds its keys too: always more than heavy
+    return field, round(100 * heavy / whole), int(len(entries) * whole / (whole - heavy))
+
+
+def _budget_stop(shown: int, asked: int, table: bool = False, page: list[Any] | None = None) -> dict[str, Any]:
     """stopped and its note where a page of entries holds fewer than were asked for and available; {} otherwise."""
     if shown >= asked:
         return {}
+    heavy = _heaviest_field(page) if table else None
     return {"stopped": "page_budget", "stopped_note": ENTRIES_BUDGET_STOP_NOTE.format(shown=shown, asked=asked)
-            + ("" if table else ENTRIES_TABLE_SENTENCE)}
+            + ("" if table else ENTRIES_TABLE_SENTENCE)
+            + (ENTRIES_FIELD_SENTENCE.format(field=heavy[0], share=heavy[1], fit=min(heavy[2], asked))
+               if heavy else "")}
 
 
 def _page(rows: list[dict[str, Any]], offset: int, limit: int, full: bool,
@@ -2617,7 +2644,7 @@ async def cdexp_ls(
             raise ToolError(f"{path} has more than {scanned} entries, too many to scan for deleted ones; use "
                             "cdexp_find with a pattern narrow enough to match fewer than 5000")
         page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
-        stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table")
+        stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page)
         total = len(rows)
         shown = rows[offset:offset + len(page)]  # the rows the page shows (rows holds every deleted one found)
     else:
@@ -2635,7 +2662,7 @@ async def cdexp_ls(
                 # the indexed entries and within limit, so offset + the entries returned is its next page as is.
                 rows = await _past_slack(rows, segments, path, offset)
             page = _fit_entries([_shape(r, full, fields) for r in rows[:limit]], rows_as == "table")
-            stop = _budget_stop(len(page), len(rows[:limit]), rows_as == "table")
+            stop = _budget_stop(len(page), len(rows[:limit]), rows_as == "table", page)
             more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
             next_offset = offset + len(page) if more else None
             # Past the end (an offset beyond the last entry) the count is not known from this page.
@@ -3503,7 +3530,9 @@ XP_DHCP_1007_WHY = ("Where cdexp decodes it (03bdf7e+), a DHCP 1007 entry's deco
                     "MAC and the address it gave itself (169.254: APIPA, when no DHCP server answered); the event "
                     "names no adapter, only that MAC (cdexp 7e4b69f+ says so): match the MAC to an adapter, not the "
                     "time. ")
-XP_WHERE = {"provider": {"any": ["dhcp", "w32time"]}}
+# Round r1215, item 12 (HC r3 item 8: `any` matches inside a provider's name): the XP providers by name, as `in` reads
+# them (whole, any case).
+XP_WHERE = {"provider": {"in": ["Dhcp", "W32Time"]}}
 XP_ADDRESS_WHERE = json.dumps(XP_WHERE)
 # Round r1212, item 2's where (defined here so the offer's why can name it): the Dhcp 1007 and W32Time 35 records with
 # decoded text, each naming an address. Round r1215, item 7 (HC 3/3: cdexp_network ran before any evtx job, so its
@@ -6574,7 +6603,7 @@ async def cdexp_find(
     if count_only:
         return result
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
-    result.update(_budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table"))  # round r1113, item 3
+    result.update(_budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page))  # r1113, 3
     result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
@@ -13118,7 +13147,9 @@ def _check_nonzero(options: dict[str, Any]) -> dict[str, int]:
         raise ToolError(f"nonzero-map granularity: a power of two from {NONZERO_GRANULARITY_MIN} to "
                         f"{NONZERO_GRANULARITY_MAX} bytes (1 MiB); default 4096")
     if values["min_run"] < granularity:
-        raise ToolError("nonzero-map min_run: at least the granularity (default 1 MiB)")
+        # Round r1215, item 12 (DL r2 item 1): a min_run below the default granularity gave no way on.
+        raise ToolError(f"nonzero-map min_run: at least the granularity ({granularity} bytes here; default 4096): for "
+                        "a smaller min_run, give granularity too, a power of two no larger than it")
     if values["start"] % granularity:
         raise ToolError("nonzero-map start: a multiple of the granularity (a job's next_offset is one)")
     return values
@@ -13549,6 +13580,12 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
                                 f"1 to {MAIL_MESSAGES_MAX}", options["message"])
 
 
+# Round r1215, item 12 (USB r3 #48-#50: doc-meta given deleted, then preview: true, refused one at a time): the types of
+# an analysis's options, named beside each in the unknown-option refusal.
+OPTION_TYPES = {"doc-meta": {"by_content": "true or false", "path": "a path or a list of them",
+                             "preview": "characters, 1 to 65536", "recovered": "true or false"}}
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
     if kind == "owner":
@@ -13581,7 +13618,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     if "confirm_cost" in unknown:  # round r1203, item 6: a token put inside options
         raise ToolError(CONFIRM_INSIDE_OPTIONS)
     if unknown:
-        raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(sorted(allowed)) or 'none'})"
+        typed = OPTION_TYPES.get(kind, {})  # round r1215, item 12: each allowed option's type, where kept here
+        named = [f"{o} ({typed[o]})" if o in typed else o for o in sorted(allowed)]
+        raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(named) or 'none'})"
                         f"; options that write files are not offered by this server. cdexp_analysis_help kind={kind} "
                         "describes each")
     if kind == "collect" and options.get("dry_run") is not True:
@@ -16321,6 +16360,12 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
 # agent's own arguments (ASCII JSON). Put before the refusal's closing "To run it anyway".
 WIDE_PATHS_WORDS = " The path(s) that make it wide: {wide}."
 WIDE_PATHS_REST = " The others alone start at once; next_call: {call}."
+# Round r1215, item 10 (W10 r1 item 1: one wide path, so no narrower call; the agent asked for a hint): where every
+# path given is wide, an exif refusal gives a ready find of the images under the first (the agent's own path only), so
+# exif can then be given the folders or files that hold them.
+WIDE_FIND = (" To see where its pictures are first, find_call lists the JPEG files under it (run it again with "
+             "pattern \"*.heic\", \"*.png\", \"*.mov\" or \"*.mp4\" for others), then give exif those folders "
+             "or files: {call}.")
 
 
 def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any], refusal: str) -> str:
@@ -16335,6 +16380,11 @@ def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any]
         call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind,
                                                             "options": {**options, "path": rest}}}
         words += WIDE_PATHS_REST.format(call=json.dumps(call))
+    elif kind == "exif":  # round r1215, item 10
+        call = {"tool": "cdexp_find", "arguments": {"disk": disk, "volume": volume, "pattern": "*.jpg",
+                                                     "under": wide[0], "deleted": "exclude", "limit": 1000,
+                                                     "fields": ["path", "size", "mtime"]}}
+        words += WIDE_FIND.format(call=json.dumps(call))
     end = refusal.rfind(" To run it anyway")
     return refusal[:end] + words + refusal[end:] if end >= 0 else refusal + words
 
@@ -21024,6 +21074,22 @@ async def _job(job_id: str) -> dict[str, Any]:
     raise ToolError(f"no job {job_id!r}")
 
 
+# Round r1215, item 11 (HC r1 #19, #20: cdexp_job_results on a job still running came back as an error): its status,
+# as cdexp_job_status gives it, led by not_ready and a note; a job that ended without results is still the error.
+NOT_READY_NOTE = ("not_ready: this job is still running, so it has no rows yet; its status follows. Wait with "
+                  "cdexp_job_status (wait_seconds), then read its rows")
+
+
+async def _running_status(job_id: str) -> dict[str, Any] | None:
+    try:
+        status = await cdexp_job_status(job_id=job_id)
+    except Exception:  # noqa: BLE001 - the error as before
+        return None
+    if not isinstance(status, dict) or status.get("status") != "running":
+        return None
+    return {"not_ready": True, "not_ready_note": NOT_READY_NOTE, **status}
+
+
 async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
     """For a job with no results to give: its own state and message, which say why."""
     text = _describe(exc)
@@ -22028,8 +22094,8 @@ async def cdexp_job_results(
             raise ToolError(await _why_no_result(job_id, exc)) from None
         # Review of 8e7b84d: offset, limit and max_cell_chars shape rows, of which this gives none: told, as count_only
         # tells them, not refused.
-        left = given + [n for n, v in (("offset", offset), ("limit", limit != RESULT_DEFAULT),
-                                       ("max_cell_chars", max_cell_chars is not None)) if v]
+        # Round r1215, item 12 (DL PC r1 item 1): limit with columns_only does nothing harmful, so it is not named.
+        left = given + [n for n, v in (("offset", offset), ("max_cell_chars", max_cell_chars is not None)) if v]
         # Round r1110c, item 8: an agent read ignored only after acting on the answer as filtered: it comes first.
         return {**({"ignored": left, "ignored_note": COLUMNS_IGNORED_NOTE
                     + (COLUMNS_IGNORED_WHERE if "where" in left else "")} if left else {}),
@@ -22050,6 +22116,10 @@ async def cdexp_job_results(
         page, _ = await client.get("jobs", number, "result", params={
             "offset": rows_from if scan else offset, "limit": RESULT_MAX if scan else 1 if count_only else limit})
     except CdexpApiError as exc:
+        if exc.code == "not_ready":  # round r1215, item 11: a running job's status, not an error
+            status = await _running_status(job_id)
+            if status is not None:
+                return status
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
@@ -22222,6 +22292,9 @@ async def cdexp_job_results(
                                                                      total=total, next=rows_from + read)}
         if where and read and found.count == read:  # round 37, item 4
             extra["where_kept_all_note"] = WHERE_KEPT_ALL_NOTE
+        if any((extra.get("dropped_null") or {}).values()):  # round r1215, item 12 (W10 r2: 22 null rows unseen)
+            ahead = {**ahead, "dropped_null": extra.pop("dropped_null"),
+                     **({"dropped_null_note": extra.pop("dropped_null_note")} if "dropped_null_note" in extra else {})}
         count = found.count
         if distinct is not None:
             out = {"_untrusted": UNTRUSTED, **failures, **ahead, "analysis": page.get("analysis"), "total": total,

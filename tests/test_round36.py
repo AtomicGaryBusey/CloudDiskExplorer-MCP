@@ -243,7 +243,7 @@ async def test_a_finished_xp_evtx_job_carries_the_where_with_w32time(call, monke
     out = await call("cdexp_job_status", job_id="1-1")
     assert out["read_with"] == {"tool": "cdexp_job_results",
                                 "arguments": {"job_id": "1-1", "where": srv.XP_WHERE}, "why": srv.XP_READ_WITH_WHY}
-    assert srv.XP_WHERE == {"provider": {"any": ["dhcp", "w32time"]}} and EVIDENCE not in json.dumps(out["read_with"])
+    assert srv.XP_WHERE == {"provider": {"in": ["Dhcp", "W32Time"]}} and EVIDENCE not in json.dumps(out["read_with"])
 
 
 @pytest.mark.parametrize("files, entries, options", [

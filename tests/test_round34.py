@@ -193,7 +193,7 @@ def test_the_xp_whys_name_the_time_service_and_read_its_rows():
         text = srv.NEXT_WHY[why]
         assert srv.XP_W32TIME_WHY in text and text.index("W32Time") < text.index("cost:")
     assert "may name the time source it reached and the address it reached it from" in srv.XP_W32TIME_WHY
-    assert '{"provider": {"any": ["dhcp", "w32time"]}}' in srv.NEXT_WHY["evtx-dhcp"]
+    assert '{"provider": {"in": ["Dhcp", "W32Time"]}}' in srv.NEXT_WHY["evtx-dhcp"]  # round r1215, item 12
     assert '{"provider": "dhcp"}' not in srv.NEXT_WHY["evtx-dhcp"]
     tests = srv._where_tests(json.loads(srv.XP_ADDRESS_WHERE))
     rows = [{"provider": "W32Time"}, {"provider": "Dhcp"}, {"provider": "Tcpip"}]

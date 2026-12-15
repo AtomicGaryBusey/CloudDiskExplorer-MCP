@@ -229,8 +229,8 @@ async def test_no_free_space_reads_as_no_free_count(monkeypatch):
 
 
 @pytest.mark.parametrize("given, ignored", [
-    ({"offset": 3}, ["offset"]), ({"limit": 7}, ["limit"]), ({"max_cell_chars": 100}, ["max_cell_chars"]),
-    ({"offset": 1, "limit": 2, "max_cell_chars": 16}, ["offset", "limit", "max_cell_chars"]),
+    ({"offset": 3}, ["offset"]), ({"limit": 7}, None), ({"max_cell_chars": 100}, ["max_cell_chars"]),
+    ({"offset": 1, "limit": 2, "max_cell_chars": 16}, ["offset", "max_cell_chars"]),  # round r1215, item 12: no limit
     ({"offset": 0, "limit": srv.RESULT_DEFAULT}, None)])
 async def test_columns_only_says_what_it_left_aside(call, monkeypatch, given, ignored):
     _job(monkeypatch, [{"a": 1, "b": 2}] * 4, "lnk", [])
