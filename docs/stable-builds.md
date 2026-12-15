@@ -77,6 +77,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261215: 8a16e09 (named 2026-12-15)
+
+cdexp: `stable-20261215` (b5d092d2f50ec0548a70d7d8cbe32801912ad555, tag object 931cd76b): round r1215's cdexp answers
+(forte-agent's wording, grep's progress and cancel, STORE#IDENTIFIER with a long store path, clock_corrected on evtx and
+prefetch), the claims audit and ci's steps. Not in it: "message repeated" folding works only from c24ae209 (this
+server's text-logs help does not claim it), and the engineering review's cdexp fixes (after b5d092d2). Since
+mcp-stable-20261214b: round r1215's server items (1-8, 10-12), the `_display` form for names with hidden characters
+and its three security-review fixes, the engineering review's MCP findings (D-908, D-308, D-1005, D-205, D-906, D-913,
+D-914, D-904, D-302, D-901, D-912, D-915, D-916, D-902, D-905, D-911) and the PDF and regex-guard follow-ups.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at b5d092d2, the checkout clean at 8a16e09, its own `--basetemp`) | 1 | 7,637 passed, 0 failed, 40 skipped (exit 0) | 9 min 4 s |
+| Windows 11 x64 (a fresh worktree at 8a16e09 after `uv sync --frozen` and the cdexp test checkout at stable-20261215; porcelain empty before and after; `--basetemp` a fresh child outside AppData; both commits in the report header) | 1 | 7,589 passed, 0 failed, 88 skipped (the reasons as before, plus the uncell comparison's skip: f1a1c650 is not in b5d092d2), exit 0; 7,677 collected, as on the Mac | 30 min 2 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
 
 cdexp: `stable-20261214b` (131d72eb4287a1c8df7f20321f8ab7e04b5c716a, tag object c36ae294): stable-20261214 plus cdexp's
