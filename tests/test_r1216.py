@@ -529,3 +529,59 @@ async def test_no_range_seen_without_a_range_test(call, monkeypatch):
     _job(monkeypatch, [{"unit": "a"}], "persistence", ["persistence"])
     out = await call("cdexp_job_results", job_id="1-1", where={"unit": {"eq": "zzz"}})
     assert out["matched"] == 0 and "where_range_seen" not in out
+
+
+# -- item 14 (part): fat-orphans beside udf-history gives the match_hashes call ----------------------------------------
+
+@pytest.mark.parametrize("runs, offered", [
+    ([("1-2", "pc", "3", "udf-history", {}, "done")], "1-2"),
+    ([("1-2", "pc", "3", "udf-history", {}, "running")], None),  # not finished
+    ([("1-2", "pc", "3", "udf-history", None, "done")], None),  # started elsewhere: not this server's
+    ([("1-2", "pc", "3", "evtx", {}, "done")], None),
+])
+async def test_fat_orphans_beside_udf_history_offers_match_hashes(monkeypatch, runs, offered):
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+
+    async def known():
+        return runs
+
+    _job26(monkeypatch, [{"path": "/a.doc", "sha256": "a" * 64}], "fat-orphans", ["fat-orphans"])
+    monkeypatch.setattr(srv, "_runs", {r[0]: (r[1], r[2], r[3], r[4] or {}) for r in runs})
+    monkeypatch.setattr(srv, "_runs_known", known)
+    out = await srv._finished(_done("fat-orphans"))
+    if offered:
+        assert out["match_hashes_call"] == {"tool": "cdexp_match_hashes", "arguments": {"job_ids": ["1-1", offered]}}
+        assert out["match_hashes_note"] == srv.MATCH_TIME_NOTE
+    else:
+        assert "match_hashes_call" not in out
+
+
+async def test_no_request_without_the_other_kind_in_memory(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+
+    asked = []
+
+    async def known():
+        asked.append(1)
+        return []
+
+    _job26(monkeypatch, [{"path": "/a.doc"}], "udf-history", ["udf-history"])
+    monkeypatch.setattr(srv, "_runs", {})
+    monkeypatch.setattr(srv, "_runs_known", known)
+    assert "match_hashes_call" not in await srv._finished(_done("udf-history"))
+    assert not asked  # no job list read with no such run in memory
+
+
+async def test_only_the_other_kind_is_paired(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+
+    async def known():
+        return [("1-3", "pc", "3", "evtx", {}, "done")]
+
+    _job26(monkeypatch, [{"path": "/a.doc"}], "fat-orphans", ["fat-orphans"])
+    monkeypatch.setattr(srv, "_runs", {"1-2": ("pc", "3", "udf-history", {})})  # one in memory, gone from the list
+    monkeypatch.setattr(srv, "_runs_known", known)
+    assert "match_hashes_call" not in await srv._finished(_done("fat-orphans"))

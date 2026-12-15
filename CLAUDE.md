@@ -4522,9 +4522,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     64) and WHERE_RANGE_SEEN_NOTE (Linux r1: a gte on modified matched 0). 5 mutants: 4 killed after one got a case
     (a first cell that orders against neither bound), and one equivalent (a boolean test `_ordered` already refuses),
     whose dead check was removed.
-  - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (the clock-changes unread
-    case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows zone label in cdexp_timezone's
-    words.
+  - (14, part) A finished fat-orphans or udf-history job, where this server also ran the other kind, finished, in this
+    cdexp gui, gives `match_hashes_call` (cdexp_match_hashes on the two jobs: IDs only) and MATCH_TIME_NOTE (fat-orphans'
+    FAT times are the writer's local clock, udf-history's UTC; time_offset compares them). The job list is read only
+    where this server's memory holds a run of the other kind. 5 mutants, all killed after two got cases.
+  - Not done: 4a item 13 (read_bodies across stores, kept), item 14's clock-changes unread case at USB r3 #50; cdexp
+    353c2bed's Windows zone label in cdexp_timezone's words.
   - cdexp 5b6f7f49 and d880f879 (feature mail-message-store-index; r1216's 4b, USB r2 and r3): summary.per_store
     numbers each store read and message takes N#IDENTIFIER. Where declared and a page's identifiers repeat across
     stores, read_bodies names each row's message as its store's number and identifier (`_store_indexes`, integers

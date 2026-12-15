@@ -19926,6 +19926,30 @@ def _cut_mail_message(message: str) -> dict[str, Any]:
             "message_cut_note": MAIL_MESSAGE_CUT_NOTE.format(kept=len(kept), whole=len(message))}
 
 
+# Round r1216, item 14 (DL r2: fat-orphans' local times set beside udf-history's UTC by hand): where this server ran
+# both, finished, in this cdexp gui, a finished one gives the ready cdexp_match_hashes call on the two, whose
+# time_offset compares one file's times across them. Job IDs only, no evidence.
+MATCH_TIME_KINDS = {"fat-orphans": "udf-history", "udf-history": "fat-orphans"}
+MATCH_TIME_NOTE = ("match_hashes_call: fat-orphans gives FAT times in the writer's local clock, udf-history UTC; "
+                   "cdexp_match_hashes on both jobs sets the same file's times side by side, and time_offset says "
+                   "the offset between the two where most matching files share one (an inference)")
+
+
+async def _match_time_call(job_id: str, analysis: str) -> dict[str, Any]:
+    other = MATCH_TIME_KINDS[analysis]
+    if not any(run[2] == other for run in _runs.values()):  # this server's memory first: no request otherwise
+        return {}
+    try:
+        runs = await _runs_known()
+    except Exception:  # noqa: BLE001 - a pointer never fails a call
+        return {}
+    done = [r[0] for r in runs if r[3] == other and r[5] == "done" and r[4] is not None]
+    if not done:
+        return {}
+    return {"match_hashes_call": {"tool": "cdexp_match_hashes", "arguments": {"job_ids": [job_id, done[-1]]}},
+            "match_hashes_note": MATCH_TIME_NOTE}
+
+
 async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -20002,6 +20026,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(await _not_recovered(job, page.get("summary")))  # round r1112, item 2
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
+    elif analysis in MATCH_TIME_KINDS:  # round r1216, item 14
+        out.update(await _match_time_call(str(job.get("id")), analysis))
     elif analysis == "packages" and "read_with" not in out:  # round r1215, item 4
         out.update(_typed_installs_read(str(job.get("id")), page.get("summary")))
     elif analysis == "ext-deleted":
