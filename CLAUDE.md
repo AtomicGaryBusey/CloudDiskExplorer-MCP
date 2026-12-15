@@ -4524,7 +4524,23 @@ before relying on it. When it was created, it matched an independent `ast` count
     whose dead check was removed.
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (the clock-changes unread
     case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows zone label in cdexp_timezone's
-    words; cdexp 521cb983's carve (writes files and runs PhotoRec: the owner's to decide).
+    words.
+  - **Carving (owner decision, 2026-12-15, by pop-up: offered under the export root; cdexp 521cb983, feature carve, with
+    021329f7's carve-output-identity, both required; `tests/test_carve.py`).** `cdexp_carve(disk, purpose, volume ""
+    for the whole disk, types (PhotoRec's names, `[a-z0-9]{1,12}`, at most 64, cdexp's own check), free_only (a volume
+    only), folder, wait_seconds)`: off where no export root is set; refused before any folder where the size of what
+    cdexp copies (the disk's or volume's, an upper bound for its sparse .cdexp-carve-input.raw) is not known or would
+    not leave 1 GiB free (`export.room_for`); the folder made by `export.open_folder` through `_new_folder` (private,
+    as an export's) and held for the call; its identity sent as `output_identity`, so cdexp checks the folder before
+    any work and after PhotoRec and appends cdexp-manifest.csv through it. The request is recorded in both provenance
+    logs (`carve`, with CARVE_CUSTODY_NOTE; the folder's log through the held folder, an `export.At`); a structured
+    4xx is `carve_refused` (no_carve_bytes_written), any other outcome of a sent request `carve_unconfirmed`, as an
+    export's (cdexp's code only, never its text). Weaker than an export, said in the record and the result: PhotoRec
+    writes its carved.N folders, photorec.log and the input copy by path, and this server does not re-hash the carved
+    files (cdexp's manifest and the job's rows hold their hashes). README's table of writers, its variables row and
+    tools table name it; the injection eval's FORBIDDEN holds it. Live: a real PhotoRec run through cdexp's main tree
+    (skipped against a cdexp without the features). 11 mutants, all killed after one (the carve feature alone) got a
+    case. Not done: a follower that re-hashes the carved files against cdexp's manifest.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

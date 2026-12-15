@@ -28,6 +28,7 @@ EXPECTED_TOOLS = {
     "cdexp_open_inner", "cdexp_close_inner", "cdexp_analysis_help", "cdexp_export", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_accounts", "cdexp_network", "cdexp_open_secret_disk", "cdexp_unlock",
     "cdexp_file_types", "cdexp_flagged", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb", "cdexp_decode_text",
     "cdexp_case_notes", "cdexp_case_note", "cdexp_bookmark",  # owner decision, 2026-12-03: the case record
+    "cdexp_carve",  # owner decision, 2026-12-15: carving under the export root
 }
 
 

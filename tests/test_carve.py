@@ -1,0 +1,166 @@
+"""cdexp_carve (round r1216; the owner's decision, 2026-12-15: carving offered under the export root): cdexp 521cb983's
+carve with 021329f7's output_identity, required. A new private folder under the root, the request in both provenance
+logs (the folder's through the held folder), a room check for the input copy, refusals logged as an export's are."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from conftest import ToolFailed
+from test_export import export_root  # noqa: F401 - the fixture
+
+import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp import export
+from clouddiskexplorer_mcp.client import CdexpApiError
+
+FEATURES = ["carve", "carve-output-identity"]
+
+
+def _records(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def _cdexp(monkeypatch, features=FEATURES, size=1 << 20, volumes=None, post_error=None, answer=None):
+    posted: list = []
+
+    async def feats():
+        return list(features)
+
+    async def get(*segments, params=None, **_kw):
+        if segments == ("info",):
+            return {"version": "test", "features": list(features)}, {}
+        if segments == ("disks",):
+            return [{"name": "pc", "description": "/images/pc.E01"}], {}
+        if segments == ("disks", "pc"):
+            return {"name": "pc", "size": size, "volumes": volumes if volumes is not None else
+                    [{"label": "1", "size": size, "fs_type": "ntfs"}]}, {}
+        if segments[0] == "jobs":
+            return {"id": 9, "kind": "analysis", "analysis": "carve", "status": "running"}, {}
+        raise AssertionError(segments)
+
+    async def post(*segments, body=None):
+        posted.append((segments, body))
+        if post_error is not None:
+            raise post_error
+        return answer if answer is not None else {"job": {"id": 9, "kind": "analysis", "analysis": "carve",
+                                                          "status": "running"}}
+
+    monkeypatch.setattr(srv, "_features", feats)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    return posted
+
+
+async def test_carve_makes_a_private_folder_logs_and_sends_the_identity(call, monkeypatch, export_root):  # noqa: F811
+    posted = _cdexp(monkeypatch)
+    out = await call("cdexp_carve", disk="pc", volume="1", types=["JPG", "pdf"], purpose="pictures in free space",
+                     folder="carve-1", free_only=True)
+    target = export_root / "carve-1"
+    (segments, body), = posted
+    assert segments == ("disks", "pc", "volumes", "1", "analysis", "carve")
+    st = os.lstat(target)
+    assert body == {"out": str(target), "types": "jpg,pdf", "free_only": True,
+                    "output_identity": {"device": str(st.st_dev), "inode": str(st.st_ino)}}
+    assert out["folder"] == str(target) and out["custody_note"] == srv.CARVE_CUSTODY_NOTE
+    folder_log, root_log = target / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME
+    (record,) = _records(folder_log)
+    assert _records(root_log) == [record]
+    assert record["record"] == "carve" and record["job"] == out["job"]["id"] and record["purpose"] == "pictures in free space"
+    assert record["requested"] == {"disk": "pc", "volume": "1", "types": ["jpg", "pdf"], "free_only": True}
+    assert record["folder_held_by_cdexp"] is True and record["custody_note"] == srv.CARVE_CUSTODY_NOTE
+    if os.name != "nt":
+        assert (st.st_mode & 0o777) == 0o700
+
+
+async def test_a_whole_disk_goes_to_the_disk_route(call, monkeypatch, export_root):  # noqa: F811
+    posted = _cdexp(monkeypatch)
+    await call("cdexp_carve", disk="pc", purpose="the whole disk", folder="carve-disk")
+    (segments, body), = posted
+    assert segments == ("disks", "pc", "analysis", "carve") and "types" not in body and "free_only" not in body
+
+
+@pytest.mark.parametrize("features, missing", [(["carve"], "carve-output-identity"),
+                                               (["carve-output-identity"], "no carve support"), ([], "carve")])
+async def test_refused_without_the_features_before_any_folder(call, monkeypatch, export_root, features,  # noqa: F811
+                                                              missing):
+    posted = _cdexp(monkeypatch, features=features)
+    with pytest.raises(ToolFailed, match=missing):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="x carve", folder="nf")
+    assert not posted and not (export_root / "nf").exists()
+
+
+@pytest.mark.parametrize("args, words", [
+    ({"types": ["jp g"]}, "types"), ({"types": ["a" * 13]}, "types"),
+    ({"free_only": True, "volume": ""}, "free_only"), ({"volume": "7"}, "no volume")])
+async def test_bad_requests_are_refused_before_any_folder(call, monkeypatch, export_root, args, words):  # noqa: F811
+    posted = _cdexp(monkeypatch)
+    with pytest.raises(ToolFailed, match=words):
+        await call("cdexp_carve", disk="pc", purpose="refused carve", folder="bad", **{"volume": "1", **args})
+    assert not posted and not (export_root / "bad").exists()
+
+
+async def test_a_copy_that_would_not_fit_is_refused(call, monkeypatch, export_root):  # noqa: F811
+    posted = _cdexp(monkeypatch, size=1 << 40)
+    monkeypatch.setattr(export, "free_space", lambda _where: 2 << 30)
+    with pytest.raises(ToolFailed, match="do not fit"):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="too big", folder="big")
+    assert not posted and not (export_root / "big").exists()
+
+
+async def test_a_size_not_known_is_refused(call, monkeypatch, export_root):  # noqa: F811
+    posted = _cdexp(monkeypatch, volumes=[{"label": "1", "fs_type": "ntfs"}])
+    with pytest.raises(ToolFailed, match="size of what would be copied is not known"):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="no size", folder="nosize")
+    assert not posted
+
+
+@pytest.mark.parametrize("error, record", [
+    (CdexpApiError(409, "output_changed", "naming /secret/path"), "carve_refused"),
+    (CdexpApiError(500, "", "server error"), "carve_unconfirmed"),
+    (CdexpApiError(0, "timeout", "lost"), "carve_unconfirmed")])
+async def test_a_refusal_or_an_unknown_outcome_is_logged(call, monkeypatch, export_root, error, record):  # noqa: F811
+    _cdexp(monkeypatch, post_error=error)
+    with pytest.raises(ToolFailed) as raised:
+        await call("cdexp_carve", disk="pc", volume="1", purpose="refused", folder="r")
+    (entry,) = _records(export_root / export.PRIVATE / export.LOG_NAME)
+    assert entry["record"] == record and "/secret/path" not in json.dumps(entry)
+    assert _records(export_root / "r" / export.LOG_NAME) == [entry]  # through the held folder
+    if record == "carve_refused":
+        assert entry["no_carve_bytes_written"] is True and entry["reason"] == "output_changed"
+    else:
+        assert entry["carve_may_be_running"] is True and "not known" in str(raised.value)
+
+
+async def test_an_answer_with_no_job_is_unconfirmed(call, monkeypatch, export_root):  # noqa: F811
+    _cdexp(monkeypatch, answer={"nothing": 1})
+    with pytest.raises(ToolFailed, match="did not start a carve job"):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="no job", folder="nojob")
+    (entry,) = _records(export_root / export.PRIVATE / export.LOG_NAME)
+    assert entry["record"] == "carve_unconfirmed" and entry["reason"] == "bad_response"
+
+
+async def test_off_without_an_export_root(call, monkeypatch):
+    posted = _cdexp(monkeypatch)
+    monkeypatch.delenv("CDEXP_MCP_EXPORT_ROOT", raising=False)
+    with pytest.raises(ToolFailed):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="no root")
+    assert not posted
+
+
+async def test_a_live_carve_writes_carved_files_and_the_manifest(call, indexed_ntfs, export_root):  # noqa: F811
+    # Against a cdexp that declares both features and has PhotoRec (CDEXP_PHOTOREC or the PATH): a real run.
+    features = await srv._features() or []
+    if not all(f in features for f in FEATURES):
+        pytest.skip("this cdexp has no carve with output_identity (521cb983, 021329f7)")
+    out = await call("cdexp_carve", disk=indexed_ntfs, volume="0", purpose="a live carve", folder="live",
+                     wait_seconds=120)
+    job = out["job"]
+    if job.get("status") == "error" and "photorec" in str(job.get("message", "")).lower():
+        pytest.skip("PhotoRec is not installed where cdexp looks for it")
+    assert job["status"] == "done", job
+    target = export_root / "live"
+    assert (target / "cdexp-manifest.csv").exists() and not (target / ".cdexp-carve-input.raw").exists()
+    (record,) = _records(target / export.LOG_NAME)
+    assert record["record"] == "carve" and record["job"] == job["id"]

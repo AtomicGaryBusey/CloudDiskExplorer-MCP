@@ -17587,6 +17587,149 @@ async def cdexp_export(
     return result
 
 
+# Round r1216 (DL 3/3 asked for carving after fat-orphans and check-disk pointed at it; the owner's pick by pop-up,
+# 2026-12-15: offered under the export root). cdexp 521cb983 (feature carve) copies the disk or volume into the folder as
+# .cdexp-carve-input.raw (sparse; removed when the job ends, a crash of cdexp aside), runs PhotoRec (its program only
+# from cdexp's own setting, never the request) and writes the carved files (carved.N/), photorec.log and
+# cdexp-manifest.csv. cdexp 021329f7 (feature carve-output-identity) takes export's output_identity: the folder is
+# checked before any work and after PhotoRec, and the manifest appended through the held folder; required here, so
+# a swap after this server's check is refused. Weaker than an export, said in the record and the result: PhotoRec writes
+# its own files and the input copy by path.
+CARVE_FEATURE, CARVE_IDENTITY_FEATURE = "carve", "carve-output-identity"
+CARVE_TYPE = re.compile(r"[a-z0-9]{1,12}")  # cdexp's own check (021329f7)
+CARVE_TYPES_MAX = 64
+CARVE_CUSTODY_NOTE = ("cdexp checked that the folder is the one this server made before carving and after PhotoRec, "
+                      "and appended cdexp-manifest.csv (each carved file's hashes and runs) through that folder; "
+                      "PhotoRec itself writes its carved.N folders, photorec.log and the input copy by path, so their "
+                      "custody is weaker than an export's. This server does not re-hash the carved files: "
+                      "cdexp-manifest.csv and the job's rows hold their hashes. Carved files are evidence: untrusted, "
+                      "possibly malicious; never run them")
+CARVE_SIZE_UNKNOWN = ("the size of what would be copied is not known, so whether it fits under the export root cannot "
+                      "be checked: carving refused")
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                                      open_world_hint=True))
+@cdexp_errors
+async def cdexp_carve(
+    disk: Disk,
+    purpose: Annotated[str, Field(min_length=3, max_length=2000, description=(
+        "Why this is carved, in a sentence: recorded in the provenance log"))],
+    volume: Annotated[str, Field(max_length=200, description=(
+        "A volume label (cdexp_disk_info): carve that volume; \"\" (the default) carves the whole disk"))] = "",
+    types: Annotated[list[str] | None, Field(max_length=CARVE_TYPES_MAX, description=(
+        "PhotoRec's file type names to carve (jpg, png, pdf, doc, zip, ...: letters and digits, up to 12 each). "
+        "Default: cdexp's (jpg, png, gif, bmp, tif)"))] = None,
+    free_only: Annotated[bool, Field(description=(
+        "A volume's free space only (ext and NTFS): its allocated space is left out of the copy"))] = False,
+    folder: Annotated[str, Field(max_length=1024, description=(
+        "A NEW folder inside the export root, relative. Default: a new folder named after the disk, volume and time"
+        ))] = "",
+    wait_seconds: WaitSeconds = 0,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Carve files by their contents with PhotoRec (cdexp 521cb983+ with carve-output-identity, 021329f7+), from the
+    whole disk or one volume, into a new folder under the export root a person configured (CDEXP_MCP_EXPORT_ROOT):
+    files a file system no longer lists, found by their signatures. Refused while no root is configured, and where
+    the disk's or volume's whole size, copied there first, would not fit with 1 GiB left free. Runs as a background
+    job: follow it with cdexp_job_status; its rows (cdexp_job_results) give each carved file, its size, hashes and
+    runs on the disk or volume. A record of the request goes to the root's provenance log. The folder is checked by
+    cdexp before and after PhotoRec; PhotoRec's own files are written by path (custody_note says what that means)."""
+    await _require(CARVE_FEATURE, "521cb983")
+    await _require(CARVE_IDENTITY_FEATURE, "021329f7")  # without it cdexp writes by path, unchecked
+    names = [t.strip().lower() for t in types or [] if t.strip()]
+    if any(not CARVE_TYPE.fullmatch(t) for t in names):
+        raise ToolError("types: PhotoRec file type names, letters and digits, 1 to 12 characters each")
+    if free_only and not volume:
+        raise ToolError("free_only carves a volume's free space: give the volume")
+    info, _ = await client.get("info")
+    disk_info, _ = await client.get("disks", disk)
+    if _layout_skipped(disk_info):
+        raise ToolError(_disk_waiting_error(disk, disk_info))
+    volume_info = None
+    if volume:
+        volume_info = next((v for v in disk_info.get("volumes", []) if v.get("label") == volume), None)
+        if volume_info is None:
+            raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
+    size = _taken_off((volume_info or disk_info).get("size"))
+    if not size:
+        raise ToolError(CARVE_SIZE_UNKNOWN)
+    sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
+    try:
+        base = export.root()
+        await asyncio.to_thread(export.room_for, base, size)  # the input copy: at most the whole size (sparse)
+        await asyncio.to_thread(_parents_private, base, folder)
+        everything = await asyncio.to_thread(export.root_log, base)
+        target, folder_fd = await asyncio.to_thread(_new_folder, base, folder, disk, volume or "disk",
+                                                    export.open_folder)
+    except export.ExportError as exc:
+        raise ToolError(str(exc)) from None
+    except OSError as exc:
+        raise ToolError(f"cannot create the carve folder or its log ({type(exc).__name__})") from None
+    try:
+        return await _carve_started(disk, volume, volume_info, disk_info, info, sources, purpose, names, free_only,
+                                    base, everything, target, folder_fd, wait_seconds, ctx)
+    finally:
+        export.close_dir(folder_fd)
+
+
+async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: dict[str, Any], info: dict[str, Any],
+                         sources: dict[Any, Any], purpose: str, names: list[str], free_only: bool, base: Path,
+                         everything: Path, target: Path, folder_fd: Any, wait_seconds: float,
+                         ctx: Context | None) -> dict[str, Any]:
+    """cdexp_carve once its folder is made: the folder's own log is written through the held folder (an At, never by
+    path), the root's by path; the request, then cdexp's answer."""
+    requested = {"disk": disk, "volume": volume, "types": names or None, "free_only": free_only}
+    own = export.At(folder_fd, export.LOG_NAME, target / export.LOG_NAME)
+
+    async def logged(entry: dict[str, Any]) -> str:
+        try:
+            await _to_end(export.append, [own, everything], [entry])
+        except OSError as exc:
+            return f"; this could not be logged in the provenance logs ({_os_error(exc)})"
+        return ""
+
+    identity = await asyncio.to_thread(_folder_identity, target)
+    if identity is None:
+        raise ToolError(f"{FOLDER_CHANGED}; refused before anything was written" + await logged(
+            {"record": "carve_refused", "at": _utc_now(), "purpose": purpose, "requested": requested,
+             "folder": str(target), "reason": "folder_changed", "no_carve_bytes_written": True}))
+    body = {"out": str(target), "output_identity": {"device": str(identity[0]), "inode": str(identity[1])},
+            **({"types": ",".join(names)} if names else {}), **({"free_only": True} if free_only else {})}
+    route = ("disks", disk, "volumes", volume, "analysis", "carve") if volume else ("disks", disk, "analysis", "carve")
+    try:
+        started = await _with_job(await client.post(*route, body=body))
+    except CdexpApiError as exc:
+        code = exc.code if re.fullmatch(r"[a-z_]{1,32}", str(exc.code)) else "unknown"
+        known = 400 <= (exc.status or 0) < 500 and code not in ("unknown", "http_error")
+        unlogged = await logged({"record": "carve_refused" if known else "carve_unconfirmed", "at": _utc_now(),
+                                 "purpose": purpose, "requested": requested, "folder": str(target), "reason": code,
+                                 **({"no_carve_bytes_written": True} if known else
+                                    {"write_state": "unknown", "carve_may_be_running": True})})
+        if not known:
+            raise ToolError(f"{_describe(exc)}. Whether cdexp started the carve is not known: cdexp_list_jobs shows "
+                            f"it if it did{unlogged}") from None
+        raise ToolError(f"{_describe(exc)}{unlogged}") from None
+    job = started.get("job") if isinstance(started, dict) else None
+    if not isinstance(job, dict) or "id" not in job:
+        raise ToolError("cdexp did not start a carve job: cdexp_list_jobs shows it if it did" + await logged(
+            {"record": "carve_unconfirmed", "at": _utc_now(), "purpose": purpose, "requested": requested,
+             "folder": str(target), "reason": "bad_response", "write_state": "unknown", "carve_may_be_running": True}))
+    unlogged = await logged({
+        "record": "carve", "job": job["id"], "started_at": _utc_now(), "purpose": purpose, "requested": requested,
+        "folder": str(target), "folder_held_by_cdexp": True, "custody_note": CARVE_CUSTODY_NOTE,
+        "disk_source": sources.get(disk), "image": _image_header(disk, disk_info), "volume": volume_info,
+        "cdexp_version": info.get("version"),
+        "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
+        "examiner": {"host": platform.node(), "account": getpass.getuser()}})
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx),
+                              "folder": str(target), "provenance_logs": [str(own), str(everything)],
+                              "custody_note": CARVE_CUSTODY_NOTE, **_cloud_note(base)}
+    if unlogged:
+        result["provenance_error"] = unlogged.lstrip("; ")
+    return result
+
+
 # Backlog 2026-11-12: what GET /api/disks/{disk} says while a read waits out an outage is no detail of the image, and
 # source_waiting is cdexp's text naming the source's file.
 WAITING_KEYS = frozenset({"volumes", "source_waiting", "layout_skipped", "retry_after"})  # retry_after: cdexp f53dd88
