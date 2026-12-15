@@ -78,9 +78,14 @@ def test_a_display_key_from_evidence_never_suppresses_the_escape():
     out = srv._with_display({"name": "a\u202e", "display": "x", srv.DISPLAY_KEY: {"name": "forged"}})
     assert out[srv.DISPLAY_KEY] == {"name": "a\\u202e"} and out["display"] == "x"
     assert out[srv.DISPLAY_COLLIDED] == {"name": "forged"}  # security review of 21b8ec0: kept apart, never dropped
-    # A dict whose keys are evidence (a stream named _display) and that holds no name to escape is left as it is.
-    streams = {"x": 1, srv.DISPLAY_KEY: "evidence"}
-    assert srv._with_display({"streams": streams})["streams"] == streams
+    # Security review of 8e1c5fa: a value under the server's key that the server did not write never stays there, even
+    # where no name needs escaping (a clean record, or a dict keyed by evidence, a stream named _display): it moves.
+    clean = srv._with_display({"name": "a", srv.DISPLAY_KEY: {"name": "forged"}})
+    assert clean == {"name": "a", srv.DISPLAY_COLLIDED: {"name": "forged"}}
+    streams = srv._with_display({"streams": {"x": 1, srv.DISPLAY_KEY: "evidence"}})["streams"]
+    assert streams == {"x": 1, srv.DISPLAY_COLLIDED: "evidence"}
+    both = srv._with_display({"name": "a", srv.DISPLAY_KEY: "y", srv.DISPLAY_COLLIDED: "x"})
+    assert both == {"name": "a", srv.DISPLAY_COLLIDED: {srv.DISPLAY_COLLIDED: "x", srv.DISPLAY_KEY: "y"}}
     again = srv._with_display(srv._with_display({"name": "a\u202e"}))
     assert again == {"name": "a\u202e", srv.DISPLAY_KEY: {"name": "a\\u202e"}}  # a second pass changes nothing
     t = srv._with_display({"entry_columns": ["path", srv.DISPLAY_KEY], "entries": [["/a\u202e", "forged"], ["/b", "f"]]})

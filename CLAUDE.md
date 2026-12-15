@@ -4408,6 +4408,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   removed). `_fit` now returns copies: cdexp_read_bytes' decode fat told its oversized placeholder by identity, and
   tells it by its mark now (the first suite: 1 failed). 27 tests; 16 mutants, all killed after the redundant call
   showed as a survivor.
+  **Automated security review of 8e1c5fa (1 MEDIUM), fixed:** a clean record or a dict keyed by evidence could keep a
+  value under the server's key. Now a value under `_display` that is not the one this server writes there (none, where
+  no name needs one) always moves to `_display_was` (beside any value that key held), and the server's key holds only
+  its own; a second pass changes nothing (its value equals what it would write). This settles the two reviews' asks
+  together: nothing is dropped, and nothing foreign sits under the server's key (a stream named _display is renamed
+  `_display_was` in the result). 18 mutants, all killed.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

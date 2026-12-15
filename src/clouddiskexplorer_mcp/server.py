@@ -704,11 +704,15 @@ def _with_display(result: Any) -> Any:
             if made is not None:
                 out[head], out[body] = made
         shown = {k: s for k, v in out.items() if _name_key(k) and (s := _display_of(v)) is not None}
-        # Security review of 21b8ec0: only a dict this server annotates is touched (a dict whose keys are evidence, a
-        # stream named _display, keeps it); a different value already there is kept apart and said, never dropped.
-        if shown and out.get(DISPLAY_KEY) != shown:
-            if DISPLAY_KEY in out:
-                out[DISPLAY_COLLIDED] = out[DISPLAY_KEY]
+        # Security reviews of 21b8ec0 and 8e1c5fa: the server's key holds only the server's annotation. A value already
+        # under it that is not the one this server writes there (none, where no name needs one) is never dropped and
+        # never left there: it moves to `_display_was` (beside any value that key held). The server's own value, from
+        # an earlier pass, equals what it would write, so a second pass changes nothing.
+        if DISPLAY_KEY in out and out[DISPLAY_KEY] != (shown or None):
+            moved = out.pop(DISPLAY_KEY)
+            out[DISPLAY_COLLIDED] = ({DISPLAY_COLLIDED: out[DISPLAY_COLLIDED], DISPLAY_KEY: moved}
+                                     if DISPLAY_COLLIDED in out else moved)
+        if shown:
             out[DISPLAY_KEY] = shown
         return out
 
