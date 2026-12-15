@@ -4497,6 +4497,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     contents_info: true (why `recycle-bin-hashes`, an OWN_KIND_WHYS, feature recycle-bin-contents-info), beside the
     shadow-copy offer. test_adopt1112's case of a "file" item now gives it a hash. 5 mutants, all killed after one (a
     substring test for the word) got a case.
+  - (14, part) cdexp_find with deleted "only" that finds nothing on ext, where cdexp declares ext-deleted and no
+    ext-deleted run of this server is on that volume, gives `ext_deleted_call` (the run, no options, EXT_FIND_RUN_WHY);
+    with a run, round r1203's read_instead of its names stays. 3 mutants, all killed after one (the feature) got a case.
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items; cdexp 353c2bed's Windows
     zone label in cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;

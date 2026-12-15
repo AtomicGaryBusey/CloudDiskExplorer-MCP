@@ -6296,6 +6296,9 @@ NO_DELETED_REISERFS_NOTE = ("cdexp's index of ReiserFS 3.6 lists live entries on
                             "deleted files: cdexp_run_analysis kind reiserfs-deleted lists deleted files and folders "
                             "from the leaves its journal logged (recent deletions only: the journal is a ring)")
 # ext has its own (cdexp a91f4c8): round 15's agent tried find first.
+EXT_FIND_RUN_WHY = ("find searches the index, which lists no deleted ext inode: ext-deleted lists them, each with its "
+                    "names from directory blocks and the journal, times and earlier extents; then a where on its names "
+                    "column finds this pattern's files there")
 NO_DELETED_EXT_NOTE = NO_DELETED_NOTE + ("; on ext, cdexp_run_analysis kind ext-deleted lists deleted inodes, with their "
                                          "names and earlier extents from the journal")
 # Backlog item 85: XFS has its own where cdexp declares xfs-deleted (c8cb279), and with xfs-slack-names (759d82d) ls
@@ -6632,6 +6635,12 @@ async def cdexp_find(
                                   NO_DELETED_REISERFS_NOTE if fs_type == "reiserfs" and "reiserfs-deleted" in features
                                   else NO_DELETED_ZFS_NOTE if fs_type == "zfs" and ZFS_TXG_FEATURE in features
                                   else NO_DELETED_NOTE)
+        # Round r1216, item 14 (Linux r3: the note named ext-deleted, which the run then had to build): where no
+        # ext-deleted run of this server is on this volume, the call itself (a run's rows are read below instead).
+        if fs_type == "ext" and "ext-deleted" in features and \
+                not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
+            result["ext_deleted_call"] = {"tool": "cdexp_run_analysis", "arguments": {
+                "disk": disk, "volume": volume, "kind": "ext-deleted", "options": {}}, "why": EXT_FIND_RUN_WHY}
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":
         result["deleted_note"] = NO_DELETED_NTFS_NOTE
         result.update(await _journal_for_deleted(disk, volume, pattern, under))  # round r1203, item 13

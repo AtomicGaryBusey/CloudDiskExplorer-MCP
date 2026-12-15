@@ -385,3 +385,45 @@ async def test_items_on_the_volume_not_hashed_offer_contents_info(monkeypatch, r
 def test_only_cdexps_exact_word_counts_as_on_the_volume():
     shadow = {"contents_kind": "not on the volume; in shadow copy 1@vss1:/$Recycle.Bin/S-1/$R1.doc (a file)"}
     assert srv._unhashed_items([shadow, {"contents_kind": "File"}, {"contents_kind": "file"}]) == 1
+
+
+# -- item 14 (part): an empty deleted "only" find on ext offers the ext-deleted run ----------------------------------
+
+async def test_an_empty_deleted_find_on_ext_offers_ext_deleted(call, indexed_ntfs, monkeypatch):
+    async def fs(_d, _v):
+        return "ext"
+
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    monkeypatch.setattr(srv, "_runs", {})
+    none = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*", deleted="only")
+    assert none["ext_deleted_call"] == {"tool": "cdexp_run_analysis", "why": srv.EXT_FIND_RUN_WHY, "arguments": {
+        "disk": indexed_ntfs, "volume": "0", "kind": "ext-deleted", "options": {}}}
+    srv._remember_run("9-9", indexed_ntfs, "0", "ext-deleted", {})  # one ran here: its rows are the place to look
+    assert "ext_deleted_call" not in await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such-name*",
+                                                deleted="only")
+
+
+async def test_no_ext_deleted_call_on_another_file_system(call, indexed_ntfs, monkeypatch):
+    async def fs(_d, _v):
+        return "xfs"
+
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    monkeypatch.setattr(srv, "_runs", {})
+    assert "ext_deleted_call" not in await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such*",
+                                                deleted="only")
+
+
+async def test_no_ext_deleted_call_where_cdexp_lacks_the_kind(call, indexed_ntfs, monkeypatch):
+    async def fs(_d, _v):
+        return "ext"
+
+    real = srv._features
+
+    async def features():
+        return [f for f in await real() or [] if f != "ext-deleted"]
+
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv, "_runs", {})
+    assert "ext_deleted_call" not in await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="no-such*",
+                                                deleted="only")
