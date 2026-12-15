@@ -13315,6 +13315,8 @@ def _grep_joined(options: dict[str, Any]) -> None:
         raise ToolError("grep regex: not a regular expression cdexp can compile: it compiles each regex with Python's "
                         "re over the file's bytes as UTF-8, inside a group of its own joined to the others, so global "
                         "flags such as (?i) are refused there (use ignore_case)") from None
+    if _regex_risky(b"|".join(parts).decode("utf-8")):  # security review of 32cb37e: the pattern cdexp runs
+        raise ToolError("grep regex: " + WHERE_REGEX_RISKY)
 
 
 def _check_grep_patterns(options: dict[str, Any]) -> None:
@@ -13343,8 +13345,17 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
             # Engineering review D-308 (validated 2026-12-15): cdexp's grep runs each regex with no time bound, in a
             # worker a cancel cannot stop mid-match; the where filter's guard refuses the shapes that backtrack
             # without end. Residual, as there: a polynomial pattern over a long file can still be slow.
-            if key == "regex" and _regex_risky(v):
-                raise ToolError("grep regex: " + WHERE_REGEX_RISKY)
+            if key == "regex":
+                # Security review of 32cb37e: a fragment that does not compile alone (a)(b+)+( ) can become a pattern
+                # once cdexp puts it in a group of its own; each must be a whole pattern, and the joined one is checked
+                # too (_grep_joined).
+                try:
+                    re.compile(v.encode("utf-8"))
+                except re.error:
+                    raise ToolError("grep regex: not a regular expression cdexp can compile: each must be a whole "
+                                    "regular expression on its own (cdexp puts each in a group of its own)") from None
+                if _regex_risky(v):
+                    raise ToolError("grep regex: " + WHERE_REGEX_RISKY)
         options[key] = value
         total += len(value)
     if not 0 < total <= FREE_PATTERNS_MAX:
@@ -17028,13 +17039,27 @@ async def _entry_for(disk: str, volume: str, row: dict[str, str]) -> dict[str, A
     return out
 
 
+# Engineering review D-205 (validated 2026-12-15): cdexp's CSV writer (ops._cell) puts a ' before a cell starting with
+# a formula character, so a held output named -dash.txt is stored as '-dash.txt and was read as a file of that name,
+# missing: the export's intact copy reported not verified. _uncell is cdexp f1a1c650's ops.uncell, the exact inverse
+# (its one added ' taken off; a name that itself starts with ' was written with two; a lone "-" never quoted). This
+# server never imports cdexp, so the rule is copied; a test compares it with cdexp's own where cdexp has it.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "'")
+
+
+def _uncell(value: Any) -> Any:
+    if isinstance(value, str) and value[:1] == "'" and value[1:].startswith(_FORMULA_START) and value[1:] != "-":
+        return value[1:]
+    return value
+
+
 def _absolute_output(row: dict[str, str], target: Path) -> dict[str, str]:
     """cdexp 5c725349: with output_identity, a manifest row's output is the names below the held folder ("/"-joined),
     never absolute. Here it becomes the path in the export folder; export.verify still reads only a file that resolves
     inside it. An absolute output (an older cdexp, or no output_identity) is kept as it is."""
-    output = row.get("output") or ""
+    output = _uncell(row.get("output") or "")
     if not output or Path(output).is_absolute():
-        return row
+        return {**row, "output": output} if output != (row.get("output") or "") else row
     return {**row, "output": str(target.joinpath(*output.split("/")))}
 
 
@@ -21814,12 +21839,13 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
             if not _is_text(test[key]):
                 raise _option_error(f"where {column}: `{key}` takes a regular expression of 1 to 1024 characters",
                                     test[key])
-            if _regex_risky(test[key]):
-                raise ToolError(f"where {column}: `{key}`: " + WHERE_REGEX_RISKY)
-            try:
-                _where_regex(test[key], not test.get("case_sensitive"))
+            try:  # what is wrong with it first: the guard fails closed (security review of 32cb37e)
+                re.compile(test[key])
             except re.error:
                 raise ToolError(f"where {column}: `{key}` is not a regular expression Python reads") from None
+            if _regex_risky(test[key]):
+                raise ToolError(f"where {column}: `{key}`: " + WHERE_REGEX_RISKY)
+            _where_regex(test[key], not test.get("case_sensitive"))
         try:
             tests[column] = WhereTest.model_validate(test)
         except ValidationError as exc:  # the model's own rules: a test given, exists: false alone
@@ -21951,9 +21977,10 @@ def _where_regex_tests(where: dict[str, Any]) -> list[tuple[str, str, bool]]:
 
 @functools.lru_cache(maxsize=64)
 def _where_regex(pattern: str, fold: bool) -> re.Pattern[str]:
+    compiled = re.compile(pattern, re.IGNORECASE if fold else 0)  # what is wrong with it first (the guard fails closed)
     if _regex_risky(pattern):
         raise re.error(WHERE_REGEX_RISKY)
-    return re.compile(pattern, re.IGNORECASE if fold else 0)
+    return compiled
 
 
 # Automated security review of 74bc135: Python's re has no time limit, and a where scan checks its time between rows,
@@ -21972,7 +21999,9 @@ def _regex_risky(pattern: str) -> bool:
     try:
         parsed = re._parser.parse(pattern)  # noqa: SLF001 - the stdlib's own parser, as re.compile uses it
     except re.error:
-        return False  # re.compile says what is wrong with it
+        # Security review of 32cb37e: fail closed. A pattern this parser refuses is no pattern to run; every caller
+        # compiles it (and says what is wrong) or refuses it before this.
+        return True
 
     def walk(items: Any, inside_repeat: bool) -> bool:
         for op, av in items:
@@ -24576,7 +24605,5 @@ _help_more("prefetch", (
     "With clock-corrected-evtx-prefetch (cdexp 832936f7+), clock_corrected (NTFS; not with list) gives time_corrected "
     "and clock_note beside each run time written on a clock a later large clock change set right; a stretch the clock "
     "ran twice is left as written."))
-_help_more("text-logs", (
-    "With text-logs-collapse-repeated (cdexp d6131f1e+), collapse also folds a \"message repeated N times\" (or \"last "
-    "message repeated\") line into the row it repeats: N joins repeated, the row's note says how many events it "
-    "stands for, and summary.collapsed_repeat_lines counts such lines."))
+# (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
+# validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)

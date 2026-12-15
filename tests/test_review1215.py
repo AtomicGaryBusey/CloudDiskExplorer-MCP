@@ -85,3 +85,64 @@ def test_the_numeric_reference_refusal_no_longer_offers_a_named_one():
 def test_a_non_ascii_letter_is_never_folded_when_telling_the_literal():
     needle = textutil.needles(["Ä", "ä"], ["utf-16le"], False, False)[0]
     assert needle.which(needle.pattern.search("ä".encode("utf-16-le")).group()) == 1
+
+
+# -- D-205: a held output whose name starts with a formula character is read as cdexp wrote it -------------------------
+
+UNCELL_CASES = ["'-dash.txt", "''quoted", "'plain", "-", "'-", "ok", "'=x", "'+y", "'@z", "'\tt", "'\rr", "", "a'-b"]
+
+
+def test_uncell_undoes_cdexps_formula_quote():
+    assert [srv._uncell(v) for v in UNCELL_CASES] == [
+        "-dash.txt", "'quoted", "'plain", "-", "'-", "ok", "=x", "+y", "@z", "\tt", "\rr", "", "a'-b"]
+    assert srv._uncell(None) is None
+
+
+def test_uncell_is_cdexps_own_where_cdexp_has_it():
+    import json
+    import subprocess
+
+    import conftest
+    code = ("import json, sys; from cdexp import ops; "
+            "print(json.dumps([ops.uncell(v) for v in json.loads(sys.stdin.read())]))")
+    done = subprocess.run([str(conftest.CDEXP_PYTHON), "-c", code], input=json.dumps(UNCELL_CASES), text=True,
+                          capture_output=True, timeout=60)
+    if done.returncode:
+        pytest.skip("this cdexp has no ops.uncell (it arrived in f1a1c650)")
+    assert json.loads(done.stdout) == [srv._uncell(v) for v in UNCELL_CASES]
+
+
+def test_a_held_dash_output_is_joined_as_its_real_name(tmp_path):
+    row = srv._absolute_output({"output": "'-dash.txt", "path": "/-dash.txt"}, tmp_path)
+    assert row["output"] == str(tmp_path / "-dash.txt")
+    nested = srv._absolute_output({"output": "'-a/b.txt"}, tmp_path)
+    assert nested["output"] == str(tmp_path / "-a" / "b.txt")
+    assert srv._absolute_output({"output": "/abs/'x"}, tmp_path)["output"] == "/abs/'x"  # absolute: as it is
+
+
+# -- security review of 32cb37e: the guard fails closed, and sees the pattern cdexp runs --------------------------------
+
+@pytest.mark.parametrize("regexes", [["a)(b+)+("], ["a+b", "x)|(y"], [")("]])
+def test_a_fragment_that_only_compiles_joined_is_refused(regexes):
+    with pytest.raises(srv.ToolError, match="each must be a whole regular expression"):
+        srv._check_grep_patterns({"regex": regexes})
+
+
+def test_the_guard_fails_closed_and_checks_the_joined_pattern(monkeypatch):
+    assert srv._regex_risky("(") is True  # a pattern the parser refuses is never called safe
+    seen = []
+    real = srv._regex_risky
+
+    def spy(pattern):
+        seen.append(pattern)
+        return real(pattern)
+
+    monkeypatch.setattr(srv, "_regex_risky", spy)
+    srv._check_grep_patterns({"regex": ["a+b", "c"]})
+    assert "(?P<r0>a+b)|(?P<r1>c)" in seen  # the joined pattern, as cdexp compiles it
+
+
+def test_a_bad_where_regex_still_says_what_is_wrong():
+    with pytest.raises(srv.ToolError) as refused:
+        srv._where_tests({"a": {"regex": "("}})
+    assert "nested repetition" not in str(refused.value)

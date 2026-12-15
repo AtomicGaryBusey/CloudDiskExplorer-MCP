@@ -4500,6 +4500,17 @@ before relying on it. When it was created, it matched an independent `ast` count
   - D-1005 (MCP part): a case-insensitive UTF-16LE literal is compiled per character (`textutil._utf16_literal`: an
     ASCII letter in either case, every other character as its own bytes), not with re.IGNORECASE over bytes, which
     folded a CJK code unit's low byte ('乡' matched '乁'); `Needle.fold` tells a list's literal the same way.
+  - Security review of 32cb37e (MEDIUM, fixed): `_regex_risky` failed open on a pattern its parser refused, and a grep
+    fragment that compiles only once cdexp joins it (a)(b+)+( ) passed. The guard now fails closed; each grep regex must
+    compile alone, and `_grep_joined` checks the joined pattern cdexp runs; the where check compiles first, so a broken
+    pattern still says what is wrong.
+  - D-205 (MCP part): `_absolute_output` reads a manifest row's output through `_uncell`, a copy of cdexp f1a1c650's
+    ops.uncell (the exact inverse of ops._cell's formula quote: a held -dash.txt is stored as '-dash.txt), so the copy is
+    verified, not reported unreadable; a test compares it with cdexp's own where cdexp has it (checked against a pin of
+    f1a1c650; skipped against a cdexp without it). 6 mutants with the guard's, all killed.
+  - text-logs' help no longer says collapse folds "message repeated" lines (527f291 had): cdexp d6131f1e declared
+    text-logs-collapse-repeated but the folding never fired on real logs (fixed in c24ae209, after stable-20261215); the
+    sentence returns with a stable that carries it.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8
