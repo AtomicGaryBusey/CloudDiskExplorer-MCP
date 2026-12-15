@@ -107,6 +107,10 @@ allowed_signers kept outside every checkout; no lock changes; cdexp 0.1.1.dev0+g
 doctor 25 ok, 0 missing, 0 warnings; registration unchanged; one server process after the restart by pkill;
 server_info cdexp b5d092d2 and mcp_server {tag mcp-stable-20261215, commit 8a16e098, dirty false}; an export from the
 ext4 fixture verified, 2 of 2 (SHA-256 and the provenance's SHA-384 recomputed equal), folders 0700 and files 0600.
+Windows 11 x64 (the owner's pop-up there): both tags good; no live stable processes to stop; both checkouts clean
+before; cdexp-stable from the lock with hashes (binary wheels only), no debris, 0.1.1.dev0+gb5d092d2; mcp-stable
+`uv sync --frozen`; Connected; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp b5d092d2 and mcp_server
+{tag mcp-stable-20261215, commit 8a16e098, dirty false}; an export verified, 1 of 1 (the same SHA-256 as earlier deploys).
 
 ### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
 
