@@ -4517,9 +4517,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     results page as `clock_verdicts` (cdexp's text, scrubbed, each cut to CLOCK_VERDICT_CHARS (600), at most
     CLOCK_VERDICTS_SHOWN (20), `clock_verdicts_left_out` past it), first in CLOCK_WINDOWS_TOP; CLOCK_WINDOWS_NOTE names
     them. 6 mutants, all killed.
-  - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (where_values_seen for
-    gte/lte, the clock-changes unread case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows
-    zone label in cdexp_timezone's words.
+  - (14, part) A where that matched no row, testing a column with gte, gt, lte or lt, gives `where_range_seen` (under
+    _untrusted: each such column's least and most cell read that orders against its bound, by `_ordered`, text cut to
+    64) and WHERE_RANGE_SEEN_NOTE (Linux r1: a gte on modified matched 0). 5 mutants: 4 killed after one got a case
+    (a first cell that orders against neither bound), and one equivalent (a boolean test `_ordered` already refuses),
+    whose dead check was removed.
+  - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (the clock-changes unread
+    case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows zone label in cdexp_timezone's
+    words; cdexp 521cb983's carve (writes files and runs PhotoRec: the owner's to decide).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

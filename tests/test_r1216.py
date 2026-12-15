@@ -505,3 +505,27 @@ def test_clock_verdicts_lead_scrubbed_and_cut(monkeypatch):
     many = srv._clock_windows("clock-changes", {"verdicts": [f"v{i}" for i in range(25)]})
     assert len(many["clock_verdicts"]) == srv.CLOCK_VERDICTS_SHOWN and many["clock_verdicts_left_out"] == 5
     assert srv._clock_windows("clock-changes", {"verdicts": "not a list"}) == {}
+
+
+# -- item 14 (part): a range test that matched nothing says the least and most its column holds ----------------------
+
+async def test_a_missed_range_names_the_least_and_most_seen(call, monkeypatch):
+    rows = [{"unit": "z", "modified": 3, "size": "big"},  # first cells that order against neither bound
+            {"unit": "a", "modified": "2015-08-24T01:00:00Z", "size": 5},
+            {"unit": "b", "modified": "2014-01-01T00:00:00Z", "size": 9},
+            {"unit": "c", "modified": None, "size": True}, {"unit": "d", "modified": 7, "size": 2}]
+    _job(monkeypatch, rows, "persistence", ["persistence"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2019-01-01"}, "size": {"lt": 1}})
+    assert out["matched"] == 0
+    seen = out["where_range_seen"]
+    assert seen["modified"] == {"least": "2014-01-01T00:00:00Z", "most": "2015-08-24T01:00:00Z"}  # text with text
+    assert seen["size"] == {"least": 2, "most": 9}  # numbers with a number; a boolean left out
+    assert out["where_range_seen_note"] == srv.WHERE_RANGE_SEEN_NOTE and "_untrusted" in seen
+    hit = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2015"}})
+    assert hit["matched"] == 1 and "where_range_seen" not in hit
+
+
+async def test_no_range_seen_without_a_range_test(call, monkeypatch):
+    _job(monkeypatch, [{"unit": "a"}], "persistence", ["persistence"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"unit": {"eq": "zzz"}})
+    assert out["matched"] == 0 and "where_range_seen" not in out

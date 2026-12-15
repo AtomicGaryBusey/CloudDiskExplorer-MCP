@@ -23881,6 +23881,10 @@ WHERE_VALUES_SEEN_NOTE = ("where_values_seen: for each eq or in column that matc
                           "tested first, at most 10): evidence, under _untrusted. A value written otherwise (a space "
                           "for an underscore, another case with case_sensitive) matches none of those tested: test "
                           "one of these")
+WHERE_RANGE_SEEN_NOTE = ("where_range_seen: for each column tested with gte, gt, lte or lt, the least and most of its "
+                         "cells read that compare with the bound (numbers with a number, text with text: ISO 8601 times "
+                         "order as text only in one form, such as both ending in Z): evidence, under _untrusted. A "
+                         "bound outside them matches nothing; a time written in another form compares as text")
 WHERE_FILLED_NOTE = ("no row read matched: for each column tested, how many of the rows read had a value there (not "
                      "null). 0 means that column is empty in every row read, so no test on its values could match; "
                      "otherwise its values just did not pass (distinct shows them)")
@@ -23946,6 +23950,12 @@ class _Matched:
         # Round r1212, item 20 (Linux r3 item 9): a where on modified matched nothing, and "nothing that day" could not
         # be told from a column with no values. Each column tested: the rows read with a value (not null) there.
         self.filled, self.looked = {k: 0 for k in where}, 0
+        # Round r1216, item 14 (Linux r1: a gte on persistence's modified matched 0): for each column tested with a
+        # range bound, the least and most of its cells read that order against that bound (_ordered), so a range that
+        # missed says what the column holds.
+        self.ranged = {k: next(b for b in (t.gte, t.gt, t.lte, t.lt) if b is not None) for k, t in where.items()
+                       if isinstance(t, WhereTest) and any(b is not None for b in (t.gte, t.gt, t.lte, t.lt))}
+        self.range_seen: dict[str, list[Any]] = {}
         # Diagnostics. Columns tested with eq or in, and whether that test (alone) held in any row read, or else
         # whether one of its text values was found inside a cell (case ignored): eq and in compare whole values.
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
@@ -24091,6 +24101,15 @@ class _Matched:
             for key in self.filled:
                 if self._get(row, key) is not None:
                     self.filled[key] += 1
+            for key, bound in self.ranged.items():
+                cell = self._get(row, key)
+                if cell is None or _ordered(cell, bound) is None:  # a boolean orders against nothing
+                    continue
+                span = self.range_seen.setdefault(key, [cell, cell])
+                if _ordered(cell, span[0]) == -1:
+                    span[0] = cell
+                if _ordered(cell, span[1]) == 1:
+                    span[1] = cell
             if diagnose:
                 self._diagnose(row, where, passed)
             if self.burn and _is_burn_file(row):
@@ -24130,6 +24149,12 @@ class _Matched:
         if seen:
             out["where_values_seen"] = {"_untrusted": UNTRUSTED, **seen}
             out["where_values_seen_note"] = WHERE_VALUES_SEEN_NOTE
+        if self.count == 0 and self.range_seen:  # round r1216, item 14
+            out["where_range_seen"] = {"_untrusted": UNTRUSTED, **{
+                k: {"least": v[0][:VALUE_SEEN_CHARS] if isinstance(v[0], str) else v[0],
+                    "most": v[1][:VALUE_SEEN_CHARS] if isinstance(v[1], str) else v[1]}
+                for k, v in sorted(self.range_seen.items())}}
+            out["where_range_seen_note"] = WHERE_RANGE_SEEN_NOTE
         if self.count == 0 and self.looked and self.filled:  # round r1212, item 20
             out["where_columns_filled"] = dict(self.filled)
             out["where_columns_filled_note"] = WHERE_FILLED_NOTE
