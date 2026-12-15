@@ -19026,9 +19026,16 @@ def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
 # time, the clock moved clock_moved_seconds from the one before it) leads the job, read strictly (ISO times, whole
 # seconds), at most CLOCK_WINDOWS_SHOWN; cdexp ace078ff's inferred_windows with no logged change explaining them are
 # counted. Numbers and times only: no source text.
-CLOCK_WINDOWS_TOP = ("affected_windows", "affected_windows_left_out", "unlogged_clock_steps", "affected_windows_note")
+CLOCK_WINDOWS_TOP = ("clock_verdicts", "clock_verdicts_left_out", "affected_windows", "affected_windows_left_out",
+                     "unlogged_clock_steps", "affected_windows_note")
+# cdexp 626b3975 (r1216's 4b, W10 r1 and r2's ask): summary.verdicts, one line per stretch saying how far its times are
+# off and which way; cdexp's own text (dates, offsets), scrubbed, each cut to CLOCK_VERDICT_CHARS.
+CLOCK_VERDICTS_SHOWN = 20
+CLOCK_VERDICT_CHARS = 600
 CLOCK_WINDOWS_SHOWN = 20
-CLOCK_WINDOWS_NOTE = ("affected_windows: each large clock change's window, from (its new time) until (the next large "
+CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per stretch, how far its times are off "
+                      "and which way, the inferred steps too: report a time with its stretch's verdict. "
+                      "affected_windows: each large clock change's window, from (its new time) until (the next large "
                       "change's old time; null: to the log's end). A time written in a window was written on a clock "
                       "that read clock_moved_seconds away from the one before it (positive: set ahead): name, for "
                       "each user-activity time you report, the window it falls in and the shift. "
@@ -19054,9 +19061,15 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
     inferred = summary.get("inferred_windows")
     unlogged = sum(1 for w in inferred if isinstance(w, dict) and w.get("explained_by") is None) \
         if isinstance(inferred, list) else 0
-    if not windows and not unlogged:
+    raw = summary.get("verdicts")
+    verdicts = [_scrub_all(v)[:CLOCK_VERDICT_CHARS] for v in raw if isinstance(v, str) and v.strip()] \
+        if isinstance(raw, list) else []
+    if not windows and not unlogged and not verdicts:
         return {}
-    return {**({"affected_windows": windows[:CLOCK_WINDOWS_SHOWN]} if windows else {}),
+    return {**({"clock_verdicts": verdicts[:CLOCK_VERDICTS_SHOWN]} if verdicts else {}),
+            **({"clock_verdicts_left_out": len(verdicts) - CLOCK_VERDICTS_SHOWN}
+               if len(verdicts) > CLOCK_VERDICTS_SHOWN else {}),
+            **({"affected_windows": windows[:CLOCK_WINDOWS_SHOWN]} if windows else {}),
             **({"affected_windows_left_out": len(windows) - CLOCK_WINDOWS_SHOWN}
                if len(windows) > CLOCK_WINDOWS_SHOWN else {}),
             **({"unlogged_clock_steps": unlogged} if unlogged else {}),

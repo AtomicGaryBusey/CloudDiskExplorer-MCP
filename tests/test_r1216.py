@@ -489,3 +489,19 @@ async def test_no_index_calls_where_no_volume_has_a_file_system(call, monkeypatc
     _features(monkeypatch, ["open-inner"])
     out = await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/blob.bin")
     assert "index_calls" not in out and "warning" in out
+
+
+# -- cdexp 626b3975: clock-changes' summary.verdicts come first ----------------------------------------------------
+
+def test_clock_verdicts_lead_scrubbed_and_cut(monkeypatch):
+    monkeypatch.setattr(srv, "_scrub_all", lambda v: v.replace("SECRET", "[hidden]"))
+    verdicts = ["times between 2019-01-01T00:00:00Z and 2019-01-02T00:00:00Z were written on a clock 18002 s fast",
+                "x SECRET " + "y" * 900, 7, "  "]
+    out = srv._clock_windows("clock-changes", {"verdicts": verdicts})
+    assert out["clock_verdicts"][0] == verdicts[0] and out["clock_verdicts"][1].startswith("x [hidden] ")
+    assert len(out["clock_verdicts"]) == 2 and len(out["clock_verdicts"][1]) == srv.CLOCK_VERDICT_CHARS
+    assert out["affected_windows_note"] == srv.CLOCK_WINDOWS_NOTE and "clock_verdicts" in srv.CLOCK_WINDOWS_NOTE
+    assert list(out)[0] == "clock_verdicts" and srv.CLOCK_WINDOWS_TOP[0] == "clock_verdicts"
+    many = srv._clock_windows("clock-changes", {"verdicts": [f"v{i}" for i in range(25)]})
+    assert len(many["clock_verdicts"]) == srv.CLOCK_VERDICTS_SHOWN and many["clock_verdicts_left_out"] == 5
+    assert srv._clock_windows("clock-changes", {"verdicts": "not a list"}) == {}

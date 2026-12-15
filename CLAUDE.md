@@ -4512,6 +4512,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (14, part) cdexp_open_inner gives `index_calls` (cdexp_index_volume for each of the image's volumes with a file
     system, at most INNER_INDEX_CALLS_MAX (8): the disk's name and cdexp's labels) and INNER_INDEX_NOTE (USB r2 met a
     refused ls on an image opened from a ZIP before its index). 3 mutants, all killed.
+  - cdexp 626b3975 (r1216's 4b, W10 r1 and r2's ask): a finished clock-changes job's summary.verdicts (one line per
+    stretch: how far its times are off and which way, inferred steps too) lead its status, started result and first
+    results page as `clock_verdicts` (cdexp's text, scrubbed, each cut to CLOCK_VERDICT_CHARS (600), at most
+    CLOCK_VERDICTS_SHOWN (20), `clock_verdicts_left_out` past it), first in CLOCK_WINDOWS_TOP; CLOCK_WINDOWS_NOTE names
+    them. 6 mutants, all killed.
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items (where_values_seen for
     gte/lte, the clock-changes unread case at USB r3 #50, a match_hashes pointer for FAT times); cdexp 353c2bed's Windows
     zone label in cdexp_timezone's words.
