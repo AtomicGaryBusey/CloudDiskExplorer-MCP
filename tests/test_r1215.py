@@ -291,3 +291,54 @@ async def test_the_gate_is_bound_to_the_disk_and_volume(call, monkeypatch):
     options = pointed["arguments"]["options"]
     assert srv._grep_binding("meta", "0", options) in srv._grep_costly
     assert srv._grep_binding("meta", "1", options) not in srv._grep_costly  # another volume's grep is not this one
+
+
+# -- item 6: the unread list names a read job of another kind that read the same source; large rows read ----------------
+
+def _clock(total, large, records, key="clock_jumps"):
+    return {"analysis": "clock-changes", "result": {"rows": total}, key: {"large_records": large},
+            "large_jumps": [{"records": [{"source": "s", "record": i} for i in range(records)]}]}
+
+
+@pytest.mark.parametrize("job, read", [
+    (_clock(27, 3, 3), True),  # every large row's record named, small rows aside
+    (_clock(27, 4, 3), False),  # one large record not named
+    (_clock(27, 3, 3, key="clock_jumps_at_least"), False),  # not every row counted
+    (_clock(3, 0, 3), True),  # r1214's rule: every row named
+    (_clock(27, 0, 0), False),  # no large row at all: nothing named, nothing read
+    ({**_clock(27, 3, 3), "large_jumps_left_out": 1}, False),
+    ({**_clock(27, 3, 3), "analysis": "evtx"}, False),
+])
+def test_large_rows_named_count_as_read(job, read):
+    assert srv._jumps_cover_rows(job) is read
+
+
+def _listed(*jobs):
+    return [{"id": n, "kind": "analysis", "status": "done", "analysis": kind, "result": {"rows": 5}}
+            for n, kind in jobs]
+
+
+def test_an_unread_prefetch_names_the_read_launched_job(monkeypatch):
+    monkeypatch.setattr(srv, "_runs", {"7-1": ("pc", "2", "prefetch", {}), "7-2": ("pc", "2", "launched", {}),
+                                       "7-3": ("pc", "3", "launched", {})})
+    monkeypatch.setattr(srv, "_results_read", {"7-2": True, "7-3": True})
+    unread, _ = srv._unread_split(_listed((1, "prefetch"), (2, "launched"), (3, "launched")), 7)
+    assert unread[0]["job_id"] == "7-1" and unread[0]["read_in_part_by"] == ["7-2"]  # 7-3 is another volume
+    monkeypatch.setattr(srv, "_results_read", {"7-3": True})
+    unread, _ = srv._unread_split(_listed((1, "prefetch"), (2, "launched"), (3, "launched")), 7)
+    assert [u for u in unread if u["job_id"] == "7-1"][0].get("read_in_part_by") is None  # 7-2 not read
+
+
+def test_read_in_part_note_says_the_job_stays_unread():
+    assert "were not read" in srv.READ_IN_PART_NOTE and set(srv.READ_IN_PART_KINDS) == {"prefetch", "execution",
+                                                                                         "jumplists"}
+
+
+async def test_cdexp_flagged_gives_the_note(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, [{"program": "a.exe"}], "prefetch", n=2)
+    srv._runs["1-2"] = ("pc", "2", "launched", {})
+    srv._results_read["1-2"] = True
+    out = await call("cdexp_flagged")
+    entry = [u for u in out["unread"] if u["job_id"] == "1-1"][0]
+    assert entry["read_in_part_by"] == ["1-2"] and out["read_in_part_by_note"] == srv.READ_IN_PART_NOTE

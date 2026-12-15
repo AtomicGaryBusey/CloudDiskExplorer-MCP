@@ -4420,6 +4420,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     offer's why ends with XP_ADDRESS_ROWS_WHY: read the run's address rows first with ADDRESS_WHERE (decoded Dhcp 1007
     and W32Time 35; moved up to be named there), else XP_WHERE. Two older tests follow (round 37's flag, test_grep's
     pointer parse). `tests/test_r1215.py`; 11 mutants, all killed after one (the gate's volume) got a case.
+  - (6) The unread list. An unread prefetch, execution or jumplists job (READ_IN_PART_KINDS) whose disk and volume a
+    read launched job of this server's also covers names it in `read_in_part_by` (`_read_in_part_by`; words only:
+    READ_IN_PART_NOTE, the job stays unread, since launched joins run records by program and not those kinds' own
+    columns; HC r1 item 9). `_jumps_cover_rows` also counts a clock-changes result read where every large row's record
+    is named (clock_jumps.large_records, a whole count, at most the records large_jumps names, and above 0), whatever
+    its small rows (DL PC r2: 27 rows, listed unread after its status gave large_jumps). 8 mutants, all killed after one
+    (a job with no large row) got a case.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

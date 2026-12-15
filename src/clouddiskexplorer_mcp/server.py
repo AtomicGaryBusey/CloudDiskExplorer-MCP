@@ -20249,7 +20249,14 @@ def _jumps_cover_rows(job: dict[str, Any]) -> bool:
     if job.get("analysis") != "clock-changes" or not isinstance(jumps, list) or job.get("large_jumps_left_out"):
         return False
     named = sum(len(j["records"]) for j in jumps if isinstance(j, dict) and isinstance(j.get("records"), list))
-    return isinstance(total, int) and not isinstance(total, bool) and 0 < total <= named
+    if isinstance(total, int) and not isinstance(total, bool) and 0 < total <= named:
+        return True
+    # Round r1215, item 6 (DL PC r2: a clock-changes job of 27 rows listed unread after its status gave large_jumps): the
+    # large rows are what it reports; where every large row's record is named, it counts as read, whatever the small
+    # rows (a whole count only: clock_jumps, never clock_jumps_at_least).
+    counts = job.get("clock_jumps")
+    large = counts.get("large_records") if isinstance(counts, dict) else None
+    return isinstance(large, int) and not isinstance(large, bool) and 0 < large <= named
 
 
 def _shown(job: Any) -> Any:
@@ -21075,7 +21082,8 @@ def _unread_split(jobs: Any, generation: Any) -> tuple[list[dict[str, Any]], lis
                            "volume": job.get("volume"), "rows": rows,
                            **({"partial": True} if _partial(job) else {}),  # cdexp 2f07dd5: cancelled, rows kept
                            **({"being_read": True} if _reading.get(job_id) else {}),
-                           **_compared_by(job, job_id, listed, generation)})
+                           **_compared_by(job, job_id, listed, generation),
+                           **_read_in_part_by(job, job_id, listed, generation)})
     return unread, superseded
 
 
@@ -21103,6 +21111,27 @@ def _compared_by(job: dict[str, Any], job_id: str, listed: list[dict[str, Any]],
         if place in sides:
             found.append(other_id)
     return {"compared_by": found} if found else {}
+
+
+# Round r1215, item 6 (HC r1 item 9: a prefetch job listed unread though the read launched job had joined Prefetch's
+# run counts): an unread job whose source a read job of another kind on the same disk and volume reads too names it.
+# Words only, the job staying unread: launched joins run records by program, not every column of these kinds.
+READ_IN_PART_KINDS = {"prefetch": ("launched",), "execution": ("launched",), "jumplists": ("launched",)}
+READ_IN_PART_NOTE = ("read_in_part_by: a read job of another kind on the same volume reads this job's source too "
+                     "(launched joins Prefetch's, UserAssist's, BAM's, the Shimcache's, Amcache's and jump lists' run "
+                     "records by program), so its programs and last runs were seen there; this job's own columns (each "
+                     "run time, the files a program loaded, a jump list's entries) were not read")
+
+
+def _read_in_part_by(job: dict[str, Any], job_id: str, listed: list[dict[str, Any]], generation: Any) -> dict[str, Any]:
+    kinds = READ_IN_PART_KINDS.get(str(job.get("analysis")))
+    if not kinds or job_id not in _runs:
+        return {}
+    place = _runs[job_id][:2]
+    found = [f"{generation}-{other.get('id')}" for other in listed
+             if (run := _runs.get(f"{generation}-{other.get('id')}")) and run[2] in kinds and run[:2] == place
+             and other.get("status") == "done" and _results_read.get(f"{generation}-{other.get('id')}")]
+    return {"read_in_part_by": found} if found else {}
 
 
 def _unread_of(jobs: Any, generation: Any) -> list[dict[str, Any]]:
@@ -21272,6 +21301,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(unread=unread, unread_note=UNREAD_NOTE)
         if any(item.get("compared_by") for item in unread):
             out["compared_by_note"] = MAIL_COMPARED_NOTE
+        if any(item.get("read_in_part_by") for item in unread):  # round r1215, item 6
+            out["read_in_part_by_note"] = READ_IN_PART_NOTE
         if any(item.get("being_read") for item in unread):
             out["being_read_note"] = BEING_READ_NOTE
     if superseded:  # owner decision (2026-11-13): never dropped silently
