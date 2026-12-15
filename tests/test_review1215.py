@@ -328,6 +328,11 @@ async def test_clients_not_read_leads_before_options_read_as(call, monkeypatch):
     # Security review of da2767a: a PDF object after the header makes it a PDF whatever text is before it on its line.
     ("g.txt", b"hello there %PDF-1.7\n1 0 obj\n<< >>\nendobj\n", "pdf", True),
     ("h.txt", b"see %PDF-1.4 and the word obj alone\n", "text", False),
+    # Security review of 2e0d8f5: a whole header line is a PDF wherever its first object lies (none in the 4 KB here).
+    ("i.txt", b"words first %PDF-1.7\r\n" + b"%" + b"\xe2\xe3\xcf\xd3" * 2000 + b"\n", "pdf", True),
+    ("j.txt", b"words first %PDF-2.0 \t\x0c\n", "pdf", True),  # PDF whitespace before the line end
+    ("k.pdf", b"%PDF-1.4", "pdf", False),  # at offset 0, as before, whatever follows
+    ("l.txt", b"\x89\x01\x02\xff%PDF-1.4 more on this line\n", "unknown", None),  # past 0: a whole header line only
     ("a.pdf", b"%PDF-1.4\n", "pdf", False),
     ("b.pdf", b"\x00" * 20 + b"%PDF-1.4\n", "pdf", False),  # a zero lead-in: readers take it
     ("c.pdf", b"\x89\x01\x02\xff" + b"%PDF-1.4\n", "pdf", False),  # a binary lead-in too

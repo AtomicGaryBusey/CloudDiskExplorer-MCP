@@ -4536,10 +4536,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     ff519d1, and Windows' X_OK), D-303 (Windows mapped shares: GetDriveTypeW, not testable here), D-1003 (cdexp's own
     escaping, which `_printable` copies: Cloud Disk Explorer's call first), D-603 (one shared httpx client: own backlog
     item 3 decided against it on measured cost).
-  - Security review of da2767a (MEDIUM, fixed): a real PDF whose header follows text on its line (a polyglot readers
-    open as a PDF) passed as text, so a .txt holding a PDF had no mismatch. A header followed by a PDF object header
-    (`_PDF_OBJECT`, "1 0 obj") is a PDF whatever precedes it; a text that only mentions %PDF- (or the word obj) stays
-    text. Mutants all killed.
+  - Security reviews of da2767a and 2e0d8f5 (MEDIUM, fixed): a real PDF whose header follows text on its line (a
+    polyglot readers open as a PDF) passed as text, so a .txt holding a PDF had no mismatch; 2e0d8f5's object test
+    (an "N G obj" in the first 4 KB) still missed one whose first object lies later. The rule now: a %PDF- header is a
+    PDF at offset 0, and past it within 1 KB only as a whole header line (`_PDF_HEADER_LINE`: %PDF-N.N, PDF's
+    whitespace, a line end), whatever precedes it; a mention mid-sentence ("%PDF-1.4 here") is text. `_text_before`
+    is gone (the header line covers junk-then-header). Mutants all killed.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8
