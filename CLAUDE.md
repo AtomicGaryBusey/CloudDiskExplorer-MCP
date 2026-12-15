@@ -4526,8 +4526,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     cdexp gui, gives `match_hashes_call` (cdexp_match_hashes on the two jobs: IDs only) and MATCH_TIME_NOTE (fat-orphans'
     FAT times are the writer's local clock, udf-history's UTC; time_offset compares them). The job list is read only
     where this server's memory holds a run of the other kind. 5 mutants, all killed after two got cases.
-  - Not done: 4a item 13 (read_bodies across stores, kept), item 14's clock-changes unread case at USB r3 #50; cdexp
-    353c2bed's Windows zone label in cdexp_timezone's words.
+  - (14, checked, no change) USB r3 #50's clock-changes job listed unread after its started result: that result gave 20
+    of 24 large changes (large_jumps_left_out 4; clock_jumps.large_records 28), so its rows were not all named, and
+    r1215 item 6's rule rightly left it unread (a capped list is no read).
+  - Not done: 4a item 13 (read_bodies across stores, kept); cdexp 353c2bed's Windows zone label in cdexp_timezone's
+    words.
   - cdexp 5b6f7f49 and d880f879 (feature mail-message-store-index; r1216's 4b, USB r2 and r3): summary.per_store
     numbers each store read and message takes N#IDENTIFIER. Where declared and a page's identifiers repeat across
     stores, read_bodies names each row's message as its store's number and identifier (`_store_indexes`, integers
