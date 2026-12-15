@@ -4439,6 +4439,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     gives "Dhcp" exactly in the round's rows; `any` matched inside other providers' names); columns_only no longer
     names limit as ignored; nonzero-map's min_run refusal says to give granularity too. 15 mutants, all killed after
     one dead guard (a field's bytes never reach the entries') was removed and two got cases.
+  - cdexp's answers to r1215's 4b (fcf73865, 35055cfe, 11640546 adopted above as item 3; d6131f1e and 832936f7): evtx
+    and prefetch take `clock_corrected` (a boolean, R1203_OPTIONS on feature clock-corrected-evtx-prefetch, refused
+    without it: an older cdexp ignores it; not with prefetch list, which reads no run time); evtx's sentence is in
+    EVTX_IDS_NOTE (its help is held under 1,300), prefetch's and text-logs' collapse of "message repeated" lines
+    (text-logs-collapse-repeated) in their help; and, since r1215's agents never found browser-history's and timeline's,
+    CLOCK_WINDOWS_NOTE (on every clock-changes job with windows) names clock_corrected on those four kinds. Not in a named
+    cdexp stable yet (stable-20261214b is 131d72eb). 6 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

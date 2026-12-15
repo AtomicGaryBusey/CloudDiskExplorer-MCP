@@ -453,3 +453,32 @@ def test_xp_where_reads_providers_whole():
 def test_min_run_below_the_granularity_says_how():
     with pytest.raises(srv.ToolError, match="give granularity too"):
         srv._check_nonzero({"min_run": 2048})
+
+
+# -- cdexp 832936f7 and d6131f1e: clock_corrected on evtx and prefetch; collapse folds "message repeated" -----------------
+
+@pytest.mark.parametrize("kind", ["evtx", "prefetch"])
+async def test_clock_corrected_on_evtx_and_prefetch_needs_its_feature(call, monkeypatch, kind):
+    from conftest import ToolFailed
+    from test_round22 import _runs
+    _runs(monkeypatch, 1 << 30, [kind, "evtx-sort"])
+    with pytest.raises(ToolFailed, match="clock-corrected-evtx-prefetch"):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options={"clock_corrected": True})
+    started = _runs(monkeypatch, 1 << 30, [kind, srv.CLOCK_CORRECTED_EP_FEATURE])
+    await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options={"clock_corrected": True})
+    assert started[-1] == {"clock_corrected": True}
+    with pytest.raises(ToolFailed, match=f"{kind} clock_corrected: true or false"):
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options={"clock_corrected": "yes"})
+
+
+def test_prefetch_list_reads_no_run_time_to_correct():
+    with pytest.raises(srv.ToolError, match="list reads none"):
+        srv._check_r1203_options("prefetch", {"clock_corrected": True, "list": True})
+    srv._check_r1203_options("prefetch", {"clock_corrected": False, "list": True})
+
+
+def test_the_windows_note_and_the_help_point_at_clock_corrected():
+    assert "evtx and prefetch, take options clock_corrected: true" in srv.CLOCK_WINDOWS_NOTE
+    assert "clock-corrected-evtx-prefetch" in srv.EVTX_IDS_NOTE and len(srv.ANALYSIS_HELP["evtx"]) < 1300
+    assert "clock-corrected-evtx-prefetch" in srv.ANALYSIS_HELP["prefetch"]
+    assert "text-logs-collapse-repeated" in srv.ANALYSIS_HELP["text-logs"]

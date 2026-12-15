@@ -209,13 +209,13 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset({"path", "contents_info"}),
-    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events"}),
+    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected"}),
     "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected"}),
     "lnk": frozenset({"path", "all"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
-    "prefetch": frozenset({"path", "files", "name", "list", "run_counts"}),
+    "prefetch": frozenset({"path", "files", "name", "list", "run_counts", "clock_corrected"}),
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
@@ -13500,6 +13500,7 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 # those reasons; with lifecycles), text-logs collapse (a run of one message folded to one row), evtx events
 # (PROVIDER:ID pairs, the ID after the last colon), prefetch run_counts (with list), doc-meta preview (characters of
 # text_preview, 1 to 65,536), ext-deleted name (a glob, or a list, against likely_name, names and names_now).
+CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
                  ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
                  ("evtx", "events"): ("evtx-event-pairs", "094149b4"),
@@ -13507,7 +13508,10 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
                  ("ext-deleted", "name"): ("ext-deleted-names", "2253802a"),
                  ("mail", "message"): ("mail-message", "53a88fd0"),
-                 ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0")}
+                 ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0"),
+                 # cdexp 832936f7 (round r1215's ask): evtx and prefetch take it too (an older cdexp ignores it)
+                 ("evtx", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
+                 ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7")}
 MAIL_MESSAGES_MAX = 1000  # cdexp 53a88fd0: identifiers in one mail --message run
 MAIL_MESSAGE_CHARS = 64
 # Round r1215, item 3 (USB r1 #46: a store's path with "#" and the identifier passed 64 characters, refused here and by
@@ -13567,9 +13571,11 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
                                                 "case): such inodes are left out with their earlier files")
     if kind == "ext-deleted" and "earlier_files" in options and not isinstance(options["earlier_files"], bool):
         raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
-    if kind == "browser-history" and "clock_corrected" in options \
-            and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0: NTFS only, as timeline's
-        raise _option_error("browser-history clock_corrected: true or false", options["clock_corrected"])
+    if kind in ("browser-history", "evtx", "prefetch") and "clock_corrected" in options \
+            and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0, 832936f7: NTFS only
+        raise _option_error(f"{kind} clock_corrected: true or false", options["clock_corrected"])
+    if kind == "prefetch" and options.get("clock_corrected") is True and options.get("list") is True:
+        raise ToolError("prefetch clock_corrected corrects the run times prefetch reads; list reads none: give one")
     if kind == "mail" and options.get("message") not in (None, [], ""):
         # cdexp 53a88fd0 (mail-message): only the rows whose identifier is one of these, each with its whole body.
         value = [options["message"]] if isinstance(options["message"], str) else options["message"]
@@ -18231,7 +18237,9 @@ EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event
                  + " With evtx-driver-packets, decoded leaves a driver's empty event packet undecoded, names its "
                    "severity otherwise, and reads Tcpip 4201. With evtx-event-pairs (cdexp 094149b4+), events: "
                    "PROVIDER:ID pairs, a record matching one whole (ids alone took other providers' events of those "
-                   "IDs); Defender 1116-1119 and 5007 are decoded.")
+                   "IDs); Defender 1116-1119 and 5007 are decoded. With clock-corrected-evtx-prefetch (cdexp "
+                   "832936f7+), clock_corrected (NTFS) gives time_corrected and clock_note beside each time written "
+                   "on a clock a later large change set right.")
 # Round 22 (and 21): an agent read 03-25 rows before 03-22 ones and asked for a sort; cdexp_job_results has none.
 EVTX_SORT_NOTE = ("rows are in each event log file's record order, one file after another, not in one time order: "
                   "for every file's rows by time_created, run evtx again with sort: \"time\" (feature evtx-sort), or "
@@ -18757,7 +18765,9 @@ CLOCK_WINDOWS_NOTE = ("affected_windows: each large clock change's window, from 
                       "each user-activity time you report, the window it falls in and the shift. "
                       "unlogged_clock_steps counts the log's own records stepping back with no logged change to "
                       "explain them "
-                      "(summary.inferred_windows): an inference, a clock set right silently")
+                      "(summary.inferred_windows): an inference, a clock set right silently. On NTFS, timeline and "
+                      "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, take "
+                      "options clock_corrected: true for each affected time corrected beside it (time_corrected)")
 
 
 def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
@@ -24528,3 +24538,15 @@ def main() -> None:
     for signum in _stop_signals():
         signal.signal(signum, _stop_and_exit)
     mcp.run("stdio")
+
+
+# cdexp 832936f7 and d6131f1e (round r1215's two gains): evtx's clock_corrected sentence is in EVTX_IDS_NOTE (evtx's
+# help is held under 1,300 characters).
+_help_more("prefetch", (
+    "With clock-corrected-evtx-prefetch (cdexp 832936f7+), clock_corrected (NTFS; not with list) gives time_corrected "
+    "and clock_note beside each run time written on a clock a later large clock change set right; a stretch the clock "
+    "ran twice is left as written."))
+_help_more("text-logs", (
+    "With text-logs-collapse-repeated (cdexp d6131f1e+), collapse also folds a \"message repeated N times\" (or \"last "
+    "message repeated\") line into the row it repeats: N joins repeated, the row's note says how many events it "
+    "stands for, and summary.collapsed_repeat_lines counts such lines."))
