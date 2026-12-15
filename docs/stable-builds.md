@@ -89,7 +89,7 @@ changes. On the fleet's Python 3.13 and 3.14 nothing the server calls behaves di
 | macOS (this Mac, cdexp pinned at 131d72eb, the checkout clean, code at 3218f4d, its own `--basetemp`) | 1 | 7,463 passed, 0 failed, 39 skipped (exit 0) | 9 min 43 s |
 | Windows 11 x64 (a fresh worktree at 3218f4d after `uv sync --frozen` and the cdexp test checkout at stable-20261214b, tag verified; porcelain empty before and after; `--basetemp` a fresh child outside the profile; both commits in the report header) | 1 | 7,415 passed, 0 failed, 87 skipped (the same reasons as at 12cb3eec), exit 0 | 29 min 52 s |
 | Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout clean at 131d72eb; `--basetemp` absent under a 0700 parent, removed after; both commits in the report header) | 2 | 7,456 passed, 0 failed, 46 skipped (all Windows- or macOS-only), exit 0; both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 55 s |
 
 Deployed: Windows 11 x64 (the owner's pop-up there): both tags good (mcp-stable-20261214b b1d4c00c to 3218f4d9,
 stable-20261214b c36ae294 to 131d72eb); no live stable processes to stop; cdexp-stable from the lock with hashes
