@@ -253,7 +253,8 @@ async def test_a_regex_cdexp_cannot_compile_joined_is_refused_here(call, monkeyp
     assert not sent
 
 
-@pytest.mark.parametrize("regex", ["(?P<x>a)(?P=x)", "a\\\\1", "a(?=b)", "x\\d+"])
+# Engineering review D-308 (2026-12-15): a back-reference, named too, is refused as the where filter refuses it.
+@pytest.mark.parametrize("regex", ["a\\\\1", "a(?=b)", "x\\d+"])
 async def test_named_references_and_escaped_backslashes_pass(call, monkeypatch, regex):
     sent = _post(monkeypatch)
     _features(monkeypatch, _real_features())
@@ -272,7 +273,8 @@ async def test_what_is_refused_here_is_what_cdexps_own_compile_refuses():
     python = next((p for p in (CDEXP_PYTHON, CDEXP_PYTHON.with_suffix(".exe")) if p.is_file()), None)
     if python is None:
         pytest.skip("cdexp's Python is not here")
-    for regex, refused in (("(?i)abc", True), ("ok", False), ("(?P<x>a)(?P=x)", False), ("(", True)):
+    # (Engineering review D-308: the backtracking guard refuses more than cdexp's compile does; not compared here.)
+    for regex, refused in (("(?i)abc", True), ("ok", False), ("(?P<x>a)b", False), ("(", True)):
         options = {"regex": [regex]}
         try:
             srv._check_grep_patterns(options)

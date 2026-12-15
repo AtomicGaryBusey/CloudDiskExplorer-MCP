@@ -4485,6 +4485,21 @@ before relying on it. When it was created, it matched an independent `ast` count
   unread_directories) gives the keys that need it by their place among the dict's keys, as a list's names are:
   `_display[KEY] = {"keys": {"1": escaped, ...}}` (same cap and `more`). Only those dicts: another dict's keys are
   fields. 21 mutants with the display code's, all killed.
+- **The engineering review (2026-12-15).** The owner had a Google Antigravity agent review both repositories (private:
+  CloudDiskExplorer-Engineering-Reviews; its MCP write-up at e0c0317), then an independent validation run re-checked
+  every finding against 527f291 (verdicts in that repository, coordination/messages/20261215T0614Z-...; 176 findings,
+  81 confirmed, 84 partly, 11 disputed, no critical). The MCP medium ones fixed here (`tests/test_review1215.py`; 11
+  mutants, all killed after one got a case):
+  - D-908: `_path_forms` and `_parent_forms` take a Windows source's file name and stem (`_last_part`: a path that
+    starts with a drive letter or \\\\ splits on both separators; a POSIX one on "/" only, since its names can hold a
+    backslash), so cdexp text naming just the file is scrubbed under CDEXP_MCP_HIDE_SOURCES on the Windows machines.
+  - D-308: grep's regexes (`_check_grep_patterns`) and unified-log's grep (`_check_parity`) are refused where
+    `_regex_risky` is (the where filter's guard: nested repetition, any back-reference, named ones too), since cdexp runs
+    them with no time bound in a worker a cancel cannot stop mid-match; GREP_NUMERIC_REF no longer offers a named
+    reference. Residual as for where: a polynomial pattern can still be slow. test_grep's named-reference cases follow.
+  - D-1005 (MCP part): a case-insensitive UTF-16LE literal is compiled per character (`textutil._utf16_literal`: an
+    ASCII letter in either case, every other character as its own bytes), not with re.IGNORECASE over bytes, which
+    folded a CJK code unit's low byte ('乡' matched '乁'); `Needle.fold` tells a list's literal the same way.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

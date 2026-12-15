@@ -1689,9 +1689,22 @@ def _snapshot_forms(name: str) -> set[str]:
     return {snapshot[1] + "-", snapshot[1] + ".vmdk"} if snapshot else set()
 
 
+# Engineering review D-908 (validated 2026-12-15): a Windows source description (C:\cases\X\NAME.E01, a UNC path)
+# gave only the whole path and the path less its extension, never NAME.E01 or NAME, so cdexp text naming just the file
+# was not scrubbed under CDEXP_MCP_HIDE_SOURCES on the Windows machines. A path that is Windows' by its start (a drive
+# letter, or \\ for UNC) splits on both separators; any other on "/" only (a POSIX name can hold a backslash).
+_WINDOWS_PATH = re.compile(r"[A-Za-z]:[\\/]|\\\\")
+
+
+def _last_part(path: str) -> str:
+    if _WINDOWS_PATH.match(path):
+        return re.split(r"[\\/]", path.rstrip("/\\"))[-1]
+    return path.rstrip("/").rsplit("/", 1)[-1]
+
+
 def _path_forms(path: str) -> set[str]:
     """A local path's forms: whole, its file name and the name's stem, and a VMware snapshot's _snapshot_forms."""
-    name = path.rstrip("/").rsplit("/", 1)[-1]
+    name = _last_part(path)
     return {path, name, name.rsplit(".", 1)[0], *_snapshot_forms(name)}
 
 
@@ -2159,7 +2172,7 @@ def _learn_parents(text: str) -> None:
 
 def _parent_forms(name: str) -> set[str]:
     """A learned parent's full path and file name, never its stem (see above)."""
-    return {name, name.rstrip("/").rsplit("/", 1)[-1]}
+    return {name, _last_part(name)}
 
 
 def _blind_parent_errors(text: str) -> str:
@@ -13283,8 +13296,9 @@ INSTALLS_FILES_FEATURE = "installs-files"  # cdexp 1245cf3: installs' files and 
 # (?(N), is read as one (an octal escape inside a [class] is refused with them).
 _NUMERIC_REF = re.compile(r"(?:^|[^\\])(?:\\\\)*\\[1-9]|\(\?\(\d")
 GREP_NUMERIC_REF = ("grep regex: numeric group references (\\1, (?(1)...)) are refused: cdexp puts each regex in a "
-                    "group of its own, after the other patterns' groups, which renumbers yours; name the group, "
-                    "(?P<name>...), and refer to it as (?P=name)")
+                    "group of its own, after the other patterns' groups, which renumbers yours; a back-reference by "
+                    "name is refused too (engineering review D-308: it can backtrack without end), so write the "
+                    "pattern without one")
 
 
 def _grep_joined(options: dict[str, Any]) -> None:
@@ -13326,6 +13340,11 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
                 raise ToolError(f"grep {key}: each 1 to {FREE_PATTERN_MAX} characters")
             if key == "regex" and _NUMERIC_REF.search(v):
                 raise ToolError(GREP_NUMERIC_REF)
+            # Engineering review D-308 (validated 2026-12-15): cdexp's grep runs each regex with no time bound, in a
+            # worker a cancel cannot stop mid-match; the where filter's guard refuses the shapes that backtrack
+            # without end. Residual, as there: a polynomial pattern over a long file can still be slow.
+            if key == "regex" and _regex_risky(v):
+                raise ToolError("grep regex: " + WHERE_REGEX_RISKY)
         options[key] = value
         total += len(value)
     if not 0 < total <= FREE_PATTERNS_MAX:
@@ -13396,6 +13415,8 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
             except re.error:
                 raise ToolError("unified-log grep: not a regular expression Python reads (cdexp compiles it with "
                                 "Python's re)") from None
+            if _regex_risky(options["grep"]):  # engineering review D-308: as grep's regexes
+                raise ToolError("unified-log grep: " + WHERE_REGEX_RISKY)
         for key in ("after", "before"):
             if key in options and not _iso_time(options[key]):
                 raise _option_error(f"unified-log {key}: an ISO 8601 time (UTC unless it gives an offset)",

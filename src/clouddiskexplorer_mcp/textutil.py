@@ -196,10 +196,39 @@ class Needle:
         self.literals, self.case_sensitive = literals, case_sensitive
         self.first: dict[bytes, int] = {}
         for i, literal in enumerate(literals or []):
-            self.first.setdefault(literal if case_sensitive else literal.lower(), i)
+            self.first.setdefault(self.fold(literal), i)
+
+    def fold(self, data: bytes) -> bytes:
+        """data with its ASCII letters folded, as the needle matches them (unchanged where case_sensitive). In UTF-16LE
+        a character is folded, not a byte: engineering review D-1005 (a CJK code unit's low byte is not a letter)."""
+        if self.case_sensitive:
+            return data
+        if self.encoding == "utf-16le":
+            return _utf16_fold(data)
+        return data.lower()  # utf-8 and latin-1: bytes.lower() folds ASCII bytes only, as re.IGNORECASE on bytes
 
     def which(self, matched: bytes) -> int:
-        return self.first[matched if self.case_sensitive else matched.lower()]
+        return self.first[self.fold(matched)]
+
+
+def _utf16_fold(data: bytes) -> bytes:
+    text = data[: len(data) // 2 * 2].decode("utf-16-le", "surrogatepass")
+    return "".join(c.lower() if "A" <= c <= "Z" else c for c in text).encode("utf-16-le", "surrogatepass")
+
+
+def _utf16_literal(text: str) -> bytes:
+    """A literal's UTF-16LE pattern with each ASCII letter in either case, every other character as its own bytes.
+    Engineering review D-1005 (validated 2026-12-15): re.IGNORECASE on the bytes also folded a code unit's low byte
+    where it is an ASCII letter's, so a case-insensitive search for one CJK character matched another (U+4E61 and
+    U+4E41: 61 4E and 41 4E)."""
+    parts = []
+    for c in text:
+        if c.isascii() and c.isalpha():
+            parts.append(b"(?:" + re.escape(c.lower().encode("utf-16-le")) + b"|"
+                         + re.escape(c.upper().encode("utf-16-le")) + b")")
+        else:
+            parts.append(re.escape(c.encode("utf-16-le", "surrogatepass")))
+    return b"".join(parts)
 
 
 def needles(pattern: str | list[str], encodings: list[str], case_sensitive: bool, regex: bool,
@@ -232,7 +261,11 @@ def needles(pattern: str | list[str], encodings: list[str], case_sensitive: bool
             if encoding == "latin-1" and any(ord(c) > 0xFF for literal in literals for c in literal):
                 raise ValueError("latin-1 takes characters U+0000 to U+00FF only, each one byte (\\u00d0 for D0)")
             encoded = [literal.encode(codec) for literal in literals]
-            compiled = re.compile(b"|".join(re.escape(e) for e in encoded), flags)
+            if encoding == "utf-16le" and not case_sensitive:  # D-1005: each character folded, never a byte
+                compiled = re.compile(b"|".join(_utf16_literal(literal) for literal in literals),
+                                      flags & ~re.IGNORECASE)
+            else:
+                compiled = re.compile(b"|".join(re.escape(e) for e in encoded), flags)
             # The longest literal is what a match can need to arrive before it is decided (the Searcher's hold).
             out.append(Needle(encoding, compiled, max(map(len, encoded)), encoded if many else None, case_sensitive))
     return out
