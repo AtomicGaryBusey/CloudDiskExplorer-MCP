@@ -2500,6 +2500,9 @@ def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[
     if fields:
         keys = ["path", *(["stream"] if entry.get("stream") else []),
                 *(["known_bad"] if entry.get("known_bad") else []),  # overnight item b: a match is always shown
+                # r1216 (W10 r1, read by CDE in the case's index): fields without deleted showed a file's deleted older
+                # record as a second live file; a deleted entry always says so.
+                *(["deleted"] if entry.get("deleted") is True else []),
                 *(key for f in fields for key in (SHARED_KEYS if f == "shared" else (f,)))]
         return {k: entry.get(k) for k in dict.fromkeys(keys)}
     return entry if full else _brief(entry)

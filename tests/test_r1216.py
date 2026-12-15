@@ -449,3 +449,14 @@ async def test_a_page_leaving_same_as_out_names_it(call, monkeypatch):
     out = await call("cdexp_job_results", job_id="1-1", columns=["url", "time"])
     assert "same_as" in str(out.get("substance_left_out"))
     assert "substance_left_out" not in await call("cdexp_job_results", job_id="1-1", columns=["url", "same_as"])
+
+
+# -- r1216 (W10 r1): fields without deleted still mark a deleted entry -------------------------------------------------
+
+def test_a_deleted_entry_says_so_whatever_fields_are_asked():
+    live = {"path": "/a/Q.ini", "deleted": False, "size": 9, "mtime": "2021-04-30T00:28:41Z"}
+    gone = {"path": "/a/Q.ini", "deleted": True, "size": 9, "mtime": "2021-04-30T00:25:55Z"}
+    assert srv._shape(gone, False, ["size", "mtime"]) == {"path": "/a/Q.ini", "deleted": True, "size": 9,
+                                                          "mtime": "2021-04-30T00:25:55Z"}
+    assert "deleted" not in srv._shape(live, False, ["size", "mtime"])
+    assert srv._shape(live, False, ["deleted"])["deleted"] is False  # asked for: as before

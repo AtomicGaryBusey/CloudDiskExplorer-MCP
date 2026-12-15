@@ -4506,6 +4506,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     out are copies of rows it keeps), in the help; `same_as` is browser-history's SUBSTANCE_COLUMNS entry, so a page
     whose columns leave it out names the rows that carry it (DL PC r2 read a visit and its copy as two). 4 mutants, all
     killed.
+  - W10 r1 (found by CDE reading the case's index: two entries for one .ini, the live record and the deleted one the
+    program replaced on save): cdexp_find and cdexp_ls with fields that leave deleted out keep `deleted: true` on a
+    deleted entry (`_shape`), so a table page gains the column where one is deleted. 2 mutants, both killed.
   - Not done: 4a item 13 (read_bodies across stores, kept), the rest of item 14's small items; cdexp 353c2bed's Windows
     zone label in cdexp_timezone's words.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
