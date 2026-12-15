@@ -22061,13 +22061,19 @@ def _regex_risky(pattern: str) -> bool:
                     return True
                 if any(walk(b, inside_repeat) for b in av[1]):
                     return True
-            elif name in ("SUBPATTERN", "ATOMIC_GROUP", "ASSERT", "ASSERT_NOT"):
+            elif name == "ATOMIC_GROUP":  # sre gives the body itself here (Cloud Disk Explorer's port, cdexp 80d020f2)
+                if walk(av, inside_repeat):
+                    return True
+            elif name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT"):
                 body = av[-1]
                 if walk(body, inside_repeat):
                     return True
         return False
 
-    return walk(parsed, False)
+    try:
+        return walk(parsed, False)
+    except Exception:  # noqa: BLE001 - a shape this walk does not know is refused, never let through (fail closed)
+        return True
 
 
 def _listed(value: Any) -> list[Any]:

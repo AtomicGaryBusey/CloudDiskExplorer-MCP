@@ -417,12 +417,7 @@ def sniff(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     if head.startswith(b"BM") and len(head) >= 18 and struct.unpack_from("<I", head, 14)[0] in (12, 40, 52, 56, 64,
                                                                                                108, 124):
         return _hit("bmp", head, 0, 2), None
-    if (at := head.find(b"%PDF-", 0, 1024)) >= 0 and (at == 0 or _PDF_HEADER_LINE.match(head, at)):
-        # Readers accept a PDF header anywhere in the first 1 KB. Engineering review D-902: past offset 0 only as a whole
-        # header line, never a mention in a line of text (a .txt saying "%PDF-1.4 here" read as a PDF).
-        # Security reviews of da2767a and 2e0d8f5: nor where the header is a whole header line (%PDF-N.N, then only
-        # PDF whitespace to the line's end), as a real PDF's is: a polyglot readers open as a PDF cannot pass as text by
-        # words in front of it, wherever its first object lies. A mention mid-sentence ("%PDF-1.4 here") is no header.
+    if (at := _pdf_header(head)) is not None:
         return _hit("pdf", head, at, 5), None
     boot = _boot(head)
     if boot:
@@ -438,7 +433,35 @@ def sniff(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     return _text(head), None
 
 
-_PDF_HEADER_LINE = re.compile(rb"%PDF-\d\.\d[\x00\t\x0c ]{0,64}[\r\n]")  # PDF's whitespace set, then a line end
+# Readers accept a PDF header anywhere in the first 1 KB. Engineering review D-902: a mention in a line of text (a .txt
+# saying "%PDF-1.4 here") is no PDF. Security reviews of da2767a, 2e0d8f5 and ca39de9: but a real PDF must never pass as
+# text by words in front of its header, so every %PDF- in the first 1 KB is looked at, and the file is a PDF where any
+# one is at offset 0; is a header (a version, then PDF whitespace and a line end, the data's end, or %); follows only
+# non-text bytes on its line (a binary or zero lead-in); or where the head holds PDF structure at all (an indirect
+# object "N G obj", xref, startxref or trailer). Only mentions in text, with no PDF structure, are text.
+_PDF_HEADER = re.compile(rb"%PDF-\d{1,3}\.\d{1,3}(?:[\x00\t\x0c ]{0,64}(?:[\r\n]|\Z)|%)")
+_PDF_STRUCTURE = re.compile(rb"\d{1,10}[\x00\t\n\x0c\r ]{1,64}\d{1,5}[\x00\t\n\x0c\r ]{1,64}obj\b"
+                            rb"|\bstartxref\b|\btrailer\b|\bxref\b")
+
+
+def _pdf_header(head: bytes) -> int | None:
+    """The offset of the PDF header the file is read by, or None (see above)."""
+    found = [m.start() for m in re.finditer(rb"%PDF-", head[:1024 + 4])]
+    for at in found:
+        line = max(head.rfind(b"\n", 0, at), head.rfind(b"\r", 0, at)) + 1
+        if _PDF_HEADER.match(head, at) or not _text_before(head[line:at]):  # at offset 0: no text before it
+            return at
+    if found and _PDF_STRUCTURE.search(head):
+        return found[0]
+    return None
+
+
+def _text_before(prefix: bytes) -> bool:
+    """Whether bytes before a signature on its line are text (words), not a binary, zero or blank lead-in."""
+    if not prefix:
+        return False
+    decoded = textutil.decode(prefix)
+    return decoded["encoding"] != "base64" and bool(str(decoded.get("data") or "").strip())
 
 
 def _text(head: bytes) -> dict[str, Any]:

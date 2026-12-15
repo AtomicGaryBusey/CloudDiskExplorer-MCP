@@ -4540,8 +4540,17 @@ before relying on it. When it was created, it matched an independent `ast` count
     polyglot readers open as a PDF) passed as text, so a .txt holding a PDF had no mismatch; 2e0d8f5's object test
     (an "N G obj" in the first 4 KB) still missed one whose first object lies later. The rule now: a %PDF- header is a
     PDF at offset 0, and past it within 1 KB only as a whole header line (`_PDF_HEADER_LINE`: %PDF-N.N, PDF's
-    whitespace, a line end), whatever precedes it; a mention mid-sentence ("%PDF-1.4 here") is text. `_text_before`
-    is gone (the header line covers junk-then-header). Mutants all killed.
+    whitespace, a line end), whatever precedes it; a mention mid-sentence ("%PDF-1.4 here") is text. Mutants all
+    killed. The security review of ca39de9 (2 MEDIUM) found the first occurrence alone was looked at and the lead-in
+    rule lost: `_pdf_header` now looks at every %PDF- in the first 1 KB and takes the file as a PDF where any one is a
+    header (`_PDF_HEADER`: a version, then PDF whitespace and a line end, the data's end, or %), follows only non-text
+    bytes on its own line (`_text_before`: binary, zero or blank, offset 0 included), or where the head holds PDF
+    structure anywhere (`_PDF_STRUCTURE`: an indirect object, xref, startxref or trailer); only mentions in text with
+    no PDF structure are text.
+  - `_regex_risky` and atomic groups (found by Cloud Disk Explorer porting it into cdexp, 80d020f2): sre gives an
+    ATOMIC_GROUP's body as its argument, so (?>a+)+b raised TypeError instead of answering; it is walked as its own
+    body now, and the whole walk fails closed (any exception: risky). 11 mutants with the PDF rule's, all killed after
+    one redundant check (at == 0) was removed and two lead-in cases were added.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

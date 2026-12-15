@@ -332,7 +332,17 @@ async def test_clients_not_read_leads_before_options_read_as(call, monkeypatch):
     ("i.txt", b"words first %PDF-1.7\r\n" + b"%" + b"\xe2\xe3\xcf\xd3" * 2000 + b"\n", "pdf", True),
     ("j.txt", b"words first %PDF-2.0 \t\x0c\n", "pdf", True),  # PDF whitespace before the line end
     ("k.pdf", b"%PDF-1.4", "pdf", False),  # at offset 0, as before, whatever follows
-    ("l.txt", b"\x89\x01\x02\xff%PDF-1.4 more on this line\n", "unknown", None),  # past 0: a whole header line only
+    ("l.txt", b"\x89\x01\x02\xff%PDF-1.4 more on this line\n", "pdf", True),  # a binary lead-in: readers take it
+    # Security review of ca39de9: every occurrence, not the first only; a header ending the data; a % after the version;
+    # PDF structure anywhere.
+    ("m.txt", b"a %PDF- note, then\n%PDF-1.7\n", "pdf", True),
+    ("n.txt", b"x %PDF-1.4", "pdf", True),
+    ("o.txt", b"words %PDF-1.4%\xe2\xe3 more", "pdf", True),
+    ("p.txt", b"words %PDF-1.4 and then trailer << >> startxref 9\n", "pdf", True),
+    ("q.txt", b"words about %PDF-1.4 files and xrefs in general\n", "text", False),
+    ("r.txt", b"some words first\n\x00\x00\x00\x00%PDF-1.4 x", "pdf", True),  # a zero lead-in, judged on its own line
+    ("s.txt", b"   %PDF-1.4 x", "pdf", True),  # a blank lead-in is no text
+    ("t.txt", b"%PDF-x", "pdf", True),  # at offset 0, whatever follows
     ("a.pdf", b"%PDF-1.4\n", "pdf", False),
     ("b.pdf", b"\x00" * 20 + b"%PDF-1.4\n", "pdf", False),  # a zero lead-in: readers take it
     ("c.pdf", b"\x89\x01\x02\xff" + b"%PDF-1.4\n", "pdf", False),  # a binary lead-in too
@@ -364,3 +374,22 @@ async def test_system_stays_within_its_page_after_the_offers(call, monkeypatch):
     out = await call("cdexp_system", disk="pc", volume="2")
     assert srv._size(out) <= srv.PAGE_BUDGET and out["next_calls"]
     assert out["found"][0].get("programs_total") == 200
+
+
+# -- Cloud Disk Explorer's port of the guard (cdexp 80d020f2): an atomic group is walked, and the walk fails closed -------
+
+@pytest.mark.parametrize("pattern, risky", [("(?>a+)+b", True), ("(?>ab)c", False), ("(?>x(?:ab|cd)+)+", True)])
+def test_an_atomic_group_is_walked_not_raised_on(pattern, risky):
+    assert srv._regex_risky(pattern) is risky
+
+
+def test_a_shape_the_walk_does_not_know_is_refused(monkeypatch):
+    real = srv.re._parser.parse
+
+    def odd(pattern, *args, **kwargs):
+        return [("SUBPATTERN", 7)]  # an argument the walk cannot read
+
+    monkeypatch.setattr(srv.re._parser, "parse", odd)
+    assert srv._regex_risky("abc") is True
+    monkeypatch.setattr(srv.re._parser, "parse", real)
+    assert srv._regex_risky("abc") is False
