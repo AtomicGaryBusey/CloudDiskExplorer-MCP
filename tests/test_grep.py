@@ -112,7 +112,9 @@ def _capped(monkeypatch, features):
 
 
 def _pointer(text: str) -> dict:
-    return json.loads(text.split(srv.GREP_POINTER, 1)[1].split(srv.GREP_POINTER_NOISE)[0])
+    after = text.split(srv.GREP_POINTER, 1)[1]
+    after = after.removeprefix(srv.GREP_POINTER_COST)  # round r1215, item 5: after a cost refusal
+    return json.loads(after.split(srv.GREP_POINTER_NOISE)[0])
 
 
 async def test_a_capped_selection_points_at_grep_with_the_callers_own_arguments(call, monkeypatch):

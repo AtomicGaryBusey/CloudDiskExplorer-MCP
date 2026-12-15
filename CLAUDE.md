@@ -4405,6 +4405,21 @@ before relying on it. When it was created, it matched an independent `ast` count
     declared; where only mail-message-store is and a row's STORE#IDENTIFIER would pass 64, the stores note ends with
     BODIES_STORES_PATH_FORM (a call per store: path that store, message its identifiers). 18 mutants, all killed after
     one (the leading notes' list, read from the code by its own test) got a test naming them.
+  - (4) Installs typed by hand as one call (Linux r3: "19 installs by hand", eggdrop's row read and left out). A finished
+    packages job with installs_by_hand carries `read_with` (`_typed_installs_read`: where note contains
+    TYPED_INSTALLS_MARK, cdexp run_packages' own words for such a row, which a test reads from cdexp's source; columns
+    time, action, package, version, commandline, requested_by, note) on its status, its first results page (no where)
+    and its installs_by_hand flag.
+  - (5) grep after a cost refusal (HC r3, W10 r3: about 14 minutes reading the same 1,140 MiB). The pointer after
+    cdexp_search_files' cost refusal adds GREP_POINTER_COST (the same files at the same pace: only a job to follow and
+    cancel), and that exact grep call (`_grep_binding`: disk, volume, options; kept in `_grep_costly`) is refused by
+    `_too_costly` with GREP_SAME_COST until confirmed with its own token. The pointer after a capped selection (where
+    grep is the way past find's limit) is not gated. Not done: grep's own estimate from its selection's size (its options
+    reach past find's limit; cdexp 35055cfe gives grep progress).
+  - (7) XP addresses (HC 3/3: cdexp_network before any evtx job, so fe8cc1a's read_instead never fired). The evtx-dhcp
+    offer's why ends with XP_ADDRESS_ROWS_WHY: read the run's address rows first with ADDRESS_WHERE (decoded Dhcp 1007
+    and W32Time 35; moved up to be named there), else XP_WHERE. Two older tests follow (round 37's flag, test_grep's
+    pointer parse). `tests/test_r1215.py`; 11 mutants, all killed after one (the gate's volume) got a case.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

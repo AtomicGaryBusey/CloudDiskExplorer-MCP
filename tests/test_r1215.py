@@ -1,6 +1,9 @@
 """Round r1215's server items (scores/r1215, section 4a), one block each."""
 from __future__ import annotations
 
+import json
+import re
+
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
@@ -179,3 +182,112 @@ def test_notes_that_lead_every_page_stay_whole(key):
     note = "n" * srv.ONCE_MIN
     for offset in (0, 50, 100):
         assert srv._job_notes_once("1-3", offset, {key: note})[key] == note
+
+
+# -- item 4: the installs typed by hand as one ready call ---------------------------------------------------------------
+
+PACKAGE_ROWS = [{"time": "2021-01-01T00:00:00Z", "action": "install", "package": "irc-bot", "version": "1",
+                 "commandline": "apt-get install irc-bot", "requested_by": "root",
+                 "note": "by a command run outside the installer (apt's command line: typed by hand, or run by a "
+                         "script)"},
+                {"time": "2020-01-01T00:00:00Z", "action": "install", "package": "libc6", "version": "2",
+                 "commandline": None, "requested_by": None, "note": None}]
+
+
+def test_the_mark_is_cdexps_own_words():
+    import conftest
+    source = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    assert f'"{srv.TYPED_INSTALLS_MARK} (apt' in source.replace("\n", "")
+
+
+async def test_packages_status_first_page_and_flag_carry_the_call(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, PACKAGE_ROWS, "packages", summary={"installs_by_hand": 1})
+    status = await call("cdexp_job_status", job_id="1-1")
+    assert status["read_with"]["arguments"]["where"] == {"note": {"contains": srv.TYPED_INSTALLS_MARK}}
+    assert status["read_with"]["why"] == srv.TYPED_INSTALLS_WHY
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert page["read_with"] == status["read_with"]
+    rows = await call("cdexp_job_results", **status["read_with"]["arguments"])
+    assert [r["package"] for r in rows["rows"]] == ["irc-bot"]  # the call reads exactly the typed ones
+    flag = [f for f in (await call("cdexp_flagged"))["flagged"] if f["flag"] == "installs_by_hand"][0]
+    assert flag["read_with"] == status["read_with"] and flag["count"] == 1
+
+
+async def test_no_call_without_installs_by_hand(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, PACKAGE_ROWS[1:], "packages", summary={"installs_by_hand": 0})
+    assert "read_with" not in await call("cdexp_job_status", job_id="1-1")
+    assert "read_with" not in await call("cdexp_job_results", job_id="1-1")
+
+
+# -- item 5: grep after a cost refusal costs the same, and is gated alike -----------------------------------------------
+
+async def _cost_refused(call, monkeypatch):
+    from conftest import ToolFailed
+    from test_round26 import _features
+
+    async def select(*args, **kwargs):
+        return [{"path": "/a.txt", "kind": "file", "size": 10}], False, True
+
+    async def costly(*args, **kwargs):
+        return "not started: this call would read 1 file, about 40 minutes"
+
+    monkeypatch.setattr(srv, "_select", select)
+    monkeypatch.setattr(srv, "_search_files_too_costly", costly)
+    _features(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="secret")
+    text = str(refused.value)
+    return text, json.loads(text.split(srv.GREP_POINTER_COST, 1)[1])
+
+
+async def test_a_cost_refusals_pointer_says_grep_is_no_faster(call, monkeypatch):
+    text, pointed = await _cost_refused(call, monkeypatch)
+    assert srv.GREP_POINTER + srv.GREP_POINTER_COST in text
+    assert pointed["arguments"]["kind"] == "grep"
+
+
+async def test_the_pointed_grep_is_refused_until_confirmed(call, monkeypatch):
+    from conftest import ToolFailed
+    from test_parity import _fs
+    from test_round26 import _features, _post
+    from test_round28 import _real_features
+    _text, pointed = await _cost_refused(call, monkeypatch)
+    sent = _post(monkeypatch)
+    _features(monkeypatch, _real_features())
+    await _fs(monkeypatch, "ntfs")
+    with pytest.raises(ToolFailed) as refused:
+        await call(pointed["tool"], **pointed["arguments"])
+    assert srv.GREP_SAME_COST in str(refused.value) and not sent
+    token = re.search(r'confirm_cost: "(cost-[0-9a-f]+)"', str(refused.value)).group(1)
+    await call(pointed["tool"], **pointed["arguments"], confirm_cost=token)
+    assert sent and sent[-1][1]["text"] == ["secret"]
+    other = {**pointed["arguments"], "options": {**pointed["arguments"]["options"], "text": ["other"]}}
+    await call(other["tool"] if "tool" in other else "cdexp_run_analysis", **other)  # another grep is not gated
+
+
+async def test_a_capped_selections_pointer_is_not_gated(call, monkeypatch):
+    from conftest import ToolFailed
+    from test_grep import _capped
+    _capped(monkeypatch, ["find-filters", "grep"])
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="secret")
+    assert srv.GREP_POINTER_COST not in str(refused.value) and not srv._grep_costly
+
+
+# -- item 7: the XP DHCP offer says how to read its address rows --------------------------------------------------------
+
+def test_the_xp_dhcp_offer_names_the_address_where():
+    why = srv.NEXT_WHY["evtx-dhcp"]
+    assert json.dumps(srv.ADDRESS_WHERE) in why and srv.XP_ADDRESS_WHERE in why
+    assert why.index(json.dumps(srv.ADDRESS_WHERE)) < why.index(srv.XP_ADDRESS_WHERE)  # the decoded rows first
+    assert srv.ADDRESS_WHERE == {"provider": {"in": ["Dhcp", "W32Time"]}, "event_id": {"in": [1007, 35]},
+                                 "decoded": {"exists": True}}
+
+
+async def test_the_gate_is_bound_to_the_disk_and_volume(call, monkeypatch):
+    _text, pointed = await _cost_refused(call, monkeypatch)
+    options = pointed["arguments"]["options"]
+    assert srv._grep_binding("meta", "0", options) in srv._grep_costly
+    assert srv._grep_binding("meta", "1", options) not in srv._grep_costly  # another volume's grep is not this one

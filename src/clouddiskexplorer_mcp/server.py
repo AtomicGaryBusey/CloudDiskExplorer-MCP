@@ -3505,6 +3505,13 @@ XP_DHCP_1007_WHY = ("Where cdexp decodes it (03bdf7e+), a DHCP 1007 entry's deco
                     "time. ")
 XP_WHERE = {"provider": {"any": ["dhcp", "w32time"]}}
 XP_ADDRESS_WHERE = json.dumps(XP_WHERE)
+# Round r1212, item 2's where (defined here so the offer's why can name it): the Dhcp 1007 and W32Time 35 records with
+# decoded text, each naming an address. Round r1215, item 7 (HC 3/3: cdexp_network ran before any evtx job, so its
+# read_instead never fired): the XP DHCP offer's why gives it, so the run's first page read is the address rows.
+ADDRESS_WHERE = {"provider": {"in": ["Dhcp", "W32Time"]}, "event_id": {"in": [1007, 35]}, "decoded": {"exists": True}}
+XP_ADDRESS_ROWS_WHY = ("Once it has run, read the address rows first with where " + json.dumps(ADDRESS_WHERE)
+                       + " (cdexp's decoded column, where cdexp gives one), else with where " + XP_ADDRESS_WHERE
+                       + ". ")
 # cdexp b4b950b (feature evtx-decoded-logons): XP's time source, workgroup join and computer rename decoded too.
 XP_DECODED_WHERE = {"decoded": {"exists": True}}
 XP_DECODED_WHY = ("Where cdexp decodes them (b4b950b+, evtx-decoded-logons), decoded also gives W32Time 35's time "
@@ -3608,8 +3615,8 @@ NEXT_WHY = {
     # address missing for the ninth round. cdexp_network offers the call itself where no adapter has an address.
     "evtx-dhcp": ("no adapter here has an address in the registry, and this volume holds Windows XP's .evt logs in "
                   "/Windows/System32/config: the System log's DHCP entries may name addresses or lease problems, "
-                  "with their times. " + XP_DHCP_1007_WHY + XP_W32TIME_WHY + XP_DECODED_WHY + "evtx reads them with no options (read its rows with "
-                  "where " + XP_ADDRESS_WHERE + "); cost: seconds to a few minutes, by the logs' size"),
+                  "with their times. " + XP_DHCP_1007_WHY + XP_W32TIME_WHY + XP_DECODED_WHY + XP_ADDRESS_ROWS_WHY
+                  + "evtx reads them with no options; cost: seconds to a few minutes, by the logs' size"),
     "browser-ie": ("this volume has no Vista-or-later event logs (an older Windows), and holds Internet Explorer's "
                    "History.IE5 index.dat files: browser-history reads them with no options: the sites each user "
                    "visited, with their times, and other browsers' history too; cost: seconds, by the files' size"),
@@ -9837,10 +9844,23 @@ GREP_POINTER = (" The same search runs in cdexp as a job with no find limit, fol
 # search.
 GREP_FILES_ONLY = (" For the volume's files' contents only (not free space or slack, which this search also reads): ")
 GREP_POINTER_NOISE = (" (noise \"exclude\" is not applied there: add exclude patterns for the folders to leave out)")
+# Round r1215, item 5 (HC r3 item 1, W10 r3 item 1: grep, offered after a cost refusal, read the same 1,140 MiB with no
+# progress figure for about 14 minutes): after a cost refusal the pointer says grep reads the same files at the same
+# pace, and that exact grep call is refused alike until confirmed with its own token (_grep_costly, by its binding).
+GREP_POINTER_COST = (" It reads the same files at the same pace, so it is no faster: only a job you can follow and "
+                     "cancel. Started with these options it is refused alike until confirmed with its own token: ")
+GREP_SAME_COST = ("grep would read the same files as the cdexp_search_files call refused for its cost, at the same "
+                  "pace (a job is followed and cancelled, not faster)")
+_grep_costly: dict[str, None] = {}  # bindings (disk, volume, options) of grep calls offered after a cost refusal
+GREP_COSTLY_KEPT = 256
 GREP_LITERAL_ENCODINGS = frozenset({"utf-8", "utf-16le"})
 
 
-async def _grep_pointer(given: dict[str, Any], deleted: str) -> str:
+def _grep_binding(disk: Any, volume: Any, options: dict[str, Any]) -> str:
+    return json.dumps([disk, volume, options], sort_keys=True, default=str)
+
+
+async def _grep_pointer(given: dict[str, Any], deleted: str, costly: bool = False) -> str:
     """GREP_POINTER and the grep call, as JSON (ASCII only), where cdexp declares grep and the search maps onto it;
     "" otherwise. Never the reason a refusal fails."""
     pattern, regex, encodings = given.get("pattern"), given.get("regex"), given.get("encodings")
@@ -9888,7 +9908,11 @@ async def _grep_pointer(given: dict[str, Any], deleted: str) -> str:
         return ""
     call = {"tool": "cdexp_run_analysis", "arguments": {"disk": given["disk"], "volume": given["volume"],
                                                         "kind": "grep", "options": options}}
-    return (GREP_POINTER + json.dumps(call)
+    if costly:
+        _grep_costly[_grep_binding(given["disk"], given["volume"], options)] = None
+        while len(_grep_costly) > GREP_COSTLY_KEPT:
+            del _grep_costly[next(iter(_grep_costly))]
+    return ((GREP_POINTER + (GREP_POINTER_COST if costly else "")) + json.dumps(call)
             + (GREP_POINTER_NOISE if given.get("noise") == "exclude" else ""))
 
 
@@ -10003,7 +10027,7 @@ async def cdexp_search_files(
     refused = await _search_files_too_costly(disk, volume, rows, offset, max_files, scan_max_bytes, total_max_bytes,
                                              max_seconds, confirm_cost, selection)
     if refused:
-        raise ToolError(refused + await _grep_pointer(given, deleted))
+        raise ToolError(refused + await _grep_pointer(given, deleted, costly=True))
     selection_bytes = sum(r["size"] for r in rows if isinstance(r.get("size"), int))
     began = time.monotonic()
     name_note = "; ".join(filter(None, [_pattern_note("name", name, *_excludes(exclude)),
@@ -16251,6 +16275,8 @@ async def _lnk_all_cost(disk: str, volume: str, n: Any) -> str:
 async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
     """The fixed refusal for an analysis asked for in its slowest form on a volume over COST_LARGE: a whole journal,
     exif over the root or /Users, evtx carving free space. None when it may start."""
+    if kind == "grep" and _grep_binding(disk, volume, options) in _grep_costly:  # round r1215, item 5
+        return GREP_SAME_COST
     if kind == "evtx" and options.get("free") is True and volume:
         return await _evtx_free_refusal(disk, volume)
     if kind == "check-image":
@@ -18267,6 +18293,23 @@ EXT_EARLIER_WHY = ("reads the rows that name the inode's earlier file (earlier_n
                    "file)")
 
 
+# Round r1215, item 4 (Linux r3: 19 installs by hand reported as a count, eggdrop's row read at #39 and left out): a
+# finished packages job with installs_by_hand carries the ready call for their rows, which cdexp's run_packages marks
+# in note with these fixed words (on its status, its first results page and its flag).
+TYPED_INSTALLS_MARK = "by a command run outside the installer"
+TYPED_INSTALLS_WHY = ("reads only the installs run outside the installer (by hand or by a script): report each with "
+                      "its time, package, version and command line")
+
+
+def _typed_installs_read(job_id: str, summary: Any) -> dict[str, Any]:
+    if not (isinstance(summary, dict) and _count(summary.get("installs_by_hand"))):
+        return {}
+    return {"read_with": {"tool": "cdexp_job_results", "arguments": {
+        "job_id": job_id, "where": {"note": {"contains": TYPED_INSTALLS_MARK}},
+        "columns": ["time", "action", "package", "version", "commandline", "requested_by", "note"]},
+        "why": TYPED_INSTALLS_WHY}}
+
+
 def _ext_named_reads(job_id: str, columns: Any, total: Any) -> dict[str, Any]:
     keys = {c.get("key") for c in columns or [] if isinstance(c, dict)}
     if "likely_name" not in keys or not (isinstance(total, int) and total > FEW_ROWS):
@@ -19414,6 +19457,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(await _not_recovered(job, page.get("summary")))  # round r1112, item 2
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
+    elif analysis == "packages" and "read_with" not in out:  # round r1215, item 4
+        out.update(_typed_installs_read(str(job.get("id")), page.get("summary")))
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
         if "read_with" not in out:  # round r1205, item 7
@@ -19991,7 +20036,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
     counted("mail_attachments", "mail_attachments", "mail_attachments_at_least")  # round 38, item 2
     counted("explorer_searches", "explorer_searches", "explorer_searches_at_least")  # round r1113, item 2
-    flags += _summary_flags(out.get("analysis"), summary)
+    flags += [{**f, **_typed_installs_read(str(out.get("id")), summary)} if f.get("flag") == "installs_by_hand" else f
+              for f in _summary_flags(out.get("analysis"), summary)]  # round r1215, item 4: the ready call too
     if isinstance(out.get("concurrent_jobs"), list) and out["concurrent_jobs"]:  # backlog item 52
         flags.append({"flag": "concurrent_jobs",
                       "count": len(out["concurrent_jobs"]) + (_count(out.get("concurrent_jobs_left_out")) or 0)})
@@ -20044,7 +20090,7 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
             return [{"flag": "failed_logins", "most_attempts": max(attempts), "attempts_listed": sum(attempts),
                      "pairs_listed": len(attempts)}]
     if analysis == "packages" and _count(summary.get("installs_by_hand")):
-        return [{"flag": "installs_by_hand", "count": summary["installs_by_hand"]}]
+        return [{"flag": "installs_by_hand", "count": summary["installs_by_hand"]}]  # its read_with: _flags_of
     if analysis == "doc-meta" and _count(summary.get("recovered")):
         return [{"flag": "recovered_documents", "count": summary["recovered"]}]
     # Review of c035a91 (D2): a burns job raised no flag.
@@ -20623,7 +20669,6 @@ def _renamed_folder(row: Any) -> bool:
 # it: Dhcp 1007 (an address a card configured, with its MAC) and W32Time 35 (this machine's address as the time server
 # saw it). A finished evtx job counts such rows with decoded text, and says where reads them; counts only.
 ADDRESS_EVENTS = {("dhcp", 1007), ("w32time", 35)}
-ADDRESS_WHERE = {"provider": {"in": ["Dhcp", "W32Time"]}, "event_id": {"in": [1007, 35]}, "decoded": {"exists": True}}
 ADDRESS_ROWS_NOTE = ("address_rows counts this job's Dhcp 1007 and W32Time 35 records with decoded text: each names an "
                      "address this machine had (Dhcp 1007: one a network card configured, with its MAC; W32Time 35: "
                      "this machine's address and port as it reached a time server), where the registry may keep none "
@@ -22200,6 +22245,8 @@ async def cdexp_job_results(
         extra.update(_cdrom_type_note(rows))
     if page.get("analysis") == "evtx" and _out_of_time_order(rows):
         extra["evtx_sort_note"] = EVTX_SORT_NOTE
+    if page.get("analysis") == "packages" and not offset and not where and "read_with" not in extra:
+        extra.update(_typed_installs_read(str(job_id), page.get("summary")))  # round r1215, item 4
     if page.get("analysis") == "ext-deleted" and not offset:
         extra.update(await _ext_deleted_note(job_id, None, None, total))
         if not where and "read_with" not in extra:  # round r1205, item 7

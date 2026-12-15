@@ -149,7 +149,8 @@ async def test_logins_without_failures_are_no_flag(call, monkeypatch):
 
 
 @pytest.mark.parametrize("analysis, summary, flag", [
-    ("packages", {"installs_by_hand": 2}, {"flag": "installs_by_hand", "count": 2}),
+    ("packages", {"installs_by_hand": 2}, {"flag": "installs_by_hand", "count": 2,  # round r1215, item 4: and its call
+                                           **srv._typed_installs_read("1-1", {"installs_by_hand": 2})}),
     ("doc-meta", {"recovered": 17, "recovered_read": 17}, {"flag": "recovered_documents", "count": 17}),
 ])
 async def test_summary_counts_are_flagged(call, monkeypatch, analysis, summary, flag):
