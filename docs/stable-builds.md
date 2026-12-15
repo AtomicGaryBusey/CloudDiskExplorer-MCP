@@ -111,6 +111,11 @@ Windows 11 x64 (the owner's pop-up there): both tags good; no live stable proces
 before; cdexp-stable from the lock with hashes (binary wheels only), no debris, 0.1.1.dev0+gb5d092d2; mcp-stable
 `uv sync --frozen`; Connected; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp b5d092d2 and mcp_server
 {tag mcp-stable-20261215, commit 8a16e098, dirty false}; an export verified, 1 of 1 (the same SHA-256 as earlier deploys).
+Windows 11 ARM64 (RTX, the owner's pop-up there, after both tier-2 passes): both tags good against its own trusted
+signers file; both checkouts detached at the tags, clean; cdexp from the lock with hashes, mcp `uv sync --frozen`; the
+old servers stopped by executable path, the client restarting the server; doctor exit 0 (20 ok, 2 missing optional, 0
+warnings); server_info cdexp b5d092d2 and mcp_server {tag mcp-stable-20261215, commit 8a16e098, dirty false}; an
+export from the win-traps fixture verified, 1 of 1 (the same SHA-256 as earlier deploys). The fleet is on this pair.
 
 ### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
 
