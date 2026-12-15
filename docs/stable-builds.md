@@ -94,6 +94,15 @@ D-914, D-904, D-302, D-901, D-912, D-915, D-916, D-902, D-905, D-911) and the PD
 | Windows 11 ARM64 (RTX, a clean worktree detached at the tag after `uv sync --frozen` and a clean cdexp test checkout detached at stable-20261215, porcelain empty after; `--basetemp` a fresh child of a protected base outside AppData; both commits in the report header) | 2 | 7,592 passed, 0 failed, 85 skipped (84 as before, plus the uncell comparison), exit 0; 7,677 collected; both tags' signatures good, against its own trusted signers file | 14 min 56 s |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout at b5d092d2, back on main after; `--basetemp` absent under a 0700 parent; both commits in the report header) | 2 | 7,630 passed, 0 failed, 47 skipped (the 46 Windows- or macOS-only, and the uncell comparison), exit 0; 7,677 collected; both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 57 s |
 
+Deployed: macOS (this Mac's own registration, the owner's pop-up here; from the 20261214 pair): both tags good against
+this repository's release/allowed_signers; no newer stable tag since the approval; both checkouts clean before and
+after; the old server processes (two servers and a cdexp gui) stopped by their executable's path, none left;
+cdexp-stable from the lock with hashes (binary wheels only; exit 0, pip check clean, 0.1.1.dev0+gb5d092d2), mcp-stable
+`uv sync --frozen`; registration unchanged, Connected; doctor exit 0 (22 ok, 2 missing: unrar, OpenZFS's dRAID maps;
+1 warning: 16.8 GiB free under the cache); server_info cdexp b5d092d2 and mcp_server {tag mcp-stable-20261215, commit
+8a16e098, dirty false}, from a server the client started again on its next call; cdexp_list_disks answered with the
+owner's saved disks. No export check: export is not turned on in this Mac's registration.
+
 ### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
 
 cdexp: `stable-20261214b` (131d72eb4287a1c8df7f20321f8ab7e04b5c716a, tag object c36ae294): stable-20261214 plus cdexp's
