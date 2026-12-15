@@ -417,9 +417,12 @@ def sniff(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     if head.startswith(b"BM") and len(head) >= 18 and struct.unpack_from("<I", head, 14)[0] in (12, 40, 52, 56, 64,
                                                                                                108, 124):
         return _hit("bmp", head, 0, 2), None
-    if (at := head.find(b"%PDF-", 0, 1024)) >= 0 and (not _text_before(head[:at]) or head[at - 1:at] in (b"\n", b"\r")):
+    if (at := head.find(b"%PDF-", 0, 1024)) >= 0 and (not _text_before(head[:at]) or head[at - 1:at] in (b"\n", b"\r")
+                                                       or _PDF_OBJECT.search(head, at)):
         # Readers accept a PDF header anywhere in the first 1 KB. Engineering review D-902: not in the middle of a line
         # of text (a .txt mentioning "%PDF-1.4" read as a PDF); a header on its own line after junk still is one.
+        # Security review of da2767a: nor where a PDF object follows the header (a polyglot that readers open as a PDF,
+        # text before it on its line), so a PDF cannot pass as text by a line of words in front.
         return _hit("pdf", head, at, 5), None
     boot = _boot(head)
     if boot:
@@ -433,6 +436,9 @@ def sniff(data: bytes, complete: bool) -> tuple[dict[str, Any], int | None]:
     if not head.strip(b"\x00"):
         return _plain("zeros"), None
     return _text(head), None
+
+
+_PDF_OBJECT = re.compile(rb"\d{1,10}[ \t\r\n]+\d{1,5}[ \t\r\n]+obj\b")  # "1 0 obj": a PDF's indirect object
 
 
 def _text_before(prefix: bytes) -> bool:

@@ -325,6 +325,9 @@ async def test_clients_not_read_leads_before_options_read_as(call, monkeypatch):
     ("a.txt", b"# notes: the file mentions %PDF-1.4 here\n", "text", False),
     ("e.pdf", b"junk\n%PDF-1.4\n", "pdf", False),  # a header on its own line after junk: readers take it
     ("f.pdf", b"   %PDF-1.4\n", "pdf", False),  # spaces only before it: no text
+    # Security review of da2767a: a PDF object after the header makes it a PDF whatever text is before it on its line.
+    ("g.txt", b"hello there %PDF-1.7\n1 0 obj\n<< >>\nendobj\n", "pdf", True),
+    ("h.txt", b"see %PDF-1.4 and the word obj alone\n", "text", False),
     ("a.pdf", b"%PDF-1.4\n", "pdf", False),
     ("b.pdf", b"\x00" * 20 + b"%PDF-1.4\n", "pdf", False),  # a zero lead-in: readers take it
     ("c.pdf", b"\x89\x01\x02\xff" + b"%PDF-1.4\n", "pdf", False),  # a binary lead-in too
