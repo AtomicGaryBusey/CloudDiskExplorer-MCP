@@ -91,7 +91,7 @@ D-914, D-904, D-302, D-901, D-912, D-915, D-916, D-902, D-905, D-911) and the PD
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at b5d092d2, the checkout clean at 8a16e09, its own `--basetemp`) | 1 | 7,637 passed, 0 failed, 40 skipped (exit 0) | 9 min 4 s |
 | Windows 11 x64 (a fresh worktree at 8a16e09 after `uv sync --frozen` and the cdexp test checkout at stable-20261215; porcelain empty before and after; `--basetemp` a fresh child outside AppData; both commits in the report header) | 1 | 7,589 passed, 0 failed, 88 skipped (the reasons as before, plus the uncell comparison's skip: f1a1c650 is not in b5d092d2), exit 0; 7,677 collected, as on the Mac | 30 min 2 s |
-| Windows 11 ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, a clean worktree detached at the tag after `uv sync --frozen` and a clean cdexp test checkout detached at stable-20261215, porcelain empty after; `--basetemp` a fresh child of a protected base outside AppData; both commits in the report header) | 2 | 7,592 passed, 0 failed, 85 skipped (84 as before, plus the uncell comparison), exit 0; 7,677 collected; both tags' signatures good, against its own trusted signers file | 14 min 56 s |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout at b5d092d2, back on main after; `--basetemp` absent under a 0700 parent; both commits in the report header) | 2 | 7,630 passed, 0 failed, 47 skipped (the 46 Windows- or macOS-only, and the uncell comparison), exit 0; 7,677 collected; both tags' signatures good, against an allowed_signers kept outside every checkout | 7 min 57 s |
 
 ### mcp-stable-20261214b: 3218f4d (named 2026-12-14)
