@@ -4557,6 +4557,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     tools table name it; the injection eval's FORBIDDEN holds it. Live: a real PhotoRec run through cdexp's main tree
     (skipped against a cdexp without the features). 11 mutants, all killed after one (the carve feature alone) got a
     case. Not done: a follower that re-hashes the carved files against cdexp's manifest.
+    **Off by default (owner, 2026-12-15, when naming the stable after b6b62d1):** until the Codex review of carving
+    (security-reviews 9bdccf4) answers, cdexp_carve is refused unless `CDEXP_MCP_CARVE` is exactly "1" in this
+    server's environment (CARVE_OFF), before any feature check or folder; README's variables and tools tables say so.
+    2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

@@ -17618,6 +17618,11 @@ async def cdexp_export(
 # a swap after this server's check is refused. Weaker than an export, said in the record and the result: PhotoRec writes
 # its own files and the input copy by path.
 CARVE_FEATURE, CARVE_IDENTITY_FEATURE = "carve", "carve-output-identity"
+# The owner's decision (2026-12-15, naming the stable after b6b62d1): off until the Codex review of carving answers;
+# only CDEXP_MCP_CARVE=1 in this server's environment turns it on.
+CARVE_ENV = "CDEXP_MCP_CARVE"
+CARVE_OFF = (f"carving is off on this server: the examiner turns it on with {CARVE_ENV}=1 in its environment (it "
+             "writes PhotoRec's files and a copy of the disk or volume under the export root)")
 CARVE_TYPE = re.compile(r"[a-z0-9]{1,12}")  # cdexp's own check (021329f7)
 CARVE_TYPES_MAX = 64
 CARVE_CUSTODY_NOTE = ("cdexp checked that the folder is the one this server made before carving and after PhotoRec, "
@@ -17650,13 +17655,16 @@ async def cdexp_carve(
     wait_seconds: WaitSeconds = 0,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """Carve files by their contents with PhotoRec (cdexp 521cb983+ with carve-output-identity, 021329f7+), from the
+    """Off unless the examiner set CDEXP_MCP_CARVE=1. Carve files by their contents with PhotoRec (cdexp 521cb983+ with
+    carve-output-identity, 021329f7+), from the
     whole disk or one volume, into a new folder under the export root a person configured (CDEXP_MCP_EXPORT_ROOT):
     files a file system no longer lists, found by their signatures. Refused while no root is configured, and where
     the disk's or volume's whole size, copied there first, would not fit with 1 GiB left free. Runs as a background
     job: follow it with cdexp_job_status; its rows (cdexp_job_results) give each carved file, its size, hashes and
     runs on the disk or volume. A record of the request goes to the root's provenance log. The folder is checked by
     cdexp before and after PhotoRec; PhotoRec's own files are written by path (custody_note says what that means)."""
+    if os.environ.get(CARVE_ENV, "").strip() != "1":
+        raise ToolError(CARVE_OFF)
     await _require(CARVE_FEATURE, "521cb983")
     await _require(CARVE_IDENTITY_FEATURE, "021329f7")  # without it cdexp writes by path, unchecked
     names = [t.strip().lower() for t in types or [] if t.strip()]

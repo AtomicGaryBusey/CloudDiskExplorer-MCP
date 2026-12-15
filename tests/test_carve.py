@@ -22,6 +22,11 @@ def _records(log: Path) -> list[dict]:
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
 
+@pytest.fixture(autouse=True)
+def _carving_on(monkeypatch):
+    monkeypatch.setenv(srv.CARVE_ENV, "1")
+
+
 def _cdexp(monkeypatch, features=FEATURES, size=1 << 20, volumes=None, post_error=None, answer=None):
     posted: list = []
 
@@ -164,3 +169,15 @@ async def test_a_live_carve_writes_carved_files_and_the_manifest(call, indexed_n
     assert (target / "cdexp-manifest.csv").exists() and not (target / ".cdexp-carve-input.raw").exists()
     (record,) = _records(target / export.LOG_NAME)
     assert record["record"] == "carve" and record["job"] == job["id"]
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "true", "yes"])
+async def test_off_unless_the_examiner_sets_it(call, monkeypatch, export_root, value):  # noqa: F811
+    posted = _cdexp(monkeypatch)
+    if value is None:
+        monkeypatch.delenv(srv.CARVE_ENV, raising=False)
+    else:
+        monkeypatch.setenv(srv.CARVE_ENV, value)
+    with pytest.raises(ToolFailed, match="carving is off"):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="off", folder="off")
+    assert not posted and not (export_root / "off").exists()
