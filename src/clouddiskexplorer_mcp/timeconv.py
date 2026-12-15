@@ -63,7 +63,10 @@ def convert(value: int | Decimal | float, fmt: TimeFormat) -> dict:
     else:
         seconds = int(seconds_exact.to_integral_value(rounding=ROUND_FLOOR))
         fraction = seconds_exact - seconds
-        frac_text = format(fraction.quantize(Decimal("1e-9")), "f")[2:].rstrip("0") if fraction else ""
+        # Engineering review D-904: rounded, .9999999999 became 1.000000000 and [2:] dropped the carry (a second
+        # early). Cut to nanoseconds instead, as the integer path's // does: never past the true time.
+        frac_text = (format(fraction.quantize(Decimal("1e-9"), rounding=ROUND_FLOOR), "f")[2:].rstrip("0")
+                     if fraction else "")
     when = epoch + timedelta(seconds=seconds)
     text = when.strftime("%Y-%m-%dT%H:%M:%S")
     return {"utc": text + (f".{frac_text}" if frac_text else "") + "Z"}

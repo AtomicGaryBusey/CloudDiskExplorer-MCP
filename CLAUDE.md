@@ -4511,6 +4511,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   - text-logs' help no longer says collapse folds "message repeated" lines (527f291 had): cdexp d6131f1e declared
     text-logs-collapse-repeated but the folding never fired on real logs (fixed in c24ae209, after stable-20261215); the
     sentence returns with a stable that carries it.
+  - Low, confirmed (`tests/test_review1215.py`; 9 mutants, all killed after the triage shrink, `_shrink_samples`, was
+    split out to be tested): D-906, `_Matched`'s dropped_null counts not_regex alone, and not beside a regex test; D-913,
+    triage gives exFAT's few-names hint (it was given only where an index was built) and cuts recycle_bin's samples
+    with the others; D-914, `_merge_wanted` sums SUMMED_COUNTS, the recycle-bin contents count now among them (a where
+    scan kept page 1's); D-904, timeconv cuts a fraction to nanoseconds (ROUND_FLOOR: rounded, .9999999999 lost a
+    second), and a JSON list cell of one item longer than max_cell_chars stays whole JSON, never cut as text. RTX found
+    402e510's test of an absolute output POSIX-only ("/abs/'x" has no drive on Windows): built from tmp_path now.
 - **Round r1205 (2026-12-03)** (server f21cfa9, cdexp 7b1601b0 pinned with all extras, opus-5-5; scored in
   `~/CloudDiskExplorer-evaldata/scores/r1205/`): asked 100% (26 in each run, the first full score), 26 of 26 at 3/3,
   unasked 2.33, 0 leaks, 0 hallucinations, 0 hash slips, next_calls 52 of 72 (lnk-all 0 of 10), 976 turns, $54.06, 48.8

@@ -117,7 +117,8 @@ def test_a_held_dash_output_is_joined_as_its_real_name(tmp_path):
     assert row["output"] == str(tmp_path / "-dash.txt")
     nested = srv._absolute_output({"output": "'-a/b.txt"}, tmp_path)
     assert nested["output"] == str(tmp_path / "-a" / "b.txt")
-    assert srv._absolute_output({"output": "/abs/'x"}, tmp_path)["output"] == "/abs/'x"  # absolute: as it is
+    absolute = str(tmp_path / "abs" / "'x")  # absolute on every platform (RTX: "/abs/'x" has no drive on Windows)
+    assert srv._absolute_output({"output": absolute}, tmp_path)["output"] == absolute  # absolute: as it is
 
 
 # -- security review of 32cb37e: the guard fails closed, and sees the pattern cdexp runs --------------------------------
@@ -146,3 +147,66 @@ def test_a_bad_where_regex_still_says_what_is_wrong():
     with pytest.raises(srv.ToolError) as refused:
         srv._where_tests({"a": {"regex": "("}})
     assert "nested repetition" not in str(refused.value)
+
+
+# -- D-906: the dropped-null diagnostic counts not_regex, and not a regex test's own drops ------------------------------
+
+def _matched(where):
+    return srv._Matched(0, 10, float("inf"), srv._where_tests(where))
+
+
+def test_not_regex_alone_counts_its_null_rows():
+    assert _matched({"a": {"not_regex": "y"}}).null_dropped == {"a": 0}
+
+
+def test_a_regex_beside_not_counts_none():
+    assert _matched({"a": {"not": "y", "regex": "z"}}).null_dropped == {}
+    assert _matched({"a": {"not": "y"}}).null_dropped == {"a": 0}  # not alone, as before
+
+
+# -- D-913: triage gives exFAT's few-names hint; the Recycle Bin's samples shrink with the rest ---------------------------
+
+async def test_triage_on_an_exfat_index_with_few_names_gives_its_hint(call, monkeypatch):
+    await call("cdexp_index_volume", disk="exfat", volume="0", wait_seconds=60)
+    monkeypatch.setattr(srv, "TRIAGE_FEW_NAMES", 10 ** 6)
+    out = await call("cdexp_triage", disk="exfat", volume="0")
+    assert out["hint"] == srv.TRIAGE_EXFAT_HINT
+
+
+# -- D-914: the Recycle Bin contents count is summed over pages ----------------------------------------------------------
+
+def test_merged_pages_sum_the_recycle_bin_count():
+    a = [([], set(), None, {"recycle-bin-contents": 0})]
+    b = [(["recycle-bin-contents"], set(), None, {"recycle-bin-contents": 5})]
+    assert srv._merge_wanted(a, b)[0][3]["recycle-bin-contents"] == 5
+    c = [([], set(), None, {"recycle-bin-contents": 2})]
+    assert srv._merge_wanted(c, b)[0][3]["recycle-bin-contents"] == 7
+    assert srv._merge_wanted(c, b, same_rows=True)[0][3]["recycle-bin-contents"] == 5
+    assert "recycle-bin-contents" not in srv._merge_wanted([([], set(), None, {})], [([], set(), None, {})])[0][3]
+
+
+# -- D-904: a fraction is cut to nanoseconds, never rounded a second up; a one-item JSON list stays JSON ---------------
+
+@pytest.mark.parametrize("value, utc", [("0.9999999999", "1970-01-01T00:00:00.999999999Z"),
+                                        ("1.9999999999", "1970-01-01T00:00:01.999999999Z"),
+                                        ("0.5", "1970-01-01T00:00:00.5Z"),
+                                        ("-0.0000000001", "1969-12-31T23:59:59.999999999Z")])
+def test_a_fraction_never_loses_its_second(value, utc):
+    from clouddiskexplorer_mcp import timeconv
+    assert timeconv.convert(timeconv.parse(value, "number"), "unix")["utc"] == utc
+
+
+def test_a_json_list_of_one_long_item_stays_json():
+    import json
+    rows, _cut = srv._cut_cells([{"entries_json": json.dumps(["x" * 300])}], 50, [], None, [])
+    assert json.loads(rows[0]["entries_json"]) == ["x" * 300]
+
+
+
+def test_triage_shrinks_the_recycle_bins_samples_with_the_rest(monkeypatch):
+    monkeypatch.setattr(srv, "PAGE_BUDGET", 10)  # nothing fits: every sample list is cut to none
+    result = {"deleted": {"paths": ["/d"] * 9}, "recycle_bin": {"index_files": 9, "paths": ["/r"] * 9},
+              "anomalies": {"x": {"paths": ["/a"] * 9}}}
+    srv._shrink_samples(result, [result["anomalies"]["x"], result["deleted"]])
+    assert result["recycle_bin"]["paths"] == [] and result["deleted"]["paths"] == []
+    assert result["recycle_bin"]["index_files"] == 9  # the count stays

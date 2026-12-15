@@ -4752,6 +4752,10 @@ def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = N
     return out
 
 
+# The counts a why quotes, each of a page's rows: summed over pages (the larger for pages that can be the same rows).
+SUMMED_COUNTS = ("search-index-recovered", "search-index-indexed-rows", "recycle-bin-contents")
+
+
 def _merge_wanted(a: Wanted, b: Wanted, same_rows: bool = False) -> Wanted:
     """Two pages' wanted, as one: whys in WHY_ORDER, elsewhere joined, recovered messages summed (or, for rows that
     can be the same ones, the larger count)."""
@@ -4760,7 +4764,9 @@ def _merge_wanted(a: Wanted, b: Wanted, same_rows: bool = False) -> Wanted:
     for (wa, ea, place, ca), (wb, eb, _, cb) in zip(a, b):
         whys = sorted(dict.fromkeys(wa + wb), key=lambda w: order.get(w, len(order)))
         counts = dict(ca)
-        for key in ("search-index-recovered", "search-index-indexed-rows"):
+        for key in SUMMED_COUNTS:  # review D-914: the recycle-bin contents count was page 1's alone
+            if key not in ca and key not in cb:
+                continue
             n_a, n_b = ca.get(key, 0), cb.get(key, 0)
             counts[key] = max(n_a, n_b) if same_rows else n_a + n_b
         out.append((whys, ea | eb, place, counts))
@@ -12739,10 +12745,10 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
         pass
     # An empty or nearly empty FAT index is where a reformat shows: say so first, not only in suggested_analyses.
     hint: dict[str, str] = {}
-    if fs_type == "fat":
+    if fs_type in ("fat", "exfat"):  # review D-913: exFAT's hint was given only where its index was built
         every, _ = await client.get(*segments, params={"pattern": "*"})
         if sum(1 for r in every if not r.get("stream")) < TRIAGE_FEW_NAMES:
-            hint["hint"] = await _fat_lost(TRIAGE_FAT_HINT)
+            hint["hint"] = await _fat_lost(TRIAGE_FAT_HINT) if fs_type == "fat" else TRIAGE_EXFAT_HINT
     # Round 25: sticky-notes was listed here and never run. Where the index has the file a kind reads, the exact call.
     named: list[Any] = []
     if fs_type == "ntfs":
@@ -12793,14 +12799,19 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
     if waiting_seen.get():  # backlog item 29: set by cdexp_triage; a check here met a source_waiting answer
         result = {"_untrusted": UNTRUSTED, "checks_waiting": True, "checks_waiting_note": TRIAGE_WAITING_NOTE,
                   **result}
-    # Long paths: fewer samples until the result fits a page.
+    _shrink_samples(result, [*anomalies.values(), deleted])
+    return result
+
+
+def _shrink_samples(result: dict[str, Any], entries: list[dict[str, Any]]) -> None:
+    """Long paths: fewer samples until the triage result fits a page. Engineering review D-913: the Recycle Bin's
+    samples (fixed at TRIAGE_SAMPLES) are cut with the others."""
     for keep in (TRIAGE_SAMPLES, 3, 0):
-        for entry in [*anomalies.values(), deleted]:
+        for entry in [*entries, result.get("recycle_bin") or {}]:
             if "paths" in entry:
                 entry["paths"] = entry["paths"][:keep]
         if _size(result) <= PAGE_BUDGET:
             break
-    return result
 
 
 TRIAGE_NTFS = [
@@ -23432,8 +23443,10 @@ def _cut_cells(rows: list[Any], most: int, whole: list[int] | None = None, full:
                 elif trimmed is not None and lists is not None and trimmed[1] < trimmed[2]:
                     value, cut = trimmed[0], cut + 1
                     lists.append({"row": at, "column": str(key), "kept": trimmed[1], "of": trimmed[2]})
-                elif trimmed is not None and lists is not None and len(trimmed[0]) <= most:
-                    value = trimmed[0]  # every item kept: only written compactly, nothing cut
+                elif trimmed is not None and lists is not None:
+                    # Every item kept: only written compactly, nothing cut. Engineering review D-904: where even that
+                    # is over most (one item longer than it), the list stays whole, still JSON, never cut as text.
+                    value = trimmed[0]
                 elif str(key) == "http" and (http := _cut_http(value, most)) is not None:
                     value, cut = http, cut + ('"preview_cut":true' in http)  # no preview: nothing cut
                 elif _url_column(key) and (url := _cut_url(value, most)) is not None:
@@ -23678,9 +23691,10 @@ class _Matched:
         self.null_dropped = {k: 0 for k, t in where.items()
                              if isinstance(t, WhereTest)
                              and (t.not_ is not None or t.not_prefix is not None or t.not_in is not None
-                                  or t.not_contains is not None)
+                                  or t.not_contains is not None or t.not_regex is not None)  # review D-906
                              and t.exists is None and all(v is None for v in (t.eq, t.in_, t.gte, t.gt, t.lte,
-                                                                              t.lt, t.prefix, t.contains, t.any_))}
+                                                                              t.lt, t.prefix, t.contains, t.any_,
+                                                                              t.regex))}
         # Round 22: {"reasons": {"not": "BASIC_INFO_CHANGE | CLOSE"}} on a list column. Columns given a text test
         # (not, prefix, not_prefix, eq, in, not_in, or a plain string holding | or a comma), and those of them whose
         # cells read were lists: such a test reads the list as its JSON text.
