@@ -94,7 +94,7 @@ changes") is open; its MCP item (the request logged before the POST) is fixed in
 | macOS (this Mac, cdexp pinned at b94497f7, the checkout clean at 94bea7d, its own `--basetemp`) | 1 | 7,730 passed, 0 failed, 39 skipped (exit 0) | 7 min 26 s |
 | Windows 11 x64 (a fresh worktree at 94bea7d after `uv sync --frozen` and the cdexp test checkout at stable-20261215b, its signature good; porcelain empty before and after; `--basetemp` a fresh child outside AppData; both commits in the report header) | 1 | 7,682 passed, 0 failed, 87 skipped (one fewer than before: the uncell comparison runs; test_carve's 23 all ran, its live PhotoRec test too), exit 0; 7,769 collected, as on the Mac | 30 min 5 s |
 | Windows 11 ARM64 | 2 | (pending: the laptop is powered down) | |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout at b94497f7, back on main after; `--basetemp` absent under a 0700 parent; both commits in the report header) | 2 | 7,723 passed, 0 failed, 46 skipped (all Windows- or macOS-only), exit 0; 7,769 collected; test_carve's 23 all ran (PhotoRec 7.1 on the path); both tags' signatures good | 8 min 8 s |
 
 ### mcp-stable-20261215: 8a16e09 (named 2026-12-15)
 
