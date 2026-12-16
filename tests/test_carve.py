@@ -70,11 +70,13 @@ async def test_carve_makes_a_private_folder_logs_and_sends_the_identity(call, mo
                     "output_identity": {"device": str(st.st_dev), "inode": str(st.st_ino)}}
     assert out["folder"] == str(target) and out["custody_note"] == srv.CARVE_CUSTODY_NOTE
     folder_log, root_log = target / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME
-    (record,) = _records(folder_log)
-    assert _records(root_log) == [record]
-    assert record["record"] == "carve" and record["job"] == out["job"]["id"] and record["purpose"] == "pictures in free space"
-    assert record["requested"] == {"disk": "pc", "volume": "1", "types": ["jpg", "pdf"], "free_only": True}
-    assert record["folder_held_by_cdexp"] is True and record["custody_note"] == srv.CARVE_CUSTODY_NOTE
+    request, started = _records(folder_log)
+    assert _records(root_log) == [request, started]
+    # The Codex review (item 3): the request first, before cdexp was asked; then the job.
+    assert request["record"] == "carve_request" and request["purpose"] == "pictures in free space"
+    assert request["requested"] == {"disk": "pc", "volume": "1", "types": ["jpg", "pdf"], "free_only": True}
+    assert request["folder_held_by_cdexp"] is True and request["custody_note"] == srv.CARVE_CUSTODY_NOTE
+    assert started["record"] == "carve" and started["job"] == out["job"]["id"] and started["folder"] == str(target)
     if os.name != "nt":
         assert (st.st_mode & 0o777) == 0o700
 
@@ -129,9 +131,10 @@ async def test_a_refusal_or_an_unknown_outcome_is_logged(call, monkeypatch, expo
     _cdexp(monkeypatch, post_error=error)
     with pytest.raises(ToolFailed) as raised:
         await call("cdexp_carve", disk="pc", volume="1", purpose="refused", folder="r")
-    (entry,) = _records(export_root / export.PRIVATE / export.LOG_NAME)
+    request, entry = _records(export_root / export.PRIVATE / export.LOG_NAME)
+    assert request["record"] == "carve_request"  # recorded before the POST
     assert entry["record"] == record and "/secret/path" not in json.dumps(entry)
-    assert _records(export_root / "r" / export.LOG_NAME) == [entry]  # through the held folder
+    assert _records(export_root / "r" / export.LOG_NAME) == [request, entry]  # through the held folder
     if record == "carve_refused":
         assert entry["no_carve_bytes_written"] is True and entry["reason"] == "output_changed"
     else:
@@ -142,7 +145,8 @@ async def test_an_answer_with_no_job_is_unconfirmed(call, monkeypatch, export_ro
     _cdexp(monkeypatch, answer={"nothing": 1})
     with pytest.raises(ToolFailed, match="did not start a carve job"):
         await call("cdexp_carve", disk="pc", volume="1", purpose="no job", folder="nojob")
-    (entry,) = _records(export_root / export.PRIVATE / export.LOG_NAME)
+    request, entry = _records(export_root / export.PRIVATE / export.LOG_NAME)
+    assert request["record"] == "carve_request"
     assert entry["record"] == "carve_unconfirmed" and entry["reason"] == "bad_response"
 
 
@@ -167,8 +171,8 @@ async def test_a_live_carve_writes_carved_files_and_the_manifest(call, indexed_n
     assert job["status"] == "done", job
     target = export_root / "live"
     assert (target / "cdexp-manifest.csv").exists() and not (target / ".cdexp-carve-input.raw").exists()
-    (record,) = _records(target / export.LOG_NAME)
-    assert record["record"] == "carve" and record["job"] == job["id"]
+    request, record = _records(target / export.LOG_NAME)
+    assert request["record"] == "carve_request" and record["record"] == "carve" and record["job"] == job["id"]
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "true", "yes"])
@@ -181,3 +185,15 @@ async def test_off_unless_the_examiner_sets_it(call, monkeypatch, export_root, v
     with pytest.raises(ToolFailed, match="carving is off"):
         await call("cdexp_carve", disk="pc", volume="1", purpose="off", folder="off")
     assert not posted and not (export_root / "off").exists()
+
+
+async def test_a_request_that_cannot_be_recorded_is_not_sent(call, monkeypatch, export_root):  # noqa: F811
+    posted = _cdexp(monkeypatch)
+
+    def failing(_logs, _records):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(export, "append", failing)
+    with pytest.raises(ToolFailed, match="the carve request was not sent"):
+        await call("cdexp_carve", disk="pc", volume="1", purpose="log full", folder="full")
+    assert not posted

@@ -4561,6 +4561,15 @@ before relying on it. When it was created, it matched an independent `ast` count
     (security-reviews 9bdccf4) answers, cdexp_carve is refused unless `CDEXP_MCP_CARVE` is exactly "1" in this
     server's environment (CARVE_OFF), before any feature check or folder; README's variables and tools tables say so.
     2 mutants, both killed.
+    **The Codex review of carving (2026-12-15, security-reviews 20261215T2337Z, "needs changes"; its MCP item 3,
+    checked against the code: the request had been logged only after cdexp answered):** a `carve_request` record (the
+    whole request: purpose, requested, folder, custody_note, image, volume, versions, examiner) goes to both logs
+    before the POST, the folder's through the held folder; one that cannot be logged is not sent. After the POST, a
+    short `carve` record (the job and the folder), or carve_refused or carve_unconfirmed. Not done: the job's terminal
+    status in the logs (no carve follower yet). The review's other items are cdexp's (cancellation during PhotoRec,
+    free space failing closed with an output cap, disk-level free_only refused before the anchor opens) or the owner's
+    (the custody promise: a private staging folder ingested through the held folder, or the by-path limit stated at the
+    private-root and different-account boundary). 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

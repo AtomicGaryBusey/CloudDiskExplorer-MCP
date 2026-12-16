@@ -17727,6 +17727,18 @@ async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: di
     body = {"out": str(target), "output_identity": {"device": str(identity[0]), "inode": str(identity[1])},
             **({"types": ",".join(names)} if names else {}), **({"free_only": True} if free_only else {})}
     route = ("disks", disk, "volumes", volume, "analysis", "carve") if volume else ("disks", disk, "analysis", "carve")
+    # The Codex review of carving (2026-12-15, item 3): the request is recorded in both logs before cdexp is asked, so
+    # a lost answer or a crash of this server after the POST still leaves it; the job's ID, or the outcome, follows.
+    # A request that cannot be recorded is not sent (nothing written yet but the folder and its log).
+    unrecorded = await logged({
+        "record": "carve_request", "at": _utc_now(), "purpose": purpose, "requested": requested,
+        "folder": str(target), "folder_held_by_cdexp": True, "custody_note": CARVE_CUSTODY_NOTE,
+        "disk_source": sources.get(disk), "image": _image_header(disk, disk_info), "volume": volume_info,
+        "cdexp_version": info.get("version"),
+        "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
+        "examiner": {"host": platform.node(), "account": getpass.getuser()}})
+    if unrecorded:
+        raise ToolError(f"the carve request was not sent{unrecorded}")
     try:
         started = await _with_job(await client.post(*route, body=body))
     except CdexpApiError as exc:
@@ -17745,13 +17757,7 @@ async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: di
         raise ToolError("cdexp did not start a carve job: cdexp_list_jobs shows it if it did" + await logged(
             {"record": "carve_unconfirmed", "at": _utc_now(), "purpose": purpose, "requested": requested,
              "folder": str(target), "reason": "bad_response", "write_state": "unknown", "carve_may_be_running": True}))
-    unlogged = await logged({
-        "record": "carve", "job": job["id"], "started_at": _utc_now(), "purpose": purpose, "requested": requested,
-        "folder": str(target), "folder_held_by_cdexp": True, "custody_note": CARVE_CUSTODY_NOTE,
-        "disk_source": sources.get(disk), "image": _image_header(disk, disk_info), "volume": volume_info,
-        "cdexp_version": info.get("version"),
-        "mcp_server": f"clouddiskexplorer-mcp {importlib.metadata.version('clouddiskexplorer-mcp')}",
-        "examiner": {"host": platform.node(), "account": getpass.getuser()}})
+    unlogged = await logged({"record": "carve", "job": job["id"], "started_at": _utc_now(), "folder": str(target)})
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx),
                               "folder": str(target), "provenance_logs": [str(own), str(everything)],
                               "custody_note": CARVE_CUSTODY_NOTE, **_cloud_note(base)}
