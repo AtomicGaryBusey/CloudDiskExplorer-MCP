@@ -96,6 +96,22 @@ changes") is open; its MCP item (the request logged before the POST) is fixed in
 | Windows 11 ARM64 | 2 | (pending: the laptop is powered down) | |
 | Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout at b94497f7, back on main after; `--basetemp` absent under a 0700 parent; both commits in the report header) | 2 | 7,723 passed, 0 failed, 46 skipped (all Windows- or macOS-only), exit 0; 7,769 collected; test_carve's 23 all ran (PhotoRec 7.1 on the path); both tags' signatures good | 8 min 8 s |
 
+Deployed: macOS (this Mac's own registration, the owner's pop-up here; from the 20261215 pair): both tags good against
+this repository's release/allowed_signers; no newer stable tag; no lock change since the last pair; both checkouts clean
+before and after; the old servers (two and a cdexp gui) stopped by their executable's path, none left; cdexp-stable from
+the lock with hashes (binary wheels only), pip check clean, 0.1.1.dev0+gb94497f7; mcp-stable `uv sync --frozen`;
+registration unchanged, Connected; doctor exit 0 (22 ok, 2 missing: unrar, OpenZFS's dRAID maps; 1 warning: 18.3 GiB
+free under the cache); server_info cdexp b94497f7 and mcp_server {tag mcp-stable-20261215b, commit 94bea7d0, dirty
+false}, from the server the client started again on its next call. No export check (export is off here).
+Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no lock change; cdexp 0.1.1.dev0+gb94497f7, both
+checkouts clean; doctor 25 ok, 0 missing, 0 warnings; one server process after a restart by pkill; server_info cdexp
+b94497f7 and mcp_server {tag mcp-stable-20261215b, commit 94bea7d0, dirty false}; an export from the ext4 fixture
+verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
+Windows 11 x64 (the owner's pop-up there): both tags good; the 4 live server processes stopped by executable path, none
+left; cdexp-stable from the lock with hashes, no debris, 0.1.1.dev0+gb94497f7; mcp-stable `uv sync --frozen`; the first
+cdexp_server_info call after both installs started the server on the new pair (no `/mcp`), Connected; doctor exit 0
+(23 ok, 2 missing, 0 warnings); an export verified, 1 of 1 (the same SHA-256 as earlier deploys).
+
 ### mcp-stable-20261215: 8a16e09 (named 2026-12-15)
 
 cdexp: `stable-20261215` (b5d092d2f50ec0548a70d7d8cbe32801912ad555, tag object 931cd76b): round r1215's cdexp answers
