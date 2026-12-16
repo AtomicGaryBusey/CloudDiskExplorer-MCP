@@ -77,6 +77,25 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261215b: 94bea7d (named 2026-12-15)
+
+cdexp: `stable-20261215b` (b94497f7a18edc7c148c8328a693f61e855dd274, tag object f49503f7): its round r1216 work (the
+continuation times, zone labels, clock verdicts, visits_once, the WebCache copies, the mail store index, the Recycle
+Bin note, carving with output_identity) and the review fixes since stable-20261215. Since mcp-stable-20261215: round
+r1216's server items (column names, max_cell_chars per column, ready calls, the mail message cut, unpaired USB volumes,
+XP settings searches, where_range_seen, the inner image's index calls, and the rest), the adoptions of those cdexp
+changes, the deleted marker on find and ls, and `cdexp_carve`. **Carving is off in this pair:** refused unless the
+examiner sets `CDEXP_MCP_CARVE=1`, since the Codex review of carving (security-reviews 20261215T2337Z, "needs
+changes") is open; its MCP item (the request logged before the POST) is fixed in this commit and relayed for checking
+(1dbf750); its other items are cdexp's or the owner's.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at b94497f7, the checkout clean at 94bea7d, its own `--basetemp`) | 1 | 7,730 passed, 0 failed, 39 skipped (exit 0) | 7 min 26 s |
+| Windows 11 x64 (a fresh worktree at 94bea7d after `uv sync --frozen` and the cdexp test checkout at stable-20261215b, its signature good; porcelain empty before and after; `--basetemp` a fresh child outside AppData; both commits in the report header) | 1 | 7,682 passed, 0 failed, 87 skipped (one fewer than before: the uncell comparison runs; test_carve's 23 all ran, its live PhotoRec test too), exit 0; 7,769 collected, as on the Mac | 30 min 5 s |
+| Windows 11 ARM64 | 2 | (pending: the laptop is powered down) | |
+| Linux ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261215: 8a16e09 (named 2026-12-15)
 
 cdexp: `stable-20261215` (b5d092d2f50ec0548a70d7d8cbe32801912ad555, tag object 931cd76b): round r1215's cdexp answers
