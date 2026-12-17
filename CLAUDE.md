@@ -4570,6 +4570,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     free space failing closed with an output cap, disk-level free_only refused before the anchor opens) or the owner's
     (the custody promise: a private staging folder ingested through the held folder, or the by-path limit stated at the
     private-root and different-account boundary). 2 mutants, both killed.
+    **Item 3 closed (Codex's staging review addendum, 2026-12-17, rechecked at 94bea7d), with these limits stated:** the
+    two appends of carve_request (the folder's log, then the root's) are sequential, so where the second fails the
+    request stays in the first alone (the call is refused, nothing sent); the outcome record after the POST is best
+    effort (a failure is said in the result as provenance_error, never retried); the job's terminal status is not yet
+    logged. cdexp fc063e96 (staging privacy failing closed, failed copies removed, leftovers reported) applies to this
+    path, which goes through the GUI API.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
