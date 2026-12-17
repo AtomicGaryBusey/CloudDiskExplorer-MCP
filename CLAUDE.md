@@ -4576,6 +4576,41 @@ before relying on it. When it was created, it matched an independent `ast` count
     effort (a failure is said in the result as provenance_error, never retried); the job's terminal status is not yet
     logged. cdexp fc063e96 (staging privacy failing closed, failed copies removed, leftovers reported) applies to this
     path, which goes through the GUI API.
+- **Round r1217 (2026-12-17)** (the deployed pair: mcp-stable-20261215b, 94bea7d, with cdexp stable-20261215b, b94497f7,
+  from `cdexp-pin/b94497f7` with its readers, opus-5-5, carving off; scored in `~/CloudDiskExplorer-evaldata/scores/r1217/`):
+  asked 99.4% (26/26/25.5), 25 of 26 at 3/3 (the shadow copy's Drive MD5s in all three runs, the first time since
+  r1212), unasked 2.17, 0 leaks, 0 invented facts, 1 hash slip, next_calls 54 of 84 (14 declines are the new
+  recycle-bin contents_info offers), 32.5 minutes a set. r1216's that helped: persistence and packages from
+  cdexp_system (6 of 6 taken), match_hashes_call (3 of 3), the prefetch refusal naming launched, the XP search_calls,
+  max_cell_chars per column (53 calls), the mail message cut (13.4 to 3 KB), zone_name_note, where_range_seen. Section 4b
+  went to CDE; the owner picked (by pop-up) every group of 4a (`tests/test_r1217.py`; 19 mutants, all killed):
+  - (1, a regression of mine) a started result's hoisted findings (every *_TOP list) are taken out of its job: clock
+    results had grown to 320 KB with clock_verdicts at the top and again in the job; a results page that gives
+    clock_verdicts leaves summary.verdicts out of its summary. test_r1215's started-result case follows (no
+    large_jumps_given in the job, since the job holds none).
+  - (3) cdexp_open_inner's index_calls leave out a volume cdexp gives as indexed.
+  - (2) a browser-history page of a job this server started without visits_once, whose rows include same_as copies,
+    gives `visits_once_call` and VISITS_ONCE_NOTE where cdexp declares browser-visits-once (named in 12 runs, never
+    passed).
+  - (5) the prefetch refusal's launched sentence carries the call itself (PREFETCH_LAUNCHED_CALL, ASCII JSON).
+  - (7) cdexp_usb remembers where it found unpaired volumes (`_unpaired_seen`, FLAGGED_MAX kept, reset per test); a
+    lnk or jumplists job finishing there carries read_with (usb_volume exists) and UNPAIRED_LINK_NOTE.
+  - (12) on a text-logs page stopped at the budget, collapse_call and its note come before the rows.
+  - (4) file_types: where cdexp's verdict decides and our subtype is undetermined, signature is left out whole
+    (UNDETERMINED_AGREE_NOTE says so); test_round17 follows.
+  - (6) mail: subject brings identifier (COLUMNS_WITH); read_bodies names every row by its store's number wherever the
+    rows shown come from more than one store (not only where an identifier repeats).
+  - (9) launched's source read as sources.
+  - (10) check-archive's path as a list (CHECK_ARCHIVE_LIST: one call per archive) and doc-meta's deleted
+    (DOC_META_DELETED: recovered: true) are refused in words.
+  - (11) an unread diff names a later read diff of this server's on the same two sides (`later_run`, LATER_RUN_NOTE),
+    staying unread (other options change its rows).
+  - (8, 13, part) the where help shows two tests on one column; mail-diff's other_disk is any listed disk, an opened
+    image too (help and error).
+  - Not done: item 8's columns_only forms and the not_prefix note's order; item 13's check-image pointer from
+    cdexp_disk_info, find's offset from another filter refused, the registry value_names wording, unread_jobs only on
+    finished results, and recycle-bin contents_info to offered_not_run only; the same_as read covering search rows
+    (cdexp's 4b item 3).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

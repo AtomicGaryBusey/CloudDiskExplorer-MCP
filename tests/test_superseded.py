@@ -327,3 +327,21 @@ def test_large_jumps_naming_every_row_count_as_read(jumps, rows, left_out, read)
     other["id"] = "1-6"
     srv._shown(other)
     assert not srv._results_read.get("1-6")
+
+
+# -- round r1217, item 11: an unread diff names a later read diff of the same sides --------------------------------
+
+async def test_an_unread_diff_names_a_later_read_diff_of_the_same_sides(call, monkeypatch):
+    _generation(monkeypatch)
+    sides = {"other_disk": "old", "other_volume": "2"}
+    _ran(1, dict(sides), kind="diff")
+    _ran(2, {**sides, "deleted": "include"}, kind="diff")  # the same sides, other options: read
+    _ran(3, {"other_disk": "new", "other_volume": "2"}, kind="diff")  # other sides: read
+    _ran(4, dict(sides), kind="diff")  # the same sides, later, not read
+    for n in (2, 3):
+        srv._results_read[f"1-{n}"] = True
+    _jobs_listed(monkeypatch, [_job(n, kind="diff") for n in (1, 2, 3, 4)])
+    out = await call("cdexp_flagged")
+    later = {i["job_id"]: i.get("later_run") for i in out["unread"]}
+    assert later == {"1-1": ["1-2"], "1-4": None}
+    assert out["later_run_note"] == srv.LATER_RUN_NOTE

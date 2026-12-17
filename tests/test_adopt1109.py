@@ -123,7 +123,7 @@ async def test_mail_diff_needs_its_feature_and_a_saved_other_disk(call, monkeypa
     _features(monkeypatch, ["mail-diff"])
     for options, words in (({"other_volume": "2"}, "mail-diff needs other_disk and other_volume"),
                            ({"other_disk": "old"}, "mail-diff needs other_disk and other_volume"),
-                           ({"other_disk": "https://x/y.vhd", "other_volume": "2"}, "other_disk must be a saved"),
+                           ({"other_disk": "https://x/y.vhd", "other_volume": "2"}, "other_disk must be a disk name"),
                            ({"other_disk": "old", "other_volume": "2", "hash": True}, "does not take hash")):
         with pytest.raises(ToolFailed, match=words):
             await _run(call, "mail-diff", options)

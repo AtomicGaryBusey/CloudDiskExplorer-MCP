@@ -290,8 +290,8 @@ async def test_file_types_agree_is_null_when_our_subtype_is_undetermined(call, m
     monkeypatch.setattr(srv, "_sniff", sniff)
     item, = (await call("cdexp_file_types", disk="meta", volume="0", items=[{"path": "/budget.xls"}]))["items"]
     assert item["file_type"] == "doc"
-    if undetermined:  # round r1216, item 8: no second verdict beside cdexp's
-        assert item["signature"] == {"type": "ole", "undetermined": "directory past 1 MiB"}
+    if undetermined:  # round r1216, item 8, and r1217, item 4: no second verdict beside cdexp's, not even trimmed
+        assert "signature" not in item
         assert item["agree"] is None and item["agree_note"] == srv.UNDETERMINED_AGREE_NOTE
         assert "prefer cdexp's file_type" in srv.UNDETERMINED_AGREE_NOTE
     else:  # a decided subtype is a verdict: the two disagree

@@ -151,7 +151,7 @@ async def test_analysis_runs_and_pages(call, indexed_ntfs):
     ("check-disk", None, {"extract": "/tmp/x"}, "does not take extract"),
     ("collect", "0", {}, "only dry_run: true"),
     ("journal", "0", {"rules": "/etc/passwd"}, 'only "default"'),
-    ("diff", "0", {"other_disk": "https://example.com/x.vhd", "other_volume": "0"}, "saved disk name"),
+    ("diff", "0", {"other_disk": "https://example.com/x.vhd", "other_volume": "0"}, "a saved disk, or one opened"),
     ("check-times", "0", {"history": True, "also": ["/cases/other.img"]}, "saved disk name"),
     ("pageranges", "0", {}, "disk-level"),
     ("journal", None, {}, "needs a volume"),

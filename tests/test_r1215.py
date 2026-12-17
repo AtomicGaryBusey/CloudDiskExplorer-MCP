@@ -67,7 +67,8 @@ async def test_run_analysis_counts_its_jobs_copy(call, monkeypatch):
     monkeypatch.setattr(srv, "_unread_jobs", nothing)
     out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="clock-changes")
     assert out["large_jumps"] == jumps
-    assert "large_jumps" not in out["job"] and out["job"]["large_jumps_given"] == 1
+    # Round r1217, item 1: a hoisted finding is taken out of the job, so the job carries neither it nor a count of it.
+    assert "large_jumps" not in out["job"] and "large_jumps_given" not in out["job"]
     keys = list(out)
     assert keys.index("jump_programs") < keys.index("large_jumps") < keys.index("job")  # hoisted, leading
 
@@ -438,7 +439,7 @@ async def test_dropped_null_leads_a_where_page(call, monkeypatch):
 
 def test_doc_meta_names_its_options_types():
     with pytest.raises(srv.ToolError, match=r"by_content \(true or false\).*preview \(characters, 1 to 65536\)"):
-        srv._check_options("doc-meta", {"deleted": True}, set())
+        srv._check_options("doc-meta", {"bogus": True}, set())  # deleted has its own refusal (r1217, item 10)
     assert set(srv.OPTION_TYPES["doc-meta"]) == set(srv.ANALYSIS_OPTIONS["doc-meta"])
 
 

@@ -1,0 +1,211 @@
+"""Round r1217's server items (section 4a of scores/r1217): the clock verdicts' double copy, index_calls, ready calls,
+mail and file_types, where and the small items."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import ToolFailed  # noqa: F401
+from test_r1212 import _clock_job
+
+import clouddiskexplorer_mcp.server as srv
+
+VERDICTS = ["times between 2019-01-01T00:00:00Z and 2019-01-02T00:00:00Z were written on a clock 18002 s fast"]
+
+
+# -- item 1: the clock verdicts once, never beside a copy -----------------------------------------------------------
+
+async def test_the_results_page_leaves_cdexps_copy_out(call, monkeypatch):
+    _clock_job(monkeypatch, {"verdicts": VERDICTS, "notes": ["n"]})
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert page["clock_verdicts"] == VERDICTS
+    assert "verdicts" not in (page.get("summary") or {}) and "verdicts" not in str(page.get("summary"))
+
+
+async def test_a_started_result_gives_each_hoisted_finding_once(call, monkeypatch):
+    async def waited(job, *_a):
+        return {**job, "status": "done"}, 0.0
+
+    async def finished(job, shown=True):
+        return {**job, **srv._clock_windows("clock-changes", {"verdicts": VERDICTS})}
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    from test_round22 import NEW, _runs
+    _runs(monkeypatch, 1 << 20, [*NEW, "clock-changes"])
+    monkeypatch.setattr(srv, "_waited", waited)
+    monkeypatch.setattr(srv, "_finished", finished)
+    monkeypatch.setattr(srv, "_unread_jobs", nothing)
+    out = await call("cdexp_run_analysis", disk="meta", volume="0", kind="clock-changes")
+    assert out["clock_verdicts"] == VERDICTS and "clock_verdicts" not in out["job"]
+    assert "affected_windows_note" not in out["job"]
+    assert str(out).count(VERDICTS[0]) == 1
+
+
+# -- item 3: index_calls only for volumes not yet indexed --------------------------------------------------------
+
+async def test_index_calls_leave_out_a_volume_already_indexed(call, monkeypatch):
+    from test_round26 import _features
+
+    async def post(*segments, body=None):
+        return {"name": "inner-1", "volumes": [{"label": "0", "fs_type": "ntfs", "indexed": True},
+                                               {"label": "1", "fs_type": "ntfs", "indexed": False},
+                                               {"label": "2", "fs_type": "fat"}]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["open-inner"])
+    out = await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/vm.zip")
+    assert [c["arguments"]["volume"] for c in out["index_calls"]] == ["1", "2"]
+
+
+async def test_no_index_calls_where_every_volume_is_indexed(call, monkeypatch):
+    from test_round26 import _features
+
+    async def post(*segments, body=None):
+        return {"name": "inner-1", "volumes": [{"label": "0", "fs_type": "ntfs", "indexed": True}]}
+
+    monkeypatch.setattr(srv.client, "post", post)
+    _features(monkeypatch, ["open-inner"])
+    assert "index_calls" not in await call("cdexp_open_inner", disk="case", volume="0", path="/evidence/vm.zip")
+
+
+# -- item 2: a page of copies gives the visits_once call ------------------------------------------------------------
+
+@pytest.mark.parametrize("options, features, offered", [
+    ({}, ["browser-history", "browser-visits-once"], True),
+    ({"visits_once": True}, ["browser-history", "browser-visits-once"], False),
+    ({}, ["browser-history"], False),
+])
+async def test_copies_on_a_page_offer_visits_once(call, monkeypatch, options, features, offered):
+    from test_r1110 import _job
+    rows = [{"url": "http://a", "same_as": "/W/index.dat (History)"}, {"url": "http://b"}]
+    _job(monkeypatch, rows, "browser-history", features)
+    monkeypatch.setattr(srv, "_runs", {})
+    srv._remember_run("1-1", "pc", "2", "browser-history", options)
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert ("visits_once_call" in out) is offered
+    if offered:
+        assert out["visits_once_call"]["arguments"]["options"] == {"visits_once": True}
+        assert out["visits_once_note"].startswith("1 row(s) shown are copies")
+
+
+# -- item 5: the prefetch refusal carries the launched call ----------------------------------------------------------
+
+async def test_the_prefetch_refusal_gives_the_launched_call(call, monkeypatch):
+    import json
+    from test_round22 import NEW, _runs
+    _runs(monkeypatch, 64 << 30, [*NEW, "launched"], 300)
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_run_analysis", disk="meta", volume="0", kind="prefetch")
+    text = str(refused.value)
+    want = json.dumps({"tool": "cdexp_run_analysis", "arguments": {"disk": "meta", "volume": "0", "kind": "launched"}})
+    assert want in text and text.index(want) < text.index("The Prefetch folder holds")
+
+
+# -- item 7: a lnk job finishing where cdexp_usb found unpaired volumes carries the read ----------------------------
+
+@pytest.mark.parametrize("analysis, first", [("lnk", "lnk"), ("jumplists", "jumplist")])
+async def test_a_finished_link_job_carries_the_unpaired_read(monkeypatch, analysis, first):
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+    _job26(monkeypatch, [{"lnk": "/a.lnk", "usb_volume": "STICK 1A2B"}], analysis, [analysis])
+    srv._unpaired_seen[("pc", "2")] = 1
+    out = await srv._finished(_done(analysis))
+    assert out["read_with"]["arguments"]["where"] == {"usb_volume": {"exists": True}}
+    assert out["read_with"]["arguments"]["columns"][0] == first and out["unpaired_note"].startswith("cdexp_usb found 1")
+
+
+async def test_no_unpaired_read_elsewhere(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+    _job26(monkeypatch, [{"lnk": "/a.lnk"}], "lnk", ["lnk"])
+    srv._unpaired_seen[("pc", "9")] = 1  # another volume
+    assert "unpaired_note" not in await srv._finished(_done("lnk"))
+
+
+async def test_cdexp_usb_remembers_unpaired_volumes(call, monkeypatch):
+    from test_r1216 import _usb
+    _usb(monkeypatch, [{"label": "S", "volume_serial": "1", "unpaired": "x"}], [])
+    await call("cdexp_usb", disk="ntfs", volume="0")
+    assert srv._unpaired_seen[("ntfs", "0")] == 1
+
+
+# -- item 12: on a page stopped by the budget, the collapse call comes before the rows -------------------------------
+
+async def test_the_collapse_call_leads_a_full_page(call, monkeypatch):
+    from test_r1110 import _job
+    from test_r1212 import _log_rows
+    _job(monkeypatch, _log_rows(400, message="Disconnecting " + "x" * 600), "text-logs",
+         ["text-logs", "text-logs-collapse"])
+    monkeypatch.setattr(srv, "_runs", {})
+    srv._remember_run("1-1", "srv", "1", "text-logs", {})
+    out = await call("cdexp_job_results", job_id="1-1", limit=400)
+    assert out["stopped"] == "page_budget" and "collapse_call" in out
+    keys = list(out)
+    assert keys.index("collapse_call") < keys.index("rows") and keys.index("collapse_note") < keys.index("rows")
+
+
+async def test_a_short_page_keeps_its_order(call, monkeypatch):
+    from test_r1110 import _job
+    from test_r1212 import _log_rows
+    _job(monkeypatch, _log_rows(15), "text-logs", ["text-logs", "text-logs-collapse"])
+    monkeypatch.setattr(srv, "_runs", {})
+    srv._remember_run("1-1", "srv", "1", "text-logs", {})
+    out = await call("cdexp_job_results", job_id="1-1")
+    keys = list(out)
+    assert "collapse_call" in out and keys.index("collapse_call") > keys.index("rows")
+
+
+# -- items 4, 6, 9 --------------------------------------------------------------------------------------------------
+
+def test_launched_reads_source_as_sources():
+    assert srv.COLUMN_ALIASES["launched"]["source"] == "sources"
+
+
+async def test_rows_from_two_stores_are_named_by_store_number_even_without_a_repeat(call, monkeypatch):
+    from test_mail_message import INDEXED, PER_STORE
+    from test_r1110 import _job as _job10  # noqa: F401
+    from test_round26 import _job
+    from test_round27 import FsVolume
+    rows = [{"subject": "a", "identifier": 3, "store": "/home/u/Mail/Sent", "body": None},
+            {"subject": "b", "identifier": 5, "store": "/home/u/Mail/Drafts", "body": None}]
+    _job(monkeypatch, rows, "mail", INDEXED, FsVolume("ext4"), summary=PER_STORE)
+    srv._remember_run("1-1", "pc", "2", "mail", {})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out["read_bodies"]["arguments"]["options"]["message"] == ["2#3", "1#5"]
+    assert out["read_bodies_stores_note"].startswith("read_bodies names each message by its store's number")
+    assert "identifier" in out["columns_added"]  # subject brings identifier now
+
+
+async def test_one_store_keeps_bare_identifiers(call, monkeypatch):
+    from test_mail_message import INDEXED, PER_STORE
+    from test_round26 import _job
+    from test_round27 import FsVolume
+    rows = [{"subject": "a", "identifier": 3, "store": "/home/u/Mail/Sent", "body": None},
+            {"subject": "b", "identifier": 4, "store": "/home/u/Mail/Sent", "body": None}]
+    _job(monkeypatch, rows, "mail", INDEXED, FsVolume("ext4"), summary=PER_STORE)
+    srv._remember_run("1-1", "pc", "2", "mail", {})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["subject", "body"])
+    assert out["read_bodies"]["arguments"]["options"]["message"] == ["3", "4"]
+
+
+# -- item 10: option errors in words -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind, options, words", [
+    ("check-archive", {"path": ["/a.zip", "/b.zip"]}, "one check-archive call per archive"),
+    ("doc-meta", {"path": "/Users", "deleted": "include"}, "recovered: true reads the documents"),
+])
+def test_option_errors_say_what_to_do(kind, options, words):
+    with pytest.raises(srv.ToolError, match=words):
+        srv._check_options(kind, options, set())
+
+
+# -- items 8 and 13: help wording ------------------------------------------------------------------------------------
+
+async def test_the_where_help_shows_two_tests_on_one_column():
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_job_results")
+    assert '"prefix": "/users/", "not_contains": "/appdata/"' in tool.input_schema["properties"]["where"]["description"]
+
+
+def test_mail_diff_help_names_an_opened_image_as_the_other_disk():
+    assert "opened by cdexp_open_inner" in srv.ANALYSIS_HELP["mail-diff"]
