@@ -157,7 +157,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
-                     "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets"]
+                     "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -1015,7 +1015,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 # cdexp 0161e57b and its exFAT work (unix-owner, writer-utc-offsets): an ext or XFS entry's uid and gid;
                 # an exFAT entry macOS wrote, the writer's real offset beside utc_offsets' recorded one
                 "unix_owner", "writer_utc_offsets",
-                "writer_offsets"):  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
+                "writer_offsets",  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
+                "ntfs_recovery"):  # cdexp e32ef9ad (r1218 W10 r1 item 5): a deleted NTFS file's clusters in use again or not
         if entry.get(key):
             out[key] = entry[key]
     times = entry.get("times")

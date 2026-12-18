@@ -634,3 +634,10 @@ def test_logins_takes_remote_checked_and_gated():
         srv._check_r1203_options("logins", {"remote": "yes"})
     srv._check_r1203_options("logins", {"remote": True})
     assert "local_left_out" in srv.ANALYSIS_HELP["logins"]
+
+
+def test_ntfs_recovery_is_kept_in_the_summary_and_a_field():
+    entry = {"path": "/QuickCrypto.ini", "deleted": True,
+             "ntfs_recovery": {"clusters": 2, "in_use_now": 1, "contents": "1 of 2 in use again now: ..."}}
+    assert srv._brief(entry)["ntfs_recovery"] == entry["ntfs_recovery"]
+    assert "ntfs_recovery" in srv.EntryField.__args__

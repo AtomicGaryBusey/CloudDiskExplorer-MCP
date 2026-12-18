@@ -4710,6 +4710,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (cdexp 5ac6d251, from r1218's Linux r1 item 6) logins takes `remote` (a boolean, R1203_OPTIONS on feature
     logins-remote, refused without it since an older cdexp ignores it): only records from another machine, boot,
     run-level and time records left out and counted in summary.local_left_out; help. 3 mutants, all killed.
+  - (cdexp e32ef9ad, r1218 W10 r1 item 5; on cdexp's review-fixes branch) `ntfs_recovery` (a deleted NTFS file's
+    clusters, how many are in use again now, and what that says of its contents) is kept in ls's and find's entry
+    summary and is an EntryField. 2 mutants, both killed. Not done: giving it beside cdexp_read_file's bytes (an entry
+    read before the download).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
