@@ -4714,6 +4714,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     clusters, how many are in use again now, and what that says of its contents) is kept in ls's and find's entry
     summary and is an EntryField. 2 mutants, both killed. Not done: giving it beside cdexp_read_file's bytes (an entry
     read before the download).
+  - (r1218 W10 r1 item 3, raised by CDE; taken here, generic) cdexp_job_results takes `items`: per column, where's tests
+    (checked by `_where_tests`) applied to each item of a list cell (a list, or a JSON list given as text, which stays
+    text), keeping the rows and dropping the items that fail (`_filter_items`), with `items_left_out` per column and
+    ITEMS_NOTE; next_page carries it (prefetch's whole files lists of DLLs). 4 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

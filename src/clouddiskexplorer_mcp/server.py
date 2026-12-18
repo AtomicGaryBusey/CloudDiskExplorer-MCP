@@ -23019,6 +23019,10 @@ async def cdexp_job_results(
         "objects (the default): each row an object; table: the column names once, in table_columns, and each row a "
         "list of its values in that order (null where a row has no such column), so a page holds more rows"))
     ] = "objects",
+    items: Annotated[dict[str, Any] | None, WithJsonSchema(_where_schema()), Field(description=(
+        "Only these items of a list column's cells, each column with where's tests, applied to each item (rows are "
+        "not left out by it): {\"files\": {\"not_contains\": \"\\\\System32\\\\\"}} keeps a prefetch row's files "
+        "outside System32; items_left_out counts the items dropped"))] = None,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
     columns, total row count and summary (coverage,
@@ -23029,7 +23033,9 @@ async def cdexp_job_results(
     distinct reads rows the same way and counts each value of one column instead of listing rows."""
     # Round r1113, item 6: the arguments as given, for next_page (where and columns are rewritten below).
     asked = {"where": json.loads(json.dumps(where, default=str)) if where else None,
-             "columns": list(columns) if columns else None, "rows_as": rows_as}
+             "columns": list(columns) if columns else None, "rows_as": rows_as,
+             "items": json.loads(json.dumps(items, default=str)) if items else None}
+    item_tests = _where_tests(items) if items else None  # checked as where's tests are
     if columns_only:  # round 34, item 3: two calls had probed a job's columns with columns ["x"]
         # Round 38, item 5: a columns_only sent with where was refused, and the call made again without it. What
         # shapes or selects rows is left aside and named, as offset and limit are: the answer is the same.
@@ -23343,6 +23349,10 @@ async def cdexp_job_results(
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
+    if item_tests:  # r1218 W10 r1 item 3: prefetch's whole files lists; the items of a list cell filtered here
+        rows, dropped = _filter_items(rows, item_tests)
+        extra["items_left_out"] = dropped
+        extra["items_note"] = ITEMS_NOTE
     entries_cut: list[int] = []
     lists_cut: list[dict[str, Any]] | None = None
     if max_cell_chars is not None:
@@ -23892,6 +23902,35 @@ NEXT_PAGE_NOTE = ("next_page: this listing's next page, the arguments to pass to
 NEXT_PAGE_ROOM = 600  # bytes kept for next_page's fixed parts and its note (its where and columns are counted apart)
 
 
+ITEMS_NOTE = ("items_left_out: per column, the list items this page's rows left out by items' tests (the rows "
+              "themselves are all here; a list given as JSON text stays JSON text)")
+
+
+def _filter_items(rows: list[Any], tests: dict[str, Any]) -> tuple[list[Any], dict[str, int]]:
+    """Each row's list cells (a list, or a JSON list as text) with only the items that pass the column's test."""
+    dropped = dict.fromkeys(tests, 0)
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            out.append(row)
+            continue
+        row = dict(row)
+        for column, test in tests.items():
+            cell, text = row.get(column), False
+            if isinstance(cell, str) and cell.startswith("["):
+                try:
+                    cell, text = json.loads(cell), True
+                except ValueError:
+                    continue
+            if not isinstance(cell, list):
+                continue
+            kept = [v for v in cell if _passes(v, test)]
+            dropped[column] += len(cell) - len(kept)
+            row[column] = json.dumps(kept, ensure_ascii=False) if text else kept
+        out.append(row)
+    return out, dropped
+
+
 def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_from: Any, rows_from: int, limit: int,
                max_cell_chars: int | None) -> dict[str, Any]:
     """next_page and its note for a page with more after it (next_offset, else a capped scan's next_rows_from); {}
@@ -23907,6 +23946,8 @@ def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_f
         arguments["max_cell_chars"] = max_cell_chars
     if asked.get("rows_as") == "table":  # round r1203, item 2
         arguments["rows_as"] = "table"
+    if asked.get("items"):
+        arguments["items"] = json.loads(json.dumps(asked["items"]))
     if isinstance(next_offset, int) and not isinstance(next_offset, bool):
         arguments["offset"] = next_offset
         if rows_from:

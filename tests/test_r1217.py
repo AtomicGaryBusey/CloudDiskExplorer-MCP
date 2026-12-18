@@ -641,3 +641,19 @@ def test_ntfs_recovery_is_kept_in_the_summary_and_a_field():
              "ntfs_recovery": {"clusters": 2, "in_use_now": 1, "contents": "1 of 2 in use again now: ..."}}
     assert srv._brief(entry)["ntfs_recovery"] == entry["ntfs_recovery"]
     assert "ntfs_recovery" in srv.EntryField.__args__
+
+
+# -- r1218 W10 r1 item 3: items filters a list cell's items -------------------------------------------------------
+
+async def test_items_filters_the_items_of_list_cells(call, monkeypatch):
+    from test_r1110 import _job
+    rows = [{"executable": "A.EXE", "files": ["\\WINDOWS\\SYSTEM32\\NTDLL.DLL", "\\USERS\\X\\A.DLL"]},
+            {"executable": "B.EXE", "files": '["\\\\WINDOWS\\\\SYSTEM32\\\\K.DLL", "\\\\TEMP\\\\B.DLL"]'}]
+    _job(monkeypatch, rows, "prefetch", [])
+    out = await call("cdexp_job_results", job_id="1-1", items={"files": {"not_contains": "\\System32\\"}})
+    assert out["rows"][0]["files"] == ["\\USERS\\X\\A.DLL"]
+    assert out["rows"][1]["files"] == '["\\\\TEMP\\\\B.DLL"]'
+    assert out["items_left_out"] == {"files": 2} and out["items_note"] == srv.ITEMS_NOTE
+    assert len(out["rows"]) == 2  # rows are not left out by it
+    with pytest.raises(ToolFailed, match="where files"):
+        await call("cdexp_job_results", job_id="1-1", items={"files": {"bogus": 1}})
