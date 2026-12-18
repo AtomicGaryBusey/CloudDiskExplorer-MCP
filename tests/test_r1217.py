@@ -250,3 +250,15 @@ async def test_value_names_says_what_it_filtered(call, monkeypatch, subkey_value
                      value_names=["v1"])
     assert out["value_names_note"] == srv.REG_VALUE_NAMES_NOTE[which]
     assert "value_names_note" not in await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Uninstall")
+
+
+# -- item 8 (part): a where that left out nothing says so first ----------------------------------------------------
+
+async def test_the_kept_all_note_leads_the_page(call, monkeypatch):
+    from test_round37 import CLOCK_ROWS, _flag_job
+    _flag_job(monkeypatch, CLOCK_ROWS, "clock-changes")
+    out = await call("cdexp_job_results", job_id="1-1", where={"source": {"not_prefix": "no such source"}})
+    keys = [k for k in out if k != "_untrusted"]
+    assert out["where_kept_all_note"] == srv.WHERE_KEPT_ALL_NOTE and keys.index("where_kept_all_note") < keys.index(
+        "rows")
+    assert keys.index("where_kept_all_note") < keys.index("matched")

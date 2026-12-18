@@ -4607,8 +4607,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     staying unread (other options change its rows).
   - (8, 13, part) the where help shows two tests on one column; mail-diff's other_disk is any listed disk, an opened
     image too (help and error).
-  - Not done: item 8's columns_only forms and the not_prefix note's order; item 13's check-image pointer from
+  - Not done: item 8's columns_only forms; item 13's check-image pointer from
     unread_jobs only on finished results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (8, part) a where page whose where kept every row read gives where_kept_all_note first (in `ahead`, before matched
+    and the rows): a not_prefix that excluded nothing had read as one that worked (DL PC r3). 2 mutants, both killed.
   - (13, part) cdexp_registry with value_names gives `value_names_note` (REG_VALUE_NAMES_NOTE: each listed subkey's
     values filtered with subkey_values, the key's own listed whole; else the key's own filtered, values_in_key counting
     them all). 2 mutants, both killed.

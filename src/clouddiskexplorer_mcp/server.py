@@ -22996,7 +22996,8 @@ async def cdexp_job_results(
                      "rows_not_read_note": ROWS_NOT_READ_NOTE.format(first=rows_from, last=rows_from + read - 1,
                                                                      total=total, next=rows_from + read)}
         if where and read and found.count == read:  # round 37, item 4
-            extra["where_kept_all_note"] = WHERE_KEPT_ALL_NOTE
+            # Round r1217, item 8 (DL PC r3: a not_prefix that excluded nothing read as one that worked): first.
+            ahead = {**ahead, "where_kept_all_note": WHERE_KEPT_ALL_NOTE}
         if any((extra.get("dropped_null") or {}).values()):  # round r1215, item 12 (W10 r2: 22 null rows unseen)
             ahead = {**ahead, "dropped_null": extra.pop("dropped_null"),
                      **({"dropped_null_note": extra.pop("dropped_null_note")} if "dropped_null_note" in extra else {})}
