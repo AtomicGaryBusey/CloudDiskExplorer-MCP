@@ -4608,8 +4608,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (8, 13, part) the where help shows two tests on one column; mail-diff's other_disk is any listed disk, an opened
     image too (help and error).
   - Not done: item 8's columns_only forms and the not_prefix note's order; item 13's check-image pointer from
-    find's offset from another filter refused, the registry value_names wording, unread_jobs only on finished
-    results; the same_as read covering search rows (cdexp's 4b item 3).
+    the registry value_names wording, unread_jobs only on finished results; the same_as read covering search rows
+    (cdexp's 4b item 3).
+  - (13, part) cdexp_find and cdexp_ls refuse an offset that another filter's page gave and this filter's never did
+    (SKIPPED_ENTRIES_REFUSED, naming the same call from offset 0 as ASCII JSON), in place of r1214's note beside a page
+    that had already skipped (HC r3 #51). test_r1212's case follows. 2 mutants, both killed.
   - (13, part) cdexp_disk_info of an image check-image checks (`_checked_image`: E01, AFF, AFF4, or evidence listed)
     gives `check_image_call` (the disk and kind only) and CHECK_IMAGE_POINTER (stored hashes are what the acquisition
     recorded, not a check; the cost gate still applies). 2 mutants, both killed.

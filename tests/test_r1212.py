@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from conftest import ToolFailed
 from test_round26 import _job
 from test_round28 import _generation
 from test_r1113 import _done
@@ -1016,31 +1017,26 @@ async def test_a_wide_refusal_names_its_wide_paths(monkeypatch, kind, options, w
         assert call["arguments"] == {"disk": "pc", "volume": "2", "kind": kind, "options": {**options, "path": rest}}
 
 
-# -- round r1214, item 7: an offset reused under other filters says so, with the same call from 0 ----------------------
+# -- round r1214, item 7, and r1217, item 13: an offset reused under other filters is refused, naming the call from 0 --
 
-async def test_an_offset_from_another_filters_page_says_entries_were_skipped(call, monkeypatch):
+async def test_an_offset_from_another_filters_page_is_refused(call, monkeypatch):
     from test_r1113 import _ls
     _ls(monkeypatch, [{"path": f"/d/f{i}", "kind": "file", "name": f"f{i}"} for i in range(30)])
     first = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10)
-    assert first["next_offset"] == 10 and "skipped_entries_note" not in first
-    other = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10, deleted="exclude")
-    assert other["skipped_entries_note"] == srv.SKIPPED_ENTRIES_NOTE.format(offset=10)
-    assert other["from_start_call"] == {"tool": "cdexp_ls", "arguments": {
-        "disk": "web", "volume": "2", "path": "/d", "limit": 10, "offset": 0, "deleted": "exclude"}}
-    assert list(other)[0] == "skipped_entries_note"
-    same = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10)  # its own filter's offset
-    assert "skipped_entries_note" not in same
-    shaped = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=5, offset=10, rows_as="table")
-    assert "skipped_entries_note" not in shaped  # limit and rows_as only shape the page
-    default = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10, deleted="include")
-    assert "skipped_entries_note" not in default  # the default given aloud is the same filter
-    guessed = await call("cdexp_ls", disk="web", volume="2", path="/d", offset=7, deleted="exclude")
-    assert "skipped_entries_note" not in guessed  # no page gave 7: the agent's own offset
-    elsewhere = await call("cdexp_ls", disk="web", volume="2", path="/e", offset=10)
-    assert "skipped_entries_note" in elsewhere  # another path is another filter of the same tool and volume
-    other_volume = await call("cdexp_ls", disk="web", volume="3", path="/d", offset=10, deleted="exclude")
-    assert "skipped_entries_note" not in other_volume  # another volume's pages say nothing of this one's
+    assert first["next_offset"] == 10
+    with _pytest.raises(ToolFailed) as refused:
+        await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10, deleted="exclude")
+    text = str(refused.value)
+    assert srv.SKIPPED_ENTRIES_REFUSED.format(offset=10) in text
+    assert json.loads(text.split(srv.SKIPPED_ENTRIES_REFUSED.format(offset=10), 1)[1]) == {"tool": "cdexp_ls",
+        "arguments": {"disk": "web", "volume": "2", "path": "/d", "limit": 10, "offset": 0, "deleted": "exclude"}}
+    await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10)  # its own filter's offset
+    await call("cdexp_ls", disk="web", volume="2", path="/d", limit=5, offset=10, rows_as="table")  # shape only
+    await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10, deleted="include")  # the default
+    await call("cdexp_ls", disk="web", volume="2", path="/d", offset=7, deleted="exclude")  # no page gave 7
+    with _pytest.raises(ToolFailed):
+        await call("cdexp_ls", disk="web", volume="2", path="/e", offset=10)  # another path is another filter
+    await call("cdexp_ls", disk="web", volume="3", path="/d", offset=10, deleted="exclude")  # another volume's pages
     own = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, deleted="exclude")
     assert own["next_offset"] == 10  # this filter's own page gives 10 too
-    again = await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10, deleted="exclude")
-    assert "skipped_entries_note" not in again  # its own offset now, whoever else gave it
+    await call("cdexp_ls", disk="web", volume="2", path="/d", limit=10, offset=10, deleted="exclude")  # now its own

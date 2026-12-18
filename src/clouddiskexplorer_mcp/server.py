@@ -562,10 +562,10 @@ JOB_NOTES_KEPT = 4096
 # Round r1214, item 7 (HC r3 item 3): find's offset 268 from an unfiltered call, reused with exclude, skipped entries
 # with no word. The next_offset each find or ls page gave is kept by its filter (its arguments less those that only
 # shape the page); an offset another filter's page gave, and this one's never did,
-# gets SKIPPED_ENTRIES_NOTE and the same call from offset 0. An offset no page gave is the agent's own: nothing said.
+# is refused (SKIPPED_ENTRIES_REFUSED), naming the same call from offset 0. An offset no page gave is the agent's own.
 PAGE_ONLY_ARGS = frozenset({"offset", "limit", "full", "fields", "rows_as", "count_only"})
-SKIPPED_ENTRIES_NOTE = ("offset {offset} was the next_offset of a page with other filters: these filters' matches are "
-                        "counted apart, so the ones before it were skipped. from_start_call reads them from the start")
+SKIPPED_ENTRIES_REFUSED = ("offset {offset} was the next_offset of a page with other filters: these filters' matches "
+                           "are counted apart, so the ones before it would be skipped. Read them from the start: ")
 _entry_pages: dict[tuple[str, Any, Any, str], set[int]] = {}
 ENTRY_PAGES_KEPT = 1024
 
@@ -583,8 +583,10 @@ def _entry_offsets(fn: Any, kwargs: dict[str, Any], result: Any) -> Any:
             and any(k[:3] == key[:3] and k != key and offset in given for k, given in _entry_pages.items()):
         given = {k: v for k, v in kwargs.items()
                  if defaults.get(k, inspect.Parameter.empty) is inspect.Parameter.empty or v != defaults[k]}
-        result = {"skipped_entries_note": SKIPPED_ENTRIES_NOTE.format(offset=offset),
-                  "from_start_call": {"tool": fn.__name__, "arguments": {**given, "offset": 0}}, **result}
+        # Round r1217, item 13 (HC r3 #51: the note came after the skip, and the entries before it were never read):
+        # such a page is refused, naming the call from the start, rather than given with a note.
+        raise ToolError(SKIPPED_ENTRIES_REFUSED.format(offset=offset) + json.dumps(
+            {"tool": fn.__name__, "arguments": {**given, "offset": 0}}, ensure_ascii=True, default=str))
     if isinstance(result.get("next_offset"), int):
         _entry_pages.setdefault(key, set()).add(result["next_offset"])
         while len(_entry_pages) > ENTRY_PAGES_KEPT:
