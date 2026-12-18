@@ -102,6 +102,12 @@ Linux ARM64 (ZGX, the owner's pop-up there): both tags good, no newer tag; no lo
 both checkouts clean; doctor 25 ok, 0 missing, 0 warnings; one server process after a restart by pkill; server_info cdexp
 b12eefda and mcp_server {tag mcp-stable-20261217, commit c526d651, dirty false}; an export from the ext4 fixture
 verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
+macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
+release/allowed_signers; no newer stable tag; no lock change; both checkouts clean before and after; the old servers
+(three and two cdexp gui children) stopped by their executable's path, none left; cdexp-stable reinstalled at the tag
+(pip check clean, 0.1.1.dev0+gb12eefda); mcp-stable `uv sync --frozen`; registration unchanged, Connected; doctor exit 0
+(23 ok, 2 missing); server_info cdexp b12eefda (dirty false) and mcp_server {tag mcp-stable-20261217, commit c526d651,
+dirty false}, from the server the client started again on its next call. No export check (export is off here).
 
 ### mcp-stable-20261215b: 94bea7d (named 2026-12-15)
 
