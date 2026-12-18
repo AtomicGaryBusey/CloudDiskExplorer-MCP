@@ -532,3 +532,9 @@ async def test_an_unread_job_names_a_where_that_matched_none(call, monkeypatch):
     assert entry["where_matched_none"] is True and flagged["where_matched_none_note"] == srv.WHERE_MATCHED_NONE_NOTE
     await call("cdexp_job_results", job_id="1-1", where={"kind": "cron"})  # a where that matched: read
     assert not any(e["job_id"] == "1-1" for e in (await call("cdexp_flagged")).get("unread", []))
+
+
+def test_writer_offsets_is_kept_in_the_summary_and_a_field():
+    entry = {"path": "/a", "writer_offsets": {"mtime": {"offset": "+04:00", "basis": "x"}}}
+    assert srv._brief(entry)["writer_offsets"] == entry["writer_offsets"]
+    assert "writer_offsets" in srv.EntryField.__args__

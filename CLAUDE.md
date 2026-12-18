@@ -4688,6 +4688,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     remembered (`_where_empty`); the job stays unread (a where that matched none read no row), and its unread entry
     gives `where_matched_none` with cdexp_flagged's WHERE_MATCHED_NONE_NOTE (Linux r2: a persistence job read so was
     listed unread with no word why). 3 mutants, all killed.
+  - (cdexp eed38995, from r1218's 4b) `writer_offsets` (every exFAT time's offset, normalised, with its basis) is kept in
+    ls's and find's entry summary and is an EntryField. 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
