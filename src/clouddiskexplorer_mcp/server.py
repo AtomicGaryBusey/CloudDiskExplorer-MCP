@@ -2627,20 +2627,31 @@ ROWS_AS_ENTRIES_NOTE = ("rows_as table: this page's first entry alone was too la
 # name read from directory blocks) on some 34 entries. A carved text equal to an earlier entry's on the page is given
 # once: later entries carry CARVED_SAME, and carved_folded counts them. Only text, never another value; first kept.
 CARVED_SAME = "[the same carved text as the first entry on this page that has one]"
+CARVED_LIKE = "[worded as an earlier entry's carved text on this page, with carved_numbers in place of its numbers]"
+_CARVED_NUMBER = re.compile(r"[0-9]+")
 CARVED_FOLDED_NOTE = ("carved_folded counts entries whose carved text, cdexp's explanation of how the entry was read, is "
-                      "the same as an earlier entry's on this page: it is given once, on the first")
+                      "the same as an earlier entry's on this page (given once, on the first), or worded the same but "
+                      "for its numbers (carved_numbers gives this entry's, in the order the text has them)")
 
 
 def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[str] = set()
+    shapes: set[str] = set()
     out = []
     for entry in shaped:
         carved = entry.get("carved") if isinstance(entry, dict) else None
-        if isinstance(carved, str) and carved != CARVED_SAME:
+        if isinstance(carved, str) and carved not in (CARVED_SAME, CARVED_LIKE):
+            # Round r1218, item 12 (Linux r1 and r2: ls full of an ext /tmp, 20 entries a page, each carved text the
+            # same but for its inode): a text the same as an earlier one's but for its numbers is folded too, its
+            # numbers kept in order (carved_numbers), so nothing of it is lost.
+            shape = _CARVED_NUMBER.sub("#", carved)
             if carved in seen:
                 entry = {**entry, "carved": CARVED_SAME}
+            elif shape in shapes and len(carved) > len(CARVED_LIKE) + 40:
+                entry = {**entry, "carved": CARVED_LIKE, "carved_numbers": _CARVED_NUMBER.findall(carved)}
             else:
                 seen.add(carved)
+                shapes.add(shape)
         out.append(entry)
     return out
 
@@ -2656,7 +2667,7 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
     """out's entries as entry_columns and lists, where rows_as table was asked and every entry is an object (a page of
     one oversized entry, fitted as objects, says so instead)."""
     entries = out.get("entries")
-    folded = sum(1 for e in entries or [] if isinstance(e, dict) and e.get("carved") == CARVED_SAME) \
+    folded = sum(1 for e in entries or [] if isinstance(e, dict) and e.get("carved") in (CARVED_SAME, CARVED_LIKE)) \
         if isinstance(entries, list) else 0
     if folded:
         out = {**out, "carved_folded": folded, "carved_folded_note": CARVED_FOLDED_NOTE}

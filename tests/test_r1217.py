@@ -553,3 +553,20 @@ async def test_search_files_stopped_at_max_files_with_no_match_gives_the_hint(ca
     assert none["stopped"] == "max_files" and srv.MAX_FILES_NONE_NOTE in none["notes"]
     some = await call("cdexp_search_files", **BIG, pattern="file", name="file-1*.txt", max_files=3)
     assert some["stopped"] == "max_files" and srv.MAX_FILES_NONE_NOTE not in some["notes"]
+
+
+# -- round r1218 item 12: carved texts that differ only in their numbers are folded, the numbers kept ---------------
+
+def test_carved_texts_differing_only_in_numbers_are_folded():
+    text = ("deleted name from the directory blocks of inode {} (its own fields are another file's now, so its size, "
+            "times and contents are not this name's; ext_recovery gives the inode's), entry {} of that block")
+    shaped = [{"path": "/a", "carved": text.format(12, 3)}, {"path": "/b", "carved": text.format(4071, 9)},
+              {"path": "/c", "carved": text.format(12, 3)}, {"path": "/d", "carved": "short 1"},
+              {"path": "/e", "carved": "short 2"}]
+    out = srv._fold_carved(shaped)
+    assert out[0]["carved"] == text.format(12, 3)
+    assert out[1] == {"path": "/b", "carved": srv.CARVED_LIKE, "carved_numbers": ["4071", "9"]}
+    assert out[2]["carved"] == srv.CARVED_SAME
+    assert out[4]["carved"] == "short 2"  # a short text is kept: its marker would be longer
+    table = srv._entries_as_table({"entries": out}, False)
+    assert table["carved_folded"] == 2
