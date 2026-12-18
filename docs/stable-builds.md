@@ -77,6 +77,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261217: c526d65 (named 2026-12-18, tag object e0ae348e)
+
+cdexp: `stable-20261217` (b12eefda1a6254743b98f328ca20e8d0eb0698f4): its round r1217 group 1 work (clock verdicts per
+change and the boot-step notes, Internet Explorer's Low/Medium and weekly copies, same_as on search rows, the other-search
+title note, clock_corrected's "not known" and measured-session notes), diff `under` on a file, mail's per_store_folder,
+the likely moves on FAT and exFAT, and the /.fseventsd note. Since mcp-stable-20261215b: round r1217's server items
+(hoisted findings given once, visits_once and unpaired-volume pointers, the launched call in the prefetch refusal, store
+numbers on read_bodies, later_run on unread diffs, the bin offer kept for offered_not_run, the check-image pointer, the
+offset refusal on find and ls, value_names_note, where_kept_all_note first, column_forms on columns_only) and a time's
+cdexp flag kept in ls's and find's summaries. uv.lock unchanged since 94bea7d. **Carving is off in this pair** unless
+the examiner sets `CDEXP_MCP_CARVE=1`, as in the 20261215b pair.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at b12eefda, the checkout clean at c526d65, its own `--basetemp`) | 1 | 7,760 passed, 0 failed, 39 skipped (exit 0) | 8 min 36 s |
+| Windows 11 x64 (a fresh worktree at c526d65 after `uv sync --frozen` and the cdexp test checkout at stable-20261217, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,712 passed, 0 failed, 87 skipped (the same reasons and counts as the 94bea7d run), exit 0 | 30 min 3 s |
+
 ### mcp-stable-20261215b: 94bea7d (named 2026-12-15)
 
 cdexp: `stable-20261215b` (b94497f7a18edc7c148c8328a693f61e855dd274, tag object f49503f7): its round r1216 work (the
