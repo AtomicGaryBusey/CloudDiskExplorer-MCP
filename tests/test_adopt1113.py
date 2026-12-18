@@ -162,7 +162,8 @@ async def test_clearing_keeps_the_spans_and_forgets_the_overlaps(call, monkeypat
 
 async def test_job_status_says_it_first(call, monkeypatch):
     unread = {**LIST[2], "result": {"rows": 2}}  # another finished job, unread: unread_jobs comes after the caution
-    _finished_job(monkeypatch, [LIST[0], LIST[1], unread, *LIST[3:]])
+    # Round r1217, item 13: unread_jobs waits while a job runs, so job 5 has finished here.
+    _finished_job(monkeypatch, [LIST[0], LIST[1], unread, LIST[3], _job(5, 190.0, 500.0), LIST[5]])
     srv._runs["1-3"] = ("pc", "1", "evtx", {})
     out = await call("cdexp_job_status", job_id="1-1")
     assert list(out)[1:4] == ["concurrent_jobs", "concurrent_note", "unread_jobs"], out

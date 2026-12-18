@@ -306,3 +306,18 @@ async def test_mail_headers_bring_identifier_and_orphan_its_reason(call, monkeyp
 def test_mail_help_names_orphan_basis_and_attachments_removed():
     text = srv.ANALYSIS_HELP["mail"]
     assert "orphan_basis" in text and "attachments_removed" in text
+
+
+# -- item 13 (part): unread_jobs on a finished status only once no other job runs ------------------------------------
+
+async def test_unread_jobs_wait_while_another_job_runs(monkeypatch):
+    jobs = [{"id": 1, "status": "done"}, {"id": 2, "status": "running"}]
+    monkeypatch.setattr(srv, "_unread_split", lambda jobs, gen: ([{"job_id": "1-3", "kind": "lnk"}], []))
+
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv.client, "generation", generation)
+    assert await srv._unread_jobs(jobs, but="1-1") == {}
+    assert (await srv._unread_jobs(jobs))["unread_jobs"] == 1  # cdexp_list_jobs: always
+    jobs[1]["status"] = "done"
+    assert (await srv._unread_jobs(jobs, but="1-1"))["unread_jobs"] == 1

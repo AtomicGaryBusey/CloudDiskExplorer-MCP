@@ -21947,10 +21947,13 @@ SUPERSEDED_JOBS_NOTE = ("superseded_jobs counts finished analyses with unread ro
 
 async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, Any]:
     """unread_jobs (a count, of the unread jobs other than `but`), the first of them by job ID and kind, and the
-    note, or {}; never the reason a call fails."""
+    note, or {}; never the reason a call fails. With `but` (a finished job's own status or started result), nothing
+    while another job still runs (round r1217, item 13: HC r1 met the same count on every job it waited for)."""
     try:
         if jobs is None:
             jobs, _ = await client.get("jobs")
+        if but is not None and any(isinstance(j, dict) and j.get("status") == "running" for j in jobs):
+            return {}
         unread, superseded = _unread_split(jobs, await client.generation())
         unread = [j for j in unread if j["job_id"] != but]
         superseded = [j for j in superseded if j["job_id"] != but]

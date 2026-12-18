@@ -4607,8 +4607,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     staying unread (other options change its rows).
   - (8, 13, part) the where help shows two tests on one column; mail-diff's other_disk is any listed disk, an opened
     image too (help and error).
-  - Not done: item 13's check-image pointer from
-    unread_jobs only on finished results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (13, part) a finished job's status and started result leave unread_jobs out while another job of the gui still
+    runs (`_unread_jobs` with `but`; HC r1 met the same count on each job it waited for); cdexp_list_jobs gives it
+    always. 2 mutants, both killed (a third did not apply: its text was not unique).
+  - Not done: the same_as read covering search rows (cdexp's 4b item 3).
   - (cdexp's r1217 mail asks: HC r3 guessed N#IDENTIFIER from row order; HC r2 read orphan and a Mozilla deleted mark
     as two states) mail's from, to, date and sender asked in columns bring identifier, and orphan brings orphan_basis
     (cdexp 197bbb2b: the store's reason) (COLUMNS_WITH); the help names orphan_basis and attachments_removed (c467d36e:
