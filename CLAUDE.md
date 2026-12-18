@@ -4609,6 +4609,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     image too (help and error).
   - Not done: item 13's check-image pointer from
     unread_jobs only on finished results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (cdexp's r1217 mail asks: HC r3 guessed N#IDENTIFIER from row order; HC r2 read orphan and a Mozilla deleted mark
+    as two states) mail's from, to, date and sender asked in columns bring identifier, and orphan brings orphan_basis
+    (cdexp 197bbb2b: the store's reason) (COLUMNS_WITH); the help names orphan_basis and attachments_removed (c467d36e:
+    Thunderbird's marks of removed attachments, 0 none, null not marked). 3 mutants, all killed.
   - (4b item 5, which cdexp already flagged in 3dc3528f; checked here at CDE's ask) ls's and find's entry summary
     (`_brief`) dropped `times`, so an access time cdexp flags ("accessed before it was created", times.KEY.flag) never
     reached the agent (USB 3/3: "nothing explains this"); cdexp_stat gave it. The summary now keeps times where a time

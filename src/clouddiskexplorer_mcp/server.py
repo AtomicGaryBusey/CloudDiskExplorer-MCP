@@ -18555,7 +18555,11 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1109, item 4: a mail page asked for subject and the other headers without body_preview, and the report
     # left out what a message said (substance_left_out had counted it).
     # Round r1217, item 6 (USB r1: N#IDENTIFIER guessed from row order, identifier not on the page): identifier too.
-    "mail": {"subject": ("body_preview", "identifier")},
+    "mail": {"subject": ("body_preview", "identifier"),
+             # Round r1217 (HC r3 item 8: N#IDENTIFIER guessed from row order; HC r2: orphan true and a Mozilla deleted
+             # mark read as two states): the headers bring identifier, orphan brings its reason (cdexp 197bbb2b).
+             "from": ("identifier",), "to": ("identifier",), "date": ("identifier",), "sender": ("identifier",),
+             "orphan": ("orphan_basis",)},
     # Round r1110c, item 4: in 3 of 3 Linux runs the continuation lines carrying the exploit showed the line before
     # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
     "text-logs": {"time": ("time_from", "time_after")},  # time_after: cdexp 213ae35e's continuation time
@@ -18583,7 +18587,8 @@ COLUMNS_ADDED_NOTES = {
              "body_preview (the start of the message's text) says what a message with that subject said; report "
              "what a message relevant to the question says, not only its subject (max_cell_chars shortens it); "
              "identifier names a message for mail's message option (with its store's number where read_bodies gives "
-             "N#IDENTIFIER)"),
+             "N#IDENTIFIER); orphan_basis says why a message is an orphan in its store (one reason, not a second "
+             "state)"),
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                   "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
                   "own and shows the line before it's, so it may have been written later (from cdexp 213ae35e, "
@@ -25276,6 +25281,11 @@ _help_more("mail", (  # cdexp 7de4037f (round r1212, item 6a)
     "accounts (each SMTP and NNTP Email Address under Software\\Microsoft\\Internet Account Manager\\Accounts in their "
     "NTUSER.DAT, named with the hive in the from_owner note): false on a message from another address, null where a "
     "message has no usable one."))
+_help_more("mail", (  # cdexp 197bbb2b, c467d36e (round r1217's mail asks)
+    "orphan_basis is the store's own reason a message is an orphan (marked deleted and not yet compacted away, no "
+    "folder lists it, no index record points to it, in the file's unused space): one state with its reason, not two. "
+    "attachments_removed (mbox and .dbx) counts Thunderbird's marks of attachments it removed (detached or deleted): 0 "
+    "means none were removed by Thunderbird, null that the store keeps no such marks."))
 # Round r1212, item 20 (W10 r1 and r3, item 1): a whole prefetch was refused with no word of the gate beforehand.
 _help_more("prefetch", (
     f"A whole prefetch (no path, name or list) of a volume over {COST_LARGE >> 30} GiB whose Prefetch folder holds "

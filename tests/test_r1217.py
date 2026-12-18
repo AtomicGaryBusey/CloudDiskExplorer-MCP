@@ -288,3 +288,21 @@ def test_a_flagged_time_is_kept_in_the_summary():
     assert srv._brief(flagged)["times"] == flagged["times"]
     plain = {**flagged, "times": {"atime": {"utc": "2012-07-06T09:23:50Z"}}}
     assert "times" not in srv._brief(plain)
+
+
+# -- r1217 mail asks (cdexp 197bbb2b, c467d36e): headers bring identifier, orphan its reason -------------------------
+
+async def test_mail_headers_bring_identifier_and_orphan_its_reason(call, monkeypatch):
+    from test_r1110 import _job
+    row = {"store": "/a.dbx", "from": "x", "to": "y", "date": "2004-01-01T00:00:00Z", "orphan": True,
+           "orphan_basis": "no index record points to it", "identifier": "7", "subject": "s"}
+    _job(monkeypatch, [row], "mail", [])
+    out = await call("cdexp_job_results", job_id="1-1", columns=["from", "orphan"])
+    assert set(out["columns_added"]) == {"identifier", "orphan_basis"}
+    assert out["rows"][0]["identifier"] == "7" and out["rows"][0]["orphan_basis"] == row["orphan_basis"]
+    assert "orphan_basis" in out["columns_added_note"]
+
+
+def test_mail_help_names_orphan_basis_and_attachments_removed():
+    text = srv.ANALYSIS_HELP["mail"]
+    assert "orphan_basis" in text and "attachments_removed" in text
