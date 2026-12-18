@@ -18463,6 +18463,22 @@ BODIES_INDEXED_NOTE = ("; read_bodies names each message by its store's number (
                        "identifier, N#IDENTIFIER, so each reads one store's message only")
 
 
+# Round r1218, item 4 (HC r1 and r2: {"store": {"in": ["1", ...]}} matched 0 rows): a mail where on store whose eq or
+# in values are all this job's store numbers (summary.per_store's index) is read as those stores' paths, and said.
+STORE_READ_AS_NOTE = ("store_read_as: where's store values were this job's store numbers (summary.per_store), read as "
+                      "those stores' paths, which the store column holds; the numbers are not the column's values")
+
+
+def _store_numbers(where: dict[str, Any], summary: Any) -> tuple[dict[str, Any], dict[str, str]]:
+    test = where["store"]
+    values = [test.eq] if test.eq is not None else list(test.in_ or [])
+    by_index = {str(i): store for store, i in _store_indexes(summary).items()}
+    if not values or not by_index or not all(str(v) in by_index and not isinstance(v, bool) for v in values):
+        return where, {}
+    numbered = {str(v): by_index[str(v)] for v in values}
+    return {**where, "store": test.model_copy(update={"eq": None, "in_": list(numbered.values())})}, numbered
+
+
 def _store_indexes(summary: Any) -> dict[str, int]:
     """summary.per_store's store -> index (cdexp 5b6f7f49), integers only; {} where there is none."""
     out: dict[str, int] = {}
@@ -22984,6 +23000,10 @@ async def cdexp_job_results(
         distinct = read_as.get(distinct, distinct) if distinct is not None else None
     aliased = {"columns_read_as": read_as, "columns_read_as_note": COLUMNS_READ_AS_NOTE
                if page.get("analysis") in ("lnk", "jumplists") else COLUMNS_READ_AS_OTHER} if read_as else {}
+    if page.get("analysis") == "mail" and isinstance(where, dict) and isinstance(where.get("store"), WhereTest):
+        where, numbered = _store_numbers(where, page.get("summary"))  # round r1218, item 4
+        if numbered:
+            aliased = {**aliased, "store_read_as": numbered, "store_read_as_note": STORE_READ_AS_NOTE}
     tested = {*(where or {}), *([distinct] if distinct is not None else [])}
     # where and distinct also take COLUMN.KEY, a key inside a column's JSON object (_cell); columns do not.
     unknown = sorted({*(columns or [])} - known | {k for k in tested - known if k.partition(".")[0] not in known

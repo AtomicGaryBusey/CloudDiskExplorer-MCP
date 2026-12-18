@@ -4671,6 +4671,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     PC r1 listed 21 of 24); a job run with lifecycle_reason naming FILE_DELETE gives LIFECYCLE_DELETE_NOTE (a file only
     moved into the Recycle Bin is left out; W10 r1 and r3), on its status and pages (`_journal_under`). 4 mutants, all
     killed.
+  - (4) A mail where on store whose eq or in values are all this job's store numbers (summary.per_store's index) is
+    read as those stores' paths (`_store_numbers`), with `store_read_as` and STORE_READ_AS_NOTE (HC r1 and r2's
+    {"store": {"in": ["1", ...]}} matched 0); a value that is no store number leaves the where as given. 2 mutants,
+    both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

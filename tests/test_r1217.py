@@ -454,3 +454,18 @@ def test_a_file_delete_lifecycle_reason_says_what_it_leaves_out(monkeypatch, rea
     monkeypatch.setitem(srv._job_options, "1-7", {"lifecycles": True, **({"lifecycle_reason": reason} if reason else {})})
     out = srv._journal_under("journal", "1-7")
     assert (out.get("lifecycle_reason_note") == srv.LIFECYCLE_DELETE_NOTE) is noted
+
+
+# -- round r1218 item 4: store numbers in a mail where are read as the stores' paths --------------------------------
+
+async def test_store_numbers_in_a_mail_where_are_read_as_paths(call, monkeypatch):
+    from test_round26 import _job as job26
+    from test_r1203 import FsVolume
+    rows = [{"store": "/oe/Inbox.dbx", "subject": "a"}, {"store": "/oe/Sent Items.dbx", "subject": "b"}]
+    summary = {"per_store": [{"store": "/oe/Inbox.dbx", "index": 1}, {"store": "/oe/Sent Items.dbx", "index": 2}]}
+    job26(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"), summary=summary)
+    out = await call("cdexp_job_results", job_id="1-1", where={"store": {"in": ["2"]}})
+    assert out["matched"] == 1 and out["store_read_as"] == {"2": "/oe/Sent Items.dbx"}
+    assert out["store_read_as_note"] == srv.STORE_READ_AS_NOTE
+    out = await call("cdexp_job_results", job_id="1-1", where={"store": {"in": ["2", "9"]}})  # 9 is no store
+    assert "store_read_as" not in out and out["matched"] == 0
