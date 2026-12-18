@@ -93,6 +93,7 @@ the examiner sets `CDEXP_MCP_CARVE=1`, as in the 20261215b pair.
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at b12eefda, the checkout clean at c526d65, its own `--basetemp`) | 1 | 7,760 passed, 0 failed, 39 skipped (exit 0) | 8 min 36 s |
 | Windows 11 x64 (a fresh worktree at c526d65 after `uv sync --frozen` and the cdexp test checkout at stable-20261217, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,712 passed, 0 failed, 87 skipped (the same reasons and counts as the 94bea7d run), exit 0 | 30 min 3 s |
+| Linux ARM64 (ZGX, a fresh detached worktree at the tag after `uv sync --frozen`, removed after; the cdexp test checkout at b12eefda, back on main after; `--basetemp` absent under a 0700 parent; both commits in the report header; both tags' signatures good) | 2 | 7,753 passed, 0 failed, 46 skipped (all Windows- or macOS-only, the same set as before), exit 0; 7,799 collected; test_carve's 23 all ran | 7 min 59 s |
 
 Deployed: Windows 11 x64 (the owner's OK there, about 00:25 PST 2026-12-18): both tags good; the server started again on
 its first call (no /mcp); server_info mcp_server {tag mcp-stable-20261217, commit c526d651, dirty false} and cdexp
