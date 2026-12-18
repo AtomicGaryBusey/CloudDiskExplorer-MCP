@@ -4653,6 +4653,13 @@ before relying on it. When it was created, it matched an independent `ast` count
     giving `clock_verdicts_given` and CLOCK_VERDICTS_GIVEN_NOTE (8 logs: the same verdicts on a started result and its
     first page). (2) The disc_burns flag gives `drive_events` (cdexp's summary count of the drive's records the burn
     times rest on) and its note says to name them (DL PC r1 left the 133 records out). 2 mutants, both killed.
+  - (1, part) cdexp_flagged keeps the analyses each generation had finished at the call (`_flagged_seen`); a finished
+    analysis not among them, after such a call, leads its status and started result with `flagged_since` and
+    FLAGGED_SINCE_NOTE (call cdexp_flagged again before writing), and cdexp_flagged names analyses still running
+    (`jobs_running`, JOBS_RUNNING_NOTE): DL PC r2 and r3 called it before their shadow Drive job and cdrom evtx
+    finished. 4 mutants, all killed. browser-history's help names cdexp c3416573 (IE WebCache local times put on UTC
+    by the zone the System log names for then). Not done from item 1: the shadow Drive flag's one count of files with
+    a checksum.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

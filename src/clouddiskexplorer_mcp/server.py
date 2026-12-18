@@ -15393,7 +15393,10 @@ _help_more("doc-meta", (
     "counts put text in."))
 _help_more("browser-history", (
     "cdexp 86b90b8+: an Internet Explorer row whose state gives a local time (WebCache's daily and weekly containers) "
-    "adds its UTC by the zone of record, or says there is none: it is the same visit's time, not a second event."))
+    "adds its UTC by the zone of record, or says there is none: it is the same visit's time, not a second event. "
+    "From cdexp c3416573 that UTC is by the zone the System log names for then (its uptime events), with the "
+    "installation's own daylight rules; where the log names none, by the zone of record, and the row says it may not "
+    "be the one in force."))
 ANALYSIS_HELP["mail-diff"] = (
     "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
@@ -17267,6 +17270,7 @@ async def cdexp_run_analysis(
         if top and isinstance(job, dict):  # round r1217, item 1: once, at the top, never again inside the job
             job = {k: v for k, v in job.items() if k not in top}
         if isinstance(job, dict) and job.get("status") == "done":  # round 37, item 2
+            top.update(_flagged_since(job))  # round r1218, item 1
             top.update(await _unread_jobs(but=str(job.get("id"))))
         # Backlog item 43: a job still running after wait_seconds gets the same estimate as cdexp_job_status
         # (_time_left: analyses only, never an index build).
@@ -22038,6 +22042,13 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     generation = await client.generation()
     jobs, _ = await client.get("jobs")
     deadline = time.monotonic() + FLAGGED_SECONDS
+    # Round r1218, item 1: the analyses finished by this call; one finishing after it says so on its own result.
+    _flagged_seen[generation] = {f"{generation}-{j.get('id')}" for j in jobs if isinstance(jobs, list)
+                                 and isinstance(j, dict) and j.get("kind") == "analysis"
+                                 and j.get("status") != "running"}
+    running = [{"job_id": f"{generation}-{j.get('id')}", "kind": j.get("analysis")} for j in
+               (jobs if isinstance(jobs, list) else []) if isinstance(j, dict) and j.get("kind") == "analysis"
+               and j.get("status") == "running"]
     flagged: list[dict[str, Any]] = []
     not_checked: list[str] = []
     unreadable: list[str] = []
@@ -22116,6 +22127,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out["notes"] = {**out["notes"], "read_failures": READ_FAILURES_JOB_NOTE}
     # Review of 349f274 (D3): a job checked between pages adds its flags among those already listed, so an offset taken
     # while any job was not checked skipped some. No next_offset then: the list is paged once every job is checked.
+    if running:  # round r1218, item 1 (DL PC r2, r3: flags called before their last jobs finished)
+        out = {**out, "jobs_running": running, "jobs_running_note": JOBS_RUNNING_NOTE}
     if not_checked and (offset or out.get("flagged_left_out")):
         out["paging_note"] = FLAGGED_PAGING_NOTE
     elif out.get("flagged_left_out"):  # review of 16db817 (6): flags stay listed, so the rest is paged by offset
@@ -22187,6 +22200,28 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Round r1218, item 1 (DL PC r2 and r3 called cdexp_flagged, then ran the shadow copy's Drive job and the cdrom evtx,
+# whose findings no later flag check showed): the analyses each cdexp gui generation had finished at the last
+# cdexp_flagged call. A finished analysis not among them, after such a call, says so first on its status and started
+# result; cdexp_flagged names the analyses still running.
+_flagged_seen: dict[int, set[str]] = {}
+FLAGGED_SINCE_NOTE = ("flagged_since: this job finished after cdexp_flagged was last called, so that call's list "
+                      "holds none of its flags: call cdexp_flagged again before writing the report")
+JOBS_RUNNING_NOTE = ("jobs_running: analyses still running at this call; their flags are not in this list: call "
+                     "cdexp_flagged again once they finish, before writing the report")
+
+
+def _flagged_since(job: Any) -> dict[str, Any]:
+    if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "done"):
+        return {}
+    job_id = str(job.get("id"))
+    generation = job_id.split("-", 1)[0]
+    seen = _flagged_seen.get(int(generation)) if generation.isdigit() else None
+    if seen is None or job_id in seen:
+        return {}
+    return {"flagged_since": True, "flagged_since_note": FLAGGED_SINCE_NOTE}
+
+
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Context | None = None) -> dict[str, Any]:
@@ -22199,6 +22234,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
         job = {**await _index_beside(job), **job}  # backlog item 56
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
+    unread = {**_flagged_since(job), **unread}  # round r1218, item 1
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
                 + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
                 if isinstance(job, dict) and k in job}

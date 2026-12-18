@@ -369,3 +369,37 @@ async def test_clock_verdicts_are_listed_once_per_job(call, monkeypatch):
     assert again["clock_verdicts_given_note"] == srv.CLOCK_VERDICTS_GIVEN_NOTE
     srv._jumps_given.clear()
     assert (await call("cdexp_job_results", job_id="1-1"))["clock_verdicts"] == VERDICTS
+
+
+# -- round r1218 item 1: a job finished after cdexp_flagged says so; cdexp_flagged names running jobs ----------------
+
+def test_a_job_finished_after_the_last_flagged_call_says_so():
+    done = {"kind": "analysis", "status": "done", "id": "1-5"}
+    assert srv._flagged_since(done) == {}  # cdexp_flagged not called yet
+    srv._flagged_seen[1] = {"1-1", "1-2"}
+    assert srv._flagged_since(done) == {"flagged_since": True, "flagged_since_note": srv.FLAGGED_SINCE_NOTE}
+    assert srv._flagged_since({**done, "id": "1-2"}) == {}  # it was done at that call
+    assert srv._flagged_since({**done, "status": "running"}) == {}
+    assert srv._flagged_since({**done, "id": "2-5"}) == {}  # another cdexp gui: no call there
+
+
+async def test_flagged_records_what_was_done_and_names_running_jobs(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, [{"a": 1}], "lnk")
+
+    async def jobs(*segments, **_k):
+        if segments == ("jobs",):
+            return [{"id": 1, "kind": "analysis", "analysis": "lnk", "status": "done"},
+                    {"id": 2, "kind": "analysis", "analysis": "evtx", "status": "running"}], {}
+        return await real(*segments, **_k)
+    real = srv.client.get
+    monkeypatch.setattr(srv.client, "get", jobs)
+    out = await call("cdexp_flagged")
+    assert out["jobs_running"] == [{"job_id": "1-2", "kind": "evtx"}]
+    assert out["jobs_running_note"] == srv.JOBS_RUNNING_NOTE
+    assert srv._flagged_seen[1] == {"1-1"}
+
+
+def test_browser_history_help_names_the_zone_in_force():
+    text = srv.ANALYSIS_HELP["browser-history"]
+    assert "c3416573" in text and "System log names for then" in text

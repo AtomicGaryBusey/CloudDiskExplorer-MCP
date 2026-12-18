@@ -399,6 +399,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_grep_costly", {})  # round r1215, item 5
     monkeypatch.setattr(srv, "_jumps_given", {})  # round r1215, item 1
     monkeypatch.setattr(srv, "_unpaired_seen", {})  # round r1217, item 7
+    monkeypatch.setattr(srv, "_flagged_seen", {})  # round r1218, item 1
     monkeypatch.setattr(srv, "_route_parses", [])
     monkeypatch.setattr(srv, "_ranges_running", set())
     monkeypatch.setattr(srv, "_layouts_read", {})  # backlog item 61 (b): the disks whose layout cdexp keeps
