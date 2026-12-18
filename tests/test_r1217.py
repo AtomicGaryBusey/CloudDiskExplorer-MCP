@@ -518,3 +518,17 @@ async def test_a_whole_journal_starts_where_one_was_read_quickly(monkeypatch):
     assert await srv._too_costly("pc", "2", "journal", {}) is None
     srv._journal_pace[("pc", "2")] = (srv.JOURNAL_FAST_SECONDS + 1, 326026, 106.0)
     assert await srv._too_costly("pc", "2", "journal", {}) == srv.COST_REFUSED["journal"]
+
+
+# -- round r1218 item 12: an unread job a whole where matched nothing in says so -------------------------------------
+
+async def test_an_unread_job_names_a_where_that_matched_none(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, [{"kind": "cron", "modified": "2016-01-01T00:00:00Z"}] * 3, "persistence")
+    out = await call("cdexp_job_results", job_id="1-1", where={"kind": "systemd"})
+    assert out["matched"] == 0
+    flagged = await call("cdexp_flagged")
+    entry = next(e for e in flagged["unread"] if e["job_id"] == "1-1")
+    assert entry["where_matched_none"] is True and flagged["where_matched_none_note"] == srv.WHERE_MATCHED_NONE_NOTE
+    await call("cdexp_job_results", job_id="1-1", where={"kind": "cron"})  # a where that matched: read
+    assert not any(e["job_id"] == "1-1" for e in (await call("cdexp_flagged")).get("unread", []))

@@ -21020,6 +21020,9 @@ def _note_flags(out: dict[str, Any], summary: Any) -> None:
 # whose rows rode on a result shown (rows_here), is remembered; cdexp_flagged lists the finished, non-empty jobs this
 # server started that none read. Job IDs, kinds, places and row counts only.
 _results_read: dict[str, bool] = {}  # tagged job ID -> True once its rows were read
+_where_empty: dict[str, bool] = {}  # round r1218, item 12: tagged job IDs a whole where scan matched nothing in
+WHERE_MATCHED_NONE_NOTE = ("where_matched_none: a where read every row of this job and matched none, so none of its rows "
+                           "was read: read them without that where, or with another, before writing it off")
 UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose rows no cdexp_job_results call (a "
                "page of rows, or of distinct values; nor rows_here on a result) has given yet: their status message is a summary, not the rows; read each "
                "one's rows (cdexp_job_results) before writing. One marked partial was cancelled, and its rows are "
@@ -21944,7 +21947,8 @@ def _unread_split(jobs: Any, generation: Any) -> tuple[list[dict[str, Any]], lis
                            **({"being_read": True} if _reading.get(job_id) else {}),
                            **_compared_by(job, job_id, listed, generation),
                            **_read_in_part_by(job, job_id, listed, generation),
-                           **_later_run(job, job_id, listed, generation)})
+                           **_later_run(job, job_id, listed, generation),
+                           **({"where_matched_none": True} if _where_empty.get(job_id) else {})})
     return unread, superseded
 
 
@@ -22199,6 +22203,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             out["compared_by_note"] = MAIL_COMPARED_NOTE
         if any(item.get("later_run") for item in unread):  # round r1217, item 11
             out["later_run_note"] = LATER_RUN_NOTE
+        if any(item.get("where_matched_none") for item in unread):  # round r1218, item 12
+            out["where_matched_none_note"] = WHERE_MATCHED_NONE_NOTE
         if any(item.get("read_in_part_by") for item in unread):  # round r1215, item 6
             out["read_in_part_by_note"] = READ_IN_PART_NOTE
         if any(item.get("being_read") for item in unread):
@@ -23483,6 +23489,13 @@ async def cdexp_job_results(
     tagged = f"{await client.generation()}-{number}"
     if rows:  # round 36, item 1a: a page of rows (not columns_only, count_only or distinct); review of 16db817 (1): one
         _mark_read(tagged)  # with no rows (a where that matched none, an offset past the end) read none of them
+    elif where and extra.get("matched") == 0 and extra.get("rows_read") and extra.get("capped") is False \
+            and not extra.get("timed_out") and not rows_from:
+        # Round r1218, item 12 (Linux r2: a persistence job read by a where that matched nothing stayed unread with no
+        # word why): remembered, and its unread entry says so; it stays unread (a where that matched none read no row).
+        _where_empty[tagged] = True
+        while len(_where_empty) > RUNS_KEPT:
+            del _where_empty[next(iter(_where_empty))]
     given = _rows_here_given.get(tagged)
     if given and where is None and offset < given and rows and tagged not in _rows_here_picked:  # round 36, item 4
         extra["rows_here_given_note"] = (DRIVE_ROWS_REPEAT_ALL_NOTE.format(n=given) if given >= total else

@@ -353,6 +353,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_phases", {})  # backlog item 71: the stretches of progress followed per job  # round r1113, item 1: paces kept from a results page
     # Round 36: which jobs' rows were read or given in rows_here, and the row counts behind the new flags.
     monkeypatch.setattr(srv, "_results_read", {})
+    monkeypatch.setattr(srv, "_where_empty", {})  # round r1218, item 12
     monkeypatch.setattr(srv, "_rows_here_given", {})
     monkeypatch.setattr(srv, "_rows_here_picked", {})
     monkeypatch.setattr(srv, "_drive_later_cache", {})
