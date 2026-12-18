@@ -4666,6 +4666,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     compared as text, as that day's start, so lte and lt leave the whole day out, and a null time passes no range test
     (Linux r1 read gte "2016-04-03" on persistence's modified as dropping rows; its rows' null times passed none). 2
     mutants, both killed.
+  - (5) A finished journal counts its lifecycles with more than one name (`renamed_lifecycles`, ROW_COUNTERS, with
+    RENAMED_LIFECYCLES_WHERE: names contains '", "') and its note says to report every one with each name and time (DL
+    PC r1 listed 21 of 24); a job run with lifecycle_reason naming FILE_DELETE gives LIFECYCLE_DELETE_NOTE (a file only
+    moved into the Recycle Bin is left out; W10 r1 and r3), on its status and pages (`_journal_under`). 4 mutants, all
+    killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

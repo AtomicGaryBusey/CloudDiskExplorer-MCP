@@ -435,3 +435,22 @@ async def test_a_date_only_bound_says_how_it_compares(call, monkeypatch):
     assert out["where_date_note"] == srv.WHERE_DATE_NOTE
     out = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2016-04-03T00:00:00Z"}})
     assert "where_date_bounds" not in out
+
+
+# -- round r1218 item 5: renamed lifecycles counted; FILE_DELETE's limit said ----------------------------------------
+
+def test_a_journal_counts_its_renamed_lifecycles():
+    rows = [{"names": '["a.doc", "b.doc"]'}, {"names": '["c.doc"]'}, {"names": "x | y"}, {"names": None}]
+    assert srv.ROW_COUNTERS["journal"](rows) == {"renamed_lifecycles": 1}
+    assert srv.ROW_COUNT_NOTES["renamed_lifecycles"] == srv.RENAMED_LIFECYCLES_NOTE
+    assert "renamed_lifecycles" in srv.ROW_COUNTS_TOP
+    test = srv.WhereTest(**{"contains": srv.RENAMED_LIFECYCLES_WHERE["names"]["contains"]})
+    assert srv._passes(rows[0]["names"], test) and not srv._passes(rows[1]["names"], test)
+
+
+@pytest.mark.parametrize("reason, noted", [("FILE_DELETE", True), (["usn_reason_file_delete"], True),
+                                           ("RENAME_NEW_NAME", False), (None, False)])
+def test_a_file_delete_lifecycle_reason_says_what_it_leaves_out(monkeypatch, reason, noted):
+    monkeypatch.setitem(srv._job_options, "1-7", {"lifecycles": True, **({"lifecycle_reason": reason} if reason else {})})
+    out = srv._journal_under("journal", "1-7")
+    assert (out.get("lifecycle_reason_note") == srv.LIFECYCLE_DELETE_NOTE) is noted

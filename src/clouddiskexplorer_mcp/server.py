@@ -21274,7 +21274,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
                   "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
-                  "renamed_folders", "renamed_folders_at_least", "renamed_folders_note")
+                  "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
+                  "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -21404,6 +21405,7 @@ ROW_COUNTERS = {
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows)), "rows_by_kind": _pcap_kinds(rows)},
     "recycle-bin": lambda rows: _bin_purged(rows),
+    "journal": lambda rows: {"renamed_lifecycles": sum(map(_renamed_lifecycle, rows))},
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
                                           if kind in UNREAD_COUNTED_KINDS else {}),
@@ -21411,6 +21413,20 @@ ROW_COUNTERS = {
                                           if kind == "udf-history" else {})})
        for kind in TYPE_MISMATCH_KINDS},
 }
+
+
+# Round r1218, item 5 (DL PC r1 listed 21 of 24 renames): a finished journal with lifecycles counts those with more
+# than one name (a JSON list in names), with a where that reads them; counts only, never a name.
+def _renamed_lifecycle(row: Any) -> bool:
+    names = row.get("names") if isinstance(row, dict) else None
+    return _names_list(names) and len(json.loads(names)) > 1
+
+
+RENAMED_LIFECYCLES_WHERE = {"names": {"contains": "\", \""}}
+RENAMED_LIFECYCLES_NOTE = ("renamed_lifecycles counts this journal job's lifecycles with more than one name (renamed at "
+                           "least once): report every one with each of its names and their times; cdexp_job_results "
+                           "with where " + json.dumps(RENAMED_LIFECYCLES_WHERE) + " reads them (names holds two or "
+                           "more)")
 
 
 # Round r1212, item 5: all three DL runs read a disc's renamed folders as two each (find lists a deleted folder under
@@ -21656,7 +21672,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
@@ -21687,16 +21703,27 @@ JOURNAL_UNDER_NOTE = ("under_note: this job was run with under, so a file's reco
 
 def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
     options = _job_options.get(str(job_id)) if analysis == "journal" else None
+    # Round r1218, item 5 (W10 r1 and r3): a lifecycle_reason naming FILE_DELETE keeps only lifecycles that end in a
+    # delete record, so a file only moved into the Recycle Bin, never deleted, is not among them.
+    reasons = options.get("lifecycle_reason") if isinstance(options, dict) else None
+    reasons = [reasons] if isinstance(reasons, str) else reasons if isinstance(reasons, list) else []
+    deleted_only = {"lifecycle_reason_note": LIFECYCLE_DELETE_NOTE} if any(
+        isinstance(r, str) and r.upper().removeprefix("USN_REASON_") == "FILE_DELETE" for r in reasons) else {}
     if isinstance(options, dict) and options.get("lifecycles") and options.get("under") not in (None, "", "/"):
         # Round r1216, item 3: all three W10 runs read the note and ran the job again by hand; the call is the job's
         # own options less under (the caller's own, no evidence), where this server knows its disk and volume.
         run = _runs.get(str(job_id))
         rest = {k: v for k, v in options.items() if k not in ("under", "keep_unresolved")}
-        return {"under_note": JOURNAL_UNDER_NOTE,
+        return {"under_note": JOURNAL_UNDER_NOTE, **deleted_only,
                 **({"without_under_call": {"tool": "cdexp_run_analysis", "arguments": {
                     "disk": run[0], "volume": run[1], "kind": "journal", "options": rest}}}
                    if run is not None and run[2] == "journal" else {})}
-    return {}
+    return deleted_only
+
+
+LIFECYCLE_DELETE_NOTE = ("lifecycle_reason_note: this job kept only the lifecycles with a FILE_DELETE record, so a file "
+                         "moved into the Recycle Bin (a rename) and never deleted is not here; run it without "
+                         "lifecycle_reason, or name the files, to see those")
 
 
 def _journal_listed(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
