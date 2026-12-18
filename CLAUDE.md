@@ -4637,6 +4637,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (13, part) the recycle-bin-hashes offer (0 of 14 taken) is remembered for cdexp_flagged's offered_not_run and left
     out of every page's next_calls (FLAGGED_ONLY_MARKS, its fixed words); the shadow-copy contents_info offer stays on
     the page. test_r1216's case reads it from _offers now. 3 mutants, all killed.
+- **Round r1218 (2026-12-18)** (the deployed pair: mcp-stable-20261217, c526d65, with cdexp stable-20261217, b12eefda,
+  from `cdexp-pin/b12eefda` with its readers, a detached worktree at the tag, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1218/`): asked 95.5% (24.5/24.5/25.5; r1217 99.4%), 22 of 26 at 3/3, every loss
+  in the DL PC case on results read and left out; unasked 1.67, 0 leaks, 0 invented facts, 0 hash slips, next_calls 56
+  of 73, 38.9 minutes a set. r1217's that helped: index_calls on unindexed volumes only, the launched call in the
+  prefetch refusal, store-numbered read_bodies, value_names_note, check_image_call (DL's sticks), the bin offer off the
+  pages. Section 4b went to CDE; the owner picked (by pop-up) every group of 4a (`tests/test_r1217.py`):
+  - (3) A time asked in `fields` that cdexp flags brings `time_flags` ({key: cdexp's flag}), unless times is shown (USB
+    3/3 asked atime and never saw "accessed before it was created"). (6) cdexp_disk_info gives check_image_call only
+    where the cost gate would start it; else CHECK_IMAGE_COSTLY in the note (W10 r2 and r3: refused at 358 minutes).
+    (11) A mail where testing from_owner with exists gives FROM_OWNER_EXISTS_NOTE (true, false or null; exists true
+    keeps others' messages too; HC r1). 5 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

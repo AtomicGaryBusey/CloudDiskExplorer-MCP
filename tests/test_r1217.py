@@ -321,3 +321,38 @@ async def test_unread_jobs_wait_while_another_job_runs(monkeypatch):
     assert (await srv._unread_jobs(jobs))["unread_jobs"] == 1  # cdexp_list_jobs: always
     jobs[1]["status"] = "done"
     assert (await srv._unread_jobs(jobs, but="1-1"))["unread_jobs"] == 1
+
+
+# -- round r1218 items 3, 6, 11 ---------------------------------------------------------------------------------------
+
+def test_a_flagged_time_asked_in_fields_brings_its_flag():
+    entry = {"path": "/a.pdf", "atime": "2012-07-06T09:23:50Z", "mtime": "2012-07-10T00:00:00Z",
+             "times": {"atime": {"utc": "2012-07-06T09:23:50Z", "flag": "accessed before it was created: ..."},
+                       "mtime": {"utc": "2012-07-10T00:00:00Z"}, "ctime": {"flag": "x"}}}
+    assert srv._shape(entry, False, ["atime", "mtime"])["time_flags"] == {"atime": "accessed before it was created: ..."}
+    assert "time_flags" not in srv._shape(entry, False, ["mtime"])
+    assert "time_flags" not in srv._shape(entry, False, ["atime", "times"])  # the flag is in times already
+
+
+async def test_a_check_image_the_gate_would_refuse_gets_no_ready_call(call, monkeypatch):
+    from test_round21 import E01_EVIDENCE, E01_IMAGE, _disks
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    _disks(monkeypatch, E01_IMAGE, E01_EVIDENCE)
+
+    async def refused(disk):
+        return "not started: ..."
+    monkeypatch.setattr(srv, "_check_image_refusal", refused)
+    info = await call("cdexp_disk_info", disk="pc")
+    assert "check_image_call" not in info
+    assert info["check_image_note"] == srv.CHECK_IMAGE_POINTER + srv.CHECK_IMAGE_COSTLY
+
+
+async def test_a_where_on_from_owner_with_exists_says_what_it_holds(call, monkeypatch):
+    from test_round26 import _job as job26
+    from test_r1203 import FsVolume
+    rows = [{"from": "a", "from_owner": True}, {"from": "b", "from_owner": False}]
+    job26(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"))
+    out = await call("cdexp_job_results", job_id="1-1", where={"from_owner": {"exists": True}})
+    assert out["from_owner_exists_note"] == srv.FROM_OWNER_EXISTS_NOTE
+    out = await call("cdexp_job_results", job_id="1-1", where={"from_owner": {"eq": True}})
+    assert "from_owner_exists_note" not in out

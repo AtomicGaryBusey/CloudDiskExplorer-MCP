@@ -2272,11 +2272,23 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     if container:
         data["container_type"], data["container_note"] = container, _container_note(container)
     if _checked_image(data):  # round r1217, item 13 (W10 3/3, DL r2: "no full image verification")
-        data["check_image_call"] = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "kind": "check-image"}}
-        data["check_image_note"] = CHECK_IMAGE_POINTER
+        # Round r1218, item 6 (W10 r2 and r3: the call was refused at 358 minutes, a call spent each time): the ready
+        # call only where the cost gate would start it; else the note says it needs confirming.
+        try:
+            costly = await _check_image_refusal(disk) is not None
+        except Exception:  # noqa: BLE001 - a pointer only
+            costly = True
+        if costly:
+            data["check_image_note"] = CHECK_IMAGE_POINTER + CHECK_IMAGE_COSTLY
+        else:
+            data["check_image_call"] = {"tool": "cdexp_run_analysis",
+                                        "arguments": {"disk": disk, "kind": "check-image"}}
+            data["check_image_note"] = CHECK_IMAGE_POINTER
     return {"_untrusted": UNTRUSTED, **data}
 
 
+CHECK_IMAGE_COSTLY = ("; no ready call is given: this image would be refused for its time now (cdexp_run_analysis "
+                      "kind check-image gives the estimate and a confirm_cost token)")
 CHECK_IMAGE_POINTER = ("check_image_call: the hashes an acquisition stored in this image are what it recorded, not a "
                        "check; check-image reads the whole image and compares (its chunk checksums and stored hashes): "
                        "over a network a large image is refused until confirmed, with its time estimated")
@@ -2503,6 +2515,7 @@ def _typed_fields(fields: list[str] | None) -> list[str] | None:
     return [*fields, *(f for f in TYPE_FIELDS if f not in fields)] if fields else fields
 
 
+TIME_FIELDS = ("btime", "mtime", "ctime", "atime")
 # What the field "shared" shows (backlog item 78; shared_cut, backlog item 84: cdexp 759d82d, find-shared-cut).
 SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more", "shared_cut")
 
@@ -2516,7 +2529,16 @@ def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[
                 # record as a second live file; a deleted entry always says so.
                 *(["deleted"] if entry.get("deleted") is True else []),
                 *(key for f in fields for key in (SHARED_KEYS if f == "shared" else (f,)))]
-        return {k: entry.get(k) for k in dict.fromkeys(keys)}
+        out = {k: entry.get(k) for k in dict.fromkeys(keys)}
+        # Round r1218, item 3 (USB 3/3: atime asked in fields, cdexp's "accessed before it was created" never seen):
+        # a time asked for that cdexp flags brings its flag, unless times itself is shown.
+        times = entry.get("times")
+        if "times" not in out and isinstance(times, dict):
+            flags = {k: t["flag"] for k in TIME_FIELDS if k in fields and isinstance(t := times.get(k), dict)
+                     and isinstance(t.get("flag"), str) and t["flag"]}
+            if flags:
+                out["time_flags"] = flags
+        return out
     return entry if full else _brief(entry)
 
 
@@ -18328,6 +18350,8 @@ def _time_left(job: Any) -> dict[str, Any]:
 
 
 MAIL_PARTY_COLUMNS = frozenset({"from", "to", "cc", "recipients", "sender"})  # cdexp ops.MAIL_COLUMNS
+FROM_OWNER_EXISTS_NOTE = ("from_owner is true, false or null (not known); exists: true matches false too, so it keeps "
+                          "the messages others sent; where {\"from_owner\": {\"eq\": true}} reads the owner's own")
 FROM_OWNER_NOTE = ("from_owner (a column of this job) says whether each message was sent from the store owner's own "
                    "account: cdexp's inference per store; where {\"from_owner\": {\"eq\": true}} reads the messages "
                    "the owner sent")
@@ -23197,6 +23221,10 @@ async def cdexp_job_results(
     if page.get("analysis") == "mail" and isinstance(where, dict) and "from_owner" in known \
             and "from_owner" not in where and any(k.split(".")[0] in MAIL_PARTY_COLUMNS for k in where):
         extra["from_owner_note"] = FROM_OWNER_NOTE
+    # Round r1218, item 11 (HC r1: exists true on from_owner matched every message the owner did not send too).
+    if page.get("analysis") == "mail" and isinstance(where, dict) \
+            and getattr(where.get("from_owner"), "exists", None) is not None:
+        extra["from_owner_exists_note"] = FROM_OWNER_EXISTS_NOTE
     if page.get("analysis") == "google-drive" and "checksum" in (said_of_shown.get("substance_left_out") or {}) \
             and "read_with" not in extra:
         try:
