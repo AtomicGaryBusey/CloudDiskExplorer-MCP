@@ -4707,6 +4707,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     (streams[N:] with paths[N:]); STREAM_IN_PATH_NOTE names it (W10 r2: Zone.Identifier of some files and the data of
     others took two calls). 3 mutants, all killed. Not done from item 12: cdexp_system on a shadow copy listing the
     programs removed since (it would read each copy's finding beside the live one's).
+  - (cdexp 5ac6d251, from r1218's Linux r1 item 6) logins takes `remote` (a boolean, R1203_OPTIONS on feature
+    logins-remote, refused without it since an older cdexp ignores it): only records from another machine, boot,
+    run-level and time records left out and counted in summary.local_left_out; help. 3 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

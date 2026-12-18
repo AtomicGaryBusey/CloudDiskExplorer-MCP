@@ -623,3 +623,14 @@ async def test_streams_must_match_the_paths(call, args):
 def test_streams_rest_note_names_the_slice():
     assert srv.STREAMS_REST_NOTE.format(at=3) == ("with paths[3:], give streams[3:]: the streams of the paths not "
                                                   "read, in the same order")
+
+
+# -- cdexp 5ac6d251 (logins-remote): logins takes remote ------------------------------------------------------------
+
+def test_logins_takes_remote_checked_and_gated():
+    assert "remote" in srv.ANALYSIS_OPTIONS["logins"]
+    assert srv.R1203_OPTIONS[("logins", "remote")] == ("logins-remote", "5ac6d251")
+    with pytest.raises(srv.ToolError, match="logins remote"):
+        srv._check_r1203_options("logins", {"remote": "yes"})
+    srv._check_r1203_options("logins", {"remote": True})
+    assert "local_left_out" in srv.ANALYSIS_HELP["logins"]

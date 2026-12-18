@@ -217,7 +217,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "exif": frozenset({"path"}),
     "prefetch": frozenset({"path", "files", "name", "list", "run_counts", "clock_corrected"}),
     "execution": frozenset({"sources"}),
-    "logins": frozenset({"path"}),
+    "logins": frozenset({"path", "remote"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies", "message"}),
     "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files"}),
@@ -13904,6 +13904,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0"),
                  # cdexp f144a2aa (r1216's 4b, HC r1's "unique visits only"): the same_as copies left out, counted
                  ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
+                 ("logins", "remote"): ("logins-remote", "5ac6d251"),
                  # cdexp 832936f7 (round r1215's ask): evtx and prefetch take it too (an older cdexp ignores it)
                  ("evtx", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
                  ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7")}
@@ -13976,6 +13977,8 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
     if kind == "browser-history" and "visits_once" in options and not isinstance(options["visits_once"], bool):
         raise _option_error("browser-history visits_once: true or false", options["visits_once"])
+    if kind == "logins" and "remote" in options and not isinstance(options["remote"], bool):  # cdexp 5ac6d251
+        raise _option_error("logins remote: true or false", options["remote"])
     if kind in ("browser-history", "evtx", "prefetch") and "clock_corrected" in options \
             and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0, 832936f7: NTFS only
         raise _option_error(f"{kind} clock_corrected: true or false", options["clock_corrected"])
@@ -15450,6 +15453,10 @@ _help_more("doc-meta", (
     "edited); a Word document whose main text is empty beside words and characters says those are the counts Word "
     "last stored, and names the other parts (footnotes, headers and footers, comments, endnotes, text boxes) its own "
     "counts put text in."))
+_help_more("logins", (  # cdexp 5ac6d251, feature logins-remote (round r1218's Linux r1 item 6)
+    "remote: true (logins-remote) keeps only the records from another machine (an address, or a host that is not a "
+    "local display); boot, run-level and time records are left out, counted in summary.local_left_out; the failed "
+    "and successful login summaries still count every record."))
 _help_more("browser-history", (
     "cdexp 86b90b8+: an Internet Explorer row whose state gives a local time (WebCache's daily and weekly containers) "
     "adds its UTC by the zone of record, or says there is none: it is the same visit's time, not a second event. "
