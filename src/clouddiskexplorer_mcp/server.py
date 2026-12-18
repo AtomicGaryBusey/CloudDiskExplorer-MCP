@@ -2267,7 +2267,15 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     container = None if data.get("source_waiting") else await _raw_container(disk, data)
     if container:
         data["container_type"], data["container_note"] = container, _container_note(container)
+    if _checked_image(data):  # round r1217, item 13 (W10 3/3, DL r2: "no full image verification")
+        data["check_image_call"] = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "kind": "check-image"}}
+        data["check_image_note"] = CHECK_IMAGE_POINTER
     return {"_untrusted": UNTRUSTED, **data}
+
+
+CHECK_IMAGE_POINTER = ("check_image_call: the hashes an acquisition stored in this image are what it recorded, not a "
+                       "check; check-image reads the whole image and compares (its chunk checksums and stored hashes): "
+                       "over a network a large image is refused until confirmed, with its time estimated")
 
 
 # Disk-image containers by their signature (filetypes' type ids), and DMG's koly trailer in the last 512 bytes.

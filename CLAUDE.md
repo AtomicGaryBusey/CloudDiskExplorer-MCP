@@ -4608,8 +4608,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (8, 13, part) the where help shows two tests on one column; mail-diff's other_disk is any listed disk, an opened
     image too (help and error).
   - Not done: item 8's columns_only forms and the not_prefix note's order; item 13's check-image pointer from
-    cdexp_disk_info, find's offset from another filter refused, the registry value_names wording, unread_jobs only on
-    finished results; the same_as read covering search rows (cdexp's 4b item 3).
+    find's offset from another filter refused, the registry value_names wording, unread_jobs only on finished
+    results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (13, part) cdexp_disk_info of an image check-image checks (`_checked_image`: E01, AFF, AFF4, or evidence listed)
+    gives `check_image_call` (the disk and kind only) and CHECK_IMAGE_POINTER (stored hashes are what the acquisition
+    recorded, not a check; the cost gate still applies). 2 mutants, both killed.
   - (13, part) the recycle-bin-hashes offer (0 of 14 taken) is remembered for cdexp_flagged's offered_not_run and left
     out of every page's next_calls (FLAGGED_ONLY_MARKS, its fixed words); the shadow-copy contents_info offer stays on
     the page. test_r1216's case reads it from _offers now. 3 mutants, all killed.

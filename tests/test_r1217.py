@@ -220,3 +220,21 @@ async def test_the_shadow_copy_offer_stays_on_the_page(monkeypatch):
     _job26(monkeypatch, [SHADOW_ITEM], "recycle-bin", ["recycle-bin", "recycle-bin-contents-info"])
     out = await srv._finished(_done("recycle-bin"))
     assert [c for c in out.get("next_calls", []) if c["arguments"].get("kind") == "recycle-bin"]
+
+
+# -- item 13 (part): an image check-image checks gets the call from cdexp_disk_info --------------------------------
+
+async def test_disk_info_of_an_e01_points_at_check_image(call, monkeypatch):
+    from test_round21 import E01_EVIDENCE, E01_IMAGE, _disks
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    _disks(monkeypatch, E01_IMAGE, E01_EVIDENCE)
+    info = await call("cdexp_disk_info", disk="pc")
+    assert info["check_image_call"] == {"tool": "cdexp_run_analysis", "arguments": {"disk": "pc", "kind": "check-image"}}
+    assert info["check_image_note"] == srv.CHECK_IMAGE_POINTER
+
+
+async def test_a_raw_image_gets_no_check_image_call(call, monkeypatch):
+    from test_round21 import _disks
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    _disks(monkeypatch, "raw image", [])
+    assert "check_image_call" not in await call("cdexp_disk_info", disk="pc")
