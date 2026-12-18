@@ -4675,6 +4675,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     read as those stores' paths (`_store_numbers`), with `store_read_as` and STORE_READ_AS_NOTE (HC r1 and r2's
     {"store": {"in": ["1", ...]}} matched 0); a value that is no store number leaves the where as given. 2 mutants,
     both killed.
+  - (8, part) collapse_call counts a page's repeats as cdexp's collapse folds them: a message's connection port masked
+    (COLLAPSE_PORT, cdexp's COLLAPSE_NUMBER; no other number), so sshd's lines that differ only in their port count
+    (three Linux reports asked to fold them; the call never fired). 2 mutants, both killed. Not done: folding at read
+    time (a collapse argument on cdexp_job_results), which would change how rows are paged.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

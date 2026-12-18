@@ -13735,13 +13735,19 @@ COLLAPSE_NOTE = ("{n} row(s) shown repeat the row before (the same file, host, p
                  "and last_time")
 
 
+COLLAPSE_PORT = re.compile(r"(?<=\bport )\d{1,5}\b")  # cdexp's COLLAPSE_NUMBER (ops.py): the one number it masks
+
+
 async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     """collapse_call and its note for a text-logs page whose rows repeat the row before; {} otherwise."""
     run = _runs.get(str(job_id))
     if run is None or run[2] != "text-logs" or not isinstance(run[3], dict) or run[3].get("collapse") is True:
         return {}
-    keys = [tuple(r.get(k) for k in ("file", "host", "program", "message")) if isinstance(r, dict) else None
-            for r in shown]
+    # Round r1218, item 8 (three Linux reports asked to fold sshd's lines; collapse_call never fired): cdexp's collapse
+    # also folds messages that differ only in a connection's port, so the repeats are counted as cdexp would fold them.
+    keys = [(r.get("file"), r.get("host"), r.get("program"),
+             COLLAPSE_PORT.sub("#", r["message"]) if isinstance(r.get("message"), str) else r.get("message"))
+            if isinstance(r, dict) else None for r in shown]
     repeats = sum(1 for before, here in zip(keys, keys[1:]) if here is not None and here == before and here[3])
     if repeats < COLLAPSE_REPEATS_MIN or not await _declared("text-logs-collapse"):
         return {}

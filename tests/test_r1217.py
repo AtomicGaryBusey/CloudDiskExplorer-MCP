@@ -469,3 +469,17 @@ async def test_store_numbers_in_a_mail_where_are_read_as_paths(call, monkeypatch
     assert out["store_read_as_note"] == srv.STORE_READ_AS_NOTE
     out = await call("cdexp_job_results", job_id="1-1", where={"store": {"in": ["2", "9"]}})  # 9 is no store
     assert "store_read_as" not in out and out["matched"] == 0
+
+
+# -- round r1218 item 8: repeats counted as cdexp's collapse folds them (a port masked) -----------------------------
+
+async def test_messages_differing_only_in_a_port_count_as_repeats(call, monkeypatch):
+    from test_r1212 import _job as job12, _log_rows
+    rows = [{**r, "message": f"Connection closed by 10.0.0.5 port {50000 + i}"} for i, r in enumerate(_log_rows(15))]
+    job12(monkeypatch, rows, "text-logs", ["text-logs", "text-logs-collapse"])
+    srv._remember_run("1-1", "pc", "2", "text-logs", {})
+    out = await call("cdexp_job_results", job_id="1-1", columns=["line", "message"])
+    assert out["collapse_note"] == srv.COLLAPSE_NOTE.format(n=14)
+    other = [{**r, "message": f"uid={i} port 1"} for i, r in enumerate(_log_rows(15))]  # other numbers are never masked
+    job12(monkeypatch, other, "text-logs", ["text-logs", "text-logs-collapse"])
+    assert "collapse_call" not in await call("cdexp_job_results", job_id="1-1", columns=["line", "message"])
