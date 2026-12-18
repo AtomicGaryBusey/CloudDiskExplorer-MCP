@@ -4658,8 +4658,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     FLAGGED_SINCE_NOTE (call cdexp_flagged again before writing), and cdexp_flagged names analyses still running
     (`jobs_running`, JOBS_RUNNING_NOTE): DL PC r2 and r3 called it before their shadow Drive job and cdrom evtx
     finished. 4 mutants, all killed. browser-history's help names cdexp c3416573 (IE WebCache local times put on UTC
-    by the zone the System log names for then). Not done from item 1: the shadow Drive flag's one count of files with
-    a checksum.
+    by the zone the System log names for then). The shadow Drive counts add `files_with_checksum` (cloud entries and
+    deleted local entries with a checksum together, each file once by doc ID, else name; given where a deleted local
+    entry has one), and DRIVE_ENTRIES_NOTE says to report every one (DL PC r1 reported one MD5 of two). 3 mutants, all
+    killed after one got a case (a cloud-only file).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

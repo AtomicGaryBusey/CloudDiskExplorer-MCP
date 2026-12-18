@@ -403,3 +403,22 @@ async def test_flagged_records_what_was_done_and_names_running_jobs(call, monkey
 def test_browser_history_help_names_the_zone_in_force():
     text = srv.ANALYSIS_HELP["browser-history"]
     assert "c3416573" in text and "System log names for then" in text
+
+
+# -- round r1218 item 1 (part): one count of the shadow copy's files with a checksum ---------------------------------
+
+def test_files_with_a_checksum_are_counted_once_across_cloud_and_local():
+    rows = [{"source": "snapshot.db", "event": "cloud entry", "name": "a.mp3", "doc_id": "d1", "checksum": "c1"},
+            {"source": "snapshot.db", "event": "cloud entry", "name": "a.mp3", "doc_id": "d1", "checksum": "c1",
+             "state": "deleted"},  # the same file in another state
+            {"source": "snapshot.db", "event": "cloud entry", "name": "c.pdf", "doc_id": "d2", "checksum": "c4"},
+            {"source": "snapshot.db", "event": "local entry", "name": "b.jpg", "doc_id": None, "checksum": "c2",
+             "state": "deleted"},
+            {"source": "snapshot.db", "event": "local entry", "name": "a.mp3", "doc_id": "d1", "checksum": "c1",
+             "state": "deleted"},  # cdexp 0016bcce's matched doc ID: the cloud file again
+            {"source": "snapshot.db", "event": "local entry", "name": "live.doc", "checksum": "c3", "state": "live"}]
+    counts = srv._drive_entries(rows, 6, job_id="1-5")["shadow_cloud_entries"]
+    assert counts["with_checksum"] == 2 and counts["deleted_local_with_checksum"] == 2
+    assert counts["files_with_checksum"] == 3  # d1, d2 and b.jpg
+    assert "files_with_checksum" not in srv._drive_entries(rows[:1], 1)["shadow_cloud_entries"]
+    assert "files_with_checksum" in srv.DRIVE_ENTRIES_NOTE

@@ -19123,7 +19123,9 @@ DRIVE_ENTRIES_NOTE = ("shadow_cloud_entries counts this shadow copy job's cloud 
                       "checksum and those shared: files the account held in the cloud then. Report each with its name, doc ID, size, checksum and whether it was shared "
                       "(cdexp_job_results with where " + json.dumps({"event": {"eq": "cloud entry"}}) + "). "
                       "deleted_local_with_checksum counts deleted local entries with a checksum: a synced file whose "
-                      "cloud record can be gone or overwritten, so it may be the only trace of one (read_also)")
+                      "cloud record can be gone or overwritten, so it may be the only trace of one (read_also); "
+                      "files_with_checksum counts both together, each file once: report every one of them with its "
+                      "doc ID where it has one and its whole checksum")
 
 
 def _drive_db_row(row: Any) -> bool:
@@ -19182,9 +19184,21 @@ def _drive_entries(rows: list[Any], total: Any, whole: bool | None = None, job_i
                     for i, r in enumerate(cloud) if test(r)})
 
     local = [r for r in rows if _drive_local_deleted(r)]
+
+    # Round r1218, item 1 (DL PC r1: with_checksum 1 beside deleted_local_with_checksum 2, and one MD5 reported): one
+    # count of the files with a checksum, cloud entries and deleted local entries together, each file once (by doc ID,
+    # else its name, else the row alone).
+    def file_key(i: int, r: dict[str, Any]) -> Any:
+        if isinstance(r.get("doc_id"), str) and r["doc_id"]:
+            return r["doc_id"]
+        return ("name", r["name"]) if isinstance(r.get("name"), str) and r["name"] else ("row", i)
+
+    checked = {file_key(i, r) for i, r in enumerate(rows)
+               if isinstance(r, dict) and (_drive_db_row(r) and _drive_checked(r) or _drive_local_deleted(r))}
     counts = {"cloud_entries": files(lambda r: True), "with_checksum": files(_drive_checked),
               "shared": files(lambda r: r.get("shared") in (1, True) or str(r.get("shared")) in ("1", "true")),
-              **({"deleted_local_with_checksum": len(local)} if local else {})}
+              **({"deleted_local_with_checksum": len(local)} if local else {}),
+              **({"files_with_checksum": len(checked)} if local else {})}
     if whole is None:  # every row is among `rows`
         whole = isinstance(total, int) and len(rows) >= total
     key = "shadow_cloud_entries" if whole else "shadow_cloud_entries_at_least"
