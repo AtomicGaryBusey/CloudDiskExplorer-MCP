@@ -4702,6 +4702,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     giving `read_call`: this call's own arguments with the value's place in the key (value_offset, never its name) and
     limit 1, which reads it whole (W10 r3: a certificate blob filled the page). 3 mutants, all killed after one got a
     case (a value past the page's first).
+  - (12, part) cdexp_read_files takes `streams` (one stream for each path, in order, "" for a path's data; not with
+    stream; refused unless as many as paths), and a result that leaves paths for another call gives STREAMS_REST_NOTE
+    (streams[N:] with paths[N:]); STREAM_IN_PATH_NOTE names it (W10 r2: Zone.Identifier of some files and the data of
+    others took two calls). 3 mutants, all killed. Not done from item 12: cdexp_system on a shadow copy listing the
+    programs removed since (it would read each copy's finding beside the live one's).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

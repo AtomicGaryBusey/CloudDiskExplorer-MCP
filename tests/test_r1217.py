@@ -599,3 +599,27 @@ async def test_a_long_registry_value_is_cut_with_a_read_call(call, monkeypatch):
     assert later["values"][1]["read_call"]["arguments"]["value_offset"] == 1
     paged = await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Certs", value_offset=1)
     assert paged["values"][1]["read_call"]["arguments"]["value_offset"] == 2  # its place in the key, not the page
+
+
+# -- round r1218 item 12: one stream for each path in cdexp_read_files --------------------------------------------
+
+async def test_read_files_reads_a_stream_for_each_path(call, indexed_ntfs):
+    out = await call("cdexp_read_files", disk=indexed_ntfs, volume="0", paths=["/$Secure", "/$Secure"],
+                     streams=["$SDS", ""], max_bytes_each=64)
+    first, second = out["items"]
+    assert first.get("stream") == "$SDS" and "stream" not in second
+    alone = await call("cdexp_read_files", disk=indexed_ntfs, volume="0", paths=["/$Secure"], stream="$SDS",
+                       max_bytes_each=64)
+    assert first["bytes"] == alone["items"][0]["bytes"]
+
+
+@pytest.mark.parametrize("args", [{"streams": ["$SDS"], "paths": ["/a", "/b"]},
+                                  {"streams": ["$SDS", ""], "paths": ["/a", "/b"], "stream": "x"}])
+async def test_streams_must_match_the_paths(call, args):
+    with pytest.raises(ToolFailed, match="one stream for each path"):
+        await call("cdexp_read_files", disk="d", volume="0", **args)
+
+
+def test_streams_rest_note_names_the_slice():
+    assert srv.STREAMS_REST_NOTE.format(at=3) == ("with paths[3:], give streams[3:]: the streams of the paths not "
+                                                  "read, in the same order")

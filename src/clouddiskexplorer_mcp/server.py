@@ -8233,7 +8233,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
 # Round r1205, item 18: a run passed "file:Zone.Identifier" as a path and got not_found. A path whose last part holds a
 # colon, not found, with no stream given, says how a stream is read.
 STREAM_IN_PATH_NOTE = ("a colon in a path's last part is not a stream: give the stream's name in stream (one for the "
-                       "whole call), the file's path alone in paths")
+                       "whole call) or streams (one for each path), the file's path alone in paths")
+STREAMS_REST_NOTE = "with paths[{at}:], give streams[{at}:]: the streams of the paths not read, in the same order"
 
 
 @mcp.tool(annotations=READ)
@@ -8253,6 +8254,9 @@ async def cdexp_read_files(
     max_seconds: Annotated[int, Field(ge=1, le=READ_FILE_SECONDS_MAX, description=(
         "For the whole call (default 300): a file still being read then gives the bytes read so far (partial), "
         "and the files not begun are left for another call (not_read, stopped max_seconds)"))] = READ_FILE_SECONDS,
+    streams: Annotated[list[Annotated[str, Field(max_length=255)]] | None, Field(max_length=READ_FILES_MAX, description=(
+        "A stream for each path, in the same order (\"\" for a path's data): one call reads different streams of "
+        "different files; not with stream"))] = None,
     deleted: Annotated[bool, Field(description=(
         "True when every path is a deleted row with no ref (an ext or XFS name cdexp_ls lists from a folder's "
         "directory blocks): only a deleted entry at each path is read, never a live file of the same name (cdexp "
@@ -8263,6 +8267,11 @@ async def cdexp_read_files(
     are listed in not_read, to read in another call. For one file, or more of it, use cdexp_read_file."""
     if deleted:
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
+    # Round r1218, item 12 (W10 r2: Zone.Identifier of some files and the data of others took two calls).
+    if streams is not None and (stream or len(streams) != len(paths)):
+        raise ToolError("streams gives one stream for each path, in the same order (\"\" for its data): as many as "
+                        "paths, and not with stream")
+    per_path = list(streams) if streams is not None else [stream] * len(paths)
     items: list[dict[str, Any]] = []
     # Each item's own share of the page, so that one large file (a 64 KB PDF) cannot push the others out.
     share = min(PAGE_BUDGET // 2, max(READ_FILES_SHARE_MIN, (PAGE_BUDGET - 2000) // len(paths)))
@@ -8271,7 +8280,7 @@ async def cdexp_read_files(
     # Backlog item 48: max_seconds bounds the whole call (each file's own READ_FILE_SECONDS had no call-level bound).
     deadline = time.monotonic() + max_seconds
     timed_out = False
-    for path in paths:
+    for path, stream in zip(paths, per_path):
         left = deadline - time.monotonic()
         if left <= 0:
             timed_out = True
@@ -8331,7 +8340,10 @@ async def cdexp_read_files(
         items.append(item)
         if timed_out or _size(items) > PAGE_BUDGET:
             break
-    return _batch(items, paths, "not_read", timed_out=max_seconds if timed_out else None)
+    out = _batch(items, paths, "not_read", timed_out=max_seconds if timed_out else None)
+    if streams is not None and out.get("next_index") is not None:
+        out["streams_note"] = STREAMS_REST_NOTE.format(at=out["next_index"])
+    return out
 
 
 class TypeItem(BaseModel):
