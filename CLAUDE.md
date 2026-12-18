@@ -4697,6 +4697,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     read as one shape): CARVED_LIKE in its place with `carved_numbers` (this entry's numbers, in order: nothing lost),
     counted in carved_folded; only a text longer than the marker by 40 characters or more (Linux r1 and r2: ls of an ext
     /tmp, 20 entries a page, each long carved text the same but for its inode). 4 mutants, all killed.
+  - (12, part) cdexp_registry cuts a key's own value whose data or decoded text is over REG_VALUE_CHARS (2048) where
+    other values share the page (`_cut_registry_value`, not with value_names), naming what was cut (`data_cut`) and
+    giving `read_call`: this call's own arguments with the value's place in the key (value_offset, never its name) and
+    limit 1, which reads it whole (W10 r3: a certificate blob filled the page). 3 mutants, all killed after one got a
+    case (a value past the page's first).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

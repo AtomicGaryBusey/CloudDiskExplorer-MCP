@@ -12184,6 +12184,21 @@ def _protected(name: Any, key_parts: list[str] | None) -> bool:
                                                for a, b in zip(parts, parts[1:]))
 
 
+REG_VALUE_CHARS = 2048  # characters of a value's data or decoded text shown where other values share the page
+REG_VALUE_CUT_NOTE = ("this value's long data or text was cut where other values share the page (data_cut names which); "
+                      "read_call reads this value alone, whole")
+
+
+def _cut_registry_value(value: Any, arguments: dict[str, Any]) -> Any:
+    if not isinstance(value, dict):
+        return value
+    cut = [k for k in ("data", "utf16_text", "text") if isinstance(value.get(k), str) and len(value[k]) > REG_VALUE_CHARS]
+    if not cut:
+        return value
+    return {**value, **{k: value[k][:REG_VALUE_CHARS] + CELL_CUT_MARK for k in cut}, "data_cut": cut,
+            "data_cut_note": REG_VALUE_CUT_NOTE, "read_call": {"tool": "cdexp_registry", "arguments": arguments}}
+
+
 def _registry_value(value: dict[str, Any], key_parts: list[str] | None = None) -> dict[str, Any]:
     """One value as cdexp_registry shows it: `signed` for a large REG_DWORD or REG_QWORD, a time Windows writes as a
     number decoded, and the UTF-16LE text a REG_BINARY starts with; a value kept protected says so (PROTECTED_NOTE).
@@ -12472,7 +12487,16 @@ async def cdexp_registry(
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
-    page_values = _fit(values[value_offset:value_offset + limit], PAGE_BUDGET // 6 if subkey_values else PAGE_BUDGET // 2)
+    shown_values = values[value_offset:value_offset + limit]
+    if len(shown_values) > 1:
+        # Round r1218, item 12 (W10 r3: a certificate blob given raw and decoded filled the page): a value's long text
+        # is cut where others share the page, with a ready call reading it alone (its place, never its name).
+        shown_values = [_cut_registry_value(v, {"disk": disk, "volume": volume, "hive": hive,
+                                                **({"segments": list(segments)} if segments is not None else {"key": key}),
+                                                "value_offset": value_offset + at, "limit": 1,
+                                                **({"out_of_sequence": True} if out_of_sequence else {})})
+                        for at, v in enumerate(shown_values)] if value_names is None else shown_values
+    page_values = _fit(shown_values, PAGE_BUDGET // 6 if subkey_values else PAGE_BUDGET // 2)
     end_s, end_v = subkey_offset + len(page_subkeys), value_offset + len(page_values)
     out = {"_untrusted": UNTRUSTED, **{k: v for k, v in data.items() if k not in ("subkeys", "values")},
            "subkeys_total": len(subkeys), "subkeys": page_subkeys,

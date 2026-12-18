@@ -570,3 +570,32 @@ def test_carved_texts_differing_only_in_numbers_are_folded():
     assert out[4]["carved"] == "short 2"  # a short text is kept: its marker would be longer
     table = srv._entries_as_table({"entries": out}, False)
     assert table["carved_folded"] == 2
+
+
+# -- round r1218 item 12: a long registry value beside others is cut, with a call reading it alone ------------------
+
+async def test_a_long_registry_value_is_cut_with_a_read_call(call, monkeypatch):
+    import json
+    from test_adopt1109 import _features
+    blob = "AB" * 3000
+
+    async def get(*segments, params=None):
+        return {"path": "Certs", "written": None, "subkeys": [],
+                "values": [{"name": "small", "type": "REG_SZ", "data": "x"},
+                           {"name": "Blob", "type": "REG_BINARY", "data": blob},
+                           {"name": "Blob2", "type": "REG_BINARY", "data": blob}]}, {}
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["registry", "registry-segments"])
+    out = await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Certs")
+    small, big, _big2 = out["values"]
+    assert "data_cut" not in small and small["data"] == "x"
+    assert big["data"] == blob[:srv.REG_VALUE_CHARS] + srv.CELL_CUT_MARK and big["data_cut"] == ["data"]
+    assert big["read_call"] == {"tool": "cdexp_registry", "arguments": {
+        "disk": "pc", "volume": "1", "hive": "/h", "key": "Certs", "value_offset": 1, "limit": 1}}
+    assert "Blob" not in json.dumps(big["read_call"])
+    alone = await call("cdexp_registry", **big["read_call"]["arguments"])
+    assert alone["values"][0]["data"] == blob and "data_cut" not in alone["values"][0]
+    later = await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Certs", value_offset=0, limit=2)
+    assert later["values"][1]["read_call"]["arguments"]["value_offset"] == 1
+    paged = await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Certs", value_offset=1)
+    assert paged["values"][1]["read_call"]["arguments"]["value_offset"] == 2  # its place in the key, not the page
