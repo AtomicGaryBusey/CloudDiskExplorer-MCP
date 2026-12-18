@@ -4608,8 +4608,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (8, 13, part) the where help shows two tests on one column; mail-diff's other_disk is any listed disk, an opened
     image too (help and error).
   - Not done: item 8's columns_only forms and the not_prefix note's order; item 13's check-image pointer from
-    the registry value_names wording, unread_jobs only on finished results; the same_as read covering search rows
-    (cdexp's 4b item 3).
+    unread_jobs only on finished results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (13, part) cdexp_registry with value_names gives `value_names_note` (REG_VALUE_NAMES_NOTE: each listed subkey's
+    values filtered with subkey_values, the key's own listed whole; else the key's own filtered, values_in_key counting
+    them all). 2 mutants, both killed.
   - (13, part) cdexp_find and cdexp_ls refuse an offset that another filter's page gave and this filter's never did
     (SKIPPED_ENTRIES_REFUSED, naming the same call from offset 0 as ASCII JSON), in place of r1214's note beside a page
     that had already skipped (HC r3 #51). test_r1212's case follows. 2 mutants, both killed.

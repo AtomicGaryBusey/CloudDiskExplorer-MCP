@@ -12055,6 +12055,12 @@ SETTINGS_SEARCH_NOTE = ("search_calls: ready searches of settings files (*.ini, 
 
 
 REG_LIMIT = 500
+REG_VALUE_NAMES_NOTE = {
+    "subkeys": ("value_names filtered each listed subkey's values (subkey_values); the key's own values are listed "
+                "whole, as without value_names"),
+    "key": ("value_names filtered the key's own values (values_in_key counts them all); subkeys are listed by name "
+            "only: give subkey_values to read theirs"),
+}
 
 
 # Values Windows writes as times, by name and type: a REG_SZ InstallDate (an Uninstall entry's "20190314") is not.
@@ -12419,7 +12425,10 @@ async def cdexp_registry(
            "next_subkey_offset": end_s if end_s < len(subkeys) else None,
            "values_total": len(values), "values": page_values,
            "next_value_offset": end_v if end_v < len(values) else None,
-           **({"values_in_key": in_key} if value_names is not None and not subkey_values else {})}
+           **({"values_in_key": in_key} if value_names is not None and not subkey_values else {}),
+           # Round r1217, item 13 (W10 r3): which values value_names filtered, said beside them.
+           **({"value_names_note": REG_VALUE_NAMES_NOTE["subkeys" if subkey_values else "key"]}
+              if value_names is not None else {})}
     if stopped and len(page_subkeys) == len(listed):
         out["stopped"], out["note"] = stopped, REG_SUBKEY_NOTES[stopped]
         if stopped == SOURCE_WAITING:

@@ -238,3 +238,15 @@ async def test_a_raw_image_gets_no_check_image_call(call, monkeypatch):
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
     _disks(monkeypatch, "raw image", [])
     assert "check_image_call" not in await call("cdexp_disk_info", disk="pc")
+
+
+# -- item 13 (part): which values value_names filtered is said beside them -----------------------------------------
+
+@pytest.mark.parametrize("subkey_values, which", [(True, "subkeys"), (False, "key")])
+async def test_value_names_says_what_it_filtered(call, monkeypatch, subkey_values, which):
+    from test_r1216 import _hive
+    _hive(monkeypatch, ["A", "B"], "zzz")
+    out = await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Uninstall", subkey_values=subkey_values,
+                     value_names=["v1"])
+    assert out["value_names_note"] == srv.REG_VALUE_NAMES_NOTE[which]
+    assert "value_names_note" not in await call("cdexp_registry", disk="pc", volume="1", hive="/h", key="Uninstall")
