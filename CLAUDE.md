@@ -4609,6 +4609,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     image too (help and error).
   - Not done: item 13's check-image pointer from
     unread_jobs only on finished results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (4b item 5, which cdexp already flagged in 3dc3528f; checked here at CDE's ask) ls's and find's entry summary
+    (`_brief`) dropped `times`, so an access time cdexp flags ("accessed before it was created", times.KEY.flag) never
+    reached the agent (USB 3/3: "nothing explains this"); cdexp_stat gave it. The summary now keeps times where a time
+    has a flag, as where a time is a wall clock or has no UTC. 2 mutants, both killed.
   - (8, part) columns_only reads the first COLUMN_FORMS_ROWS (20) rows and gives `column_forms` (each column's form:
     text, joined text, JSON list, list, object, number, boolean, time, or null in every row read; server words only)
     and COLUMN_FORMS_NOTE (W10 r1 read launched's joined paths as a list). test_round34's columns_only case follows. 6

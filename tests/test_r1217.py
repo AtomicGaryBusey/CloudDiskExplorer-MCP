@@ -277,3 +277,14 @@ async def test_columns_only_gives_each_columns_form(call, monkeypatch):
                                    "note": "null"}
     assert out["column_forms_note"] == srv.COLUMN_FORMS_NOTE
     assert "a.exe" not in out["column_forms_note"]
+
+
+# -- r1217 4b item 5, answered by cdexp: a flagged time stays in an entry's summary ----------------------------------
+
+def test_a_flagged_time_is_kept_in_the_summary():
+    flagged = {"path": "/a.pdf", "name": "a.pdf", "kind": "file", "atime": "2012-07-06T09:23:50Z",
+               "times": {"atime": {"utc": "2012-07-06T09:23:50Z", "flag": "accessed before it was created: ..."},
+                         "btime": {"utc": "2012-07-10T00:00:00Z"}}}
+    assert srv._brief(flagged)["times"] == flagged["times"]
+    plain = {**flagged, "times": {"atime": {"utc": "2012-07-06T09:23:50Z"}}}
+    assert "times" not in srv._brief(plain)

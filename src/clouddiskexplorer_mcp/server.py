@@ -1006,8 +1006,10 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
             out[key] = entry[key]
     times = entry.get("times")
     if isinstance(times, dict) and (entry.get("local_times") or any(
-            isinstance(t, dict) and t.get("utc") is None for t in times.values())):
-        out["times"] = times  # where a time's raw form misleads (a wall clock, or UTC unknown): both clocks and why
+            isinstance(t, dict) and (t.get("utc") is None or t.get("flag")) for t in times.values())):
+        # Where a time's raw form misleads (a wall clock, or UTC unknown): both clocks and why. Round r1217, item 5
+        # (USB 3/3: "nothing explains this" for an access time before the creation time): cdexp's flag on a time too.
+        out["times"] = times
     owner = entry.get("owner")
     if isinstance(owner, dict):  # ext (cdexp 0751703+): who owns it and ls -l's permissions, not the inode's rest
         out["owner"] = {k: owner[k] for k in BRIEF_OWNER if k in owner}
