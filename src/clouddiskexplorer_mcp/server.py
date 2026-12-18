@@ -4953,8 +4953,12 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
     if calls:
-        out.update(next_calls=calls, next_calls_note=NEXT_CALLS_NOTE)
         await _remember_offers(calls, job_id, costs)
+        # Round r1217, item 13: an offer declined on every page it was shown is kept for cdexp_flagged's
+        # offered_not_run only, never in a page's next_calls.
+        calls = [c for c in calls if not any(m in str(c.get("why", "")) for m in FLAGGED_ONLY_MARKS)]
+    if calls:
+        out.update(next_calls=calls, next_calls_note=NEXT_CALLS_NOTE)
     if instead:
         out.update(read_instead=instead, read_instead_note=READ_INSTEAD_NOTE)
     return out
@@ -4965,6 +4969,9 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
 # offers in next_calls is remembered (by cdexp gui generation, with the job whose result offered it), and
 # cdexp_flagged lists those no run here covers (offered_not_run).
 OFFERS_MAX = 1000
+# Round r1217, item 13 (recycle-bin contents_info for items on the volume: 0 of 14 taken): whys listed only in
+# offered_not_run, matched by their fixed words.
+FLAGGED_ONLY_MARKS = ("not typed or hashed because this run did not ask",)
 # Round r1112, item 1: lnk-all was declined in 11 of 11 runs, each first offer and every offered_not_run listing
 # pricing it at the network default (1.2 s a file, 2 to 7 minutes) while the job's own pace was 0.1 to 0.3 s (under a
 # minute): the job's pace was kept after its next_calls were built, and the first why was kept for the listing. The pace

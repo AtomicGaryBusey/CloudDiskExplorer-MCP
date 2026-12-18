@@ -373,13 +373,18 @@ async def test_items_on_the_volume_not_hashed_offer_contents_info(monkeypatch, r
     from test_round25 import _done
     from test_round26 import _job as _job26
     _job26(monkeypatch, rows, "recycle-bin", features)
+    from test_round28 import _generation
+    _generation(monkeypatch)
+    monkeypatch.setattr(srv, "_offers", {})
     out = await srv._finished(_done("recycle-bin"))
-    calls = [c for c in out.get("next_calls", []) if c["arguments"].get("kind") == "recycle-bin"]
-    assert bool(calls) is (why is not None)
+    # Round r1217, item 13: kept for cdexp_flagged's offered_not_run only, never on the page.
+    assert not [c for c in out.get("next_calls", []) if c["arguments"].get("kind") == "recycle-bin"]
+    kept = [o for o in srv._offers.values() if o.get("kind") == "recycle-bin"]
+    assert bool(kept) is (why is not None)
     if why:
-        assert calls[0]["arguments"]["options"] == {"contents_info": True}
-        assert calls[0]["why"].startswith(f"{len(rows)} of this job's items have their contents on the volume")
-        assert "does not mean the contents could not be read" in calls[0]["why"]
+        assert kept[0]["options"] == {"contents_info": True}
+        assert kept[0]["why"].startswith(f"{len(rows)} of this job's items have their contents on the volume")
+        assert "does not mean the contents could not be read" in kept[0]["why"]
 
 
 def test_only_cdexps_exact_word_counts_as_on_the_volume():

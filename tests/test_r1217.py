@@ -209,3 +209,14 @@ async def test_the_where_help_shows_two_tests_on_one_column():
 
 def test_mail_diff_help_names_an_opened_image_as_the_other_disk():
     assert "opened by cdexp_open_inner" in srv.ANALYSIS_HELP["mail-diff"]
+
+
+# -- item 13: the bin hash offer listed only in offered_not_run, the shadow-copy offer still on the page ------------
+
+async def test_the_shadow_copy_offer_stays_on_the_page(monkeypatch):
+    from test_adopt1112 import SHADOW_ITEM
+    from test_round25 import _done
+    from test_round26 import _job as _job26
+    _job26(monkeypatch, [SHADOW_ITEM], "recycle-bin", ["recycle-bin", "recycle-bin-contents-info"])
+    out = await srv._finished(_done("recycle-bin"))
+    assert [c for c in out.get("next_calls", []) if c["arguments"].get("kind") == "recycle-bin"]

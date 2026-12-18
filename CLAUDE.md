@@ -4609,8 +4609,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     image too (help and error).
   - Not done: item 8's columns_only forms and the not_prefix note's order; item 13's check-image pointer from
     cdexp_disk_info, find's offset from another filter refused, the registry value_names wording, unread_jobs only on
-    finished results, and recycle-bin contents_info to offered_not_run only; the same_as read covering search rows
-    (cdexp's 4b item 3).
+    finished results; the same_as read covering search rows (cdexp's 4b item 3).
+  - (13, part) the recycle-bin-hashes offer (0 of 14 taken) is remembered for cdexp_flagged's offered_not_run and left
+    out of every page's next_calls (FLAGGED_ONLY_MARKS, its fixed words); the shadow-copy contents_info offer stays on
+    the page. test_r1216's case reads it from _offers now. 3 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
