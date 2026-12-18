@@ -22788,7 +22788,8 @@ async def cdexp_job_results(
         given = [n for n, v in (("columns", columns), ("where", where), ("distinct", distinct),
                                 ("count_only", count_only), ("rows_from", rows_from)) if v]
         try:
-            page, _ = await client.get("jobs", await _job_in(job_id), "result", params={"offset": 0, "limit": 1})
+            page, _ = await client.get("jobs", await _job_in(job_id), "result",
+                                       params={"offset": 0, "limit": COLUMN_FORMS_ROWS})
         except CdexpApiError as exc:
             raise ToolError(await _why_no_result(job_id, exc)) from None
         # Review of 8e7b84d: offset, limit and max_cell_chars shape rows, of which this gives none: told, as count_only
@@ -22799,7 +22800,8 @@ async def cdexp_job_results(
         return {**({"ignored": left, "ignored_note": COLUMNS_IGNORED_NOTE
                     + (COLUMNS_IGNORED_WHERE if "where" in left else "")} if left else {}),
                 "analysis": page.get("analysis"), "total": page.get("total", 0),
-                "columns": [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)]}
+                "columns": [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)],
+                **_column_forms(page.get("rows"))}
     if count_only and distinct is not None:
         raise ToolError("count_only gives a count and no rows, and distinct counts each value: give one of them")
     # Round 23: count_only with columns was refused; they shape rows, and a count has none, so they are left aside.
@@ -24042,6 +24044,55 @@ def _names_list(names: Any) -> bool:
 def _names_most(names: Any, most: int) -> int:
     """The characters a lifecycle's names cell (a JSON list) is cut to: never fewer than NAMES_KEEP_CHARS."""
     return max(most, NAMES_KEEP_CHARS) if _names_list(names) else most
+
+
+# Round r1217, item 8 (W10 r1: launched's paths, a " | "-joined text, read as a list; DL PC r3: prefixes not seen):
+# columns_only says each column's form, from the first rows read: words of this server's, never a cell's value.
+COLUMN_FORMS_ROWS = 20
+COLUMN_FORMS_NOTE = ("column_forms: each column's form in the first rows (text; joined text, entries joined by \" | \", "
+                     "which where tests as one text; a JSON list as text, which contains and any test per item; a list; "
+                     "an object; a number; a boolean; a time in ISO 8601; null in every row read): write where's tests "
+                     "for that form")
+
+
+def _column_form(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "object"
+    text = str(value)
+    if text.startswith("[") and isinstance(_json_or_none(text), list):
+        return "JSON list"
+    if _DISTINCT_TIME.fullmatch(text):
+        return "time"
+    if JOINED_SEP in text:
+        return "joined text"
+    return "text"
+
+
+def _json_or_none(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _column_forms(rows: Any) -> dict[str, Any]:
+    forms: dict[str, str] = {}
+    for row in rows if isinstance(rows, list) else []:
+        for key, value in row.items() if isinstance(row, dict) else ():
+            form = _column_form(value)
+            if form is not None and key not in forms:
+                forms[key] = form
+    keys = {k for r in rows or [] if isinstance(r, dict) for k in r}
+    out = {k: forms.get(k, "null") for k in sorted(keys)}
+    return {"column_forms": out, "column_forms_note": COLUMN_FORMS_NOTE} if out else {}
 
 
 def _cut_cells(rows: list[Any], most_given: int | dict[str, int], whole: list[int] | None = None,

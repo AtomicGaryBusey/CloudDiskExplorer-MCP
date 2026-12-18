@@ -262,3 +262,18 @@ async def test_the_kept_all_note_leads_the_page(call, monkeypatch):
     assert out["where_kept_all_note"] == srv.WHERE_KEPT_ALL_NOTE and keys.index("where_kept_all_note") < keys.index(
         "rows")
     assert keys.index("where_kept_all_note") < keys.index("matched")
+
+
+# -- item 8 (part): columns_only gives each column's form ------------------------------------------------------------
+
+async def test_columns_only_gives_each_columns_form(call, monkeypatch):
+    from test_r1110 import _job
+    rows = [{"program": "a.exe", "paths": "C:\\\\a.exe | D:\\\\b.exe", "names": '["x", "y"]', "runs": 3,
+             "large": True, "last_run": "2021-01-01T00:00:00Z", "tags": ["a"], "data": {"k": 1}, "note": None}]
+    _job(monkeypatch, rows, "launched", ["launched"])
+    out = await call("cdexp_job_results", job_id="1-1", columns_only=True)
+    assert out["column_forms"] == {"program": "text", "paths": "joined text", "names": "JSON list", "runs": "number",
+                                   "large": "boolean", "last_run": "time", "tags": "list", "data": "object",
+                                   "note": "null"}
+    assert out["column_forms_note"] == srv.COLUMN_FORMS_NOTE
+    assert "a.exe" not in out["column_forms_note"]

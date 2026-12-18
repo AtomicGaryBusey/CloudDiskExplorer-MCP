@@ -174,7 +174,10 @@ def test_every_alias_names_cdexps_own_columns():
 async def test_columns_only_gives_the_columns_and_the_count(call, monkeypatch):
     _job(monkeypatch, [JUMP_ROW] * 7, "jumplists", [])
     out = await call("cdexp_job_results", job_id="1-1", columns_only=True)
-    assert out == {"analysis": "jumplists", "total": 7, "columns": list(JUMP_ROW)}
+    # Round r1217, item 8: each column's form too.
+    assert {k: v for k, v in out.items() if not k.startswith("column_forms")} == {
+        "analysis": "jumplists", "total": 7, "columns": list(JUMP_ROW)}
+    assert set(out["column_forms"]) == set(JUMP_ROW)
 
 
 @pytest.mark.parametrize("given", [{"columns": ["user"]}, {"where": {"user": "a"}}, {"distinct": "user"},
