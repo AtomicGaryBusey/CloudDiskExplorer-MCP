@@ -538,3 +538,18 @@ def test_writer_offsets_is_kept_in_the_summary_and_a_field():
     entry = {"path": "/a", "writer_offsets": {"mtime": {"offset": "+04:00", "basis": "x"}}}
     assert srv._brief(entry)["writer_offsets"] == entry["writer_offsets"]
     assert "writer_offsets" in srv.EntryField.__args__
+
+
+# -- round r1218 item 12: search_files stopped at max_files with no match says where to go next ----------------------
+
+def test_the_max_files_hint_fits_within_the_room_the_page_keeps():
+    assert len(srv.STOP_NOTES["max_files"]) + len(srv.MAX_FILES_NONE_NOTE) <= len(srv.STOP_NOTES[srv.LONGEST_STOP])
+    assert "max_files" in srv.MAX_FILES_NONE_NOTE and "under" in srv.MAX_FILES_NONE_NOTE
+
+
+async def test_search_files_stopped_at_max_files_with_no_match_gives_the_hint(call, indexed_ntfs):
+    from test_tools import BIG
+    none = await call("cdexp_search_files", **BIG, pattern="zzzz-none", name="file-1*.txt", max_files=3)
+    assert none["stopped"] == "max_files" and srv.MAX_FILES_NONE_NOTE in none["notes"]
+    some = await call("cdexp_search_files", **BIG, pattern="file", name="file-1*.txt", max_files=3)
+    assert some["stopped"] == "max_files" and srv.MAX_FILES_NONE_NOTE not in some["notes"]

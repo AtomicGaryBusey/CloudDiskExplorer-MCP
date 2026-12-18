@@ -9958,6 +9958,9 @@ SEARCH_FILES_TOTAL_DEFAULT, SEARCH_FILES_TOTAL_MAX = 1 << 30, 16 << 30
 PATH_SHOWN_MAX = 4096  # bytes of a path in one item: an evidence path can be ~96 KB of UTF-8 alone
 FATAL = frozenset({"timeout", "server_exited", "unreachable", "source_unreachable"})  # cdexp itself is gone or stuck, not one file
 
+# Kept short: with max_files' own note it stays within LONGEST_STOP, the stop note the page's room is sized by.
+MAX_FILES_NONE_NOTE = (f"no match in the files searched: narrow name, under or exclude, or raise max_files (up to "
+                       f"{SEARCH_FILES_MAX})")
 STOP_NOTES = {
     "max_files": "stopped at max_files: more selected files follow; call again with offset=next_offset",
     "max_total_matches": ("stopped at max_total_matches: files after next_offset were not searched (call again with "
@@ -10223,6 +10226,8 @@ async def cdexp_search_files(
         notes = []
         if stop:
             notes.append(STOP_NOTES[stop])
+        if stop == "max_files" and not total_matches:  # round r1218, item 12 (W10 r2: 0 matches, no word where next)
+            notes.append(MAX_FILES_NONE_NOTE)
         if any(s["reason"] == "too_big" for s in skipped):
             notes.append("files larger than scan_max_bytes were not searched: raise scan_max_bytes, or search one "
                          "with cdexp_search_file")
