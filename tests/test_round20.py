@@ -19,6 +19,8 @@ def _job(monkeypatch, rows: list[dict], analysis: str, notes: list[str] | None =
     async def get(*segments, params=None):
         if segments == ("info",):
             return {"features": []}, {}
+        if params is None:  # round r1218, item 9: a journal's status read for its pace, not a result page
+            return {"id": 1, "kind": "analysis", "analysis": analysis, "status": "done"}, {}
         reads.append(dict(params or {}))
         at, limit = int(params["offset"]), int(params["limit"])
         return {"analysis": analysis, "total": len(rows), "offset": at,

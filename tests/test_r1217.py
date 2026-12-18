@@ -483,3 +483,38 @@ async def test_messages_differing_only_in_a_port_count_as_repeats(call, monkeypa
     other = [{**r, "message": f"uid={i} port 1"} for i, r in enumerate(_log_rows(15))]  # other numbers are never masked
     job12(monkeypatch, other, "text-logs", ["text-logs", "text-logs-collapse"])
     assert "collapse_call" not in await call("cdexp_job_results", job_id="1-1", columns=["line", "message"])
+
+
+# -- round r1218 item 9: a journal read whole quickly before lets a whole journal start -----------------------------
+
+def _journal_job(started, finished, job_id="1-4"):
+    return {"id": job_id, "analysis": "journal", "disk": "pc", "volume": "2", "started": started, "finished": finished}
+
+
+def test_a_finished_journal_keeps_its_time(monkeypatch):
+    summary = {"notes": ["12 of 326026 records listed"]}
+    monkeypatch.setitem(srv._job_options, "1-4", {"under": "/Users"})
+    srv._keep_journal_pace(_journal_job(100.0, 105.0), summary)
+    assert srv._journal_pace[("pc", "2")] == (5.0, 326026, 105.0)
+    srv._keep_journal_pace(_journal_job(10.0, 50.0), summary)  # an older job replaces nothing
+    assert srv._journal_pace[("pc", "2")][0] == 5.0
+    monkeypatch.setitem(srv._job_options, "1-5", {})
+    srv._keep_journal_pace(_journal_job(200.0, 400.0, "1-5"), {"notes": ["no count here"]})  # no M: not kept
+    assert srv._journal_pace[("pc", "2")][0] == 5.0
+    srv._keep_journal_pace(_journal_job(200.0, 400.0, "1-9"), summary)  # not this server's run (options unknown)
+    assert srv._journal_pace[("pc", "2")][0] == 5.0
+
+
+async def test_a_whole_journal_starts_where_one_was_read_quickly(monkeypatch):
+    async def size(disk, volume):
+        return 64 << 30
+
+    async def waits(disk):
+        return False
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_source_waits", waits)
+    assert await srv._too_costly("pc", "2", "journal", {}) == srv.COST_REFUSED["journal"]
+    srv._journal_pace[("pc", "2")] = (5.0, 326026, 105.0)
+    assert await srv._too_costly("pc", "2", "journal", {}) is None
+    srv._journal_pace[("pc", "2")] = (srv.JOURNAL_FAST_SECONDS + 1, 326026, 106.0)
+    assert await srv._too_costly("pc", "2", "journal", {}) == srv.COST_REFUSED["journal"]

@@ -16737,6 +16737,9 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return COST_WAITING[kind]
     if size is None or size <= COST_LARGE:
         return None
+    if kind == "journal" and (kept := _journal_pace.get((disk, volume))) is not None \
+            and kept[0] <= JOURNAL_FAST_SECONDS:  # round r1218, item 9: read whole here before, quickly
+        return None
     if whole_prefetch:
         count = await _prefetch_files(disk, volume)
         if count is None or count <= PREFETCH_MANY:
@@ -20067,7 +20070,7 @@ async def _index_refusal(disk: str, volume: str, rebuild: bool) -> str | None:
     return refused + INDEX_BESIDE_REFUSED if refused else None
 
 
-PACED_KINDS = frozenset({"nonzero-map", "prefetch", "lnk"})  # the kinds whose finished job's time is kept as a pace
+PACED_KINDS = frozenset({"nonzero-map", "prefetch", "lnk", "journal"})  # the kinds whose finished job's time is kept as a pace
 
 
 async def _keep_paces(job: dict[str, Any], page: dict[str, Any], partial: bool) -> None:
@@ -20082,6 +20085,35 @@ async def _keep_paces(job: dict[str, Any], page: dict[str, Any], partial: bool) 
                             await _declared(OUTAGE_WAITED_FEATURE))  # backlog item 44
     elif analysis == "lnk" and not partial:  # backlog item 27
         _keep_lnk_pace(job, page.get("total"), page.get("summary"), await _declared(OUTAGE_WAITED_FEATURE))
+    elif analysis == "journal" and not partial:  # round r1218, item 9
+        _keep_journal_pace(job, page.get("summary"), await _declared(OUTAGE_WAITED_FEATURE))
+
+
+# Round r1218, item 9 (W10 r3: a whole journal refused after a run with under had read all 326,026 records in 5 s): a
+# finished journal job this server started, whose notes say it read the journal's M records ("N of M records
+# listed"), keeps its time for its disk and volume; a whole journal there is not refused where that time was at most
+# JOURNAL_FAST_SECONDS, since cdexp reads every record whatever the options select.
+JOURNAL_FAST_SECONDS = 60.0
+_journal_pace: dict[tuple[str, str], tuple[float, int, float]] = {}  # (disk, volume) -> (seconds, records, finished)
+
+
+def _keep_journal_pace(job: dict[str, Any], summary: Any, waits_known: bool = False) -> None:
+    started, finished = _number(job.get("started")), _number(job.get("finished"))
+    disk, volume = job.get("disk"), job.get("volume")
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    records = next((int(m[2]) for n in notes or [] if isinstance(n, str) and (m := _JOURNAL_LISTED.fullmatch(n))),
+                   None) if isinstance(notes, list) else None
+    if not (isinstance(disk, str) and isinstance(volume, str) and records and started is not None
+            and finished is not None and finished > started):
+        return
+    if _job_options.get(str(job.get("id"))) is None or _pace_spoiled(job, summary, finished - started, waits_known):
+        return
+    kept = _journal_pace.get((disk, volume))
+    if kept is not None and finished <= kept[2]:
+        return
+    _journal_pace[(disk, volume)] = (finished - started, records, finished)
+    while len(_journal_pace) > FLAGGED_MAX:
+        del _journal_pace[next(iter(_journal_pace))]
 
 
 # Round r1113, item 1: a job read only through cdexp_job_results never kept its pace (only _finished kept it), so 6 of

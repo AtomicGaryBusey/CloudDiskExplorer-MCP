@@ -4679,6 +4679,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     (COLLAPSE_PORT, cdexp's COLLAPSE_NUMBER; no other number), so sshd's lines that differ only in their port count
     (three Linux reports asked to fold them; the call never fired). 2 mutants, both killed. Not done: folding at read
     time (a collapse argument on cdexp_job_results), which would change how rows are paged.
+  - (9) A finished journal job this server started whose notes say it read the journal's M records ("N of M records
+    listed") keeps its time for its disk and volume (`_journal_pace`, via `_keep_paces`; journal joins PACED_KINDS;
+    not from a job whose reads waited, by `_pace_spoiled`, or an older one), and a whole journal there is not refused
+    where that time was at most JOURNAL_FAST_SECONDS (60): cdexp reads every record whatever the options (W10 r3: an
+    under run read all 326,026 records in 5 s, then the whole journal was refused). 5 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
