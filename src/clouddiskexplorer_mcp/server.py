@@ -631,6 +631,9 @@ def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any]
 # job's own copy inside a started result that already gives them, large_jumps_given counts them with a pointer. A plain
 # first results page (offset 0 with no where, distinct, count_only or columns_only) gives them whole always, as notes.
 LARGE_JUMPS_KEYS = ("large_jumps", "large_jumps_at_least")
+CLOCK_VERDICTS_GIVEN_NOTE = ("clock_verdicts_given counts cdexp's clock verdicts for this job, listed whole earlier in "
+                             "this session (on its started result, status or first page): each says how far that "
+                             "stretch's times are off and which way")
 LARGE_JUMPS_GIVEN_NOTE = ("large_jumps_given counts this job's large clock changes, listed whole earlier in this "
                           "conversation (its started result, status, a results page or cdexp_flagged): "
                           "cdexp_job_results at offset 0 with no where, distinct, count_only or columns_only lists "
@@ -657,6 +660,16 @@ def _jumps_once(job_id: Any, result: Any, whole: bool = False) -> Any:
             given.add(digest)
             while len(_jumps_given) > JOB_NOTES_KEPT:
                 del _jumps_given[next(iter(_jumps_given))]
+        # Round r1218, item 7 (8 logs; USB 3/3 and W10 r3: the same verdicts on a started result and its first page):
+        # cdexp's clock verdicts are listed once a job, wherever first, the first plain page included.
+        verdicts = out.get("clock_verdicts")
+        if isinstance(verdicts, list) and verdicts:
+            digest = "verdicts:" + hashlib.sha256(json.dumps(verdicts, sort_keys=True, default=str).encode()).hexdigest()
+            given = _jumps_given.setdefault(job_id, set())
+            if digest in given:
+                out = {k: v for k, v in out.items() if k not in ("clock_verdicts", "clock_verdicts_left_out")}
+                out.update(clock_verdicts_given=len(verdicts), clock_verdicts_given_note=CLOCK_VERDICTS_GIVEN_NOTE)
+            given.add(digest)
         return out
 
     result = once(result)
@@ -20818,7 +20831,9 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
     # Review of c035a91 (D2): a burns job raised no flag.
     if analysis == "burns" and (_count(summary.get("burns")) or _count(summary.get("events_without_staging"))):
         loose = summary.get("events_without_staging")
+        events = summary.get("drive_events")  # round r1218, item 2 (DL PC r1: the burns' 133 records left out)
         return [{"flag": "disc_burns", "count": summary["burns"] if _count(summary.get("burns")) else 0,
+                 **({"drive_events": events} if _count(events) else {}),
                  **({"events_without_staging": loose} if isinstance(loose, int) and not isinstance(loose, bool)
                     and loose >= 0 else {})}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
@@ -20858,7 +20873,8 @@ FLAG_NOTES.update(
                 "events_without_staging counts the " + BURNS_EVENTS + " with no staging files near them (a burn "
                 "the journal no longer holds, or another program's exclusive use of the drive). A disc burned is a "
                 "finding: report each with its times (cdexp_job_results gives each burn's started, ended and "
-                "drive_events)"),
+                "drive_events). drive_events counts the drive's records (event ID and record number) the burn times "
+                "rest on: name them in the report"),
     known_bad=("known_bad: cdexp's count (this hashset job's summary.known_bad) of files whose hashes a known-bad set "
                "the owner registered holds: the same content as a file that set lists. A finding: report each with "
                "its path and the set (cdexp_job_results with where " + json.dumps({"verdict": {"eq": "known-bad"}})

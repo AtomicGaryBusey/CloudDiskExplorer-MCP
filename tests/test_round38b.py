@@ -75,7 +75,7 @@ BURN_ROWS = [{"session": 1, "started": "2015-03-24T21:00:00Z", "ended": "2015-03
 
 @pytest.mark.parametrize("summary, flag", [
     ({"burns": 2, "drive_events": 3, "events_without_staging": 1, "staging_files": 6},
-     {"flag": "disc_burns", "count": 2, "events_without_staging": 1}),
+     {"flag": "disc_burns", "count": 2, "drive_events": 3, "events_without_staging": 1}),  # round r1218, item 2
     ({"burns": 1, "events_without_staging": 0}, {"flag": "disc_burns", "count": 1, "events_without_staging": 0}),
     ({"burns": 3}, {"flag": "disc_burns", "count": 3}),  # an older summary: the one count only
     ({"burns": 0, "events_without_staging": 2}, {"flag": "disc_burns", "count": 0, "events_without_staging": 2}),

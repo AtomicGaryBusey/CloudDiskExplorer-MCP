@@ -356,3 +356,16 @@ async def test_a_where_on_from_owner_with_exists_says_what_it_holds(call, monkey
     assert out["from_owner_exists_note"] == srv.FROM_OWNER_EXISTS_NOTE
     out = await call("cdexp_job_results", job_id="1-1", where={"from_owner": {"eq": True}})
     assert "from_owner_exists_note" not in out
+
+
+# -- round r1218 item 7: clock verdicts once per job ------------------------------------------------------------------
+
+async def test_clock_verdicts_are_listed_once_per_job(call, monkeypatch):
+    _clock_job(monkeypatch, {"verdicts": VERDICTS, "notes": ["n"]})
+    first = await call("cdexp_job_results", job_id="1-1")
+    assert first["clock_verdicts"] == VERDICTS
+    again = await call("cdexp_job_results", job_id="1-1")
+    assert "clock_verdicts" not in again and again["clock_verdicts_given"] == 1
+    assert again["clock_verdicts_given_note"] == srv.CLOCK_VERDICTS_GIVEN_NOTE
+    srv._jumps_given.clear()
+    assert (await call("cdexp_job_results", job_id="1-1"))["clock_verdicts"] == VERDICTS

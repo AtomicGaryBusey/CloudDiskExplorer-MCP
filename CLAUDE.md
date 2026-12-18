@@ -4649,6 +4649,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     where the cost gate would start it; else CHECK_IMAGE_COSTLY in the note (W10 r2 and r3: refused at 358 minutes).
     (11) A mail where testing from_owner with exists gives FROM_OWNER_EXISTS_NOTE (true, false or null; exists true
     keeps others' messages too; HC r1). 5 mutants, all killed.
+  - (7) cdexp's clock verdicts are listed once a job (`_jumps_once`, the first plain page included), later results
+    giving `clock_verdicts_given` and CLOCK_VERDICTS_GIVEN_NOTE (8 logs: the same verdicts on a started result and its
+    first page). (2) The disc_burns flag gives `drive_events` (cdexp's summary count of the drive's records the burn
+    times rest on) and its note says to name them (DL PC r1 left the 133 records out). 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
