@@ -77,6 +77,25 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261218: 4d5836a (named 2026-12-18, tag object f3ae9e77)
+
+cdexp: `stable-20261218` (5ac6d2512b83b84938fce7c117160cac56497629): its round r1218 work (IE WebCache local times by
+the zone the System log names for then, clock sessions, would_decide on unpaired USB volumes, mail store_index and the
+grouped owner note, writer_offsets, inode_fields, installed_now, logins remote) and the review lows since
+stable-20261217. Since mcp-stable-20261217: round r1218's server items (flagged times in fields, check_image_call only
+where it starts, from_owner's exists note, clock verdicts once a job, disc_burns' drive_events, flagged_since and
+jobs_running, files_with_checksum, date-only bounds, renamed lifecycles and the FILE_DELETE note, store numbers in a mail
+where, collapse_call counting ports as cdexp folds them, a journal's measured pace, where_matched_none, writer_offsets,
+the max_files hint, carved texts folded by their numbers, long registry values cut with a read_call, streams per path),
+mail columns bringing identifier and orphan_basis, and unread_jobs held while a job runs. uv.lock unchanged since
+c526d65. **Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`. Not in it (on main after):
+logins remote, ntfs_recovery, cdexp_job_results' items.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 5ac6d251, the checkout clean at 4d5836a, its own `--basetemp`) | 1 | 7,791 passed, 0 failed, 39 skipped (exit 0) | 7 min 56 s |
+| Windows 11 x64 (a fresh worktree at 4d5836a after `uv sync --frozen` and the cdexp test checkout at stable-20261218, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,743 passed, 0 failed, 87 skipped (the same reasons and counts as c526d65's run), exit 0 | 22 min 0 s |
+
 ### mcp-stable-20261217: c526d65 (named 2026-12-18, tag object e0ae348e)
 
 cdexp: `stable-20261217` (b12eefda1a6254743b98f328ca20e8d0eb0698f4): its round r1217 group 1 work (clock verdicts per
