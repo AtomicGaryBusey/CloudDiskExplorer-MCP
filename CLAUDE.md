@@ -4662,6 +4662,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     deleted local entries with a checksum together, each file once by doc ID, else name; given where a deleted local
     entry has one), and DRIVE_ENTRIES_NOTE says to report every one (DL PC r1 reported one MD5 of two). 3 mutants, all
     killed after one got a case (a cloud-only file).
+  - (10) A where whose gte, gt, lte or lt is a date alone (YYYY-MM-DD) gives `where_date_bounds` and WHERE_DATE_NOTE:
+    compared as text, as that day's start, so lte and lt leave the whole day out, and a null time passes no range test
+    (Linux r1 read gte "2016-04-03" on persistence's modified as dropping rows; its rows' null times passed none). 2
+    mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

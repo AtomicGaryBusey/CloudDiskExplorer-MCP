@@ -422,3 +422,16 @@ def test_files_with_a_checksum_are_counted_once_across_cloud_and_local():
     assert counts["files_with_checksum"] == 3  # d1, d2 and b.jpg
     assert "files_with_checksum" not in srv._drive_entries(rows[:1], 1)["shadow_cloud_entries"]
     assert "files_with_checksum" in srv.DRIVE_ENTRIES_NOTE
+
+
+# -- round r1218 item 10: a date alone as a range bound says how it compares ---------------------------------------
+
+async def test_a_date_only_bound_says_how_it_compares(call, monkeypatch):
+    from test_r1110 import _job
+    rows = [{"modified": "2016-04-03T10:00:00Z"}, {"modified": "2016-04-02T10:00:00Z"}, {"modified": None}]
+    _job(monkeypatch, rows, "persistence", [])
+    out = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2016-04-03"}})
+    assert out["matched"] == 1 and out["where_date_bounds"] == ["modified"]
+    assert out["where_date_note"] == srv.WHERE_DATE_NOTE
+    out = await call("cdexp_job_results", job_id="1-1", where={"modified": {"gte": "2016-04-03T00:00:00Z"}})
+    assert "where_date_bounds" not in out

@@ -24407,6 +24407,11 @@ WHERE_VALUES_SEEN_NOTE = ("where_values_seen: for each eq or in column that matc
                           "tested first, at most 10): evidence, under _untrusted. A value written otherwise (a space "
                           "for an underscore, another case with case_sensitive) matches none of those tested: test "
                           "one of these")
+_DATE_ONLY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+WHERE_DATE_NOTE = ("where_date_bounds: these columns' range bounds are a date alone, compared with each cell's ISO "
+                   "8601 text as that day's start (00:00:00 UTC): gte and gt keep that whole day, lte and lt leave all "
+                   "of it out (give \"2016-04-03T23:59:59.999999999Z\" to keep it); a row whose time is null passes "
+                   "no range test")
 WHERE_RANGE_SEEN_NOTE = ("where_range_seen: for each column tested with gte, gt, lte or lt, the least and most of its "
                          "cells read that compare with the bound (numbers with a number, text with text: ISO 8601 times "
                          "order as text only in one form, such as both ending in Z): evidence, under _untrusted. A "
@@ -24482,6 +24487,10 @@ class _Matched:
         self.ranged = {k: next(b for b in (t.gte, t.gt, t.lte, t.lt) if b is not None) for k, t in where.items()
                        if isinstance(t, WhereTest) and any(b is not None for b in (t.gte, t.gt, t.lte, t.lt))}
         self.range_seen: dict[str, list[Any]] = {}
+        # Round r1218, item 10 (Linux r1: gte "2016-04-03" on persistence's modified read as dropping rows): a bound
+        # that is a date alone is compared as text, as that day's start; said once, with the columns.
+        self.date_bounds = sorted(k for k, t in where.items() if isinstance(t, WhereTest) and any(
+            isinstance(b, str) and _DATE_ONLY.fullmatch(b) for b in (t.gte, t.gt, t.lte, t.lt)))
         # Diagnostics. Columns tested with eq or in, and whether that test (alone) held in any row read, or else
         # whether one of its text values was found inside a cell (case ignored): eq and in compare whole values.
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
@@ -24675,6 +24684,9 @@ class _Matched:
         if seen:
             out["where_values_seen"] = {"_untrusted": UNTRUSTED, **seen}
             out["where_values_seen_note"] = WHERE_VALUES_SEEN_NOTE
+        if self.date_bounds:
+            out["where_date_bounds"] = self.date_bounds
+            out["where_date_note"] = WHERE_DATE_NOTE
         if self.count == 0 and self.range_seen:  # round r1216, item 14
             out["where_range_seen"] = {"_untrusted": UNTRUSTED, **{
                 k: {"least": v[0][:VALUE_SEEN_CHARS] if isinstance(v[0], str) else v[0],
