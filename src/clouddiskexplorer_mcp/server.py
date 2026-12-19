@@ -12011,7 +12011,9 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     # The flags are counted before the lists are cut to a page (review of the 2026-11-12 backlog work: a user past the
     # page's half had gone uncounted, and a later trimmed call dropped a flag kept earlier).
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups", "notes", "sudoers",
-                                                                             "deleted_records"),
+                                                                             "deleted_records",
+                                                                             # cdexp d3a9561b: each sudoers file read
+                                                                             "sudoers_times"),
                                   oversized={"linux": LINUX_OVERSIZED_NOTE},
                                   before_trim=lambda data: _note_sudo_accounts(disk, volume, data))
     found = out.get("found") or []

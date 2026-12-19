@@ -4850,6 +4850,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: (4) collapse masking pids, which waits on cdexp's own collapse (4b item 3: it masks ports only, so a
     pointer counting pid-only repeats would promise folds cdexp does not make); a cdexp_hash_files of a bin item covering
     the recycle-bin contents offer (it needs the bin rows' contents paths kept per volume; one run's friction).
+  - cdexp's answers after the pair: a Linux accounts finding's `sudoers_times` (d3a9561b) is one of the lists trimmed to
+    a page (its times are cdexp's ISO text already; cdexp_accounts' description, at its 1,848-character limit, does not
+    name it); persistence's new "web script" kind (85fbfd3e) and ext slack rows' ext_recovery.earlier_files (fb7916ed)
+    pass through as given (nothing here filters persistence by kind, and ext_recovery is kept whole). 1 mutant, killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

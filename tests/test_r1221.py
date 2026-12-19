@@ -217,3 +217,22 @@ async def test_doc_metas_refusal_of_deleted_names_its_options(call):
 def test_a_flag_keeps_its_name_first_before_the_forward_changes():
     flag = srv._jumps_once("1-12", {"flag": "clock_large_jumps", "job_id": "1-12", "large_jumps": [FWD]})
     assert list(flag)[:3] == ["flag", "job_id", "forward_jumps"]
+
+
+# -- cdexp d3a9561b: a Linux accounts finding's sudoers_times is trimmed to a page with its other lists ----------------
+
+async def test_sudoers_times_is_trimmed_with_the_other_lists(call, monkeypatch):
+    real = srv.client.get
+    many = [{"path": f"/etc/sudoers.d/{i}" + "x" * 300, "modified": "2019-10-05T10:00:00Z",
+             "changed": "2019-10-05T10:00:00Z"} for i in range(400)]
+
+    async def get(*segments, params=None):
+        if segments[-1] != "accounts":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [{"system": "linux", "users": [], "groups": [], "sudoers": [],
+                                          "sudoers_times": many}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_accounts", disk="ntfs", volume="0")
+    kept = out["found"][0]["sudoers_times"]
+    assert 0 < len(kept) < 400 and srv._size(out) <= srv.PAGE_BUDGET
