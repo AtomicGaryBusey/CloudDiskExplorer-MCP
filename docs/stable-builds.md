@@ -96,6 +96,10 @@ logins remote, ntfs_recovery, cdexp_job_results' items.
 | macOS (this Mac, cdexp pinned at 5ac6d251, the checkout clean at 4d5836a, its own `--basetemp`) | 1 | 7,791 passed, 0 failed, 39 skipped (exit 0) | 7 min 56 s |
 | Windows 11 x64 (a fresh worktree at 4d5836a after `uv sync --frozen` and the cdexp test checkout at stable-20261218, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,743 passed, 0 failed, 87 skipped (the same reasons and counts as c526d65's run), exit 0 | 22 min 0 s |
 
+Deployed: Windows 11 x64 (the owner's OK there, about 16:00 PST 2026-12-18): both tags good; the server started again on
+its first call (no /mcp); server_info mcp_server {tag mcp-stable-20261218, commit 4d5836a9, dirty false} and cdexp
+5ac6d251, dirty false; doctor 23 ok, 2 missing, exit 0; `claude mcp get` Connected; an export verified, 1 of 1.
+
 ### mcp-stable-20261217: c526d65 (named 2026-12-18, tag object e0ae348e)
 
 cdexp: `stable-20261217` (b12eefda1a6254743b98f328ca20e8d0eb0698f4): its round r1217 group 1 work (clock verdicts per
