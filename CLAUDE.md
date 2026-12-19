@@ -4764,6 +4764,19 @@ before relying on it. When it was created, it matched an independent `ast` count
   any case) and the prefetch help names it, the paths' device prefix, and f229a64d's note (where a program ran from is
   not known from the file; executable_candidates_here lists files of its name on the volume) in place of "likely
   started from another volume". 4 mutants, all killed.
+- **Round r1220 (2026-12-18)** (the deployed pair: mcp-stable-20261218b, d640281, with cdexp stable-20261218b, 0feb6a51,
+  from `cdexp-pin/0feb6a51` with its readers, a detached worktree at the tag, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1220/`): asked 98.7% (25/26/26; r1219 99.4%), 25 of 26 at 3/3, unasked 2.5, 0
+  leaks, 0 invented facts, 2 hash slips (no asked row), next_calls 51 of 66, 37.6 minutes a set. r1219's that helped:
+  the shadow Drive offer's payoff with drive_files_with_checksum (row 9 to 3/3), flags_here, the mail message cut, items.
+  cdexp's fat-orphans summary named a round (ac738939): CDE removed it (fe9d3b4c) and added a guard; this server's
+  guard is `test_no_agent_visible_text_names_an_evaluation_round` (instructions, help, tools' descriptions and schemas,
+  every upper-case string constant; none named one). Section 4b went to CDE; the owner picked (by pop-up) every group
+  of 4a (`tests/test_r1220.py`):
+  - (2) utc_offsets are folded against the page's commonest value, given whole on its first entry (USB 3/3: the first
+    entry's was a minority, 4 of 131 folded); OFFSETS_SAME is "[the page's common]". (6) evtx's decoded and exif's
+    gps_edit_signs are never cut by max_cell_chars (CELL_NOTE_NAMES; HC r1, W10 r1). 3 mutants with the guard's, all
+    killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

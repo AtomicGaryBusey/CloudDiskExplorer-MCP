@@ -101,11 +101,12 @@ async def test_a_mail_message_a_little_long_is_kept_whole(monkeypatch):
 
 def test_repeated_utc_offsets_are_given_once():
     same = {"btime": 240, "mtime": 240, "atime": 240}
-    shaped = [{"path": "/a", "utc_offsets": same}, {"path": "/b", "utc_offsets": dict(same)},
-              {"path": "/c", "utc_offsets": {"btime": 0, "mtime": 0, "atime": 0}}, {"path": "/d"}]
-    out = srv._fold_offsets(shaped)
-    assert out[0]["utc_offsets"] == same and out[1]["utc_offsets"] == srv.OFFSETS_SAME
-    assert out[2]["utc_offsets"] == {"btime": 0, "mtime": 0, "atime": 0} and "utc_offsets" not in out[3]
+    other = {"btime": 0, "mtime": 0, "atime": 0}
+    shaped = [{"path": "/c", "utc_offsets": other}, {"path": "/a", "utc_offsets": same},
+              {"path": "/b", "utc_offsets": dict(same)}, {"path": "/d"}]
+    out = srv._fold_offsets(shaped)  # round r1220, item 2: the commonest value, not the first entry's
+    assert out[0]["utc_offsets"] == other and out[1]["utc_offsets"] == same
+    assert out[2]["utc_offsets"] == srv.OFFSETS_SAME and "utc_offsets" not in out[3]
     page = srv._entries_as_table({"entries": out}, False)
     assert page["utc_offsets_folded"] == 1 and page["utc_offsets_folded_note"] == srv.OFFSETS_FOLDED_NOTE
 

@@ -2637,21 +2637,27 @@ CARVED_FOLDED_NOTE = ("carved_folded counts entries whose carved text, cdexp's e
 
 # Round r1219, item 11 (USB 3/3: exFAT find pages stopped at 130 of 147 entries, each repeating the same utc_offsets): a
 # page's utc_offsets equal to the first entry's that has them are given once, the later ones marked.
-OFFSETS_SAME = "[same as first]"  # short, so the fold pays: utc_offsets_folded_note says which entry is first
-OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets equal the first entry's on this page that "
-                       "has them: given once, there")
+OFFSETS_SAME = "[the page's common]"  # short, so the fold pays: utc_offsets_folded_note says which entry gives it
+OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets are this page's commonest: given whole on "
+                       "the first entry that has them, marked on the others")
 
 
 def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    first: Any = None
+    # Round r1220, item 2 (USB 3/3: the first entry's offsets were a minority, so 4 of 131 folded): the value folded is
+    # the page's commonest, given whole on the first entry that has it.
+    texts = [json.dumps(e["utc_offsets"], sort_keys=True) for e in shaped
+             if isinstance(e, dict) and isinstance(e.get("utc_offsets"), dict) and e["utc_offsets"]]
+    if not texts:
+        return shaped
+    common = Counter(texts).most_common(1)[0][0]
+    seen = False
     out = []
     for entry in shaped:
         value = entry.get("utc_offsets") if isinstance(entry, dict) else None
-        if isinstance(value, dict) and value:
-            if first is None:
-                first = value
-            elif value == first and len(json.dumps(value)) > len(OFFSETS_SAME):
+        if isinstance(value, dict) and value and json.dumps(value, sort_keys=True) == common:
+            if seen and len(common) > len(OFFSETS_SAME):
                 entry = {**entry, "utc_offsets": OFFSETS_SAME}
+            seen = True
         out.append(entry)
     return out
 
@@ -24118,7 +24124,10 @@ _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
 # Round 27: ext-deleted's likely_from (why likely_name was chosen) is that kind of text too.
 # cdexp 4b84a02 and 21acf2e: ext-deleted's likely_basis (the rule as a code) and the journal's deleted_as (and its
 # caveat's subject) are read whole too.
-CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "earlier_name_basis", "deleted_as"})
+CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "earlier_name_basis", "deleted_as",
+                             # Round r1220, item 6 (HC r1, W10 r1: cut by max_cell_chars, the finding with it): evtx's
+                             # decoded text and exif's signs of an edited position
+                             "decoded", "gps_edit_signs"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 
