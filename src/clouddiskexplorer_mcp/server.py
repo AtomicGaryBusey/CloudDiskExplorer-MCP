@@ -23694,6 +23694,10 @@ async def cdexp_job_results(
         out["capped_note"] = _timed_out_note()
     elif extra.get("capped"):
         out["capped_note"] = _capped_note(page.get("analysis"))
+        if out.get("matched") == 0:  # round r1219, item 12 (W10 r2: 0 matches of the first 50,000 read as none)
+            lead = ("capped", "matched", "rows_read", "next_rows_from", "capped_note")
+            out = {**({"_untrusted": out["_untrusted"]} if "_untrusted" in out else {}),
+                   **{k: out[k] for k in lead if k in out}, **{k: v for k, v in out.items() if k not in lead}}
     here = _cli_words({"summary": page.get("summary"), "rows": rows})
     if here:
         # Round r1205, item 12: three runs met cdexp's CLI words in the summary's notes before this, which came after

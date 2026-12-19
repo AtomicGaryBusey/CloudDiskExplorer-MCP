@@ -168,3 +168,18 @@ def test_lnk_aliases_name_cdexps_columns():
         target = srv.COLUMN_ALIASES["lnk"][alias]
         assert f'"{target}"' in text, target
     assert srv.COLUMN_ALIASES["lnk"]["size"] == "target_size"
+
+
+# -- item 12 (part): a capped where that matched nothing says so first ---------------------------------------------
+
+async def test_a_capped_where_with_no_match_leads_with_the_cap(call, monkeypatch):
+    from test_round20 import _job
+    rows = [{"n": i, "reason": "DATA_EXTEND"} for i in range(150)] + [{"n": 150, "reason": "FILE_DELETE"}]
+    _job(monkeypatch, rows, "journal")
+    monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 100)
+    monkeypatch.setattr(srv, "RESULT_MAX", 50)
+    out = await call("cdexp_job_results", job_id="1-1", where={"reason": "delete"})
+    keys = [k for k in out if k != "_untrusted"]
+    assert keys[:2] == ["capped", "matched"] and out["matched"] == 0 and "capped_note" in keys[:5]
+    some = await call("cdexp_job_results", job_id="1-1", where={"reason": "extend"})
+    assert [k for k in some if k != "_untrusted"][0] != "capped"  # a match: the order stays

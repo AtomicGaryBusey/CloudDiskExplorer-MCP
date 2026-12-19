@@ -4751,6 +4751,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (12, part) COLUMN_ALIASES for lnk: target_mtime, target_btime, target_atime, lnk_btime, lnk_mtime, lnk_atime and
     size read as cdexp's target_modified, target_created, target_accessed, lnk_created, lnk_modified, lnk_accessed and
     target_size (HC r1 item 2, DL PC r2 item 1); a test finds each target in cdexp's ops.py. 2 mutants, both killed.
+    test_round31's nearest-columns case now checks those names read as lnk's columns (the first suite failed on it).
+  - (12, part) A rows page of a capped where scan that matched nothing leads with capped, matched, rows_read,
+    next_rows_from and capped_note (which already names the job's narrowing options): W10 r2's first FILE_DELETE where
+    over a 136,915-row journal matched 0 of the 50,000 read and was read as none. 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
