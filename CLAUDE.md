@@ -4812,6 +4812,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     gives TIME_WRITERS_NOTE (`_writers_differ`; in ls's and find's summary beside times, and beside time_flags with
     fields): the flagged order can be the two writers' clocks or zones (USB 3/3). 3 mutants, all killed after one got a
     case (the flagged time's own offset not known).
+  - (13) Checked, no change: W10 r2's exif refusal over a user's folder did give find_call (its transcript, the
+    refusal's text), so the score's "no list of photo folders" was the agent's; count_only with owners stays left aside
+    in `ignored` (the complete-lists runs' decision); a nonzero-map's started result gives not_recovered, derived from
+    its runs, not its rows, so it is no read of them.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
