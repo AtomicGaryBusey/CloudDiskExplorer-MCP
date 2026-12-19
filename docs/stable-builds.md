@@ -100,6 +100,10 @@ stopped by their executable's path, none left; cdexp-stable reinstalled at the t
 0.1.1.dev0+g0feb6a51); mcp-stable `uv sync --frozen`; registration unchanged, Connected; doctor exit 0 (23 ok, 2
 missing); server_info cdexp 0feb6a51 (dirty false) and mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty
 false}, from the server the client started again on its next call. No export check (export is off here).
+Windows 11 x64 (the owner's OK there, about 22:37 PST 2026-12-18): both tags good; the server started again on its
+first call (no /mcp); server_info mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty false} and cdexp
+0feb6a51, dirty false; doctor 23 ok, 2 missing, exit 0; `claude mcp get` Connected; an export verified, 1 of 1 (its
+purpose text named mcp-stable-20261218 by a slip in that host's check script, since fixed).
 
 ### mcp-stable-20261218: 4d5836a (named 2026-12-18, tag object f3ae9e77)
 
