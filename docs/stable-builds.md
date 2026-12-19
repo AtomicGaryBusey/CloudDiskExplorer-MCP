@@ -94,6 +94,13 @@ and cdexp_job_results' items. uv.lock unchanged since 4d5836a. **Carving is off 
 | macOS (this Mac, cdexp pinned at 0feb6a51, the checkout clean at d640281, its own `--basetemp`) | 1 | 7,819 passed, 0 failed, 39 skipped (exit 0) | 8 min 27 s |
 | Windows 11 x64 (a fresh worktree at d640281 after `uv sync --frozen` and the cdexp test checkout at stable-20261218b, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,771 passed, 0 failed, 87 skipped (the same reasons and counts as 4d5836a's run), exit 0 | 21 min 29 s |
 
+Deployed: macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
+release/allowed_signers; no lock change; both checkouts clean before and after; the old servers (one and a cdexp gui)
+stopped by their executable's path, none left; cdexp-stable reinstalled at the tag (pip check clean,
+0.1.1.dev0+g0feb6a51); mcp-stable `uv sync --frozen`; registration unchanged, Connected; doctor exit 0 (23 ok, 2
+missing); server_info cdexp 0feb6a51 (dirty false) and mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty
+false}, from the server the client started again on its next call. No export check (export is off here).
+
 ### mcp-stable-20261218: 4d5836a (named 2026-12-18, tag object f3ae9e77)
 
 cdexp: `stable-20261218` (5ac6d2512b83b84938fce7c117160cac56497629): its round r1218 work (IE WebCache local times by
