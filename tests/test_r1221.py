@@ -240,3 +240,14 @@ async def test_sudoers_times_is_trimmed_with_the_other_lists(call, monkeypatch):
 
 def test_diff_help_names_its_row_times():
     assert "modified_a (A's modified time" in srv.ANALYSIS_HELP["diff"]
+
+
+# -- cdexp f5510c3e, 98ff64ab: diff atime, refused without diff-atime ------------------------------------------------
+
+def test_diff_atime_is_gated_checked_and_named():
+    assert srv.R1203_OPTIONS[("diff", "atime")] == ("diff-atime", "98ff64ab")
+    assert "atime" in srv.ANALYSIS_OPTIONS["diff"] and "atime" in srv.NOT_NARROWING and "atime" in srv.COVERING_EXTRAS
+    with pytest.raises(srv.ToolError, match="diff atime: true or false"):
+        srv._check_r1203_options("diff", {"atime": "yes"})
+    srv._check_r1203_options("diff", {"atime": True})
+    assert "summary.accessed_only" in srv.ANALYSIS_HELP["diff"]

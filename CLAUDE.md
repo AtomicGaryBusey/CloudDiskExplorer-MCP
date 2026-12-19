@@ -4856,6 +4856,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     pass through as given (nothing here filters persistence by kind, and ext_recovery is kept whole). 1 mutant, killed.
     Then diff's help names cdexp 7b6f0d1d's row times (created, modified, modified_a: A's modified time where A had the
     file); diff has no default columns here, so they pass through. 1 mutant, killed.
+    Then diff `atime` (cdexp f5510c3e; feature diff-atime, 98ff64ab, declared at this server's ask after the
+    candidate, so f5510c3e itself refuses it here): a boolean, refused without the feature (R1203_OPTIONS: an older
+    cdexp ignores it and the diff only looks filtered), in NOT_NARROWING and COVERING_EXTRAS (it lists accessed-only
+    changes as modified, every other row as before); diff's help names it and summary.accessed_only. 3 mutants, all
+    killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

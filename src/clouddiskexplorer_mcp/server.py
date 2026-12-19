@@ -205,7 +205,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
                        "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images", "older_first",
-                       "hash_max_size"}),
+                       "hash_max_size", "atime"}),
     "mail-diff": frozenset({"other_disk", "other_volume", "path"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
@@ -5796,7 +5796,9 @@ COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractio
                              # Round r1214, item 5 (USB r2: diff 1-3 not superseded by 1-4, the same sides with
                              # older_first): a diff's older_first swaps its sides and the labels name them, the same
                              # rows either way.
-                             "older_first", "label_a", "label_b"})
+                             "older_first", "label_a", "label_b",
+                             # cdexp f5510c3e: a diff with atime lists every row one without it does, and more
+                             "atime"})
 
 
 def _narrows(kind: Any, key: str, options: dict[str, Any]) -> bool:
@@ -14111,6 +14113,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0"),
                  # cdexp f144a2aa (r1216's 4b, HC r1's "unique visits only"): the same_as copies left out, counted
                  ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
+                 ("diff", "atime"): ("diff-atime", "98ff64ab"),
                  ("logins", "remote"): ("logins-remote", "5ac6d251"),
                  ("ext-deleted", "uid"): ("ext-deleted-uid", "4d7a9c4c"),
                  ("prefetch", "files_matching"): ("prefetch-files-matching", "c1953f7a"),
@@ -14184,6 +14187,8 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
                                                 "case): such inodes are left out with their earlier files")
     if kind == "ext-deleted" and "earlier_files" in options and not isinstance(options["earlier_files"], bool):
         raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
+    if kind == "diff" and "atime" in options and not isinstance(options["atime"], bool):  # cdexp f5510c3e
+        raise _option_error("diff atime: true or false", options["atime"])
     if kind == "browser-history" and "visits_once" in options and not isinstance(options["visits_once"], bool):
         raise _option_error("browser-history visits_once: true or false", options["visits_once"])
     if kind == "prefetch" and options.get("files_matching") not in (None, "", []):  # cdexp c1953f7a
@@ -15692,6 +15697,9 @@ _help_more("diff", (  # cdexp 3cf61b6b
     "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
     "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "
     "is noise, cookies are not (they name sites visited)."))
+_help_more("diff", (  # cdexp f5510c3e, 98ff64ab (feature diff-atime)
+    "From cdexp f5510c3e summary.accessed_only counts the files whose only change is their accessed time; atime: true "
+    "(feature diff-atime) lists them as modified, detail \"accessed only: A -> B\"."))
 _help_more("diff", (  # cdexp 7b6f0d1d (r1220 USB r1 item 3, r1221 4b item 5)
     "From cdexp 7b6f0d1d each row gives created and modified (side B's, side A's for a removed file) and modified_a "
     "(A's modified time where A had the file: modified, moved, or deleted in B; else null); FAT's are local clock with "
@@ -24992,7 +25000,9 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            # only (_narrows says when that narrows).
                            "contents_info", "search_once",
                            # cdexp f144a2aa: copies of rows it keeps, counted in its note
-                           "visits_once"})
+                           "visits_once",
+                           # cdexp f5510c3e: diff's atime lists more rows (accessed-only changes), never fewer
+                           "atime"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
                   "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/IE/*\", \"/$Extend*\"], "
