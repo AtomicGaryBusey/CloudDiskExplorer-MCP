@@ -162,3 +162,14 @@ async def test_a_linux_finding_keeps_its_first_and_last_boots(call, monkeypatch)
     assert found["boots"][0] == boots[0] and found["boots"][-1] == boots[-1]
     assert found["boots"][srv.BOOTS_EDGE] == boots[76 - (srv.BOOTS_SHOWN - srv.BOOTS_EDGE)]
     assert "76" in found["boots_note"]
+
+
+# -- item 11: a hashed into_images diff with hash_max_size says the cap is not taken off the images ------------------
+
+async def test_the_cap_is_said_not_to_apply_inside_images(monkeypatch):
+    from test_r1212 import _into_gate, OPTS_INTO, SIZED, NONE
+    _into_gate(monkeypatch, {"a": SIZED, "b": NONE})
+    capped = await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "hash_max_size": 100_000_000})
+    assert capped and srv.DIFF_IMAGES_CAP_WORDS in capped
+    plain = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
+    assert srv.DIFF_IMAGES_CAP_WORDS not in plain

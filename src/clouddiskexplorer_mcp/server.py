@@ -16519,6 +16519,9 @@ def _largest_words(largest: list[list[dict[str, Any]]], sizes: list[float], rate
 DIFF_ROOT_IMAGES = "diff-root-images"
 DIFF_IMAGES_WORDS = (" Side {side} holds {count} disk image file(s) that into_images opens, whose contents (hashed "
                      "inside them) come to {logical} bytes as their headers give them; they are counted.")
+DIFF_IMAGES_CAP_WORDS = (" hash_max_size is not taken off the images' contents here: the files inside them are not "
+                         "sized by this server, so their contents are counted whole; without into_images the estimate "
+                         "is the sides' own files alone.")
 DIFF_IMAGES_UNSIZED = (" Side {side} holds {unsized} disk image file(s) whose contents could not be sized (cdexp sizes "
                        "the 100 largest within 30 s, and an image that does not open has none): into_images would hash "
                        "inside them, so this estimate is short by their contents.")
@@ -16642,6 +16645,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
                 image_words += DIFF_IMAGES_WORDS.format(side=side, count=count, logical=logical)
             if unsized:
                 image_words, blind = image_words + DIFF_IMAGES_UNSIZED.format(side=side, unsized=unsized), True
+        if options.get("hash_max_size") is not None and image_words:
+            image_words += DIFF_IMAGES_CAP_WORDS  # round r1220, item 11 (USB r1, r3: 172 minutes with the cap given)
     if max(sizes) <= COST_LARGE and not blind:
         return None
     places = [await _disk_place(d) for d, _ in sides]
