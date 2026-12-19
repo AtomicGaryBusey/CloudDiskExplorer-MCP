@@ -226,3 +226,59 @@ async def test_a_listed_run_carries_its_map_runs_first_bytes_type(monkeypatch):
 def test_the_logon_sentence_names_the_logon_columns():
     for words in ("columns account (", "logon_type", "logon_address", "filter on account with where"):
         assert words in srv.EVTX_LOGONS_SENTENCE and words in srv.EVTX_IDS_NOTE
+
+
+# -- r1219 section 4b item 6 (DL r3 item 1): search_bytes' recovered counts matches per recovered file -----------------
+
+def test_every_match_is_counted_by_file_even_past_the_pages_room():
+    rows = [{"path": "/lost/A", "kind": "file", "size": 1000, "data_offset": 0},
+            {"path": "/lost/B", "kind": "file", "size": 100, "data_offset": 500},
+            {"path": "/lost/C", "kind": "file", "size": 10, "data_offset": 5000}]
+    matches = [{"offset": o} for o in (10, 20, 510, 520, 900)]
+    place = {"analysis": "fat-orphans", "base": None, "by_row": {}}
+    counts = srv._place_recovered(place, rows, matches, room=200)  # room for one match's rows only
+    assert counts["left"] > 0 and "recovered" not in matches[-1]
+    assert place["by_row"] == {0: 5, 1: 2}  # A holds all five, B two; C none
+
+
+async def test_the_summary_lists_the_files_with_most_matches(monkeypatch):
+    rows = [{"path": "/lost/" + "x" * 300, "kind": "file", "size": 100, "data_offset": 0},
+            {"path": "/lost/B", "kind": "file", "size": 1000, "data_offset": 0}]
+
+    async def get(*segments, params=None):
+        return {"total": len(rows), "rows": rows[params["offset"]:params["offset"] + params["limit"]]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    place = {"id": "1-2", "number": "2", "analysis": "fat-orphans", "volume": "1", "base": None}
+    out = await srv._recovered_in(place, [{"offset": 5}, {"offset": 50}, {"offset": 500}], 30000)
+    assert out["files_with_matches"] == 2 and out["matches_by_file_note"] == srv.RECOVERED_FILES_NOTE
+    assert [(f["row"], f["matches"]) for f in out["matches_by_file"]] == [(1, 3), (0, 2)]
+    assert len(out["matches_by_file"][1]["path"]) == srv.RECOVERED_FILE_PATH
+    monkeypatch.setattr(srv, "RECOVERED_FILES_SHOWN", 1)
+    out = await srv._recovered_in(place, [{"offset": 5}, {"offset": 500}], 30000)
+    assert [f["row"] for f in out["matches_by_file"]] == [1] and out["files_with_matches"] == 2
+
+
+def test_a_match_in_two_pieces_of_one_file_counts_once_and_a_disk_offset_is_moved():
+    rows = [{"path": "/lost/M", "kind": "file", "data_map": "0@100+100;100@150+100"}]  # pieces overlap at 150..200
+    place = {"analysis": "f2fs-deleted", "base": 1000, "by_row": {}}
+    srv._place_recovered(place, rows, [{"offset": 1160}, {"offset": 1240}, {"offset": 1600}], room=30000)
+    assert place["by_row"] == {0: 2}  # 160 (in both pieces) once, 240 once; 600 in none
+
+
+async def test_room_is_kept_for_the_files_list(monkeypatch):
+    seen = []
+
+    def placed(place, rows, matches, room):
+        seen.append(room)
+        return {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0, "left": 0,
+                "unread": 0}
+
+    async def get(*segments, params=None):
+        return {"total": 0, "rows": []}, {}
+
+    monkeypatch.setattr(srv, "_place_recovered", placed)
+    monkeypatch.setattr(srv.client, "get", get)
+    await srv._recovered_in({"id": "1-2", "number": "2", "analysis": "fat-orphans", "volume": "1", "base": None},
+                            [], 10000)
+    assert seen == [10000 - srv.RECOVERED_FILES_ROOM]

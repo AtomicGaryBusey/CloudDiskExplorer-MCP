@@ -15,6 +15,7 @@ import ast
 import asyncio
 import base64
 import binascii
+import bisect
 import contextvars
 import difflib
 import errno
@@ -7613,6 +7614,15 @@ async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str
 
 RECOVERED_ROWS_MAX = 50_000  # rows of a fat-orphans or udf-history job that cdexp_search_bytes's recovered reads
 RECOVERED_SHOWN = 3  # rows listed on one match
+# r1219 section 4b item 6 (DL r3 item 1): how many matches each recovered file holds, over every match placed (those
+# past the page's room too): the files with the most, at most RECOVERED_FILES_SHOWN, each path cut to
+# RECOVERED_FILE_PATH characters, in room kept apart (RECOVERED_FILES_ROOM).
+RECOVERED_FILES_SHOWN = 10
+RECOVERED_FILE_PATH = 200
+RECOVERED_FILES_ROOM = 3000
+RECOVERED_FILES_NOTE = ("matches_by_file: the recovered rows holding the most of these matches (each match counted "
+                        "once in every row whose data covers its first byte, matches not shown on the page included), "
+                        "most first; files_with_matches counts every such row")
 RECOVERED_ASSUMPTIONS = {
     "fat-orphans": ("fat-orphans places each file in one run from its first cluster, for its size: an assumption, since "
                     "its FAT chain is gone. A match placed in a file is in it only if the file was contiguous; "
@@ -7818,6 +7828,22 @@ def _merged(runs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
+def _merged_spans(pieces: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """(start, end) spans sorted and joined where they touch or overlap."""
+    out: list[tuple[int, int]] = []
+    for b, e in sorted(pieces):
+        if out and b <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((b, e))
+    return out
+
+
+def _recovered_path(row: dict[str, Any]) -> str:
+    """A recovered row's path, or its directory and name joined."""
+    return row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"), row.get("name")) if p)
+
+
 def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches: list[dict[str, Any]],
                      room: int) -> dict[str, int]:
     """Put `recovered` (and recovered_more) on each match, in offset order, until one does not fit `room`; the rest
@@ -7825,6 +7851,7 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
     extents, counts = [], {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0,
                            "left": 0, "unread": 0}
     whole: set[int] = set()  # rows whose place in the file is known: a data_map, or runs that are the whole file
+    by_row: dict[int, int] = place.setdefault("by_row", {})  # row index -> matches its data covers (every match)
     partial: set[int] = set()  # rows whose runs, cdexp says, leave part of the file out (runs_complete false)
     for index, row in enumerate(rows):
         mapped = _data_map(row)
@@ -7857,8 +7884,18 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
             at += length
     extents.sort()
     shift = place["base"] or 0  # a disk-wide search's offsets are the disk's
+    # Each row's spans joined, then its matches counted by bisection: every match, placed or not (r1219 4b item 6).
+    offsets = sorted(m["offset"] - shift for m in matches)
+    spans: dict[int, list[tuple[int, int]]] = {}
+    for start, end, _, index in extents:
+        spans.setdefault(index, []).append((start, end))
+    for index, pieces in spans.items():
+        n = sum(bisect.bisect_left(offsets, e) - bisect.bisect_left(offsets, b) for b, e in _merged_spans(pieces))
+        if n:
+            by_row[index] = n
     active: list[tuple[int, int, int, int]] = []  # (end, start, at, index), a heap by end
     nxt = 0
+    full = False  # the page's room ran out: later matches are counted by file, not placed
     for done, match in enumerate(matches):
         x = match["offset"] - shift
         while nxt < len(extents) and extents[nxt][0] <= x:
@@ -7867,12 +7904,13 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
             nxt += 1
         while active and active[0][0] <= x:
             heapq.heappop(active)
+        if full:
+            continue
         hits = heapq.nsmallest(RECOVERED_SHOWN, ((index, at + x - start) for _, start, at, index in active))
         found = []
         for index, in_file in hits:
             row = rows[index]
-            path = row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"), row.get("name"))
-                                                     if p)
+            path = _recovered_path(row)
             # udf-history's data_runs leave out the extents it found no place for (contents "not recorded"): where a
             # match is in such a file is not known.
             known = index in whole and (place["analysis"] != "udf-history"
@@ -7897,7 +7935,8 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                                                          if len(active) > len(found) else {})}
         if room - _size(shown) < 0:  # nothing more is placed once one does not fit
             counts["left"] = len(matches) - done
-            break
+            full = True
+            continue
         match.update(shown)
         room -= _size(shown) + 16
     return counts
@@ -8207,7 +8246,8 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         if not page.get("rows") or len(rows) >= page.get("total", 0):
             break
     capped = len(rows) >= RECOVERED_ROWS_MAX and len(rows) < page.get("total", 0)
-    placed = await asyncio.to_thread(_place_recovered, place, rows, matches, room)
+    place = {**place, "by_row": {}}
+    placed = await asyncio.to_thread(_place_recovered, place, rows, matches, room - RECOVERED_FILES_ROOM)
     out: dict[str, Any] = {"job": place["id"], "analysis": place["analysis"], "volume": place["volume"],
                            "rows_read": len(rows), "assumption": RECOVERED_ASSUMPTIONS[place["analysis"]],
                            "note": RECOVERED_NOTE}
@@ -8227,6 +8267,12 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         out["partial_note"] = RECOVERED_PARTIAL_NOTE
     if placed["unread"]:
         out["unread_bytes_note"] = RECOVERED_UNREAD_NOTE  # backlog item 65
+    if place["by_row"]:
+        top = sorted(place["by_row"].items(), key=lambda kv: (-kv[1], kv[0]))[:RECOVERED_FILES_SHOWN]
+        out["files_with_matches"] = len(place["by_row"])
+        out["matches_by_file"] = [{"row": index, "path": _recovered_path(rows[index])[:RECOVERED_FILE_PATH],
+                                   "matches": n} for index, n in top]
+        out["matches_by_file_note"] = RECOVERED_FILES_NOTE
     left = placed["left"]
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"

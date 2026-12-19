@@ -4838,6 +4838,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   RTX found the first_bytes_type test importing `tests.test_r1112`, which resolves only where pytest is started as
   `python -m pytest` (the repository root on sys.path); under `pytest` alone it was ModuleNotFoundError. It imports
   `test_r1112` as every other cross-test import here does. Test-only.
+  Then search_bytes' and owner's `recovered` count matches by file (r1219 4b item 6, DL r3 item 1): every match, the
+  ones past the page's room included, counted once in each row whose data covers its first byte (`_place_recovered`:
+  each row's spans joined, `_merged_spans`, then the sorted match offsets bisected, so 50,000 rows by 1,000 matches stay
+  under the old 2 s bound), and the summary gives `files_with_matches` and `matches_by_file` (the most first, at most
+  RECOVERED_FILES_SHOWN 10, each path cut to 200 characters) with RECOVERED_FILES_NOTE, in room kept apart
+  (RECOVERED_FILES_ROOM). 7 mutants: 6 killed after three got cases (overlapping data_map pieces, a disk-wide shift,
+  the room kept), and one equivalent (joining spans that only touch changes no count), dropped. Not done: an entropy
+  figure for runs typed unknown.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
