@@ -19059,7 +19059,9 @@ EVTX_LOGONS_SENTENCE = ("With cdexp b4b950b+ (evtx-decoded-logons), decoded also
                         "it came from, the program, and for a failure the reason), 4634 and 4647 logoffs (TargetLogonId "
                         "pairs each with its 4624) and 4648 (explicit credentials: whose, for which server); logon "
                         "type 0 (SYSTEM's at startup) is given as a number; where " + json.dumps(LOGONS_WHERE)
-                        + " reads them. On XP it also gives W32Time 35 (the time source the clock was set from, with this "
+                        + " reads them. From cdexp 9b2db1d5 those five also fill columns account (DOMAIN\\user: "
+                        "logged on, off or failed; 4648's whose credentials were used), logon_type and logon_address, "
+                        "empty for other events: filter on account with where, not on decoded's text. On XP it also gives W32Time 35 (the time source the clock was set from, with this "
                         "machine's and the server's addresses where the text has them), Workstation 3260 (the "
                         "workgroup or domain joined) and EventLog 6011 (the computer's old and new names)")
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for

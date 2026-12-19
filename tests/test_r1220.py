@@ -221,3 +221,8 @@ async def test_a_listed_run_carries_its_map_runs_first_bytes_type(monkeypatch):
     assert runs[240] == {"offset": 240, "length": 60}  # begins after the recovered file: not the map run's start
     assert all("first_bytes_type" not in runs[o] for o in (400, 600, 800))  # not cdexp's fixed form
     assert "first_bytes_type" in srv.NOT_RECOVERED_NOTE
+
+
+def test_the_logon_sentence_names_the_logon_columns():
+    for words in ("columns account (", "logon_type", "logon_address", "filter on account with where"):
+        assert words in srv.EVTX_LOGONS_SENTENCE and words in srv.EVTX_IDS_NOTE
