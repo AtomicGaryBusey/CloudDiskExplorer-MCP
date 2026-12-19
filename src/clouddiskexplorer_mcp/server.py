@@ -11924,6 +11924,9 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
 # cdexp 24864031 and bc22161e (linux-system, round r1212's item 4c): a Linux finding's lists, halved to fit a page as
 # the others' are.
 SYSTEM_LISTS = ("programs", "profiles", "os_installs", "kernels", "boots", "install_clues")
+BOOTS_SHOWN, BOOTS_EDGE = 20, 5
+BOOTS_NOTE = ("boots: the first {first} and the last {last} of {total}, in cdexp's order; the others are in the kernel "
+              "logs (cdexp_read_file of /var/log/kern.log, syslog or messages, or text-logs)")
 SYSTEM_LINUX_OVERSIZED = ("too large for a page even with its lists and text cut: read /etc/os-release, /etc/hostname, "
                           "/boot and the kernel logs (/var/log/kern.log, syslog, messages) with cdexp_read_file")
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written",
@@ -11974,6 +11977,13 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
             for why in LINUX_SYSTEM_WHYS:  # round r1216, item 14
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
+        for finding in data.get("found") or []:  # round r1220, item 12 (Linux r1: 76 boots, 18 KB of the page)
+            boots = finding.get("boots") if isinstance(finding, dict) else None
+            if isinstance(boots, list) and len(boots) > BOOTS_SHOWN:
+                finding.setdefault("boots_total", len(boots))
+                finding["boots"] = boots[:BOOTS_EDGE] + boots[-(BOOTS_SHOWN - BOOTS_EDGE):]
+                finding["boots_note"] = BOOTS_NOTE.format(first=BOOTS_EDGE, last=BOOTS_SHOWN - BOOTS_EDGE,
+                                                          total=finding["boots_total"])
         if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
             await asyncio.to_thread(_trim_lists, data, SYSTEM_LISTS, PAGE_BUDGET, {"linux": SYSTEM_LINUX_OVERSIZED})
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer

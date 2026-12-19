@@ -4798,6 +4798,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     never across elements; checked as any is; named in the where help and its errors, so test_round17's three expected
     texts follow); launched's path reads as paths and jumplists' last_accessed as last_access (COLUMN_ALIASES). 3
     mutants, all killed after one got a case (a text spanning two elements).
+  - (12) cdexp_system's Linux finding keeps the first BOOTS_EDGE (5) and the last BOOTS_SHOWN - BOOTS_EDGE (15) of its
+    boots, with boots_total and BOOTS_NOTE (the rest in the kernel logs), before the page's own trim (Linux r1: 76 boots,
+    18 KB). 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

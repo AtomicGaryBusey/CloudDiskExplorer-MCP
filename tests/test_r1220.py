@@ -139,3 +139,26 @@ def test_launched_and_jumplists_aliases():
     text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
     assert srv.COLUMN_ALIASES["launched"]["path"] == "paths" and '"paths"' in text
     assert srv.COLUMN_ALIASES["jumplists"]["last_accessed"] == "last_access" and '"last_access"' in text
+
+
+# -- item 12: cdexp_system's Linux boots list kept to its first and last ----------------------------------------------
+
+async def test_a_linux_finding_keeps_its_first_and_last_boots(call, monkeypatch):
+    boots = [{"logged": f"Jan  {i} 00:00:00", "kernel": "5.4"} for i in range(76)]
+
+    async def findings(*_a, **_k):
+        return {"_untrusted": srv.UNTRUSTED, "found": [{"system": "linux", "release": "x", "boots": list(boots)}]}
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    monkeypatch.setattr(srv, "_windows_findings", findings)
+    monkeypatch.setattr(srv, "_sticky_present", nothing)
+    monkeypatch.setattr(srv, "_offer_on", nothing)
+    monkeypatch.setattr(srv, "_system_shadows", nothing)
+    out = await call("cdexp_system", disk="pc", volume="2")
+    found = out["found"][0]
+    assert found["boots_total"] == 76 and len(found["boots"]) == srv.BOOTS_SHOWN
+    assert found["boots"][0] == boots[0] and found["boots"][-1] == boots[-1]
+    assert found["boots"][srv.BOOTS_EDGE] == boots[76 - (srv.BOOTS_SHOWN - srv.BOOTS_EDGE)]
+    assert "76" in found["boots_note"]
