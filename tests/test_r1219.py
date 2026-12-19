@@ -51,3 +51,32 @@ async def test_a_subkeys_long_value_is_cut_with_a_call_reading_the_subkey_alone(
 def test_the_whole_journal_refusal_names_what_does_not_narrow_it():
     text = srv.COST_REFUSED["journal"]
     assert "reason, lifecycle_reason and exclude" in text and "do not narrow the read" in text
+
+
+# -- item 8: a job finished after cdexp_flagged gives its own flags inline ---------------------------------------------
+
+def test_a_late_job_gives_its_own_flags_inline(monkeypatch):
+    done = {"kind": "analysis", "status": "done", "id": "1-5"}
+    srv._flagged_seen[1] = {"1-1"}
+    monkeypatch.setitem(srv._flag_checked, "1-5", [{"flag": "disc_burns", "count": 4, "drive_events": 6}])
+    out = srv._flagged_since(done)
+    assert out["flags_here"] == [{"flag": "disc_burns", "count": 4, "drive_events": 6}]
+    assert out["flags_here_notes"] == {"disc_burns": srv.FLAG_NOTES["disc_burns"]}
+    monkeypatch.setitem(srv._flag_checked, "1-5", [])
+    assert "flags_here" not in srv._flagged_since(done)
+
+
+# -- item 1: every google-drive job counts and flags its files with a checksum ---------------------------------------
+
+def test_a_drive_job_counts_its_files_with_a_checksum():
+    rows = [{"source": "snapshot.db", "event": "cloud entry", "name": "a", "doc_id": "d1", "checksum": "c1"},
+            {"source": "snapshot.db", "event": "cloud entry", "name": "a", "doc_id": "d1", "checksum": "c1"},
+            {"source": "snapshot.db", "event": "local entry", "name": "b", "checksum": "c2", "state": "deleted"},
+            {"source": "sync_log.log", "event": "sync", "name": "c"}]
+    assert srv.ROW_COUNTERS["google-drive"](rows) == {"drive_files_with_checksum": 2}
+    assert srv.ROW_COUNT_NOTES["drive_files_with_checksum"] == srv.DRIVE_CHECKSUM_FILES_NOTE
+    assert "drive_files_with_checksum" in srv.ROW_COUNTS_TOP
+    flags = srv._flags_of({"analysis": "google-drive", "id": "1-1", "drive_files_with_checksum": 2}, {})
+    assert {"flag": "drive_files_with_checksum", "count": 2} in flags
+    assert srv.FLAG_NOTES["drive_files_with_checksum"] == srv.DRIVE_CHECKSUM_FILES_NOTE
+    assert "checksum (MD5)" in srv.NEXT_WHY["google-drive-shadow"]

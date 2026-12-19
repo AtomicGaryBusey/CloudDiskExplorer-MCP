@@ -4728,6 +4728,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     the page, a subkey's long value is cut (`_cut_registry_value`) with a read_call reading that subkey alone (W10 r1: a
     certificate filled a 15 KB page). (10) The whole-journal refusal says reason, lifecycle_reason and exclude choose
     rows after every record is read. 3 mutants, all killed.
+  - (1) Every google-drive job counts its files with a checksum (`drive_files_with_checksum`, ROW_COUNTERS, through
+    `_drive_checked_files`, shared with the shadow counts), first on its status and started result, and flags it with
+    DRIVE_CHECKSUM_FILES_NOTE; the shadow-copy offer's why names each file's doc ID and checksum (DL PC r1 left checksum
+    out of its own columns, and never ran the copy's job). (8) A job finished after the last cdexp_flagged call gives
+    its own flags inline beside flagged_since (`flags_here`, `flags_here_notes`): 4 of 5 runs given flagged_since wrote
+    without calling cdexp_flagged again. 3 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

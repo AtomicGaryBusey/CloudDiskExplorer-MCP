@@ -3706,7 +3706,8 @@ NEXT_WHY = {
                             "written over on its volume, so its rows from them are only what could be read where "
                             "their data still is; this shadow copy of the volume may hold those databases live, as "
                             "they were when the copy was made: google-drive there reads the signed-in account, and "
-                            "every cloud and local entry, with its sync log. The live volume's google-drive job "
+                            "every cloud and local entry, with its sync log, each file's doc ID and checksum (MD5) "
+                            "included. The live volume's google-drive job "
                             "keeps what came after the copy was made (a later sign-out, deletions, in its sync log's "
                             "rows): read both jobs' rows, not only this one's"),
     # Round 27: a fat-orphans and udf-history run recovered 17 documents; doc-meta was never run, and the agent wrote
@@ -19262,6 +19263,27 @@ def _drive_read_with(job_id: Any) -> dict[str, Any]:
                           "why": DRIVE_CHECKSUM_WHY}}
 
 
+def _drive_checked_files(rows: list[Any]) -> set[Any]:
+    """Round r1218, item 1 (DL PC r1: with_checksum 1 beside deleted_local_with_checksum 2, and one MD5 reported): the
+    files with a checksum, cloud entries and deleted local entries together, each file once (by doc ID, else its name,
+    else the row alone)."""
+    def file_key(i: int, r: dict[str, Any]) -> Any:
+        if isinstance(r.get("doc_id"), str) and r["doc_id"]:
+            return r["doc_id"]
+        return ("name", r["name"]) if isinstance(r.get("name"), str) and r["name"] else ("row", i)
+
+    return {file_key(i, r) for i, r in enumerate(rows)
+            if isinstance(r, dict) and (_drive_db_row(r) and _drive_checked(r) or _drive_local_deleted(r))}
+
+
+# Round r1219, item 1 (DL PC r1 left checksum out of its own columns on the live job, and the shadow job was never run):
+# every google-drive job counts its files with a checksum, first on its status and started result, and flags them.
+DRIVE_CHECKSUM_FILES_NOTE = ("drive_files_with_checksum counts this google-drive job's files with a checksum (cloud "
+                             "entries and deleted local entries, each file once): report each with its name, doc ID "
+                             "where it has one and its whole checksum (cdexp_job_results with columns that include "
+                             "checksum and doc_id)")
+
+
 def _drive_entries(rows: list[Any], total: Any, whole: bool | None = None, job_id: Any = None) -> dict[str, Any]:
     """Counts of a shadow copy google-drive job's cloud entries among the rows read: with a checksum, and shared
     (cdexp's shared column, 1 or true). Counts only, never a name; _at_least where not every row was read. With the
@@ -19277,16 +19299,7 @@ def _drive_entries(rows: list[Any], total: Any, whole: bool | None = None, job_i
 
     local = [r for r in rows if _drive_local_deleted(r)]
 
-    # Round r1218, item 1 (DL PC r1: with_checksum 1 beside deleted_local_with_checksum 2, and one MD5 reported): one
-    # count of the files with a checksum, cloud entries and deleted local entries together, each file once (by doc ID,
-    # else its name, else the row alone).
-    def file_key(i: int, r: dict[str, Any]) -> Any:
-        if isinstance(r.get("doc_id"), str) and r["doc_id"]:
-            return r["doc_id"]
-        return ("name", r["name"]) if isinstance(r.get("name"), str) and r["name"] else ("row", i)
-
-    checked = {file_key(i, r) for i, r in enumerate(rows)
-               if isinstance(r, dict) and (_drive_db_row(r) and _drive_checked(r) or _drive_local_deleted(r))}
+    checked = _drive_checked_files(rows)
     counts = {"cloud_entries": files(lambda r: True), "with_checksum": files(_drive_checked),
               "shared": files(lambda r: r.get("shared") in (1, True) or str(r.get("shared")) in ("1", "true")),
               **({"deleted_local_with_checksum": len(local)} if local else {}),
@@ -20910,6 +20923,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("recovered_type_mismatches", "type_mismatches", "type_mismatches_at_least")  # round 37, item 1
     counted("mail_attachments", "mail_attachments", "mail_attachments_at_least")  # round 38, item 2
     counted("explorer_searches", "explorer_searches", "explorer_searches_at_least")  # round r1113, item 2
+    counted("drive_files_with_checksum", "drive_files_with_checksum", "drive_files_with_checksum_at_least")  # r1219 1
     flags += [{**f, **_typed_installs_read(str(out.get("id")), summary)} if f.get("flag") == "installs_by_hand" else f
               for f in _summary_flags(out.get("analysis"), summary)]  # round r1215, item 4: the ready call too
     if isinstance(out.get("concurrent_jobs"), list) and out["concurrent_jobs"]:  # backlog item 52
@@ -21399,7 +21413,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
                   "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
                   "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
-                  "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note")
+                  "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note",
+                  "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -21529,6 +21544,7 @@ ROW_COUNTERS = {
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows)), "rows_by_kind": _pcap_kinds(rows)},
     "recycle-bin": lambda rows: _bin_purged(rows),
+    "google-drive": lambda rows: {"drive_files_with_checksum": len(_drive_checked_files(rows))},
     "journal": lambda rows: {"renamed_lifecycles": sum(map(_renamed_lifecycle, rows))},
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
@@ -21796,12 +21812,13 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
 FLAG_NOTES["explorer_searches"] = EXPLORER_SEARCHES_NOTE
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
+FLAG_NOTES["drive_files_with_checksum"] = DRIVE_CHECKSUM_FILES_NOTE
 
 
 # Round 36, item 5: a journal's "200 of 326026 records listed" (cdexp's note and message) with exactly 200 rows was read
@@ -22390,7 +22407,12 @@ def _flagged_since(job: Any) -> dict[str, Any]:
     seen = _flagged_seen.get(int(generation)) if generation.isdigit() else None
     if seen is None or job_id in seen:
         return {}
-    return {"flagged_since": True, "flagged_since_note": FLAGGED_SINCE_NOTE}
+    # Round r1219, item 8 (4 of 5 runs given flagged_since wrote without calling cdexp_flagged again): the job's own
+    # flags (fixed words and counts, as cdexp_flagged lists them), inline.
+    flags = _flag_checked.get(job_id) or []
+    return {"flagged_since": True, "flagged_since_note": FLAGGED_SINCE_NOTE,
+            **({"flags_here": flags, "flags_here_notes": {f: FLAG_NOTES[f] for f in dict.fromkeys(
+                i["flag"] for i in flags if isinstance(i, dict) and i.get("flag") in FLAG_NOTES)}} if flags else {})}
 
 
 @mcp.tool(annotations=LOCAL_READ)
