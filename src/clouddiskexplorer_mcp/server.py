@@ -15541,6 +15541,22 @@ _help_more("doc-meta", (
 _help_more("ext-deleted", (  # cdexp 4d7a9c4c (round r1219, item 4: a database's churning statistics inodes)
     "uid (ext-deleted-uid, cdexp 4d7a9c4c+): a user ID or a list of them: only inodes those users owned, so one owner's "
     "churn (a database's files) can be read apart from the rest."))
+_help_more("diff", (  # cdexp 3cf61b6b
+    "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
+    "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "
+    "is noise, cookies are not (they name sites visited)."))
+_help_more("udf-history", (  # cdexp 23c998e0
+    "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
+    "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "
+    "keeps an entry named."))
+_help_more("burns", (  # cdexp 4ee1f3d4
+    "From cdexp 4ee1f3d4 each queued_detail item gives staged (its creation in the burn folder) and "
+    "earlier_copy_binned (a file of the same name moved from the burn folder into the Recycle Bin before it was "
+    "staged)."))
+_help_more("execution", (  # cdexp a67271d5
+    "From cdexp a67271d5 an XP UserAssist count says how it was read: the note gives the stored count and the 5 taken "
+    "off, and a stored count under 5 gives no run count (stored_count in the entry; what such values count is not "
+    "established)."))
 _help_more("logins", (  # cdexp 5ac6d251, feature logins-remote (round r1218's Linux r1 item 6)
     "remote: true (logins-remote) keeps only the records from another machine (an address, or a host that is not a "
     "local display); boot, run-level and time records are left out, counted in summary.local_left_out; the failed "

@@ -190,3 +190,11 @@ def test_a_flag_between_times_from_different_writers_says_so():
     assert "time_writers_note" not in srv._brief(others)
     unflagged = {**entry, "times": {"atime": {"utc": "x"}, "btime": {"utc": "y"}}}
     assert "time_writers_note" not in srv._shape(unflagged, False, ["atime"])
+
+
+# -- cdexp 0feb6a51..0c50d77d: help names the new output ----------------------------------------------------------
+
+@pytest.mark.parametrize("kind, words", [("diff", "summary.categories"), ("udf-history", "last_named"),
+                                          ("burns", "earlier_copy_binned"), ("execution", "stored_count")])
+def test_help_names_cdexps_new_output(kind, words):
+    assert words in srv.ANALYSIS_HELP[kind]
