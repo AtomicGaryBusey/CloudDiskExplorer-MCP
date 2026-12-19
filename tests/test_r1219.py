@@ -108,3 +108,33 @@ def test_repeated_utc_offsets_are_given_once():
     assert out[2]["utc_offsets"] == {"btime": 0, "mtime": 0, "atime": 0} and "utc_offsets" not in out[3]
     page = srv._entries_as_table({"entries": out}, False)
     assert page["utc_offsets_folded"] == 1 and page["utc_offsets_folded_note"] == srv.OFFSETS_FOLDED_NOTE
+
+
+# -- item 6: per_store named from per_store_folder on a mail page ---------------------------------------------------
+
+def test_per_store_is_named_from_its_folder():
+    folder = "/Documents and Settings/Mr. Evil/Local Settings/Application Data/Identities/{X}/Microsoft/Outlook Express"
+    summary = {"per_store_folder": folder,
+               "per_store": [{"store": folder + "/Inbox.dbx", "index": 1}, {"store": "/other/x.dbx", "index": 2}]}
+    named, count = srv._per_store_named(summary)
+    assert count == 1 and named[0] == {"store": "Inbox.dbx", "index": 1} and named[1]["store"] == "/other/x.dbx"
+    assert srv._per_store_named({"per_store": summary["per_store"]}) == (summary["per_store"], 0)
+    beside = {"per_store_folder": "/a/Mail", "per_store": [{"store": "/a/Mail2/x.dbx", "index": 1}]}
+    assert srv._per_store_named(beside) == (beside["per_store"], 0)  # a folder only sharing the name's start
+
+
+async def test_a_mail_page_names_its_stores_but_matches_whole_paths(call, monkeypatch):
+    from test_round26 import _job as job26
+    from test_r1203 import FsVolume
+    folder = "/a/very/long/identity/folder/Outlook Express"
+    rows = [{"store": folder + "/Inbox.dbx", "subject": "a"}, {"store": folder + "/Sent Items.dbx", "subject": "b"}]
+    summary = {"per_store_folder": folder, "per_store": [{"store": folder + "/Inbox.dbx", "index": 1},
+                                                         {"store": folder + "/Sent Items.dbx", "index": 2}]}
+    job26(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"), summary=summary)
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert [e["store"] for e in out["summary"]["per_store"]] == ["Inbox.dbx", "Sent Items.dbx"]
+    assert out["per_store_named_note"] == srv.PER_STORE_NAMED_NOTE
+    assert out["rows"][0]["store"] == folder + "/Inbox.dbx"  # the rows keep the whole path
+    srv._notes_given.clear()
+    matched = await call("cdexp_job_results", job_id="1-1", where={"store": {"in": ["2"]}})
+    assert matched["matched"] == 1  # store numbers still read as the whole paths

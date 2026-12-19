@@ -4739,6 +4739,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     utc_offsets once: an entry whose offsets equal the first entry's that has them carries OFFSETS_SAME ("[same as
     first]", short so the fold saves bytes), counted in utc_offsets_folded (`_fold_offsets`, before the page is fitted;
     USB 3/3: exFAT pages stopped at 130 of 147 entries). 4 mutants, all killed.
+  - (6) A mail page's summary.per_store names each store from cdexp's per_store_folder (f7130cf3; `_per_store_named`,
+    only a store under folder + "/"), with PER_STORE_NAMED_NOTE; the rows' store column, store numbers in a where and
+    read_bodies all read the whole paths first (HC r3: per_store 9.5 KB of a 20 KB page of 2 rows). 3 mutants, all
+    killed after one got a case (a folder only sharing the name's start).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

@@ -18875,6 +18875,26 @@ def _field_given(job_id: str, key: str, value: Any) -> bool:
     return digest is not None and digest in _notes_given.get(job_id, ())
 
 
+PER_STORE_NAMED_NOTE = ("per_store's stores are named here from per_store_folder (the folder they share, given "
+                        "once): a store's whole path is per_store_folder, \"/\" and its name; the rows' store column "
+                        "and store_index keep the whole path and the number")
+
+
+def _per_store_named(summary: Any) -> tuple[Any, int]:
+    """summary.per_store with each store named from cdexp's per_store_folder (cdexp f7130cf3), and how many were."""
+    folder = summary.get("per_store_folder") if isinstance(summary, dict) else None
+    stores = summary.get("per_store") if isinstance(summary, dict) else None
+    if not (isinstance(folder, str) and folder and isinstance(stores, list)):
+        return stores, 0
+    out, named = [], 0
+    for entry in stores:
+        store = entry.get("store") if isinstance(entry, dict) else None
+        if isinstance(store, str) and store.startswith(folder + "/"):
+            entry, named = {**entry, "store": store[len(folder) + 1:]}, named + 1
+        out.append(entry)
+    return out, named
+
+
 def _fields_once(job_id: str, summary: dict[str, Any]) -> list[str]:
     """The long summary fields (other than notes, which _notes_once takes) an earlier page of this job gave as they are
     now; those given now are remembered (round r1110, item 7)."""
@@ -23606,6 +23626,11 @@ async def cdexp_job_results(
             if again:
                 page = {**page, "summary": {**page["summary"], "notes": notes}}
                 extra.update(notes_given_before=again, notes_given_note=NOTES_GIVEN_NOTE)
+        if page.get("analysis") == "mail":  # round r1219, item 6 (HC r3: per_store 9.5 KB of a 20 KB page of 2 rows)
+            named, shortened = _per_store_named(page["summary"])
+            if shortened:
+                page = {**page, "summary": {**page["summary"], "per_store": named}}
+                extra["per_store_named_note"] = PER_STORE_NAMED_NOTE
         # packages' installs_by_hand and mail-diff's lists rode whole on every first page of the job
         once_fields = _fields_once(tagged_once, page["summary"])  # left out of the result's summary at its end
         if once_fields:
