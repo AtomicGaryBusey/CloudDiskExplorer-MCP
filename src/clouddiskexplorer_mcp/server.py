@@ -15699,7 +15699,9 @@ _help_more("diff", (  # cdexp 3cf61b6b
     "is noise, cookies are not (they name sites visited)."))
 _help_more("diff", (  # cdexp f5510c3e, 98ff64ab (feature diff-atime)
     "From cdexp f5510c3e summary.accessed_only counts the files whose only change is their accessed time; atime: true "
-    "(feature diff-atime) lists them as modified, detail \"accessed only: A -> B\"."))
+    "(feature diff-atime) lists them as modified, detail \"accessed only: A -> B\". A file made and moved between "
+    "the sides is change added (from, where it was made; detail \"made and moved between them\"), counted in "
+    "summary.added_then_moved: from alone does not mean moved."))
 _help_more("diff", (  # cdexp 7b6f0d1d (r1220 USB r1 item 3, r1221 4b item 5)
     "From cdexp 7b6f0d1d each row gives created and modified (side B's, side A's for a removed file) and modified_a "
     "(A's modified time where A had the file: modified, moved, or deleted in B; else null); FAT's are local clock with "

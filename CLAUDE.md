@@ -4861,6 +4861,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     cdexp ignores it and the diff only looks filtered), in NOT_NARROWING and COVERING_EXTRAS (it lists accessed-only
     changes as modified, every other row as before); diff's help names it and summary.accessed_only. 3 mutants, all
     killed.
+    Then diff's help names cdexp's made-and-moved rows (change added with from, summary.added_then_moved): no code here
+    reads a diff row's from, and the side split (removed on A) is unchanged. 1 mutant, killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

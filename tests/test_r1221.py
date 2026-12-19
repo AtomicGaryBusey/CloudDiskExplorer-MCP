@@ -251,3 +251,7 @@ def test_diff_atime_is_gated_checked_and_named():
         srv._check_r1203_options("diff", {"atime": "yes"})
     srv._check_r1203_options("diff", {"atime": True})
     assert "summary.accessed_only" in srv.ANALYSIS_HELP["diff"]
+
+
+def test_diff_help_names_added_then_moved():
+    assert "summary.added_then_moved: from alone does not mean moved" in srv.ANALYSIS_HELP["diff"]
