@@ -15697,6 +15697,13 @@ _help_more("diff", (  # cdexp 3cf61b6b
     "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
     "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "
     "is noise, cookies are not (they name sites visited)."))
+_help_more("launched", (  # cdexp after f5510c3e (r1220 HC r1 item 5)
+    "From cdexp after f5510c3e each row's folders counts the folders its program's name was seen in; a row joining "
+    "programs of one name from more than one folder is named in a note and summary.joined_folders (counts summed; "
+    "per_path splits them)."))
+_help_more("journal", (  # cdexp 697d40ec, 09ddcada, 7d4cb336
+    "With ref, summary.ref_records counts own, own_in_journal, children and renames: \"every one is listed\" holds "
+    "only where own equals own_in_journal."))
 _help_more("diff", (  # cdexp f5510c3e, 98ff64ab (feature diff-atime)
     "From cdexp f5510c3e summary.accessed_only counts the files whose only change is their accessed time; atime: true "
     "(feature diff-atime) lists them as modified, detail \"accessed only: A -> B\". A file made and moved between "
@@ -18903,7 +18910,7 @@ COLUMNS_DEFAULT = {
     # Round r1205, item 5: a launched page read with no columns stopped at the budget: its paths, prefetch_files,
     # shimcache and amcache cells are long lists. Each program's verdict, last run and where it came from first.
     "launched": ("program", "ran", "last_run", "last_run_from", "prefetch_runs", "userassist_runs", "bam_last",
-                 "users", "sources", "note"),
+                 "users", "sources", "folders", "note"),  # folders: cdexp's count of folders the name was seen in
     # Round r1212, item 1a: two DL PC pages stopped at 13 of 16 rows on other_names (cdexp b3f0a4d4's lists of an item's
     # file's other names, eight or more each). Every other column of cdexp's RECYCLE_COLUMNS; substance_left_out names
     # the rows that have other_names, read with columns.

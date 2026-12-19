@@ -255,3 +255,9 @@ def test_diff_atime_is_gated_checked_and_named():
 
 def test_diff_help_names_added_then_moved():
     assert "summary.added_then_moved: from alone does not mean moved" in srv.ANALYSIS_HELP["diff"]
+
+
+def test_launched_shows_folders_and_the_help_names_joined_folders_and_ref_records():
+    assert "folders" in srv.COLUMNS_DEFAULT["launched"]
+    assert "summary.joined_folders" in srv.ANALYSIS_HELP["launched"]
+    assert "summary.ref_records" in srv.ANALYSIS_HELP["journal"]
