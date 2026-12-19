@@ -173,3 +173,20 @@ async def test_the_cap_is_said_not_to_apply_inside_images(monkeypatch):
     assert capped and srv.DIFF_IMAGES_CAP_WORDS in capped
     plain = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
     assert srv.DIFF_IMAGES_CAP_WORDS not in plain
+
+
+# -- item 10: a flagged time whose writer offset differs from another's says so -------------------------------------
+
+def test_a_flag_between_times_from_different_writers_says_so():
+    entry = {"path": "/a.pdf", "atime": "x", "btime": "y",
+             "times": {"atime": {"utc": "x", "flag": "accessed before it was created: ..."}, "btime": {"utc": "y"}},
+             "writer_offsets": {"atime": {"offset": 0, "basis": "as recorded"},
+                                "btime": {"offset": -240, "basis": "macOS wrote this entry and inverts the sign"}}}
+    assert srv._brief(entry)["time_writers_note"] == srv.TIME_WRITERS_NOTE
+    assert srv._shape(entry, False, ["atime"])["time_writers_note"] == srv.TIME_WRITERS_NOTE
+    same = {**entry, "writer_offsets": {"atime": {"offset": 0}, "btime": {"offset": 0}}}
+    assert "time_writers_note" not in srv._brief(same)
+    others = {**entry, "writer_offsets": {"btime": {"offset": 0}, "mtime": {"offset": -240}}}  # atime's not known
+    assert "time_writers_note" not in srv._brief(others)
+    unflagged = {**entry, "times": {"atime": {"utc": "x"}, "btime": {"utc": "y"}}}
+    assert "time_writers_note" not in srv._shape(unflagged, False, ["atime"])

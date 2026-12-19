@@ -1025,6 +1025,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
         # Where a time's raw form misleads (a wall clock, or UTC unknown): both clocks and why. Round r1217, item 5
         # (USB 3/3: "nothing explains this" for an access time before the creation time): cdexp's flag on a time too.
         out["times"] = times
+        out.update(_writers_differ(entry))
     owner = entry.get("owner")
     if isinstance(owner, dict):  # ext (cdexp 0751703+): who owns it and ls -l's permissions, not the inode's rest
         out["owner"] = {k: owner[k] for k in BRIEF_OWNER if k in owner}
@@ -2531,6 +2532,23 @@ def _typed_fields(fields: list[str] | None) -> list[str] | None:
 
 
 TIME_FIELDS = ("btime", "mtime", "ctime", "atime")
+# Round r1220, item 10 (USB 3/3: an exFAT access time before its creation time, the two written with different
+# offsets): where a time cdexp flags and another of the entry's times have different writer offsets
+# (writer_offsets, cdexp eed38995), the entry says so: the order may be the two clocks', not the file's.
+TIME_WRITERS_NOTE = ("time_writers_note: this entry's times were written with different UTC offsets (writer_offsets): "
+                     "a flagged order between them (an access before the creation) can come from the two writers' "
+                     "clocks or zones, not from what was done to the file")
+
+
+def _writers_differ(entry: dict[str, Any]) -> dict[str, Any]:
+    times, writers = entry.get("times"), entry.get("writer_offsets")
+    if not (isinstance(times, dict) and isinstance(writers, dict)):
+        return {}
+    flagged = [k for k, t in times.items() if isinstance(t, dict) and t.get("flag")]
+    offsets = {k: w.get("offset") for k, w in writers.items() if isinstance(w, dict) and w.get("offset") is not None}
+    if any(k in offsets and any(o != offsets[k] for j, o in offsets.items() if j != k) for k in flagged):
+        return {"time_writers_note": TIME_WRITERS_NOTE}
+    return {}
 # What the field "shared" shows (backlog item 78; shared_cut, backlog item 84: cdexp 759d82d, find-shared-cut).
 SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more", "shared_cut")
 
@@ -2553,6 +2571,7 @@ def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[
                      and isinstance(t.get("flag"), str) and t["flag"]}
             if flags:
                 out["time_flags"] = flags
+                out.update(_writers_differ(entry))
         return out
     return entry if full else _brief(entry)
 
