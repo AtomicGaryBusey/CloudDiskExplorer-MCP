@@ -4846,6 +4846,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   (RECOVERED_FILES_ROOM). 7 mutants: 6 killed after three got cases (overlapping data_map pieces, a disk-wide shift,
   the room kept), and one equivalent (joining spans that only touch changes no count), dropped. Not done: an entropy
   figure for runs typed unknown.
+- **cdexp_network searches settings files itself (2026-12-19; round r1220 item 8, the owner's pick by pop-up).** Where
+  no adapter has an address, search_calls was offered six times and taken none: `_settings_search` now runs them (each
+  name's cdexp_search_files, IPV4_PATTERN under /Program Files, deleted exclude, within SETTINGS_SEARCH_SECONDS 15 and
+  SETTINGS_SEARCH_BYTES 64 MiB) and gives `settings_found` (files with matches, at most SETTINGS_FILES_SHOWN 10, each
+  with at most 3 matches; `settings_found_left_out`), `settings_searched` (per pattern: files_scanned, matches, stopped,
+  next_offset, or the error's type) and SETTINGS_FOUND_NOTE (leads to read in their file); a refusal, error or stop
+  leaves search_calls as the way on, and nothing fails the call. With it, cdexp 6a7c6952's FileZilla findings (system
+  "file-transfer": servers and tabs) are named in the tool's description and their lists trimmed to a page
+  (NETWORK_LISTS); cdexp 9b873697's exFAT `writers` is an EntryField kept in the summary; mail-diff's help leads with the
+  same mailbox at two times (two images of one drive, or a volume and its shadow copy), r1219 4b item 9. 9 mutants, all
+  killed. The first full suite failed 4 on cdexp_network's description past 1,848 characters (1,918): its
+  FileZilla sentence was shortened and two phrases tightened (1,764).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

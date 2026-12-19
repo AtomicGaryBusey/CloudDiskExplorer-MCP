@@ -282,3 +282,93 @@ async def test_room_is_kept_for_the_files_list(monkeypatch):
     await srv._recovered_in({"id": "1-2", "number": "2", "analysis": "fat-orphans", "volume": "1", "base": None},
                             [], 10000)
     assert seen == [10000 - srv.RECOVERED_FILES_ROOM]
+
+
+# -- r1220 item 8: cdexp_network runs its settings searches itself --------------------------------------------------
+
+def _no_address(monkeypatch):
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] != "network":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [{"location": "system", "adapters": [{"name": "a", "addresses": []}]}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+async def test_network_runs_the_settings_searches_and_gives_the_files_found(call, monkeypatch):
+    _no_address(monkeypatch)
+    asked = []
+
+    async def search(**kw):
+        asked.append(kw)
+        if kw["name"] == "*.cfg":
+            raise srv.ToolError("refused: too costly")
+        files = [{"path": f"/Program Files/T/{i}.ini", "matches": [{"offset": j} for j in range(5)]} for i in range(12)]
+        return {"files_scanned": 40, "matches": 60, "stopped": "max_seconds", "next_offset": 40,
+                "files": files + [{"path": "/Program Files/cut.ini", "matches": [], "stopped": "max_seconds"}]}
+
+    monkeypatch.setattr(srv, "cdexp_search_files", search)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    assert [a["name"] for a in asked] == ["*.ini", "*.cfg"]
+    for a in asked:
+        assert a["max_seconds"] == srv.SETTINGS_SEARCH_SECONDS and a["total_max_bytes"] == srv.SETTINGS_SEARCH_BYTES
+        assert a["pattern"] == srv.IPV4_PATTERN and a["regex"] is True and a["under"] == "/Program Files"
+    assert len(out["settings_found"]) == srv.SETTINGS_FILES_SHOWN and out["settings_found_left_out"] == 2
+    assert all(len(f["matches"]) == srv.SETTINGS_MATCHES_SHOWN for f in out["settings_found"])
+    assert out["settings_searched"]["*.ini"] == {"files_scanned": 40, "matches": 60, "stopped": "max_seconds",
+                                                 "next_offset": 40}
+    assert out["settings_searched"]["*.cfg"] == {"error": "ToolError"}
+    assert out["settings_found_note"] == srv.SETTINGS_FOUND_NOTE and "search_calls" in out
+
+
+async def test_searches_that_all_fail_say_so_and_keep_the_calls(call, monkeypatch):
+    _no_address(monkeypatch)
+
+    async def search(**kw):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(srv, "cdexp_search_files", search)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    assert out["settings_searched"] == {"*.ini": {"error": "RuntimeError"}, "*.cfg": {"error": "RuntimeError"}}
+    assert "settings_found" not in out and "settings_found_note" not in out and "search_calls" in out
+
+
+async def test_searches_with_no_match_give_what_was_searched(call, monkeypatch):
+    _no_address(monkeypatch)
+
+    async def search(**kw):
+        return {"files_scanned": 3, "matches": 0, "stopped": None, "next_offset": None, "files": []}
+
+    monkeypatch.setattr(srv, "cdexp_search_files", search)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    assert out["settings_searched"]["*.ini"]["files_scanned"] == 3 and "settings_found" not in out
+    assert out["settings_found_note"] == srv.SETTINGS_FOUND_NOTE
+
+
+async def test_a_file_transfer_finding_passes_through_and_its_lists_are_trimmed(call, monkeypatch):
+    real = srv.client.get
+    servers = [{"source": "saved", "host": f"h{i}", "port": 21, "password_stored": True, "name": "x" * 400}
+               for i in range(400)]
+
+    async def get(*segments, params=None):
+        if segments[-1] != "network":
+            return await real(*segments, params=params)
+        return {"volume": "0", "found": [
+            {"system": "file-transfer", "client": "FileZilla", "artifact": "/Users/u/AppData/Roaming/FileZilla",
+             "user": "u", "servers": servers, "tabs": [{"host": "h0", "port": 21}], "notes": []}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_network", disk="ntfs", volume="0")
+    finding = out["found"][0]
+    assert finding["system"] == "file-transfer" and 0 < len(finding["servers"]) < 400
+    assert "search_calls" not in out and srv._size(out) <= srv.PAGE_BUDGET
+    assert "file-transfer" in srv.cdexp_network.__doc__ and len(srv.cdexp_network.__doc__) < 1848
+
+
+def test_mail_diff_help_names_the_same_mailbox_at_two_times_and_writers_is_kept():
+    assert srv.ANALYSIS_HELP["mail-diff"].startswith("mail-diff (feature mail-diff, cdexp 5477eee+): the same mailbox "
+                                                     "at two times")
+    entry = {"path": "/a", "kind": "file", "writers": "mtime as recorded (Windows/Linux)"}
+    assert srv._brief(entry)["writers"] == entry["writers"]

@@ -158,7 +158,8 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
-                     "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery"]
+                     "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery",
+                     "writers"]
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -1017,6 +1018,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 # an exFAT entry macOS wrote, the writer's real offset beside utc_offsets' recorded one
                 "unix_owner", "writer_utc_offsets",
                 "writer_offsets",  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
+                "writers",  # cdexp 9b873697 (r1219 item 9): which times' offsets are as recorded, macOS's or none
                 "ntfs_recovery"):  # cdexp e32ef9ad (r1218 W10 r1 item 5): a deleted NTFS file's clusters in use again or not
         if entry.get(key):
             out[key] = entry[key]
@@ -11830,7 +11832,8 @@ NETWORK_TIMES = frozenset({"written", "lease_obtained", "lease_expires"})
 # cdexp 4256777 (network-linux): a Linux finding's lists, halved to fit a page as Windows' are.
 NETWORK_LISTS = ("profiles", "adapters", "interfaces", "leases", "hosts", "interface_names", "lease_addresses",
                  "resolvers", "search", "notes",
-                 "services", "wifi", "wifi_files")  # overnight item c2: a macOS finding's
+                 "services", "wifi", "wifi_files",  # overnight item c2: a macOS finding's
+                 "servers", "tabs")  # cdexp 6a7c6952: a FileZilla profile's (system "file-transfer")
 NETWORK_LINUX_OVERSIZED = ("too large for a page even with its lists and text cut: read /etc/hostname, "
                            "/etc/network/interfaces, /etc/sysconfig/network-scripts, /etc/NetworkManager, the DHCP "
                            "lease files under /var/lib, /etc/resolv.conf and /etc/hosts with cdexp_read_file")
@@ -12184,9 +12187,9 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     """The computer name, domain, network adapters and remembered networks of each Windows installation on
     this volume, from its SYSTEM hive and the SOFTWARE hive beside it. Adapters: connection name,
     description, DHCP or static addresses, gateways, DNS servers, DHCP server, lease times (*_utc), and
-    earlier networks; adapters with an address first. Remembered networks (profiles): name, wired or wireless,
+    earlier networks; addressed adapters first. Remembered networks (profiles): name, wired or wireless,
     category, gateway MAC, and first and last connected (source NetworkList), or on Windows XP (source WZC, cdexp
-    a9fb3b4+) the SSID as name, bssid, mode, active, and the adapter's guid. NetworkList times are LOCAL time as Windows writes them (read the zone with
+    a9fb3b4+) the SSID as name, bssid, mode, active, and the adapter's guid. NetworkList times are LOCAL (zone:
     cdexp_timezone). An adapter with no lease recorded has no address here: look for it in other artifacts.
     A Linux root gives a finding with system "linux" (feature network-linux, cdexp 4256777+): host_name and where it
     is from, interfaces as configured (Debian's interfaces, ifcfg-*, NetworkManager's connections, systemd-networkd's
@@ -12197,7 +12200,7 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     MAC), DHCP leases (dhclient's and NetworkManager's, start, renew, rebind and expire as ISO 8601 UTC, oldest first:
     which addresses the machine had, and when), lease_addresses, resolvers, search, hosts and notes. A macOS volume
     gives system "macos" (macos-system): names, services, interfaces, leases (start, end) and Wi-Fi networks, times
-    also as *_utc."""
+    also as *_utc. A FileZilla profile gives system "file-transfer": servers and tabs (a password only as stored)."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
                                    oversized={"linux": NETWORK_LINUX_OVERSIZED})
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
@@ -12217,6 +12220,7 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
             "disk": disk, "volume": volume, "pattern": IPV4_PATTERN, "regex": True, "name": name,
             "under": "/Program Files", "deleted": "exclude", "max_files": 500}} for name in SETTINGS_FILE_NAMES]
         data["search_calls_note"] = SETTINGS_SEARCH_NOTE
+        data.update(await _settings_search(disk, volume))  # round r1220, item 8: run them here (taken 0 of 6)
         _merge_calls(data, await _offer_on(disk, volume, "evtx-dhcp"))  # round 33, item 5
     return data
 
@@ -12226,6 +12230,48 @@ SETTINGS_FILE_NAMES = ("*.ini", "*.cfg")
 SETTINGS_SEARCH_NOTE = ("search_calls: ready searches of settings files (*.ini, *.cfg) under /Program Files for an "
                         "IPv4 address, where installed programs often keep the address they used; a match is a lead, "
                         "to read in its file (cdexp_read_file), not by itself the machine's address")
+
+
+# Round r1220, item 8 (search_calls offered six times, taken none): cdexp_network runs them itself, each within
+# SETTINGS_SEARCH_SECONDS and a small byte budget, and gives the files with matches (evidence, under _untrusted), at most
+# SETTINGS_FILES_SHOWN, each with at most SETTINGS_MATCHES_SHOWN matches. A refusal (cost), an error or a stop leaves
+# search_calls as the way on, and says so; nothing here fails the call.
+SETTINGS_SEARCH_SECONDS = 15
+SETTINGS_SEARCH_BYTES = 64 * 1024 * 1024
+SETTINGS_FILES_SHOWN = 10
+SETTINGS_MATCHES_SHOWN = 3
+SETTINGS_FOUND_NOTE = ("settings_found: files from search_calls, run here, that hold an IPv4 address (each match's "
+                       "offset and context): leads to read in their file, not by themselves this machine's address; "
+                       "settings_searched says, per pattern, how far each search got (stopped not null: run that "
+                       "search_call for the rest)")
+
+
+async def _settings_search(disk: str, volume: str) -> dict[str, Any]:
+    """The search_calls' searches run, bounded; {} only where every search failed before reading."""
+    found: list[dict[str, Any]] = []
+    searched: dict[str, Any] = {}
+    for name in SETTINGS_FILE_NAMES:
+        try:
+            out = await cdexp_search_files(
+                disk=disk, volume=volume, pattern=IPV4_PATTERN, regex=True, name=name, under="/Program Files",
+                deleted="exclude", max_files=500, max_matches=SETTINGS_MATCHES_SHOWN, max_total_matches=50,
+                context=24, total_max_bytes=SETTINGS_SEARCH_BYTES, max_seconds=SETTINGS_SEARCH_SECONDS)
+        except Exception as exc:  # noqa: BLE001 - a lead only: the search_call stays
+            searched[name] = {"error": type(exc).__name__}
+            continue
+        searched[name] = {key: out.get(key) for key in ("files_scanned", "matches", "stopped", "next_offset")}
+        for item in out.get("files") or []:
+            if isinstance(item, dict) and item.get("matches"):
+                found.append({"path": item.get("path"), "matches": item["matches"][:SETTINGS_MATCHES_SHOWN]})
+    if not searched or all("error" in v for v in searched.values()) and not found:
+        return {"settings_searched": searched} if searched else {}
+    out = {"settings_searched": searched}
+    if found:
+        out["settings_found"] = found[:SETTINGS_FILES_SHOWN]
+        if len(found) > SETTINGS_FILES_SHOWN:
+            out["settings_found_left_out"] = len(found) - SETTINGS_FILES_SHOWN
+    out["settings_found_note"] = SETTINGS_FOUND_NOTE
+    return out
 
 
 REG_LIMIT = 500
@@ -15619,7 +15665,8 @@ _help_more("browser-history", (
     "installation's own daylight rules; where the log names none, by the zone of record, and the row says it may not "
     "be the one in force."))
 ANALYSIS_HELP["mail-diff"] = (
-    "mail-diff (feature mail-diff, cdexp 5477eee+): two volumes' mail compared message by message: mail runs on each "
+    "mail-diff (feature mail-diff, cdexp 5477eee+): the same mailbox at two times (two images of one drive or "
+    "computer, or a volume and its shadow copy), or any two volumes' mail, compared message by message: mail runs on each "
     "side (Outlook, Outlook Express, mbox), and messages are matched by Message-ID, else by subject, sender and time "
     "(matched_by says which). One row per changed message: change (added, removed, moved: other stores or folders, "
     "deleted: live in A, only a deleted or orphaned copy in B; a copy deleted on one side only in the same folder also "
