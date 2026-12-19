@@ -93,6 +93,7 @@ and cdexp_job_results' items. uv.lock unchanged since 4d5836a. **Carving is off 
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 0feb6a51, the checkout clean at d640281, its own `--basetemp`) | 1 | 7,819 passed, 0 failed, 39 skipped (exit 0) | 8 min 27 s |
 | Windows 11 x64 (a fresh worktree at d640281 after `uv sync --frozen` and the cdexp test checkout at stable-20261218b, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,771 passed, 0 failed, 87 skipped (the same reasons and counts as 4d5836a's run), exit 0 | 21 min 29 s |
+| Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at 0feb6a51, back on main after, clean; both commits in the report header) | 2 | 7,812 passed, 0 failed, 46 skipped (all Windows- or macOS-only, unchanged), exit 0; test_carve's 23 all ran | 8 min 6 s |
 
 Deployed: macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
 release/allowed_signers; no lock change; both checkouts clean before and after; the old servers (one and a cdexp gui)
