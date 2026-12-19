@@ -100,6 +100,12 @@ logins remote, ntfs_recovery, cdexp_job_results' items.
 Deployed: Windows 11 x64 (the owner's OK there, about 16:00 PST 2026-12-18): both tags good; the server started again on
 its first call (no /mcp); server_info mcp_server {tag mcp-stable-20261218, commit 4d5836a9, dirty false} and cdexp
 5ac6d251, dirty false; doctor 23 ok, 2 missing, exit 0; `claude mcp get` Connected; an export verified, 1 of 1.
+macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
+release/allowed_signers; no lock change; both checkouts clean before and after; the old servers (two and a cdexp gui)
+stopped by their executable's path, none left; cdexp-stable reinstalled at the tag (pip check clean,
+0.1.1.dev0+g5ac6d251); mcp-stable `uv sync --frozen`; registration unchanged, Connected; doctor exit 0 (23 ok, 2
+missing); server_info cdexp 5ac6d251 (dirty false) and mcp_server {tag mcp-stable-20261218, commit 4d5836a9, dirty
+false}, from the server the client started again on its next call. No export check (export is off here).
 
 ### mcp-stable-20261217: c526d65 (named 2026-12-18, tag object e0ae348e)
 
