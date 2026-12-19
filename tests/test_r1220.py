@@ -372,3 +372,8 @@ def test_mail_diff_help_names_the_same_mailbox_at_two_times_and_writers_is_kept(
                                                      "at two times")
     entry = {"path": "/a", "kind": "file", "writers": "mtime as recorded (Windows/Linux)"}
     assert srv._brief(entry)["writers"] == entry["writers"]
+
+
+def test_udf_history_help_names_removal():
+    assert "removal says it in a sentence" in srv.ANALYSIS_HELP["udf-history"]
+    assert "not recorded (@N)" in srv.ANALYSIS_HELP["udf-history"]

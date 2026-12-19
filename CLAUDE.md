@@ -4858,6 +4858,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   same mailbox at two times (two images of one drive, or a volume and its shadow copy), r1219 4b item 9. 9 mutants, all
   killed. The first full suite failed 4 on cdexp_network's description past 1,848 characters (1,918): its
   FileZilla sentence was shortened and two phrases tightened (1,764).
+  Then cdexp 3f28aa03 (r1220 4b item 6): udf-history's help names `removal` (the removal as a sentence) and last_named
+  and removed's "not recorded (@N)". 0f14ab8f's FAT and exFAT "held now by" wording: nothing here reads it (checked). 1
+  mutant, killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

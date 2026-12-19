@@ -15646,6 +15646,9 @@ _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
     "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "
     "keeps an entry named."))
+_help_more("udf-history", (  # cdexp 3f28aa03 (r1220 4b item 6)
+    "From cdexp 3f28aa03 removal says it in a sentence (removed when its folder was written at one time; the version "
+    "before still listed it, by name), and last_named and removed say \"not recorded (@N)\" where no time was kept."))
 _help_more("burns", (  # cdexp 4ee1f3d4
     "From cdexp 4ee1f3d4 each queued_detail item gives staged (its creation in the burn folder) and "
     "earlier_copy_binned (a file of the same name moved from the burn folder into the Recycle Bin before it was "
