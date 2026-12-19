@@ -4801,6 +4801,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (12) cdexp_system's Linux finding keeps the first BOOTS_EDGE (5) and the last BOOTS_SHOWN - BOOTS_EDGE (15) of its
     boots, with boots_total and BOOTS_NOTE (the rest in the kernel logs), before the page's own trim (Linux r1: 76 boots,
     18 KB). 2 mutants, both killed.
+  - (7, part) nonzero-map's not_recovered lists its 20 largest runs, largest first (then by offset), and its note says
+    so (DL 3/3: the first 20 by offset were small ones); test_r1112's expected order follows. 1 mutant, killed. Not done:
+    paging the rest (runs_count and bytes already count them).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

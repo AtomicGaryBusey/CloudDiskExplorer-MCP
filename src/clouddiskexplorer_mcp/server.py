@@ -20623,7 +20623,7 @@ NOT_RECOVERED_KEPT = 64
 _not_recovered_kept: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
 NOT_RECOVERED_NOTE = ("not_recovered: the bytes of this map's non-zero runs that no row of the recovery jobs in "
                       "compared places a file in (each row's data_map, else its data_runs, else data_offset for size "
-                      "bytes), as volume offsets: bytes in all, runs_count, and the first 20 runs (offset, length). It "
+                      "bytes), as volume offsets: bytes in all, runs_count, and the 20 largest runs, largest first (offset, length). It "
                       "is interval arithmetic over those rows only: live files and file system structures are not "
                       "compared, so these bytes can be a live file's, metadata, or data no recovery names; "
                       "fat-orphans' runs are assumed contiguous; folders' own records and rows with no runs place "
@@ -20783,7 +20783,9 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             covered = _covered_runs([row for _, rows in recovered for row in rows])
             left = _uncovered(runs, covered)
             found = {"bytes": sum(e - s for s, e in left), "runs_count": len(left),
-                     "runs": [{"offset": s, "length": e - s} for s, e in left[:NOT_RECOVERED_SHOWN]],
+                     # Round r1220, item 7 (DL 3/3: the first 20 runs were small ones): the largest first.
+                     "runs": [{"offset": s, "length": e - s}
+                              for s, e in sorted(left, key=lambda r: (r[0] - r[1], r[0]))[:NOT_RECOVERED_SHOWN]],
                      "map_bytes": sum(e - s for s, e in runs)}
             if live is not None:
                 found.update(_not_live(runs, left, live, found["runs"], listed))

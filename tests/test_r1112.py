@@ -241,7 +241,8 @@ async def test_the_bytes_no_recovered_row_holds_are_given_with_what_was_compared
     out = await srv._not_recovered(MAP_JOB, {"scanned_from": 0, "scanned_to": "8192"})
     assert out == {"not_recovered": {
         "bytes": 60 + 100 + 50, "runs_count": 3,
-        "runs": [{"offset": 40, "length": 60}, {"offset": 1100, "length": 100}, {"offset": 4000, "length": 50}],
+        # round r1220, item 7: the largest first
+        "runs": [{"offset": 1100, "length": 100}, {"offset": 40, "length": 60}, {"offset": 4000, "length": 50}],
         "map_bytes": 650, "compared": {"map_runs": 3, "jobs": [{"job_id": "1-2", "kind": "fat-orphans", "rows": 2},
                                                               {"job_id": "1-3", "kind": "udf-history", "rows": 1},
                                                               {"job_id": "1-7", "kind": "ext-deleted", "rows": 1}],
