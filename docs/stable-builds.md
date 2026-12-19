@@ -106,6 +106,10 @@ stopped by their executable's path, none left; cdexp-stable reinstalled at the t
 0.1.1.dev0+g5ac6d251); mcp-stable `uv sync --frozen`; registration unchanged, Connected; doctor exit 0 (23 ok, 2
 missing); server_info cdexp 5ac6d251 (dirty false) and mcp_server {tag mcp-stable-20261218, commit 4d5836a9, dirty
 false}, from the server the client started again on its next call. No export check (export is off here).
+Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no lock change; cdexp 0.1.1.dev0+g5ac6d251, both
+checkouts clean; doctor 25 ok, 0 missing, 0 warnings; one server process after a restart by pkill; server_info cdexp
+5ac6d251 and mcp_server {tag mcp-stable-20261218, commit 4d5836a9, dirty false}; an export from the ext4 fixture
+verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261217: c526d65 (named 2026-12-18, tag object e0ae348e)
 
