@@ -4718,6 +4718,16 @@ before relying on it. When it was created, it matched an independent `ast` count
     (checked by `_where_tests`) applied to each item of a list cell (a list, or a JSON list given as text, which stays
     text), keeping the rows and dropping the items that fail (`_filter_items`), with `items_left_out` per column and
     ITEMS_NOTE; next_page carries it (prefetch's whole files lists of DLLs). 4 mutants, all killed.
+- **Round r1219 (2026-12-18)** (the deployed pair: mcp-stable-20261218, 4d5836a, with cdexp stable-20261218, 5ac6d251,
+  from `cdexp-pin/5ac6d251` with its readers, a detached worktree at the tag, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1219/`): asked 99.4% (25.5/26/26; r1218 95.5%), 25 of 26 at 3/3, unasked 1.33,
+  0 leaks, 0 invented facts, 0 hash slips, next_calls 50 of 68, 38.8 minutes a set. r1218's that helped: drive_events
+  and renamed_lifecycles (rows 1 and 4 to 3/3), files_with_checksum, time_flags, where_date_bounds, clock verdicts once.
+  Section 4b went to CDE; the owner picked (by pop-up) every group of 4a (`tests/test_r1219.py`):
+  - (2) The FILE_DELETE note also fires for `reason` with lifecycles. (3) In subkey_values, where other subkeys share
+    the page, a subkey's long value is cut (`_cut_registry_value`) with a read_call reading that subkey alone (W10 r1: a
+    certificate filled a 15 KB page). (10) The whole-journal refusal says reason, lifecycle_reason and exclude choose
+    rows after every record is read. 3 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

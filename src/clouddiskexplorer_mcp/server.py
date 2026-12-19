@@ -12490,13 +12490,17 @@ async def cdexp_registry(
         # arguments with the subkey's place (never its name, which is evidence) and limit 1.
         if len(listed) > 1:
             for at, entry in enumerate(read):
+                alone = {"disk": disk, "volume": volume, "hive": hive,
+                         **({"segments": list(segments)} if segments is not None else {"key": key}),
+                         "subkey_values": True, "subkey_offset": subkey_offset + at, "limit": 1,
+                         **({"value_names": list(value_names)} if value_names is not None else {}),
+                         **({"out_of_sequence": True} if out_of_sequence else {})}
                 if entry.get("values_note") == REG_SUBKEY_NOTES["cut"]:
-                    entry["read_call"] = {"tool": "cdexp_registry", "arguments": {
-                        "disk": disk, "volume": volume, "hive": hive,
-                        **({"segments": list(segments)} if segments is not None else {"key": key}),
-                        "subkey_values": True, "subkey_offset": subkey_offset + at, "limit": 1,
-                        **({"value_names": list(value_names)} if value_names is not None else {}),
-                        **({"out_of_sequence": True} if out_of_sequence else {})}}
+                    entry["read_call"] = {"tool": "cdexp_registry", "arguments": alone}
+                # Round r1219, item 3 (W10 r1: a subkey's certificate filled a 15 KB page): a subkey's long value is
+                # cut where other subkeys share the page, its read_call reading that subkey alone.
+                if isinstance(entry.get("values"), list):
+                    entry["values"] = [_cut_registry_value(v, alone) for v in entry["values"]]
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -15687,7 +15691,9 @@ COST_REFUSED = {
     "journal": ("not started: a whole journal (none of under, since, until, name, ref or closes_only) on a volume "
                 "over 4 GiB reads all of it and can give hundreds of thousands of rows. Narrow it with under (a "
                 "folder), since and until (a time range), name (a file name pattern), ref (one file) or closes_only: "
-                "true. A whole journal of that size can run for many minutes over a network. To run it whole anyway"),
+                "true (reason, lifecycle_reason and exclude choose rows after every record is read: they do not "
+                "narrow the read). A whole journal of that size can run for many minutes over a network. To run it "
+                "whole anyway"),
     "exif": ("not started: exif with no path, or over the root, /Users or one user's folder, of a volume over 4 GiB "
              "reads every image there, browser caches included. Give path a narrower folder (a user's Pictures, "
              "Desktop or Downloads, a DCIM folder) or image files. Such an exif can run for many minutes over a "
@@ -21825,6 +21831,9 @@ def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
     # delete record, so a file only moved into the Recycle Bin, never deleted, is not among them.
     reasons = options.get("lifecycle_reason") if isinstance(options, dict) else None
     reasons = [reasons] if isinstance(reasons, str) else reasons if isinstance(reasons, list) else []
+    if isinstance(options, dict) and options.get("lifecycles"):  # round r1219, item 2 (W10 r1: reason with lifecycles)
+        given = options.get("reason")
+        reasons = [*reasons, *([given] if isinstance(given, str) else given if isinstance(given, list) else [])]
     deleted_only = {"lifecycle_reason_note": LIFECYCLE_DELETE_NOTE} if any(
         isinstance(r, str) and r.upper().removeprefix("USN_REASON_") == "FILE_DELETE" for r in reasons) else {}
     if isinstance(options, dict) and options.get("lifecycles") and options.get("under") not in (None, "", "/"):
