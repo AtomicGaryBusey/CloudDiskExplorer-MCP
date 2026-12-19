@@ -110,6 +110,11 @@ Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no lock change; cde
 checkouts clean; doctor 25 ok, 0 missing, 0 warnings; one server process after a restart by pkill; server_info cdexp
 0feb6a51 and mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty false}; an export from the ext4 fixture
 verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
+Windows 11 ARM64 (RTX, the owner's pop-up there, after both tier 2 passes): both tags good against its own signers
+file; both stable checkouts detached at the tags, clean; requirements.lock with --require-hashes, `uv sync --frozen`;
+the old servers stopped by executable path; doctor exit 0 (20 ok, 2 missing optional); server_info cdexp 0feb6a51
+(dirty false) and mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty false}; an export verified, 1 of 1. The
+whole fleet runs this pair.
 
 ### mcp-stable-20261218: 4d5836a (named 2026-12-18, tag object f3ae9e77)
 
