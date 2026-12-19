@@ -138,3 +138,22 @@ async def test_a_mail_page_names_its_stores_but_matches_whole_paths(call, monkey
     srv._notes_given.clear()
     matched = await call("cdexp_job_results", job_id="1-1", where={"store": {"in": ["2"]}})
     assert matched["matched"] == 1  # store numbers still read as the whole paths
+
+
+# -- item 4: ext-deleted takes uid (cdexp 4d7a9c4c, ext-deleted-uid) -----------------------------------------------
+
+@pytest.mark.parametrize("uid", [0, 1000, [1000, 113]])
+def test_ext_deleted_takes_uid(uid):
+    srv._check_r1203_options("ext-deleted", {"uid": uid})
+
+
+@pytest.mark.parametrize("uid", [-1, 2 ** 32, True, "1000", [], list(range(1001)), [1.5]])
+def test_ext_deleted_refuses_a_bad_uid(uid):
+    with pytest.raises(srv.ToolError, match="ext-deleted uid"):
+        srv._check_r1203_options("ext-deleted", {"uid": uid})
+
+
+def test_ext_deleted_uid_is_gated_and_in_the_help():
+    assert "uid" in srv.ANALYSIS_OPTIONS["ext-deleted"]
+    assert srv.R1203_OPTIONS[("ext-deleted", "uid")] == ("ext-deleted-uid", "4d7a9c4c")
+    assert "ext-deleted-uid" in srv.ANALYSIS_HELP["ext-deleted"]

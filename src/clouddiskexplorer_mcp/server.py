@@ -220,7 +220,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "logins": frozenset({"path", "remote"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies", "message"}),
-    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files"}),
+    "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files", "uid"}),
     "ext-journal": frozenset({"journal_volume"}),
     "text-logs": frozenset({"path", "grep", "after", "before", "collapse"}),
     "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
@@ -13936,6 +13936,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  # cdexp f144a2aa (r1216's 4b, HC r1's "unique visits only"): the same_as copies left out, counted
                  ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
                  ("logins", "remote"): ("logins-remote", "5ac6d251"),
+                 ("ext-deleted", "uid"): ("ext-deleted-uid", "4d7a9c4c"),
                  # cdexp 832936f7 (round r1215's ask): evtx and prefetch take it too (an older cdexp ignores it)
                  ("evtx", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
                  ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7")}
@@ -14008,6 +14009,12 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
     if kind == "browser-history" and "visits_once" in options and not isinstance(options["visits_once"], bool):
         raise _option_error("browser-history visits_once: true or false", options["visits_once"])
+    if kind == "ext-deleted" and "uid" in options:  # cdexp 4d7a9c4c (round r1219, item 4): as cdexp checks it
+        uids = options["uid"]
+        listed = [uids] if isinstance(uids, int) and not isinstance(uids, bool) else uids
+        if not isinstance(listed, list) or not 1 <= len(listed) <= 1000 or not all(
+                isinstance(u, int) and not isinstance(u, bool) and 0 <= u < 2 ** 32 for u in listed):
+            raise _option_error("ext-deleted uid: a user ID (0 to 4294967295) or a list of 1 to 1000", uids)
     if kind == "logins" and "remote" in options and not isinstance(options["remote"], bool):  # cdexp 5ac6d251
         raise _option_error("logins remote: true or false", options["remote"])
     if kind in ("browser-history", "evtx", "prefetch") and "clock_corrected" in options \
@@ -15484,6 +15491,9 @@ _help_more("doc-meta", (
     "edited); a Word document whose main text is empty beside words and characters says those are the counts Word "
     "last stored, and names the other parts (footnotes, headers and footers, comments, endnotes, text boxes) its own "
     "counts put text in."))
+_help_more("ext-deleted", (  # cdexp 4d7a9c4c (round r1219, item 4: a database's churning statistics inodes)
+    "uid (ext-deleted-uid, cdexp 4d7a9c4c+): a user ID or a list of them: only inodes those users owned, so one owner's "
+    "churn (a database's files) can be read apart from the rest."))
 _help_more("logins", (  # cdexp 5ac6d251, feature logins-remote (round r1218's Linux r1 item 6)
     "remote: true (logins-remote) keeps only the records from another machine (an address, or a host that is not a "
     "local display); boot, run-level and time records are left out, counted in summary.local_left_out; the failed "

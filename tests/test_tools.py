@@ -4671,7 +4671,7 @@ async def test_ext_deleted_and_journal_run_on_ext_and_need_their_feature(call, m
     rows = await call("cdexp_job_results", job_id=started["job"]["id"], limit=5)
     assert isinstance(rows["total"], int) and "summary" in rows
     help_ = await call("cdexp_analysis_help", kind=kind)
-    assert "a91f4c8" in help_["help"] and help_["options"] == (["after", "before", "earlier_files", "exclude", "hash", "journal_volume", "name"]
+    assert "a91f4c8" in help_["help"] and help_["options"] == (["after", "before", "earlier_files", "exclude", "hash", "journal_volume", "name", "uid"]
                                                        if kind == "ext-deleted"
                                                        else ["journal_volume"])
     older = [f for f in await srv._features() or [] if f != kind]

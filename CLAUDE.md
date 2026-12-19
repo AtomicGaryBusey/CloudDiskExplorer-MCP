@@ -4743,6 +4743,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     only a store under folder + "/"), with PER_STORE_NAMED_NOTE; the rows' store column, store numbers in a where and
     read_bodies all read the whole paths first (HC r3: per_store 9.5 KB of a 20 KB page of 2 rows). 3 mutants, all
     killed after one got a case (a folder only sharing the name's start).
+  - (4, part) ext-deleted takes `uid` (cdexp 4d7a9c4c, feature ext-deleted-uid, R1203_OPTIONS: refused without it):
+    a user ID or a list of 1 to 1000, checked as cdexp checks them; help (Linux 3/3: a database's churning statistics
+    inodes). 4 mutants, all killed. Not done: a read_with leaving the dominant owner out (uid keeps owners; leaving one
+    out needs the others' IDs from the rows, evidence numbers the call would carry). (12, part) evtx's help already names
+    ids, and event_ids is read as it: no change.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
