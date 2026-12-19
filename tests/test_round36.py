@@ -45,7 +45,9 @@ def _place(item: dict) -> dict:
     # Round r1215, item 1: once the status gave them, the flag counts them (large_jumps_given), tested in test_r1215.py.
     return {k: v for k, v in item.items() if k not in ("job_id", "kind", "disk", "volume", "large_jumps",
                                                          "large_jumps_left_out", "large_jumps_given",
-                                                         "large_jumps_given_note")}
+                                                         "large_jumps_given_note",
+                                                         # Round r1221, item 1: tested in test_r1221.py.
+                                                         "forward_jumps", "forward_jumps_note")}
 
 
 # -- 1a: unread jobs ---------------------------------------------------------------------------------------------------

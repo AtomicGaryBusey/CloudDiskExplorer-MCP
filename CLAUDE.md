@@ -4816,6 +4816,40 @@ before relying on it. When it was created, it matched an independent `ast` count
     refusal's text), so the score's "no list of photo folders" was the agent's; count_only with owners stays left aside
     in `ignored` (the complete-lists runs' decision); a nonzero-map's started result gives not_recovered, derived from
     its runs, not its rows, so it is no read of them.
+- **Round r1221 (2026-12-19)** (the deployed pair: mcp-stable-20261219, bdaac4b, with cdexp stable-20261219, 23026cb1,
+  from `cdexp-pin/23026cb1` with its readers, a detached worktree at the tag, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1221/`): asked 98.7% (26/25/26; r1220 98.7%), 25 of 26 at 3/3 (row 23, W10's
+  18,002 s forward set, lost in r2 among the clock verdicts), unasked 2.33, 0 leaks, 0 invented facts, 1 hash slip (no
+  asked row), next_calls 52 of 68, 48.8 minutes a set (W10's launched 551-700 s). r1220's that helped: typed_installs
+  (eggdrop back to 3/3), the utc_offsets fold, decoded never cut, not_any. Section 4b went to CDE; the owner picked (by
+  pop-up) every group of 4a (`tests/test_r1221.py`; 20 mutants, all killed):
+  - (1) A job's forward clock changes lead every result that carries its large jumps (`forward_jumps`, at most
+    FORWARD_SHOWN 5, FORWARD_JUMPS_NOTE), ahead of the verdicts, and stay when the list is given once
+    (`_jumps_once`): the flag at W10 r2 #56 had given forward 1 and large_jumps_given, not the change. A flag keeps its
+    name and place first (the first full suite failed 4 round 36-37 tests that compare flags whole: forward_jumps came
+    before "flag"; their helper leaves forward_jumps out now, tested here).
+  - (2) ext_rows_mostly never counts uid 0 (Linux 3/3 named root, 14,290 of 15,835, while the attack window was another
+    owner's), and each value named says its share of the newest tenth of deletions (`newest`, from `ext_recent`, each
+    row's deleted, uid and folder); a running ext-deleted gets ext_deleted_note on its started result.
+  - (3) A flagged time on an entry whose writer_offsets agree and that carries cdexp 9b873697's writers line gives
+    TIME_WRITERS_SAID (which writer set the flagged time; the flag compares UTC, which an offset's sign does not change).
+    Not built, decided with CDE's reading of zoneofrecord: comparing the recorded utc_offsets, which differ in sign on
+    every entry macOS and another writer touched in one zone.
+  - (5) A mail job's message folds notes said of several stores (`_fold_store_notes`, "PATH: None" never) before the
+    cut, with message_notes_folded. Two older tests' notes made distinct.
+  - (6) The prefetch refusal's launched sentence no longer says "without this cost": it names launched's sources and
+    says it takes at least the Prefetch estimate (PREFETCH_LAUNCHED_COST, `_prefetch_when`); a running launched job's
+    started result gives LAUNCHED_ROWS_LATE_NOTE.
+  - (7) cdexp_disk_info of a checked image the cost gate would refuse gives `check_image_cost` (the estimate) and
+    check_image_call with a confirm_cost token bound to that call (CHECK_IMAGE_CONFIRMED); not for an image not open or
+    whose source waits. A test holds that the token starts the job.
+  - (8) A page whose utc_offsets were folded gives `utc_offsets_common` once (`_offsets_folded`, set by the fold).
+  - (9) fields takes "path" (always given anyway); columns_only on a running job gives its status (not_ready);
+    usb_volume is never cut; doc-meta's refusal of deleted names its options. Checked, no change: USB r2's
+    dropped_null did lead its page.
+  - Not done: (4) collapse masking pids, which waits on cdexp's own collapse (4b item 3: it masks ports only, so a
+    pointer counting pid-only repeats would promise folds cdexp does not make); a cdexp_hash_files of a bin item covering
+    the recycle-bin contents offer (it needs the bin rows' contents paths kept per volume; one run's friction).
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

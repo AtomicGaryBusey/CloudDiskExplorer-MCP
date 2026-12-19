@@ -88,11 +88,12 @@ async def test_a_mail_message_a_little_long_is_kept_whole(monkeypatch):
     from test_round25 import _done
     from test_r1216 import _job
     _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"])
-    medium = "; ".join(f"/x/{i}/Inbox.dbx: 2 message(s)" for i in range(60))  # about 1,600 characters
+    # Each store's note differs: round r1221 folds notes said of several stores first.
+    medium = "; ".join(f"/x/{i}/Inbox.dbx: {i} message(s)" for i in range(60))  # about 1,600 characters
     assert srv.MAIL_MESSAGE_KEEP < len(medium) <= srv.MAIL_MESSAGE_CUT_FROM
     out = await srv._finished({**_done("mail"), "message": medium})
     assert out["message"] == medium and "message_cut" not in out
-    long = "; ".join(f"/x/{i}/Inbox.dbx: 2 message(s)" for i in range(200))
+    long = "; ".join(f"/x/{i}/Inbox.dbx: {i} message(s)" for i in range(200))
     assert len(long) > srv.MAIL_MESSAGE_CUT_FROM
     assert (await srv._finished({**_done("mail"), "message": long}))["message_cut"] == len(long)
 

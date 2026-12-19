@@ -159,7 +159,8 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
                      "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery",
-                     "writers"]
+                     "writers",
+                     "path"]  # round r1221, item 9 (HC r1 #31: fields ["path"] refused): taken, path is always given
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
     "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
@@ -641,6 +642,13 @@ LARGE_JUMPS_GIVEN_NOTE = ("large_jumps_given counts this job's large clock chang
                           "cdexp_job_results at offset 0 with no where, distinct, count_only or columns_only lists "
                           "them again, and where " + '{"large": true}' + " reads their rows")
 _jumps_given: dict[str, set[str]] = {}  # tagged job ID -> digests of the large_jumps lists given
+# Round r1221, item 1 (W10 r2 lost the 18,002 s forward set: the clock flag at #56 gave forward 1 and large_jumps_given,
+# not the change): a job's forward changes (the clock set later: times before them read early) lead every result that
+# carries its large jumps, whole, and stay when the list is given once (forward sets are few), at most FORWARD_SHOWN.
+FORWARD_SHOWN = 5
+FORWARD_JUMPS_NOTE = ("forward_jumps: this job's large clock changes that set the clock later, each whole (when "
+                      "logged, from and to, seconds, and its own records' program where named): times written before "
+                      "such a set were stamped by a clock that read early by about its seconds. Report each one")
 
 
 def _jumps_once(job_id: Any, result: Any, whole: bool = False) -> Any:
@@ -653,6 +661,11 @@ def _jumps_once(job_id: Any, result: Any, whole: bool = False) -> Any:
             jumps = box.get(key)
             if not isinstance(jumps, list) or not jumps:
                 continue
+            forward = [j for j in jumps if isinstance(j, dict) and j.get("direction") == "forward"][:FORWARD_SHOWN]
+            if forward and "forward_jumps" not in out:  # first, ahead of the verdicts and the list
+                head = {k: out[k] for k in ("_untrusted", "flag", "job_id", "kind", "disk", "volume") if k in out}
+                out = {**head, "forward_jumps": forward, "forward_jumps_note": FORWARD_JUMPS_NOTE,
+                       **{k: v for k, v in out.items() if k not in head}}
             # The same changes, whatever program names a copy keeps (cdexp_flagged's copy has none: _flag_jumps).
             digest = hashlib.sha256(json.dumps(_flag_jumps(jumps), sort_keys=True, default=str).encode()).hexdigest()
             given = _jumps_given.setdefault(job_id, set())
@@ -2294,10 +2307,19 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         # Round r1218, item 6 (W10 r2 and r3: the call was refused at 358 minutes, a call spent each time): the ready
         # call only where the cost gate would start it; else the note says it needs confirming.
         try:
-            costly = await _check_image_refusal(disk) is not None
+            refusal = await _check_image_refusal(disk)
         except Exception:  # noqa: BLE001 - a pointer only
-            costly = True
-        if costly:
+            refusal = CHECK_IMAGE_WAITING
+        costly = refusal is not None
+        if costly and refusal not in (CHECK_IMAGE_NOT_OPEN, CHECK_IMAGE_WAITING):
+            # Round r1221, item 7 (W10 3/3, Linux 3/3: "no ready-to-run call was offered", so never verified): its
+            # cost, and the call with its confirm_cost token bound, so verifying is one call chosen knowingly.
+            token = _cost_token(("analysis", disk, None, "check-image", json.dumps({}, sort_keys=True, default=str)))
+            data["check_image_cost"] = refusal.removeprefix("not started: ").removesuffix(". To verify it anyway")
+            data["check_image_call"] = {"tool": "cdexp_run_analysis",
+                                        "arguments": {"disk": disk, "kind": "check-image", "confirm_cost": token}}
+            data["check_image_note"] = CHECK_IMAGE_POINTER + CHECK_IMAGE_CONFIRMED
+        elif costly:
             data["check_image_note"] = CHECK_IMAGE_POINTER + CHECK_IMAGE_COSTLY
         else:
             data["check_image_call"] = {"tool": "cdexp_run_analysis",
@@ -2306,6 +2328,9 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     return {"_untrusted": UNTRUSTED, **data}
 
 
+CHECK_IMAGE_CONFIRMED = ("; this one is over the cost gate's bound: check_image_cost says how long it would take, and "
+                         "check_image_call carries the confirm_cost token that starts it anyway, if verifying is worth "
+                         "that time")
 CHECK_IMAGE_COSTLY = ("; no ready call is given: this image would be refused for its time now (cdexp_run_analysis "
                       "kind check-image gives the estimate and a confirm_cost token)")
 CHECK_IMAGE_POINTER = ("check_image_call: the hashes an acquisition stored in this image are what it recorded, not a "
@@ -2543,6 +2568,18 @@ TIME_WRITERS_NOTE = ("time_writers_note: this entry's times were written with di
                      "clocks or zones, not from what was done to the file")
 
 
+# Round r1221, item 3 (USB r1 #24: an atime flagged "accessed before it was created", writer_offsets all one value after
+# cdexp's mirror inference, recorded utc_offsets of both signs, and no note). cdexp's reading (its zoneofrecord): the flag
+# compares the stored UTC values, which macOS's inverted offset sign does not change, and recorded offsets of both signs
+# are the expected mark of macOS and another writer in one zone; so a note here never claims two clocks from them. Where
+# writer_offsets agree and cdexp gives its writers line (cdexp 9b873697), the note points at that line instead.
+TIME_WRITERS_SAID = ("time_writers_note: writers (cdexp's) says which writer set each of this entry's times (with the "
+                     "offset as recorded, by macOS, or none). The flag compares the times in UTC, which a writer's "
+                     "offset sign does not change, so the order it names stands: say which writer set the flagged "
+                     "time, and read the order as a copy or tool carrying a time over, a hand-set time or a clock "
+                     "change, as cdexp's flag says")
+
+
 def _writers_differ(entry: dict[str, Any]) -> dict[str, Any]:
     times, writers = entry.get("times"), entry.get("writer_offsets")
     if not (isinstance(times, dict) and isinstance(writers, dict)):
@@ -2551,6 +2588,8 @@ def _writers_differ(entry: dict[str, Any]) -> dict[str, Any]:
     offsets = {k: w.get("offset") for k, w in writers.items() if isinstance(w, dict) and w.get("offset") is not None}
     if any(k in offsets and any(o != offsets[k] for j, o in offsets.items() if j != k) for k in flagged):
         return {"time_writers_note": TIME_WRITERS_NOTE}
+    if flagged and isinstance(entry.get("writers"), str) and entry["writers"]:
+        return {"time_writers_note": TIME_WRITERS_SAID}  # round r1221, item 3
     return {}
 # What the field "shared" shows (backlog item 78; shared_cut, backlog item 84: cdexp 759d82d, find-shared-cut).
 SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more", "shared_cut")
@@ -2664,6 +2703,10 @@ OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets are 
                        "the first entry that has them, marked on the others")
 
 
+# Round r1221, item 8: the value folded by this call's last _fold_offsets, given once beside the count.
+_offsets_folded: contextvars.ContextVar[Any] = contextvars.ContextVar("offsets_folded", default=None)
+
+
 def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # Round r1220, item 2 (USB 3/3: the first entry's offsets were a minority, so 4 of 131 folded): the value folded is
     # the page's commonest, given whole on the first entry that has it.
@@ -2672,6 +2715,7 @@ def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not texts:
         return shaped
     common = Counter(texts).most_common(1)[0][0]
+    _offsets_folded.set(json.loads(common))
     seen = False
     out = []
     for entry in shaped:
@@ -2724,7 +2768,10 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
     same = sum(1 for e in entries or [] if isinstance(e, dict) and e.get("utc_offsets") == OFFSETS_SAME) \
         if isinstance(entries, list) else 0
     if same:
-        out = {**out, "utc_offsets_folded": same, "utc_offsets_folded_note": OFFSETS_FOLDED_NOTE}
+        # Round r1221, item 8 (USB r3 item 1): the common value itself, once, beside the count.
+        common = _offsets_folded.get()
+        out = {**out, "utc_offsets_folded": same, **({"utc_offsets_common": common} if common else {}),
+               "utc_offsets_folded_note": OFFSETS_FOLDED_NOTE}
     if not table or not isinstance(entries, list) or not entries:
         return out
     if len(entries) == 1 and "oversized" in entries[0]:
@@ -14203,7 +14250,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             raise ToolError(CHECK_ARCHIVE_LIST)
         raise _option_error(CHECK_ARCHIVE_OPTIONS + ": path is one file's path, a string", options["path"])
     if kind == "doc-meta" and "deleted" in options:  # round r1217, item 10 (USB r1 #24-#27)
-        raise ToolError(DOC_META_DELETED)
+        raise ToolError(DOC_META_DELETED + "; doc-meta's options: "  # round r1221, item 9 (USB r1 #23)
+                        + ", ".join(sorted(ANALYSIS_OPTIONS["doc-meta"])))
     unknown = sorted(set(options) - allowed)
     if "confirm_cost" in unknown:  # round r1203, item 6: a token put inside options
         raise ToolError(CONFIRM_INSIDE_OPTIONS)
@@ -17016,7 +17064,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         count = await _prefetch_files(disk, volume)
         if count is None or count <= PREFETCH_MANY:
             return None
-        launched = (PREFETCH_LAUNCHED + PREFETCH_LAUNCHED_CALL.format(json.dumps(
+        launched = (PREFETCH_LAUNCHED + PREFETCH_LAUNCHED_COST.format(when=_prefetch_when(disk, count, volume))
+                    + PREFETCH_LAUNCHED_CALL.format(json.dumps(
             {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "launched"}},
             ensure_ascii=True))) if await _declared(LAUNCHED_FEATURE) else ""  # round r1217, item 5: the call itself
         return COST_REFUSED[kind] + launched \
@@ -17092,7 +17141,13 @@ PREFETCH_LIST_COST = ("; or prefetch with {\"list\": true} first lists which pro
 # every program's Prefetch run times and counts (it reads each .pf's header, joined with UserAssist, BAM and the rest).
 LAUNCHED_FEATURE = "launched"
 PREFETCH_LAUNCHED = (" Where run times and counts are what matters, cdexp_run_analysis kind launched gives them for every "
-                     "program Windows recorded as run (Prefetch's among them), in one job, without this cost.")
+                     "program Windows recorded as run, in one job, from Prefetch, UserAssist, BAM, the Shimcache, "
+                     "Amcache and jump lists.")
+# Round r1221, item 6 (W10 3/3: launched took 551-700 s after this sentence said "without this cost"): it reads every
+# .pf too, so its time is at least the Prefetch estimate; its rows come only once every source is read.
+PREFETCH_LAUNCHED_COST = " It reads each .pf as well, so it takes at least {when} here too, and gives its rows at the end."
+LAUNCHED_ROWS_LATE_NOTE = ("rows_note: launched joins every source before it gives a row, so this job has none until it "
+                           "is done; follow it with cdexp_job_status")
 PREFETCH_LAUNCHED_CALL = " That call: {}."
 PREFETCH_NAMES_ONLY = (" To see first which programs have a Prefetch file, cdexp_find with pattern \"*.pf\", under "
                        "\"/Windows/Prefetch\", limit 1000, deleted \"exclude\" and streams false lists them, reading "
@@ -17129,6 +17184,11 @@ def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any, waits_kno
 
 PREFETCH_TINY = 0.1  # seconds a file below which the time is given as "under 0.1 s" (it would show as 0.0)
 LNK_ALL_LONG = PREFETCH_MANY * PREFETCH_FILE_SECONDS  # seconds of lnk all past which it is refused (above)
+
+
+def _prefetch_when(disk: str, count: int, volume: str | None = None) -> str:
+    """The estimate's time in words, as _prefetch_estimate gives it."""
+    return _prefetch_estimate(disk, count, volume).split("an estimated ", 1)[1].split(";", 1)[0]
 
 
 def _prefetch_estimate(disk: str, count: int, volume: str | None = None, listed: bool = False) -> str:
@@ -17562,6 +17622,11 @@ async def cdexp_run_analysis(
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
             started["cost_note"] = cost
+        if kind == "launched" and isinstance(job, dict) and job.get("status") == "running":
+            started["rows_note"] = LAUNCHED_ROWS_LATE_NOTE  # round r1221, item 6
+        if kind == "ext-deleted" and isinstance(job, dict) and job.get("status") == "running":
+            # Round r1221, item 2 (Linux r2, r3: "suggests this, but only after the full run"): the time range up front.
+            started.update(await _ext_deleted_note(str(job.get("id")), disk, volume, None))
         if kind == "prefetch" and isinstance(job, dict) and job.get("status") == "running" \
                 and options.get("list") is not True:  # r1109 (9); a list reads no file (backlog item 68)
             try:
@@ -20551,8 +20616,14 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     analysis = job.get("analysis")
     # Round r1219, item 5 (USB r1 and r2 logged a cut that saved about 205 of 1,630 characters): only where the
     # message is at least MAIL_MESSAGE_CUT_FROM long, so a cut saves most of it.
-    if analysis == "mail" and isinstance(out.get("message"), str) and len(out["message"]) > MAIL_MESSAGE_CUT_FROM:
-        out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
+    if analysis == "mail" and isinstance(out.get("message"), str):
+        # Round r1221, item 5 (HC 3/3: the message cut at 1,481 of 6,292 characters, its per-store notes on a second
+        # call): the notes said of several stores are folded first, as on the first results page, then cut if still long.
+        parts, folded = _fold_store_notes(out["message"].split("; "))
+        if folded:
+            out.update(message="; ".join(parts), message_notes_folded=folded)
+        if len(out["message"]) > MAIL_MESSAGE_CUT_FROM:
+            out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
     if analysis == "mail" and _outlook_rows(rows):
@@ -21852,15 +21923,24 @@ ROW_COUNTERS = {
 # read, the job names it with its count and the options that leave it out (uid keeps owners; exclude leaves a folder
 # out). The value is evidence (under the result's _untrusted).
 DOMINANT_SHARE = 0.5
-EXT_DOMINANT_NOTE = ("ext_rows_mostly: one owner (uid) or one folder (parent_dir) holds most of this job's rows: run "
-                     "ext-deleted again with exclude (that folder, as a pattern) to leave its inodes out, or with uid "
-                     "(the other owners' IDs) to keep only theirs")
+NEWEST_SHARE_OF = 10  # the newest tenth of the rows with a deletion time
+EXT_DOMINANT_NOTE = ("ext_rows_mostly: one owner (uid; root is never named) or one folder (parent_dir) holds most of "
+                     "this job's rows; newest says how many of the newest tenth of deletions (by deleted) it holds: "
+                     "where that share is small, the recent deletions are someone else's. Run ext-deleted again with "
+                     "exclude (that folder, as a pattern) to leave its inodes out, with uid (the other owners' IDs) to "
+                     "keep only theirs, or with after and before for a time range")
 
 
 def _ext_shares(rows: list[Any]) -> dict[str, Any]:
-    uids = Counter(str(r.get("uid")) for r in rows if isinstance(r, dict) and r.get("uid") is not None)
+    # Round r1221, item 2 (Linux 3/3 named uid 0, 14,290 of 15,835, while the attack window was another owner's): root
+    # is never counted as an owner to leave out, and each row's deletion time, owner and folder are kept (ext_recent) so
+    # the share in the newest rows can be said beside the share overall.
+    uids = Counter(str(r.get("uid")) for r in rows if isinstance(r, dict) and r.get("uid") is not None
+                   and str(r.get("uid")) != "0")
     dirs = Counter(r["parent_dir"] for r in rows if isinstance(r, dict) and isinstance(r.get("parent_dir"), str))
-    return {"rows_by_uid": uids, "rows_by_parent": dirs}
+    recent = [(str(r.get("deleted")), str(r.get("uid")) if r.get("uid") is not None else None, r.get("parent_dir"))
+              for r in rows if isinstance(r, dict) and r.get("deleted") not in (None, "")]
+    return {"rows_by_uid": uids, "rows_by_parent": dirs, "ext_recent": recent}
 
 
 # Round r1218, item 5 (DL PC r1 listed 21 of 24 renames): a finished journal with lifecycles counts those with more
@@ -22004,7 +22084,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
     if analysis == "ext-deleted":  # round r1220, item 3: only a value holding most rows, named with its count
         counts = dict(counts)
         mostly = {}
-        for name, label in (("rows_by_uid", "uid"), ("rows_by_parent", "parent_dir")):
+        recent = sorted(counts.pop("ext_recent", None) or [])
+        newest = recent[-max(1, len(recent) // NEWEST_SHARE_OF):] if recent else []
+        for name, label, at in (("rows_by_uid", "uid", 1), ("rows_by_parent", "parent_dir", 2)):
             tally = counts.pop(name, None)
             if isinstance(tally, Counter) and tally:
                 value, n = tally.most_common(1)[0]
@@ -22012,6 +22094,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
                 # left out, as the typed installs and jump names are.
                 if n >= DOMINANT_SHARE * sum(tally.values()) and (scrub is None or scrub(value) == value):
                     mostly[label] = {"value": value, "rows": n, "of": sum(tally.values())}
+                    if newest:  # round r1221, item 2: its share of the newest deletions too
+                        mostly[label]["newest"] = {"rows": sum(1 for r in newest if r[at] == value),
+                                                   "of": len(newest)}
         extra_mostly = {"ext_rows_mostly" + suffix: mostly, "ext_rows_mostly_note": EXT_DOMINANT_NOTE} if mostly else {}
     else:
         extra_mostly = {}
@@ -23411,6 +23496,10 @@ async def cdexp_job_results(
             page, _ = await client.get("jobs", await _job_in(job_id), "result",
                                        params={"offset": 0, "limit": COLUMN_FORMS_ROWS})
         except CdexpApiError as exc:
+            if exc.code == "not_ready":  # round r1221, item 9 (DL PC r2 #25): its status, as a plain call gives
+                status = await _running_status(job_id)
+                if status is not None:
+                    return status
             raise ToolError(await _why_no_result(job_id, exc)) from None
         # Review of 8e7b84d: offset, limit and max_cell_chars shape rows, of which this gives none: told, as count_only
         # tells them, not refused.
@@ -24382,7 +24471,9 @@ _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
 CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "earlier_name_basis", "deleted_as",
                              # Round r1220, item 6 (HC r1, W10 r1: cut by max_cell_chars, the finding with it): evtx's
                              # decoded text and exif's signs of an edited position
-                             "decoded", "gps_edit_signs"})
+                             "decoded", "gps_edit_signs",
+                             # Round r1221, item 9 (W10 r1 item 7): lnk's pairing of a target with a USB volume
+                             "usb_volume"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 

@@ -340,7 +340,7 @@ async def test_a_check_image_the_gate_would_refuse_gets_no_ready_call(call, monk
     _disks(monkeypatch, E01_IMAGE, E01_EVIDENCE)
 
     async def refused(disk):
-        return "not started: ..."
+        return srv.CHECK_IMAGE_WAITING  # round r1221, item 7: a cost refusal now gives its bound call (test_r1221)
     monkeypatch.setattr(srv, "_check_image_refusal", refused)
     info = await call("cdexp_disk_info", disk="pc")
     assert "check_image_call" not in info
