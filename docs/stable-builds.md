@@ -110,6 +110,9 @@ Windows 11 ARM64 (RTX, the owner's pop-up there): both tags good; the old server
 processes); cdexp-stable installed from requirements.lock with hashes, then editable; `uv sync --frozen`; both checkouts
 clean; doctor 20 ok, 2 missing optional; server_info cdexp 23026cb1 (dirty false) and mcp_server {tag
 mcp-stable-20261219, commit bdaac4b, dirty false}; an export verified, 1 of 1, with its provenance logs.
+Windows 11 x64 (the owner's OK there): both tags good; the server respawned on the first call; server_info cdexp
+23026cb1 (dirty false) and mcp_server {tag mcp-stable-20261219, commit bdaac4b, dirty false}; doctor exit 0 (23 ok, 2
+missing); `claude mcp get` Connected; an export verified, 1 of 1. The whole fleet runs this pair.
 
 ### mcp-stable-20261218b: d640281 (named 2026-12-18, tag object 763d5d05)
 
