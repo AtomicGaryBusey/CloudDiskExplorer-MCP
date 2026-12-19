@@ -4788,6 +4788,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     value holds at least DOMINANT_SHARE (half) of the rows read, the job leads with `ext_rows_mostly` (the value, its
     rows, of how many) and EXT_DOMINANT_NOTE (exclude leaves that folder out; uid keeps the other owners) (Linux 3/3:
     a database's statistics inodes buried the rest). 3 mutants, all killed.
+  - Automated security review of fe170a6 (MEDIUM, a stale scrub cache): `_row_counts_cache` kept typed_installs (and
+    the large clock changes' program names, since r1110b) already filtered by the cell scrub as it was then, so a source
+    or secret the scrub learned later stayed shown. The cache now keeps the raw counts, and the lists are built and
+    scrubbed at each answer. 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

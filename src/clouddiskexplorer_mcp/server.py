@@ -21772,22 +21772,26 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
                         counts[k] += v
                 read += len(more)
                 whole = read >= total
-            records = counts.pop("jump_records", None)
-            names = counts.pop("jump_names", None)
-            # Review of the r1110b change (7): the names are evidence shown, so scrubbed as row cells are; one the
-            # scrub changes is left out.
-            scrub = _cell_scrubber()
-            if names and scrub is not None:
-                names = {(change, name) for change, name in names if scrub(name) == name}
-            held = ({k: (_jump_list(v, records, names) if k == "large_jumps" else _typed_list(v, scrub)
-                         if k == "typed_installs" else len(v)) if isinstance(v, set) else v
-                     for k, v in counts.items()}, whole)
+            # The raw counts are kept (security review of fe170a6): the cell scrub learns sources and secrets as the
+            # session goes on, so the evidence these lists show is filtered by the scrub as it is at each answer.
+            held = (counts, whole)
             _row_counts_cache[key] = held
             while len(_row_counts_cache) > FLAGGED_MAX:
                 del _row_counts_cache[next(iter(_row_counts_cache))]
+        raw, whole = held
+        counts = dict(raw)
+        records = counts.pop("jump_records", None)
+        names = counts.pop("jump_names", None)
+        # Review of the r1110b change (7): the names are evidence shown, so scrubbed as row cells are; one the
+        # scrub changes is left out.
+        scrub = _cell_scrubber()
+        if names and scrub is not None:
+            names = {(change, name) for change, name in names if scrub(name) == name}
+        counts = {k: (_jump_list(v, records, names) if k == "large_jumps" else _typed_list(v, scrub)
+                      if k == "typed_installs" else len(v)) if isinstance(v, set) else v
+                  for k, v in counts.items()}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
-    counts, whole = held
     suffix = "" if whole else "_at_least"
     if analysis == "clock-changes":
         counts = dict(counts)

@@ -90,3 +90,20 @@ async def test_ext_deleted_names_a_dominant_owner_and_folder(monkeypatch):
     assert out["ext_rows_mostly_note"] == srv.EXT_DOMINANT_NOTE and "ext_rows_mostly" in srv.ROW_COUNTS_TOP
     even = [{"uid": i, "parent_dir": f"/d{i}"} for i in range(10)]
     assert "ext_rows_mostly" not in await srv._row_counts("1-10", "ext-deleted", even, 10)
+
+
+# -- security review of fe170a6: the cached counts are scrubbed at each answer, not once ---------------------------
+
+async def test_typed_installs_are_scrubbed_by_the_scrub_as_it_is_at_each_answer(monkeypatch):
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv.client, "generation", generation)
+    mark = srv.TYPED_INSTALLS_MARK
+    rows = [{"time": "t", "action": "install", "package": "p", "version": "1",
+             "commandline": "wget https://secret.example/x", "note": f"x {mark}"}]
+    monkeypatch.setattr(srv, "_cell_scrubber", lambda: None)
+    first = await srv._row_counts("1-20", "packages", rows, 1)
+    assert first["typed_installs"][0]["commandline"] == "wget https://secret.example/x"
+    monkeypatch.setattr(srv, "_cell_scrubber", lambda: (lambda text: text.replace("secret.example", "[hidden]")))
+    later = await srv._row_counts("1-20", "packages", rows, 1)  # the same job, from the cache
+    assert "typed_installs" not in later  # the scrub now changes it: left out
