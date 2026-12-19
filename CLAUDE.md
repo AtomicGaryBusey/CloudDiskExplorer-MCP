@@ -4854,6 +4854,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     a page (its times are cdexp's ISO text already; cdexp_accounts' description, at its 1,848-character limit, does not
     name it); persistence's new "web script" kind (85fbfd3e) and ext slack rows' ext_recovery.earlier_files (fb7916ed)
     pass through as given (nothing here filters persistence by kind, and ext_recovery is kept whole). 1 mutant, killed.
+    Then diff's help names cdexp 7b6f0d1d's row times (created, modified, modified_a: A's modified time where A had the
+    file); diff has no default columns here, so they pass through. 1 mutant, killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

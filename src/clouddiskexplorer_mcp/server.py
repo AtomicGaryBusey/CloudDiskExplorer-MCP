@@ -15692,6 +15692,10 @@ _help_more("diff", (  # cdexp 3cf61b6b
     "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
     "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "
     "is noise, cookies are not (they name sites visited)."))
+_help_more("diff", (  # cdexp 7b6f0d1d (r1220 USB r1 item 3, r1221 4b item 5)
+    "From cdexp 7b6f0d1d each row gives created and modified (side B's, side A's for a removed file) and modified_a "
+    "(A's modified time where A had the file: modified, moved, or deleted in B; else null); FAT's are local clock with "
+    "no zone, as elsewhere."))
 _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
     "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "

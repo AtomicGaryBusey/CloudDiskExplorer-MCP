@@ -236,3 +236,7 @@ async def test_sudoers_times_is_trimmed_with_the_other_lists(call, monkeypatch):
     out = await call("cdexp_accounts", disk="ntfs", volume="0")
     kept = out["found"][0]["sudoers_times"]
     assert 0 < len(kept) < 400 and srv._size(out) <= srv.PAGE_BUDGET
+
+
+def test_diff_help_names_its_row_times():
+    assert "modified_a (A's modified time" in srv.ANALYSIS_HELP["diff"]
