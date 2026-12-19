@@ -102,6 +102,10 @@ stopped by path, none left; cdexp-stable at 23026cb1 (`pip install --no-deps -e 
 bdaac4b (`uv sync --frozen`); doctor exit 0 (23 ok, 2 missing optional); `claude mcp get` Connected on the venv's entry
 point; server_info cdexp 23026cb1 (build dirty false) and mcp_server {tag mcp-stable-20261219, commit bdaac4b, dirty
 false}.
+Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no change to requirements.lock, uv.lock or pyproject.toml;
+both checkouts clean; doctor 25 ok, 0 missing; registration unchanged; the server restarted (one process); server_info
+cdexp 23026cb1 (dirty false) and mcp_server {tag mcp-stable-20261219, commit bdaac4b, dirty false}; an export of an ext4
+fixture's /etc verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261218b: d640281 (named 2026-12-18, tag object 763d5d05)
 
