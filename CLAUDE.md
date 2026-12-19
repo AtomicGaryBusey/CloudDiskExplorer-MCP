@@ -4755,6 +4755,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (12, part) A rows page of a capped where scan that matched nothing leads with capped, matched, rows_read,
     next_rows_from and capped_note (which already names the job's narrowing options): W10 r2's first FILE_DELETE where
     over a 136,915-row journal matched 0 of the 50,000 read and was read as none. 2 mutants, both killed.
+  - Not done (the owner chose, by pop-up, a new stable first): (7) read-time collapse for text-logs (it changes how
+    pages count rows); (9) an unread job named as read through another (clock-changes over evtx, packages' typed
+    installs in its message); whole-word find names (cdexp's find takes globs, and a filter here would break its row
+    limit); shorter IE state texts (cdexp's words; max_cell_chars per column already cuts them).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
