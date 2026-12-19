@@ -4748,6 +4748,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     inodes). 4 mutants, all killed. Not done: a read_with leaving the dominant owner out (uid keeps owners; leaving one
     out needs the others' IDs from the rows, evidence numbers the call would carry). (12, part) evtx's help already names
     ids, and event_ids is read as it: no change.
+  - (12, part) COLUMN_ALIASES for lnk: target_mtime, target_btime, target_atime, lnk_btime, lnk_mtime, lnk_atime and
+    size read as cdexp's target_modified, target_created, target_accessed, lnk_created, lnk_modified, lnk_accessed and
+    target_size (HC r1 item 2, DL PC r2 item 1); a test finds each target in cdexp's ops.py. 2 mutants, both killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

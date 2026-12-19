@@ -418,12 +418,14 @@ LNK_COLUMNS = ["arguments", "deleted", "drive_type", "id_list_path", "lnk", "lnk
 
 async def test_unknown_columns_name_the_nearest(call, monkeypatch):
     _job(monkeypatch, [dict.fromkeys(LNK_COLUMNS, EVIDENCE)], "lnk", ["lnk"], FsVolume("ntfs"))
+    # Round r1219, item 12: lnk_btime, lnk_mtime and target_mtime are read as lnk's columns now (COLUMN_ALIASES).
+    read = await call("cdexp_job_results", job_id="1-1", columns=["lnk_btime", "lnk_mtime", "target_mtime"])
+    assert read["columns_read_as"] == {"lnk_btime": "lnk_created", "lnk_mtime": "lnk_modified",
+                                       "target_mtime": "target_modified"}
     with pytest.raises(ToolFailed) as refused:
-        await call("cdexp_job_results", job_id="1-1", columns=["lnk_btime", "lnk_mtime", "target_mtime", "zzzz"])
+        await call("cdexp_job_results", job_id="1-1", where={"lnk_ctme": "x", "zzzz": "y"})
     text = str(refused.value)
-    assert ("; nearest columns: 'lnk_btime': lnk_created, target_created, lnk_accessed; 'lnk_mtime': lnk_modified, "
-            "target_modified; 'target_mtime': target_modified") in text
-    assert text.count("'zzzz'") == 1 and EVIDENCE not in text  # named once, as unknown, with nothing near it
+    assert "nearest columns" in text and "'zzzz'" in text and EVIDENCE not in text
     with pytest.raises(ToolFailed, match=r"nearest columns: 'network_path': network_share"):
         await call("cdexp_job_results", job_id="1-1", where={"network_path": "x"})
     with pytest.raises(ToolFailed) as refused:

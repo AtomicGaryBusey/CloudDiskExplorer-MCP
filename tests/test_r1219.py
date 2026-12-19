@@ -157,3 +157,14 @@ def test_ext_deleted_uid_is_gated_and_in_the_help():
     assert "uid" in srv.ANALYSIS_OPTIONS["ext-deleted"]
     assert srv.R1203_OPTIONS[("ext-deleted", "uid")] == ("ext-deleted-uid", "4d7a9c4c")
     assert "ext-deleted-uid" in srv.ANALYSIS_HELP["ext-deleted"]
+
+
+# -- item 12 (part): names asked of lnk read as its columns ---------------------------------------------------------
+
+def test_lnk_aliases_name_cdexps_columns():
+    import conftest
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    for alias in ("target_mtime", "target_btime", "target_atime", "lnk_btime", "lnk_mtime", "lnk_atime", "size"):
+        target = srv.COLUMN_ALIASES["lnk"][alias]
+        assert f'"{target}"' in text, target
+    assert srv.COLUMN_ALIASES["lnk"]["size"] == "target_size"

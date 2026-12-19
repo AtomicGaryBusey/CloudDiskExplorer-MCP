@@ -18685,7 +18685,11 @@ COLUMN_ALIASES: dict[str, dict[str, str]] = {
     # Round r1214, item 4 (lnk_path and target asked, cdexp's ops.LNK_COLUMNS). A bare path stays a COLUMN_HINTS
     # entry: it could mean the .lnk file or its target.
     "lnk": {"jumplist": "lnk", "last_access": "lnk_modified", "time": "lnk_modified", "entry_time": "lnk_modified",
-            "lnk_path": "lnk", "target": "target_path"},
+            "lnk_path": "lnk", "target": "target_path",
+            # Round r1219, item 12 (HC r1 item 2, DL PC r2 item 1): names asked of lnk (cdexp's LINK_COLUMNS)
+            "target_mtime": "target_modified", "target_btime": "target_created", "target_atime": "target_accessed",
+            "lnk_btime": "lnk_created", "lnk_mtime": "lnk_modified", "lnk_atime": "lnk_accessed",
+            "size": "target_size"},
     # Round r1110, item 5: names agents asked other kinds for, each a lost call (cdexp's ops.EVTX_COLUMNS,
     # MAIL_COLUMNS, BROWSER_COLUMNS).
     "evtx": {"time": "time_created", "message": "decoded"},  # "log" could mean file or channel, so none; round r1214
