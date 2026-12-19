@@ -94,6 +94,13 @@ this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
 | macOS (this Mac, cdexp pinned at 23026cb1, the checkout clean at bdaac4b, its own `--basetemp`) | 1 | 7,843 passed, 0 failed, 39 skipped (exit 0) | 7 min 55 s |
 | Windows 11 x64 (a fresh worktree at bdaac4b after `uv sync --frozen` and the cdexp test checkout at stable-20261219, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,795 passed, 0 failed, 87 skipped (the same reasons and counts as d640281's run), exit 0 | 22 min 15 s |
 
+Deployed: macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
+release/allowed_signers; no lock change; both checkouts clean before and after; the old servers (two, and a cdexp gui)
+stopped by path, none left; cdexp-stable at 23026cb1 (`pip install --no-deps -e .`, pip check clean), mcp-stable at
+bdaac4b (`uv sync --frozen`); doctor exit 0 (23 ok, 2 missing optional); `claude mcp get` Connected on the venv's entry
+point; server_info cdexp 23026cb1 (build dirty false) and mcp_server {tag mcp-stable-20261219, commit bdaac4b, dirty
+false}.
+
 ### mcp-stable-20261218b: d640281 (named 2026-12-18, tag object 763d5d05)
 
 cdexp: `stable-20261218b` (0feb6a516bdaa0e19b2b50a2fe1ba23adc988e0b, tag object 5ddcbdc7): the rest of its round r1218
