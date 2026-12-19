@@ -4759,6 +4759,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     pages count rows); (9) an unread job named as read through another (clock-changes over evtx, packages' typed
     installs in its message); whole-word find names (cdexp's find takes globs, and a filter here would break its row
     limit); shorter IE state texts (cdexp's words; max_cell_chars per column already cuts them).
+- **cdexp adoptions (2026-12-18, after stable-20261218b)** (`tests/test_r1219.py`): prefetch takes `files_matching` (cdexp
+  c1953f7a, feature prefetch-files-matching, R1203_OPTIONS: refused without it; a pattern or a list of 1 to 64, * and ?,
+  any case) and the prefetch help names it, the paths' device prefix, and f229a64d's note (where a program ran from is
+  not known from the file; executable_candidates_here lists files of its name on the volume) in place of "likely
+  started from another volume". 4 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

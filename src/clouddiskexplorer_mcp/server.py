@@ -215,7 +215,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
-    "prefetch": frozenset({"path", "files", "name", "list", "run_counts", "clock_corrected"}),
+    "prefetch": frozenset({"path", "files", "name", "list", "run_counts", "clock_corrected", "files_matching"}),
     "execution": frozenset({"sources"}),
     "logins": frozenset({"path", "remote"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
@@ -13937,6 +13937,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
                  ("logins", "remote"): ("logins-remote", "5ac6d251"),
                  ("ext-deleted", "uid"): ("ext-deleted-uid", "4d7a9c4c"),
+                 ("prefetch", "files_matching"): ("prefetch-files-matching", "c1953f7a"),
                  # cdexp 832936f7 (round r1215's ask): evtx and prefetch take it too (an older cdexp ignores it)
                  ("evtx", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
                  ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7")}
@@ -14009,6 +14010,12 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
     if kind == "browser-history" and "visits_once" in options and not isinstance(options["visits_once"], bool):
         raise _option_error("browser-history visits_once: true or false", options["visits_once"])
+    if kind == "prefetch" and options.get("files_matching") not in (None, "", []):  # cdexp c1953f7a
+        globs = options["files_matching"]
+        listed = [globs] if isinstance(globs, str) else globs
+        if not isinstance(listed, list) or not all(isinstance(g, str) and 0 < len(g) <= 1024 for g in listed) \
+                or len(listed) > 64:
+            raise _option_error("prefetch files_matching: a pattern (* and ?, any case) or a list of 1 to 64", globs)
     if kind == "ext-deleted" and "uid" in options:  # cdexp 4d7a9c4c (round r1219, item 4): as cdexp checks it
         uids = options["uid"]
         listed = [uids] if isinstance(uids, int) and not isinstance(uids, bool) else uids
@@ -15408,7 +15415,12 @@ _help_more("check-archive", (
 _help_more("prefetch", (
     "cdexp 680fa33+: where the program's own path is not among the files it loaded and every file listed is on the "
     "volumes the .pf names, the note says it was likely started from another volume (a CD, a removable drive or a "
-    "network share): an inference; look for its path in UserAssist, a shortcut or a jump list."))
+    "network share): an inference; look for its path in UserAssist, a shortcut or a jump list. From cdexp f229a64d "
+    "the note says only that it may have been started elsewhere (where it ran from is not known from the file), and "
+    "executable_candidates_here lists up to 5 files of its name on the volume, live or deleted. files_matching "
+    "(prefetch-files-matching, cdexp c1953f7a+): a pattern or a list (* and ?, any case) on the paths each run "
+    "loaded, which begin with a device (\\VOLUME{...}, or \\DEVICE\\HARDDISKVOLUMEn on XP): only the prefetch files "
+    "that loaded a match, with those files in files_matching and the rest counted in without_a_match."))
 _help_more("diff", (
     "With cdexp dc50113+ an inner disk (inner:DISK#PATH) takes the acquisition of the image it is a file in, a bound "
     "(its contents are no later, and can be much earlier), and summary.acquired_from names whose time each side's "

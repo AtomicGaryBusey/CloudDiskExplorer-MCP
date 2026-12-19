@@ -183,3 +183,22 @@ async def test_a_capped_where_with_no_match_leads_with_the_cap(call, monkeypatch
     assert keys[:2] == ["capped", "matched"] and out["matched"] == 0 and "capped_note" in keys[:5]
     some = await call("cdexp_job_results", job_id="1-1", where={"reason": "extend"})
     assert [k for k in some if k != "_untrusted"][0] != "capped"  # a match: the order stays
+
+
+# -- cdexp c1953f7a (prefetch-files-matching): prefetch takes files_matching -----------------------------------------
+
+@pytest.mark.parametrize("value", ["*\\\\CHAT*", ["*.TXT", "*\\\\TEMP\\\\*"]])
+def test_prefetch_takes_files_matching(value):
+    srv._check_r1203_options("prefetch", {"files_matching": value})
+
+
+@pytest.mark.parametrize("value", [3, [1], ["x"] * 65, [""]])
+def test_prefetch_refuses_a_bad_files_matching(value):
+    with pytest.raises(srv.ToolError, match="files_matching"):
+        srv._check_r1203_options("prefetch", {"files_matching": value})
+
+
+def test_files_matching_is_gated_and_in_the_help():
+    assert srv.R1203_OPTIONS[("prefetch", "files_matching")] == ("prefetch-files-matching", "c1953f7a")
+    text = srv.ANALYSIS_HELP["prefetch"]
+    assert "files_matching" in text and "executable_candidates_here" in text
