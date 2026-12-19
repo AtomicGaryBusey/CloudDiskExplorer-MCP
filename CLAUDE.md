@@ -4792,6 +4792,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     the large clock changes' program names, since r1110b) already filtered by the cell scrub as it was then, so a source
     or secret the scrub learned later stayed shown. The cache now keeps the raw counts, and the lists are built and
     scrubbed at each answer. 2 mutants, both killed.
+  - Automated security review of a12edbe (MEDIUM, a scrub bypass): ext_rows_mostly's value (a parent_dir, evidence) was
+    shown unscrubbed; a value the cell scrub (as it is at the answer) would change is now left out. 1 mutant, killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

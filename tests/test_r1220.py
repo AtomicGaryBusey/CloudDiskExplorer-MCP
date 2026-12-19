@@ -107,3 +107,15 @@ async def test_typed_installs_are_scrubbed_by_the_scrub_as_it_is_at_each_answer(
     monkeypatch.setattr(srv, "_cell_scrubber", lambda: (lambda text: text.replace("secret.example", "[hidden]")))
     later = await srv._row_counts("1-20", "packages", rows, 1)  # the same job, from the cache
     assert "typed_installs" not in later  # the scrub now changes it: left out
+
+
+# -- security review of a12edbe: a dominant folder the scrub would change is left out ----------------------------------
+
+async def test_a_dominant_folder_the_scrub_changes_is_left_out(monkeypatch):
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv.client, "generation", generation)
+    rows = [{"uid": 113, "parent_dir": "/srv/secret-host/stat"}] * 8 + [{"uid": 5, "parent_dir": "/a"}] * 2
+    monkeypatch.setattr(srv, "_cell_scrubber", lambda: (lambda text: text.replace("secret-host", "[hidden]")))
+    out = await srv._row_counts("1-30", "ext-deleted", rows, 10)
+    assert "parent_dir" not in out["ext_rows_mostly"] and out["ext_rows_mostly"]["uid"]["value"] == "113"

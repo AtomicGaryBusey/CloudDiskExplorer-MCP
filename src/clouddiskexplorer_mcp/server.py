@@ -21827,7 +21827,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
             tally = counts.pop(name, None)
             if isinstance(tally, Counter) and tally:
                 value, n = tally.most_common(1)[0]
-                if n >= DOMINANT_SHARE * sum(tally.values()):
+                # Security review of a12edbe: the value is evidence; one the cell scrub (as it is now) would change is
+                # left out, as the typed installs and jump names are.
+                if n >= DOMINANT_SHARE * sum(tally.values()) and (scrub is None or scrub(value) == value):
                     mostly[label] = {"value": value, "rows": n, "of": sum(tally.values())}
         extra_mostly = {"ext_rows_mostly" + suffix: mostly, "ext_rows_mostly_note": EXT_DOMINANT_NOTE} if mostly else {}
     else:
