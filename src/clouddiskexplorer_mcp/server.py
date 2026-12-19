@@ -15541,6 +15541,11 @@ _help_more("doc-meta", (
 _help_more("ext-deleted", (  # cdexp 4d7a9c4c (round r1219, item 4: a database's churning statistics inodes)
     "uid (ext-deleted-uid, cdexp 4d7a9c4c+): a user ID or a list of them: only inodes those users owned, so one owner's "
     "churn (a database's files) can be read apart from the rest."))
+for _kind in ("prefetch", "browser-history"):  # cdexp 7cc1d731
+    _help_more(_kind, (
+        "From cdexp 7cc1d731, with clock_corrected, a time in a boot session that logged no correction can get a "
+        "clock_note offering the estimate from clock-changes' sessions (\"about N s fast, as K of M corrected "
+        "sessions were\"): an estimate, labelled as one and never applied; summary.clock_corrected counts them."))
 _help_more("diff", (  # cdexp 3cf61b6b
     "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
     "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "

@@ -4820,6 +4820,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
   5). Help text only. 1 mutant, killed.
+  Then cdexp 7cc1d731: prefetch's and browser-history's help say that with clock_corrected a time in a session that
+  logged no correction can get clock-changes' sessions' estimate in clock_note, labelled and never applied. Help text
+  only. 1 mutant, killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

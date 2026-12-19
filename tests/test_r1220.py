@@ -198,3 +198,8 @@ def test_a_flag_between_times_from_different_writers_says_so():
                                           ("burns", "earlier_copy_binned"), ("execution", "stored_count")])
 def test_help_names_cdexps_new_output(kind, words):
     assert words in srv.ANALYSIS_HELP[kind]
+
+
+@pytest.mark.parametrize("kind", ["prefetch", "browser-history"])
+def test_help_names_the_estimated_session_note(kind):
+    assert "7cc1d731" in srv.ANALYSIS_HELP[kind] and "never applied" in srv.ANALYSIS_HELP[kind]
