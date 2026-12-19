@@ -119,3 +119,23 @@ async def test_a_dominant_folder_the_scrub_changes_is_left_out(monkeypatch):
     monkeypatch.setattr(srv, "_cell_scrubber", lambda: (lambda text: text.replace("secret-host", "[hidden]")))
     out = await srv._row_counts("1-30", "ext-deleted", rows, 10)
     assert "parent_dir" not in out["ext_rows_mostly"] and out["ext_rows_mostly"]["uid"]["value"] == "113"
+
+
+# -- item 9: where not_any, and launched's path and jumplists' last_accessed ----------------------------------------
+
+def test_not_any_is_any_inverse():
+    test = srv._where_tests({"paths": {"not_any": ["system32", "winsxs"]}})["paths"]
+    assert srv._passes("C:\\\\Program Files\\\\x.exe", test)
+    assert not srv._passes("C:\\\\Windows\\\\System32\\\\x.exe", test)
+    assert not srv._passes(["C:\\\\a", "C:\\\\Windows\\\\WinSxS\\\\b"], test)  # inside any one element
+    assert srv._passes(["C:\\\\a", "D:\\\\b"], test)
+    assert not srv._passes(None, test)  # a null cell passes no test but exists: false
+    across = srv._where_tests({"x": {"not_any": 'b", "c'}})["x"]
+    assert srv._passes(["ab", "cd"], across)  # never across elements, as any
+
+
+def test_launched_and_jumplists_aliases():
+    import conftest
+    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    assert srv.COLUMN_ALIASES["launched"]["path"] == "paths" and '"paths"' in text
+    assert srv.COLUMN_ALIASES["jumplists"]["last_accessed"] == "last_access" and '"last_access"' in text

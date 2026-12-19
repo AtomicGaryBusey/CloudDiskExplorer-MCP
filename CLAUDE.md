@@ -4794,6 +4794,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     scrubbed at each answer. 2 mutants, both killed.
   - Automated security review of a12edbe (MEDIUM, a scrub bypass): ext_rows_mostly's value (a parent_dir, evidence) was
     shown unscrubbed; a value the cell scrub (as it is at the answer) would change is now left out. 1 mutant, killed.
+  - (9) where takes `not_any` (any's inverse: none of the texts inside the cell, nor inside any one element of a list,
+    never across elements; checked as any is; named in the where help and its errors, so test_round17's three expected
+    texts follow); launched's path reads as paths and jumplists' last_accessed as last_access (COLUMN_ALIASES). 3
+    mutants, all killed after one got a case (a text spanning two elements).
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

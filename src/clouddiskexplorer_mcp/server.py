@@ -18698,6 +18698,7 @@ EXECUTION_DEFAULT_NOTE = (
 # read as the other kind's nearest column, where the job has that one, and the page says so (columns_read_as).
 COLUMN_ALIASES: dict[str, dict[str, str]] = {
     "jumplists": {"lnk": "jumplist", "app": "application", "time": "last_access", "entry_time": "last_access",
+                  "last_accessed": "last_access",  # round r1220, item 9
                   "entry_modified": "last_access", "lnk_modified": "last_access", "lnk_accessed": "last_access",
                   "target": "target_path"},  # round r1214, item 4
     # Round r1214, item 4 (lnk_path and target asked, cdexp's ops.LNK_COLUMNS). A bare path stays a COLUMN_HINTS
@@ -18716,7 +18717,7 @@ COLUMN_ALIASES: dict[str, dict[str, str]] = {
     "browser-history": {"file": "database", "visit_time": "time"},  # round r1110b, item 7
     "prefetch": {"previous_runs": "run_times", "pf": "file"},  # round r1110b, item 7; r1214, item 4 (PREFETCH_COLUMNS)
     # Round r1216, item 1: names asked of these kinds (cdexp's ops.LAUNCHED_COLUMNS and CLOCK_COLUMNS).
-    "launched": {"user": "users", "source": "sources"},  # round r1217, item 9: source
+    "launched": {"user": "users", "source": "sources", "path": "paths"},  # round r1217, item 9; r1220, item 9
     "clock-changes": {"time": "logged", "account": "user"},
 }
 COLUMNS_READ_AS_NOTE = ("lnk and jumplists name some columns differently: the names in columns_read_as were read as "
@@ -22747,6 +22748,7 @@ class WhereTest(BaseModel):
     not_contains: WhereElements | None = None
     # Round 24: three agents asked for "any of these substrings" on one column.
     any_: Annotated[WhereTexts | None, Field(alias="any")] = None
+    not_any: WhereTexts | None = None  # round r1220, item 9: any's inverse
     exists: StrictBool | None = None
     # Round r1112, item 4: {"not": "user=root"} also dropped a line holding USER=root, the one that mattered. True
     # compares this object's text as written; the default ignores case, as before.
@@ -22760,13 +22762,14 @@ class WhereTest(BaseModel):
     def _some_test(self) -> WhereTest:
         if all(v is None for v in (self.eq, self.in_, self.gte, self.gt, self.lte, self.lt, self.not_, self.prefix,
                                    self.not_prefix, self.not_in, self.contains, self.not_contains, self.any_,
-                                   self.exists, self.regex, self.not_regex)):
+                                   self.not_any, self.exists, self.regex, self.not_regex)):
             raise ValueError("a where object needs eq, in, gte, gt, lte, lt, not, prefix, not_prefix, not_in, "
-                             "contains, not_contains, any, regex, not_regex or exists (case_sensitive goes with them)")
+                             "contains, not_contains, any, not_any, regex, not_regex or exists (case_sensitive goes "
+                             "with them)")
         if self.exists is False and any(v is not None for v in (self.eq, self.in_, self.gte, self.gt, self.lte,
                                                                  self.lt, self.not_, self.prefix, self.not_prefix,
                                                                  self.not_in, self.contains, self.not_contains,
-                                                                 self.any_, self.regex, self.not_regex)):
+                                                                 self.any_, self.not_any, self.regex, self.not_regex)):
             raise ValueError("exists: false matches null cells only, which pass no other test: give it alone")
         return self
 
@@ -22796,7 +22799,7 @@ def _where_schema() -> dict[str, Any]:
 
 
 WHERE_TESTS = ("eq", "in", "not_in", "gte", "gt", "lte", "lt", "not", "prefix", "not_prefix", "contains",
-               "not_contains", "any", "regex", "not_regex", "exists", "case_sensitive")
+               "not_contains", "any", "not_any", "regex", "not_regex", "exists", "case_sensitive")
 
 
 def _is_value(v: Any) -> bool:  # what eq and in's items take (WhereValue)
@@ -22843,11 +22846,11 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
         if others:
             raise ToolError(f"where {column}: the tests are {', '.join(WHERE_TESTS)} ({len(others)} other key"
                             f"{'s' if len(others) > 1 else ''} given)")
-        for listed in ("in", "not_in", "not", "prefix", "not_prefix", "contains", "not_contains", "any"):
+        for listed in ("in", "not_in", "not", "prefix", "not_prefix", "contains", "not_contains", "any", "not_any"):
             if test.get(listed) is None:
                 continue
             values = test[listed]
-            texts = listed in ("not", "prefix", "not_prefix", "any")
+            texts = listed in ("not", "prefix", "not_prefix", "any", "not_any")
             if listed in ("in", "not_in") or isinstance(values, list):
                 if not isinstance(values, list) or not 1 <= len(values) <= WHERE_IN_MAX:
                     given = f"{len(values)} values" if isinstance(values, list) else _given(values)
@@ -22969,6 +22972,11 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
         wanted = [folded(v) for v in _listed(test.any_)]
         elements = cell if isinstance(cell, list) else [cell]
         if not any(w in _cell_text(e, fold) for e in elements for w in wanted):
+            return False
+    if test.not_any is not None:  # round r1220, item 9: none of the texts inside the cell, nor any one element
+        unwanted = [folded(v) for v in _listed(test.not_any)]
+        elements = cell if isinstance(cell, list) else [cell]
+        if any(w in _cell_text(e, fold) for e in elements for w in unwanted):
             return False
     if test.eq is not None and not _equal(cell, test.eq, fold):
         return False
@@ -23162,7 +23170,8 @@ async def cdexp_job_results(
             "(or a list) with none (ignoring case); {\"contains\": V}: on a list column (journal reasons) an element equal to V, on a text "
             "column V inside the text, ignoring case (a list: each one), {\"not_contains\": V} neither (a list: none "
             "of them); {\"any\": [\"A\", \"B\"]} contains "
-            "any of these texts, ignoring case (a list column: an element containing one); {\"regex\": \"tor\\\\b\"} "
+            "any of these texts, ignoring case (a list column: an element containing one), {\"not_any\": [...]} none; "
+            "{\"regex\": \"tor\\\\b\"} "
             "the text matches a Python regular expression, {\"not_regex\": ...} it does not; {\"exists\": true} not null, "
             "{\"exists\": false} null or absent; {\"case_sensitive\": true} beside them compares that object's text as written "
             "(every test ignores case otherwise). A number or true/false alone is eq ({\"event_id\": 1}). A null cell "
