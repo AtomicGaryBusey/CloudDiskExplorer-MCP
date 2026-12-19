@@ -208,7 +208,7 @@ def test_help_names_the_estimated_session_note(kind):
 # -- r1219 section 4b item 6 (cdexp 0feb6a51): not_recovered's runs say what a map run begins with ------------------
 
 async def test_a_listed_run_carries_its_map_runs_first_bytes_type(monkeypatch):
-    from tests.test_r1112 import _cdexp_jobs, MAP_JOB
+    from test_r1112 import _cdexp_jobs, MAP_JOB
     rows = [{"offset": 0, "length": 100, "first_bytes_type": "PNG image (at +512)"},
             {"offset": 200, "length": 100, "first_bytes_type": "text"},
             {"offset": 400, "length": 50, "first_bytes_type": "bad‮type"},

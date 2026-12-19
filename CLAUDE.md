@@ -4835,6 +4835,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   logon_type and logon_address columns, filled for Security 4624, 4625, 4634, 4647 and 4648 and empty otherwise, and
   says to filter on account with where, not decoded's text (r1219: a not_contains SYSTEM on decoded dropped every
   4624). 2 mutants, both killed after the test named the columns' own words.
+  RTX found the first_bytes_type test importing `tests.test_r1112`, which resolves only where pytest is started as
+  `python -m pytest` (the repository root on sys.path); under `pytest` alone it was ModuleNotFoundError. It imports
+  `test_r1112` as every other cross-test import here does. Test-only.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
