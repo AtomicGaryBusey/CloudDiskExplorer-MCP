@@ -4777,6 +4777,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     entry's was a minority, 4 of 131 folded); OFFSETS_SAME is "[the page's common]". (6) evtx's decoded and exif's
     gps_edit_signs are never cut by max_cell_chars (CELL_NOTE_NAMES; HC r1, W10 r1). 3 mutants with the guard's, all
     killed.
+  - The guard also walks every string literal of the package, f-string parts included, docstrings left out (CDE's
+    point: its leak was a note built from an f-string at run time); a test holds that the walk finds a round name in
+    an f-string and none in a docstring. 1 mutant (a round named in a ToolError's text), killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

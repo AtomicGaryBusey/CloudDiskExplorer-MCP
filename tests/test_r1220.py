@@ -31,3 +31,30 @@ def test_decoded_and_gps_edit_signs_are_never_cut():
     cut, _ = srv._cut_cells([row], 100)
     assert cut[0]["decoded"] == "x" * 500 and cut[0]["gps_edit_signs"] == "y" * 500
     assert cut[0]["other"].endswith(srv.CELL_CUT_MARK)
+
+
+def _literals(source: str) -> list[str]:
+    """Every string literal of a module, f-string parts included, docstrings left out (cdexp's own guard's walk)."""
+    import ast
+    tree = ast.parse(source)
+    docs = {id(node.body[0].value) for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)}
+    return [node.value for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs]
+
+
+def test_no_string_literal_in_the_package_names_an_evaluation_round():
+    # cdexp's leak was a note built at run time from an f-string: every literal is walked, not only constants.
+    import pathlib
+    package = pathlib.Path(srv.__file__).parent
+    named = [(path.name, text[:120]) for path in sorted(package.glob("*.py"))
+             for text in _literals(path.read_text(encoding="utf-8")) if ROUND_NAME.search(text)]
+    assert not named, named
+
+
+def test_the_walk_finds_a_round_name_in_an_f_string_but_not_in_a_docstring():
+    source = 'def f(x):\n    """round r1218 docstring"""\n    return f"seen in round r1218: {x}"\n'
+    assert any(ROUND_NAME.search(t) for t in _literals(source))
+    assert not any(ROUND_NAME.search(t) for t in _literals('def g():\n    """round r1218"""\n    return 1\n'))
