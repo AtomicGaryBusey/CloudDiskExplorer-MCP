@@ -58,3 +58,20 @@ def test_the_walk_finds_a_round_name_in_an_f_string_but_not_in_a_docstring():
     source = 'def f(x):\n    """round r1218 docstring"""\n    return f"seen in round r1218: {x}"\n'
     assert any(ROUND_NAME.search(t) for t in _literals(source))
     assert not any(ROUND_NAME.search(t) for t in _literals('def g():\n    """round r1218"""\n    return 1\n'))
+
+
+# -- item 1: packages' typed installs as a list -----------------------------------------------------------------------
+
+async def test_a_packages_job_lists_its_typed_installs(call, monkeypatch):
+    from test_round26 import _job as job26
+    from test_r1203 import FsVolume
+    mark = srv.TYPED_INSTALLS_MARK
+    rows = [{"time": "2019-10-05T10:00:00Z", "action": "install", "package": "irc-bot", "version": "1.0",
+             "commandline": "apt-get install irc-bot", "note": f"installed {mark}"},
+            {"time": "2016-01-01T00:00:00Z", "action": "install", "package": "base", "version": "2",
+             "commandline": None, "note": "from the installer"}]
+    job26(monkeypatch, rows, "packages", ["packages"], FsVolume("ext4"), summary={"installs_by_hand": 1})
+    out = await srv._row_counts("1-1", "packages", rows, 2)
+    assert out["typed_installs"] == [{"time": "2019-10-05T10:00:00Z", "action": "install", "package": "irc-bot",
+                                      "version": "1.0", "commandline": "apt-get install irc-bot"}]
+    assert out["typed_installs_note"] == srv.TYPED_INSTALLS_NOTE and "typed_installs" in srv.ROW_COUNTS_TOP

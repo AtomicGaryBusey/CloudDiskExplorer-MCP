@@ -19147,6 +19147,33 @@ TYPED_INSTALLS_WHY = ("reads only the installs run outside the installer (by han
                       "its time, package, version and command line")
 
 
+# Round r1220, item 1 (Linux r1: the typed installs read at #27 and #43, and reported as "listed in the summary"): a
+# finished packages job leads with its typed installs as a list (time, action, package, version, command line), each
+# scrubbed as a row's cell, at most TYPED_INSTALLS_SHOWN.
+TYPED_INSTALLS_SHOWN = 50
+TYPED_INSTALLS_NOTE = ("typed_installs: the package installs run outside the installer (by hand or by a script), from "
+                       "the job's rows: report every one, with its time, package and command line")
+TYPED_INSTALL_KEYS = ("time", "action", "package", "version", "commandline")
+
+
+def _typed_install(row: Any) -> tuple[Any, ...] | None:
+    note = row.get("note") if isinstance(row, dict) else None
+    if not (isinstance(note, str) and TYPED_INSTALLS_MARK in note):
+        return None
+    return tuple(row.get(k) if isinstance(row.get(k), (str, int, float)) or row.get(k) is None else str(row.get(k))
+                 for k in TYPED_INSTALL_KEYS)
+
+
+def _typed_list(found: set[tuple[Any, ...]], scrub: Any) -> list[dict[str, Any]]:
+    out = []
+    for item in sorted(found, key=lambda t: str(t[0] or "")):
+        entry = dict(zip(TYPED_INSTALL_KEYS, item))
+        if scrub is not None and any(isinstance(v, str) and scrub(v) != v for v in entry.values()):
+            continue  # a value the scrub would change is left out (as jump programs are)
+        out.append(entry)
+    return out[:TYPED_INSTALLS_SHOWN]
+
+
 def _typed_installs_read(job_id: str, summary: Any) -> dict[str, Any]:
     if not (isinstance(summary, dict) and _count(summary.get("installs_by_hand"))):
         return {}
@@ -21494,7 +21521,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
                   "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
                   "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note",
-                  "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note")
+                  "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
+                  "typed_installs", "typed_installs_at_least", "typed_installs_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -21624,6 +21652,7 @@ ROW_COUNTERS = {
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
     "pcap": lambda rows: {"form_posts": sum(map(_form_post_row, rows)), "rows_by_kind": _pcap_kinds(rows)},
     "recycle-bin": lambda rows: _bin_purged(rows),
+    "packages": lambda rows: {"typed_installs": {_typed_install(r) for r in rows if _typed_install(r) is not None}},
     "google-drive": lambda rows: {"drive_files_with_checksum": len(_drive_checked_files(rows))},
     "journal": lambda rows: {"renamed_lifecycles": sum(map(_renamed_lifecycle, rows))},
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
@@ -21732,7 +21761,8 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
             scrub = _cell_scrubber()
             if names and scrub is not None:
                 names = {(change, name) for change, name in names if scrub(name) == name}
-            held = ({k: (_jump_list(v, records, names) if k == "large_jumps" else len(v)) if isinstance(v, set) else v
+            held = ({k: (_jump_list(v, records, names) if k == "large_jumps" else _typed_list(v, scrub)
+                         if k == "typed_installs" else len(v)) if isinstance(v, set) else v
                      for k, v in counts.items()}, whole)
             _row_counts_cache[key] = held
             while len(_row_counts_cache) > FLAGGED_MAX:
@@ -21892,7 +21922,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)

@@ -4780,6 +4780,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - The guard also walks every string literal of the package, f-string parts included, docstrings left out (CDE's
     point: its leak was a note built from an f-string at run time); a test holds that the walk finds a round name in
     an f-string and none in a docstring. 1 mutant (a round named in a ToolError's text), killed.
+  - (1) A finished packages job leads (ROW_COUNTS_TOP) with `typed_installs`: its rows marked TYPED_INSTALLS_MARK as a
+    list (time, action, package, version, command line; ROW_COUNTERS over every row read, sorted by time, at most
+    TYPED_INSTALLS_SHOWN; a value the cell scrub would change left out), with TYPED_INSTALLS_NOTE (Linux r1 read them at
+    #27 and #43 and wrote "listed in the packages job summary"). 3 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
