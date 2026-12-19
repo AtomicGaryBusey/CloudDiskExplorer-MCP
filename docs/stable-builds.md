@@ -95,6 +95,7 @@ logins remote, ntfs_recovery, cdexp_job_results' items.
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 5ac6d251, the checkout clean at 4d5836a, its own `--basetemp`) | 1 | 7,791 passed, 0 failed, 39 skipped (exit 0) | 7 min 56 s |
 | Windows 11 x64 (a fresh worktree at 4d5836a after `uv sync --frozen` and the cdexp test checkout at stable-20261218, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,743 passed, 0 failed, 87 skipped (the same reasons and counts as c526d65's run), exit 0 | 22 min 0 s |
+| Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at 5ac6d251, back on main after, clean; both commits in the report header; Python 3.13.14, pytest 9.1.1) | 2 | 7,784 passed, 0 failed, 46 skipped (all Windows- or macOS-only, the same count as before), exit 0; test_carve's 23 all ran | 8 min 3 s |
 
 Deployed: Windows 11 x64 (the owner's OK there, about 16:00 PST 2026-12-18): both tags good; the server started again on
 its first call (no /mcp); server_info mcp_server {tag mcp-stable-20261218, commit 4d5836a9, dirty false} and cdexp
