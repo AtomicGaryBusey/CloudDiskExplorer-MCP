@@ -77,6 +77,23 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261219: bdaac4b (named 2026-12-19, tag object 922bbcd0)
+
+cdexp: `stable-20261219` (23026cb14047ffe9a7ee0ff7bd9b4cb443d9d888, tag object 800775df): the rest of its round r1218
+work, round r1219's clock item (a boot's step read as the next session's slow start) with its two security fixes, the
+round-name guard, the diff ready call with its security fix, diff categories, udf-history removed and last_named, burns
+staged, XP UserAssist stored_count, prefetch files_matching. Since mcp-stable-20261218b: round r1220's server items
+(typed_installs, ext_rows_mostly, utc_offsets folded by the commonest value, decoded and gps_edit_signs never cut, where
+not_any, Linux boots trimmed, not_recovered's largest runs first, the into_images cap words, time_writers), the two
+security fixes of their scrub (the raw row counts, ext_rows_mostly's value), prefetch files_matching, the round-name
+guard over every string literal, and help for cdexp's newer output. uv.lock unchanged since 4d5836a. **Carving is off in
+this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 23026cb1, the checkout clean at bdaac4b, its own `--basetemp`) | 1 | 7,843 passed, 0 failed, 39 skipped (exit 0) | 7 min 55 s |
+| Windows 11 x64 (a fresh worktree at bdaac4b after `uv sync --frozen` and the cdexp test checkout at stable-20261219, its signature good; porcelain empty before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,795 passed, 0 failed, 87 skipped (the same reasons and counts as d640281's run), exit 0 | 22 min 15 s |
+
 ### mcp-stable-20261218b: d640281 (named 2026-12-18, tag object 763d5d05)
 
 cdexp: `stable-20261218b` (0feb6a516bdaa0e19b2b50a2fe1ba23adc988e0b, tag object 5ddcbdc7): the rest of its round r1218
