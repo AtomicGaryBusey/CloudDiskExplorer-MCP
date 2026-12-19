@@ -4823,6 +4823,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   Then cdexp 7cc1d731: prefetch's and browser-history's help say that with clock_corrected a time in a session that
   logged no correction can get clock-changes' sessions' estimate in clock_note, labelled and never applied. Help text
   only. 1 mutant, killed.
+- **not_recovered's runs say what they begin with (2026-12-19; r1219 section 4b item 6, which Cloud Disk Explorer
+  showed is this server's: not_recovered is ours).** A listed run that begins where a nonzero-map run begins carries
+  that run's `first_bytes_type` (cdexp 0feb6a51: what its first bytes match among file-types' formats, a signature or
+  text, "(at +N)" where zero sectors came first), read strictly (`_map_first_bytes`: printable ASCII, 1 to
+  FIRST_BYTES_MAX 96 characters; anything else left out); NOT_RECOVERED_NOTE says it names what begins there, not what
+  the run is. A run that begins after a recovered file's bytes carries none. 5 mutants, all killed. Not done from the
+  item: every run listed (the 20 largest stay: runs_count and bytes count the rest), an entropy figure, per-file counts
+  for search_bytes' recovered.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").

@@ -203,3 +203,21 @@ def test_help_names_cdexps_new_output(kind, words):
 @pytest.mark.parametrize("kind", ["prefetch", "browser-history"])
 def test_help_names_the_estimated_session_note(kind):
     assert "7cc1d731" in srv.ANALYSIS_HELP[kind] and "never applied" in srv.ANALYSIS_HELP[kind]
+
+
+# -- r1219 section 4b item 6 (cdexp 0feb6a51): not_recovered's runs say what a map run begins with ------------------
+
+async def test_a_listed_run_carries_its_map_runs_first_bytes_type(monkeypatch):
+    from tests.test_r1112 import _cdexp_jobs, MAP_JOB
+    rows = [{"offset": 0, "length": 100, "first_bytes_type": "PNG image (at +512)"},
+            {"offset": 200, "length": 100, "first_bytes_type": "text"},
+            {"offset": 400, "length": 50, "first_bytes_type": "bad‮type"},
+            {"offset": 600, "length": 50, "first_bytes_type": ""},
+            {"offset": 800, "length": 50, "first_bytes_type": "x" * 97}]
+    _cdexp_jobs(monkeypatch, {"1-1": {"kind": "nonzero-map", "rows": rows},
+                              "1-2": {"kind": "fat-orphans", "rows": [{"data_offset": 200, "size": 40}]}})
+    runs = {r["offset"]: r for r in (await srv._not_recovered(MAP_JOB, {}))["not_recovered"]["runs"]}
+    assert runs[0]["first_bytes_type"] == "PNG image (at +512)"
+    assert runs[240] == {"offset": 240, "length": 60}  # begins after the recovered file: not the map run's start
+    assert all("first_bytes_type" not in runs[o] for o in (400, 600, 800))  # not cdexp's fixed form
+    assert "first_bytes_type" in srv.NOT_RECOVERED_NOTE

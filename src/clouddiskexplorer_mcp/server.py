@@ -20668,7 +20668,9 @@ NOT_RECOVERED_KEPT = 64
 _not_recovered_kept: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
 NOT_RECOVERED_NOTE = ("not_recovered: the bytes of this map's non-zero runs that no row of the recovery jobs in "
                       "compared places a file in (each row's data_map, else its data_runs, else data_offset for size "
-                      "bytes), as volume offsets: bytes in all, runs_count, and the 20 largest runs, largest first (offset, length). It "
+                      "bytes), as volume offsets: bytes in all, runs_count, and the 20 largest runs, largest first (offset, length; "
+                      "first_bytes_type, cdexp's match of a map run's first bytes, where the run listed begins where "
+                      "the map's does: what begins there, not what the run is). It "
                       "is interval arithmetic over those rows only: live files and file system structures are not "
                       "compared, so these bytes can be a live file's, metadata, or data no recovery names; "
                       "fat-orphans' runs are assumed contiguous; folders' own records and rows with no runs place "
@@ -20714,6 +20716,25 @@ def _map_runs(rows: list[Any]) -> list[tuple[int, int]] | None:
         if length:
             out.append((start, start + length))
     return sorted(out)
+
+
+# r1219 section 4b item 6 (cdexp 0feb6a51): each map row's first_bytes_type, what its first bytes match among the formats
+# cdexp's file-types knows ("PNG image", "text", "... (at +3584)"); a listed run that begins where a map run begins
+# carries it. Read strictly (printable ASCII, at most FIRST_BYTES_MAX characters): cdexp's fixed type names only.
+FIRST_BYTES_MAX = 96
+_FIRST_BYTES = re.compile(r"[ -~]{1,%d}" % FIRST_BYTES_MAX)
+
+
+def _map_first_bytes(rows: list[Any]) -> dict[int, str]:
+    """A nonzero-map's rows' first_bytes_type by run start, where cdexp gives one in its fixed form."""
+    out: dict[int, str] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start, kind = _number(row.get("offset")), row.get("first_bytes_type")
+        if isinstance(start, int) and isinstance(kind, str) and _FIRST_BYTES.fullmatch(kind):
+            out[start] = kind
+    return out
 
 
 def _covered_runs(rows: list[Any]) -> list[tuple[int, int]]:
@@ -20832,6 +20853,10 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
                      "runs": [{"offset": s, "length": e - s}
                               for s, e in sorted(left, key=lambda r: (r[0] - r[1], r[0]))[:NOT_RECOVERED_SHOWN]],
                      "map_bytes": sum(e - s for s, e in runs)}
+            typed = _map_first_bytes(mapped or [])
+            for run in found["runs"]:
+                if run["offset"] in typed:  # the run begins where a map run begins: what that run begins with
+                    run["first_bytes_type"] = typed[run["offset"]]
             if live is not None:
                 found.update(_not_live(runs, left, live, found["runs"], listed))
             return found
