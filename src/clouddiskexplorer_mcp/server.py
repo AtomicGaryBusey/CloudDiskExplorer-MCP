@@ -21522,7 +21522,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
                   "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note",
                   "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
-                  "typed_installs", "typed_installs_at_least", "typed_installs_note")
+                  "typed_installs", "typed_installs_at_least", "typed_installs_note",
+                  "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -21659,9 +21660,26 @@ ROW_COUNTERS = {
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
                                           if kind in UNREAD_COUNTED_KINDS else {}),
                                        **({"renamed_folders": sum(map(_renamed_folder, rows))}
-                                          if kind == "udf-history" else {})})
+                                          if kind == "udf-history" else {}),
+                                       **(_ext_shares(rows) if kind == "ext-deleted" else {})})
        for kind in TYPE_MISMATCH_KINDS},
 }
+
+
+# Round r1220, item 3 (Linux 3/3: a database's churning statistics inodes, one owner's and one folder's, buried the
+# rest): ext-deleted's rows counted by uid and by parent_dir; where one value holds at least DOMINANT_SHARE of the rows
+# read, the job names it with its count and the options that leave it out (uid keeps owners; exclude leaves a folder
+# out). The value is evidence (under the result's _untrusted).
+DOMINANT_SHARE = 0.5
+EXT_DOMINANT_NOTE = ("ext_rows_mostly: one owner (uid) or one folder (parent_dir) holds most of this job's rows: run "
+                     "ext-deleted again with exclude (that folder, as a pattern) to leave its inodes out, or with uid "
+                     "(the other owners' IDs) to keep only theirs")
+
+
+def _ext_shares(rows: list[Any]) -> dict[str, Any]:
+    uids = Counter(str(r.get("uid")) for r in rows if isinstance(r, dict) and r.get("uid") is not None)
+    dirs = Counter(r["parent_dir"] for r in rows if isinstance(r, dict) and isinstance(r.get("parent_dir"), str))
+    return {"rows_by_uid": uids, "rows_by_parent": dirs}
 
 
 # Round r1218, item 5 (DL PC r1 listed 21 of 24 renames): a finished journal with lifecycles counts those with more
@@ -21798,14 +21816,26 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
     # Backlog item 73: a recovery job counts type_mismatches and unread_bytes_rows, each given where not nothing.
     # Backlog item 79: where the job's summary counts its rows with unread bytes itself (_summary_unread), that count
     # is the one given (_unread_other: every row, not the first JOB_ROWS_READ_MAX), and this one is left out.
+    if analysis == "ext-deleted":  # round r1220, item 3: only a value holding most rows, named with its count
+        counts = dict(counts)
+        mostly = {}
+        for name, label in (("rows_by_uid", "uid"), ("rows_by_parent", "parent_dir")):
+            tally = counts.pop(name, None)
+            if isinstance(tally, Counter) and tally:
+                value, n = tally.most_common(1)[0]
+                if n >= DOMINANT_SHARE * sum(tally.values()):
+                    mostly[label] = {"value": value, "rows": n, "of": sum(tally.values())}
+        extra_mostly = {"ext_rows_mostly" + suffix: mostly, "ext_rows_mostly_note": EXT_DOMINANT_NOTE} if mostly else {}
+    else:
+        extra_mostly = {}
     if _summary_unread(analysis, summary) is not None:
         counts = {name: n for name, n in counts.items() if name != "unread_bytes_rows"}
     if analysis == "pcap" and isinstance(summary, dict) and isinstance(summary.get("rows_by_kind"), dict):
         # cdexp 0b078699 counts every row by kind in the summary itself (this server reads at most JOB_ROWS_READ_MAX)
         counts = {name: n for name, n in counts.items() if name != "rows_by_kind"}
-    return {key: value for name, n in counts.items() if n
+    return {**extra_mostly, **{key: value for name, n in counts.items() if n
             for key, value in ((name + suffix, dict(n) if isinstance(n, Counter) else n),
-                               (ROW_COUNT_NOTE_KEYS.get(name, f"{name}_note"), ROW_COUNT_NOTES[name]))}
+                               (ROW_COUNT_NOTE_KEYS.get(name, f"{name}_note"), ROW_COUNT_NOTES[name]))}}
 
 
 # cdexp 979739e: recycle-bin's removed (when an item whose contents are gone left the bin, from the change journal)

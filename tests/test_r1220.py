@@ -75,3 +75,18 @@ async def test_a_packages_job_lists_its_typed_installs(call, monkeypatch):
     assert out["typed_installs"] == [{"time": "2019-10-05T10:00:00Z", "action": "install", "package": "irc-bot",
                                       "version": "1.0", "commandline": "apt-get install irc-bot"}]
     assert out["typed_installs_note"] == srv.TYPED_INSTALLS_NOTE and "typed_installs" in srv.ROW_COUNTS_TOP
+
+
+# -- item 3: ext-deleted names an owner or folder that holds most of its rows -----------------------------------------
+
+async def test_ext_deleted_names_a_dominant_owner_and_folder(monkeypatch):
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv.client, "generation", generation)
+    rows = [{"uid": 113, "parent_dir": "/var/lib/db/stat"}] * 8 + [{"uid": 1000, "parent_dir": "/home/a"}] * 2
+    out = await srv._row_counts("1-9", "ext-deleted", rows, 10)
+    assert out["ext_rows_mostly"] == {"uid": {"value": "113", "rows": 8, "of": 10},
+                                      "parent_dir": {"value": "/var/lib/db/stat", "rows": 8, "of": 10}}
+    assert out["ext_rows_mostly_note"] == srv.EXT_DOMINANT_NOTE and "ext_rows_mostly" in srv.ROW_COUNTS_TOP
+    even = [{"uid": i, "parent_dir": f"/d{i}"} for i in range(10)]
+    assert "ext_rows_mostly" not in await srv._row_counts("1-10", "ext-deleted", even, 10)
