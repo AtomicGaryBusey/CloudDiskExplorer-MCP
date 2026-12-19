@@ -2635,6 +2635,27 @@ CARVED_FOLDED_NOTE = ("carved_folded counts entries whose carved text, cdexp's e
                       "for its numbers (carved_numbers gives this entry's, in the order the text has them)")
 
 
+# Round r1219, item 11 (USB 3/3: exFAT find pages stopped at 130 of 147 entries, each repeating the same utc_offsets): a
+# page's utc_offsets equal to the first entry's that has them are given once, the later ones marked.
+OFFSETS_SAME = "[same as first]"  # short, so the fold pays: utc_offsets_folded_note says which entry is first
+OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets equal the first entry's on this page that "
+                       "has them: given once, there")
+
+
+def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    first: Any = None
+    out = []
+    for entry in shaped:
+        value = entry.get("utc_offsets") if isinstance(entry, dict) else None
+        if isinstance(value, dict) and value:
+            if first is None:
+                first = value
+            elif value == first and len(json.dumps(value)) > len(OFFSETS_SAME):
+                entry = {**entry, "utc_offsets": OFFSETS_SAME}
+        out.append(entry)
+    return out
+
+
 def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[str] = set()
     shapes: set[str] = set()
@@ -2659,7 +2680,7 @@ def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
     """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
-    shaped = _fold_carved(shaped)  # _fit and _table_fit count names' escaped forms (security review of 21b8ec0)
+    shaped = _fold_offsets(_fold_carved(shaped))  # _fit and _table_fit count names' escaped forms (review of 21b8ec0)
     fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
     return shaped[:fit] if fit else _fit(shaped)
 
@@ -2672,6 +2693,10 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
         if isinstance(entries, list) else 0
     if folded:
         out = {**out, "carved_folded": folded, "carved_folded_note": CARVED_FOLDED_NOTE}
+    same = sum(1 for e in entries or [] if isinstance(e, dict) and e.get("utc_offsets") == OFFSETS_SAME) \
+        if isinstance(entries, list) else 0
+    if same:
+        out = {**out, "utc_offsets_folded": same, "utc_offsets_folded_note": OFFSETS_FOLDED_NOTE}
     if not table or not isinstance(entries, list) or not entries:
         return out
     if len(entries) == 1 and "oversized" in entries[0]:
@@ -20227,6 +20252,7 @@ async def _page_paces(job_id: str, page: dict[str, Any]) -> None:
 # before MAIL_MESSAGE_KEEP characters; the notes are the summary's, which the first results page gives (notes said of
 # several stores folded once).
 MAIL_MESSAGE_KEEP = 1500
+MAIL_MESSAGE_CUT_FROM = 3 * MAIL_MESSAGE_KEEP
 MAIL_MESSAGE_CUT_NOTE = ("message_cut: cdexp's message repeats its notes for each store; it is cut here at "
                          "{kept} of {whole} characters. The rest are the job's notes, per store: cdexp_job_results at "
                          "offset 0 gives them all (a note said of several stores once, with the stores)")
@@ -20290,7 +20316,9 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out = {**job, "columns": keys[:COLUMNS_MAX]}
     rows = page.get("rows") or []
     analysis = job.get("analysis")
-    if analysis == "mail" and isinstance(out.get("message"), str) and len(out["message"]) > MAIL_MESSAGE_KEEP:
+    # Round r1219, item 5 (USB r1 and r2 logged a cut that saved about 205 of 1,630 characters): only where the
+    # message is at least MAIL_MESSAGE_CUT_FROM long, so a cut saves most of it.
+    if analysis == "mail" and isinstance(out.get("message"), str) and len(out["message"]) > MAIL_MESSAGE_CUT_FROM:
         out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE

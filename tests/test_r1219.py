@@ -80,3 +80,31 @@ def test_a_drive_job_counts_its_files_with_a_checksum():
     assert {"flag": "drive_files_with_checksum", "count": 2} in flags
     assert srv.FLAG_NOTES["drive_files_with_checksum"] == srv.DRIVE_CHECKSUM_FILES_NOTE
     assert "checksum (MD5)" in srv.NEXT_WHY["google-drive-shadow"]
+
+
+# -- item 5: a mail message is cut only where the cut saves most of it ---------------------------------------------
+
+async def test_a_mail_message_a_little_long_is_kept_whole(monkeypatch):
+    from test_round25 import _done
+    from test_r1216 import _job
+    _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"])
+    medium = "; ".join(f"/x/{i}/Inbox.dbx: 2 message(s)" for i in range(60))  # about 1,600 characters
+    assert srv.MAIL_MESSAGE_KEEP < len(medium) <= srv.MAIL_MESSAGE_CUT_FROM
+    out = await srv._finished({**_done("mail"), "message": medium})
+    assert out["message"] == medium and "message_cut" not in out
+    long = "; ".join(f"/x/{i}/Inbox.dbx: 2 message(s)" for i in range(200))
+    assert len(long) > srv.MAIL_MESSAGE_CUT_FROM
+    assert (await srv._finished({**_done("mail"), "message": long}))["message_cut"] == len(long)
+
+
+# -- item 11: a page's repeated utc_offsets given once ----------------------------------------------------------------
+
+def test_repeated_utc_offsets_are_given_once():
+    same = {"btime": 240, "mtime": 240, "atime": 240}
+    shaped = [{"path": "/a", "utc_offsets": same}, {"path": "/b", "utc_offsets": dict(same)},
+              {"path": "/c", "utc_offsets": {"btime": 0, "mtime": 0, "atime": 0}}, {"path": "/d"}]
+    out = srv._fold_offsets(shaped)
+    assert out[0]["utc_offsets"] == same and out[1]["utc_offsets"] == srv.OFFSETS_SAME
+    assert out[2]["utc_offsets"] == {"btime": 0, "mtime": 0, "atime": 0} and "utc_offsets" not in out[3]
+    page = srv._entries_as_table({"entries": out}, False)
+    assert page["utc_offsets_folded"] == 1 and page["utc_offsets_folded_note"] == srv.OFFSETS_FOLDED_NOTE

@@ -4734,6 +4734,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     out of its own columns, and never ran the copy's job). (8) A job finished after the last cdexp_flagged call gives
     its own flags inline beside flagged_since (`flags_here`, `flags_here_notes`): 4 of 5 runs given flagged_since wrote
     without calling cdexp_flagged again. 3 mutants, all killed.
+  - (5) A mail job's message is cut only past MAIL_MESSAGE_CUT_FROM (three times MAIL_MESSAGE_KEEP), so a cut saves
+    most of it (USB r1 and r2 logged one that saved about 205 of 1,630 characters). (11) ls and find give a page's
+    utc_offsets once: an entry whose offsets equal the first entry's that has them carries OFFSETS_SAME ("[same as
+    first]", short so the fold saves bytes), counted in utc_offsets_folded (`_fold_offsets`, before the page is fitted;
+    USB 3/3: exFAT pages stopped at 130 of 147 entries). 4 mutants, all killed.
 - **Names shown to people (owner decision, 2026-12-14, from Windows x64's Unicode check of the 20261214b pair;
   `tests/test_display.py`; 13 mutants, all killed).** A name holding a character a person cannot see or that changes how
   text reads (U+202E, U+200B, U+FEFF, a newline) showed as another name ("invoice<RLO>txt.exe" as "invoiceexe.txt").
