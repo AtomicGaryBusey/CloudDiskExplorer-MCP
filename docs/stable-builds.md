@@ -105,6 +105,10 @@ Windows 11 x64 (the owner's OK there, about 22:37 PST 2026-12-18): both tags goo
 first call (no /mcp); server_info mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty false} and cdexp
 0feb6a51, dirty false; doctor 23 ok, 2 missing, exit 0; `claude mcp get` Connected; an export verified, 1 of 1 (its
 purpose text named mcp-stable-20261218 by a slip in that host's check script, since fixed).
+Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no lock change; cdexp 0.1.1.dev0+g0feb6a51, both
+checkouts clean; doctor 25 ok, 0 missing, 0 warnings; one server process after a restart by pkill; server_info cdexp
+0feb6a51 and mcp_server {tag mcp-stable-20261218b, commit d6402814, dirty false}; an export from the ext4 fixture
+verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261218: 4d5836a (named 2026-12-18, tag object f3ae9e77)
 
