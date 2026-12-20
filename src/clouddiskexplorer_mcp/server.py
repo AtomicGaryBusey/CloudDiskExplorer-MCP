@@ -6687,11 +6687,46 @@ async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any])
         return {}
     job_id, status = done[-1][0], done[-1][5]
     folder = "/" + path.strip("/") if path.strip("/") else "/"
-    return {"read_instead": {"tool": "cdexp_job_results",
+    joined = await _ext_slack_joined(job_id, rows) if status == "done" else {}
+    return {**joined, "read_instead": {"tool": "cdexp_job_results",
                              "arguments": {"job_id": job_id, "where": {"parent_dir": {"eq": folder}},
                                            "columns": EXT_SLACK_COLUMNS},
                              "why": EXT_SLACK_WHY.format(job_id=job_id)
                              + (READ_INSTEAD_RUNNING if status == "running" else "")}}
+
+
+# r1221 4b item 4 (Linux r1 item 5: "ls joined the ext-deleted rows inline when that job exists"): where ext-deleted is
+# done here on the volume, its rows for the inodes this page's slack names give (ext_recovery.inode, a number) are read
+# in one where (inode in them) and given by inode, a few columns each, text cut: evidence, under the page's _untrusted.
+EXT_JOINED_MAX = 50
+EXT_JOINED_COLUMNS = ("deleted", "likely_name", "likely_basis", "earlier_name", "earlier_name_basis", "kind", "uid")
+EXT_JOINED_NOTE = ("ext_deleted_rows: ext-deleted's rows (job {job_id}) for the inodes these deleted names give, by "
+                   "inode: when it was deleted and the name it most likely had (likely_name, with its basis), and the "
+                   "inode's earlier file where it had one; several rows of one inode are its files over time")
+
+
+async def _ext_slack_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
+    inodes = []
+    for row in rows:
+        recovery = row.get("ext_recovery") if isinstance(row, dict) else None
+        inode = recovery.get("inode") if isinstance(recovery, dict) else None
+        if isinstance(inode, int) and not isinstance(inode, bool) and inode > 0 and inode not in inodes:
+            inodes.append(inode)
+    if not inodes:
+        return {}
+    try:
+        page = await cdexp_job_results(job_id=job_id, where={"inode": {"in": inodes[:EXT_JOINED_MAX]}},
+                                       columns=["inode", *EXT_JOINED_COLUMNS], limit=EXT_JOINED_MAX)
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+    found: dict[str, list[dict[str, Any]]] = {}
+    for item in page.get("rows") or []:
+        if isinstance(item, dict) and isinstance(item.get("inode"), (int, str)):
+            found.setdefault(str(item["inode"]), []).append(
+                {k: (v[:200] if isinstance(v, str) else v) for k, v in item.items() if k in EXT_JOINED_COLUMNS})
+    if not found:
+        return {}
+    return {"ext_deleted_rows": found, "ext_deleted_rows_note": EXT_JOINED_NOTE.format(job_id=job_id)}
 
 
 def _literal_part(pattern: str) -> str:

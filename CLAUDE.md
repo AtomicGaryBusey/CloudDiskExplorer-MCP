@@ -4956,6 +4956,12 @@ before relying on it. When it was created, it matched an independent `ast` count
 - ext-deleted's help leads with its after and before options and that deleted is to the whole second (r1221 4b item 4,
   Linux r3: a window of deletions was filtered with where after a whole run; the options were named 2,600 characters
   in). 1 mutant, killed.
+- ls of ext slack names joins a done ext-deleted job of this server on the volume (r1221 4b item 4, Linux r1 item 5):
+  its rows for the inodes the page's names give (ext_recovery.inode, integers only) are read in one where (inode in
+  them, at most EXT_JOINED_MAX 50) and given as `ext_deleted_rows` by inode (deleted, likely_name and basis,
+  earlier_name and basis, kind, uid; text cut to 200) with EXT_JOINED_NOTE, beside the read_instead; not for a job still
+  running, and an error gives nothing. cdexp's Linux accounts' packages_by_name and home_exists pass through. 5
+  mutants, all killed after two got cases (a running job's rows, a boolean inode).
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

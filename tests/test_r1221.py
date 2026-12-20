@@ -607,3 +607,48 @@ def test_shadow_made_reads_shadows_else_the_notes():
 def test_ext_deleted_help_leads_with_its_time_options():
     help_ = srv.ANALYSIS_HELP["ext-deleted"]
     assert help_.index("give options after and before") < 200 and "whole second" in help_
+
+
+# -- r1221 4b item 4 (Linux r1 item 5): ls's slack names joined with a done ext-deleted job's rows ----------------------
+
+async def test_slack_names_carry_the_done_ext_deleted_rows_of_their_inodes(monkeypatch):
+    from test_r1212 import SHARED, OWN, _ext_runs
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
+    asked = []
+
+    async def results(**kw):
+        asked.append(kw)
+        return {"rows": [{"inode": 1177373, "deleted": "2019-10-05T11:00:00Z", "likely_name": "x" * 300,
+                          "likely_basis": "live-before-deletion", "kind": "file", "uid": 0, "names": "dropped"}]}
+
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    out = await srv._ext_slack_pointer("web", "root", "/tmp", [OWN, SHARED])
+    assert asked[0]["where"] == {"inode": {"in": [9, 1177373]}} and asked[0]["job_id"] == "1-3"
+    row = out["ext_deleted_rows"]["1177373"][0]
+    assert row["deleted"] == "2019-10-05T11:00:00Z" and len(row["likely_name"]) == 200 and "names" not in row
+    assert out["ext_deleted_rows_note"] == srv.EXT_JOINED_NOTE.format(job_id="1-3") and "read_instead" in out
+
+
+async def test_no_join_for_a_running_job_or_on_an_error(monkeypatch):
+    from test_r1212 import SHARED, _ext_runs
+    asked = []
+
+    async def results(**kw):
+        asked.append(kw)
+        return {"rows": [{"inode": 1177373, "deleted": "t"}]}
+
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "running")])
+    assert "ext_deleted_rows" not in await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED]) and not asked
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
+    flagged = {**SHARED, "ext_recovery": {**SHARED["ext_recovery"], "inode": True}}
+    await srv._ext_slack_pointer("web", "root", "/tmp", [flagged])
+    assert not asked  # a boolean is no inode: nothing to read
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
+
+    async def fails(**kw):
+        raise srv.ToolError("gone")
+
+    monkeypatch.setattr(srv, "cdexp_job_results", fails)
+    out = await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
+    assert "ext_deleted_rows" not in out and "read_instead" in out
