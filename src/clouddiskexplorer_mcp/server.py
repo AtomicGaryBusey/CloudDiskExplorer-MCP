@@ -2663,6 +2663,10 @@ def _heaviest_field(page: list[Any] | None) -> tuple[str, int, int] | None:
     return field, round(100 * heavy / whole), int(len(entries) * whole / (whole - heavy))
 
 
+FIND_BY_FOLDER_SENTENCE = ("; the same find with by_folder: true counts the matches (and their bytes) in each folder "
+                           "below under first, in one short page, to choose which folder to list")
+
+
 def _budget_stop(shown: int, asked: int, table: bool = False, page: list[Any] | None = None) -> dict[str, Any]:
     """stopped and its note where a page of entries holds fewer than were asked for and available; {} otherwise."""
     if shown >= asked:
@@ -7028,7 +7032,10 @@ async def cdexp_find(
     if count_only:
         return result
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
-    result.update(_budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page))  # r1113, 3
+    stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page)  # r1113, item 3
+    if stop and offset == 0:  # round r1223, item 10 (HC r3 #39: 266 of 300 entries, a folder summary wanted first)
+        stop["stopped_note"] += FIND_BY_FOLDER_SENTENCE
+    result.update(stop)
     result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88

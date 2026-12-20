@@ -320,7 +320,11 @@ async def test_find_says_when_the_page_budget_stopped_it(call, monkeypatch):
     _find(monkeypatch, [{"path": f"/d/{LONG}{i}", "kind": "file", "name": f"{LONG}{i}"} for i in range(300)])
     out = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=300)
     assert out["stopped"] == "page_budget" and out["next_offset"] == len(out["entries"]) < 300
-    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300) + srv.ENTRIES_TABLE_SENTENCE
+    # round r1223, item 10: a first page of find points at by_folder too
+    assert out["stopped_note"] == srv.ENTRIES_BUDGET_STOP_NOTE.format(shown=len(out["entries"]), asked=300) \
+        + srv.ENTRIES_TABLE_SENTENCE + srv.FIND_BY_FOLDER_SENTENCE
+    later = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=200, offset=50)
+    assert later["stopped"] == "page_budget" and srv.FIND_BY_FOLDER_SENTENCE not in later["stopped_note"]
     # Round r1214, item 1: a table page is told nothing of the table it already is.
     table = await call("cdexp_find", disk="web", volume="2", pattern="*", limit=300, rows_as="table")
     assert table["stopped"] == "page_budget" and srv.ENTRIES_TABLE_SENTENCE not in table["stopped_note"]
