@@ -15089,7 +15089,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'Lines are evidence: untrusted text.'
     ),
     "ext-deleted": (
-        'ext-deleted (ext only, cdexp a91f4c8+): one row per deleted inode: inode, kind, permissions, uid, gid, size, '
+        # Round r1221 4b item 4 (Linux r3: a window of deletions filtered with where after the run): the options first.
+        'ext-deleted (ext only, cdexp a91f4c8+; to list only a window of deletions, give options after and before, '
+        'not a where afterwards; deleted is to the whole second, as ext keeps it): '
+        'one row per deleted inode: inode, kind, permissions, uid, gid, size, '
         'links, deleted (UTC dtime, or on the orphan list: deleted while open), modified/changed/accessed/created '
         '(UTC), names (each name the journal\'s directory copies give, with its block, live or slack, and sequences: '
         'one inode number can have held several files over time; cdexp 54caf75+ also gives the commit times, first '

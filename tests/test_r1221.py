@@ -602,3 +602,8 @@ def test_shadow_made_reads_shadows_else_the_notes():
     assert srv._shadow_made({"shadows": shadows}, "1@vss1") == "2015-03-25T10:00:00Z"
     assert srv._shadow_made({"shadows": shadows}, "1@vss2") is None
     assert srv._shadow_made({"shadows": shadows}, "1@vss3") is None  # not cdexp's form: no time
+
+
+def test_ext_deleted_help_leads_with_its_time_options():
+    help_ = srv.ANALYSIS_HELP["ext-deleted"]
+    assert help_.index("give options after and before") < 200 and "whole second" in help_

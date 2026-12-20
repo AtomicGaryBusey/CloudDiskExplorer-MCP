@@ -4953,6 +4953,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   made only in cdexp's UTC form; `_shadow_made`), else GDRIVE_GONE_MARKS and the hint's tail in the notes. With it,
   every note this server matched by its words (the list sent to CDE) has a field read first; the words stay for an
   older cdexp. 4 mutants, all killed after one got a case (a live file no longer SQLite).
+- ext-deleted's help leads with its after and before options and that deleted is to the whole second (r1221 4b item 4,
+  Linux r3: a window of deletions was filtered with where after a whole run; the options were named 2,600 characters
+  in). 1 mutant, killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
