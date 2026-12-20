@@ -568,3 +568,14 @@ async def test_clean_unmount_decides_whether_free_bytes_may_lag(monkeypatch):
     assert await srv._ext_free_bytes("d", "0") == (10, False)  # the field wins over the note
     answers.append({"fields": {"free_bytes": 10}, "notes": [srv.EXT_FREE_LAG_MARK + "."]})
     assert await srv._ext_free_bytes("d", "0") == (10, True)  # an older cdexp: the note
+
+
+# -- cdexp after 1872f0db (item 6 of the fields asked): evtx ranges rows' doubt -----------------------------------------
+
+def test_a_ranges_rows_doubt_field_decides():
+    mark = srv.RANGES_DOUBT_MARKS[0]
+    assert srv._ranges_doubt({"doubt": "cut_short", "note": None}) is True
+    assert srv._ranges_doubt({"doubt": None, "note": f"x {mark}"}) is False  # the field wins over the note
+    assert srv._ranges_doubt({"doubt": 3}) is True  # not cdexp's form: a doubt
+    assert srv._ranges_doubt({"note": f"x {mark}"}) is True  # an older cdexp: the note
+    assert srv._ranges_doubt({"note": None}) is False

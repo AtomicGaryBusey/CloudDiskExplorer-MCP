@@ -5541,7 +5541,11 @@ RANGES_DOUBT_MARKS = ("the file is cut short", "have no record header where thei
 
 
 def _ranges_doubt(row: dict[str, Any]) -> bool:
-    """Whether a ranges row's note says its record numbers may not be the log's (RANGES_DOUBT_MARKS)."""
+    """Whether a ranges row's note says its record numbers may not be the log's (RANGES_DOUBT_MARKS). cdexp's own
+    doubt field where the row has one (after 1872f0db; item 6 of the fields asked of CDE): null for none, anything else
+    a doubt (fail closed)."""
+    if "doubt" in row:
+        return row["doubt"] is not None
     note = row.get("note")
     return note is not None and (not isinstance(note, str) or any(mark in note for mark in RANGES_DOUBT_MARKS))
 
