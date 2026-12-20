@@ -179,7 +179,19 @@ async def test_cdexps_new_continuation_form_is_counted(call, monkeypatch):
     _generation(monkeypatch)
     assert (await call("cdexp_job_results", job_id="1-1", columns=["line"]))["continued_left_out"] == 1
     page = await call("cdexp_job_results", job_id="1-1", columns=["time"])
-    assert page["columns_added"] == ["time_from", "time_after"]
+    assert page["columns_added"] == ["time_from", "time_after"]  # a job without time_before: the two it has
+
+
+async def test_a_continuations_time_brings_time_before_too(call, monkeypatch):
+    # cdexp fd2d0e39 (r1221 Linux r2 item 3): the interval's end, the line after's time
+    from test_round28 import _generation
+    rows = [{"time": None, "time_after": "2015-01-01T09:41:58Z", "time_before": "2015-01-01T11:17:48Z",
+             "time_from": "none of its own", "kind": "line", "line": "x"}]
+    _job(monkeypatch, rows, "text-logs", ["text-logs"])
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1", columns=["time"])
+    assert page["columns_added"] == ["time_from", "time_after", "time_before"]
+    assert page["rows"][0]["time_before"] == "2015-01-01T11:17:48Z"
 
 
 # -- item 2: max_cell_chars per column ------------------------------------------------------------------------------

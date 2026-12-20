@@ -19244,7 +19244,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
              "orphan": ("orphan_basis",)},
     # Round r1110c, item 4: in 3 of 3 Linux runs the continuation lines carrying the exploit showed the line before
     # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
-    "text-logs": {"time": ("time_from", "time_after")},  # time_after: cdexp 213ae35e's continuation time
+    # time_after and time_before (cdexp 213ae35e, fd2d0e39): a continuation line's lines before and after, its interval
+    "text-logs": {"time": ("time_from", "time_after", "time_before")},
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
     # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
