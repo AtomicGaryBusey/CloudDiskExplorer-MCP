@@ -115,9 +115,8 @@ async def test_the_launched_sentence_gives_at_least_the_prefetch_time(call, monk
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind="prefetch")
     text = str(refused.value)
-    when = srv._prefetch_when("meta", 300, "0")
-    assert srv.PREFETCH_LAUNCHED_COST.format(when=when) in text and "without this cost" not in text
-    assert when == "15 minutes"  # 300 files at the network's 3 s a file
+    # Round r1222, item 6: launched reads each .pf's header; prefetch's time is not given as its own.
+    assert srv.PREFETCH_LAUNCHED_COST in text and "without this cost" not in text and "at least" not in text
 
 
 async def test_a_running_launched_job_says_its_rows_come_at_the_end(call, monkeypatch):
@@ -284,3 +283,120 @@ async def test_rows_with_no_owner_at_one_deletion_time_do_not_break_the_counts(m
             {"uid": 107, "parent_dir": "/tmp", "deleted": "2019-04-02T00:00:00Z"}]
     out = await srv._row_counts("1-50", "ext-deleted", rows, 3)
     assert out["ext_rows_mostly"]["uid"]["value"] == "107"
+
+
+# -- round r1222, item 1: typed installs by command, first and last past the cap ----------------------------------------
+
+async def test_typed_installs_are_one_entry_a_command_and_keep_the_last_ones(monkeypatch):
+    await _gen(monkeypatch)
+    mark = srv.TYPED_INSTALLS_MARK
+    rows = [{"time": f"2016-04-03T10:{i // 60:02d}:{i % 60:02d}Z", "action": "install", "package": f"dep{j}",
+             "version": "1", "commandline": f"apt-get install tool{i}", "note": mark}
+            for i in range(60) for j in range(2)]
+    rows.append({"time": "2016-05-04T12:00:00Z", "action": "install", "package": "eggdrop", "version": "1.6",
+                 "commandline": "apt-get install eggdrop", "note": mark})
+    out = await srv._row_counts("1-60", "packages", rows, len(rows))
+    listed = out["typed_installs"]
+    assert len(listed) == srv.TYPED_INSTALLS_SHOWN and out["typed_installs_left_out"] == 61 - srv.TYPED_INSTALLS_SHOWN
+    assert listed[0] == {"time": "2016-04-03T10:00:00Z", "action": "install", "commandline": "apt-get install tool0",
+                         "packages": "dep0 1, dep1 1"}
+    assert listed[-1]["commandline"] == "apt-get install eggdrop"  # the last command, past the cap, is kept
+    assert "typed_installs_left_out" in srv.ROW_COUNTS_TOP
+
+
+# -- round r1222, item 3: renames that changed a file's extension, counted apart --------------------------------------
+
+async def test_renames_to_another_extension_are_counted_with_a_where_on_their_files(monkeypatch):
+    import json
+    await _gen(monkeypatch)
+    rows = [{"file": 5001, "names": json.dumps(["design_concept.docx", "space_and_earth.mp4"])},
+            {"file": "5002", "names": json.dumps(["a.txt", "b.TXT"])},  # the same extension, folded
+            {"file": 5003, "names": json.dumps(["only.doc"])},
+            {"file": True, "names": json.dumps(["x.doc", "x.mp4"])},  # no file reference
+            {"file": 5004, "names": json.dumps(["report", "report.pdf"])}]
+    out = await srv._row_counts("1-70", "journal", rows, len(rows))
+    assert out["renamed_type_changed"] == 2 and out["renamed_type_changed_note"] == srv.RENAMED_TYPE_NOTE
+    assert out["renamed_type_where"] == {"file": {"in": ["5001", "5004"]}}
+    assert out["renamed_lifecycles"] == 4
+    top = srv.ROW_COUNTS_TOP
+    assert top.index("renamed_type_changed") < top.index("renamed_lifecycles")
+    tests = srv._where_tests(out["renamed_type_where"])
+    assert [r["file"] for r in rows if srv._passes(srv._cell(r, "file"), tests["file"])] == [5001, 5004]
+
+
+# -- round r1222, item 4: the writers note once a page, with the entries it applies to ---------------------------------
+
+def test_the_writers_note_is_given_once_a_page_with_its_entries():
+    shaped = [{"path": "/a", "time_writers_note": srv.TIME_WRITERS_SAID}, {"path": "/b"},
+              {"path": "/c", "time_writers_note": srv.TIME_WRITERS_SAID},
+              {"path": "/d", "time_writers_note": srv.TIME_WRITERS_NOTE}]
+    fitted = srv._fit_entries(shaped, False)
+    assert all("time_writers_note" not in e for e in fitted)
+    page = srv._entries_as_table({"entries": fitted}, False)
+    assert page["time_writers"] == [{"note": srv.TIME_WRITERS_SAID, "entries": [0, 2]},
+                                    {"note": srv.TIME_WRITERS_NOTE, "entries": [3]}]
+    none = srv._entries_as_table({"entries": srv._fit_entries([{"path": "/x"}], False)}, False)
+    assert "time_writers" not in none
+
+
+# -- round r1222, item 5: the mail status drops cdexp's numbered store list before any cut -----------------------------
+
+def test_the_numbered_store_list_is_replaced_by_its_count():
+    head = ("stores by number (per_store's index; name a message N#IDENTIFIER), in /Docs/Identities/{X}/Outlook "
+            "Express (per_store_folder)")
+    stores = "; ".join(f"{i} = group{i}.dbx" for i in range(1, 28))
+    message = f"2035 row(s). {head}: {stores}; not read here: an agent; 27 mail store(s), 2035 message(s)"
+    out, n = srv._drop_store_numbers(message)
+    assert n == 27 and "group5.dbx" not in out and out.endswith("not read here: an agent; 27 mail store(s), 2035 message(s)")
+    assert f"{head}: 27 store(s), each named in per_store on the first results page; " in out
+    assert srv._drop_store_numbers("3 row(s). 1 mail store(s)") == ("3 row(s). 1 mail store(s)", 0)
+
+
+async def test_the_status_message_keeps_the_jobs_notes(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job
+    head = "stores by number (per_store's index; name a message N#IDENTIFIER), in /D (per_store_folder)"
+    stores = "; ".join(f"{i} = " + "g" * 150 + f"{i}.dbx" for i in range(1, 28))
+    message = f"2035 row(s). {head}: {stores}; times are UTC"
+    _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"])
+    out = await srv._finished({**_done("mail"), "message": message})
+    assert out["message_stores_listed"] == 27 and "message_cut" not in out and out["message"].endswith("times are UTC")
+
+
+# -- round r1222, items 10 and 11 ----------------------------------------------------------------------------------
+
+async def test_server_info_says_whether_carving_is_on_and_an_export_root_is_set(call, monkeypatch):
+    monkeypatch.delenv(srv.CARVE_ENV, raising=False)
+    monkeypatch.delenv(srv.export.ROOT_ENV, raising=False)
+    out = await call("cdexp_server_info")
+    assert out["carving"] == "off" and out["export_root_set"] is False
+    monkeypatch.setenv(srv.CARVE_ENV, "1")
+    monkeypatch.setenv(srv.export.ROOT_ENV, "/tmp/x")
+    out = await call("cdexp_server_info")
+    assert out["carving"] == "on" and out["export_root_set"] is True
+
+
+def test_no_flagged_since_for_a_job_of_no_rows(monkeypatch):
+    monkeypatch.setattr(srv, "_flagged_seen", {1: set()})
+    job = {"id": "1-5", "kind": "analysis", "status": "done", "result": {"rows": 0}}
+    assert srv._flagged_since(job) == {}
+    assert srv._flagged_since({**job, "result": {"rows": 3}})["flagged_since"] is True
+
+
+async def test_no_not_applied_note_where_reading_again_changed_nothing(call, monkeypatch):
+    from test_leftovers1112 import ARGS, NOT_APPLIED, _features, _registry
+
+    async def same(*a, **k):
+        return {"out_of_sequence_differs": False}
+
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    _registry(monkeypatch, [], None, {"format": "new", "applied": 0, "out_of_sequence": False, "notes": [NOT_APPLIED]})
+    monkeypatch.setattr(srv, "_out_of_sequence_compared", same)
+    out = await call("cdexp_registry", **ARGS)
+    assert out["out_of_sequence_differs"] is False and "not_applied_note" not in out
+
+    async def differs(*a, **k):
+        return {"out_of_sequence_differs": True}
+
+    monkeypatch.setattr(srv, "_out_of_sequence_compared", differs)
+    assert (await call("cdexp_registry", **ARGS))["not_applied_note"] == srv.REG_NOT_APPLIED_SHORT

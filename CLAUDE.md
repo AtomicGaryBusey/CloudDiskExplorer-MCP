@@ -4884,6 +4884,28 @@ before relying on it. When it was created, it matched an independent `ast` count
   time, one with no uid or folder (None), compared None with text (TypeError). Sorted by deletion time alone now;
   reproduced first, then a test (two rows at one time, one with neither). 1 mutant, killed. It is in mcp-stable-20261219b,
   which the fleet runs: the next pair carries the fix.
+- **Round r1222 (2026-12-19)** (the deployed pair: mcp-stable-20261219b, 89c0e71, with cdexp stable-20261219b, f5510c3e,
+  from `cdexp-pin/f5510c3e` with its readers, a detached worktree at the tag, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1222/`): asked 98.1% (25/26/25.5; r1221 98.7%), 24 of 26 at 3/3 (row 25, eggdrop,
+  2/3: past typed_installs' cap, which also undoes r1221's credit for it; row 4, a rename to .mp4 among 176, 2.5), row 23
+  back to 3/3 with forward_jumps; unasked 1.83, 0 leaks, 0 invented facts, 0 hash slips, next_calls 50 of 68, 33.3
+  minutes a set (no launched run: the r1221 cost words deterred it). The owner picked (by pop-up) a stable soon after
+  these, and every group of 4a (`tests/test_r1221.py`; 14 mutants: 13 killed, 1 equivalent whose dead check was removed):
+  - (2) The regression above.
+  - (1) typed_installs is one entry per typed command (time, action, command line, its packages joined; `_typed_groups`),
+    past TYPED_INSTALLS_SHOWN the first and the last halves, with `typed_installs_left_out`.
+  - (3) A journal's lifecycles renamed to another extension (names' last suffix, folded) are counted apart,
+    `renamed_type_changed`, leading, with `renamed_type_where` (where file in their file references: numbers only).
+  - (4) time_writers_note is taken off each entry before a page is fitted and given once at its top, `time_writers`
+    ({note, entries: places on the page}) (USB 3/3 lost 5 of 147 entries to it).
+  - (5) The mail status replaces cdexp's numbered store list with its count (`_drop_store_numbers`,
+    message_stores_listed), then cuts; HC's real message went from 1,479 characters to 665.
+  - (6) The prefetch refusal's launched sentence gives no time (it reads each .pf's header, 23-26 s where it ran);
+    `_prefetch_when` removed. (10) cdexp_server_info gives `carving` (on/off) and `export_root_set`. (11) A registry
+    read whose re-read found no difference drops not_applied_note; no flagged_since for a job of no rows.
+  - Not done: (7) doc-meta's option types (already named, r1215); (8) sizing an into_images diff's contents under
+    hash_max_size; (9) clock summaries left out of where pages once given; the rest of (11) (lnk path's nearest names,
+    columns_only with a where's count, ls full's carved fold, from_owner in where_values_seen, count_only with recovered).
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

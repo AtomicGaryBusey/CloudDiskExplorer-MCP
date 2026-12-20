@@ -441,7 +441,8 @@ async def test_a_date_only_bound_says_how_it_compares(call, monkeypatch):
 
 def test_a_journal_counts_its_renamed_lifecycles():
     rows = [{"names": '["a.doc", "b.doc"]'}, {"names": '["c.doc"]'}, {"names": "x | y"}, {"names": None}]
-    assert srv.ROW_COUNTERS["journal"](rows) == {"renamed_lifecycles": 1}
+    # Round r1222, item 3 adds the extension-change set (none here: a.doc to b.doc keeps .doc).
+    assert srv.ROW_COUNTERS["journal"](rows) == {"renamed_lifecycles": 1, "renamed_type_changed": set()}
     assert srv.ROW_COUNT_NOTES["renamed_lifecycles"] == srv.RENAMED_LIFECYCLES_NOTE
     assert "renamed_lifecycles" in srv.ROW_COUNTS_TOP
     test = srv.WhereTest(**{"contains": srv.RENAMED_LIFECYCLES_WHERE["names"]["contains"]})

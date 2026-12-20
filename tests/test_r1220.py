@@ -72,8 +72,9 @@ async def test_a_packages_job_lists_its_typed_installs(call, monkeypatch):
              "commandline": None, "note": "from the installer"}]
     job26(monkeypatch, rows, "packages", ["packages"], FsVolume("ext4"), summary={"installs_by_hand": 1})
     out = await srv._row_counts("1-1", "packages", rows, 2)
-    assert out["typed_installs"] == [{"time": "2019-10-05T10:00:00Z", "action": "install", "package": "irc-bot",
-                                      "version": "1.0", "commandline": "apt-get install irc-bot"}]
+    # Round r1222, item 1: one entry per typed command, its packages joined.
+    assert out["typed_installs"] == [{"time": "2019-10-05T10:00:00Z", "action": "install",
+                                      "commandline": "apt-get install irc-bot", "packages": "irc-bot 1.0"}]
     assert out["typed_installs_note"] == srv.TYPED_INSTALLS_NOTE and "typed_installs" in srv.ROW_COUNTS_TOP
 
 

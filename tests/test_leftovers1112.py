@@ -259,9 +259,13 @@ async def test_the_plain_reading_says_what_out_of_sequence_would_change(call, mo
     _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
     _registry(monkeypatch, [], None, {"format": "new", "applied": 0, "out_of_sequence": False, "notes": notes})
     out = await call("cdexp_registry", **ARGS)
-    # Round r1204, item 4: where the key was read again and compared, the note is the short one.
-    expected = srv.REG_NOT_APPLIED_SHORT if "out_of_sequence_differs" in out else srv.REG_NOT_APPLIED_NOTE
-    assert (out.get("not_applied_note") == expected) is noted
+    # Round r1204, item 4: where the key was read again and compared, the note is the short one; round r1222, item
+    # 11: where the comparison found no difference, none.
+    if out.get("out_of_sequence_differs") is False:
+        assert "not_applied_note" not in out
+    else:
+        expected = srv.REG_NOT_APPLIED_SHORT if "out_of_sequence_differs" in out else srv.REG_NOT_APPLIED_NOTE
+        assert (out.get("not_applied_note") == expected) is noted
     assert "out_of_sequence: true" in srv.REG_NOT_APPLIED_NOTE
 
 

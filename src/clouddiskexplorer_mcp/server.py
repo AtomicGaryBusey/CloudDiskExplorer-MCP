@@ -1527,6 +1527,9 @@ async def cdexp_server_info() -> dict[str, Any]:
     if isinstance(features, list) and CASE_FEATURE in features:
         out.update(await _case_open(features))
     out["mcp_server"] = await _mcp_server_build()
+    # Round r1222, item 10 (DL 3/3 met carving off only on use): what this server allows, said before any call.
+    out["carving"] = "on" if os.environ.get(CARVE_ENV, "").strip() == "1" else "off"
+    out["export_root_set"] = bool(os.environ.get(export.ROOT_ENV, "").strip())
     return out
 
 
@@ -2705,6 +2708,22 @@ OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets are 
 
 # Round r1221, item 8: the value folded by this call's last _fold_offsets, given once beside the count.
 _offsets_folded: contextvars.ContextVar[Any] = contextvars.ContextVar("offsets_folded", default=None)
+# Round r1222, item 4 (USB 3/3: 142 of 147 entries a page, all 147 in r1221): each entry's time_writers_note is taken
+# off it before the page is fitted, and given once at the page's top with the places of the entries it applies to.
+_writers_folded: contextvars.ContextVar[Any] = contextvars.ContextVar("writers_folded", default=None)
+
+
+def _fold_writers(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    notes: dict[str, list[int]] = {}
+    out = []
+    for place, entry in enumerate(shaped):
+        note = entry.get("time_writers_note") if isinstance(entry, dict) else None
+        if isinstance(note, str):
+            notes.setdefault(note, []).append(place)
+            entry = {k: v for k, v in entry.items() if k != "time_writers_note"}
+        out.append(entry)
+    _writers_folded.set(notes or None)
+    return out
 
 
 def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2752,7 +2771,7 @@ def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
     """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
-    shaped = _fold_offsets(_fold_carved(shaped))  # _fit and _table_fit count names' escaped forms (review of 21b8ec0)
+    shaped = _fold_writers(_fold_offsets(_fold_carved(shaped)))  # _fit and _table_fit count names' escaped forms
     fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
     return shaped[:fit] if fit else _fit(shaped)
 
@@ -2772,6 +2791,12 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
         common = _offsets_folded.get()
         out = {**out, "utc_offsets_folded": same, **({"utc_offsets_common": common} if common else {}),
                "utc_offsets_folded_note": OFFSETS_FOLDED_NOTE}
+    writers = _writers_folded.get()
+    if writers and isinstance(entries, list):  # round r1222, item 4: once, with the entries shown it applies to
+        shown = [{"note": note, "entries": [p for p in places if p < len(entries)]} for note, places in writers.items()]
+        shown = [w for w in shown if w["entries"]]
+        if shown:
+            out = {**out, "time_writers": shown}
     if not table or not isinstance(entries, list) or not entries:
         return out
     if len(entries) == 1 and "oversized" in entries[0]:
@@ -12737,7 +12762,9 @@ async def cdexp_registry(
     elif not out_of_sequence and _logs_not_applied(replay):
         out["not_applied_note"] = REG_NOT_APPLIED_NOTE
         out.update(await _out_of_sequence_compared(disk, volume, params, data))  # round r1203, item 4
-        if "out_of_sequence_differs" in out:  # round r1204, item 4: the comparison answers the long note's question
+        if out.get("out_of_sequence_differs") is False:  # round r1222, item 11: the comparison found nothing
+            out.pop("not_applied_note", None)
+        elif "out_of_sequence_differs" in out:  # round r1204, item 4: the comparison answers the long note's question
             out["not_applied_note"] = REG_NOT_APPLIED_SHORT
     parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     if any(n == "explorer" and parts[i + 1:i + 2] and parts[i + 1] in EXPLORER_LISTS for i, n in enumerate(parts)):
@@ -17091,7 +17118,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         count = await _prefetch_files(disk, volume)
         if count is None or count <= PREFETCH_MANY:
             return None
-        launched = (PREFETCH_LAUNCHED + PREFETCH_LAUNCHED_COST.format(when=_prefetch_when(disk, count, volume))
+        launched = (PREFETCH_LAUNCHED + PREFETCH_LAUNCHED_COST
                     + PREFETCH_LAUNCHED_CALL.format(json.dumps(
             {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "launched"}},
             ensure_ascii=True))) if await _declared(LAUNCHED_FEATURE) else ""  # round r1217, item 5: the call itself
@@ -17172,7 +17199,10 @@ PREFETCH_LAUNCHED = (" Where run times and counts are what matters, cdexp_run_an
                      "Amcache and jump lists.")
 # Round r1221, item 6 (W10 3/3: launched took 551-700 s after this sentence said "without this cost"): it reads every
 # .pf too, so its time is at least the Prefetch estimate; its rows come only once every source is read.
-PREFETCH_LAUNCHED_COST = " It reads each .pf as well, so it takes at least {when} here too, and gives its rows at the end."
+# Round r1222, item 6 (W10 3/3 declined launched for "about 12 minutes"; alone it took 23-26 s): launched reads each
+# .pf's header, not the whole decompressed file, so prefetch's time is not its own; said without a figure.
+PREFETCH_LAUNCHED_COST = (" It reads each .pf's header as part of that, usually far quicker than this prefetch (not "
+                          "measured here), and gives its rows at the end.")
 LAUNCHED_ROWS_LATE_NOTE = ("rows_note: launched joins every source before it gives a row, so this job has none until it "
                            "is done; follow it with cdexp_job_status")
 PREFETCH_LAUNCHED_CALL = " That call: {}."
@@ -17211,11 +17241,6 @@ def _keep_prefetch_pace(job: dict[str, Any], total: Any, summary: Any, waits_kno
 
 PREFETCH_TINY = 0.1  # seconds a file below which the time is given as "under 0.1 s" (it would show as 0.0)
 LNK_ALL_LONG = PREFETCH_MANY * PREFETCH_FILE_SECONDS  # seconds of lnk all past which it is refused (above)
-
-
-def _prefetch_when(disk: str, count: int, volume: str | None = None) -> str:
-    """The estimate's time in words, as _prefetch_estimate gives it."""
-    return _prefetch_estimate(disk, count, volume).split("an estimated ", 1)[1].split(";", 1)[0]
 
 
 def _prefetch_estimate(disk: str, count: int, volume: str | None = None, listed: bool = False) -> str:
@@ -19397,8 +19422,10 @@ TYPED_INSTALLS_WHY = ("reads only the installs run outside the installer (by han
 # finished packages job leads with its typed installs as a list (time, action, package, version, command line), each
 # scrubbed as a row's cell, at most TYPED_INSTALLS_SHOWN.
 TYPED_INSTALLS_SHOWN = 50
-TYPED_INSTALLS_NOTE = ("typed_installs: the package installs run outside the installer (by hand or by a script), from "
-                       "the job's rows: report every one, with its time, package and command line")
+TYPED_INSTALLS_NOTE = ("typed_installs: the package installs run outside the installer (by hand or by a script), one "
+                       "entry per command typed (its time, action, command line and the packages it installed), in "
+                       "time order; past 50, the first 25 and the last 25, typed_installs_left_out counting the rest "
+                       "(read_with reads every package row): report every one, with its time and command line")
 TYPED_INSTALL_KEYS = ("time", "action", "package", "version", "commandline")
 
 
@@ -19410,14 +19437,31 @@ def _typed_install(row: Any) -> tuple[Any, ...] | None:
                  for k in TYPED_INSTALL_KEYS)
 
 
-def _typed_list(found: set[tuple[Any, ...]], scrub: Any) -> list[dict[str, Any]]:
-    out = []
-    for item in sorted(found, key=lambda t: str(t[0] or "")):
+def _typed_groups(found: set[tuple[Any, ...]], scrub: Any) -> list[dict[str, Any]]:
+    """Round r1222, item 1 (Linux r1: 50 package rows of 2016-04-03's first apt-get runs filled the list; eggdrop, a
+    month later, was past it): one entry per typed command (time, action and command line), its packages joined, in
+    time order. A row with a value the scrub would change is left out (as jump programs are)."""
+    groups: dict[tuple[Any, Any, Any], list[str]] = {}
+    for item in sorted(found, key=lambda t: (str(t[0] or ""), str(t[2] or ""))):
         entry = dict(zip(TYPED_INSTALL_KEYS, item))
         if scrub is not None and any(isinstance(v, str) and scrub(v) != v for v in entry.values()):
-            continue  # a value the scrub would change is left out (as jump programs are)
-        out.append(entry)
-    return out[:TYPED_INSTALLS_SHOWN]
+            continue
+        packages = groups.setdefault((entry["time"], entry["action"], entry["commandline"]), [])
+        package = entry["package"] if entry["version"] in (None, "") else f"{entry['package']} {entry['version']}"
+        if package not in packages:
+            packages.append(package)
+    return [{"time": t, "action": a, "commandline": c, "packages": ", ".join(str(p) for p in ps)}
+            for (t, a, c), ps in groups.items()]
+
+
+def _typed_list(found: set[tuple[Any, ...]], scrub: Any) -> list[dict[str, Any]]:
+    """The typed commands, at most TYPED_INSTALLS_SHOWN: past it the first and the last halves (the latest typed
+    installs are as likely to matter as the first)."""
+    groups = _typed_groups(found, scrub)
+    if len(groups) <= TYPED_INSTALLS_SHOWN:
+        return groups
+    half = TYPED_INSTALLS_SHOWN // 2
+    return groups[:half] + groups[-half:]
 
 
 def _typed_installs_read(job_id: str, summary: Any) -> dict[str, Any]:
@@ -20583,6 +20627,21 @@ MAIL_MESSAGE_CUT_NOTE = ("message_cut: cdexp's message repeats its notes for eac
                          "offset 0 gives them all (a note said of several stores once, with the stores)")
 
 
+# Round r1222, item 5 (HC 3/3: the status message still cut at 1,471 of 6,292; the fold found nothing to fold): cdexp's
+# message lists the stores by number ("stores by number (...): 1 = A; 2 = B; ..."), which per_store gives on the first
+# results page; on the status the list is replaced by its count, then cut if still long.
+_STORE_NUMBERS = re.compile(r"(stores by number \(per_store's index[^)]*\)[^:]*?): ((?:[0-9]{1,6} = [^;]*; )+)")
+STORE_NUMBERS_SAID = "{head}: {n} store(s), each named in per_store on the first results page; "
+
+
+def _drop_store_numbers(message: str) -> tuple[str, int]:
+    m = _STORE_NUMBERS.search(message)
+    if not m:
+        return message, 0
+    n = m.group(2).count(" = ")
+    return message[:m.start()] + STORE_NUMBERS_SAID.format(head=m.group(1), n=n) + message[m.end():], n
+
+
 def _cut_mail_message(message: str) -> dict[str, Any]:
     """message cut at the last note's end ("; ") before MAIL_MESSAGE_KEEP, with message_cut and its note."""
     at = message.rfind("; ", 0, MAIL_MESSAGE_KEEP)
@@ -20649,6 +20708,9 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         parts, folded = _fold_store_notes(out["message"].split("; "))
         if folded:
             out.update(message="; ".join(parts), message_notes_folded=folded)
+        dropped, numbered = _drop_store_numbers(out["message"])  # round r1222, item 5
+        if numbered:
+            out.update(message=dropped, message_stores_listed=numbered)
         if len(out["message"]) > MAIL_MESSAGE_CUT_FROM:
             out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
     if analysis == "mail" and _bodies_left_out(rows):
@@ -21799,9 +21861,11 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
                   "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
                   "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
+                  "renamed_type_changed", "renamed_type_changed_at_least", "renamed_type_where",
+                  "renamed_type_changed_note",
                   "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note",
                   "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
-                  "typed_installs", "typed_installs_at_least", "typed_installs_note",
+                  "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
@@ -21934,7 +21998,8 @@ ROW_COUNTERS = {
     "recycle-bin": lambda rows: _bin_purged(rows),
     "packages": lambda rows: {"typed_installs": {_typed_install(r) for r in rows if _typed_install(r) is not None}},
     "google-drive": lambda rows: {"drive_files_with_checksum": len(_drive_checked_files(rows))},
-    "journal": lambda rows: {"renamed_lifecycles": sum(map(_renamed_lifecycle, rows))},
+    "journal": lambda rows: {"renamed_lifecycles": sum(map(_renamed_lifecycle, rows)),
+                             "renamed_type_changed": {f for f in map(_type_changed, rows) if f is not None}},
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
                                           if kind in UNREAD_COUNTED_KINDS else {}),
@@ -21977,6 +22042,25 @@ def _renamed_lifecycle(row: Any) -> bool:
     return _names_list(names) and len(json.loads(names)) > 1
 
 
+# Round r1222, item 3 (DL PC r3 missed design_concept to a .mp4 among 176 renames): the lifecycles whose names' last
+# suffix changed (folded) are counted apart, by their file reference (a number), so a where on file reads exactly those.
+def _type_changed(row: Any) -> str | None:
+    """The row's file reference where its names' extensions differ (folded; none counts as one), else None."""
+    names = row.get("names") if isinstance(row, dict) else None
+    if not _names_list(names):
+        return None
+    listed = json.loads(names)
+    suffixes = {os.path.splitext(n)[1].casefold() for n in listed if isinstance(n, str)}
+    ref = row.get("file")
+    if len(listed) < 2 or len(suffixes) < 2 or not isinstance(ref, (int, str)):  # a boolean's text is no number
+        return None
+    return str(ref) if str(ref).isascii() and str(ref).isdigit() else None
+
+
+RENAMED_TYPE_SHOWN = 100  # file references in the where given
+RENAMED_TYPE_NOTE = ("renamed_type_changed counts this job's lifecycles renamed to another extension (a document given "
+                     "a media file's name, or the reverse): the renames most worth naming; renamed_type_where reads "
+                     "exactly those (by file reference). Report each with its names and times")
 RENAMED_LIFECYCLES_WHERE = {"names": {"contains": "\", \""}}
 RENAMED_LIFECYCLES_NOTE = ("renamed_lifecycles counts this journal job's lifecycles with more than one name (renamed at "
                            "least once): report every one with each of its names and their times; cdexp_job_results "
@@ -22078,6 +22162,11 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
         counts = {k: (_jump_list(v, records, names) if k == "large_jumps" else _typed_list(v, scrub)
                       if k == "typed_installs" else len(v)) if isinstance(v, set) else v
                   for k, v in counts.items()}
+        if raw.get("renamed_type_changed"):  # round r1222, item 3: the where reads exactly them
+            refs = sorted(raw["renamed_type_changed"], key=int)[:RENAMED_TYPE_SHOWN]
+            typed_where = {"renamed_type_where": {"file": {"in": refs}}}
+        else:
+            typed_where = {}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
     suffix = "" if whole else "_at_least"
@@ -22129,6 +22218,11 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
         extra_mostly = {"ext_rows_mostly" + suffix: mostly, "ext_rows_mostly_note": EXT_DOMINANT_NOTE} if mostly else {}
     else:
         extra_mostly = {}
+    extra_mostly = {**extra_mostly, **typed_where}
+    if analysis == "packages" and isinstance(raw.get("typed_installs"), set):  # round r1222, item 1
+        left = len(_typed_groups(raw["typed_installs"], scrub)) - TYPED_INSTALLS_SHOWN
+        if left > 0:
+            extra_mostly = {**extra_mostly, "typed_installs_left_out": left}
     if _summary_unread(analysis, summary) is not None:
         counts = {name: n for name, n in counts.items() if name != "unread_bytes_rows"}
     if analysis == "pcap" and isinstance(summary, dict) and isinstance(summary.get("rows_by_kind"), dict):
@@ -22253,7 +22347,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
@@ -22846,7 +22940,8 @@ def _flagged_since(job: Any) -> dict[str, Any]:
     job_id = str(job.get("id"))
     generation = job_id.split("-", 1)[0]
     seen = _flagged_seen.get(int(generation)) if generation.isdigit() else None
-    if seen is None or job_id in seen:
+    rows = (job.get("result") or {}).get("rows") if isinstance(job.get("result"), dict) else None
+    if seen is None or job_id in seen or rows == 0:  # round r1222, item 11 (W10 r2): a job of no rows has no flags
         return {}
     # Round r1219, item 8 (4 of 5 runs given flagged_since wrote without calling cdexp_flagged again): the job's own
     # flags (fixed words and counts, as cdexp_flagged lists them), inline.
