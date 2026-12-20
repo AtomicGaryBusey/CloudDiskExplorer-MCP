@@ -5015,6 +5015,10 @@ before relying on it. When it was created, it matched an independent `ast` count
 - pcap: source_mac or destination_mac asked in columns brings cdexp's mac_known_as (after 1872f0db: a flow MAC that
   matches a network the volume's Windows remembered, a BSSID or a gateway: likely made there), never cut, with its
   columns_added note. 2 mutants, both killed.
+  - (5, round r1223) ext_rows_mostly's two shares were on different rows: overall root and ownerless rows were left
+    out, while the newest tenth counted every row. The newest share is now counted on the same rows as the share
+    overall (non-root owners for uid, rows naming a folder for parent_dir), and EXT_DOMINANT_NOTE says so. Not built, as
+    decided at r1219: a ready uid call (it would carry the other owners' IDs, evidence numbers). 3 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

@@ -866,3 +866,18 @@ async def test_a_pcap_mac_brings_mac_known_as_uncut(call, monkeypatch):
     page = await call("cdexp_job_results", job_id="1-1", columns=["kind", "source_mac"], max_cell_chars=16)
     assert page["columns_added"] == ["mac_known_as"] and page["rows"][0]["mac_known_as"] == known
     assert page["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["pcap"]
+
+
+async def test_the_newest_share_is_counted_on_the_same_rows_as_the_share_overall(monkeypatch):
+    # Round r1223, item 5: root's rows and rows with no owner are left out of the newest tenth's count too
+    await _gen(monkeypatch)
+    churn = [{"uid": 113, "parent_dir": "/var/lib/db", "deleted": f"2019-02-01T00:{i // 60:02d}:{i % 60:02d}Z"}
+             for i in range(70)]
+    late = [{"uid": 0 if i % 2 else None, "parent_dir": None, "deleted": f"2019-05-01T00:00:{i:02d}Z"} for i in range(8)]
+    late += [{"uid": 113, "parent_dir": "/var/lib/db", "deleted": "2019-05-01T00:01:00Z"},
+             {"uid": 107, "parent_dir": "/tmp", "deleted": "2019-05-01T00:02:00Z"}]
+    out = await srv._row_counts("1-42", "ext-deleted", churn + late, 80)
+    mostly = out["ext_rows_mostly"]
+    assert mostly["uid"] == {"value": "113", "rows": 71, "of": 72, "newest": {"rows": 1, "of": 2}}  # not of 8
+    assert mostly["parent_dir"]["newest"] == {"rows": 1, "of": 2}
+    assert "same rows" in srv.EXT_DOMINANT_NOTE

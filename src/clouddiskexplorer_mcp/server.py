@@ -22296,7 +22296,8 @@ ROW_COUNTERS = {
 DOMINANT_SHARE = 0.5
 NEWEST_SHARE_OF = 10  # the newest tenth of the rows with a deletion time
 EXT_DOMINANT_NOTE = ("ext_rows_mostly: one owner (uid; root is never named) or one folder (parent_dir) holds most of "
-                     "this job's rows; newest says how many of the newest tenth of deletions (by deleted) it holds: "
+                     "this job's rows; newest says how many of the newest tenth of deletions (by deleted) it holds, counted on the "
+                     "same rows as the share overall (non-root owners, or rows naming a folder): "
                      "where that share is small, the recent deletions are someone else's. Run ext-deleted again with "
                      "exclude (that folder, as a pattern) to leave its inodes out, with uid (the other owners' IDs) to "
                      "keep only theirs, or with after and before for a time range")
@@ -22501,9 +22502,13 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
                 # left out, as the typed installs and jump names are.
                 if n >= DOMINANT_SHARE * sum(tally.values()) and (scrub is None or scrub(value) == value):
                     mostly[label] = {"value": value, "rows": n, "of": sum(tally.values())}
-                    if newest:  # round r1221, item 2: its share of the newest deletions too
-                        mostly[label]["newest"] = {"rows": sum(1 for r in newest if r[at] == value),
-                                                   "of": len(newest)}
+                    # Round r1221, item 2: its share of the newest deletions too. Round r1223, item 5: on the same
+                    # rows as the share overall (an owner's among non-root owners' rows, a folder's among rows naming
+                    # one), so the two shares compare.
+                    based = [r for r in newest if r[at] is not None and not (at == 1 and r[at] == "0")]
+                    if based:
+                        mostly[label]["newest"] = {"rows": sum(1 for r in based if r[at] == value),
+                                                   "of": len(based)}
         extra_mostly = {"ext_rows_mostly" + suffix: mostly, "ext_rows_mostly_note": EXT_DOMINANT_NOTE} if mostly else {}
     else:
         extra_mostly = {}
