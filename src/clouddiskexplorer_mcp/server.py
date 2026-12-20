@@ -19482,9 +19482,15 @@ TYPED_INSTALL_KEYS = ("time", "action", "package", "version", "commandline")
 
 
 def _typed_install(row: Any) -> tuple[Any, ...] | None:
-    note = row.get("note") if isinstance(row, dict) else None
-    if not (isinstance(note, str) and TYPED_INSTALLS_MARK in note):
+    if not isinstance(row, dict):
         return None
+    if "by_hand" in row:  # cdexp's own field (after 1872f0db): true only, never the note's words
+        if row["by_hand"] is not True:
+            return None
+    else:  # an older cdexp: its note's fixed words
+        note = row.get("note")
+        if not (isinstance(note, str) and TYPED_INSTALLS_MARK in note):
+            return None
     return tuple(row.get(k) if isinstance(row.get(k), (str, int, float)) or row.get(k) is None else str(row.get(k))
                  for k in TYPED_INSTALL_KEYS)
 

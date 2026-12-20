@@ -4933,6 +4933,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   summary_given_before) once its clock verdicts were given whole (`_jumps_given`'s verdicts digest; CLOCK_SUMMARY_ONCE;
   round r1222 item 9, DL PC r3 #58: an 8,474 B summary on a 25,520 B page); a plain page keeps them. 3 mutants, all
   killed.
+- Typed installs read cdexp's packages row field `by_hand` (after 1872f0db; item 2 of the fields asked of CDE): only
+  true counts, the field wins over the note's words, and a row without it (an older cdexp) is read by
+  TYPED_INSTALLS_MARK as before. cdexp's mail store list (item 1) is summary.store_numbers now; `_drop_store_numbers`
+  stays for an older cdexp (it matches nothing on the new text). 2 mutants, both killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

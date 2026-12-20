@@ -486,3 +486,16 @@ async def test_clock_summaries_leave_where_pages_once_given(call, monkeypatch):
     assert set(page["summary_given_before"]) >= {"sessions", "affected_windows"}  # verdicts: left out earlier (r1217)
     plain = await call("cdexp_job_results", job_id="1-1")
     assert "sessions" in plain["summary"]  # a plain page keeps them
+
+
+# -- cdexp after 1872f0db: packages rows' by_hand field decides, the note only for an older cdexp ----------------------
+
+def test_by_hand_decides_where_cdexp_gives_it():
+    mark = srv.TYPED_INSTALLS_MARK
+    base = {"time": "t", "action": "install", "package": "p", "version": "1", "commandline": "apt-get install p"}
+    assert srv._typed_install({**base, "by_hand": True}) is not None
+    assert srv._typed_install({**base, "by_hand": False, "note": mark}) is None  # the field wins over the words
+    assert srv._typed_install({**base, "by_hand": None}) is None
+    assert srv._typed_install({**base, "by_hand": "yes"}) is None  # only true
+    assert srv._typed_install({**base, "note": f"x {mark}"}) is not None  # an older cdexp: the words
+    assert srv._typed_install({**base}) is None
