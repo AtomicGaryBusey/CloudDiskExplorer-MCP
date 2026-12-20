@@ -853,3 +853,16 @@ def test_not_live_gives_each_listed_piece_its_own_live_bytes_whatever_the_order(
     shown = [{"offset": 100, "length": 1000}, {"offset": 0, "length": 10}]
     srv._not_live(runs, left, live, shown, listed)
     assert [item["live_bytes"] for item in shown] == [800, 0]
+
+
+async def test_a_pcap_mac_brings_mac_known_as_uncut(call, monkeypatch):
+    # cdexp after 1872f0db: a flow MAC that matches a network the volume's Windows remembered
+    from test_r1216 import _job
+    from test_round28 import _generation
+    known = "00:c0:02:b9:00:78: the BSSID of the wireless network N this volume's Windows remembered (WZC)"
+    rows = [{"kind": "flow", "source_mac": "00:c0:02:b9:00:78", "mac_known_as": known}]
+    _job(monkeypatch, rows, "pcap", ["pcap"])
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1", columns=["kind", "source_mac"], max_cell_chars=16)
+    assert page["columns_added"] == ["mac_known_as"] and page["rows"][0]["mac_known_as"] == known
+    assert page["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["pcap"]

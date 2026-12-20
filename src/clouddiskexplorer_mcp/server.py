@@ -19258,6 +19258,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "ps-history": {"likely_run": ("why_no_likely_run",)},
     # cdexp after 1872f0db: usb_pairing says how usb_volume was paired (a label-only pairing is likely, not proven)
     "lnk": {"usb_volume": ("usb_pairing",)}, "jumplists": {"usb_volume": ("usb_pairing",)},
+    # cdexp after 1872f0db: mac_known_as names a flow MAC this volume's Windows remembered (a BSSID or a gateway)
+    "pcap": {"source_mac": ("mac_known_as",), "destination_mac": ("mac_known_as",)},
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
     # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
@@ -19296,6 +19298,9 @@ COLUMNS_ADDED_NOTES = {
                    "why_no_likely_run says why a line whose program Prefetch ran has no likely_run (more lines than "
                    "runs, or the other cases it names)"),
     "lnk": USB_PAIRING_ADDED, "jumplists": USB_PAIRING_ADDED,
+    "pcap": ("columns_added: columns not asked for, added because a column asked for is read with them: mac_known_as "
+             "names a flow's MAC that matches a network this volume's Windows remembered (a wireless network's BSSID, "
+             "or a gateway): the capture was likely made on that network (an inference)"),
     "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
                         "search actually run) after an earlier one in its query string, a search row whose URL row is "
@@ -24915,7 +24920,9 @@ CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "ea
                              # Round r1221, item 9 (W10 r1 item 7): lnk's pairing of a target with a USB volume
                              "usb_volume",
                              # cdexp after 1872f0db: how that pairing was made (by serial, or by label only: likely)
-                             "usb_pairing"})
+                             "usb_pairing",
+                             # cdexp after 1872f0db: a flow MAC named as a remembered network's
+                             "mac_known_as"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 
