@@ -5044,6 +5044,10 @@ before relying on it. When it was created, it matched an independent `ast` count
 - mail's subject asked in columns also brings cdexp's filled_from_index (after 1872f0db: the fields a recovered
   message took from Windows Search's index, not its store), never cut, named in the mail columns_added note. 2
   mutants, both killed.
+- A where on lnk's or jumplists' drive_type that matched nothing, on a job with usb_volume, gives DRIVE_TYPE_NOTE (round
+  r1223, item 11; DL PC r1 item 5: {"drive_type": {"not": "fixed"}} matched 0, a USB stick reading "fixed"): usb_volume
+  names a target paired with a USB volume, with its where. 2 mutants, both killed (the test asks the matching where
+  first: a long note given once a job is named, not repeated, on a later page).
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

@@ -19056,6 +19056,9 @@ def _time_left(job: Any) -> dict[str, Any]:
 MAIL_PARTY_COLUMNS = frozenset({"from", "to", "cc", "recipients", "sender"})  # cdexp ops.MAIL_COLUMNS
 FROM_OWNER_EXISTS_NOTE = ("from_owner is true, false or null (not known); exists: true matches false too, so it keeps "
                           "the messages others sent; where {\"from_owner\": {\"eq\": true}} reads the owner's own")
+DRIVE_TYPE_NOTE = ("drive_type is the type Windows recorded for the target's drive, and a USB stick often reads "
+                   "\"fixed\": usb_volume names a target cdexp paired with a USB volume (where {\"usb_volume\": "
+                   "{\"exists\": true}}, and usb_pairing says how)")
 FROM_OWNER_NOTE = ("from_owner (a column of this job) says whether each message was sent from the store owner's own "
                    "account: cdexp's inference per store; where {\"from_owner\": {\"eq\": true}} reads the messages "
                    "the owner sent")
@@ -24426,6 +24429,11 @@ async def cdexp_job_results(
     if page.get("analysis") == "mail" and isinstance(where, dict) and "from_owner" in known \
             and "from_owner" not in where and any(k.split(".")[0] in MAIL_PARTY_COLUMNS for k in where):
         extra["from_owner_note"] = FROM_OWNER_NOTE
+    # Round r1223, item 11 (DL PC r1 item 5: {"drive_type": {"not": "fixed"}} matched 0, a USB stick being "fixed"): a
+    # where on lnk's or jumplists' drive_type that matched nothing points at usb_volume, where the job has it.
+    if page.get("analysis") in ("lnk", "jumplists") and isinstance(where, dict) and "drive_type" in where \
+            and "usb_volume" in known and extra.get("matched") == 0:
+        extra["drive_type_note"] = DRIVE_TYPE_NOTE
     # Round r1218, item 11 (HC r1: exists true on from_owner matched every message the owner did not send too).
     if page.get("analysis") == "mail" and isinstance(where, dict) \
             and getattr(where.get("from_owner"), "exists", None) is not None:

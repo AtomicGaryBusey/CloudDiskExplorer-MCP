@@ -946,3 +946,17 @@ async def test_a_mail_subject_brings_filled_from_index_uncut(call, monkeypatch):
     assert "filled_from_index" in page["columns_added"]
     assert page["rows"][0]["filled_from_index"] == "to, attachments, body_preview"
     assert "filled_from_index" in page["columns_added_note"]
+
+
+async def test_a_drive_type_where_matching_nothing_points_at_usb_volume(call, monkeypatch):
+    # Round r1223, item 11 (DL PC r1 item 5): a USB stick's drive_type reads "fixed"
+    from test_r1216 import _job
+    from test_round28 import _generation
+    rows = [{"lnk": "a.lnk", "drive_type": "fixed", "usb_volume": "E: KINGSTON"}]
+    _job(monkeypatch, rows, "lnk", ["lnk"])
+    _generation(monkeypatch)
+    # the match first: a long note given once a job would be named, not repeated, on a later page
+    hit = await call("cdexp_job_results", job_id="1-1", where={"drive_type": {"eq": "fixed"}})
+    assert hit["matched"] == 1 and "drive_type_note" not in hit and "drive_type_note" not in str(hit)
+    page = await call("cdexp_job_results", job_id="1-1", where={"drive_type": {"not": "fixed"}})
+    assert page["matched"] == 0 and page["drive_type_note"] == srv.DRIVE_TYPE_NOTE
