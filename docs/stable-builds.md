@@ -92,7 +92,7 @@ unchanged since 4d5836a. **Carving is off in this pair** unless the examiner set
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 1872f0db, the checkout clean at e218a9e, its own `--basetemp`) | 1 | 7,893 passed, 0 failed, 39 skipped (exit 0) | 7 min 51 s |
 | Windows 11 x64 (under the Task Scheduler, detached from the app; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 1872f0db; basetemp removed; both commits in the report header) | 1 | 7,845 passed, 0 failed, 87 skipped (the same 15 file and reason keys and counts as 89c0e71's run), exit 0 | 15 min 44 s |
-| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at 1872f0db; both commits in the report header) | 2 | 7,886 passed, 0 failed, 46 skipped (the same 13 Windows- or macOS-only reasons), exit 0; test_carve's 23 all ran | 8 min 3 s |
 | Windows 11 ARM64 (RTX) | 2 | (pending) | |
 
 Deployed: macOS (this Mac's own registration, on this session's judgment under the owner's 2026-12-19 instruction):
@@ -106,6 +106,10 @@ mcp-stable-20261219b; both porcelains clean after the install; server_info cdexp
 dirty false) and mcp_server {tag mcp-stable-20261220, commit e218a9e, dirty false}, carving off, export_root_set false;
 doctor exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected; an export of an ext4 fixture's /etc/passwd
 verified, 1 of 1, the job done with no errors.
+Linux ARM64 (ZGX, the owner's standing permission there): both tags good; no change to requirements.lock, uv.lock or
+pyproject.toml; checkouts clean; doctor 25 ok; registration unchanged; the server restarted; server_info cdexp 1872f0db
+(dirty false) and mcp_server {tag mcp-stable-20261220, commit e218a9e, dirty false}, carving off, export_root_set true;
+an export verified, 2 of 2 (SHA-256 and SHA-384), folders 0700 and files 0600.
 
 ### mcp-stable-20261219b: 89c0e71 (named 2026-12-19, tag object d6c819d0)
 
