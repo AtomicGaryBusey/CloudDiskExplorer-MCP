@@ -16895,6 +16895,32 @@ async def _images_sized(disk: str, volume: str, given: Any) -> tuple[int, int, i
     return None if any(n is None for n in counts) else tuple(counts)  # type: ignore[return-value]
 
 
+# r1221 4b item 5 (USB r3 item 3: a VM image changed between the sides, and its inside was diffed by hand, in five
+# calls, after the row's detail named into_images): a diff started without into_images, where cdexp's diff-root counts
+# disk images under either side's root, offers the same diff with into_images, counts only.
+INTO_IMAGES_NOTE = ("into_images_note: {n} disk image file(s) lie under this diff's sides (cdexp's diff-root): a "
+                    "changed image shows as one row; into_images_call runs the same diff with into_images, which "
+                    "compares what is inside each image too")
+
+
+async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) -> dict[str, Any]:
+    try:
+        if not await _declared(DIFF_ROOT_IMAGES) or not await _declared(DIFF_INTO_IMAGES_FEATURE):
+            return {}
+        other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
+        other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
+        counts = [await _images_sized(d, v, options.get(k))
+                  for (d, v), k in (((disk, volume), "root_a"), ((other_disk, other_volume), "root_b"))]
+    except Exception:  # noqa: BLE001 - an offer only
+        return {}
+    n = sum(c[0] for c in counts if c is not None)
+    if not n:
+        return {}
+    return {"into_images_note": INTO_IMAGES_NOTE.format(n=n), "into_images_call": {
+        "tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff",
+                                                    "options": {**options, "into_images": True}}}}
+
+
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
     is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
@@ -17802,6 +17828,8 @@ async def cdexp_run_analysis(
                     started["rows_note"] = PREFETCH_ROWS_LATE_NOTE
             except Exception:  # noqa: BLE001 - a note only
                 pass
+    if kind == "diff" and isinstance(started, dict) and not options.get("into_images"):
+        started = {**started, **await _into_images_offer(disk, volume, options)}  # r1221 4b item 5 (USB r3 item 3)
     if kind == "diff" and isinstance(started, dict):
         a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
         started = {**started, "sides": {

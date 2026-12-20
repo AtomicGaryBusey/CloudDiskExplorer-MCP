@@ -4962,6 +4962,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   earlier_name and basis, kind, uid; text cut to 200) with EXT_JOINED_NOTE, beside the read_instead; not for a job still
   running, and an error gives nothing. cdexp's Linux accounts' packages_by_name and home_exists pass through. 5
   mutants, all killed after two got cases (a running job's rows, a boolean inode).
+- A diff started without into_images, where cdexp declares diff-root-images and diff-into-images and diff-root counts
+  disk images under either side's root (root_a, root_b as given), offers `into_images_call` (the same options plus
+  into_images) with INTO_IMAGES_NOTE (r1221 4b item 5, USB r3 item 3: a changed VM image was diffed inside by hand in
+  five calls). cdexp's inside_images sides_order and the exFAT made-and-moved hash wording pass through. 4 mutants, all
+  killed after one got a case (the offer on a started diff).
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

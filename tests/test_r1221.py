@@ -652,3 +652,47 @@ async def test_no_join_for_a_running_job_or_on_an_error(monkeypatch):
     monkeypatch.setattr(srv, "cdexp_job_results", fails)
     out = await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
     assert "ext_deleted_rows" not in out and "read_instead" in out
+
+
+# -- r1221 4b item 5 (USB r3 item 3): a diff without into_images offers it where its sides hold images -----------------
+
+async def test_into_images_is_offered_where_a_side_holds_images(monkeypatch):
+    seen = []
+
+    async def declared(feature):
+        return True
+
+    async def sized(disk, volume, given):
+        seen.append((disk, volume, given))
+        return (1, 4096, 0) if volume == "1" else (0, 0, 0)
+
+    monkeypatch.setattr(srv, "_declared", declared)
+    monkeypatch.setattr(srv, "_images_sized", sized)
+    options = {"other_disk": "b", "other_volume": "2", "root_a": "/vm"}
+    out = await srv._into_images_offer("a", "1", options)
+    assert out["into_images_note"] == srv.INTO_IMAGES_NOTE.format(n=1)
+    assert out["into_images_call"]["arguments"]["options"] == {**options, "into_images": True}
+    assert seen == [("a", "1", "/vm"), ("b", "2", None)]
+
+    async def none(disk, volume, given):
+        return (0, 0, 0)
+
+    monkeypatch.setattr(srv, "_images_sized", none)
+    assert await srv._into_images_offer("a", "1", options) == {}
+
+    async def undeclared(feature):
+        return feature != srv.DIFF_ROOT_IMAGES
+
+    monkeypatch.setattr(srv, "_images_sized", sized)
+    monkeypatch.setattr(srv, "_declared", undeclared)
+    assert await srv._into_images_offer("a", "1", options) == {}
+
+
+async def test_a_started_diff_carries_the_into_images_offer(call, indexed_ntfs, monkeypatch):
+    async def offer(disk, volume, options):
+        return {"into_images_note": "n", "into_images_call": {"tool": "cdexp_run_analysis"}}
+
+    monkeypatch.setattr(srv, "_into_images_offer", offer)
+    started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff",
+                         options={"other_disk": "ntfs", "other_volume": "0"}, wait_seconds=30)
+    assert started["into_images_note"] == "n" and "sides" in started
