@@ -12286,6 +12286,7 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
             for why in LINUX_SYSTEM_WHYS:  # round r1216, item 14
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
+        await _system_against(disk, volume, data)
         for finding in data.get("found") or []:  # round r1220, item 12 (Linux r1: 76 boots, 18 KB of the page)
             boots = finding.get("boots") if isinstance(finding, dict) else None
             if isinstance(boots, list) and len(boots) > BOOTS_SHOWN:
@@ -12334,15 +12335,60 @@ async def _system_shadows(disk: str, volume: str) -> dict[str, Any]:
                      and isinstance(v.get("label"), str) and shadow.fullmatch(v["label"])),
                     key=lambda label: int(shadow.fullmatch(label)[1]))  # type: ignore[index]
     calls: list[dict[str, Any]] = []
+    indexed: list[str] = []
     for label in labels[:SHADOW_CALLS_MAX]:
         try:  # review of the r1110 change (4): cdexp_system needs the copy's index, as google-drive's offers do
             await client.get("disks", disk, "volumes", label, "entry", params={"path": "/"})
+            indexed.append(label)
         except CdexpApiError as exc:
             if exc.code != "not_indexed":
                 continue
             calls.append(_next_call(disk, label, "index-shadow"))
         calls.append({"tool": "cdexp_system", "arguments": {"disk": disk, "volume": label}})
-    return {"compare_with": calls, "compare_with_note": SYSTEM_SHADOWS_NOTE} if calls else {}
+    out: dict[str, Any] = {"compare_with": calls, "compare_with_note": SYSTEM_SHADOWS_NOTE} if calls else {}
+    if indexed:
+        out["_indexed_copies"] = indexed  # taken off by cdexp_system (_system_against)
+    return out
+
+
+# r1221 r1 item 4 (the agent was offered compare_with and made no call; cdexp e36c632b, feature system-against): where
+# cdexp declares it, cdexp_system asks for the programs against the oldest shadow copy whose index is built, and each
+# finding carries programs_against (cdexp's own comparison, as its CLI's --against): added, removed and changed by
+# Uninstall key, each list cut to PROGRAMS_AGAINST_SHOWN with its total. Evidence (names), scrubbed as row cells.
+SYSTEM_AGAINST_FEATURE = "system-against"
+PROGRAMS_AGAINST_SHOWN = 50
+PROGRAMS_AGAINST_NOTE = ("programs_against compares this installation's programs with the same hive in {label} (a "
+                         "shadow copy, oldest first): added are installed since the copy was made, removed were "
+                         "uninstalled since (gone from the Uninstall keys), changed lists the fields that differ; "
+                         "report each with its key time")
+
+
+async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
+    copies = data.pop("_indexed_copies", None) or []
+    try:
+        if not copies or not await _declared(SYSTEM_AGAINST_FEATURE):
+            return
+        answer, _ = await client.get("disks", disk, "volumes", volume, "system", params={"against": copies[0]})
+    except Exception:  # noqa: BLE001 - the comparison never fails the call; compare_with stays
+        return
+    theirs = answer.get("found") if isinstance(answer, dict) else None
+    ours = data.get("found") or []
+    if not isinstance(theirs, list) or len(theirs) != len(ours):
+        return
+    shown = False
+    for mine, other in zip(ours, theirs):
+        against = other.get("programs_against") if isinstance(other, dict) else None
+        if not (isinstance(mine, dict) and isinstance(against, dict)):
+            continue
+        cut = dict(against)
+        for key in ("added", "removed", "changed", "duplicates"):
+            items = cut.get(key)
+            if isinstance(items, list) and len(items) > PROGRAMS_AGAINST_SHOWN:
+                cut[key], cut[key + "_total"] = items[:PROGRAMS_AGAINST_SHOWN], len(items)
+        mine["programs_against"] = _scrub_cells(cut)
+        shown = True
+    if shown:
+        data["programs_against_note"] = PROGRAMS_AGAINST_NOTE.format(label=copies[0])
 
 
 # The ns times of a usb finding, by list (cdexp/usb.py: the device properties' times and each key's last write).

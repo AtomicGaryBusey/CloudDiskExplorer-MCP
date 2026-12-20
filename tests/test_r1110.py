@@ -686,3 +686,52 @@ async def test_recycle_bin_pages_leave_other_names_out_by_default_and_say_so(cal
     assert out["substance_left_out"] == {"other_names": 1}  # the one row that has them
     asked = await call("cdexp_job_results", job_id="1-1", columns=["original_path", "other_names"])
     assert asked["rows"][0]["other_names"] == names and "substance_left_out" not in asked
+
+
+async def test_system_leads_with_cdexps_comparison_with_the_oldest_indexed_copy(call, monkeypatch):
+    # r1221 r1 item 4 (cdexp e36c632b, system-against): the comparison is made, not only offered
+    async def findings(*args, **kwargs):
+        return {"_untrusted": srv.UNTRUSTED, "found": [{"product": "Windows 7"}]}
+
+    async def nothing(*args, **kwargs):
+        return {}
+
+    async def declared(feature):
+        return feature == srv.SYSTEM_AGAINST_FEATURE
+
+    many = [{"name": f"p{i}", "key": f"k{i}"} for i in range(srv.PROGRAMS_AGAINST_SHOWN + 3)]
+    asked = []
+    get_volumes = None
+
+    async def get(*segments, params=None, **_kw):
+        if segments[-1] == "system":
+            asked.append((segments, params))
+            return {"found": [{"product": "Windows 7", "programs_against": {
+                "volume": "1@vss2", "added": many, "removed": [{"name": "CCleaner", "key": "CCleaner"}],
+                "changed": [], "duplicates": []}}]}, {}
+        if segments[-1] == "entry":
+            if segments[3] == "1@vss1":
+                raise CdexpApiError(409, "not_indexed", "not indexed")
+            return {"path": "/"}, {}
+        return {"volumes": [{"label": v} for v in ("1", "1@vss1", "1@vss2")]}, {}
+
+    monkeypatch.setattr(srv, "_windows_findings", findings)
+    monkeypatch.setattr(srv, "_sticky_present", nothing)
+    monkeypatch.setattr(srv, "_offer_on", nothing)
+    monkeypatch.setattr(srv, "_declared", declared)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_system", disk="pc", volume="1")
+    assert asked == [(("disks", "pc", "volumes", "1", "system"), {"against": "1@vss2"})]  # the oldest indexed
+    against = out["found"][0]["programs_against"]
+    assert against["removed"] == [{"name": "CCleaner", "key": "CCleaner"}]
+    assert len(against["added"]) == srv.PROGRAMS_AGAINST_SHOWN and against["added_total"] == len(many)
+    assert out["programs_against_note"] == srv.PROGRAMS_AGAINST_NOTE.format(label="1@vss2")
+    assert "_indexed_copies" not in out and out["compare_with"]  # the offers stay
+
+    async def undeclared(feature):
+        return False
+
+    monkeypatch.setattr(srv, "_declared", undeclared)
+    asked.clear()
+    out = await call("cdexp_system", disk="pc", volume="1")
+    assert asked == [] and "programs_against_note" not in out and "_indexed_copies" not in out

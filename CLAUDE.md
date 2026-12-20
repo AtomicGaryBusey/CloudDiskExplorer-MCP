@@ -5029,6 +5029,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   where (INDEX_GONE_WHERE): r1221 DL PC r3 item 3 read cdexp's "29 are missing from their path" and found no column
   to read them by, though on_volume is one (Cloud Disk Explorer asked whose gap it was: this server's). 4 mutants, all
   killed.
+- cdexp_system makes the shadow-copy comparison itself where cdexp declares system-against (cdexp e36c632b, asked of
+  it here: r1221 r1 item 4, compare_with offered and not called): `_system_shadows` notes the copies whose index is
+  built, and `_system_against` asks the system route with against the oldest of them, giving each finding cdexp's
+  programs_against (added, removed, changed and duplicates by Uninstall key, each cut to PROGRAMS_AGAINST_SHOWN 50
+  with its total; scrubbed as cells) and PROGRAMS_AGAINST_NOTE. compare_with stays; a failure, a count of findings
+  that differs, or no indexed copy gives nothing. Not in stable-20261220: it waits for cdexp's next stable. 5 mutants,
+  all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
