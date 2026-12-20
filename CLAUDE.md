@@ -4989,6 +4989,15 @@ before relying on it. When it was created, it matched an independent `ast` count
   without a device, by label only, likely and not proven, or the volume's own serial), never cut by max_cell_chars,
   with USB_PAIRING_ADDED; the unpaired-volume read_with calls ask it too (a job without it gives columns_unknown). 3
   mutants, all killed.
+- **Round r1223 (2026-12-20)** (the deployed pair: mcp-stable-20261220, e218a9e, with cdexp stable-20261220, 1872f0db,
+  from `cdexp-pin/1872f0db` with its readers, opus-5-5; scored in `~/CloudDiskExplorer-evaldata/scores/r1223/`): asked
+  100% (26 in each run), all 26 at 3/3 (eggdrop back through one typed install a command, row 4's renames), unasked
+  2.17, 0 leaks, 0 invented facts, 1 hash slip (no asked row), next_calls 61 of 71; ext-deleted whole again in 3/3 Linux
+  runs. The owner's 2026-12-19 instruction leaves the fixes to this session (`tests/test_r1221.py`):
+  - (1) renamed_type_changed never fired: the journal's `file` is record-sequence text ("74398-10", as DL PC r1 #38
+    gives it), and `_type_changed` took digits only. It takes `_FILE_REF` (ASCII digits, an optional "-" and sequence)
+    and sorts by both numbers (`_file_ref_key`). r1222's test had invented integer references, which is how it passed:
+    the new one uses the form cdexp gives. 4 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

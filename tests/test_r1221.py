@@ -797,3 +797,19 @@ async def test_lnk_usb_volume_brings_usb_pairing_uncut(call, monkeypatch):
     assert page["columns_added"] == ["usb_pairing"]
     assert page["rows"][0]["usb_pairing"] == "by label only: likely, not proven"
     assert page["columns_added_note"] == srv.USB_PAIRING_ADDED
+
+
+async def test_renames_to_another_extension_read_the_journals_record_sequence_references(monkeypatch):
+    # Round r1223, item 1 (0 of 18 transcripts): cdexp's journal gives "RECORD-SEQUENCE" text, as DL PC r1 #38 shows
+    import json
+    await _gen(monkeypatch)
+    rows = [{"file": "74398-10", "names": json.dumps(["design_concept.docx", "space_and_earth.mp4"])},
+            {"file": "9-2", "names": json.dumps(["a.xlsx", "a.jpg"])},
+            {"file": "74787-3", "names": json.dumps(["x.txt", "x.TXT"])},
+            {"file": "12-x", "names": json.dumps(["b.doc", "b.mp3"])},  # not a reference
+            {"file": "١٢-3", "names": json.dumps(["c.doc", "c.mp3"])}]  # other scripts' digits are not
+    out = await srv._row_counts("1-71", "journal", rows, len(rows))
+    assert out["renamed_type_changed"] == 2
+    assert out["renamed_type_where"] == {"file": {"in": ["9-2", "74398-10"]}}  # by record, then sequence
+    tests = srv._where_tests(out["renamed_type_where"])
+    assert [r["file"] for r in rows if srv._passes(srv._cell(r, "file"), tests["file"])] == ["74398-10", "9-2"]

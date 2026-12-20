@@ -22294,7 +22294,17 @@ def _type_changed(row: Any) -> str | None:
     ref = row.get("file")
     if len(listed) < 2 or len(suffixes) < 2 or not isinstance(ref, (int, str)):  # a boolean's text is no number
         return None
-    return str(ref) if str(ref).isascii() and str(ref).isdigit() else None
+    return str(ref) if _FILE_REF.fullmatch(str(ref)) else None
+
+
+# Round r1223, item 1: the journal gives a file reference as its MFT record and sequence, "74398-10" (cdexp's
+# ops: record-sequence text), never a bare number; the counter had taken digits only, so it never fired. A bare number
+# is kept for any reader that gives one.
+_FILE_REF = re.compile(r"[0-9]{1,20}(?:-[0-9]{1,10})?", re.ASCII)
+
+
+def _file_ref_key(ref: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in ref.split("-"))
 
 
 RENAMED_TYPE_SHOWN = 100  # file references in the where given
@@ -22403,7 +22413,7 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
                       if k == "typed_installs" else len(v)) if isinstance(v, set) else v
                   for k, v in counts.items()}
         if raw.get("renamed_type_changed"):  # round r1222, item 3: the where reads exactly them
-            refs = sorted(raw["renamed_type_changed"], key=int)[:RENAMED_TYPE_SHOWN]
+            refs = sorted(raw["renamed_type_changed"], key=_file_ref_key)[:RENAMED_TYPE_SHOWN]
             typed_where = {"renamed_type_where": {"file": {"in": refs}}}
         else:
             typed_where = {}
