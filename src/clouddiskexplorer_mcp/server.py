@@ -557,7 +557,8 @@ NOTE_GIVEN_ON_JOB = ("notes_given_on_job: these notes of this job were given who
 NOTES_WHOLE_ON = ("where", "distinct", "count_only", "columns_only")
 # Notes about the call itself, not the job (what this where matched, dropped or skipped, where an offset landed): a new
 # call needs them whole, so they are never named (the r1214 change met them in rounds 19's and 33's tests).
-CALL_NOTE_PREFIXES = ("where_", "offset_", "past_end", "skipped_", "rows_not_read", "read_bodies")  # the page's rows
+CALL_NOTE_PREFIXES = ("where_", "offset_", "past_end", "skipped_", "rows_not_read", "read_bodies",  # the page's rows
+                      "ignored")  # round r1222: what this call's own arguments left aside
 _job_notes_given: dict[tuple[str, str], set[str]] = {}  # (job_id, key) -> digests given
 JOB_NOTES_KEPT = 4096
 
@@ -23680,8 +23681,19 @@ async def cdexp_job_results(
         # Round r1215, item 12 (DL PC r1 item 1): limit with columns_only does nothing harmful, so it is not named.
         left = given + [n for n, v in (("offset", offset), ("max_cell_chars", max_cell_chars is not None)) if v]
         # Round r1110c, item 8: an agent read ignored only after acting on the answer as filtered: it comes first.
+        # Round r1222, item 11 (HC r3 item 4, DL PC r2 item 2: the where's count was wanted with the columns): where a
+        # where was given, its count beside the columns, as count_only with it gives it.
+        counted: dict[str, Any] = {}
+        if where:
+            try:
+                answer = await cdexp_job_results(job_id=job_id, where=where, count_only=True,
+                                                 **({"rows_from": rows_from} if rows_from else {}))
+                counted = {k: answer[k] for k in ("matched", "rows_read", "capped", "next_rows_from") if k in answer}
+            except ToolError:
+                counted = {}
         return {**({"ignored": left, "ignored_note": COLUMNS_IGNORED_NOTE
-                    + (COLUMNS_IGNORED_WHERE if "where" in left else "")} if left else {}),
+                    + (COLUMNS_IGNORED_WHERE if "where" in left and not counted else "")} if left else {}),
+                **({"where_count": counted, "where_count_note": WHERE_COUNT_NOTE} if counted else {}),
                 "analysis": page.get("analysis"), "total": page.get("total", 0),
                 "columns": [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)],
                 **_column_forms(page.get("rows"))}
@@ -24604,6 +24616,8 @@ COLUMNS_IGNORED_NOTE = ("columns_only gives no rows, so the arguments in ignored
                         "were left aside (not checked either): call again without columns_only to use them")
 COLUMNS_IGNORED_WHERE = ("; total counts every row, not where's matches: count_only with the same where counts "
                          "those")
+WHERE_COUNT_NOTE = ("where_count: the where given with columns_only, counted as count_only counts it (matched among "
+                    "rows_read); total is every row")
 COUNT_IGNORED_NOTE = "count_only gives no rows, so the arguments in ignored, which shape rows, were left aside"
 COLUMNS_UNKNOWN_NOTE = ("columns_unknown: columns asked for that this job's rows do not have, left out of the rows "
                         "(the other columns asked for are shown; columns_only lists the job's columns)")

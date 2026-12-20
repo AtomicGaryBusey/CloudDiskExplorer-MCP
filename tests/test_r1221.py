@@ -454,3 +454,14 @@ def test_the_pages_common_zone_is_given_once():
     assert page["zone_common"] == zone and page["zone_folded"] == 2 and page["zone_folded_note"] == srv.ZONE_FOLDED_NOTE
     single = srv._entries_as_table({"entries": srv._fit_entries([{"path": "/x", "zone": zone}], False)}, False)
     assert "zone_common" not in single
+
+
+# -- round r1222, item 11: columns_only gives a where's count beside the columns ----------------------------------------
+
+async def test_columns_only_counts_the_where_given(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, [{"a": 1}, {"a": 2}, {"a": 1}], "evtx", [])
+    out = await call("cdexp_job_results", job_id="1-1", columns_only=True, where={"a": 1})
+    assert out["where_count"] == {"matched": 2, "rows_read": 3, "capped": False} and out["total"] == 3
+    again = await call("cdexp_job_results", job_id="1-1", columns_only=True, columns=["a"])
+    assert again["ignored_note"] == srv.COLUMNS_IGNORED_NOTE  # a note about the call itself: given every time

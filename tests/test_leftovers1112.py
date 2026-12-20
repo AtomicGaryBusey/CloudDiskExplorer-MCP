@@ -280,7 +280,9 @@ async def test_no_not_applied_note_when_out_of_sequence_was_asked(call, monkeypa
 async def test_columns_only_says_first_what_it_left_aside(call, monkeypatch):
     _job(monkeypatch, [{"a": 1}], "evtx", [])
     out = await call("cdexp_job_results", job_id="1-1", columns_only=True, where={"a": 1})
-    assert list(out)[0] == "ignored" and out["ignored_note"] == srv.COLUMNS_IGNORED_NOTE + srv.COLUMNS_IGNORED_WHERE
+    # Round r1222, item 11: the where is counted beside the columns, so its pointer to count_only is not needed.
+    assert list(out)[0] == "ignored" and out["ignored_note"] == srv.COLUMNS_IGNORED_NOTE
+    assert out["where_count"]["matched"] == 1 and out["where_count_note"] == srv.WHERE_COUNT_NOTE
     out = await call("cdexp_job_results", job_id="1-1", columns_only=True, columns=["a"])
     assert list(out)[0] == "ignored" and out["ignored_note"] == srv.COLUMNS_IGNORED_NOTE
     assert "ignored" not in await call("cdexp_job_results", job_id="1-1", columns_only=True)

@@ -4922,6 +4922,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   zone on 21 entries; its carved texts were already folded): `_fold_zone` takes it off the entries that share it before
   the page is fitted, and the page gives zone_common, zone_folded and ZONE_FOLDED_NOTE (only where two or more had
   one). 3 mutants, all killed.
+- columns_only with a where gives `where_count` (matched, rows_read, capped, next_rows_from, as count_only counts it)
+  and WHERE_COUNT_NOTE beside the columns (round r1222 item 11: HC r3, DL PC r2 wanted both in one call); the where's
+  count_only pointer is then left out. `ignored` joins CALL_NOTE_PREFIXES: a note about the call's own arguments is given
+  every time, never named once a job (two columns_only calls with the same note had dropped the second's). Checked, no
+  change: the from_owner item (HC r3's page did carry from_owner_note; its `any` test lists no values seen), count_only
+  with recovered (it keeps no offsets to place by file), lnk's path (a where on a column lnk lacks is refused, with the
+  nearest names). 3 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
