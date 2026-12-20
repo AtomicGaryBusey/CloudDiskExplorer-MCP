@@ -4918,6 +4918,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   less collapse, plus group) with GROUP_NOTE where the page's rows repeat a message anywhere COLLAPSE_REPEATS_MIN times
   or more and cdexp declares it, in place of collapse_call; both lead a page stopped at the budget. 7 mutants, all
   killed.
+- ls and find give a page's commonest `zone` once (round r1222 item 11, Linux r3 #26: ls with full repeated the same
+  zone on 21 entries; its carved texts were already folded): `_fold_zone` takes it off the entries that share it before
+  the page is fitted, and the page gives zone_common, zone_folded and ZONE_FOLDED_NOTE (only where two or more had
+  one). 3 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

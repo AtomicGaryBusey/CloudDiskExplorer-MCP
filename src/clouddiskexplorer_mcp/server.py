@@ -2702,6 +2702,8 @@ CARVED_FOLDED_NOTE = ("carved_folded counts entries whose carved text, cdexp's e
 # Round r1219, item 11 (USB 3/3: exFAT find pages stopped at 130 of 147 entries, each repeating the same utc_offsets): a
 # page's utc_offsets equal to the first entry's that has them are given once, the later ones marked.
 OFFSETS_SAME = "[the page's common]"  # short, so the fold pays: utc_offsets_folded_note says which entry gives it
+ZONE_FOLDED_NOTE = ("zone_folded counts entries whose zone is this page's zone_common, given there once and left off "
+                    "them; an entry with another zone keeps its own")
 OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets are this page's commonest: given whole on "
                        "the first entry that has them, marked on the others")
 
@@ -2711,6 +2713,29 @@ _offsets_folded: contextvars.ContextVar[Any] = contextvars.ContextVar("offsets_f
 # Round r1222, item 4 (USB 3/3: 142 of 147 entries a page, all 147 in r1221): each entry's time_writers_note is taken
 # off it before the page is fitted, and given once at the page's top with the places of the entries it applies to.
 _writers_folded: contextvars.ContextVar[Any] = contextvars.ContextVar("writers_folded", default=None)
+
+
+# Round r1222, item 11 (Linux r3 #26: ls with full gave the same zone object on each of 21 entries): the page's
+# commonest zone is given once at its top (zone_common, with zone_folded counting the entries it was taken off).
+_zone_folded: contextvars.ContextVar[Any] = contextvars.ContextVar("zone_folded", default=None)
+
+
+def _fold_zone(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    texts = [json.dumps(e["zone"], sort_keys=True) for e in shaped
+             if isinstance(e, dict) and isinstance(e.get("zone"), dict) and e["zone"]]
+    if len(texts) < 2:
+        _zone_folded.set(None)
+        return shaped
+    common = Counter(texts).most_common(1)[0][0]
+    out, places = [], []
+    for place, entry in enumerate(shaped):
+        zone = entry.get("zone") if isinstance(entry, dict) else None
+        if isinstance(zone, dict) and zone and json.dumps(zone, sort_keys=True) == common:
+            entry = {k: v for k, v in entry.items() if k != "zone"}
+            places.append(place)
+        out.append(entry)
+    _zone_folded.set((json.loads(common), places))
+    return out
 
 
 def _fold_writers(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2771,7 +2796,7 @@ def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
     """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
-    shaped = _fold_writers(_fold_offsets(_fold_carved(shaped)))  # _fit and _table_fit count names' escaped forms
+    shaped = _fold_zone(_fold_writers(_fold_offsets(_fold_carved(shaped))))  # _fit and _table_fit count escaped names
     fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
     return shaped[:fit] if fit else _fit(shaped)
 
@@ -2791,6 +2816,11 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
         common = _offsets_folded.get()
         out = {**out, "utc_offsets_folded": same, **({"utc_offsets_common": common} if common else {}),
                "utc_offsets_folded_note": OFFSETS_FOLDED_NOTE}
+    zone = _zone_folded.get()
+    if zone and isinstance(entries, list):  # round r1222, item 11: the common zone once
+        folded = sum(1 for p in zone[1] if p < len(entries))
+        if folded:
+            out = {**out, "zone_common": zone[0], "zone_folded": folded, "zone_folded_note": ZONE_FOLDED_NOTE}
     writers = _writers_folded.get()
     if writers and isinstance(entries, list):  # round r1222, item 4: once, with the entries shown it applies to
         shown = [{"note": note, "entries": [p for p in places if p < len(entries)]} for note, places in writers.items()]

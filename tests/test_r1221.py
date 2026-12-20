@@ -439,3 +439,18 @@ def test_group_is_gated_checked_and_not_with_collapse():
         srv._check_r1203_options("text-logs", {"group": "yes"})
     with pytest.raises(srv.ToolError, match="collapse or group, not both"):
         srv._check_r1203_options("text-logs", {"group": True, "collapse": True})
+
+
+# -- round r1222, item 11: ls full's repeated zone given once -----------------------------------------------------------
+
+def test_the_pages_common_zone_is_given_once():
+    zone = {"name": "Europe/Brussels", "source": "the system on this volume: /etc/localtime"}
+    other = {"name": "UTC", "source": "x"}
+    shaped = [{"path": "/a", "zone": zone}, {"path": "/b", "zone": dict(zone)}, {"path": "/c", "zone": other},
+              {"path": "/d"}]
+    fitted = srv._fit_entries(shaped, False)
+    assert "zone" not in fitted[0] and "zone" not in fitted[1] and fitted[2]["zone"] == other
+    page = srv._entries_as_table({"entries": fitted}, False)
+    assert page["zone_common"] == zone and page["zone_folded"] == 2 and page["zone_folded_note"] == srv.ZONE_FOLDED_NOTE
+    single = srv._entries_as_table({"entries": srv._fit_entries([{"path": "/x", "zone": zone}], False)}, False)
+    assert "zone_common" not in single
