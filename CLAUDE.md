@@ -5008,6 +5008,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     which lists the 20 largest pieces largest first, while `_not_live` still paired them with values computed in offset
     order (`zip`). Each piece now takes its own value by its offset. The two older tests that held the values in a list
     had pinned the mismatch; they check by offset now. 2 mutants, both killed.
+  - (4) search_bytes' `recovered.not_shown: 9` was read as nine matches dropped (DL r1 #32: the search run again to
+    check). On search_bytes it is `placements_not_shown` with PLACEMENTS_NOT_SHOWN_NOTE (every match found is listed;
+    only the recovered placement of some was left off the page); cdexp_owner keeps not_shown and OWNER_NOT_SHOWN. 2
+    mutants, both killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

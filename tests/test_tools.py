@@ -3163,7 +3163,10 @@ async def test_search_bytes_recovered_rows_stay_within_the_page(call, monkeypatc
     label, job = await _recovered_job(call, monkeypatch, [whole])
     out = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="e", encodings=["utf-8"],
                      max_matches=20, context=0, recovered=job["id"])
-    assert out["recovered"]["not_shown"] > 0 and any("recovered" in m for m in out["matches"])
+    assert out["recovered"]["placements_not_shown"] > 0 and any("recovered" in m for m in out["matches"])
+    # round r1223, item 4: the count says what it is, and that every match is listed
+    assert out["recovered"]["placements_not_shown_note"] == srv.PLACEMENTS_NOT_SHOWN_NOTE
+    assert "not_shown" not in out["recovered"]
     assert srv._size(out) <= srv.PAGE_BUDGET
 
 

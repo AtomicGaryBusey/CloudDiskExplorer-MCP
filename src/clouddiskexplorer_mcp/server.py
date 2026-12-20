@@ -8449,9 +8449,17 @@ async def _range_unread(disk: str, volume: str, spans: list[tuple[int, int]]) ->
 UNREAD_NOTE_ROOM = len(RECOVERED_UNREAD_NOTE) + 40  # the summary's room for it, beside the room kept before it
 
 
+# Round r1223, item 4 (DL r1 #32: "not_shown: 9" read as nine matches dropped, and the search run again to check): on
+# search_bytes it counts matches listed whose placement in a recovered file was left off the page, under that name.
+PLACEMENTS_NOT_SHOWN_NOTE = ("placements_not_shown counts matches that are listed in matches but carry no recovered "
+                             "placement (the file in this job that holds them) to fit the page: every match found "
+                             "is listed, and matches_by_file counts every match by file; search a narrower range, or "
+                             "with fewer max_matches, to place each one")
+
+
 async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int,
-                        not_shown_note: str = "left out to fit the page: search a narrower range, or with fewer "
-                                              "max_matches") -> dict[str, Any]:
+                        not_shown_note: str = PLACEMENTS_NOT_SHOWN_NOTE,
+                        not_shown_key: str = "placements_not_shown") -> dict[str, Any]:
     """List, in place on each match while the page has room, the rows of the job whose data covers the match's
     first byte. Matches are sorted by offset: one sweep over the rows' runs sorted by start."""
     rows: list[dict[str, Any]] = []
@@ -8496,7 +8504,7 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
     if left:
-        out["not_shown"], out["not_shown_note"] = left, not_shown_note
+        out[not_shown_key], out[not_shown_key + "_note"] = left, not_shown_note
     return out
 
 
@@ -16071,7 +16079,7 @@ async def _recovered_owner_rows(place: dict[str, Any], rows: list[Any], room: in
             continue
         points.setdefault(at, row)
     marks = [{"offset": at} for at in sorted(points)]
-    summary = await _recovered_in(place, marks, room, OWNER_NOT_SHOWN)
+    summary = await _recovered_in(place, marks, room, OWNER_NOT_SHOWN, "not_shown")
     for mark in marks:
         for key in ("recovered", "recovered_more"):
             if key in mark:
