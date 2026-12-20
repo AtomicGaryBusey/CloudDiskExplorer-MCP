@@ -10352,7 +10352,8 @@ SEARCH_FILES_DEFAULTS = {"name": "*", "under": "/", "exclude": "", "regex": Fals
                          "case_sensitive": False, "encodings": None, "max_files": SEARCH_FILES_DEFAULT, "offset": 0,
                          "max_matches": 20, "max_total_matches": 200, "context": 48,
                          "scan_max_bytes": SEARCH_FILES_SCAN_DEFAULT, "total_max_bytes": SEARCH_FILES_TOTAL_DEFAULT,
-                         "max_seconds": SEARCH_FILES_SECONDS_DEFAULT, "noise": "include"}
+                         "max_seconds": SEARCH_FILES_SECONDS_DEFAULT, "noise": "include", "modified_after": "",
+                         "modified_before": ""}
 SEARCH_FILES_NARROWED = ("; live files only (deleted \"exclude\") are under the limit: narrowed_call, ready to "
                          "run, is these same arguments with that added (deleted files are then not searched): ")
 
@@ -10390,6 +10391,8 @@ def _grep_binding(disk: Any, volume: Any, options: dict[str, Any]) -> str:
 async def _grep_pointer(given: dict[str, Any], deleted: str, costly: bool = False) -> str:
     """GREP_POINTER and the grep call, as JSON (ASCII only), where cdexp declares grep and the search maps onto it;
     "" otherwise. Never the reason a refusal fails."""
+    if given.get("modified_after") or given.get("modified_before"):  # grep takes no time window: not the same search
+        return ""
     pattern, regex, encodings = given.get("pattern"), given.get("regex"), given.get("encodings")
     texts = [pattern] if isinstance(pattern, str) else list(pattern) if isinstance(pattern, list) else []
     if not 0 < len(texts) <= FREE_PATTERNS_MAX or not all(isinstance(t, str) and 0 < len(t) for t in texts):
@@ -10517,6 +10520,9 @@ async def cdexp_search_files(
     max_seconds: Annotated[int, Field(ge=1, le=SEARCH_FILES_SECONDS_MAX, description=(
         "Start no new file after this many seconds (default 300)"))] = SEARCH_FILES_SECONDS_DEFAULT,
     noise: Noise = "include",
+    # Round r1223, item 11 (USB r1 item 1): a time window on the selection, as cdexp_find's (cdexp's find-times)
+    modified_after: FindTime = "",
+    modified_before: FindTime = "",
     confirm_cost: Annotated[CostConfirm, Field(description=(
         "A call estimated to take over twice max_seconds (the files it would read, by find's sizes, at this disk's "
         "measured pace, or a network's) is refused with the estimate and a confirm_cost_token: pass that token here "
@@ -10534,11 +10540,15 @@ async def cdexp_search_files(
              "regex": regex, "multiline": multiline, "dotall": dotall, "case_sensitive": case_sensitive,
              "encodings": encodings, "max_files": max_files, "offset": offset, "max_matches": max_matches,
              "max_total_matches": max_total_matches, "context": context, "scan_max_bytes": scan_max_bytes,
-             "total_max_bytes": total_max_bytes, "max_seconds": max_seconds, "noise": noise}
+             "total_max_bytes": total_max_bytes, "max_seconds": max_seconds, "noise": noise,
+             "modified_after": modified_after, "modified_before": modified_before}
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
+    times = {k: v for k, v in (("modified_after", modified_after), ("modified_before", modified_before)) if v}
+    if times:
+        await _require("find-times", "aebe4e8")  # an older cdexp ignores them: every file, read as the window's
     cdexp_notes: dict[str, Any] = {}
     rows, incomplete, server_side = await _select(disk, volume, name, deleted, under, ["file"], exclude,
-                                                  notes=cdexp_notes)
+                                                  extra=times or None, notes=cdexp_notes)
     # Backlog item 37: the selection's own find says when under lies in a folder the index build could not read
     # (X-Cdexp-Unread, else cdexp's note): files there are missing from the selection, not absent from the volume.
     said = await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note"))
@@ -10550,7 +10560,8 @@ async def cdexp_search_files(
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
-    selection = ("search-files", disk, volume, name, under, deleted, tuple(_excludes(exclude)), noise)
+    selection = ("search-files", disk, volume, name, under, deleted, tuple(_excludes(exclude)), noise,
+                 tuple(sorted(times.items())))
     refused = await _search_files_too_costly(disk, volume, rows, offset, max_files, scan_max_bytes, total_max_bytes,
                                              max_seconds, confirm_cost, selection)
     if refused:
@@ -19300,7 +19311,9 @@ COLUMNS_ADDED_NOTES = {
     "lnk": USB_PAIRING_ADDED, "jumplists": USB_PAIRING_ADDED,
     "pcap": ("columns_added: columns not asked for, added because a column asked for is read with them: mac_known_as "
              "names a flow's MAC that matches a network this volume's Windows remembered (a wireless network's BSSID, "
-             "or a gateway): the capture was likely made on that network (an inference)"),
+             "or a gateway): the capture was likely made on that network (an inference). Only flow rows carry MACs "
+             "(source_mac, destination_mac, mac_known_as); DNS, HTTP and exchange rows give null there, so read a "
+             "host's MAC from its flows (where kind eq flow)"),
     "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
                         "search actually run) after an earlier one in its query string, a search row whose URL row is "

@@ -5019,6 +5019,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     out, while the newest tenth counted every row. The newest share is now counted on the same rows as the share
     overall (non-root owners for uid, rows naming a folder for parent_dir), and EXT_DOMINANT_NOTE says so. Not built, as
     decided at r1219: a ready uid call (it would carry the other owners' IDs, evidence numbers). 3 mutants, all killed.
+  - (11, part) cdexp_search_files takes `modified_after` and `modified_before` (USB r1 item 1), passed to its selection's
+    find as cdexp_find's are (`_require`d on find-times: an older cdexp ignores them), in the cost token's selection
+    key, and no grep pointer is given with them (grep takes no time window: not the same search). pcap's columns_added
+    note says only flow rows carry MACs (HC r1 item 3: null on exchange rows). 3 mutants, all killed after the note's
+    test was tightened.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

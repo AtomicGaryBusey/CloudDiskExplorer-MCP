@@ -866,6 +866,7 @@ async def test_a_pcap_mac_brings_mac_known_as_uncut(call, monkeypatch):
     page = await call("cdexp_job_results", job_id="1-1", columns=["kind", "source_mac"], max_cell_chars=16)
     assert page["columns_added"] == ["mac_known_as"] and page["rows"][0]["mac_known_as"] == known
     assert page["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["pcap"]
+    assert "Only flow rows carry MACs (source_mac, destination_mac, mac_known_as)" in page["columns_added_note"]  # r1223
 
 
 async def test_the_newest_share_is_counted_on_the_same_rows_as_the_share_overall(monkeypatch):
@@ -881,3 +882,25 @@ async def test_the_newest_share_is_counted_on_the_same_rows_as_the_share_overall
     assert mostly["uid"] == {"value": "113", "rows": 71, "of": 72, "newest": {"rows": 1, "of": 2}}  # not of 8
     assert mostly["parent_dir"]["newest"] == {"rows": 1, "of": 2}
     assert "same rows" in srv.EXT_DOMINANT_NOTE
+
+
+async def test_search_files_takes_a_modified_time_window(call, monkeypatch, indexed_ntfs):
+    # Round r1223, item 11 (USB r1 item 1): find's modified_after and modified_before narrow the selection
+    seen = []
+    select = srv._select
+
+    async def spy(*args, **kwargs):
+        seen.append(kwargs.get("extra"))
+        return await select(*args, **kwargs)
+
+    monkeypatch.setattr(srv, "_select", spy)
+    whole = await call("cdexp_search_files", disk=indexed_ntfs, volume="0", pattern="x")
+    none = await call("cdexp_search_files", disk=indexed_ntfs, volume="0", pattern="x",
+                      modified_before="1990-01-01T00:00:00Z")
+    assert whole["files_scanned"] > 0 and none["files_scanned"] == 0
+    assert seen[0] is None and seen[1] == {"modified_before": "1990-01-01T00:00:00Z"}
+
+
+async def test_no_grep_pointer_for_a_time_window():
+    given = {"pattern": "x", "name": "*", "exclude": "", "modified_after": "2020-01-01T00:00:00Z"}
+    assert await srv._grep_pointer(given, "include") == ""
