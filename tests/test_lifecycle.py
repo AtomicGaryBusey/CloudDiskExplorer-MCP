@@ -93,7 +93,7 @@ def _created_win(pid: int) -> int | None:
         _k32.CloseHandle(handle)
 
 
-def _children_win(pid: int) -> list[int]:
+def _children_win(pid: int, existed: frozenset[tuple[int, int]] = frozenset()) -> list[int]:
     """Every descendant of `pid` now, children first. On Windows the server is a tree (the console script's
     trampoline, the venv's redirector, the interpreter), and so is its cdexp gui (cdexp.exe, redirector,
     interpreter): what must be gone is all of it, not one pid.
@@ -101,7 +101,10 @@ def _children_win(pid: int) -> list[int]:
     Windows keeps a process's parent pid after the parent has exited, and reuses pids, so a process whose recorded
     parent is a recycled pid of the tree is not its child (RTX, 2026-12-05: under load its own check script's
     bash.exe and conhost.exe were counted as the server's). A child is taken only where it was created after the
-    parent it names; where either time cannot be read it is taken (a survivor is never hidden)."""
+    parent it names; where either time cannot be read it is taken (a survivor is never hidden), unless the same pid
+    with the same parent pid was in the process table before the server started (`existed`): RTX, 2026-12-19, a
+    SYSTEM process (MicrosoftEdgeUpdate.exe, a day old, not ours to query) whose dead parent's pid the server reused.
+    A process of the tree cannot be one: its pid was held by that older process all along."""
     table = _processes_win()
     created = {}
 
@@ -113,8 +116,8 @@ def _children_win(pid: int) -> list[int]:
     found, frontier = [], [pid]
     while frontier:
         frontier = [child for child, parent in table.items() if parent in frontier and child not in found
-                    and child != pid and not (when(child) is not None and when(parent) is not None
-                                              and when(child) < when(parent))]
+                    and child != pid and (child, parent) not in existed
+                    and not (when(child) is not None and when(parent) is not None and when(child) < when(parent))]
         found += frontier
     return found
 
@@ -163,6 +166,7 @@ def _start_with_cdexp(env) -> tuple[subprocess.Popen, list[int]]:
     """The server over raw stdio, after a call that starts its cdexp gui; and the pids that must be gone once the
     server stops: the gui's pid on POSIX, every descendant of the server on Windows."""
     if WINDOWS:  # its own process group: a CTRL_BREAK_EVENT reaches only the server
+        existed = frozenset(_processes_win().items())  # what ran before the server (RTX, 2026-12-19)
         proc = subprocess.Popen([str(SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=env,
                                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -181,7 +185,7 @@ def _start_with_cdexp(env) -> tuple[subprocess.Popen, list[int]]:
     send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "cdexp_list_disks", "arguments": {}}})
     assert not json.loads(proc.stdout.readline())["result"].get("isError")
     if WINDOWS:
-        tree = _children_win(proc.pid)
+        tree = _children_win(proc.pid, existed)
         # the server's own redirector and interpreter, and the gui's three: cdexp.exe among them
         assert len(tree) >= 3, tree
         return proc, tree
@@ -296,3 +300,13 @@ def test_startup_timeout_is_a_total_not_per_line(tmp_path, monkeypatch):
                     "nothing about the timeout was tested (RTX, 2026-12-05)")
     assert "no session URL" in str(raised.value)
     assert time.monotonic() - started < 3
+
+
+def test_a_process_that_ran_before_the_server_is_not_its_child(monkeypatch):
+    """RTX, 2026-12-19: a SYSTEM process whose creation time cannot be read, naming as parent a pid the server reused,
+    was counted as the server's. Its pid and parent were in the table before the server started."""
+    server, ours, stranger = 29956, 31000, 27260
+    monkeypatch.setattr(sys.modules[__name__], "_processes_win", lambda: {server: 1, ours: server, stranger: server})
+    monkeypatch.setattr(sys.modules[__name__], "_created_win", lambda pid: None)
+    assert _children_win(server, frozenset({(stranger, server)})) == [ours]
+    assert sorted(_children_win(server)) == sorted([ours, stranger])  # without the earlier table: taken, as before
