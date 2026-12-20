@@ -696,3 +696,61 @@ async def test_a_started_diff_carries_the_into_images_offer(call, indexed_ntfs, 
     started = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="diff",
                          options={"other_disk": "ntfs", "other_volume": "0"}, wait_seconds=30)
     assert started["into_images_note"] == "n" and "sides" in started
+
+
+# -- r1221 (rm3): a deleted UDF folder's two names linked through udf-history's earlier names ----------------------------
+
+async def test_deleted_udf_folders_carry_udf_historys_names(monkeypatch):
+    from test_r1203 import _udf_runs, DELETED_DIR
+    _udf_runs(monkeypatch)
+    asked = []
+
+    async def results(**kw):
+        asked.append(kw)
+        return {"rows": [{"path": "/elsewhere", "earlier_names": "x"},
+                         {"path": "/old/de", "earlier_names_json": '["design"]', "earlier_names": "design"},
+                         {"path": "/new/top", "earlier_names": "/old/top | /older/top"}]}
+
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    top = {**DELETED_DIR, "path": "/old/top"}
+    gone = {**DELETED_DIR, "path": "/gone"}
+    elsewhere = {**DELETED_DIR, "path": "/other/design"}  # a name in another parent is not linked
+    out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR, top, gone, elsewhere])
+    assert asked[0]["where"] == srv.RENAMED_FOLDERS_WHERE and asked[0]["job_id"] == "1-4"
+    assert out["udf_folder_names"] == [
+        {"path": "/old/design", "now": "/old/de", "earlier_names": ["design"]},
+        {"path": "/old/top", "now": "/new/top", "earlier_names": ["/old/top", "/older/top"]}]
+    assert out["udf_folder_names_note"] == srv.UDF_JOINED_NOTE.format(job_id="1-4") and "read_instead" in out
+
+
+async def test_a_udf_folder_under_its_own_name_is_linked_and_errors_give_nothing(monkeypatch):
+    from test_r1203 import _udf_runs, DELETED_DIR
+    _udf_runs(monkeypatch)
+
+    async def results(**kw):
+        return {"rows": [{"path": "/old/design", "earlier_names": "draft"}]}
+
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
+    assert out["udf_folder_names"] == [{"path": "/old/design", "now": "/old/design", "earlier_names": ["draft"]}]
+
+    async def fails(**kw):
+        raise srv.ToolError("gone")
+
+    monkeypatch.setattr(srv, "cdexp_job_results", fails)
+    assert "udf_folder_names" not in await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
+
+
+async def test_udf_names_read_the_json_list_and_only_deleted_folders(monkeypatch):
+    from test_r1203 import _udf_runs, DELETED_DIR
+    _udf_runs(monkeypatch)
+
+    async def results(**kw):
+        return {"rows": [{"path": "/old/new", "earlier_names_json": '["a | b"]', "earlier_names": "a | b"},
+                         {"path": "/live", "earlier_names": "older"}]}
+
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    piped = {**DELETED_DIR, "path": "/old/a | b"}  # a name holding " | ": only the JSON list keeps it whole
+    live = {"path": "/live", "kind": "dir", "deleted": False}
+    out = await srv._udf_folder_pointer("disc", "0", [piped, live])
+    assert out["udf_folder_names"] == [{"path": "/old/a | b", "now": "/old/new", "earlier_names": ["a | b"]}]

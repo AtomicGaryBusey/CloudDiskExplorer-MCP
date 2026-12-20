@@ -6595,6 +6595,60 @@ UDF_FOLDER_WHY = ("a deleted folder shown here has no times or contents in the i
 UDF_FOLDER_COLUMNS = ["path", "kind", "earlier_names", "versions", "created", "modified", "changed"]
 
 
+# r1221 (rm3: each deleted folder listed under two names, one of them an earlier name, which cdexp's find cannot link:
+# Windows zeroes a deleted identifier's whole ICB, its unique ID too). Where udf-history is done here on the volume, its
+# folders with earlier names (RENAMED_FOLDERS_WHERE, read once a call, at most UDF_JOINED_READ) are matched with the
+# page's folders: the folder is the row's path, or one of its earlier names (a whole path, or a name in the same
+# parent). The matches are given as `udf_folder_names`, the server's reading of cdexp's rows: evidence under _untrusted.
+UDF_JOINED_READ = 500
+UDF_JOINED_SHOWN = 50
+UDF_JOINED_NOTE = ("udf_folder_names: udf-history job {job_id}'s reading of these deleted folders: each is the folder "
+                   "now at `now` on the disc, under an earlier name or its own (earlier_names, oldest first); a find "
+                   "lists one folder under each of its names")
+
+
+def _udf_earlier(row: dict[str, Any]) -> list[str]:
+    raw = row.get("earlier_names_json")
+    if isinstance(raw, str):
+        try:
+            names = json.loads(raw)
+        except ValueError:
+            names = None
+        if isinstance(names, list) and all(isinstance(n, str) for n in names):
+            return names
+    text = row.get("earlier_names")
+    return [n for n in text.split(" | ") if n] if isinstance(text, str) else []
+
+
+async def _udf_names_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
+    folders = [r["path"] for r in rows if isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
+               and isinstance(r.get("path"), str)]
+    if not folders:
+        return {}
+    try:
+        page = await cdexp_job_results(job_id=job_id, where=RENAMED_FOLDERS_WHERE, limit=UDF_JOINED_READ,
+                                       columns=["path", "earlier_names", "earlier_names_json"])
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+    found = []
+    for folder in folders:
+        parent, _, base = folder.rstrip("/").rpartition("/")
+        for item in page.get("rows") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                continue
+            earlier = _udf_earlier(item)
+            now_parent = item["path"].rstrip("/").rpartition("/")[0]
+            if (item["path"] == folder or folder in earlier
+                    or (base in earlier and "/" not in base and now_parent == parent)):
+                found.append({"path": folder, "now": item["path"], "earlier_names": earlier})
+                break
+        if len(found) >= UDF_JOINED_SHOWN:
+            break
+    if not found:
+        return {}
+    return {"udf_folder_names": found, "udf_folder_names_note": UDF_JOINED_NOTE.format(job_id=job_id)}
+
+
 async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[str, Any]:
     if not any(isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
                and not any(r.get(t) for t in ("mtime", "btime", "ctime")) for r in rows):
@@ -6614,7 +6668,7 @@ async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[s
     if not done:
         return {}
     job_id = done[-1][0]
-    return {"read_instead": {"tool": "cdexp_job_results",
+    return {**await _udf_names_joined(job_id, rows), "read_instead": {"tool": "cdexp_job_results",
                              "arguments": {"job_id": job_id, "columns": UDF_FOLDER_COLUMNS},
                              "why": UDF_FOLDER_WHY.format(job_id=job_id)}}
 

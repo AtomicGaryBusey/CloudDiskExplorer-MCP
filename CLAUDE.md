@@ -4967,6 +4967,14 @@ before relying on it. When it was created, it matched an independent `ast` count
   into_images) with INTO_IMAGES_NOTE (r1221 4b item 5, USB r3 item 3: a changed VM image was diffed inside by hand in
   five calls). cdexp's inside_images sides_order and the exFAT made-and-moved hash wording pass through. 4 mutants, all
   killed after one got a case (the offer on a started diff).
+- A deleted UDF folder shown by ls, find or stat, where udf-history is done here on that volume, carries
+  `udf_folder_names` (r1221, rm3: each deleted folder listed under two names that cdexp's find cannot link, since
+  Windows zeroes a deleted identifier's whole ICB): that job's folders with earlier names (RENAMED_FOLDERS_WHERE, one
+  read a call, at most UDF_JOINED_READ 500) matched with the page's deleted folders, where the folder is the row's
+  path, one of its earlier names as a whole path, or a bare earlier name in the same parent (earlier_names_json first,
+  so a name holding " | " stays whole); each `{path, now, earlier_names}`, at most UDF_JOINED_SHOWN 50, with
+  UDF_JOINED_NOTE, beside the read_instead. An error gives nothing. 6 mutants, all killed after two got a case (a live
+  folder beside, a name holding " | ").
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
