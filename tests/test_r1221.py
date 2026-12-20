@@ -813,3 +813,29 @@ async def test_renames_to_another_extension_read_the_journals_record_sequence_re
     assert out["renamed_type_where"] == {"file": {"in": ["9-2", "74398-10"]}}  # by record, then sequence
     tests = srv._where_tests(out["renamed_type_where"])
     assert [r["file"] for r in rows if srv._passes(srv._cell(r, "file"), tests["file"])] == ["74398-10", "9-2"]
+
+
+async def test_the_mail_status_leaves_single_store_notes_out_and_counts_stores_with_messages(monkeypatch):
+    # Round r1223, item 2 (HC r1 #24: cut at 1,160 of 5,652 characters, the rest per-store notes)
+    from test_round25 import _done
+    from test_round26 import _job
+    stores = [f"/Mail/s{i}.dbx" for i in range(27)]
+    notes = [f"{s}: {i} message(s) in {i % 3} folder(s), read from its index; " .rstrip("; ") + ", " + "x" * 160
+             for i, s in enumerate(stores)]
+    message = "; ".join(["2035 row(s). sent by the stores' own account: 0 of 2035", *notes,
+                         "/Mail/lost.pst: None", "times are UTC"])
+    per_store = [{"index": i, "store": s, "messages": i % 2} for i, s in enumerate(stores)]
+    _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"], summary={"notes": [], "per_store": per_store})
+    out = await srv._finished({**_done("mail"), "message": message})
+    assert out["message"] == "2035 row(s). sent by the stores' own account: 0 of 2035; /Mail/lost.pst: None; times are UTC"
+    assert out["message_store_notes_left_out"] == 27 and out["message_store_notes_note"] == srv.STORE_NOTES_LEFT_NOTE
+    assert out["stores_with_messages"] == 13 and "message_cut" not in out
+
+
+async def test_a_status_with_no_store_notes_is_left_as_it_is(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job
+    _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"], summary={"notes": [], "per_store": [{"messages": True}]})
+    out = await srv._finished({**_done("mail"), "message": "5 row(s); times are UTC"})
+    assert out["message"] == "5 row(s); times are UTC"
+    assert "message_store_notes_left_out" not in out and "stores_with_messages" not in out  # a boolean is no count

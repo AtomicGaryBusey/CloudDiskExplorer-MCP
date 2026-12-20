@@ -93,7 +93,7 @@ async def test_a_mail_message_a_little_long_is_kept_whole(monkeypatch):
     assert srv.MAIL_MESSAGE_KEEP < len(medium) <= srv.MAIL_MESSAGE_CUT_FROM
     out = await srv._finished({**_done("mail"), "message": medium})
     assert out["message"] == medium and "message_cut" not in out
-    long = "; ".join(f"/x/{i}/Inbox.dbx: {i} message(s)" for i in range(200))
+    long = "; ".join(f"folder {i}: {i} message(s)" for i in range(200))  # round r1223: no single store's notes
     assert len(long) > srv.MAIL_MESSAGE_CUT_FROM
     assert (await srv._finished({**_done("mail"), "message": long}))["message_cut"] == len(long)
 

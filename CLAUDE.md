@@ -4998,6 +4998,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     gives it), and `_type_changed` took digits only. It takes `_FILE_REF` (ASCII digits, an optional "-" and sequence)
     and sorts by both numbers (`_file_ref_key`). r1222's test had invented integer references, which is how it passed:
     the new one uses the form cdexp gives. 4 mutants, all killed.
+  - (2) The mail status was still cut (HC r1 #24, r3 #23: 1,160 of 5,652 characters, the rest notes about single
+    stores). Where the message is over MAIL_MESSAGE_CUT_FROM (r1219's rule: a little long stays whole), each "PATH:
+    TEXT" note (`_STORE_NOTE`) but "PATH: None" (MAIL_NONE_NOTE) is left out of it and counted
+    (`message_store_notes_left_out`, STORE_NOTES_LEFT_NOTE: the first results page gives them), before any cut; and
+    `stores_with_messages` counts summary.per_store's stores with a message (integers only). Two older tests that made a
+    long message of store notes use other notes now, so they still test the cut. 5 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

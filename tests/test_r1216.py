@@ -270,8 +270,9 @@ async def test_no_settings_searches_where_an_adapter_has_an_address(call, monkey
 
 async def test_a_long_mail_message_is_cut_at_a_notes_end(monkeypatch):
     from test_round25 import _done
-    # Each store's note differs (round r1221 folds notes said of several stores before cutting).
-    stores = "; ".join(f"/Users/x/{i}/Inbox.dbx: {i} message(s) deleted or moved from this folder" for i in range(200))
+    # Each note differs (round r1221 folds notes said of several stores before cutting), and none is a single store's
+    # (round r1223 leaves those off the status before cutting).
+    stores = "; ".join(f"folder {i} of the stores: {i} message(s) deleted or moved from it" for i in range(200))
     message = "2035 row(s). not read here: none; 27 mail store(s), 2035 message(s); " + stores
     _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"])
     out = await srv._finished({**_done("mail"), "message": message})

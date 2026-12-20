@@ -20882,6 +20882,29 @@ def _drop_store_numbers(message: str) -> tuple[str, int]:
     return message[:m.start()] + STORE_NUMBERS_SAID.format(head=m.group(1), n=n) + message[m.end():], n
 
 
+# Round r1223, item 2 (HC r1 #24, r3 #23: the status still cut at 1,160 of 5,652 characters; dropping the store list
+# saved about 640): on the status, each note cdexp says of one store ("PATH: TEXT") is left out of the message and
+# counted; they are the job's notes, which the first results page gives (said of several stores once). A "PATH: None"
+# note stays (MAIL_NONE_NOTE: rows lost). stores_with_messages counts summary.per_store's stores with a message.
+STORE_NOTES_LEFT_NOTE = ("message_store_notes_left_out: cdexp's notes about single stores, left out of this status "
+                         "message; cdexp_job_results at offset 0 gives them, each store's (several stores' once)")
+
+
+def _drop_store_notes(message: str, summary: Any) -> dict[str, Any]:
+    parts = message.split("; ")
+    kept = [p for p in parts if not ((m := _STORE_NOTE.fullmatch(p)) and m.group(2) != "None")]
+    out: dict[str, Any] = {}
+    if len(kept) < len(parts) and len(message) > MAIL_MESSAGE_CUT_FROM:  # round r1219, item 5: a little long stays
+        out.update(message="; ".join(kept), message_store_notes_left_out=len(parts) - len(kept),
+                   message_store_notes_note=STORE_NOTES_LEFT_NOTE)
+    stores = summary.get("per_store") if isinstance(summary, dict) else None
+    if isinstance(stores, list) and stores:
+        counts = [e.get("messages") for e in stores if isinstance(e, dict)]
+        if counts and all(isinstance(n, int) and not isinstance(n, bool) for n in counts):
+            out["stores_with_messages"] = sum(1 for n in counts if n > 0)
+    return out
+
+
 def _cut_mail_message(message: str) -> dict[str, Any]:
     """message cut at the last note's end ("; ") before MAIL_MESSAGE_KEEP, with message_cut and its note."""
     at = message.rfind("; ", 0, MAIL_MESSAGE_KEEP)
@@ -20951,6 +20974,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         dropped, numbered = _drop_store_numbers(out["message"])  # round r1222, item 5
         if numbered:
             out.update(message=dropped, message_stores_listed=numbered)
+        out.update(_drop_store_notes(out["message"], page.get("summary")))  # round r1223, item 2 (long ones only)
         if len(out["message"]) > MAIL_MESSAGE_CUT_FROM:
             out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
     if analysis == "mail" and _bodies_left_out(rows):
