@@ -4948,6 +4948,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   boolean, else EXT_FREE_LAG_MARK in its notes. 3 mutants, all killed.
   Then item 6: an evtx ranges row's doubt comes from cdexp's `doubt` field where the row has one (null none, anything
   else a doubt, failing closed), else RANGES_DOUBT_MARKS in its note. 2 mutants, both killed.
+  Then item 4, the last: google-drive's deleted or non-SQLite databases come from summary.databases_state where given
+  (`_drive_gone`: a database deleted, or sqlite false), and a shadow copy's time from summary.shadows ({label, made},
+  made only in cdexp's UTC form; `_shadow_made`), else GDRIVE_GONE_MARKS and the hint's tail in the notes. With it,
+  every note this server matched by its words (the list sent to CDE) has a field read first; the words stay for an
+  older cdexp. 4 mutants, all killed after one got a case (a live file no longer SQLite).
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

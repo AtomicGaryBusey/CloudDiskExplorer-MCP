@@ -4844,6 +4844,12 @@ SHADOW_CALLS_MAX = 3
 
 
 def _drive_gone(summary: Any) -> bool:
+    # cdexp after 1872f0db (item 4 of the fields asked of CDE): databases_state {folder: {db: {present, deleted, sqlite}}}
+    # where given; a database deleted, or not SQLite, is gone. Else its notes' fixed words.
+    state = summary.get("databases_state") if isinstance(summary, dict) else None
+    if isinstance(state, dict):
+        return any(isinstance(db, dict) and (db.get("deleted") is True or db.get("sqlite") is False)
+                   for dbs in state.values() if isinstance(dbs, dict) for db in dbs.values())
     notes = summary.get("notes") if isinstance(summary, dict) else None
     return isinstance(notes, list) and any(isinstance(n, str) and any(m in n for m in GDRIVE_GONE_MARKS) for n in notes)
 
@@ -4863,11 +4869,17 @@ _HINT_ITEM = r"([^\s,()]+@vss[0-9]{1,6}) \(made ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9
 _HINT_TAIL = re.compile(re.escape(GDRIVE_GONE_MARKS[0]) + f"{_GDRIVE_NAME}(?:, {_GDRIVE_NAME})*"
                         + re.escape(SHADOW_HINT) + f"(?:{_HINT_ITEM})(?:, (?:{_HINT_ITEM}))*(?: and [0-9]+ more)?")
 _HINT_ITEMS = re.compile(_HINT_ITEM)
+_SHADOW_MADE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
 def _shadow_made(summary: Any, label: str) -> str | None:
     """When cdexp's google-drive notes on deleted databases say the shadow copy `label` was made (from cdexp's own
     appended hint only), else None; None too when two notes disagree."""
+    shadows = summary.get("shadows") if isinstance(summary, dict) else None
+    if isinstance(shadows, list):  # cdexp's own field (item 4): {label, made}; made only in its UTC form
+        made = {s.get("made") for s in shadows if isinstance(s, dict) and s.get("label") == label
+                and isinstance(s.get("made"), str) and _SHADOW_MADE.fullmatch(s["made"])}
+        return made.pop() if len(made) == 1 else None
     notes = summary.get("notes") if isinstance(summary, dict) else None
     times: set[str] = set()
     for note in notes if isinstance(notes, list) else []:

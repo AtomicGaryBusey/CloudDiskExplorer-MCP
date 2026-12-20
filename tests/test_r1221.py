@@ -579,3 +579,26 @@ def test_a_ranges_rows_doubt_field_decides():
     assert srv._ranges_doubt({"doubt": 3}) is True  # not cdexp's form: a doubt
     assert srv._ranges_doubt({"note": f"x {mark}"}) is True  # an older cdexp: the note
     assert srv._ranges_doubt({"note": None}) is False
+
+
+# -- cdexp after 1872f0db (item 4 of the fields asked): google-drive's databases_state and shadows ---------------------
+
+def test_drive_gone_reads_databases_state_else_the_notes():
+    live = {"/Users/u/AppData/Local/Google/Drive/user_default": {"snapshot.db": {"present": True, "deleted": False,
+                                                                                "sqlite": True}}}
+    assert srv._drive_gone({"databases_state": live, "notes": [srv.GDRIVE_GONE_MARKS[1]]}) is False  # the field wins
+    gone = {"f": {"snapshot.db": {"present": True, "deleted": True, "sqlite": None}}}
+    assert srv._drive_gone({"databases_state": gone}) is True
+    reused = {"f": {"sync_config.db": {"present": True, "deleted": True, "sqlite": False}}}
+    assert srv._drive_gone({"databases_state": reused}) is True
+    not_sqlite = {"f": {"snapshot.db": {"present": True, "deleted": False, "sqlite": False}}}
+    assert srv._drive_gone({"databases_state": not_sqlite}) is True  # a live file no longer SQLite
+    assert srv._drive_gone({"notes": ["x" + srv.GDRIVE_GONE_MARKS[1]]}) is True  # an older cdexp: the notes
+
+
+def test_shadow_made_reads_shadows_else_the_notes():
+    shadows = [{"label": "1@vss1", "made": "2015-03-25T10:00:00Z"}, {"label": "1@vss2", "made": None},
+               {"label": "1@vss3", "made": "not a time"}]
+    assert srv._shadow_made({"shadows": shadows}, "1@vss1") == "2015-03-25T10:00:00Z"
+    assert srv._shadow_made({"shadows": shadows}, "1@vss2") is None
+    assert srv._shadow_made({"shadows": shadows}, "1@vss3") is None  # not cdexp's form: no time
