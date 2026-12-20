@@ -4985,6 +4985,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   Prefetch ran has no likely_run), with its columns_added note; the text-logs note names time_before. A test holds that
   every COLUMNS_WITH kind has a COLUMNS_ADDED_NOTES entry (a missing one was a KeyError on the page). 2 mutants, both
   killed.
+- lnk and jumplists: usb_volume asked in columns brings cdexp's usb_pairing (after 1872f0db: by serial with or
+  without a device, by label only, likely and not proven, or the volume's own serial), never cut by max_cell_chars,
+  with USB_PAIRING_ADDED; the unpaired-volume read_with calls ask it too (a job without it gives columns_unknown). 3
+  mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

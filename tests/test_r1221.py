@@ -784,3 +784,16 @@ async def test_ps_historys_likely_run_brings_why_none(call, monkeypatch):
 
 def test_every_kind_that_adds_columns_has_its_note():
     assert set(srv.COLUMNS_WITH) <= set(srv.COLUMNS_ADDED_NOTES)
+
+
+async def test_lnk_usb_volume_brings_usb_pairing_uncut(call, monkeypatch):
+    # cdexp after 1872f0db: how a shortcut's volume was paired with a USB volume
+    from test_r1216 import _job
+    from test_round28 import _generation
+    rows = [{"lnk": "a.lnk", "usb_volume": "E: KINGSTON", "usb_pairing": "by label only: likely, not proven"}]
+    _job(monkeypatch, rows, "lnk", ["lnk"])
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1", columns=["lnk", "usb_volume"], max_cell_chars=16)
+    assert page["columns_added"] == ["usb_pairing"]
+    assert page["rows"][0]["usb_pairing"] == "by label only: likely, not proven"
+    assert page["columns_added_note"] == srv.USB_PAIRING_ADDED

@@ -12351,7 +12351,7 @@ def _unpaired_read(job: dict[str, Any], analysis: Any) -> dict[str, Any]:
     return {"read_with": {"tool": "cdexp_job_results", "arguments": {
                 "job_id": str(job.get("id")), "where": {"usb_volume": {"exists": True}},
                 "columns": [USB_LINK_FILE[analysis], "user", "target_path", "volume_serial", "volume_label",
-                            "drive_type", "target_created", "target_modified", "usb_volume"]}},
+                            "drive_type", "target_created", "target_modified", "usb_volume", "usb_pairing"]}},
             "unpaired_note": UNPAIRED_LINK_NOTE.format(n=n)}
 USB_READS_MAX = 4
 UNPAIRED_NOTE = ("unpaired_volumes counts volumes (volume_names) with no device paired; each one's unpaired says why. "
@@ -12393,7 +12393,7 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
         reads = [{"tool": "cdexp_job_results", "arguments": {
                     "job_id": job_id, "where": {"usb_volume": {"exists": True}},
                     "columns": [USB_LINK_FILE[kind], "user", "target_path", "volume_serial", "volume_label",
-                                "drive_type", "target_created", "target_modified", "usb_volume"]}}
+                                "drive_type", "target_created", "target_modified", "usb_volume", "usb_pairing"]}}
                  for job_id, d, v, kind, _options, status in await _runs_known()
                  if d == disk and v == volume and kind in USB_LINK_FILE and status == "done"]
         data["unpaired_volumes"] = unpaired
@@ -19248,6 +19248,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "text-logs": {"time": ("time_from", "time_after", "time_before")},
     # cdexp's why_no_likely_run (after 92c4e04f): why a line whose program Prefetch ran has no likely_run
     "ps-history": {"likely_run": ("why_no_likely_run",)},
+    # cdexp after 1872f0db: usb_pairing says how usb_volume was paired (a label-only pairing is likely, not proven)
+    "lnk": {"usb_volume": ("usb_pairing",)}, "jumplists": {"usb_volume": ("usb_pairing",)},
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
     # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
@@ -19266,6 +19268,9 @@ COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a col
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
                       "likely_name can be trusted; earlier_name and earlier_name_basis (cdexp 9da91222+) name the "
                       "inode's earlier file where likely_name is null for that reason")
+USB_PAIRING_ADDED = ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                     "usb_pairing says how cdexp paired the target's volume with usb_volume: by serial (with or without "
+                     "a device), by label only (likely, not proven), or this volume's own serial")
 COLUMNS_ADDED_NOTES = {
     "ext-deleted": COLUMNS_ADDED_NOTE,
     "mail": ("columns_added: columns not asked for, added because a column asked for is read with them: "
@@ -19282,6 +19287,7 @@ COLUMNS_ADDED_NOTES = {
     "ps-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                    "why_no_likely_run says why a line whose program Prefetch ran has no likely_run (more lines than "
                    "runs, or the other cases it names)"),
+    "lnk": USB_PAIRING_ADDED, "jumplists": USB_PAIRING_ADDED,
     "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
                         "search actually run) after an earlier one in its query string, a search row whose URL row is "
@@ -24863,7 +24869,9 @@ CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "ea
                              # decoded text and exif's signs of an edited position
                              "decoded", "gps_edit_signs",
                              # Round r1221, item 9 (W10 r1 item 7): lnk's pairing of a target with a USB volume
-                             "usb_volume"})
+                             "usb_volume",
+                             # cdexp after 1872f0db: how that pairing was made (by serial, or by label only: likely)
+                             "usb_pairing"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 
