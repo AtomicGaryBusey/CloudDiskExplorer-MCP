@@ -19246,6 +19246,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
     # time_after and time_before (cdexp 213ae35e, fd2d0e39): a continuation line's lines before and after, its interval
     "text-logs": {"time": ("time_from", "time_after", "time_before")},
+    # cdexp's why_no_likely_run (after 92c4e04f): why a line whose program Prefetch ran has no likely_run
+    "ps-history": {"likely_run": ("why_no_likely_run",)},
     # Round r1112, item 5: columns ["value", "target"] gave a search list's value names ("0") and the agent decoded the
     # words searched for from hex by hand; they are in text.
     # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
@@ -19275,7 +19277,11 @@ COLUMNS_ADDED_NOTES = {
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                   "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
                   "own and shows the line before it's, so it may have been written later (from cdexp 213ae35e, "
-                  "\"none of its own\": time null, time_after the line before's)"),
+                  "\"none of its own\": time null, time_after the line before's and time_before the line after's: "
+                  "the line was written between them)"),
+    "ps-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                   "why_no_likely_run says why a line whose program Prefetch ran has no likely_run (more lines than "
+                   "runs, or the other cases it names)"),
     "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
                         "search actually run) after an earlier one in its query string, a search row whose URL row is "

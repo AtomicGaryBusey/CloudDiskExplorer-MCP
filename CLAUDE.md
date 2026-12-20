@@ -4981,6 +4981,10 @@ before relying on it. When it was created, it matched an independent `ast` count
 - text-logs' time asked in columns brings time_before beside time_from and time_after (cdexp fd2d0e39; r1221 Linux r2
   item 3: a continuation's interval end was left out, so the agent had only its start). Found by Cloud Disk Explorer.
   1 mutant, killed.
+- ps-history's likely_run asked in columns brings cdexp's why_no_likely_run (after 92c4e04f: why a line whose program
+  Prefetch ran has no likely_run), with its columns_added note; the text-logs note names time_before. A test holds that
+  every COLUMNS_WITH kind has a COLUMNS_ADDED_NOTES entry (a missing one was a KeyError on the page). 2 mutants, both
+  killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

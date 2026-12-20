@@ -768,3 +768,19 @@ async def test_udf_names_decoded_from_json_are_scrubbed_again(monkeypatch):
     monkeypatch.setattr(srv, "_cell_scrubber", lambda cells=True: (lambda text, *_a, **_k: text.replace("SECRET-NAME", "[hidden]")))
     out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
     assert out["udf_folder_names"][0]["earlier_names"] == ["design", "[hidden]"]
+
+
+async def test_ps_historys_likely_run_brings_why_none(call, monkeypatch):
+    # cdexp's why_no_likely_run: a line with Prefetch runs and no likely_run says which case applies
+    from test_r1216 import _job
+    from test_round28 import _generation
+    rows = [{"command": "x", "likely_run": None, "why_no_likely_run": "2 lines run it, Prefetch counts 1 run"}]
+    _job(monkeypatch, rows, "ps-history", ["ps-history"])
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1", columns=["command", "likely_run"])
+    assert page["columns_added"] == ["why_no_likely_run"]
+    assert page["rows"][0]["why_no_likely_run"].startswith("2 lines")
+
+
+def test_every_kind_that_adds_columns_has_its_note():
+    assert set(srv.COLUMNS_WITH) <= set(srv.COLUMNS_ADDED_NOTES)
