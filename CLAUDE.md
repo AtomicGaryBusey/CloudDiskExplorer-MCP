@@ -34,6 +34,11 @@ evaluation; tier 1 (macOS and Windows 11 x64) must pass before a build is named,
 reports after. The steps and each build's record (what was verified where, and which cdexp it was tested against) are in
 `docs/stable-builds.md`. It mirrors cdexp's own named builds.
 
+**Release cycle on this session's judgment (owner, 2026-12-19, to the whole swarm):** when to test a version, name an
+`mcp-stable-*` pair, deploy it on this Mac, run an eval round and which of its fixes to build is this session's call,
+reported after, not asked first. Each machine's own deploy is its session's call under the same instruction. The
+signing, tag verification and tier gates are unchanged.
+
 **Deployment (owner decisions, 2026-12-04, with cdexp's session):** every machine, the Mac included for the owner's
 own use, runs two stable checkouts (cdexp-stable, mcp-stable) at a pair of tags, both **signed with the cdexp release
 key** (an Ed25519 SSH key; private half in 1Password, Agents vault, item cdexp-release-signing; public half and
