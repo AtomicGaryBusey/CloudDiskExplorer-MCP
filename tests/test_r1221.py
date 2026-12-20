@@ -465,3 +465,24 @@ async def test_columns_only_counts_the_where_given(call, monkeypatch):
     assert out["where_count"] == {"matched": 2, "rows_read": 3, "capped": False} and out["total"] == 3
     again = await call("cdexp_job_results", job_id="1-1", columns_only=True, columns=["a"])
     assert again["ignored_note"] == srv.COLUMNS_IGNORED_NOTE  # a note about the call itself: given every time
+
+
+# -- round r1222, item 9: a clock job's verdicts and windows left out of its where pages once given --------------------
+
+async def test_clock_summaries_leave_where_pages_once_given(call, monkeypatch):
+    from test_round26 import _job
+    summary = {"verdicts": ["v1"], "sessions": [{"boot": "b", "verdict": "x"}], "inferred_windows": [],
+               "affected_windows": [{"from": "a"}], "large": 1}
+    _job(monkeypatch, [{"large": True, "jump_seconds": 18002.0}], "clock-changes", ["clock-changes"], summary=summary)
+
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv.client, "generation", generation)
+    page = await call("cdexp_job_results", job_id="1-1", where={"large": True})
+    assert "sessions" in page["summary"]  # the verdicts not given yet: nothing left out
+    srv._jumps_given["1-1"] = {"verdicts:abc"}
+    page = await call("cdexp_job_results", job_id="1-1", where={"large": True})
+    assert not set(srv.CLOCK_SUMMARY_ONCE) & set(page["summary"]) and page["summary"]["large"] == 1
+    assert set(page["summary_given_before"]) >= {"sessions", "affected_windows"}  # verdicts: left out earlier (r1217)
+    plain = await call("cdexp_job_results", job_id="1-1")
+    assert "sessions" in plain["summary"]  # a plain page keeps them

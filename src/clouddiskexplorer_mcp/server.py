@@ -635,6 +635,7 @@ def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any]
 # job's own copy inside a started result that already gives them, large_jumps_given counts them with a pointer. A plain
 # first results page (offset 0 with no where, distinct, count_only or columns_only) gives them whole always, as notes.
 LARGE_JUMPS_KEYS = ("large_jumps", "large_jumps_at_least")
+CLOCK_SUMMARY_ONCE = ("verdicts", "sessions", "inferred_windows", "affected_windows")
 CLOCK_VERDICTS_GIVEN_NOTE = ("clock_verdicts_given counts cdexp's clock verdicts for this job, listed whole earlier in "
                              "this session (on its started result, status or first page): each says how far that "
                              "stretch's times are off and which way")
@@ -24195,6 +24196,11 @@ async def cdexp_job_results(
                 extra["per_store_named_note"] = PER_STORE_NAMED_NOTE
         # packages' installs_by_hand and mail-diff's lists rode whole on every first page of the job
         once_fields = _fields_once(tagged_once, page["summary"])  # left out of the result's summary at its end
+        if page.get("analysis") == "clock-changes" and where and any(
+                d.startswith("verdicts:") for d in _jumps_given.get(tagged_once, ())):
+            # Round r1222, item 9 (DL PC r3 #58: an 8,474 B summary on a 25,520 B where page): once the job's
+            # verdicts were given whole, a where page leaves the summary's verdicts, sessions and windows out.
+            once_fields += [k for k in CLOCK_SUMMARY_ONCE if k in page["summary"] and k not in once_fields]
         if once_fields:
             extra.update(summary_given_before=once_fields, summary_given_note=SUMMARY_GIVEN_NOTE)
     if isinstance(count, int) and count and offset >= count:

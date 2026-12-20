@@ -4929,6 +4929,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   change: the from_owner item (HC r3's page did carry from_owner_note; its `any` test lists no values seen), count_only
   with recovered (it keeps no offsets to place by file), lnk's path (a where on a column lnk lacks is refused, with the
   nearest names). 3 mutants, all killed.
+- A clock-changes job's where pages leave its summary's sessions, inferred_windows and affected_windows out (into
+  summary_given_before) once its clock verdicts were given whole (`_jumps_given`'s verdicts digest; CLOCK_SUMMARY_ONCE;
+  round r1222 item 9, DL PC r3 #58: an 8,474 B summary on a 25,520 B page); a plain page keeps them. 3 mutants, all
+  killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
