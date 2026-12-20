@@ -5041,6 +5041,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   cache file's last write (its entries carry no time)" in EXECUTION_TIME_IS and EXECUTION_DEFAULT_NOTE. D-901's test
   reads cdexp's tuple by ast: every source cdexp takes is taken here, and past it only recentfilecache. 2 mutants,
   both killed.
+- mail's subject asked in columns also brings cdexp's filled_from_index (after 1872f0db: the fields a recovered
+  message took from Windows Search's index, not its store), never cut, named in the mail columns_added note. 2
+  mutants, both killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

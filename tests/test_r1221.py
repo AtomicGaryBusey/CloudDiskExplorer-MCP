@@ -932,3 +932,17 @@ def test_execution_takes_the_recentfilecache_source():
     srv._check_options("execution", {"sources": ["recentfilecache", "bam"]}, set())
     assert srv.EXECUTION_TIME_IS["recentfilecache"] == "the cache file's last write (its entries carry no time)"
     assert "recentfilecache" in srv.EXECUTION_DEFAULT_NOTE
+
+
+async def test_a_mail_subject_brings_filled_from_index_uncut(call, monkeypatch):
+    # cdexp after 1872f0db: the fields a recovered message took from Windows Search's index, not its store
+    from test_r1216 import _job
+    from test_round28 import _generation
+    rows = [{"subject": "s", "body_preview": "b", "identifier": "unused@9",
+             "filled_from_index": "to, attachments, body_preview"}]
+    _job(monkeypatch, rows, "mail", ["mail"])
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1", columns=["subject"], max_cell_chars=16)
+    assert "filled_from_index" in page["columns_added"]
+    assert page["rows"][0]["filled_from_index"] == "to, attachments, body_preview"
+    assert "filled_from_index" in page["columns_added_note"]

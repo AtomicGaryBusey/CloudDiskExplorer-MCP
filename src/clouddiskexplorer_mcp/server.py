@@ -19304,7 +19304,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1109, item 4: a mail page asked for subject and the other headers without body_preview, and the report
     # left out what a message said (substance_left_out had counted it).
     # Round r1217, item 6 (USB r1: N#IDENTIFIER guessed from row order, identifier not on the page): identifier too.
-    "mail": {"subject": ("body_preview", "identifier"),
+    # cdexp after 1872f0db: filled_from_index names the fields a recovered message took from Windows Search's index
+    "mail": {"subject": ("body_preview", "identifier", "filled_from_index"),
              # Round r1217 (HC r3 item 8: N#IDENTIFIER guessed from row order; HC r2: orphan true and a Mozilla deleted
              # mark read as two states): the headers bring identifier, orphan brings its reason (cdexp 197bbb2b).
              "from": ("identifier",), "to": ("identifier",), "date": ("identifier",), "sender": ("identifier",),
@@ -19347,7 +19348,8 @@ COLUMNS_ADDED_NOTES = {
              "what a message relevant to the question says, not only its subject (max_cell_chars shortens it); "
              "identifier names a message for mail's message option (with its store's number where read_bodies gives "
              "N#IDENTIFIER); orphan_basis says why a message is an orphan in its store (one reason, not a second "
-             "state)"),
+             "state); filled_from_index names the fields a recovered message took from Windows Search's index, "
+             "not its store (every field, for a message only in the index)"),
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                   "time_from says where a row's time came from; \"previous line\" means the line had no time of its "
                   "own and shows the line before it's, so it may have been written later (from cdexp 213ae35e, "
@@ -25004,7 +25006,9 @@ CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "ea
                              # cdexp after 1872f0db: how that pairing was made (by serial, or by label only: likely)
                              "usb_pairing",
                              # cdexp after 1872f0db: a flow MAC named as a remembered network's
-                             "mac_known_as"})
+                             "mac_known_as",
+                             # cdexp after 1872f0db: which of a recovered message's fields came from the index
+                             "filled_from_index"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 
