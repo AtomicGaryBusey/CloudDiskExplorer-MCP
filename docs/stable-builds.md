@@ -92,6 +92,17 @@ unless the examiner sets `CDEXP_MCP_CARVE=1`.
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at f5510c3e, the checkout clean at 89c0e71, its own `--basetemp`) | 1 | 7,877 passed, 0 failed, 39 skipped (exit 0) | 7 min 27 s |
 | Windows 11 x64 (a clean worktree at 89c0e71 after `uv sync --frozen` and the cdexp test checkout at stable-20261219b, its signature good; porcelain clean before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,829 passed, 0 failed, 87 skipped (the same reasons and counts as bdaac4b's run), exit 0 | 21 min 52 s |
+| Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at f5510c3e, back on main after, clean; both commits in the report header) | 2 | 7,870 passed, 0 failed, 46 skipped (the same 13 Windows- or macOS-only reasons as 20261219), exit 0; test_carve's 23 all ran | 8 min 4 s |
+
+Deployed: macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
+release/allowed_signers; no lock change; both checkouts clean before and after; the old server and its cdexp gui stopped
+by path, none left; cdexp-stable at f5510c3e (`pip install --no-deps -e .`, pip check clean), mcp-stable at 89c0e71
+(`uv sync --frozen`); doctor exit 0 (23 ok, 2 missing optional); `claude mcp get` Connected on the venv's entry point;
+server_info cdexp f5510c3e (build dirty false) and mcp_server {tag mcp-stable-20261219b, commit 89c0e71, dirty false}.
+Windows 11 x64 (the owner's OK there): both tags good; the old server's 4 processes stopped; `uv sync --frozen` and
+cdexp's lock with hashes; the server respawned on the first call; server_info cdexp f5510c3e (dirty false) and
+mcp_server {tag mcp-stable-20261219b, commit 89c0e71, dirty false}; doctor exit 0 (23 ok, 2 missing); `claude mcp get`
+Connected; an export verified, 1 of 1, not_verified empty.
 
 ### mcp-stable-20261219: bdaac4b (named 2026-12-19, tag object 922bbcd0)
 
