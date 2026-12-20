@@ -95,6 +95,13 @@ unchanged since 4d5836a. **Carving is off in this pair** unless the examiner set
 | Linux ARM64 (ZGX) | 2 | (pending) | |
 | Windows 11 ARM64 (RTX) | 2 | (pending) | |
 
+Deployed: macOS (this Mac's own registration, on this session's judgment under the owner's 2026-12-19 instruction):
+both tags good against this repository's release/allowed_signers; no change to uv.lock or pyproject.toml since
+89c0e71; both checkouts clean before and after; the old server and its cdexp gui stopped by path, none left;
+cdexp-stable at 1872f0db (`pip install --no-deps -e .`, pip check clean), mcp-stable at e218a9e (`uv sync --frozen`);
+`cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected on the venv's entry point; server_info
+cdexp 1872f0db (build dirty false) and mcp_server {tag mcp-stable-20261220, commit e218a9e, dirty false}, carving off.
+
 ### mcp-stable-20261219b: 89c0e71 (named 2026-12-19, tag object d6c819d0)
 
 cdexp: `stable-20261219b` (f5510c3ea5aaedbc5e46335c8d2fb18fcd2fd011, tag object 55fa59d5): its round r1220 and r1221
