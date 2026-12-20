@@ -261,3 +261,7 @@ def test_launched_shows_folders_and_the_help_names_joined_folders_and_ref_record
     assert "folders" in srv.COLUMNS_DEFAULT["launched"]
     assert "summary.joined_folders" in srv.ANALYSIS_HELP["launched"]
     assert "summary.ref_records" in srv.ANALYSIS_HELP["journal"]
+
+
+def test_burns_help_names_in_folder_at_start():
+    assert "in_folder_at_start is what the burn folder held" in srv.ANALYSIS_HELP["burns"]

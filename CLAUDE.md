@@ -4867,6 +4867,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     kept only where the job has them), and the help names summary.joined_folders and journal ref's
     summary.ref_records (r1220 HC r1 item 5; cdexp 697d40ec, 09ddcada, 7d4cb336). cdexp's UTF-16 SQLite fix needed
     nothing here (no text claims a schema missing). 3 mutants, all killed.
+    Then burns' help names in_folder_at_start (what the burn folder held as each burn began; r1220 DL PC r1 item 4); a
+    " | " list, cut as text by max_cell_chars (no entry shape of JOINED_SHAPES). 1 mutant, killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

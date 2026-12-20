@@ -15720,6 +15720,10 @@ _help_more("udf-history", (  # cdexp 23c998e0
 _help_more("udf-history", (  # cdexp 3f28aa03 (r1220 4b item 6)
     "From cdexp 3f28aa03 removal says it in a sentence (removed when its folder was written at one time; the version "
     "before still listed it, by name), and last_named and removed say \"not recorded (@N)\" where no time was kept."))
+_help_more("burns", (  # cdexp after f5510c3e (r1220 DL PC r1 item 4)
+    "Each row's in_folder_at_start is what the burn folder held as that burn began: a \" | \" list of its top items, "
+    "each with how it left (deleted, recycled or moved out, and when) or that it stayed (a folder ends in /); "
+    "queued_files lists only what the burn itself removed."))
 _help_more("burns", (  # cdexp 4ee1f3d4
     "From cdexp 4ee1f3d4 each queued_detail item gives staged (its creation in the burn folder) and "
     "earlier_copy_binned (a file of the same name moved from the burn folder into the Recycle Bin before it was "
