@@ -108,6 +108,11 @@ Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no change to requir
 both checkouts clean; doctor 25 ok, 0 missing; registration unchanged; the server restarted (one process); server_info
 cdexp f5510c3e (dirty false) and mcp_server {tag mcp-stable-20261219b, commit 89c0e71, dirty false}; an export of an
 ext4 fixture's /etc verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
+Windows 11 ARM64 (RTX, the owner's pop-up there): both tags good; the old servers stopped by executable path (4
+processes); cdexp-stable installed from requirements.lock with hashes, then editable; `uv sync --frozen`; both checkouts
+clean; doctor 20 ok, 2 missing optional; server_info cdexp f5510c3e (dirty false) and mcp_server {tag
+mcp-stable-20261219b, commit 89c0e71, dirty false}; an export verified, 1 of 1, with its provenance logs. The whole fleet
+runs this pair.
 
 ### mcp-stable-20261219: bdaac4b (named 2026-12-19, tag object 922bbcd0)
 
