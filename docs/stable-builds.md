@@ -101,6 +101,11 @@ both tags good against this repository's release/allowed_signers; no change to u
 cdexp-stable at 1872f0db (`pip install --no-deps -e .`, pip check clean), mcp-stable at e218a9e (`uv sync --frozen`);
 `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected on the venv's entry point; server_info
 cdexp 1872f0db (build dirty false) and mcp_server {tag mcp-stable-20261220, commit e218a9e, dirty false}, carving off.
+Windows 11 x64 (about 09:45 PST, under the standing delegation there): both tags good; uv.lock unchanged since
+mcp-stable-20261219b; both porcelains clean after the install; server_info cdexp 1872f0db (build 0.1.1.dev0+g1872f0db,
+dirty false) and mcp_server {tag mcp-stable-20261220, commit e218a9e, dirty false}, carving off, export_root_set false;
+doctor exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected; an export of an ext4 fixture's /etc/passwd
+verified, 1 of 1, the job done with no errors.
 
 ### mcp-stable-20261219b: 89c0e71 (named 2026-12-19, tag object d6c819d0)
 
