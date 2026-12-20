@@ -22111,7 +22111,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
     if analysis == "ext-deleted":  # round r1220, item 3: only a value holding most rows, named with its count
         counts = dict(counts)
         mostly = {}
-        recent = sorted(counts.pop("ext_recent", None) or [])
+        # Round r1222 (Linux 3/3: ext-deleted's status a bare error): sorted by deletion time alone, since a row with
+        # no uid or folder (None) beside another's text at the same time could not be compared.
+        recent = sorted(counts.pop("ext_recent", None) or [], key=lambda r: r[0])
         newest = recent[-max(1, len(recent) // NEWEST_SHARE_OF):] if recent else []
         for name, label, at in (("rows_by_uid", "uid", 1), ("rows_by_parent", "parent_dir", 2)):
             tally = counts.pop(name, None)

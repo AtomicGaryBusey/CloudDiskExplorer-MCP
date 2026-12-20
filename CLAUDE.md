@@ -4878,6 +4878,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     rows' offsets stay the disk's); path with disk_offset, and offset with disk_offset, are still refused here as cdexp
     refuses them. No feature: an older cdexp refuses offset alone itself (a 400), so nothing is misread. 3 mutants, all
     killed.
+- **A regression of round r1221's item 2, found by round r1222 (Linux 3/3: ext-deleted's started result and status a
+  bare error; cdexp_flagged called the jobs unreadable, so ext_rows_mostly never showed).** `_ext_shares` keeps each
+  row's (deleted, uid, parent_dir), and the newest tenth was found by sorting those tuples whole: two rows deleted at one
+  time, one with no uid or folder (None), compared None with text (TypeError). Sorted by deletion time alone now;
+  reproduced first, then a test (two rows at one time, one with neither). 1 mutant, killed. It is in mcp-stable-20261219b,
+  which the fleet runs: the next pair carries the fix.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

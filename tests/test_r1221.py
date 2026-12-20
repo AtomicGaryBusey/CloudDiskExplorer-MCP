@@ -273,3 +273,14 @@ def test_zipscan_takes_offset_alone_as_the_volumes_bytes():
     srv._check_options("zipscan", {"offset": 4096, "length": 1 << 20}, set())  # no refusal
     with pytest.raises(srv.ToolError, match="disk_offset alone"):
         srv._check_options("zipscan", {"offset": 4096, "disk_offset": 0}, set())
+
+
+# -- round r1222 (Linux 3/3: ext-deleted's status a bare error) ------------------------------------------------------
+
+async def test_rows_with_no_owner_at_one_deletion_time_do_not_break_the_counts(monkeypatch):
+    await _gen(monkeypatch)
+    rows = [{"uid": 107, "parent_dir": "/tmp", "deleted": "2019-04-01T00:00:00Z"},
+            {"uid": None, "parent_dir": None, "deleted": "2019-04-01T00:00:00Z"},
+            {"uid": 107, "parent_dir": "/tmp", "deleted": "2019-04-02T00:00:00Z"}]
+    out = await srv._row_counts("1-50", "ext-deleted", rows, 3)
+    assert out["ext_rows_mostly"]["uid"]["value"] == "107"
