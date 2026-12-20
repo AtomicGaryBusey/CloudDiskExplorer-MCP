@@ -514,7 +514,8 @@ async def test_not_live_is_exact_where_cdexp_lists_where(monkeypatch):
     # run 3: 2150..2400 not placed; not live within it: 2150..2200 (50) and 2300..2400 (100)
     assert found["not_live"] == {"at_least": 60 + 0 + 150 + 30, "at_most": 60 + 0 + 150 + 30, "exact": True,
                                  "runs_by_ranges": 4}
-    assert [r["live_bytes"] for r in found["runs"]] == [0, 400, 100, 20]
+    # by offset (round r1223, item 3: the runs come largest first, and each takes its own value)
+    assert {r["offset"]: r["live_bytes"] for r in found["runs"]} == {40: 0, 1100: 400, 2150: 100, 3000: 20}
 
 
 async def test_without_the_feature_the_lists_are_not_read(monkeypatch):

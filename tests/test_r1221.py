@@ -839,3 +839,17 @@ async def test_a_status_with_no_store_notes_is_left_as_it_is(monkeypatch):
     out = await srv._finished({**_done("mail"), "message": "5 row(s); times are UTC"})
     assert out["message"] == "5 row(s); times are UTC"
     assert "message_store_notes_left_out" not in out and "stores_with_messages" not in out  # a boolean is no count
+
+
+def test_not_live_gives_each_listed_piece_its_own_live_bytes_whatever_the_order():
+    # Round r1223, item 3 (DL r1 #43): the listed pieces come largest first, not by offset
+    runs = [(0, 10), (100, 1100)]
+    left = [(0, 10), (100, 1100)]  # both runs wholly unplaced
+    live = {(0, 10): 0, (100, 1100): 400}
+    shown = [{"offset": 100, "length": 1000}, {"offset": 0, "length": 10}]  # largest first
+    srv._not_live(runs, left, live, shown)
+    assert [item["live_bytes"] for item in shown] == [400, 0]
+    listed = {(0, 10): [(0, 10)], (100, 1100): [(100, 300)]}
+    shown = [{"offset": 100, "length": 1000}, {"offset": 0, "length": 10}]
+    srv._not_live(runs, left, live, shown, listed)
+    assert [item["live_bytes"] for item in shown] == [800, 0]

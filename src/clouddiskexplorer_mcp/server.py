@@ -21499,7 +21499,7 @@ def _not_live(runs: list[tuple[int, int]], left: list[tuple[int, int]], live: di
     """not_live's bounds for the uncovered pieces `left` of the map's sorted `runs` (see NOT_LIVE_NOTE), each listed
     piece in `shown` given its live_bytes where known; {} where a piece lies in no run, or a run's live_bytes are
     more than it holds (runs that overlap). Backlog item 58: a run whose not-live ranges are `listed` whole is exact."""
-    known: list[int | None] = []
+    known: dict[int, int | None] = {}  # a piece's start -> its live bytes
     least = most = 0
     exact = True
     by_list = 0
@@ -21521,7 +21521,7 @@ def _not_live(runs: list[tuple[int, int]], left: list[tuple[int, int]], live: di
             for s, e in pieces.get(i, []):
                 outside = _overlap(s, e, parts)
                 least, most = least + outside, most + outside
-                known.append(e - s - outside)
+                known[s] = e - s - outside
             continue
         free = sum(e - s for s, e in pieces.get(i, []))
         low, high = max(0, free - held), min(free, length - held)
@@ -21529,9 +21529,11 @@ def _not_live(runs: list[tuple[int, int]], left: list[tuple[int, int]], live: di
         whole = held in (0, length) or free in (0, length)
         exact = exact and whole
         for s, e in pieces.get(i, []):
-            known.append(0 if held == 0 else e - s if held == length else held if free == length else None)
-    for item, value in zip(shown, known):
-        item["live_bytes"] = value
+            known[s] = 0 if held == 0 else e - s if held == length else held if free == length else None
+    # Round r1223, item 3 (DL r1 #43: a 274-byte piece given 2,187,746): shown is listed largest first (round r1220,
+    # item 7), so each listed piece takes its own value by its offset, never by its place in the list.
+    for item in shown:
+        item["live_bytes"] = known.get(item.get("offset"))
     found: dict[str, Any] = {"at_least": least, "at_most": most, "exact": exact}
     if listed is not None:
         found["runs_by_ranges"] = by_list

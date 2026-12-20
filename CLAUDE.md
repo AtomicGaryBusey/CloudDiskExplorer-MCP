@@ -5004,6 +5004,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     (`message_store_notes_left_out`, STORE_NOTES_LEFT_NOTE: the first results page gives them), before any cut; and
     `stores_with_messages` counts summary.per_store's stores with a message (integers only). Two older tests that made a
     long message of store notes use other notes now, so they still test the cut. 5 mutants, all killed.
+  - (3) not_recovered gave a 274-byte piece 2,187,746 live bytes (DL r1 #43): a regression of round r1220's item 7,
+    which lists the 20 largest pieces largest first, while `_not_live` still paired them with values computed in offset
+    order (`zip`). Each piece now takes its own value by its offset. The two older tests that held the values in a list
+    had pinned the mismatch; they check by offset now. 2 mutants, both killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
