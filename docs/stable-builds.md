@@ -103,6 +103,10 @@ Windows 11 x64 (the owner's OK there): both tags good; the old server's 4 proces
 cdexp's lock with hashes; the server respawned on the first call; server_info cdexp f5510c3e (dirty false) and
 mcp_server {tag mcp-stable-20261219b, commit 89c0e71, dirty false}; doctor exit 0 (23 ok, 2 missing); `claude mcp get`
 Connected; an export verified, 1 of 1, not_verified empty.
+Linux ARM64 (ZGX, the owner's pop-up there): both tags good; no change to requirements.lock, uv.lock or pyproject.toml;
+both checkouts clean; doctor 25 ok, 0 missing; registration unchanged; the server restarted (one process); server_info
+cdexp f5510c3e (dirty false) and mcp_server {tag mcp-stable-20261219b, commit 89c0e71, dirty false}; an export of an
+ext4 fixture's /etc verified, 2 of 2 (SHA-256 and SHA-384 recomputed equal), folders 0700 and files 0600.
 
 ### mcp-stable-20261219: bdaac4b (named 2026-12-19, tag object 922bbcd0)
 
