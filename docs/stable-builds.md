@@ -93,6 +93,7 @@ unless the examiner sets `CDEXP_MCP_CARVE=1`.
 | macOS (this Mac, cdexp pinned at f5510c3e, the checkout clean at 89c0e71, its own `--basetemp`) | 1 | 7,877 passed, 0 failed, 39 skipped (exit 0) | 7 min 27 s |
 | Windows 11 x64 (a clean worktree at 89c0e71 after `uv sync --frozen` and the cdexp test checkout at stable-20261219b, its signature good; porcelain clean before and after; `--basetemp` a fresh folder outside the profile; both commits in the report header) | 1 | 7,829 passed, 0 failed, 87 skipped (the same reasons and counts as bdaac4b's run), exit 0 | 21 min 52 s |
 | Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at f5510c3e, back on main after, clean; both commits in the report header) | 2 | 7,870 passed, 0 failed, 46 skipped (the same 13 Windows- or macOS-only reasons as 20261219), exit 0; test_carve's 23 all ran | 8 min 4 s |
+| Windows 11 ARM64 (RTX, both tags' signatures good; a clean worktree at the tag after `uv sync --frozen` and a clean cdexp checkout at stable-20261219b; `--basetemp` a fresh child of the protected base; CDEXP_PHOTOREC set; both commits in the report header; both trees clean after) | 2 | 7,832 passed, 0 failed, 84 skipped (platform reasons only), exit 0 | 15 min 50 s |
 
 Deployed: macOS (this Mac's own registration, the owner's pop-up here): both tags good against this repository's
 release/allowed_signers; no lock change; both checkouts clean before and after; the old server and its cdexp gui stopped
