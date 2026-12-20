@@ -400,3 +400,42 @@ async def test_no_not_applied_note_where_reading_again_changed_nothing(call, mon
 
     monkeypatch.setattr(srv, "_out_of_sequence_compared", differs)
     assert (await call("cdexp_registry", **ARGS))["not_applied_note"] == srv.REG_NOT_APPLIED_SHORT
+
+
+# -- cdexp 7bb51b40 (r1221 4b item 3): text-logs group, and its call for repeats that are not one after another ---------
+
+def _block_rows(blocks):
+    rows = []
+    for i in range(blocks):  # sshd's four lines a refused connection, each its own port
+        rows += [{"file": "/var/log/auth.log", "host": "web", "program": "sshd", "message": m}
+                 for m in (f"Connection from 10.0.0.9 port {4000 + i}", "maximum authentication attempts exceeded",
+                           f"Disconnecting port {5000 + i}", "PAM 5 more authentication failures")]
+    return rows
+
+
+async def test_repeats_apart_offer_group_where_declared(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, _block_rows(5), "text-logs", ["text-logs", "text-logs-collapse", "text-logs-group"])
+    srv._remember_run("1-1", "pc", "2", "text-logs", {"path": "/var/log", "collapse": False})
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["group_call"]["arguments"]["options"] == {"path": "/var/log", "group": True}
+    assert out["group_note"] == srv.GROUP_NOTE.format(n=16) and "collapse_call" not in out
+
+
+async def test_no_group_call_without_the_feature_or_once_grouped(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, _block_rows(5), "text-logs", ["text-logs", "text-logs-collapse"])
+    srv._remember_run("1-1", "pc", "2", "text-logs", {})
+    assert "group_call" not in await call("cdexp_job_results", job_id="1-1")
+    _job(monkeypatch, _block_rows(5), "text-logs", ["text-logs", "text-logs-group"])
+    srv._remember_run("1-1", "pc", "2", "text-logs", {"group": True})
+    assert "group_call" not in await call("cdexp_job_results", job_id="1-1")
+
+
+def test_group_is_gated_checked_and_not_with_collapse():
+    assert srv.R1203_OPTIONS[("text-logs", "group")] == ("text-logs-group", "7bb51b40")
+    assert "group" in srv.ANALYSIS_OPTIONS["text-logs"] and "group" in srv.NOT_NARROWING
+    with pytest.raises(srv.ToolError, match="text-logs group: true or false"):
+        srv._check_r1203_options("text-logs", {"group": "yes"})
+    with pytest.raises(srv.ToolError, match="collapse or group, not both"):
+        srv._check_r1203_options("text-logs", {"group": True, "collapse": True})

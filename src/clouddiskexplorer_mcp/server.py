@@ -225,7 +225,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "mail": frozenset({"path", "bodies", "message"}),
     "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files", "uid"}),
     "ext-journal": frozenset({"journal_volume"}),
-    "text-logs": frozenset({"path", "grep", "after", "before", "collapse"}),
+    "text-logs": frozenset({"path", "grep", "after", "before", "collapse", "group"}),
     "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
     "search-index": frozenset({"path", "stores", "grep", "text"}),
     "explorer": frozenset({"path"}),
@@ -14025,18 +14025,32 @@ COLLAPSE_NOTE = ("{n} row(s) shown repeat the row before (the same file, host, p
 
 
 COLLAPSE_PORT = re.compile(r"(?<=\bport )\d{1,5}\b")  # cdexp's COLLAPSE_NUMBER (ops.py): the one number it masks
+# cdexp 7bb51b40 (r1221 4b item 3: sshd writes each refused connection as four lines, so alike lines are never one
+# after another and collapse folds none): group folds alike lines wherever they are in a file. Offered in place of
+# collapse where the page's rows repeat a message (anywhere on it) COLLAPSE_REPEATS_MIN times or more.
+GROUP_NOTE = ("{n} row(s) shown repeat a message seen earlier on this page (the same file, host, program and message, "
+              "ports aside), not always the row before: text-logs with group: true (group_call) gives each such "
+              "message once, with collapsed (how many lines), last_time and the processes that wrote it")
 
 
 async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     """collapse_call and its note for a text-logs page whose rows repeat the row before; {} otherwise."""
     run = _runs.get(str(job_id))
-    if run is None or run[2] != "text-logs" or not isinstance(run[3], dict) or run[3].get("collapse") is True:
+    if run is None or run[2] != "text-logs" or not isinstance(run[3], dict) or run[3].get("collapse") is True \
+            or run[3].get("group") is True:
         return {}
     # Round r1218, item 8 (three Linux reports asked to fold sshd's lines; collapse_call never fired): cdexp's collapse
     # also folds messages that differ only in a connection's port, so the repeats are counted as cdexp would fold them.
     keys = [(r.get("file"), r.get("host"), r.get("program"),
              COLLAPSE_PORT.sub("#", r["message"]) if isinstance(r.get("message"), str) else r.get("message"))
             if isinstance(r, dict) else None for r in shown]
+    alike = [k for k in keys if k is not None and k[3]]
+    anywhere = len(alike) - len(set(alike))
+    if anywhere >= COLLAPSE_REPEATS_MIN and await _declared("text-logs-group"):
+        options = {k: v for k, v in run[3].items() if k != "collapse"}
+        return {"group_call": {"tool": "cdexp_run_analysis", "arguments": {
+                    "disk": run[0], "volume": run[1], "kind": "text-logs", "options": {**options, "group": True}}},
+                "group_note": GROUP_NOTE.format(n=anywhere)}
     repeats = sum(1 for before, here in zip(keys, keys[1:]) if here is not None and here == before and here[3])
     if repeats < COLLAPSE_REPEATS_MIN or not await _declared("text-logs-collapse"):
         return {}
@@ -14132,6 +14146,7 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
                  ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
+                 ("text-logs", "group"): ("text-logs-group", "7bb51b40"),
                  ("evtx", "events"): ("evtx-event-pairs", "094149b4"),
                  ("prefetch", "run_counts"): ("prefetch-list-run-counts", "2f88cfa7"),
                  ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
@@ -14188,6 +14203,11 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         _texts_option(kind, "lifecycle_reason", options, "reason names (USN_REASON_ or not, any case), one or a list")
         if options.get("lifecycles") is not True:
             raise ToolError("journal lifecycle_reason keeps whole lifecycles: give lifecycles: true too")
+    if kind == "text-logs" and "group" in options and not isinstance(options["group"], bool):  # cdexp 7bb51b40
+        raise _option_error("text-logs group: true or false", options["group"])
+    if kind == "text-logs" and options.get("group") is True and options.get("collapse") is True:
+        raise ToolError("text-logs takes collapse or group, not both: group folds alike lines wherever they are, "
+                        "collapse only those one after another")
     if kind == "text-logs" and "collapse" in options and not isinstance(options["collapse"], bool):
         raise _option_error("text-logs collapse: true or false", options["collapse"])
     if kind == "evtx" and options.get("events") not in (None, [], ""):
@@ -24189,10 +24209,10 @@ async def cdexp_job_results(
         # Round r1205, item 12: three runs met cdexp's CLI words in the summary's notes before this, which came after
         # the rows and the summary. It now comes before the rows (and so before the summary they are followed by).
         out = _put_before(out, "rows", "notes_here", here)
-    if out.get("stopped") == "page_budget" and "collapse_call" in out:
+    if out.get("stopped") == "page_budget" and ("collapse_call" in out or "group_call" in out):
         # Round r1217, item 12: two runs paged repeats to the budget and read the call only after; on such a page it
         # comes before the rows.
-        for key in ("collapse_call", "collapse_note"):
+        for key in ("collapse_call", "collapse_note", "group_call", "group_note"):
             if key in out:
                 out = _put_before(out, "rows", key, out[key])
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
@@ -25103,7 +25123,7 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "older_first",
                            "max_size", "free", "fractions", "lifecycles",
                            # Round r1203's asks (R1203_OPTIONS): fold, lengthen or add to the same rows, never fewer.
-                           "collapse", "preview", "run_counts",
+                           "collapse", "group", "preview", "run_counts",
                            # Review of 240b6d8 (3): they read more, or read it differently, never fewer rows.
                            "journal_volume", "clock_corrected", "into_images", "log_volume",
                            # cdexp adoptions (2026-11-12): more columns on the same rows; search_once merges search rows

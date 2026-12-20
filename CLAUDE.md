@@ -4911,6 +4911,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   - Not done: (7) doc-meta's option types (already named, r1215); (8) sizing an into_images diff's contents under
     hash_max_size; (9) clock summaries left out of where pages once given; the rest of (11) (lnk path's nearest names,
     columns_only with a where's count, ls full's carved fold, from_owner in where_values_seen, count_only with recovered).
+- **text-logs group (cdexp 7bb51b40, feature text-logs-group; r1221 4b item 3, after the 1872f0db candidate).** cdexp
+  found the pid was never compared: sshd writes each refused connection as four lines, so alike lines are never one after
+  another and collapse folds none. `group` (a boolean, refused without the feature, not with collapse; NOT_NARROWING)
+  gives each alike message once wherever it is in a file. `_collapse_call` offers `group_call` (the job's own options
+  less collapse, plus group) with GROUP_NOTE where the page's rows repeat a message anywhere COLLAPSE_REPEATS_MIN times
+  or more and cdexp declares it, in place of collapse_call; both lead a page stopped at the budget. 7 mutants, all
+  killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
