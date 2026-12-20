@@ -77,6 +77,24 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261220: e218a9e (named 2026-12-20, tag object 8556d32b)
+
+cdexp: `stable-20261220` (1872f0dbd90b0021406f19a791d419ba85694811, tag object dfe06c61): its progress_phase and the
+fields that replace this server's note matching (by_hand, store_numbers, listed and journal_records,
+chunks_not_decoded, clean_unmount, a ranges row's doubt, databases_state and shadows), text-logs group. Since
+mcp-stable-20261219b: the ext-deleted regression fixed (a sort of rows with no uid or folder), round r1222's server
+fixes (typed installs one per command with the first and last kept, renamed lifecycles that changed type, exFAT writer
+notes once a page, mail's numbered store list as a count, launched's sentence without a time, server_info's carving and
+export_root_set, a registry note dropped where nothing differed, no flagged_since for a job of no rows). uv.lock
+unchanged since 4d5836a. **Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 1872f0db, the checkout clean at e218a9e, its own `--basetemp`) | 1 | 7,893 passed, 0 failed, 39 skipped (exit 0) | 7 min 51 s |
+| Windows 11 x64 (under the Task Scheduler, detached from the app; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 1872f0db; basetemp removed; both commits in the report header) | 1 | 7,845 passed, 0 failed, 87 skipped (the same 15 file and reason keys and counts as 89c0e71's run), exit 0 | 15 min 44 s |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+
 ### mcp-stable-20261219b: 89c0e71 (named 2026-12-19, tag object d6c819d0)
 
 cdexp: `stable-20261219b` (f5510c3ea5aaedbc5e46335c8d2fb18fcd2fd011, tag object 55fa59d5): its round r1220 and r1221
