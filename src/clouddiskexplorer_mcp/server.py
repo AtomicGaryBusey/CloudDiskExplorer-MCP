@@ -315,7 +315,9 @@ PATH_KINDS = frozenset({"ps-history", "recycle-bin", "mail-diff", "srum", "hashs
 FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 TIMES_CHECKS = frozenset({"mftmirr", "i30", "records", "usn", "logfile", "history"})  # cdexp gui/analysis.py's
 BROWSER_KINDS = ("visit", "search", "download", "host")  # review D-901: cdexp takes host (its day records)
-EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")  # review D-901: as cdexp ops.EXECUTION_SOURCES
+# review D-901: as cdexp ops.EXECUTION_SOURCES; recentfilecache: cdexp after 1872f0db (Windows 7's RecentFileCache.bcf;
+# no feature declared: an older cdexp refuses the source with a 400, so nothing is silently ignored)
+EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam", "recentfilecache")
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
@@ -19241,11 +19243,11 @@ COLUMNS_DEFAULT = {
 }
 # cdexp's ops.run_execution: what each source's time is (its time_is, the same on every row of that source).
 EXECUTION_TIME_IS = {"userassist": "last run", "shimcache": "file last modified", "amcache": "key written",
-                     "bam": "last run"}
+                     "bam": "last run", "recentfilecache": "the cache file's last write (its entries carry no time)"}
 EXECUTION_DEFAULT_NOTE = (
     "execution: time_is and artifact are left out of columns_default. time_is is fixed by source: last run for "
     "userassist and bam, the file's last modified time for shimcache (not a run time), the key's written time for "
-    "amcache. artifacts names the hive each source and user's rows shown came from, once a page; where one source "
+    "amcache, the cache file's last write for recentfilecache (its entries carry no time). artifacts names the hive each source and user's rows shown came from, once a page; where one source "
     "and user has rows from more than one hive, artifact is shown on each row instead")
 # Round 34, item 2: two agents asked a jumplists job for lnk's names (lnk_modified, app, time, entry_time) and lost a
 # call to the error each. cdexp's two kinds share their link columns (ops.LINK_COLUMNS: target_*, volume_*, drive_type,

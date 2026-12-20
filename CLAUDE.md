@@ -5036,6 +5036,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   with its total; scrubbed as cells) and PROGRAMS_AGAINST_NOTE. compare_with stays; a failure, a count of findings
   that differs, or no indexed copy gives nothing. Not in stable-20261220: it waits for cdexp's next stable. 5 mutants,
   all killed.
+- execution's sources take `recentfilecache` (cdexp after 1872f0db: Windows 7's RecentFileCache.bcf, one row per
+  program path; no feature: an older cdexp refuses the source with a 400, so nothing is ignored), its time_is "the
+  cache file's last write (its entries carry no time)" in EXECUTION_TIME_IS and EXECUTION_DEFAULT_NOTE. D-901's test
+  reads cdexp's tuple by ast: every source cdexp takes is taken here, and past it only recentfilecache. 2 mutants,
+  both killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

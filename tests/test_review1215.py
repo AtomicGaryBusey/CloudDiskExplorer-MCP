@@ -218,7 +218,12 @@ def test_bam_and_host_are_taken():
     assert "bam" in srv.EXECUTION_SOURCES and "host" in srv.BROWSER_KINDS
     import conftest
     source = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
-    assert 'EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam")' in source
+    import ast
+    tree = ast.parse(source)
+    theirs = next(ast.literal_eval(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                  and any(getattr(t, "id", "") == "EXECUTION_SOURCES" for t in n.targets))
+    # every source cdexp takes is taken here; past it, only those newer than the tested cdexp (refused there, a 400)
+    assert set(theirs) <= set(srv.EXECUTION_SOURCES) and set(srv.EXECUTION_SOURCES) - set(theirs) <= {"recentfilecache"}
 
 
 # -- D-915: the booleans cdexp reads with bool(), and check-times only, are checked ------------------------------------

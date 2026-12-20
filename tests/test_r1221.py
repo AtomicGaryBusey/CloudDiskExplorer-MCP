@@ -925,3 +925,10 @@ async def test_a_search_index_job_counts_its_files_the_volume_no_longer_holds(mo
     _job(monkeypatch, rows[2:], "search-index", ["search-index"])
     monkeypatch.setattr(srv, "_row_counts_cache", {})
     assert "index_files_gone" not in await srv._finished(_done("search-index"))
+
+
+def test_execution_takes_the_recentfilecache_source():
+    # cdexp after 1872f0db: Windows 7's RecentFileCache.bcf, its rows dated by the cache file's last write
+    srv._check_options("execution", {"sources": ["recentfilecache", "bam"]}, set())
+    assert srv.EXECUTION_TIME_IS["recentfilecache"] == "the cache file's last write (its entries carry no time)"
+    assert "recentfilecache" in srv.EXECUTION_DEFAULT_NOTE
