@@ -4220,7 +4220,11 @@ DECODE_NOTE = ("chunks_not_decoded counts this job's notes saying a record could
 
 
 def _decode_failures(summary: Any) -> int | None:
-    """How many of a finished job's notes say a record could not be decoded; None for none."""
+    """How many of a finished job's notes say a record could not be decoded; None for none. cdexp's own count where it
+    gives one (summary.chunks_not_decoded, after 1872f0db; item 7 of the fields asked of CDE), else its notes."""
+    field = summary.get("chunks_not_decoded") if isinstance(summary, dict) else None
+    if isinstance(field, int) and not isinstance(field, bool) and field >= 0:
+        return _count(field)
     notes = summary.get("notes") if isinstance(summary, dict) else None
     return _count(sum(1 for n in notes if isinstance(n, str) and DECODE_MARK in n) if isinstance(notes, list) else 0)
 
@@ -10059,6 +10063,9 @@ async def _ext_free_bytes(disk: str, volume: str) -> tuple[int, bool] | None:
     # Review of 8e7b84d: 0 free bytes gave "0 bytes ... about 1 minutes"; a count of none is read as no count.
     if isinstance(free, bool) or not isinstance(free, int) or free <= 0:
         return None
+    clean = fields.get("clean_unmount")  # cdexp after 1872f0db (item 8 of the fields asked): the superblock's own bit
+    if isinstance(clean, bool):
+        return free, not clean
     notes = meta.get("notes") if isinstance(meta.get("notes"), list) else []
     return free, any(isinstance(n, str) and EXT_FREE_LAG_MARK in n for n in notes)
 

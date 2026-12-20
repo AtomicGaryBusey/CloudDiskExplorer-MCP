@@ -4943,6 +4943,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   between phases gives no stretch), else the line; PHASE_SHAPES also read cdexp's new "(phase K of 2)" wording after
   the unit, so an estimate is not lost on a cdexp between the two. The journal's "N of M records listed" comes from
   summary.listed and journal_records where given (`_journal_counts`, item 5), else the note. 7 mutants, all killed.
+  Then items 7 and 8: chunks_not_decoded comes from cdexp's summary.chunks_not_decoded where it is a count, else the
+  notes counted by DECODE_MARK; an ext volume's free count is said to lag from volinfo's clean_unmount where it is a
+  boolean, else EXT_FREE_LAG_MARK in its notes. 3 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

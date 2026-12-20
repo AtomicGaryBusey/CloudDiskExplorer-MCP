@@ -544,3 +544,27 @@ def test_journal_counts_come_from_the_fields_else_the_note():
     assert srv._journal_listed("journal", {"listed": 200, "journal_records": 9, "notes": []}, 200) == {
         "listed_note": srv.JOURNAL_LISTED_NOTE}
     assert srv._journal_listed("journal", {"listed": 199, "journal_records": 9, "notes": []}, 200) == {}
+
+
+# -- cdexp after 1872f0db (items 7 and 8 of the fields asked): chunks_not_decoded and clean_unmount ---------------------
+
+def test_chunks_not_decoded_comes_from_cdexps_count_else_its_notes():
+    note = "System.evtx: a record could not be decoded at chunk 3"
+    assert srv._decode_failures({"chunks_not_decoded": 4, "notes": [note]}) == 4  # cdexp's count, not the notes'
+    assert srv._decode_failures({"notes": [note, note]}) == 2
+    assert srv._decode_failures({"chunks_not_decoded": True, "notes": [note]}) == 1  # not a count: the notes
+
+
+async def test_clean_unmount_decides_whether_free_bytes_may_lag(monkeypatch):
+    answers = []
+
+    async def get(*segments, params=None):
+        return answers[-1], {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    answers.append({"fields": {"free_bytes": 10, "clean_unmount": False}, "notes": []})
+    assert await srv._ext_free_bytes("d", "0") == (10, True)
+    answers.append({"fields": {"free_bytes": 10, "clean_unmount": True}, "notes": [srv.EXT_FREE_LAG_MARK]})
+    assert await srv._ext_free_bytes("d", "0") == (10, False)  # the field wins over the note
+    answers.append({"fields": {"free_bytes": 10}, "notes": [srv.EXT_FREE_LAG_MARK + "."]})
+    assert await srv._ext_free_bytes("d", "0") == (10, True)  # an older cdexp: the note
