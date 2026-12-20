@@ -754,3 +754,17 @@ async def test_udf_names_read_the_json_list_and_only_deleted_folders(monkeypatch
     live = {"path": "/live", "kind": "dir", "deleted": False}
     out = await srv._udf_folder_pointer("disc", "0", [piped, live])
     assert out["udf_folder_names"] == [{"path": "/old/a | b", "now": "/old/new", "earlier_names": ["a | b"]}]
+
+
+async def test_udf_names_decoded_from_json_are_scrubbed_again(monkeypatch):
+    # automated review of eebb2da: an escaped spelling in earlier_names_json decodes to a hidden form
+    from test_r1203 import _udf_runs, DELETED_DIR
+    _udf_runs(monkeypatch)
+
+    async def results(**kw):
+        return {"rows": [{"path": "/old/de", "earlier_names_json": '["design", "S\\u0045CRET-NAME"]'}]}
+
+    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_cell_scrubber", lambda cells=True: (lambda text, *_a, **_k: text.replace("SECRET-NAME", "[hidden]")))
+    out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
+    assert out["udf_folder_names"][0]["earlier_names"] == ["design", "[hidden]"]

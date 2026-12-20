@@ -4975,6 +4975,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   so a name holding " | " stays whole); each `{path, now, earlier_names}`, at most UDF_JOINED_SHOWN 50, with
   UDF_JOINED_NOTE, beside the read_instead. An error gives nothing. 6 mutants, all killed after two got a case (a live
   folder beside, a name holding " | ").
+  Automated security review of eebb2da (MEDIUM, a scrub bypass): earlier_names_json is decoded from a scrubbed cell,
+  and its JSON escapes can spell a hidden source again; what udf_folder_names gives is scrubbed once more
+  (`_scrub_cells`). 1 mutant, killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

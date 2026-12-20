@@ -6646,7 +6646,9 @@ async def _udf_names_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
             break
     if not found:
         return {}
-    return {"udf_folder_names": found, "udf_folder_names_note": UDF_JOINED_NOTE.format(job_id=job_id)}
+    # automated review of eebb2da: earlier_names_json is decoded from a scrubbed cell, and its escapes can spell a
+    # hidden source again, so what is given is scrubbed once more
+    return {"udf_folder_names": _scrub_cells(found), "udf_folder_names_note": UDF_JOINED_NOTE.format(job_id=job_id)}
 
 
 async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[str, Any]:
