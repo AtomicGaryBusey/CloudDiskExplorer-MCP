@@ -904,3 +904,24 @@ async def test_search_files_takes_a_modified_time_window(call, monkeypatch, inde
 async def test_no_grep_pointer_for_a_time_window():
     given = {"pattern": "x", "name": "*", "exclude": "", "modified_after": "2020-01-01T00:00:00Z"}
     assert await srv._grep_pointer(given, "include") == ""
+
+
+async def test_a_search_index_job_counts_its_files_the_volume_no_longer_holds(monkeypatch):
+    # r1221 DL PC r3 item 3: on_volume is a column; the job says so and gives the where that reads them
+    import json
+    from test_r1212 import _job
+    from test_round25 import _done
+    from test_round28 import _generation
+    rows = [{"url": "file:C:/a", "on_volume": "missing"}, {"url": "file:C:/b", "on_volume": "deleted"},
+            {"url": "file:C:/c", "on_volume": "live"}, {"url": "mapi15:x", "on_volume": None}]
+    _job(monkeypatch, rows, "search-index", ["search-index"])
+    _generation(monkeypatch)
+    out = await srv._finished(_done("search-index"))
+    assert out["index_files_gone"] == 2 and out["index_files_gone_note"] == srv.INDEX_GONE_NOTE
+    assert json.dumps(srv.INDEX_GONE_WHERE) in srv.INDEX_GONE_NOTE and "index_files_gone" in srv.ROW_COUNTS_TOP
+    tests = srv._where_tests(srv.INDEX_GONE_WHERE)
+    assert [r["url"] for r in rows if srv._passes(srv._cell(r, "on_volume"), tests["on_volume"])] == ["file:C:/a",
+                                                                                                      "file:C:/b"]
+    _job(monkeypatch, rows[2:], "search-index", ["search-index"])
+    monkeypatch.setattr(srv, "_row_counts_cache", {})
+    assert "index_files_gone" not in await srv._finished(_done("search-index"))

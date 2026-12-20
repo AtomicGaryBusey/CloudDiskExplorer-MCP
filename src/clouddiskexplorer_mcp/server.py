@@ -22152,6 +22152,7 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
                   "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
+                  "index_files_gone", "index_files_gone_at_least", "index_files_gone_note",
                   "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
                   "renamed_type_changed", "renamed_type_changed_at_least", "renamed_type_where",
                   "renamed_type_changed_note",
@@ -22283,6 +22284,7 @@ FIRST_PAGE_COUNTS = frozenset({"clock-changes", "explorer", "evtx"})  # explorer
 ROW_COUNTERS = {
     "explorer": lambda rows: {"explorer_searches": sum(map(_explorer_search_row, rows))},
     "evtx": lambda rows: {"address_rows": sum(map(_address_row, rows))},
+    "search-index": lambda rows: {"index_files_gone": sum(map(_index_gone_row, rows))},
     "clock-changes": _clock_counts,
     "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
@@ -22395,6 +22397,20 @@ ADDRESS_ROWS_NOTE = ("address_rows counts this job's Dhcp 1007 and W32Time 35 re
                      "this machine's address and port as it reached a time server), where the registry may keep none "
                      "(cdexp_network). cdexp_job_results with where " + json.dumps(ADDRESS_WHERE) + " reads them; "
                      "report each address with its time")
+
+
+# r1221 DL PC r3 item 3 (asked of Cloud Disk Explorer, which found the gap here): cdexp's note counted the indexed
+# files missing from the volume, and the agent found no column to read them by, though on_volume is one. A finished
+# search-index job counts its rows whose on_volume is missing or deleted, and gives the where that reads them.
+INDEX_GONE_WHERE = {"on_volume": {"in": ["missing", "deleted"]}}
+INDEX_GONE_NOTE = ("index_files_gone counts this job's indexed files that the volume no longer holds at their path "
+                   "(on_volume missing, or only a deleted entry there): files the index still knows after they were "
+                   "deleted, moved or renamed, with their path, times and indexed text. cdexp_job_results with where "
+                   + json.dumps(INDEX_GONE_WHERE) + " reads them")
+
+
+def _index_gone_row(row: Any) -> bool:
+    return isinstance(row, dict) and row.get("on_volume") in ("missing", "deleted")
 
 
 def _address_row(row: Any) -> bool:
@@ -22654,7 +22670,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)

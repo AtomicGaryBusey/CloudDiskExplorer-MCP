@@ -5024,6 +5024,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     key, and no grep pointer is given with them (grep takes no time window: not the same search). pcap's columns_added
     note says only flow rows carry MACs (HC r1 item 3: null on exchange rows). 3 mutants, all killed after the note's
     test was tightened.
+- A finished search-index job counts its rows whose on_volume is missing or deleted (`index_files_gone`, ROW_COUNTERS,
+  first on the status and started result, not on a first page: an index can be large), with INDEX_GONE_NOTE and its
+  where (INDEX_GONE_WHERE): r1221 DL PC r3 item 3 read cdexp's "29 are missing from their path" and found no column
+  to read them by, though on_volume is one (Cloud Disk Explorer asked whose gap it was: this server's). 4 mutants, all
+  killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
