@@ -4937,6 +4937,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   true counts, the field wins over the note's words, and a row without it (an older cdexp) is read by
   TYPED_INSTALLS_MARK as before. cdexp's mail store list (item 1) is summary.store_numbers now; `_drop_store_numbers`
   stays for an older cdexp (it matches nothing on the new text). 2 mutants, both killed.
+- cdexp's progress_phase (feature job-progress-phase, after 1872f0db; item 3 of the fields asked, in the shape agreed:
+  name, done, total, bytes_done, bytes_total, phase, phases, part) drives the two-phase estimate where the job gives it
+  (`_phase_field`: phase 1 a scan in its units, each part its own stretch; phase 2 a read in bytes; integers only; null
+  between phases gives no stretch), else the line; PHASE_SHAPES also read cdexp's new "(phase K of 2)" wording after
+  the unit, so an estimate is not lost on a cdexp between the two. The journal's "N of M records listed" comes from
+  summary.listed and journal_records where given (`_journal_counts`, item 5), else the note. 7 mutants, all killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

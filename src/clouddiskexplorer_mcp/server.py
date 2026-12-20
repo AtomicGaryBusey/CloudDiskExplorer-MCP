@@ -18602,15 +18602,17 @@ ESTIMATE_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: the time t
 # fell (a stage starting again) is never extrapolated across: the pace since this server first saw it fall.
 PHASE_SHAPES: dict[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "fat-orphans": (
-        ("scan", re.compile(r"checked (\d{1,18}) of (\d{1,18}) free clusters, \d{1,18} directories found", re.ASCII)),
-        ("read", re.compile(r"read (\d{1,18}) of (\d{1,18}) entries of the directories found, (\d{1,18})"
-                            r"(?: of (\d{1,18}))? bytes", re.ASCII)),
+        # cdexp after 1872f0db: "(phase K of 2)" after the unit; both forms read
+        ("scan", re.compile(r"checked (\d{1,18}) of (\d{1,18}) free clusters(?: \(phase \d of \d\))?, \d{1,18} "
+                            r"directories found", re.ASCII)),
+        ("read", re.compile(r"read (\d{1,18}) of (\d{1,18}) entries of the directories found(?: \(phase \d of \d\))?, "
+                            r"(\d{1,18})(?: of (\d{1,18}))? bytes", re.ASCII)),
     ),
     "udf-history": (
-        ("scan", re.compile(r"read (\d{1,18}) of (\d{1,18}) blocks of partition (\d{1,18}): \d{1,18} file entries",
-                            re.ASCII)),
-        ("read", re.compile(r"read (\d{1,18}) of (\d{1,18}) file entries found, (\d{1,18})(?: of (\d{1,18}))? bytes",
-                            re.ASCII)),
+        ("scan", re.compile(r"read (\d{1,18}) of (\d{1,18}) blocks of partition (\d{1,18})(?: \(phase \d of \d\))?: "
+                            r"\d{1,18} file entries", re.ASCII)),
+        ("read", re.compile(r"read (\d{1,18}) of (\d{1,18}) file entries found(?: \(phase \d of \d\))?, (\d{1,18})"
+                            r"(?: of (\d{1,18}))? bytes", re.ASCII)),
     ),
 }
 PHASES_KEPT = 256
@@ -18643,6 +18645,27 @@ ESTIMATE_LATER_NOTE = ("no estimated_seconds_left yet: this server estimates thi
 ESTIMATE_RESTART_NOTE = ("estimated_seconds_left is an estimate, not cdexp's: this job's progress fell back (a new stage "
                          "started), so it is the pace since this server first saw the new stage, as if the rest went at "
                          "that pace; a later stage can follow")
+
+
+def _phase_field(field: Any) -> tuple[str, tuple[Any, ...], int, int | None] | None:
+    """cdexp's progress_phase (feature job-progress-phase, after 1872f0db), read as _phase_of reads a line: phase 1 a
+    scan counted in its units (each part its own stretch), phase 2 a read counted in bytes; integers only, else None."""
+    if not isinstance(field, dict):
+        return None
+
+    def whole(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    phase, done, total = whole(field.get("phase")), whole(field.get("done")), whole(field.get("total"))
+    part = field.get("part") if isinstance(field.get("part"), str) else None
+    if phase == 1 and done is not None and total and done <= total:
+        return "scan", ("scan", part), done, total
+    if phase == 2:
+        read, of = whole(field.get("bytes_done")), whole(field.get("bytes_total"))
+        if read is None or (of is not None and (of < read or not of)):
+            return None
+        return "read", ("read",), read, of
+    return None
 
 
 def _phase_of(kind: str, message: Any) -> tuple[str, tuple[Any, ...], int, int | None] | None:
@@ -18687,7 +18710,9 @@ def _observe_phase(job: Any, now: float | None = None) -> dict[str, Any] | None:
         now = time.time()
     kind = job.get("analysis")
     if isinstance(kind, str) and kind in PHASE_SHAPES:
-        parsed = _phase_of(kind, job.get("message"))
+        # cdexp's own field where it gives one (a cdexp declaring job-progress-phase always does), else its line
+        parsed = (_phase_field(job["progress_phase"]) if "progress_phase" in job
+                  else _phase_of(kind, job.get("message")))
         if parsed is None:
             return None
         phase, key, units, total = parsed
@@ -20632,9 +20657,8 @@ _journal_pace: dict[tuple[str, str], tuple[float, int, float]] = {}  # (disk, vo
 def _keep_journal_pace(job: dict[str, Any], summary: Any, waits_known: bool = False) -> None:
     started, finished = _number(job.get("started")), _number(job.get("finished"))
     disk, volume = job.get("disk"), job.get("volume")
-    notes = summary.get("notes") if isinstance(summary, dict) else None
-    records = next((int(m[2]) for n in notes or [] if isinstance(n, str) and (m := _JOURNAL_LISTED.fullmatch(n))),
-                   None) if isinstance(notes, list) else None
+    counts = _journal_counts(summary)
+    records = counts[1] if counts else None
     if not (isinstance(disk, str) and isinstance(volume, str) and records and started is not None
             and finished is not None and finished > started):
         return
@@ -22463,14 +22487,28 @@ LIFECYCLE_DELETE_NOTE = ("lifecycle_reason_note: this job kept only the lifecycl
                          "lifecycle_reason, or name the files, to see those")
 
 
-def _journal_listed(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
-    notes = summary.get("notes") if isinstance(summary, dict) else None
-    if analysis != "journal" or not isinstance(notes, list) or not isinstance(total, int):
-        return {}
-    for note in notes:
+def _journal_counts(summary: Any) -> tuple[int, int] | None:
+    """(listed, journal records) from cdexp's summary fields (after 1872f0db), else its "N of M records listed" note;
+    None where neither says it."""
+    if not isinstance(summary, dict):
+        return None
+    listed, records = summary.get("listed"), summary.get("journal_records")
+    if all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (listed, records)):
+        return listed, records
+    notes = summary.get("notes")
+    for note in notes if isinstance(notes, list) else []:
         found = _JOURNAL_LISTED.fullmatch(note) if isinstance(note, str) else None
-        if found and int(found[1]) == total:
-            return {"listed_note": JOURNAL_LISTED_NOTE}
+        if found:
+            return int(found[1]), int(found[2])
+    return None
+
+
+def _journal_listed(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
+    if analysis != "journal" or not isinstance(total, int):
+        return {}
+    counts = _journal_counts(summary)  # item 5 of the fields asked of CDE: summary.listed beside the note
+    if counts is not None and counts[0] == total:
+        return {"listed_note": JOURNAL_LISTED_NOTE}
     return {}
 
 

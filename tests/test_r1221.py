@@ -499,3 +499,48 @@ def test_by_hand_decides_where_cdexp_gives_it():
     assert srv._typed_install({**base, "by_hand": "yes"}) is None  # only true
     assert srv._typed_install({**base, "note": f"x {mark}"}) is not None  # an older cdexp: the words
     assert srv._typed_install({**base}) is None
+
+
+# -- cdexp after 1872f0db: progress_phase read where given; the lines' new "(phase K of 2)" read too ---------------------
+
+@pytest.mark.parametrize("kind, message, expected", [
+    ("fat-orphans", "checked 5 of 10 free clusters (phase 1 of 2), 3 directories found", ("scan", ("scan",), 5, 10)),
+    ("fat-orphans", "read 2 of 4 entries of the directories found (phase 2 of 2), 100 of 400 bytes",
+     ("read", ("read",), 100, 400)),
+    ("udf-history", "read 7 of 9 blocks of partition 2 (phase 1 of 2): 4 file entries", ("scan", ("scan", "2"), 7, 9)),
+    ("udf-history", "read 1 of 3 file entries found (phase 2 of 2), 50 bytes", ("read", ("read",), 50, None)),
+    ("fat-orphans", "checked 5 of 10 free clusters, 3 directories found", ("scan", ("scan",), 5, 10)),  # older
+])
+def test_the_new_phase_wording_is_read(kind, message, expected):
+    assert srv._phase_of(kind, message) == expected
+
+
+def test_progress_phase_is_read_strictly():
+    assert srv._phase_field({"phase": 1, "done": 3, "total": 9, "part": "partition 2"}) == ("scan", ("scan", "partition 2"), 3, 9)
+    assert srv._phase_field({"phase": 2, "bytes_done": 10, "bytes_total": 40}) == ("read", ("read",), 10, 40)
+    assert srv._phase_field({"phase": 2, "bytes_done": 10, "bytes_total": None}) == ("read", ("read",), 10, None)
+    for bad in [None, {"phase": 1, "done": True, "total": 9}, {"phase": 1, "done": 9, "total": 3},
+                {"phase": 2, "bytes_done": 50, "bytes_total": 40}, {"phase": 3, "done": 1, "total": 2}]:
+        assert srv._phase_field(bad) is None
+
+
+def test_the_field_wins_over_the_line(monkeypatch):
+    monkeypatch.setattr(srv, "_phases", {})
+    job = {"id": "1-9", "status": "running", "kind": "analysis", "analysis": "fat-orphans",
+           "message": "checked 5 of 10 free clusters, 3 directories found",
+           "progress_phase": {"phase": 2, "bytes_done": 7, "bytes_total": 70}}
+    state = srv._observe_phase(job, now=100.0)
+    assert state["phase"] == "read" and state["last"] == 7 and state["total"] == 70
+    between = {**job, "progress_phase": None}  # between phases: no stretch read from the line either
+    assert srv._observe_phase(between, now=101.0) is None
+
+
+# -- cdexp after 1872f0db (item 5 of the fields asked): journal summary.listed and journal_records ------------------
+
+def test_journal_counts_come_from_the_fields_else_the_note():
+    assert srv._journal_counts({"listed": 200, "journal_records": 326026, "notes": []}) == (200, 326026)
+    assert srv._journal_counts({"notes": ["200 of 326026 records listed"]}) == (200, 326026)
+    assert srv._journal_counts({"listed": True, "journal_records": 5, "notes": []}) is None
+    assert srv._journal_listed("journal", {"listed": 200, "journal_records": 9, "notes": []}, 200) == {
+        "listed_note": srv.JOURNAL_LISTED_NOTE}
+    assert srv._journal_listed("journal", {"listed": 199, "journal_records": 9, "notes": []}, 200) == {}
