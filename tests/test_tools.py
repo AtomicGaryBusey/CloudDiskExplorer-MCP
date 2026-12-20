@@ -4318,6 +4318,7 @@ async def test_zipscan_decodes_a_zip_in_a_file_and_on_the_disk(call):
 @pytest.mark.parametrize("bad, why", [
     ({}, "zipscan needs path"), ({"path": "/a.zip", "disk_offset": 0}, "zipscan needs path"),
     ({"length": 10}, "zipscan needs path"), ({"disk_offset": 0, "offset": 4}, "offset is into path"),
+    ({"offset": 4, "path": "/a.zip", "disk_offset": 0}, "zipscan needs path"),
     ({"path": 3}, "zipscan path: one file"), ({"path": " "}, "zipscan path: one file"),
     ({"path": "/a.zip", "offset": -1}, "zipscan offset: a number"),
     ({"path": "/a.zip", "length": "ten"}, "zipscan length: a number"),

@@ -265,3 +265,11 @@ def test_launched_shows_folders_and_the_help_names_joined_folders_and_ref_record
 
 def test_burns_help_names_in_folder_at_start():
     assert "in_folder_at_start is what the burn folder held" in srv.ANALYSIS_HELP["burns"]
+
+
+# -- cdexp after f5510c3e (r1220 DL r2 item 5): zipscan offset without path, the volume's bytes ------------------------
+
+def test_zipscan_takes_offset_alone_as_the_volumes_bytes():
+    srv._check_options("zipscan", {"offset": 4096, "length": 1 << 20}, set())  # no refusal
+    with pytest.raises(srv.ToolError, match="disk_offset alone"):
+        srv._check_options("zipscan", {"offset": 4096, "disk_offset": 0}, set())

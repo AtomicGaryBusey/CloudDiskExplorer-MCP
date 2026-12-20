@@ -14391,11 +14391,11 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             if key in options and not (isinstance(value, int) and not isinstance(value, bool) and value >= 0
                                        or isinstance(value, str) and re.fullmatch(OFFSET_PATTERN, value)):
                 raise _option_error(f"zipscan {key}: a number of bytes, or a decimal/0x string", value)
-        if ("path" in options) == ("disk_offset" in options):
-            raise ToolError("zipscan needs path (a file, with offset and length into it) or disk_offset (and "
-                            "length) for bytes of the disk, not both")
-        if "offset" in options and "path" not in options:
-            raise ToolError("zipscan offset is into path; for the disk give disk_offset")
+        if "path" in options and "disk_offset" in options or not {"path", "disk_offset", "offset"} & set(options):
+            raise ToolError("zipscan needs path (a file, with offset and length into it), offset (and length) for "
+                            "the volume's bytes, or disk_offset (and length) for the disk's: one of them")
+        if "offset" in options and "disk_offset" in options:  # cdexp after f5510c3e refuses both together too
+            raise ToolError("zipscan offset is into path or the volume; for the disk give disk_offset alone")
     if kind == "execution":
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):

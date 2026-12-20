@@ -4874,6 +4874,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     out a pid whose (pid, parent) pair was in the process table before the server started (`existed`, taken just
     before Popen); an unreadable time still keeps any other. A test of the walk (every platform, the table stood in) and
     its mutant, killed. Test-only.
+  - zipscan takes `offset` without `path` (cdexp after f5510c3e, r1220 DL r2 item 5: the volume's bytes from there; the
+    rows' offsets stay the disk's); path with disk_offset, and offset with disk_offset, are still refused here as cdexp
+    refuses them. No feature: an older cdexp refuses offset alone itself (a 400), so nothing is misread. 3 mutants, all
+    killed.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
