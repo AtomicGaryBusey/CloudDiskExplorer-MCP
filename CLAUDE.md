@@ -5057,6 +5057,15 @@ before relying on it. When it was created, it matched an independent `ast` count
 - test_tools' at:0 volume_info case (RTX's evening run against cdexp main, 2026-12-20): cdexp c3f4177e gives an at:
   volume's fields listed_partitions_over_it and bytes_under_listed_partitions, so "fields == {}" failed on any platform
   past it. The test allows those two and no file system's field. Test-only; passes at 1872f0db and at ddc132de.
+- x64's tier 1 of 5c165cc on the Azure Windows 11 VM (build 26200, 2026-12-21; 7,887 passed, 4 failed, 88 skipped):
+  no server code. (1) `icacls F /inheritance:r` under a parent whose protected DACL lacks the auto-inherited flag
+  (Python 3.13's mkdir(mode=0o700) makes such tmp_path parents) keeps the inherited entries as explicit ones on build
+  26200 (OWNER RIGHTS full control stayed, so three swap-runner probes saw GRANTED); 26300 removes them.
+  `swap_paused._drop_others` removes every allow or deny entry whose SID is not kept (`_dacl_sids`, SDDL aliases
+  spelled out) and holds that none is left; the five test sites and BASE's protected grant use it, and swap-test.md's
+  step 1 says to check. (2) test_export's write-under-way case allowed 1 s for the first chunk, short under the VM's
+  load: 3 s now, with a 5 s write. Test-only; a test of `_dacl_sids` (no mutation run: the Windows paths run on
+  Windows only). The tier 1 for the pair is the laptop's run.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

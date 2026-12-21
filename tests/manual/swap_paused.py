@@ -212,6 +212,37 @@ def _attack_record_windows(path: Path) -> dict:
         os.close(fd)
 
 
+# x64's Azure VM (Windows 11 25H2, build 26200, 2026-12-21): `icacls F /inheritance:r` under a parent whose protected
+# DACL lacks the auto-inherited flag (Python 3.13's mkdir(mode=0o700) makes such parents) turns the inherited entries
+# into explicit ones instead of removing them (OWNER RIGHTS full control stayed); build 26300 removes them. So a
+# protected list is checked after icacls, and every allow or deny entry for a SID not kept is removed by SID.
+SDDL_ALIASES = {"OW": "S-1-3-4", "SY": "S-1-5-18", "BA": "S-1-5-32-544", "BU": "S-1-5-32-545", "AU": "S-1-5-11",
+                "WD": "S-1-1-0", "CO": "S-1-3-0", "CG": "S-1-3-1", "IU": "S-1-5-4", "PS": "S-1-5-10",
+                "LS": "S-1-5-19", "NS": "S-1-5-20"}
+_ACE_SID = re.compile(r"\((?:A|D);[^;]*;[^;]*;[^;]*;[^;]*;([^;)]+)\)")
+
+
+def _dacl_sids(sddl: str) -> set[str]:
+    """The SIDs of a DACL's allow and deny entries, aliases spelled out; an alias not known is kept as it is."""
+    dacl = sddl.split("D:", 1)[1] if "D:" in sddl else ""
+    return {SDDL_ALIASES.get(m.group(1), m.group(1)) for m in _ACE_SID.finditer(dacl.split("S:", 1)[0])}
+
+
+def _drop_others(path: Path, keep: set[str]) -> None:
+    """Remove every entry of path's DACL whose SID is not in keep, then hold that none is left."""
+    sddl, _ = _sddl_and_owner(path)
+    if sddl is None:
+        raise AssertionError(f"{path}: its access list could not be read")
+    for sid in sorted(_dacl_sids(sddl) - keep):
+        target = f"*{sid}" if sid.startswith("S-1-") else sid
+        subprocess.run(["icacls", str(path), "/remove:g", target, "/remove:d", target], check=True,
+                       capture_output=True)
+    sddl, _ = _sddl_and_owner(path)
+    left = _dacl_sids(sddl or "") - keep
+    if left:
+        raise AssertionError(f"{path}: entries left after icacls /inheritance:r: {sorted(left)}")
+
+
 def _grant(path: Path, grants: list[str], protect: bool, *, replace: bool) -> None:
     """icacls: each grant /grant:r (replace: the account's explicit entries become exactly this) or /grant (add to
     them). Every caller says which (x64's rehearsal at b168499: the plant's /grant:r took away _make_run's read)."""
@@ -500,6 +531,8 @@ def base() -> Path:
             # only is added by _make_run: step 0 can make BASE before the owner makes the account)
             _grant(base, [f"{os.environ['USERNAME']}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
                    protect=True, replace=True)
+            from clouddiskexplorer_mcp import winfs
+            _drop_others(base, {winfs.user_sid(), "S-1-5-18", "S-1-5-32-544"})
         why = base_refused(base)
         if why:
             pytest.fail(f"{base}, just made, is not as intended: {why}")

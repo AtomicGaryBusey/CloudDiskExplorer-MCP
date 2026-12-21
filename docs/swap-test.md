@@ -78,7 +78,10 @@ and the marker), or it is not used.
    "*S-1-5-32-545:(OI)(CI)RX"`: Public's inherited list gives every interactive account Modify), and write the
    one-line launcher `run.cmd` there, so no command is pasted across lines:
    `@PYTHON -I -u C:\Users\Public\cdexp-swap-tool\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\Documents\swap-attacker.txt 2>&1`
-   (PYTHON: the full path of an all-users Python the account can run). Record its sha256 and the folder's SDDL.
+   (PYTHON: the full path of an all-users Python the account can run). Record its sha256 and the folder's SDDL, and
+   check that it holds only those four entries: on Windows 11 build 26200 (x64's Azure VM, 2026-12-21),
+   `/inheritance:r` under some parents keeps the inherited entries as explicit ones; remove any other with
+   `icacls DIR /remove:g *SID` (the harness's own folders do this, `_drop_others`).
 2. **Owner:** make the account, named `cdexptest`, a standard user (Windows: `net user cdexptest * /add` from an
    administrator prompt). On Linux, check first that its uid is not one a running container uses. **Engineer:**
    check that no process of that account is running.

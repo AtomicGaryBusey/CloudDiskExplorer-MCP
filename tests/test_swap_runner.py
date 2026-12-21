@@ -586,6 +586,7 @@ def test_authz_agrees_with_real_opens_for_this_account(tmp_path):
     subprocess.run(["icacls", str(files["data-denied"]), "/deny", f"*{me}:(WD,AD)"], check=True, capture_output=True)
     subprocess.run(["icacls", str(files["system-only"]), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
                    capture_output=True)
+    harness._drop_others(files["system-only"], {"S-1-5-18"})  # build 26200 keeps inherited entries (x64's VM)
     ctx = swap_rights.Context(me)
     try:
         for name, f in files.items():
@@ -622,6 +623,7 @@ def test_authz_gives_guest_no_write_on_a_file_only_the_owner_may_write(tmp_path)
     only.write_text("x")
     subprocess.run(["icacls", str(only), "/inheritance:r", "/grant:r", f"*{winfs.user_sid()}:(F)"], check=True,
                    capture_output=True)
+    harness._drop_others(only, {winfs.user_sid()})
     ctx = swap_rights.Context(text.value)
     try:
         assert ctx.granted(only) & (swap_rights.FILE_WRITE_DATA | swap_rights.DELETE | swap_rights.WRITE_DAC) == 0
@@ -892,6 +894,7 @@ def test_the_windows_probe_asks_exactly_one_right_with_no_synchronize(tmp_path):
     system_only.write_text("x")
     subprocess.run(["icacls", str(system_only), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
                    capture_output=True)
+    harness._drop_others(system_only, {"S-1-5-18"})
     assert attacker._nt_probe(str(system_only), 0x2) == ("refused", "0xc0000022")
     assert attacker._nt_probe(str(tmp_path / "gone"), 0x2)[0] == "inconclusive"
     # asked, never used (x64's self-tests of 96334ee: the owner cannot read a SYSTEM-only file back, so its size)
@@ -987,6 +990,7 @@ def test_authz_from_this_process_token_agrees_with_its_own_opens(tmp_path):
         f.write_text("x")
     subprocess.run(["icacls", str(system_only), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
                    capture_output=True)
+    harness._drop_others(system_only, {"S-1-5-18"})
     assert attacker._authz_probe(str(mine), 0x2) == ("GRANTED", None)
     assert attacker._authz_probe(str(mine), 0x2)[0] == attacker._nt_probe(str(mine), 0x2)[0]
     # this account still owns it, so it keeps READ_CONTROL and WRITE_DAC; write data is refused by both
@@ -1168,6 +1172,7 @@ def test_delete_through_the_folders_delete_a_child_is_granted(tmp_path):
     target.write_text("x")
     subprocess.run(["icacls", str(target), "/inheritance:r", "/grant:r", "*S-1-5-18:(F)"], check=True,
                    capture_output=True)
+    harness._drop_others(target, {"S-1-5-18"})
     try:
         nt, authz = attacker._nt_probe(str(target), 0x10000), attacker._authz_probe(str(target), 0x10000)
         assert nt == ("GRANTED", None) and authz == ("refused", "5")
@@ -1414,3 +1419,11 @@ def test_the_real_run_removes_its_announcement_whatever_happens():
     finals = [n for t in ast.walk(tree) if isinstance(t, ast.Try) for n in t.finalbody]
     calls = [c.func.id for n in finals for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
     assert "_remove_announcement" in calls
+
+
+def test_a_dacls_sids_are_read_with_aliases_spelled_out():
+    # x64's Azure VM: /inheritance:r left OW, SY and BA as explicit entries; _drop_others removes all but those kept
+    sddl = "O:S-1-5-21-1-2-3-1001G:SYD:PAI(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)(D;;WD;;;S-1-5-21-1-2-3-1002)S:AI"
+    assert harness._dacl_sids(sddl) == {"S-1-3-4", "S-1-5-18", "S-1-5-32-544", "S-1-5-21-1-2-3-1002"}
+    assert harness._dacl_sids("D:P(A;OICI;FA;;;S-1-5-21-1-2-3-1001)") == {"S-1-5-21-1-2-3-1001"}
+    assert harness._dacl_sids("O:BAG:SY") == set()

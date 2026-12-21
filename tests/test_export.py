@@ -409,12 +409,14 @@ async def test_a_write_under_way_finishes_before_the_file_is_closed(call, export
     import clouddiskexplorer_mcp.server as srv
     from test_tools import slow_chunks
     real = srv._absorb
-    monkeypatch.setattr(srv, "_absorb", lambda *args: (time.sleep(2), real(*args)))
+    # x64's Azure VM under a full suite (2026-12-21): 1 s had run out before the first chunk came; 3 s leaves room for
+    # the folder and the first read, and the write (5 s) still outlasts it
+    monkeypatch.setattr(srv, "_absorb", lambda *args: (time.sleep(5), real(*args)))
     monkeypatch.setattr(srv, "RANGE_BLOCK", 512)
     monkeypatch.setattr(srv, "_raw_chunks", slow_chunks([b"a" * 1024], 0))
     with pytest.raises(ToolFailed, match="1024 bytes were written"):
         await call("cdexp_export_range", disk="hidden", offset="0", length=2048, purpose="slow write", folder="w",
-                   max_seconds=1)
+                   max_seconds=3)
     assert (export_root / "w" / "hidden-disk-0-2048.bin").read_bytes() == b"a" * 1024
     assert _records(export_root / "w" / export.LOG_NAME)[-1]["bytes_written"] == 1024
 
