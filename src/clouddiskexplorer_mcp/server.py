@@ -13231,7 +13231,8 @@ async def cdexp_unlock(
         "encrypted zip, 7z or RAR archive), bek (a BitLocker .BEK file) or keyfile (a LUKS key file, or a ZFS "
         "dataset's raw or hex key file), both stored base64, image_password (an encrypted Apple disk image, a "
         "LUKS-encrypted qcow2 image, or an encrypted AFF4 container's password), or image_keyfile (the "
-        "certificate's private key such an image is encrypted to, stored base64)"))],
+        "certificate's private key such an image is encrypted to, stored base64). A volume found at an offset "
+        "(at:OFFSET) unlocks as BitLocker or LUKS only: an encrypted APFS or ZFS volume there is not opened as one"))],
     purpose: Purpose,
     secret_ref: SecretRef = "",
     secret_refs: SecretRefs = None,

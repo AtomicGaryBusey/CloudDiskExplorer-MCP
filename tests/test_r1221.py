@@ -960,3 +960,10 @@ async def test_a_drive_type_where_matching_nothing_points_at_usb_volume(call, mo
     assert hit["matched"] == 1 and "drive_type_note" not in hit and "drive_type_note" not in str(hit)
     page = await call("cdexp_job_results", job_id="1-1", where={"drive_type": {"not": "fixed"}})
     assert page["matched"] == 0 and page["drive_type_note"] == srv.DRIVE_TYPE_NOTE
+
+
+async def test_unlocks_method_says_an_at_volume_is_bitlocker_or_luks_only():
+    # engineering review D-817 (cdexp ddc132de): an at:OFFSET volume has no file-system tree, so no APFS or ZFS unlock
+    tools = {t.name: t for t in await srv.mcp.list_tools()}
+    method = tools["cdexp_unlock"].input_schema["properties"]["method"]["description"]
+    assert "at:OFFSET) unlocks as BitLocker or LUKS only" in method

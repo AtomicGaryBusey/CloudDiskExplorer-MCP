@@ -5051,6 +5051,9 @@ before relying on it. When it was created, it matched an independent `ast` count
 - A first page of cdexp_find stopped at the budget adds FIND_BY_FOLDER_SENTENCE to its stopped_note (round r1223, item
   10; HC r3 #39: 266 of 300 entries, a folder summary wanted first): the same find with by_folder: true counts the
   matches in each folder first. 2 mutants, both killed.
+- cdexp_unlock's method says an at:OFFSET volume unlocks as BitLocker or LUKS only (engineering review D-817, cdexp
+  ddc132de: such a volume has no file-system tree, so no APFS or ZFS unlock there yet). Not refused before the dialog:
+  passphrase and keyfile are LUKS's methods too, which work there. Help text only; a test holds it.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
