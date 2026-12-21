@@ -219,7 +219,9 @@ def _attack_record_windows(path: Path) -> dict:
 SDDL_ALIASES = {"OW": "S-1-3-4", "SY": "S-1-5-18", "BA": "S-1-5-32-544", "BU": "S-1-5-32-545", "AU": "S-1-5-11",
                 "WD": "S-1-1-0", "CO": "S-1-3-0", "CG": "S-1-3-1", "IU": "S-1-5-4", "PS": "S-1-5-10",
                 "LS": "S-1-5-19", "NS": "S-1-5-20"}
-_ACE_SID = re.compile(r"\((?:A|D);[^;]*;[^;]*;[^;]*;[^;]*;([^;)]+)\)")
+# every entry that grants or denies: allow and deny, callback (conditional) and object forms, so one icacls cannot
+# remove is still counted, and the "none left" check fails closed (x64's read of a777ba0)
+_ACE_SID = re.compile(r"\((?:A|D|XA|XD|OA|OD|ZA);[^;]*;[^;]*;[^;]*;[^;]*;([^;)]+)")
 
 
 def _dacl_sids(sddl: str) -> set[str]:

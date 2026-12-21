@@ -5066,6 +5066,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   step 1 says to check. (2) test_export's write-under-way case allowed 1 s for the first chunk, short under the VM's
   load: 3 s now, with a 5 s write. Test-only; a test of `_dacl_sids` (no mutation run: the Windows paths run on
   Windows only). The tier 1 for the pair is the laptop's run.
+  x64 ran a777ba0 on the VM (build 26200): the swap-runner tests and the export case passed (105 passed, 31 platform
+  skips), and `_drop_others` left only the SID kept, on 26200 and on the laptop's 26300. From its read: `_dacl_sids`
+  also counts callback (conditional) and object entries (XA, XD, OA, OD, ZA), so one icacls cannot remove fails the
+  "none left" check rather than passing unseen.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under

@@ -1427,3 +1427,8 @@ def test_a_dacls_sids_are_read_with_aliases_spelled_out():
     assert harness._dacl_sids(sddl) == {"S-1-3-4", "S-1-5-18", "S-1-5-32-544", "S-1-5-21-1-2-3-1002"}
     assert harness._dacl_sids("D:P(A;OICI;FA;;;S-1-5-21-1-2-3-1001)") == {"S-1-5-21-1-2-3-1001"}
     assert harness._dacl_sids("O:BAG:SY") == set()
+    # a conditional or object entry is counted too, so _drop_others' check fails closed on one it cannot remove
+    assert harness._dacl_sids('D:P(XA;;FA;;;S-1-5-21-1-2-3-1003;(WIN://SYSAPPID Contains "x"))') == {
+        "S-1-5-21-1-2-3-1003"}
+    assert harness._dacl_sids("D:P(OA;;FA;guid;;S-1-5-21-1-2-3-1004)(XD;;FA;;;WD;(x))") == {
+        "S-1-5-21-1-2-3-1004", "S-1-1-0"}
