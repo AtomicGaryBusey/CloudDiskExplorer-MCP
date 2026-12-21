@@ -1268,7 +1268,9 @@ async def test_volume_info_says_a_file_system_was_formatted_elsewhere(call):
     assert moved["fields"]["subtype"] == "FAT12" and any("formatted elsewhere" in n for n in moved["notes"])
     assert not (await call("cdexp_volume_info", disk="fat", volume="0"))["notes"]
     empty = await call("cdexp_volume_info", disk="hidden", volume="at:0")
-    assert empty["fields"] == {} and "no recognized file system" in empty["notes"][0]
+    # No file system's fields; cdexp c3f4177e adds the listed partitions lying over an at: volume (RTX, 2026-12-20)
+    assert set(empty["fields"]) <= {"listed_partitions_over_it", "bytes_under_listed_partitions"}
+    assert any("no recognized file system" in n for n in empty["notes"])
 
 
 async def test_volume_info_needs_the_feature(call, monkeypatch):

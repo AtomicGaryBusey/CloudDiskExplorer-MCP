@@ -5054,6 +5054,9 @@ before relying on it. When it was created, it matched an independent `ast` count
 - cdexp_unlock's method says an at:OFFSET volume unlocks as BitLocker or LUKS only (engineering review D-817, cdexp
   ddc132de: such a volume has no file-system tree, so no APFS or ZFS unlock there yet). Not refused before the dialog:
   passphrase and keyfile are LUKS's methods too, which work there. Help text only; a test holds it.
+- test_tools' at:0 volume_info case (RTX's evening run against cdexp main, 2026-12-20): cdexp c3f4177e gives an at:
+  volume's fields listed_partitions_over_it and bytes_under_listed_partitions, so "fields == {}" failed on any platform
+  past it. The test allows those two and no file system's field. Test-only; passes at 1872f0db and at ddc132de.
 - **Help for cdexp's newer output (2026-12-19, after the 0c50d77d candidate):** diff's category and summary.categories
   (3cf61b6b; the certificate cache is noise, cookies are not), udf-history's removed and last_named (23c998e0), burns'
   staged and earlier_copy_binned (4ee1f3d4), and execution's XP UserAssist stored_count (a67271d5: no run count under
