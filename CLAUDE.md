@@ -5138,7 +5138,7 @@ before relying on it. When it was created, it matched an independent `ast` count
     and the others): a plain not_found of a path with a link before its last part adds PATH_LINK_NOTE (`_path_link_note`,
     `_link_above`), naming the part as the caller wrote it and never the target, since an error carries no _untrusted. 9
     mutants, all killed; a tenth showed a dead check, removed. Not done: the items of the tools that take several paths (cdexp_read_files, cdexp_hash_files,
-    cdexp_file_types), and an analysis' own under or path.
+    cdexp_file_types: done since, below), and an analysis' own under or path.
   - **Automated security review of 510af42 (MEDIUM, fixed):** a wildcard pattern (find's name and exclude on an older
     cdexp, a diff's or journal's exclude) was compiled with ".*" for each *, which took about five times as long with every
     * more (1.4 s at seven, on a 50-character path), on the event loop. `_glob_source` makes each piece between two *s
@@ -5170,6 +5170,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     (security review of 5c16ec8, MEDIUM, a gap since r1218's items) items refuses regex and not_regex, which ran in this
     process with no deadline, and `_regex_found` never matches here: no verdict from the child is an error. 3 mutants, all
     killed. LINKED_LOGONS_WHY says that a linked_logon with no record number names a session whose record was not found beside it.
+  - (9, part) An item of cdexp_read_files, cdexp_hash_files or cdexp_file_types not found behind a link says so
+    (`_item_error`: PATH_LINK_NOTE whole once a call, then PATH_LINK_AGAIN; each folder looked up once). 7 mutants, all
+    killed. Not done: an analysis' own under or path.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

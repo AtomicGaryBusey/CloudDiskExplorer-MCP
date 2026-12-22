@@ -2048,3 +2048,42 @@ def test_a_regex_with_no_verdict_is_an_error_not_a_match_here(monkeypatch):
     test = srv.WhereTest(regex="a")
     with pytest.raises(srv.ToolError, match="no verdict"):
         srv._passes("abc", test)
+
+
+# -- a path behind a link among several: each item says so, the note whole once ----------------------------------------
+
+@pytest.mark.parametrize("tool", ["cdexp_read_files", "cdexp_hash_files", "cdexp_file_types"])
+async def test_items_behind_a_link_say_so_once_whole(call, monkeypatch, tool):
+    known, asked = {"/www": FOLDER, "/www/sites": LINK}, []
+
+    async def get(*segments, params=None, **_kw):
+        path = (params or {}).get("path")
+        if segments[-1] == "entry" and path in known:
+            asked.append(path)
+            return known[path], {}
+        if segments == ("info",):
+            return {"features": []}, {}
+        raise srv.CdexpApiError(404, "not_found", "no such path")
+
+    async def post(*_segments, **_kw):
+        raise srv.CdexpApiError(404, "not_found", "no such path")
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    paths = ["/www/sites/all/a", "/www/sites/all/b", "/www/sites/c", "/www/x/d", "/www/x/e"]
+    given = {"items": [{"path": p} for p in paths]} if tool == "cdexp_file_types" else {"paths": paths}
+    out = await call(tool, disk="d", volume="0", **given)
+    said = [i["error"] for i in out["items"]]
+    assert said[0].endswith(srv.PATH_LINK_NOTE.format(part="/www/sites")) and LINK["link"] not in json.dumps(out)
+    assert all(s.endswith(srv.PATH_LINK_AGAIN) for s in said[1:3])  # b, and another folder behind the same link
+    assert said[3] == said[4] and "link" not in said[3]
+    assert asked.count("/www") == 3  # each folder looked up once: /www/sites/all, /www/sites and /www/x
+
+
+async def test_an_items_other_errors_look_for_no_link(monkeypatch):
+    asked = _tree(monkeypatch, {"/www": FOLDER, "/www/sites": LINK})
+    links: dict = {}
+    for exc, path in ((srv.CdexpApiError(404, "not_found", "x", {"unread": True}), "/www/sites/a"),
+                      (srv.CdexpApiError(500, "failed", "x"), "/www/sites/a"),
+                      (srv.CdexpApiError(404, "not_found", "x"), None)):
+        assert await srv._item_error(exc, "d", "0", path, links) == srv._describe(exc)
+    assert asked == [] and links == {}

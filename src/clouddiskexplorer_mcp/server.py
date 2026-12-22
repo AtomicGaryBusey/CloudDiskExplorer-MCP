@@ -1415,18 +1415,39 @@ PATH_LINK_NOTE = ("; {part!r}, a part of this path, is a link, and cdexp follows
                   "file is absent: cdexp_stat of that part gives its target, to use in its place")
 
 
+def _plain_not_found(exc: CdexpApiError) -> bool:
+    """A 404 that says only that the path is not there (not one of an unread folder, or a deleted slack name)."""
+    return exc.code == "not_found" and not _unread_404(exc) and not _slack_404(exc)
+
+
 async def _path_link_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
     """PATH_LINK_NOTE for a plain not_found of a path with a link in its way; "" otherwise. Never the reason a call
     fails."""
     path, disk, volume = (kwargs.get(k) for k in ("path", "disk", "volume"))
-    if exc.code != "not_found" or _unread_404(exc) or _slack_404(exc) \
-            or not all(isinstance(v, str) and v for v in (path, disk, volume)):
+    if not _plain_not_found(exc) or not all(isinstance(v, str) and v for v in (path, disk, volume)):
         return ""
     try:
         link = await _link_above(disk, volume, path)
     except Exception:  # noqa: BLE001
         return ""
     return PATH_LINK_NOTE.format(part=link["under_link"]["path"]) if link else ""
+
+
+PATH_LINK_AGAIN = "; behind the link an item above names, so this does not say that the file is absent"
+
+
+async def _item_error(exc: CdexpApiError, disk: str, volume: str, path: str | None, links: dict[str, str]) -> str:
+    """One item's error text for a tool that takes several paths, with _path_link_note's words. `links` is the call's
+    own memory (each folder's note), so a folder is looked up once, and a note is said whole once."""
+    said = _describe(exc)
+    if path is None or not _plain_not_found(exc):
+        return said
+    folder = path.strip("/").rpartition("/")[0]
+    given = set(links.values())
+    if folder not in links:
+        links[folder] = await _path_link_note(exc, {"disk": disk, "volume": volume, "path": path})
+    note = links[folder]
+    return said + (PATH_LINK_AGAIN if note in given and note else note)
 
 
 ETC_SLACK_NOTE = ("cdexp says /etc is a deleted name that the root's own directory blocks still hold (slack_name), not a "
@@ -8848,6 +8869,7 @@ async def cdexp_read_files(
                         "paths, and not with stream")
     per_path = list(streams) if streams is not None else [stream] * len(paths)
     items: list[dict[str, Any]] = []
+    links: dict[str, str] = {}  # _item_error's
     # Each item's own share of the page, so that one large file (a 64 KB PDF) cannot push the others out.
     share = min(PAGE_BUDGET // 2, max(READ_FILES_SHARE_MIN, (PAGE_BUDGET - 2000) // len(paths)))
     kinds = await _declared(DOWNLOAD_KIND_FEATURE)  # backlog item 53: each item's kind, and a link's target
@@ -8898,7 +8920,7 @@ async def cdexp_read_files(
             # Cut to its share rather than left out: the start is what a batch is for.
             item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True))
         except CdexpApiError as exc:
-            item = {"path": path, "error": _describe(exc)}
+            item = {"path": path, "error": await _item_error(exc, disk, volume, path, links)}
             if exc.code == "not_found" and not stream and ":" in path.rsplit("/", 1)[-1]:
                 item["stream_note"] = STREAM_IN_PATH_NOTE  # round r1205, item 18
         except ToolError as exc:
@@ -9011,6 +9033,7 @@ async def cdexp_file_types(
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and types the live file
     typed = any(i.path is not None for i in items) and "file-types" in (await _features() or [])
     deadline, timed_out = time.monotonic() + max_seconds, False  # backlog item 28: raw items' reads are bounded
+    links: dict[str, str] = {}  # _item_error's
     for item in items:
         if item.path is None and time.monotonic() >= deadline:
             timed_out = True
@@ -9068,7 +9091,7 @@ async def cdexp_file_types(
                     entry["verdict"] = {"by": "cdexp", "file_type": cdexp_says["file_type"],
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
         except CdexpApiError as exc:
-            entry = {**given, "error": _describe(exc)}
+            entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
         except ToolError as exc:
             entry = {**given, "error": str(exc)}
         out.append(entry)
@@ -11257,6 +11280,7 @@ async def cdexp_hash_files(
     of failing the batch."""
     if deleted:
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and hashes the live file
+    links: dict[str, str] = {}  # _item_error's
     items: list[dict[str, Any]] = []
     # Backlog items 46 and 48: max_seconds bounds the whole call, reads on from a cut included (it had been a fixed
     # HASH_RESUME_SECONDS from each file's start, with no bound on the call).
@@ -11314,7 +11338,7 @@ async def cdexp_hash_files(
             if cut.get("retries"):
                 item["read_retries"] = cut["retries"]
         except CdexpApiError as exc:
-            item = {"path": path, "error": _describe(exc)}
+            item = {"path": path, "error": await _item_error(exc, disk, volume, path, links)}
         except ToolError as exc:
             item = {"path": path, "error": str(exc)}
         items.append(item)
