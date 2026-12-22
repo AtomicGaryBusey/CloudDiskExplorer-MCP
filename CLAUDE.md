@@ -5161,6 +5161,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (9, part) cdexp_system offers kind launched (why `launched-system`, no options) where a readable Windows installation's
     volume holds over PREFETCH_MANY (150) .pf files (`_many_prefetch`, one find, asked only where cdexp declares launched):
     three W10 runs met the whole-prefetch refusal first. 8 mutants, all killed.
+  - (9, part) `items` reads launched's `paths` as a list (JOINED_ITEMS: split at cdexp's " | ", which no Windows file name
+    holds, joined again, null where none is left), and a where with not_any, not_contains or not_regex on it says that it
+    tests every path of a row together and takes the row away (`where_joined_note`): a W10 run's not_any of "\Windows\"
+    left out a tool whose only path was in System32 (checked in the transcripts). 11 mutants, all
+    killed. clock-changes' help names cdexp 5d68b1ef (a logon logged twice counts once, its second record listed and
+    counted apart; it replaces 810d297e, whose rule a crafted log could use to leave real logons out), and
+    LINKED_LOGONS_WHY says that a linked_logon with no record number names a session whose record was not found beside it.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

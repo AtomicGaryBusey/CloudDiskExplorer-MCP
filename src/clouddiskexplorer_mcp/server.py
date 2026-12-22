@@ -41,7 +41,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
@@ -3258,7 +3258,9 @@ PCAP_BODIES_POINTER = "; the summary's notes (on the first page) name each reque
 # cdexp 51107d05 (feature evtx-linked-logon; round r1224's ask): Windows logs a 4624 for each of a logon's two sessions,
 # one elevated and one not, so a count of 4624 rows counts such a logon twice.
 LINKED_LOGONS_WHY = ("a 4624 with linked_logon is one of two records of one logon (Windows can give a logon two "
-                     "sessions, one elevated and one not, and logs each): count each such pair as one logon")
+                     "sessions, one elevated and one not, and logs each): count each such pair as one logon. Where its "
+                     "text gives a record number, that is the other record; with a logon ID alone the other was not found "
+                     "beside it, so look for it before counting the two as one")
 
 
 def _linked_logons(rows: Any) -> dict[str, Any]:
@@ -16166,6 +16168,10 @@ _help_more("journal", (  # cdexp e7f5b055 (round r1224's asks)
     "was recycled, a JSON list of {path, last_seen}, at most 16, of the names it kept outside the bin meanwhile: it "
     "was not wholly recycled, and deleted_as then says \"but one name only\" with their count. A cdexp before it "
     "names those paths in deleted_as itself."))
+_help_more("clock-changes", (  # cdexp 5d68b1ef (no feature; 810d297e's rule could leave real logons out)
+    "From cdexp 5d68b1ef a logon that Windows logged twice (its two sessions: evtx's linked_logon) counts once in "
+    "events_in_window and summary.events_in_windows; the second record is still listed (\"logon, second record "
+    "(4624)\") and counted apart (\"N (and M second record(s) of a logon): ...\"). An older cdexp counts it twice."))
 _help_more("clock-changes", (
     "logged_again is null where it was not counted (more records than the analysis reads for it): may have run "
     "again. With clock-changes-slow (cdexp 7946010+), for a clock set forward over times its log had already "
@@ -24485,7 +24491,8 @@ async def cdexp_job_results(
     items: Annotated[dict[str, Any] | None, WithJsonSchema(_where_schema()), Field(description=(
         "Only these items of a list column's cells, each column with where's tests, applied to each item (rows are "
         "not left out by it): {\"files\": {\"not_contains\": \"\\\\System32\\\\\"}} keeps a prefetch row's files "
-        "outside System32; items_left_out counts the items dropped"))] = None,
+        "outside System32; items_left_out counts the items dropped. launched's joined paths are read as a list "
+        "too"))] = None,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
     columns, total row count and summary (coverage,
@@ -24736,6 +24743,8 @@ async def cdexp_job_results(
         if where and read and found.count == read:  # round 37, item 4
             # Round r1217, item 8 (DL PC r3: a not_prefix that excluded nothing read as one that worked): first.
             ahead = {**ahead, "where_kept_all_note": WHERE_KEPT_ALL_NOTE}
+        if found.count < read:
+            ahead = {**ahead, **_joined_where(page.get("analysis"), where)}
         if any((extra.get("dropped_null") or {}).values()):  # round r1215, item 12 (W10 r2: 22 null rows unseen)
             ahead = {**ahead, "dropped_null": extra.pop("dropped_null"),
                      **({"dropped_null_note": extra.pop("dropped_null_note")} if "dropped_null_note" in extra else {})}
@@ -24830,7 +24839,7 @@ async def cdexp_job_results(
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
     if item_tests:  # r1218 W10 r1 item 3: prefetch's whole files lists; the items of a list cell filtered here
-        rows, dropped = _filter_items(rows, item_tests)
+        rows, dropped = _filter_items(rows, item_tests, JOINED_ITEMS.get(page.get("analysis"), ()))
         extra["items_left_out"] = dropped
         extra["items_note"] = ITEMS_NOTE
     entries_cut: list[int] = []
@@ -25425,11 +25434,34 @@ NEXT_PAGE_ROOM = 600  # bytes kept for next_page's fixed parts and its note (its
 
 
 ITEMS_NOTE = ("items_left_out: per column, the list items this page's rows left out by items' tests (the rows "
-              "themselves are all here; a list given as JSON text stays JSON text)")
+              "themselves are all here; a list given as JSON text stays JSON text, and launched's paths stay "
+              "joined, null where none is left)")
 
 
-def _filter_items(rows: list[Any], tests: dict[str, Any]) -> tuple[list[Any], dict[str, int]]:
-    """Each row's list cells (a list, or a JSON list as text) with only the items that pass the column's test."""
+# Round r1224, item 9 (W10 r2: a not_any of "\\Windows\\" on launched's paths, to hide the system's own programs, left out
+# a tool whose only path was in System32): such a where takes the row away, and with it any program that ran from there,
+# or from there and elsewhere (the whole cell is tested). items keeps the rows. cdexp joins these
+# columns' values with " | " and gives no list beside them; items splits them there, and a where that leaves rows out by
+# such a cell says so. | is no character of a Windows file name, though NTFS itself allows it.
+JOINED_ITEMS = {"launched": frozenset({"paths"})}
+JOINED_WHERE_NOTE = ("this where tests {columns} as one text, every value of a row together: a row with one value that "
+                     "matches is left out even where its others do not (a program that ran from a system folder and from "
+                     "a user's), and so is a program whose only path matches, such as a tool someone put in a system "
+                     "folder. To leave out single values and keep the rows, give the same test in items")
+
+
+def _joined_where(analysis: Any, where: dict[str, Any] | None) -> dict[str, Any]:
+    """JOINED_WHERE_NOTE for a where that leaves rows out by text inside a joined column (JOINED_ITEMS)."""
+    columns = sorted(k for k, test in (where or {}).items() if k in JOINED_ITEMS.get(analysis, ())
+                     and isinstance(test, WhereTest) and any(
+                         v is not None for v in (test.not_any, test.not_contains, test.not_regex)))
+    return {"where_joined_note": JOINED_WHERE_NOTE.format(columns=", ".join(columns))} if columns else {}
+
+
+def _filter_items(rows: list[Any], tests: dict[str, Any],
+                  joined: Iterable[str] = ()) -> tuple[list[Any], dict[str, int]]:
+    """Each row's list cells (a list, or a JSON list as text; a `joined` column's " | "-joined text) with only the items
+    that pass the column's test."""
     dropped = dict.fromkeys(tests, 0)
     out = []
     for row in rows:
@@ -25439,6 +25471,12 @@ def _filter_items(rows: list[Any], tests: dict[str, Any]) -> tuple[list[Any], di
         row = dict(row)
         for column, test in tests.items():
             cell, text = row.get(column), False
+            if column in joined and isinstance(cell, str):
+                values = cell.split(JOINED_SEP)
+                kept = [v for v in values if _passes(v, test)]
+                dropped[column] += len(values) - len(kept)
+                row[column] = JOINED_SEP.join(kept) or None
+                continue
             if isinstance(cell, str) and cell.startswith("["):
                 try:
                     cell, text = json.loads(cell), True

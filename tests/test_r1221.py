@@ -1981,3 +1981,49 @@ async def test_a_page_without_linked_logon_names_the_rows_that_have_it(call, mon
     page = await call("cdexp_job_results", job_id="1-1", columns=["record", "linked_logon"], max_cell_chars=16)
     assert "substance_left_out" not in page and page["rows"][0]["linked_logon"] == LOGONS[0]["linked_logon"]  # never cut
     assert "evtx-linked-logon" in srv.EVTX_IDS_NOTE
+
+
+# -- round r1224, item 9: launched's joined paths, tested one by one ---------------------------------------------------
+
+LAUNCHED = [{"program": "tool.exe", "paths": "C:\\Windows\\System32\\tool.exe | C:\\Users\\a\\tool.exe"},
+            {"program": "calc.exe", "paths": "C:\\Windows\\System32\\calc.exe"}, {"program": "x.exe", "paths": None}]
+
+
+async def test_items_leaves_out_single_paths_of_a_launched_row(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, LAUNCHED, "launched", ["launched"])
+    test = {"paths": {"not_any": ["\\windows\\"]}}
+    out = await call("cdexp_job_results", job_id="1-1", columns=["program", "paths"], items=test)
+    assert [r["paths"] for r in out["rows"]] == ["C:\\Users\\a\\tool.exe", None, None]
+    assert out["items_left_out"] == {"paths": 2} and "where_joined_note" not in out
+    out = await call("cdexp_job_results", job_id="1-1", columns=["program", "paths"], where=test)
+    assert [r["program"] for r in out["rows"]] == []  # every path of a row together (a null cell passes no such test)
+    assert out["where_joined_note"] == srv.JOINED_WHERE_NOTE.format(columns="paths")
+    assert "whose only path matches" in out["where_joined_note"]
+    out = await call("cdexp_job_results", job_id="1-1", where=test, count_only=True)
+    assert out["matched"] == 0 and "where_joined_note" in out  # a count too
+    out = await call("cdexp_job_results", job_id="1-1", where={"paths": {"not_any": ["zzz"], "exists": True},
+                                                               "program": {"in": ["tool.exe", "calc.exe"]}})
+    assert out["matched"] == 2 and "where_joined_note" in out
+    _job(monkeypatch, LAUNCHED[:2], "launched", ["launched"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"paths": {"not_any": ["zzz"]}})
+    assert out["matched"] == 2 and "where_joined_note" not in out  # it left no row out
+    _job(monkeypatch, LAUNCHED, "execution", ["execution"])  # another kind's text is no list
+    out = await call("cdexp_job_results", job_id="1-1", columns=["paths"], items=test)
+    assert out["rows"][0]["paths"] == LAUNCHED[0]["paths"]
+    assert "where_joined_note" not in await call("cdexp_job_results", job_id="1-1", where=test)
+
+
+@pytest.mark.parametrize("test, noted", [
+    ({"not_contains": "\\windows\\"}, True), ({"not_regex": "windows"}, True), ({"any": ["users"]}, False),
+    ({"not": "x"}, False), ("users", False)])
+def test_only_a_where_that_leaves_out_by_inner_text_is_noted(test, noted):
+    where = srv._where_tests({"paths": test})
+    assert bool(srv._joined_where("launched", where)) is noted
+    assert srv._joined_where("launched", {"program": where["paths"]}) == {} == srv._joined_where("launched", None)
+
+
+def test_clock_changes_help_says_a_logon_logged_twice_counts_once():
+    text = srv.ANALYSIS_HELP["clock-changes"]
+    assert "5d68b1ef" in text and "linked_logon" in text and "second record(s) of a logon" in text
+    assert "logon ID alone" in srv.LINKED_LOGONS_WHY
