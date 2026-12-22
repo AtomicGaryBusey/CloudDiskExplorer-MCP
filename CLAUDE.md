@@ -5150,6 +5150,17 @@ before relying on it. When it was created, it matched an independent `ast` count
     exclude); 455 evaluation runs and this server's own patterns have at most 4. It lowers the worst case and does not
     remove it: five crafted *s can still be slow over many paths there. grep's and yara's go through fnmatch. 8 mutants, all
     killed.
+- **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
+  8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
+  time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both
+  pointers where both apply: free-search reads the free space only, grep the files' contents only (ext had lost the
+  second). Help, notes_here and README. cdexp offered the free ranges as a route: declined, not needed. 10 mutants, all
+  killed; a live test on the FAT fixture (skipped on an older cdexp).
+- **ext-deleted: what a row's data is, and who holds its blocks now (2026-12-22).** recovery or file_type asked in columns
+  brings kind and link_target, and recovery held_now_by (COLUMNS_WITH): Linux r1 (r1224) read a deleted symlink's "inline
+  data, text" as at odds with cdexp_read_file's kind symlink; both were of its target, and the row's own kind was not
+  asked for. cdexp 7d1c2d2d (feature ext-deleted-holder, after stable-20261222; output only): `held_now_by`, never cut and
+  a name for `_display`, as link_target now is, and data_runs of inline data; help. 6 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

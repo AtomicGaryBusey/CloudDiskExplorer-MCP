@@ -515,7 +515,7 @@ async def test_free_search_runs_where_declared_with_cdexps_options(call, monkeyp
 
 def test_free_search_help_says_what_a_hit_means():
     text = srv.ANALYSIS_HELP["free-search"]
-    for words in ("ext2/3/4 only", "refuses other", "UTF-8 and UTF-16LE", "hex", "ignore_case", "max_bytes",
+    for words in ("ext2/3/4", "refuses other", "UTF-8 and UTF-16LE", "hex", "ignore_case", "max_bytes",
                   "10,000", "free size is", "only that the bytes are in free space", "ext-deleted", "disk_offset",
                   "untrusted"):
         assert words in text, words
@@ -523,7 +523,10 @@ def test_free_search_help_says_what_a_hit_means():
 
 @pytest.mark.parametrize("fs_type, declared, regex, pointed", [
     ("ext4", True, False, True), ("ext", True, False, True), ("ntfs", True, False, False),
-    ("ext4", False, False, False), ("ext4", True, True, False)])
+    ("ext4", False, False, False), ("ext4", True, True, False),
+    # cdexp a9928b42: the other three file systems where it declares them, no other one
+    ("ntfs", "wide", False, True), ("fat", "wide", False, True), ("exfat", "wide", False, True),
+    ("exfat", True, False, False), ("apfs", "wide", False, False), (None, "wide", False, False)])
 async def test_a_costly_search_on_ext_points_at_free_search(monkeypatch, fs_type, declared, regex, pointed):
     from test_round20 import _search
 
@@ -539,7 +542,7 @@ async def test_a_costly_search_on_ext_points_at_free_search(monkeypatch, fs_type
     monkeypatch.setattr(srv, "_range_size", range_size)
     monkeypatch.setattr(srv, "_fs_type", fs)
     monkeypatch.setattr(srv.client, "get", get)
-    _features(monkeypatch, ["free-search"] if declared else [])
+    _features(monkeypatch, ["free-search", *([srv.FREE_SEARCH_WIDE] if declared == "wide" else [])] if declared else [])
     pattern = "pass" if regex else ["secreté", "other"]
     with pytest.raises(srv.ToolError) as refused:
         await _search(disk="d", volume="1", pattern=pattern, regex=regex, encodings=["utf-8"] if regex else None,

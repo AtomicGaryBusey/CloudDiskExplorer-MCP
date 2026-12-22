@@ -208,7 +208,7 @@ async def test_likely_name_brings_the_columns_that_say_how_to_read_it(call, monk
     out = await call("cdexp_job_results", job_id="1-1", columns=columns)
     assert out.get("columns_added") == added
     if added:
-        assert list(out["rows"][0]) == [*columns, *added] and out["columns_added_note"] == srv.COLUMNS_ADDED_NOTE
+        assert list(out["rows"][0]) == [*columns, *added] and out["columns_added_note"] == srv.COLUMNS_ADDED_NOTES["ext-deleted"]
 
 
 async def test_a_job_without_likely_basis_gets_nothing_added(call, monkeypatch):

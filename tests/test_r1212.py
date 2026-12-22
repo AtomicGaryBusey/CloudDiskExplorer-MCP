@@ -455,7 +455,8 @@ def test_mail_help_names_outlook_express_owner_accounts():
 @_pytest.mark.parametrize("fs_type, features, hex_, pointed", [
     ("ntfs", ["grep"], False, True), ("ntfs", [], False, False), ("ntfs", ["grep"], True, False),
     ("ntfs", ["grep"], "case", True),  # case_sensitive carried over
-    ("ext4", ["grep", "free-search"], False, False)])  # ext: the free-search pointer instead
+    ("ext4", ["grep", "free-search"], False, True),  # both: free space there, the files' contents here
+    ("ntfs", ["grep", "free-search", "free-search-ntfs-fat-exfat"], False, True)])
 async def test_a_costly_raw_search_points_at_grep_for_files_only(monkeypatch, fs_type, features, hex_, pointed):
     from test_round20 import _search
     from test_round25 import _features
@@ -479,6 +480,7 @@ async def test_a_costly_raw_search_points_at_grep_for_files_only(monkeypatch, fs
     text = str(refused.value)
     assert "too costly" in text or "GiB" in text, text[:200]  # the cost refusal itself, not an earlier one
     assert (srv.GREP_FILES_ONLY in text) is pointed
+    assert (srv.FREE_SEARCH_POINTER in text) is (len(features) > 1)
     if pointed:
         made = json.loads(text.split(srv.GREP_POINTER.strip(), 1)[1])
         assert made["arguments"]["kind"] == "grep" and made["arguments"]["options"]["text"] == ["secret", "other"]

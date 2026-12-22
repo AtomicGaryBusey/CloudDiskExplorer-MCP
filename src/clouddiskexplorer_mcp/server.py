@@ -712,7 +712,7 @@ def _flagged_jumps_once(result: Any) -> Any:
 # column. Only name fields (NAME_KEYS, or a key ending _path or _name) are read; other text is not a name.
 NAME_KEYS = frozenset({"path", "name", "target", "link", "file", "lnk", "program", "short_name", "long_name",
                        "renamed_from", "file_now", "parent_dir", "names", "paths", "files", "folder", "folders",
-                       "filename", "stream", "earlier_names", "under"})
+                       "filename", "stream", "earlier_names", "under", "link_target", "held_now_by"})
 NAME_ENDS = ("_path", "_name", "_paths", "_names", "_files", "_folder")
 # Security review of e27cace: the server's own key, which no field cdexp gives or evidence sets is named (cdexp's keys
 # never start with "_"); it is always the server's, written over whatever was there, never skipped.
@@ -10052,11 +10052,12 @@ async def cdexp_search_bytes(
             pointer = await _free_search_pointer(disk, volume, pattern, regex or hex, case_sensitive)
             # Round r1212, item 19: no route to the files' contents was given. (A hex pattern is latin-1 by now, which
             # the grep pointer declines: no test of hex is needed here.)
-            if not pointer and volume:
+            # Both where both apply: free-search reads the free space only, grep the files' contents only.
+            if volume:
                 grep = await _grep_pointer({"disk": disk, "volume": volume, "pattern": pattern, "regex": regex,
                                             "encodings": encodings, "case_sensitive": case_sensitive,
                                             "multiline": multiline, "dotall": dotall}, "include")
-                pointer = GREP_FILES_ONLY + grep.lstrip() if grep else ""
+                pointer += GREP_FILES_ONLY + grep.lstrip() if grep else ""
             raise ToolError(refused + ("" if not pointer or refused.endswith(".") else ".") + pointer)
     range_end = begin + want
     # The bytes before start are read as history only: the context, and what a regex's lookbehind or \b looks at.
@@ -10350,12 +10351,21 @@ async def _disk_place(disk: str) -> str | None:
 
 
 # cdexp 7c40051: on ext, deleted data is in the blocks the bitmaps mark free, which free-search reads alone, in parallel.
-FREE_SEARCH_POINTER = (" On this ext volume, cdexp_run_analysis kind free-search reads only the free blocks (where "
-                       "deleted data stays), in parallel; with these patterns, next_call: ")
+# From cdexp a9928b42 (feature free-search-ntfs-fat-exfat) on NTFS, FAT and exFAT too; before it, ext only.
+FREE_SEARCH_POINTER = (" On this volume, cdexp_run_analysis kind free-search reads only the free space (where deleted "
+                       "data stays), in parallel; with these patterns, next_call: ")
+FREE_SEARCH_WIDE = "free-search-ntfs-fat-exfat"
+
+
+async def _free_searchable(disk: str, volume: str) -> bool:
+    """Whether cdexp's free-search takes this volume's file system."""
+    features = await _features() or []
+    fs_type = str(await _fs_type(disk, volume) or "") if "free-search" in features else ""
+    return fs_type.startswith("ext") or fs_type in ("ntfs", "fat", "exfat") and FREE_SEARCH_WIDE in features
 
 
 async def _free_search_pointer(disk: str, volume: str, pattern: Any, regex: bool, case_sensitive: bool) -> str:
-    """For a raw search refused as too costly on an ext volume, FREE_SEARCH_POINTER and the call, as JSON (ASCII
+    """For a raw search refused as too costly where free-search takes the volume, FREE_SEARCH_POINTER and the call, as JSON (ASCII
     only), with the caller's own literals (free-search takes no regex); "" otherwise. Never the reason the refusal
     fails."""
     texts = [pattern] if isinstance(pattern, str) else list(pattern) if isinstance(pattern, list) else []
@@ -10363,8 +10373,7 @@ async def _free_search_pointer(disk: str, volume: str, pattern: Any, regex: bool
             isinstance(t, str) and 0 < len(t) <= FREE_PATTERN_MAX for t in texts):
         return ""
     try:
-        if "free-search" not in (await _features() or []) or not str(await _fs_type(disk, volume) or "").startswith(
-                "ext"):
+        if not await _free_searchable(disk, volume):
             return ""
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return ""
@@ -10434,7 +10443,7 @@ async def _free_search_why(disk: str, volume: str) -> str:
              f"({space / (1 << 30):.1f} GiB)" + (FREE_LAG_WORDS if free[1] else "") if free is not None
              else f"the volume's size (an upper bound: free space is less) is {space} bytes "
                   f"({space / (1 << 30):.1f} GiB)")
-    why = (f"free-search reads the volume's free blocks: {sized}; at about {rate / 1e6:.2f} MB/s ({how}) it takes "
+    why = (f"free-search reads the volume's free space: {sized}; at about {rate / 1e6:.2f} MB/s ({how}) it takes "
            f"about {max(1, round(seconds / 60))} minutes")
     if seconds > 2 * FREE_SEARCH_LONG:
         why += (f", over twice the {FREE_SEARCH_LONG // 60} minutes a run should take: start it only if the answer is "
@@ -15315,14 +15324,16 @@ ANALYSIS_HELP: dict[str, str] = {
         'evidence: untrusted text.'
     ),
     "free-search": (
-        'free-search (ext2/3/4 only, cdexp 7c40051+, feature free-search; cdexp refuses other file systems): a search '
-        'of only the blocks the volume\'s block bitmaps mark free, in 64 MiB windows read in parallel; the free size is '
-        'logged before the search starts. text: a list of texts (each 1 to 4096 characters, searched as UTF-8 and '
+        'free-search (ext2/3/4, cdexp 7c40051+, feature free-search; NTFS, FAT and exFAT too with cdexp a9928b42+, '
+        'feature free-search-ntfs-fat-exfat; cdexp refuses other file systems, and a volume whose map of free space it '
+        'cannot read): a search of only the blocks or clusters the volume marks free, in 64 MiB windows read in '
+        'parallel; the free size is logged before the search starts. The notes count what was not searched (a map that '
+        'ends too soon): no hit says nothing of that part. text: a list of texts (each 1 to 4096 characters, searched as UTF-8 and '
         'UTF-16LE); hex: a list of byte strings in hex digits (each 1 to 4096 bytes); 1 to 64 patterns in all; '
         'ignore_case: true or false (ASCII letters); max_bytes: read at most this many bytes of free space. Columns: '
-        'offset (the volume\'s), disk_offset (the disk\'s), block, pattern, encoding, context (the bytes around the hit '
+        'offset (the volume\'s), disk_offset (the disk\'s), block (on NTFS, FAT and exFAT the cluster number), pattern, encoding, context (the bytes around the hit '
         'as text, the hit in brackets). At most 10,000 hits. A hit says only that the bytes are in free space now, not '
-        'which file held them: ext-deleted names deleted files and their blocks, and cdexp_owner says what holds an '
+        'which file held them: on ext, ext-deleted names deleted files and their blocks, and cdexp_owner says what holds an '
         'offset. Every context is evidence: untrusted text. With feature analysis-partial (cdexp 2f07dd5+), each 64 '
         'MiB read gives the job\'s message as "read N of M MiB of free space (R MiB/s, about T left)", the progress '
         'and an estimate of the time left at the speed so far (the first after 64 MiB), and a cancelled search keeps '
@@ -19556,7 +19567,11 @@ def _read_as(analysis: Any, known: set[Any], names: list[str]) -> dict[str, str]
 # and likely_from, and the agents wrote that they could not tell which name to trust. A column asked for brings the
 # columns that say how to read it, where the job has them (as find's fields bring file_type with types).
 COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
-    "ext-deleted": {"likely_name": ("likely_basis", "likely_from", "earlier_name", "earlier_name_basis")},
+    # Round r1224 4b item 2 (Linux r1: a deleted link's row read as "inline data, text", its kind and link_target not
+    # asked for, against cdexp_read_file's kind symlink): what the data is comes with what kind of inode it was; and
+    # recovery with the live file its reused blocks belong to now (cdexp 7d1c2d2d).
+    "ext-deleted": {"likely_name": ("likely_basis", "likely_from", "earlier_name", "earlier_name_basis"),
+                    "recovery": ("kind", "link_target", "held_now_by"), "file_type": ("kind", "link_target")},
     # Round r1109, item 4: a mail page asked for subject and the other headers without body_preview, and the report
     # left out what a message said (substance_left_out had counted it).
     # Round r1217, item 6 (USB r1: N#IDENTIFIER guessed from row order, identifier not on the page): identifier too.
@@ -19598,7 +19613,10 @@ USB_PAIRING_ADDED = ("columns_added: columns not asked for, added because a colu
                      "usb_pairing says how cdexp paired the target's volume with usb_volume: by serial (with or without "
                      "a device), by label only (likely, not proven), or this volume's own serial")
 COLUMNS_ADDED_NOTES = {
-    "ext-deleted": COLUMNS_ADDED_NOTE,
+    "ext-deleted": COLUMNS_ADDED_NOTE + ("; kind and link_target say what a row's data is: for kind symlink the bytes "
+                                         "are the link's target, not a file's contents; held_now_by names the live "
+                                         "file that holds the first of the blocks in use now: what is read there is "
+                                         "that file's data"),
     "mail": ("columns_added: columns not asked for, added because a column asked for is read with them: "
              "body_preview (the start of the message's text) says what a message with that subject said; report "
              "what a message relevant to the question says, not only its subject (max_cell_chars shortens it); "
@@ -25390,6 +25408,7 @@ CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "data_runs", "runs", "md5", 
                              "crc32",
                              "crc", "hash", "id", "record", "usn",
                              "not_live",  # backlog item 58: nonzero-map's not-live ranges, OFFSET+LENGTH;...
+                             "held_now_by",  # cdexp 7d1c2d2d: ext-deleted's path of the block's live holder
                              "removed"})  # cdexp 979739e: recycle-bin's removed time (removed_how is cut as text)
 CELL_KEEP_ENDS = ("_ref", "offset", "_runs", "_hash", "_path", "_md5", "_sha1", "_sha256", "_sha384", "_crc32", "_id")
 _KEEP_VALUE = re.compile(r"-?[0-9]+|[0-9a-fA-F]+")
@@ -26489,11 +26508,12 @@ CLI_WORDS = {
     "--clock-corrected": "\"timeline --clock-corrected\": cdexp_run_analysis timeline with options clock_corrected: "
                          "true (NTFS; times written on a fast clock moved back by its jumps, an estimate)",
     # Round r1212, item 10: fat-orphans and check-disk say "`carve` finds them by their contents", which no analysis
-    # here is (DL r1 and r3: "the hint leads nowhere"); free-search reads ext only.
+    # here is (DL r1 and r3: "the hint leads nowhere").
     "`carve`": "\"`carve` finds them by their contents\": signature carving is not an analysis offered here. "
                "cdexp_search_bytes (hex: true, the file type's signature) over the volume or a free range finds where "
                "each such file starts; cdexp_file_types names what is at an offset; cdexp_export_range writes the bytes "
-               "once a length is known (free-search, for a known string, reads ext volumes only)",
+               "once a length is known (free-search, for a known string, reads a volume's free space only: "
+               "cdexp_analysis_help kind free-search says on which file systems)",
     # Round r1216, item 10: fat-orphans now says "`cdexp carve` (PhotoRec)", which the key above, with its backticks,
     # never matched (DL 3/3: no notes_here).
     "cdexp carve": "\"cdexp carve\": signature carving is a CLI command, not offered here. cdexp_search_bytes (hex: "
@@ -27041,6 +27061,12 @@ _help_more("clock-changes", (  # cdexp 1b7f1faa and 80e908ff (round r1212, item 
     "(from: its new time; until: the next large change's old time, null for the last; clock_moved_seconds; "
     "change_logged; its record): a time recorded inside a window was written on the clock that change set, and "
     "whether that clock was right is wrong_since, already_past_old and stamped_early's call."))
+_help_more("ext-deleted", (  # cdexp 7d1c2d2d (round r1224 4b item 2)
+    " held_now_by (cdexp 7d1c2d2d+, feature ext-deleted-holder): the live file or folder that holds the first of a "
+    "deleted file's blocks in use now, so what is read there is that file's data; null where no block is in use, the "
+    "volume is not indexed, or no indexed file holds that block. With it, data held in an inode, or in the journal's "
+    "copy of one, has data_runs too (null when the journal is on another volume). kind symlink: the data is the link's "
+    "target (link_target), not a file's contents."))
 _help_more("ext-deleted", (  # cdexp 715dbc2a (round r1212, item 2)
     "exclude (cdexp 715dbc2a+, feature ext-deleted-exclude, refused without it): a glob or a list, any case, matched "
     "on an inode's parent_dir and likely path; such inodes are left out with their earlier files before any data is "

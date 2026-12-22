@@ -1723,3 +1723,54 @@ async def test_a_failing_link_check_never_replaces_the_error(monkeypatch):
     monkeypatch.setattr(srv.client, "get", broken)
     exc = srv.CdexpApiError(404, "not_found", "x")
     assert await srv._path_link_note(exc, {"disk": "d", "volume": "0", "path": "/a/b"}) == ""
+
+
+# -- cdexp a9928b42 (feature free-search-ntfs-fat-exfat): free-search on NTFS, FAT and exFAT ---------------------------
+
+def test_the_free_search_help_names_where_it_runs_and_what_it_leaves_out():
+    text = srv.ANALYSIS_HELP["free-search"]
+    assert "NTFS, FAT and exFAT too" in text and srv.FREE_SEARCH_WIDE in text and "what was not searched" in text
+    assert not any("reads ext" in w for w in srv.CLI_WORDS.values())
+
+
+async def test_free_search_finds_text_in_a_fat_volumes_free_space(call):
+    info = await call("cdexp_server_info")
+    if srv.FREE_SEARCH_WIDE not in await srv._features():
+        pytest.skip(f"this cdexp ({info.get('commit', '')[:8]}) has free-search on ext only")
+    label = "at:1048576"  # a FAT volume other tests index too; the floppy must stay unindexed (test_tools)
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    assert await srv._free_searchable("hidden", label)
+    job = (await call("cdexp_run_analysis", disk="hidden", volume=label, kind="free-search",
+                      options={"hex": ["00" * 16], "max_bytes": 65536}, wait_seconds=30))["job"]
+    assert job["status"] == "done", job
+    rows = (await call("cdexp_job_results", job_id=job["id"], limit=3))["rows"]
+    assert rows and {"offset", "disk_offset", "block"} <= set(rows[0])
+
+
+# -- round r1224 4b item 2: a deleted link's data, and the live file that holds a deleted one's blocks -----------------
+
+async def test_what_a_deleted_inodes_data_is_comes_with_its_kind(call, monkeypatch):
+    from test_r1110 import _job
+    rows = [{"inode": 9, "kind": "symlink", "link_target": "/a\u202eb", "recovery": "inline data: held in the inode",
+             "file_type": "text", "held_now_by": None, "sha256": "ab"},
+            {"inode": 10, "kind": "file", "link_target": None, "recovery": "partly reallocated", "file_type": "x",
+             "held_now_by": "/var/" + "n" * 90 + "\u202elog", "sha256": "cd"}]
+    _job(monkeypatch, rows, "ext-deleted", [])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["inode", "recovery"], max_cell_chars=20)
+    assert page["columns_added"] == ["kind", "link_target", "held_now_by"]
+    assert "the link's target" in page["columns_added_note"] and "that file's data" in page["columns_added_note"]
+    assert page["rows"][1]["held_now_by"] == rows[1]["held_now_by"]  # a path: never cut
+    assert "\\u202e" in page["rows"][0]["_display"]["link_target"]
+    assert "\\u202e" in page["rows"][1]["_display"]["held_now_by"]
+    page = await call("cdexp_job_results", job_id="1-1", columns=["file_type"])
+    assert page["columns_added"] == ["kind", "link_target"]
+    page = await call("cdexp_job_results", job_id="1-1", columns=["inode"])
+    assert "columns_added" not in page
+    _job(monkeypatch, [{k: v for k, v in r.items() if k != "held_now_by"} for r in rows], "ext-deleted", [])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["recovery"])  # an older cdexp
+    assert page["columns_added"] == ["kind", "link_target"]
+
+
+def test_ext_deleted_help_names_the_holder():
+    text = srv.ANALYSIS_HELP["ext-deleted"]
+    assert "held_now_by" in text and "ext-deleted-holder" in text and "kind symlink" in text
