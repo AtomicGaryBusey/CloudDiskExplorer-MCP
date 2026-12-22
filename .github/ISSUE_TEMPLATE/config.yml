@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/security/advisories/new
+    about: Privately, never in a public issue. Only the maintainers see the report.
+  - name: A problem with Cloud Disk Explorer itself
+    url: https://github.com/AtomicGaryBusey/CloudDiskExplorer/issues/new/choose
+    about: If the cdexp command or its GUI gives the same wrong result without an agent, report it there.
+  - name: Read the documentation
+    url: https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/blob/main/README.md
+    about: How to install and use it.

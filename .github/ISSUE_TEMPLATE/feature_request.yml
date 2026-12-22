@@ -1,0 +1,54 @@
+name: Feature request
+description: A new tool, or a change to what a tool gives an agent.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove case names, evidence file names, user names, SAS URLs, tokens, keys and
+        cloud resource names before you paste anything. Never attach evidence, disk images, indexes, cache folders
+        or keys. If the problem shows only with your evidence, say so: do not send it.
+
+        A security vulnerability does not belong here:
+        [report it privately](https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/security/advisories/new).
+  - type: textarea
+    id: question
+    attributes:
+      label: What was the agent asked to find out or do?
+      description: The examiner's question helps more than a design.
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: Where did it get stuck?
+      description: The calls it had to make, what it misread, or what no tool gave it.
+    validations:
+      required: true
+  - type: textarea
+    id: wanted
+    attributes:
+      label: What should the server do?
+    validations:
+      required: true
+  - type: dropdown
+    id: cdexp
+    attributes:
+      label: Can cdexp's command line or GUI do it today?
+      options:
+        - Yes
+        - No (it may need a change in Cloud Disk Explorer first)
+        - I do not know
+    validations:
+      required: true
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed evidence, secrets and names that identify a case or a person.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I searched the existing issues.
+          required: true

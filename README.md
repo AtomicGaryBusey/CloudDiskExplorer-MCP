@@ -543,6 +543,10 @@ No image is copied into this repository; the evaluations read them from where th
 - **[DFIR.Science](https://dfir.science)** and the organisers of the **Africa Digital Forensics CTF 2021**, for
   the week 1 Windows 10 image, published on the [Internet Archive](https://archive.org/details/africa-dfirctf-2021-WK01).
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report a vulnerability privately, as [SECURITY.md](SECURITY.md) says.
+
 ## License
 
 MIT; see [LICENSE](LICENSE).

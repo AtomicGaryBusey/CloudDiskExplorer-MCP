@@ -1,0 +1,99 @@
+name: Bug report
+description: A tool failed, or gave an agent a wrong, missing or misleading result.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove case names, evidence file names, user names, SAS URLs, tokens, keys and
+        cloud resource names before you paste anything. Never attach evidence, disk images, indexes, cache folders
+        or keys. If the problem shows only with your evidence, say so: do not send it.
+
+        A security vulnerability does not belong here:
+        [report it privately](https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/security/advisories/new).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - A tool gave a wrong or misleading result
+        - Evidence missing from a result, with nothing said about it
+        - A tool failed with an error
+        - The server does not install, start or connect
+        - It hangs, or takes too long
+        - Export, provenance or case notes
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: For a wrong result, say how you know the right one.
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: The tool call and its result
+      description: The tool's name, its arguments and what it returned, names replaced. The agent's own account of it is not enough.
+      placeholder: |
+        cdexp_find {"disk": "DISK", "volume": "1", "name": "*.evtx"}
+    validations:
+      required: true
+  - type: dropdown
+    id: cdexp
+    attributes:
+      label: Does cdexp do the same without the agent?
+      options:
+        - No, only through this server
+        - Yes (then please report it to Cloud Disk Explorer)
+        - I did not check
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: The versions
+      description: What `cdexp_server_info` returns (ask the agent to call it). If the server does not start, `cdexp --version` and this repository's commit.
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: The MCP client and model
+      placeholder: Claude Code 2.1, Claude Opus 5.6
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Your operating system
+      options:
+        - Windows 11 (x64)
+        - Windows 11 (ARM64)
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Linux (x86-64)
+        - Linux (ARM64)
+        - Another (say which below)
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: The CDEXP_ variables you set
+      description: Their names, and which are on. No secret references, paths or tokens.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed evidence, secrets and names that identify a case or a person.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I searched the existing issues.
+          required: true
