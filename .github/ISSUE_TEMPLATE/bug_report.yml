@@ -38,7 +38,7 @@ body:
       label: The tool call and its result
       description: The tool's name, its arguments and what it returned, names replaced. The agent's own account of it is not enough.
       placeholder: |
-        cdexp_find {"disk": "DISK", "volume": "1", "name": "*.evtx"}
+        cdexp_find {"disk": "DISK", "volume": "1", "pattern": "*.evtx"}
     validations:
       required: true
   - type: dropdown

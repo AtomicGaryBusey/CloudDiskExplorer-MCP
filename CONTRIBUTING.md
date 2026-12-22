@@ -100,8 +100,10 @@ differ too: `cdexp` is AGPL-3.0-or-later, this server is MIT.
 
 Read [SECURITY.md](SECURITY.md) first; its invariants are requirements.
 
-- **Read-only, unless a person allowed more.** A tool that writes, opens a secret or changes state needs a gate that a
-  person sets outside the agent's reach, off by default. An argument is never such a gate.
+- **Read-only, unless a person allowed more.** A tool that writes files or case records, or uses a secret, needs a
+  gate that a person sets outside the agent's reach, off by default. An argument is never such a gate. A few tools
+  change only cdexp's own working state (its index cache, jobs and in-memory disks) and have no such gate. The table
+  at the top of the README lists every tool that is not read-only, with its gate or limit: add yours there.
 - **Disks by saved name.** No tool takes a URL or a path on the examiner's computer for a disk.
 - **Evidence is data.** File names, contents and rows can hold text written to steer an agent. Return it as
   evidence, never as part of the server's own advice.
