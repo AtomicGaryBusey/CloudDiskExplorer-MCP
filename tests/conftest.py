@@ -395,6 +395,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_sides_cache", {})
     monkeypatch.setattr(srv, "_notes_given", {})
     monkeypatch.setattr(srv, "_offer_files", {})
+    monkeypatch.setattr(srv, "_listed_deleted", {})  # round r1224, item 2
     monkeypatch.setattr(srv, "_typed_documents", {})
     monkeypatch.setattr(srv, "_entry_pages", {})
     monkeypatch.setattr(srv, "_offer_exact", set())

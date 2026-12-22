@@ -6607,6 +6607,82 @@ UDF_FOLDER_COLUMNS = ["path", "kind", "earlier_names", "versions", "created", "m
 # folders with earlier names (RENAMED_FOLDERS_WHERE, read once a call, at most UDF_JOINED_READ) are matched with the
 # page's folders: the folder is the row's path, or one of its earlier names (a whole path, or a name in the same
 # parent). The matches are given as `udf_folder_names`, the server's reading of cdexp's rows: evidence under _untrusted.
+# Round r1224, item 2: both joins read the job's rows here, never through cdexp_job_results, which counted an internal
+# read as the agent's (the job left cdexp_flagged's unread, and its long notes counted as given).
+JOIN_READ_SECONDS = 10.0
+
+
+async def _joined_rows(job_id: str, keep: Callable[[Any], bool], limit: int) -> list[Any] | None:
+    """The first `limit` of a done job's rows that `keep` takes, scrubbed as cells are, from at most JOB_ROWS_READ_MAX
+    rows within JOIN_READ_SECONDS; None on an error. It marks nothing as read or given."""
+    try:
+        number, found, at = await _job_in(job_id), [], 0
+        deadline = time.monotonic() + JOIN_READ_SECONDS
+        while at < JOB_ROWS_READ_MAX and len(found) < limit and time.monotonic() < deadline:
+            page, _ = await client.get("jobs", number, "result", params={"offset": at, "limit": RESULT_MAX})
+            rows = page.get("rows") or [] if isinstance(page, dict) else []
+            if not rows:
+                break
+            found += [row for row in rows if keep(row)]
+            at += len(rows)
+        return _scrub_cells(found[:limit])
+    except Exception:  # noqa: BLE001 - a pointer only
+        return None
+
+
+# Round r1224, item 2 (Linux 3/3 and DL 3/3 listed the folder before the job ran, so neither join ever fired): the
+# deleted names a listing showed while no such job was done are remembered per cdexp gui, disk and volume (inode
+# numbers, or folder paths), and that kind's job gives the join for them once, on its first status shown.
+_listed_deleted: dict[tuple[Any, str, str, str], list[Any]] = {}
+LISTED_KEPT = 500  # names a place
+LISTED_PLACES = 64
+LISTED_BYTES = 6000  # the join's room on a status
+LISTED_NOTE = " These names are from an earlier listing here, made before this job was done."
+LISTED_LEFT_NOTE = " {n} more are left out for room: list the folder again for its own."
+
+
+def _remember_listed(disk: str, volume: str, kind: str, names: list[Any]) -> None:
+    if not names:
+        return
+    held = _listed_deleted.setdefault((client.server.generation, disk, volume, kind), [])
+    held.extend(n for n in dict.fromkeys(names) if n not in held)
+    del held[LISTED_KEPT:]
+    while len(_listed_deleted) > LISTED_PLACES:
+        del _listed_deleted[next(iter(_listed_deleted))]
+
+
+def _forget_listed(disk: str) -> None:  # a closed disk's name can be given to another one
+    for key in [k for k in _listed_deleted if k[1] == disk]:
+        del _listed_deleted[key]
+
+
+async def _listed_join(job: dict[str, Any]) -> dict[str, Any]:
+    """The join for the names listed before this ext-deleted or udf-history job was done, given once."""
+    kind = job.get("analysis")
+    key = (client.server.generation, job.get("disk"), job.get("volume"), kind)
+    names = _listed_deleted.get(key)
+    if not names or job.get("status") != "done":
+        return {}
+    job_id = str(job.get("id"))
+    if kind == "ext-deleted":
+        out, at = await _ext_slack_joined(job_id, [{"ext_recovery": {"inode": n}} for n in names]), "ext_deleted_rows"
+    else:
+        out = await _udf_names_joined(job_id, [{"path": n, "kind": "dir", "deleted": True} for n in names])
+        at = "udf_folder_names"
+    if not out:
+        return {}
+    _listed_deleted.pop(key, None)
+    held, left = out[at], max(0, len(names) - EXT_JOINED_MAX) if kind == "ext-deleted" else 0
+    while len(held) > 1 and _size(held) > LISTED_BYTES:
+        if isinstance(held, dict):
+            held.popitem()
+        else:
+            held.pop()
+        left += 1
+    note = out[at + "_note"] + LISTED_NOTE + (LISTED_LEFT_NOTE.format(n=left) if left else "")
+    return {at: held, at + "_note": note}
+
+
 UDF_JOINED_READ = 500
 UDF_JOINED_SHOWN = 50
 UDF_JOINED_NOTE = ("udf_folder_names: udf-history job {job_id}'s reading of these deleted folders: each is the folder "
@@ -6632,15 +6708,13 @@ async def _udf_names_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
                and isinstance(r.get("path"), str)]
     if not folders:
         return {}
-    try:
-        page = await cdexp_job_results(job_id=job_id, where=RENAMED_FOLDERS_WHERE, limit=UDF_JOINED_READ,
-                                       columns=["path", "earlier_names", "earlier_names_json"])
-    except Exception:  # noqa: BLE001 - a pointer only
+    renamed = await _joined_rows(job_id, _renamed_folder, UDF_JOINED_READ)
+    if not renamed:
         return {}
     found = []
     for folder in folders:
         parent, _, base = folder.rstrip("/").rpartition("/")
-        for item in page.get("rows") or []:
+        for item in renamed:
             if not isinstance(item, dict) or not isinstance(item.get("path"), str):
                 continue
             earlier = _udf_earlier(item)
@@ -6662,9 +6736,12 @@ async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[s
     if not any(isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
                and not any(r.get(t) for t in ("mtime", "btime", "ctime")) for r in rows):
         return {}
+    folders = [r["path"] for r in rows if isinstance(r, dict) and r.get("deleted") and r.get("kind") == "dir"
+               and isinstance(r.get("path"), str)]
     if not any(run[:3] == (disk, volume, "udf-history") for run in _runs.values()):
         # Round r1205, item 6: the pointer never fired, since each run listed the folders before running udf-history.
         # Offered by next_calls' rules: declared, on a UDF volume (need "udf"), and not run (by anyone) already.
+        _remember_listed(disk, volume, "udf-history", folders)
         try:
             return await _offer_on(disk, volume, "udf-history-folders")
         except Exception:  # noqa: BLE001 - never the reason a call fails
@@ -6675,6 +6752,7 @@ async def _udf_folder_pointer(disk: str, volume: str, rows: list[Any]) -> dict[s
         return {}
     done = [r for r in runs if r[1:4] == (disk, volume, "udf-history") and r[5] == "done"]
     if not done:
+        _remember_listed(disk, volume, "udf-history", folders)
         return {}
     job_id = done[-1][0]
     return {**await _udf_names_joined(job_id, rows), "read_instead": {"tool": "cdexp_job_results",
@@ -6736,8 +6814,10 @@ EXT_SLACK_RUN_WHY = ("deleted names shown here have their inode's size, times an
 async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
     if not any(_ext_slack_other(r) for r in rows):
         return {}
+    inodes = _ext_inodes(rows)
     if not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
         # this server's memory first: no request unless one ran here; none did, so the run itself
+        _remember_listed(disk, volume, "ext-deleted", inodes)
         return {"ext_deleted_call": {"tool": "cdexp_run_analysis", "arguments": {
             "disk": disk, "volume": volume, "kind": "ext-deleted", "options": {}}, "why": EXT_SLACK_RUN_WHY}}
     try:
@@ -6749,6 +6829,8 @@ async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any])
     if not done:
         return {}
     job_id, status = done[-1][0], done[-1][5]
+    if status != "done":
+        _remember_listed(disk, volume, "ext-deleted", inodes)
     folder = "/" + path.strip("/") if path.strip("/") else "/"
     joined = await _ext_slack_joined(job_id, rows) if status == "done" else {}
     return {**joined, "read_instead": {"tool": "cdexp_job_results",
@@ -6768,22 +6850,24 @@ EXT_JOINED_NOTE = ("ext_deleted_rows: ext-deleted's rows (job {job_id}) for the 
                    "inode's earlier file where it had one; several rows of one inode are its files over time")
 
 
-async def _ext_slack_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
-    inodes = []
+def _ext_inodes(rows: list[Any]) -> list[int]:
+    inodes: list[int] = []
     for row in rows:
         recovery = row.get("ext_recovery") if isinstance(row, dict) else None
         inode = recovery.get("inode") if isinstance(recovery, dict) else None
         if isinstance(inode, int) and not isinstance(inode, bool) and inode > 0 and inode not in inodes:
             inodes.append(inode)
+    return inodes
+
+
+async def _ext_slack_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
+    inodes = _ext_inodes(rows)
     if not inodes:
         return {}
-    try:
-        page = await cdexp_job_results(job_id=job_id, where={"inode": {"in": inodes[:EXT_JOINED_MAX]}},
-                                       columns=["inode", *EXT_JOINED_COLUMNS], limit=EXT_JOINED_MAX)
-    except Exception:  # noqa: BLE001 - a pointer only
-        return {}
+    wanted = {str(n) for n in inodes[:EXT_JOINED_MAX]}
+    rows = await _joined_rows(job_id, lambda r: isinstance(r, dict) and str(r.get("inode")) in wanted, EXT_JOINED_MAX)
     found: dict[str, list[dict[str, Any]]] = {}
-    for item in page.get("rows") or []:
+    for item in rows or []:
         if isinstance(item, dict) and isinstance(item.get("inode"), (int, str)):
             found.setdefault(str(item["inode"]), []).append(
                 {k: (v[:200] if isinstance(v, str) else v) for k, v in item.items() if k in EXT_JOINED_COLUMNS})
@@ -13117,6 +13201,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
     _secret_disks.pop(disk, None)
     _secret_urls.pop(disk, None)
     _secret_children.pop(disk, None)
+    _forget_listed(disk)
     children = _inner_children.pop(disk, [])
     for others in _inner_children.values():
         if disk in others:
@@ -21189,12 +21274,16 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis in MATCH_TIME_KINDS:  # round r1216, item 14
         out.update(await _match_time_call(str(job.get("id")), analysis))
+        if analysis == "udf-history" and shown:
+            out.update(await _listed_join(job))  # round r1224, item 2
     elif analysis == "packages" and "read_with" not in out:  # round r1215, item 4
         out.update(_typed_installs_read(str(job.get("id")), page.get("summary")))
     elif analysis == "ext-deleted":
         out.update(await _ext_deleted_note(str(job.get("id")), job.get("disk"), job.get("volume"), page.get("total")))
         if "read_with" not in out:  # round r1205, item 7
             out.update(_ext_named_reads(str(job.get("id")), page.get("columns"), page.get("total")))
+        if shown:
+            out.update(await _listed_join(job))  # round r1224, item 2
     elif analysis == "doc-meta":
         options = _job_options.get(str(job.get("id")), {})
         empty = not rows and page.get("total", 0) == 0

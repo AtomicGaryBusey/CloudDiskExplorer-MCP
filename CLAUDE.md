@@ -5092,6 +5092,15 @@ before relying on it. When it was created, it matched an independent `ast` count
     rows' warning (MAIL_KINDS_TOP). 5 mutants, all killed after one got a case. cdexp's other answers from that list pass through as given, nothing to change here (checked with CDE):
     owner's per-offset "not looked up: " rows (3cd3a577), evtx summary.per_file (242c9a44; missing means not known),
     FAT label_written_basis (357527d2, in volume metadata).
+  - (2, the rest) The ext slack and UDF folder joins never fired: 3/3 Linux and 3/3 DL runs listed the folder before the
+    job ran. The deleted names a listing shows while no such job is done (inode numbers, or folder paths) are kept per
+    cdexp gui, disk, volume and kind (`_listed_deleted`, LISTED_KEPT a place, forgotten when the disk is closed), and
+    that kind's job gives the join for them once, on its first status shown (`_listed_join`: LISTED_BYTES of room, what
+    is left out counted; a failed read keeps them; cdexp_flagged's own check gives none). **Bug found:** both joins read
+    through cdexp_job_results, so an ls marked the job read (it left cdexp_flagged's unread) though the agent had seen a
+    few rows of it; `_joined_rows` reads the result route itself, scrubbed, and marks nothing. 23 mutants, all killed
+    after one got a case. Not done: other internal reads of cdexp_job_results (cdexp_match_hashes, cdexp_owner,
+    columns_only's count) were not reviewed for the same.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

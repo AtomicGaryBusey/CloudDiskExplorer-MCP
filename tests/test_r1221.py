@@ -620,14 +620,15 @@ async def test_slack_names_carry_the_done_ext_deleted_rows_of_their_inodes(monke
     _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
     asked = []
 
-    async def results(**kw):
-        asked.append(kw)
-        return {"rows": [{"inode": 1177373, "deleted": "2019-10-05T11:00:00Z", "likely_name": "x" * 300,
-                          "likely_basis": "live-before-deletion", "kind": "file", "uid": 0, "names": "dropped"}]}
+    async def results(job_id, keep, limit):
+        asked.append((job_id, keep))
+        return [{"inode": 1177373, "deleted": "2019-10-05T11:00:00Z", "likely_name": "x" * 300,
+                          "likely_basis": "live-before-deletion", "kind": "file", "uid": 0, "names": "dropped"}]
 
-    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_joined_rows", results)
     out = await srv._ext_slack_pointer("web", "root", "/tmp", [OWN, SHARED])
-    assert asked[0]["where"] == {"inode": {"in": [9, 1177373]}} and asked[0]["job_id"] == "1-3"
+    job_id, keep = asked[0]
+    assert job_id == "1-3" and [n for n in (8, 9, 1177373, "9") if keep({"inode": n})] == [9, 1177373, "9"]
     row = out["ext_deleted_rows"]["1177373"][0]
     assert row["deleted"] == "2019-10-05T11:00:00Z" and len(row["likely_name"]) == 200 and "names" not in row
     assert out["ext_deleted_rows_note"] == srv.EXT_JOINED_NOTE.format(job_id="1-3") and "read_instead" in out
@@ -637,11 +638,11 @@ async def test_no_join_for_a_running_job_or_on_an_error(monkeypatch):
     from test_r1212 import SHARED, _ext_runs
     asked = []
 
-    async def results(**kw):
-        asked.append(kw)
-        return {"rows": [{"inode": 1177373, "deleted": "t"}]}
+    async def results(job_id, keep, limit):
+        asked.append((job_id, keep))
+        return [{"inode": 1177373, "deleted": "t"}]
 
-    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_joined_rows", results)
     _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "running")])
     assert "ext_deleted_rows" not in await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED]) and not asked
     _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
@@ -650,10 +651,10 @@ async def test_no_join_for_a_running_job_or_on_an_error(monkeypatch):
     assert not asked  # a boolean is no inode: nothing to read
     _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
 
-    async def fails(**kw):
-        raise srv.ToolError("gone")
+    async def fails(job_id, keep, limit):
+        return None
 
-    monkeypatch.setattr(srv, "cdexp_job_results", fails)
+    monkeypatch.setattr(srv, "_joined_rows", fails)
     out = await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
     assert "ext_deleted_rows" not in out and "read_instead" in out
 
@@ -709,18 +710,18 @@ async def test_deleted_udf_folders_carry_udf_historys_names(monkeypatch):
     _udf_runs(monkeypatch)
     asked = []
 
-    async def results(**kw):
-        asked.append(kw)
-        return {"rows": [{"path": "/elsewhere", "earlier_names": "x"},
+    async def results(job_id, keep, limit):
+        asked.append((job_id, keep))
+        return [{"path": "/elsewhere", "earlier_names": "x"},
                          {"path": "/old/de", "earlier_names_json": '["design"]', "earlier_names": "design"},
-                         {"path": "/new/top", "earlier_names": "/old/top | /older/top"}]}
+                         {"path": "/new/top", "earlier_names": "/old/top | /older/top"}]
 
-    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_joined_rows", results)
     top = {**DELETED_DIR, "path": "/old/top"}
     gone = {**DELETED_DIR, "path": "/gone"}
     elsewhere = {**DELETED_DIR, "path": "/other/design"}  # a name in another parent is not linked
     out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR, top, gone, elsewhere])
-    assert asked[0]["where"] == srv.RENAMED_FOLDERS_WHERE and asked[0]["job_id"] == "1-4"
+    assert asked == [("1-4", srv._renamed_folder)]
     assert out["udf_folder_names"] == [
         {"path": "/old/design", "now": "/old/de", "earlier_names": ["design"]},
         {"path": "/old/top", "now": "/new/top", "earlier_names": ["/old/top", "/older/top"]}]
@@ -731,17 +732,17 @@ async def test_a_udf_folder_under_its_own_name_is_linked_and_errors_give_nothing
     from test_r1203 import _udf_runs, DELETED_DIR
     _udf_runs(monkeypatch)
 
-    async def results(**kw):
-        return {"rows": [{"path": "/old/design", "earlier_names": "draft"}]}
+    async def results(job_id, keep, limit):
+        return [{"path": "/old/design", "earlier_names": "draft"}]
 
-    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_joined_rows", results)
     out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
     assert out["udf_folder_names"] == [{"path": "/old/design", "now": "/old/design", "earlier_names": ["draft"]}]
 
-    async def fails(**kw):
-        raise srv.ToolError("gone")
+    async def fails(job_id, keep, limit):
+        return None
 
-    monkeypatch.setattr(srv, "cdexp_job_results", fails)
+    monkeypatch.setattr(srv, "_joined_rows", fails)
     assert "udf_folder_names" not in await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
 
 
@@ -749,11 +750,11 @@ async def test_udf_names_read_the_json_list_and_only_deleted_folders(monkeypatch
     from test_r1203 import _udf_runs, DELETED_DIR
     _udf_runs(monkeypatch)
 
-    async def results(**kw):
-        return {"rows": [{"path": "/old/new", "earlier_names_json": '["a | b"]', "earlier_names": "a | b"},
-                         {"path": "/live", "earlier_names": "older"}]}
+    async def results(job_id, keep, limit):
+        return [{"path": "/old/new", "earlier_names_json": '["a | b"]', "earlier_names": "a | b"},
+                         {"path": "/live", "earlier_names": "older"}]
 
-    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_joined_rows", results)
     piped = {**DELETED_DIR, "path": "/old/a | b"}  # a name holding " | ": only the JSON list keeps it whole
     live = {"path": "/live", "kind": "dir", "deleted": False}
     out = await srv._udf_folder_pointer("disc", "0", [piped, live])
@@ -765,10 +766,10 @@ async def test_udf_names_decoded_from_json_are_scrubbed_again(monkeypatch):
     from test_r1203 import _udf_runs, DELETED_DIR
     _udf_runs(monkeypatch)
 
-    async def results(**kw):
-        return {"rows": [{"path": "/old/de", "earlier_names_json": '["design", "S\\u0045CRET-NAME"]'}]}
+    async def results(job_id, keep, limit):
+        return [{"path": "/old/de", "earlier_names_json": '["design", "S\\u0045CRET-NAME"]'}]
 
-    monkeypatch.setattr(srv, "cdexp_job_results", results)
+    monkeypatch.setattr(srv, "_joined_rows", results)
     monkeypatch.setattr(srv, "_cell_scrubber", lambda cells=True: (lambda text, *_a, **_k: text.replace("SECRET-NAME", "[hidden]")))
     out = await srv._udf_folder_pointer("disc", "0", [DELETED_DIR])
     assert out["udf_folder_names"][0]["earlier_names"] == ["design", "[hidden]"]
@@ -1156,3 +1157,142 @@ async def test_mail_kinds_lead_the_status_and_the_first_page_after_lost_rows(cal
         got = await call(tool, job_id="1-1")
         assert [k for k in got if k != "_untrusted"][:4] == lead, tool
         assert got["mail_kinds"] == {"mail": 1, "news": 9}
+
+
+# -- round r1224, item 2: the joins on the job's own status, for names listed before it was done ------------------------
+
+def _listed_job(monkeypatch, kind, rows, status="done"):
+    """One analysis job of `kind` with these rows, and the requests made for them."""
+    asked = []
+
+    async def job_in(job_id):
+        return "3"
+
+    async def get(*parts, params=None):
+        asked.append(params["offset"])
+        at = params["offset"]
+        return {"analysis": kind, "total": len(rows), "rows": rows[at:at + params["limit"]]}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    return {"id": "1-3", "disk": "web", "volume": "root", "analysis": kind, "kind": "analysis", "status": status}, asked
+
+
+EXT_ROW = {"inode": 1177373, "deleted": "2019-10-05T11:00:00Z", "likely_name": "a.s", "names": "dropped"}
+
+
+@pytest.mark.parametrize("status", [None, "running"])
+async def test_ext_names_listed_before_the_job_are_joined_on_its_status_once(monkeypatch, status):
+    from test_r1212 import SHARED, OWN, _ext_runs
+    monkeypatch.setattr(srv, "_runs", {})
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, status)] if status else [])
+    await srv._ext_slack_pointer("web", "root", "/tmp", [OWN, SHARED])
+    await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])  # listed twice: kept once
+    assert list(srv._listed_deleted.values()) == [[9, 1177373]]
+    job, _ = _listed_job(monkeypatch, "ext-deleted", [{"inode": 5}, EXT_ROW])
+    assert await srv._listed_join({**job, "status": "running"}) == {}
+    assert await srv._listed_join({**job, "volume": "other"}) == {}
+    out = await srv._listed_join(job)
+    assert out["ext_deleted_rows"] == {"1177373": [{"deleted": EXT_ROW["deleted"], "likely_name": "a.s"}]}
+    assert out["ext_deleted_rows_note"].endswith(srv.LISTED_NOTE)
+    assert await srv._listed_join(job) == {}  # once
+    assert "1-3" not in srv._results_read  # an internal read is not the agent's
+
+
+async def test_names_listed_after_the_job_are_not_kept_and_a_failed_read_keeps_them(monkeypatch):
+    from test_r1212 import SHARED, _ext_runs
+    job, _ = _listed_job(monkeypatch, "ext-deleted", [EXT_ROW])
+    _ext_runs(monkeypatch, [("1-3", "web", "root", "ext-deleted", {}, "done")])
+    assert "ext_deleted_rows" in await srv._ext_slack_pointer("web", "root", "/tmp", [SHARED])
+    assert srv._listed_deleted == {} and "1-3" not in srv._results_read
+    srv._remember_listed("web", "root", "ext-deleted", [1177373])
+
+    async def fails(*parts, params=None):
+        raise RuntimeError("gone")
+
+    good = srv.client.get
+    monkeypatch.setattr(srv.client, "get", fails)
+    assert await srv._listed_join(job) == {} and srv._listed_deleted
+    monkeypatch.setattr(srv.client, "get", good)
+    assert "ext_deleted_rows" in await srv._listed_join(job)
+
+
+@pytest.mark.parametrize("ran", [False, True])
+async def test_udf_folders_listed_before_the_job_are_joined_on_its_status(monkeypatch, ran):
+    from test_r1203 import _udf_runs, DELETED_DIR
+    monkeypatch.setattr(srv, "_runs", {})
+    if ran:
+        _udf_runs(monkeypatch, status="running")
+
+    async def offer(*_a):
+        return {}
+
+    monkeypatch.setattr(srv, "_offer_on", offer)
+    await srv._udf_folder_pointer("disc", "0", [DELETED_DIR, {"path": "/f", "kind": "file", "deleted": True}])
+    assert list(srv._listed_deleted.values()) == [["/old/design"]]
+    job, _ = _listed_job(monkeypatch, "udf-history", [
+        {"path": "/old/f", "kind": "file", "earlier_names": "design"},  # a file is no folder's later name
+        {"path": "/old/de", "kind": "dir", "earlier_names": "design"}])
+    out = await srv._listed_join({**job, "disk": "disc", "volume": "0"})
+    assert out["udf_folder_names"] == [{"path": "/old/design", "now": "/old/de", "earlier_names": ["design"]}]
+
+
+async def test_the_finished_status_gives_the_listed_join_only_where_it_is_shown(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job
+    joined = []
+
+    async def join(job):
+        joined.append(job["analysis"])
+        return {"listed": True}
+
+    monkeypatch.setattr(srv, "_listed_join", join)
+    for kind in ("ext-deleted", "udf-history"):
+        _job(monkeypatch, [{"path": "/a"}], kind, [kind])
+        assert (await srv._finished(_done(kind)))["listed"] is True
+        assert "listed" not in await srv._finished(_done(kind), shown=False)  # cdexp_flagged's own check
+    assert joined == ["ext-deleted", "udf-history"]
+
+
+async def test_the_listed_join_keeps_to_its_room_and_a_closed_disk_forgets(monkeypatch):
+    rows = [{"inode": n, "deleted": "t", "likely_name": "x" * 200} for n in range(1, 61)]
+    job, _ = _listed_job(monkeypatch, "ext-deleted", rows)
+    srv._remember_listed("web", "root", "ext-deleted", [r["inode"] for r in rows])
+    out = await srv._listed_join(job)
+    given = len(out["ext_deleted_rows"])
+    assert 1 < given < 50 and srv._size(out["ext_deleted_rows"]) <= srv.LISTED_BYTES
+    assert srv.LISTED_LEFT_NOTE.format(n=60 - given) in out["ext_deleted_rows_note"]
+    srv._remember_listed("web", "root", "ext-deleted", list(range(1, 900)))
+    assert len(next(iter(srv._listed_deleted.values()))) == srv.LISTED_KEPT
+    srv._remember_listed("other", "0", "udf-history", ["/a"])
+    srv._remember_listed("other", "0", "udf-history", [])
+    srv._forget_listed("web")
+    assert [k[1] for k in srv._listed_deleted] == ["other"]
+    for n in range(srv.LISTED_PLACES + 5):
+        srv._remember_listed(f"d{n}", "0", "udf-history", ["/a"])
+    assert len(srv._listed_deleted) == srv.LISTED_PLACES
+
+
+async def test_joined_rows_reads_every_page_scrubs_and_stops_at_its_limit(monkeypatch):
+    rows = [{"n": n, "t": "SECRET"} for n in range(srv.RESULT_MAX + 5)]
+    _, asked = _listed_job(monkeypatch, "ext-deleted", rows)
+    monkeypatch.setattr(srv, "_scrub_cells", lambda found: [{**r, "t": "[hidden]"} for r in found])
+    got = await srv._joined_rows("1-3", lambda r: r["n"] >= srv.RESULT_MAX, 3)
+    assert got == [{"n": srv.RESULT_MAX + k, "t": "[hidden]"} for k in range(3)] and asked == [0, srv.RESULT_MAX]
+    asked.clear()
+    assert len(await srv._joined_rows("1-3", lambda r: True, 2)) == 2 and asked == [0]
+
+
+async def test_closing_a_transient_disk_forgets_what_was_listed_on_it(call, monkeypatch):
+    async def get(*parts, **_kw):
+        return [{"name": "inner-a", "transient": True}], {}
+
+    async def request(method, *parts, **_kw):
+        return {"removed": "inner-a"}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "request", request)
+    srv._remember_listed("inner-a", "0", "ext-deleted", [9])
+    srv._remember_listed("web", "0", "ext-deleted", [9])
+    await call("cdexp_close_inner", disk="inner-a")
+    assert [k[1] for k in srv._listed_deleted] == ["web"]
