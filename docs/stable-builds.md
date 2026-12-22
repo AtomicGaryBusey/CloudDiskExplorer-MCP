@@ -93,6 +93,7 @@ cdexp features came after 8ea58ddc. **Carving is off in this pair** unless the e
 | macOS (this Mac, a clean tree at a77e768, cdexp pinned at 8ea58ddc, its own `--basetemp`) | 1 | 8,016 passed, 0 failed, 39 skipped (exit 0) | 7 min 38 s |
 | Windows 11 x64 (the laptop, under the Task Scheduler; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 8ea58ddc; a new basetemp outside the profile; both commits in the report header) | 1 | 7,968 passed, 0 failed, 87 skipped (the same 15 file and reason keys as ae5ab41's run), exit 0 | 22 min 15 s (ae5ab41: 16 min 28 s; cause not known, the laptop's load was not recorded) |
 | Linux ARM64 (ZGX, both tags' signatures good; both commits in the report header) | 2 | 8,009 passed, 0 failed, 46 skipped (the same 13 reasons as ae5ab41's run), exit 0; test_carve's 23 all ran | 8 min 21 s |
+| Windows 11 ARM64 (RTX, both tags' signatures good; `--basetemp` a fresh child of the protected base; both trees clean after; both commits in the report header) | 2 | 7,971 passed, 0 failed, 84 skipped (count, file and reason as ae5ab41's run), exit 0; no time-out, the two 30 s child-process tests included | 15 min 3 s (ae5ab41: 24 min 52 s) |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at 8ea58ddc (`pip install --no-deps -e .`, `pip check` clean);
@@ -109,6 +110,10 @@ Linux ARM64 (ZGX, the owner's standing permission there): both tags good; no loc
 ok, 0 missing, 0 warnings; registration unchanged; the server restarted; server_info cdexp 8ea58ddc (dirty false) and
 mcp_server {tag mcp-stable-20261222b, commit a77e768, dirty false}, carving off, export_root_set true; an export verified,
 2 of 2 (SHA-256 and SHA-384), folders 0700 and files 0600.
+Windows 11 ARM64 (RTX, the owner's standing delegation there): the old servers stopped by path (4); cdexp-stable at
+8ea58ddc from the hashed lock, mcp-stable `uv sync --frozen`, both clean; doctor 20 ok, 2 missing (as before), 0 warnings;
+server_info cdexp 8ea58ddc (dirty false) and mcp_server {tag mcp-stable-20261222b, commit a77e768, dirty false}; an export
+verified, 1 file, provenance logs written.
 Rollback: mcp-stable-20261222 with stable-20261221.
 
 ### mcp-stable-20261222: ae5ab41 (named 2026-12-22, tag object 000da530)
