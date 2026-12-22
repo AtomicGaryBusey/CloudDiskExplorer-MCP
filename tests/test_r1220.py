@@ -137,7 +137,7 @@ def test_not_any_is_any_inverse():
 
 def test_launched_and_jumplists_aliases():
     import conftest
-    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    text = conftest.cdexp_ops_text()
     assert srv.COLUMN_ALIASES["launched"]["path"] == "paths" and '"paths"' in text
     assert srv.COLUMN_ALIASES["jumplists"]["last_accessed"] == "last_access" and '"last_access"' in text
 

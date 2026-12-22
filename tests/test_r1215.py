@@ -197,7 +197,7 @@ PACKAGE_ROWS = [{"time": "2021-01-01T00:00:00Z", "action": "install", "package":
 
 def test_the_mark_is_cdexps_own_words():
     import conftest
-    source = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    source = conftest.cdexp_ops_text()
     assert f'"{srv.TYPED_INSTALLS_MARK} (apt' in source.replace("\n", "")
 
 

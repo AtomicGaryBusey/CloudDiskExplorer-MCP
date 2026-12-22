@@ -217,7 +217,7 @@ def test_triage_shrinks_the_recycle_bins_samples_with_the_rest(monkeypatch):
 def test_bam_and_host_are_taken():
     assert "bam" in srv.EXECUTION_SOURCES and "host" in srv.BROWSER_KINDS
     import conftest
-    source = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    source = conftest.cdexp_ops_text()
     import ast
     tree = ast.parse(source)
     theirs = next(ast.literal_eval(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)

@@ -5067,6 +5067,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     same diff hashed inside the images would be refused (`_diff_hash_refusal` on the wider options), the call leaves
     hash and hash_max_size out and its note adds INTO_IMAGES_UNHASHED (hash the changed files with cdexp_hash_files); a
     refusal check that fails offers it as before. 6 mutants, all killed.
+- cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
+  cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
+  there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file
+  parsed apart, joined into one module for ast.walk) replace every `ops.py` read; passes against stable-20261221 and
+  against 09433c7a. Test-only.
 - x64's tier 1 of 5c165cc on the Azure Windows 11 VM (build 26200, 2026-12-21; 7,887 passed, 4 failed, 88 skipped):
   no server code. (1) `icacls F /inheritance:r` under a parent whose protected DACL lacks the auto-inherited flag
   (Python 3.13's mkdir(mode=0o700) makes such tmp_path parents) keeps the inherited entries as explicit ones on build

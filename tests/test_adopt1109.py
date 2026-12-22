@@ -155,10 +155,10 @@ def test_diff_rows_inside_an_image_offer_nothing(path):
 
 def test_inside_image_is_cdexps_detail():
     from conftest import CDEXP_SRC
-    ops = CDEXP_SRC / "cdexp" / "ops.py"
-    if not ops.exists():
+    from conftest import cdexp_ops_text
+    if not (CDEXP_SRC / "cdexp" / "ops.py").exists():
         pytest.skip("cdexp's source is not here")
-    assert f'"detail": "{srv.INSIDE_IMAGE}"' in ops.read_text()
+    assert f'"detail": "{srv.INSIDE_IMAGE}"' in cdexp_ops_text()
 
 
 # -- cdexp_read_bytes decode fat ----------------------------------------------------------------------------------------

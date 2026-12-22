@@ -39,6 +39,26 @@ CDEXP_SRC = Path(_PIN_SRC).expanduser() if _PIN_SRC else CDEXP.parents[2]
 CDEXP_PYTHON = Path(os.environ.get("CDEXP_TEST_CDEXP_PYTHON") or CDEXP.parent / "python").expanduser()
 FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP_SRC / "tests" / "fixtures")).expanduser()
 
+
+
+def cdexp_ops_files() -> list[Path]:
+    """cdexp's ops.py and, from cdexp 09433c7a, the cdexp/analyses/ modules its run_* functions moved to (ops
+    re-exports every name): the files a test reading cdexp's analysis code by text or ast reads."""
+    ops = CDEXP_SRC / "cdexp" / "ops.py"
+    return [ops, *sorted((CDEXP_SRC / "cdexp" / "analyses").glob("*.py"))]
+
+
+def cdexp_ops_text() -> str:
+    return "\n".join(f.read_text(encoding="utf-8") for f in cdexp_ops_files())
+
+
+def cdexp_ops_tree():
+    """One module holding every statement of cdexp_ops_files(), for ast.walk (each file parsed apart: a
+    `from __future__` line is only legal at its own file's top)."""
+    import ast
+    return ast.Module(body=[n for f in cdexp_ops_files() for n in ast.parse(f.read_text(encoding="utf-8")).body],
+                      type_ignores=[])
+
 if not CDEXP.is_file() or not FIXTURES.is_dir():
     pytest.skip(f"needs cdexp ({CDEXP}) and its test fixtures ({FIXTURES}); set CDEXP_MCP_CDEXP and "
                 "CDEXP_FIXTURES", allow_module_level=True)

@@ -221,7 +221,7 @@ async def test_ps_history_on_linux(call, monkeypatch, fs, options, refused):
 
 def test_forte_agents_name_is_cdexps_own():
     from conftest import CDEXP_SRC
-    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    source = __import__("conftest").cdexp_ops_text()
     if "Agent (news and mail" not in source:
         _pytest.skip("this cdexp has no Forte Agent client name")
     assert f'what = "{srv.FORTE_CLIENT}"' in source
@@ -843,7 +843,7 @@ async def test_r1214_names_are_read_as_the_kinds_own(call, monkeypatch, analysis
 def test_r1214_aliases_name_cdexps_own_columns():
     import re
     from conftest import CDEXP_SRC
-    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    source = __import__("conftest").cdexp_ops_text()
     lists = {"text-logs": "TEXT_LOG_COLUMNS", "evtx": "EVTX_COLUMNS", "lnk": "LINK_COLUMNS|LNK_COLUMNS",
              "jumplists": "LINK_COLUMNS", "prefetch": "PREFETCH_COLUMNS"}
     for analysis, asked, read in NEW_ALIASES:

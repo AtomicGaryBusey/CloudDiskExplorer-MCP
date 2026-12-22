@@ -165,7 +165,7 @@ def test_ext_deleted_uid_is_gated_and_in_the_help():
 
 def test_lnk_aliases_name_cdexps_columns():
     import conftest
-    text = (conftest.CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    text = conftest.cdexp_ops_text()
     for alias in ("target_mtime", "target_btime", "target_atime", "lnk_btime", "lnk_mtime", "lnk_atime", "size"):
         target = srv.COLUMN_ALIASES["lnk"][alias]
         assert f'"{target}"' in text, target
