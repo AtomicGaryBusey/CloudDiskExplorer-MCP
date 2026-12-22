@@ -13,13 +13,13 @@ import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import vault
 from clouddiskexplorer_mcp.client import CdexpApiError
 
-REFS = ["op://Agents/cdexp-zip/first", "op://Agents/cdexp-zip/second", "op://Agents/cdexp-zip/third"]
+REFS = ["op://Vault/cdexp-zip/first", "op://Vault/cdexp-zip/second", "op://Vault/cdexp-zip/third"]
 VALUES = {REFS[0]: b"correct horse\n", REFS[1]: b"battery-staple-2026", REFS[2]: b"tr0ub4dor&3"}
 
 
 @pytest.fixture
 def prefix(monkeypatch):
-    monkeypatch.setenv(vault.PREFIX_ENV, "op://Agents/cdexp-")
+    monkeypatch.setenv(vault.PREFIX_ENV, "op://Vault/cdexp-")
     monkeypatch.setattr(vault, "_denied_at", None)
 
 
@@ -103,7 +103,7 @@ async def test_no_value_reaches_a_result_or_error(call, prefix, monkeypatch, out
     ({"secret_refs": REFS, "secret_ref": REFS[0]}, "not both or neither"),
     ({}, "not both or neither"),
     ({"secret_refs": REFS, "method": "recovery_password"}, "archive"),
-    ({"secret_refs": ["op://Agents/forgejo/token"]}, "only references starting with"),
+    ({"secret_refs": ["op://Vault/other/token"]}, "only references starting with"),
 ])
 async def test_refused_before_any_read(call, prefix, monkeypatch, args, match):
     asked, bodies, read = _cdexp(monkeypatch, FEATURES, {"saved": False})
@@ -123,7 +123,7 @@ async def test_more_than_sixteen_are_refused(call, prefix, monkeypatch):
     _cdexp(monkeypatch, FEATURES, {"saved": False})
     with pytest.raises(ToolFailed):
         await call("cdexp_unlock", disk="d", volume="1", method="password", purpose="open it",
-                   secret_refs=[f"op://Agents/cdexp-z/p{i}" for i in range(17)])
+                   secret_refs=[f"op://Vault/cdexp-z/p{i}" for i in range(17)])
 
 
 async def test_a_denial_reads_nothing(call, prefix, monkeypatch):

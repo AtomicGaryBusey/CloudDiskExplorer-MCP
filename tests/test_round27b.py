@@ -61,7 +61,7 @@ def test_dmp_alone_still_offers_no_pcap():
 
 # -- 3: images opened inside a secret disk keep its placeholder -------------------------------------------------------
 
-REF = "op://Agents/case17/url"
+REF = "op://Vault/item17/url"
 HOST = "acct7.blob.core.windows.net"
 INNER = f"inner:URL on {HOST} (its path is not shown)#1:/vm/a.vmdk"  # cdexp _describe of an inner disk on one
 

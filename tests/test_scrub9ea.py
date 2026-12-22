@@ -28,7 +28,7 @@ def _fresh(monkeypatch):
 
 def _secret(monkeypatch):
     monkeypatch.setattr(srv, "_secret_urls", {"vault": SECRET})
-    monkeypatch.setattr(srv, "_secret_disks", {"vault": "op://Agents/disk/url"})
+    monkeypatch.setattr(srv, "_secret_disks", {"vault": "op://Vault/disk/url"})
 
 
 def _text_job(monkeypatch, data: bytes):

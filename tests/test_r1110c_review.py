@@ -129,7 +129,7 @@ async def test_unlock_while_the_source_waits_is_refused_as_waiting_before_any_di
 
     from clouddiskexplorer_mcp import vault
 
-    monkeypatch.setenv(vault.PREFIX_ENV, "op://Agents/cdexp-")
+    monkeypatch.setenv(vault.PREFIX_ENV, "op://Vault/cdexp-")
 
     async def present(_feature, _since=""):
         return None
@@ -142,7 +142,7 @@ async def test_unlock_while_the_source_waits_is_refused_as_waiting_before_any_di
     _disk(monkeypatch, {"name": "pc", "layout_skipped": True, "source_waiting": "waiting"})
     with pytest.raises(ToolFailed, match="waiting out an outage"):
         await call("cdexp_unlock", disk="pc", volume="1", method="passphrase",
-                   secret_ref="op://Agents/cdexp-pc/password", purpose="checking an outage refusal")
+                   secret_ref="op://Vault/cdexp-disk3/password", purpose="checking an outage refusal")
 
 
 async def test_waiting_texts_are_scrubbed(call, monkeypatch):

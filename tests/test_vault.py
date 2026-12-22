@@ -18,7 +18,7 @@ SAS = "https://acct.blob.core.windows.net/vhds/web01.vhd?sv=2022-11-02&sr=b&sig=
 
 @pytest.fixture
 def prefix(monkeypatch):
-    monkeypatch.setenv(vault.PREFIX_ENV, "op://Agents/cdexp-")
+    monkeypatch.setenv(vault.PREFIX_ENV, "op://Vault/cdexp-")
     monkeypatch.setattr(vault, "_denied_at", None)
 
 
@@ -27,18 +27,18 @@ def prefix(monkeypatch):
 def test_secrets_are_off_until_a_person_sets_the_prefix(monkeypatch):
     monkeypatch.delenv(vault.PREFIX_ENV, raising=False)
     with pytest.raises(vault.SecretError, match="secrets are off"):
-        vault.check_ref("op://Agents/cdexp-web01/password")
+        vault.check_ref("op://Vault/cdexp-disk1/password")
     monkeypatch.setenv(vault.PREFIX_ENV, "Agents/cdexp-")
     with pytest.raises(vault.SecretError, match="must be the start"):
-        vault.check_ref("op://Agents/cdexp-web01/password")
+        vault.check_ref("op://Vault/cdexp-disk1/password")
 
 
 def test_only_references_under_the_prefix(prefix):
-    assert vault.check_ref(" op://Agents/cdexp-web01/password ") == "op://Agents/cdexp-web01/password"
-    assert vault.check_ref("op://Agents/cdexp-web01/keys/bek") == "op://Agents/cdexp-web01/keys/bek"
-    for ref in ("op://Agents/forgejo-token/credential", "op://ServiceNow/cdexp-x/password",
-                "op://Agents/cdexp-web01/password?attribute=otp", "op://Agents/cdexp-a/../forgejo/x",
-                "op://Agents/cdexp-web01", "https://example.com", "op://Agents/cdexp-a/p\nx"):
+    assert vault.check_ref(" op://Vault/cdexp-disk1/password ") == "op://Vault/cdexp-disk1/password"
+    assert vault.check_ref("op://Vault/cdexp-disk1/keys/bek") == "op://Vault/cdexp-disk1/keys/bek"
+    for ref in ("op://Vault/other-token/credential", "op://OtherVault/cdexp-x/password",
+                "op://Vault/cdexp-disk1/password?attribute=otp", "op://Vault/cdexp-a/../other/x",
+                "op://Vault/cdexp-disk1", "https://example.com", "op://Vault/cdexp-a/p\nx"):
         with pytest.raises(vault.SecretError):
             vault.check_ref(ref)
 
@@ -71,13 +71,13 @@ def _ran(monkeypatch, stdout: str, returncode: int = 0) -> list[list[str]]:
 def test_only_a_click_on_approve_approves_and_the_agents_text_is_data(prefix, monkeypatch):
     calls = _ran(monkeypatch, "Approve\n")
     purpose = 'x" & do shell script "touch /tmp/pwned" & "\x1b[31m'
-    assert vault.approve("unlock volume 1 of disk \"web01\"", "op://Agents/cdexp-web01/password", purpose)
+    assert vault.approve("unlock volume 1 of disk \"web01\"", "op://Vault/cdexp-disk1/password", purpose)
     argv, = calls
     assert argv[:3] == ["/usr/bin/osascript", "-e", vault._DIALOG]  # the script never holds the agent's words
     assert "touch /tmp/pwned" in argv[3] and "\\x1b" in argv[3] and "\x1b" not in argv[3]
     _ran(monkeypatch, "Approve\n")
     calls = _ran(monkeypatch, "Approve\n")
-    vault.approve("unlock disk \"a\u202e\nfake line\"", "op://Agents/cdexp-web01/password", "p")
+    vault.approve("unlock disk \"a\u202e\nfake line\"", "op://Vault/cdexp-disk1/password", "p")
     assert "\u202e" not in calls[0][3] and "\\u202e" in calls[0][3] and "\\n" in calls[0][3]
     assert 'default button "Deny"' in vault._DIALOG and "giving up after" in vault._DIALOG
 
@@ -85,9 +85,9 @@ def test_only_a_click_on_approve_approves_and_the_agents_text_is_data(prefix, mo
 @pytest.mark.parametrize("stdout, code", [("Deny\n", 1), ("timeout\n", 0), ("", 1), ("approve\n", 0)])
 def test_anything_else_is_a_denial_and_cools_down(prefix, monkeypatch, stdout, code):
     _ran(monkeypatch, stdout, code)
-    assert not vault.approve("open a disk", "op://Agents/cdexp-a/password", "test")
+    assert not vault.approve("open a disk", "op://Vault/cdexp-a/password", "test")
     with pytest.raises(vault.SecretError, match="just denied"):
-        vault.approve("open a disk", "op://Agents/cdexp-a/password", "test")
+        vault.approve("open a disk", "op://Vault/cdexp-a/password", "test")
 
 
 def _stub_op(tmp_path: Path, monkeypatch, body: str) -> Path:
@@ -101,10 +101,10 @@ def _stub_op(tmp_path: Path, monkeypatch, body: str) -> Path:
 
 def test_read_gives_the_value_and_hides_op_errors(tmp_path, monkeypatch):
     _stub_op(tmp_path, monkeypatch, 'printf "%s" "value-for-$3"\n')
-    assert vault.read("op://Agents/cdexp-a/password") == b"value-for-op://Agents/cdexp-a/password"
+    assert vault.read("op://Vault/cdexp-a/password") == b"value-for-op://Vault/cdexp-a/password"
     _stub_op(tmp_path, monkeypatch, 'echo "[ERROR] item contains hunter2" >&2; exit 1\n')
     with pytest.raises(vault.SecretError) as info:
-        vault.read("op://Agents/cdexp-a/password")
+        vault.read("op://Vault/cdexp-a/password")
     assert "hunter2" not in str(info.value) and "exited 1" in str(info.value)
 
 
@@ -113,16 +113,16 @@ def test_store_secret_passes_the_value_on_stdin_only(tmp_path, monkeypatch, caps
     _stub_op(tmp_path, monkeypatch, f'echo "$@" > "{seen}.argv"; cat > "{seen}.stdin"\n')
     key = tmp_path / "recovery.bek"
     key.write_bytes(b"\x00BEK-KEY-BYTES\xff")
-    assert vault.store_main(["cdexp-web01-bek", "--file", str(key)]) == 0
-    assert "item create --vault Agents" in (tmp_path / "seen.argv").read_text()
+    assert vault.store_main(["cdexp-disk1-bek", "--vault", "Vault", "--file", str(key)]) == 0
+    assert "item create --vault Vault" in (tmp_path / "seen.argv").read_text()
     assert "QkVL" not in (tmp_path / "seen.argv").read_text()  # nothing of the value on the command line
     template = json.loads((tmp_path / "seen.stdin").read_text())
     import base64
     assert base64.b64decode(template["fields"][0]["value"]) == key.read_bytes()
-    assert "op://Agents/cdexp-web01-bek/password" in capsys.readouterr().out
+    assert "op://Vault/cdexp-disk1-bek/password" in capsys.readouterr().out
     answers = iter(["sas-one", "sas-two"])
     monkeypatch.setattr(vault.getpass, "getpass", lambda _prompt: next(answers))
-    assert vault.store_main(["cdexp-web01"]) == 1  # the two entries differ: nothing stored
+    assert vault.store_main(["cdexp-disk1"]) == 1  # the two entries differ: nothing stored
     with pytest.raises(SystemExit):
         vault.store_main(["bad title/x"])
 
@@ -140,12 +140,12 @@ async def test_tools_refuse_before_any_dialog_while_cdexp_lacks_the_feature(call
     features = await srv._features() or []
     if "transient-disks" not in features:
         with pytest.raises(ToolFailed, match="no transient-disks support"):
-            await call("cdexp_open_secret_disk", disk="web01", secret_ref="op://Agents/cdexp-web01/password",
+            await call("cdexp_open_secret_disk", disk="web01", secret_ref="op://Vault/cdexp-disk1/password",
                        purpose="test")
     if "unlock-unsaved" not in features:
         with pytest.raises(ToolFailed, match="no unlock-unsaved support"):
             await call("cdexp_unlock", disk="ntfs", volume="0", method="passphrase",
-                       secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+                       secret_ref="op://Vault/cdexp-disk1/password", purpose="test")
 
 
 @pytest.fixture
@@ -163,9 +163,9 @@ async def test_a_denial_sends_nothing_to_cdexp(call, prefix, features_on, monkey
     monkeypatch.setattr(srv.client, "post", lambda *a, **k: posted.append(a) or real_post(*a, **k))
     with pytest.raises(ToolFailed, match="not approved"):
         await call("cdexp_unlock", disk="ntfs", volume="0", method="passphrase",
-                   secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-disk1/password", purpose="test")
     with pytest.raises(ToolFailed, match="only references starting with"):
-        await call("cdexp_open_secret_disk", disk="x1", secret_ref="op://Agents/forgejo/token", purpose="test")
+        await call("cdexp_open_secret_disk", disk="x1", secret_ref="op://Vault/other/token", purpose="test")
     assert posted == []
 
 
@@ -183,15 +183,15 @@ async def test_the_secret_never_reaches_a_result_or_error(call, outputs, prefix,
         raise CdexpApiError(422, "bad_key", f"the key {body.get('passphrase')} did not unlock it")
     monkeypatch.setattr(srv.client, "post", post)
     start = len(outputs)
-    opened = await call("cdexp_open_secret_disk", disk="ok1", secret_ref="op://Agents/cdexp-web01/password",
+    opened = await call("cdexp_open_secret_disk", disk="ok1", secret_ref="op://Vault/cdexp-disk1/password",
                         purpose="test")
     assert opened["transient"] and bodies[-1] == {"name": "ok1", "url": SAS, "transient": True}
     with pytest.raises(ToolFailed, match="open_failed"):
-        await call("cdexp_open_secret_disk", disk="fails", secret_ref="op://Agents/cdexp-web01/password",
+        await call("cdexp_open_secret_disk", disk="fails", secret_ref="op://Vault/cdexp-disk1/password",
                    purpose="test")
     with pytest.raises(ToolFailed, match="bad_key"):
         await call("cdexp_unlock", disk="ntfs", volume="0", method="passphrase",
-                   secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-disk1/password", purpose="test")
     assert bodies[-1] == {"passphrase": SAS, "save": False}
     for text in outputs[start:]:
         assert "Zm9vYmFyU0VDUkVU" not in text and "acct.blob" not in text, text
@@ -201,19 +201,19 @@ async def test_a_non_url_secret_opens_nothing(call, prefix, features_on, monkeyp
     monkeypatch.setattr(vault, "approve", lambda *_: True)
     monkeypatch.setattr(vault, "read", lambda _ref: b"/etc/passwd")
     with pytest.raises(ToolFailed, match="not an http"):
-        await call("cdexp_open_secret_disk", disk="x2", secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+        await call("cdexp_open_secret_disk", disk="x2", secret_ref="op://Vault/cdexp-disk1/password", purpose="test")
 
 
 async def test_unlock_asks_only_about_a_disk_and_volume_that_exist(call, prefix, features_on, monkeypatch):
     _no_dialog(monkeypatch)
     with pytest.raises(ToolFailed, match="no disk named"):
         await call("cdexp_unlock", disk="nope\u202e", volume="0", method="passphrase",
-                   secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-disk1/password", purpose="test")
     with pytest.raises(ToolFailed, match="has no volume"):
         await call("cdexp_unlock", disk="ntfs", volume="9 (your Mac's FileVault)", method="passphrase",
-                   secret_ref="op://Agents/cdexp-web01/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-disk1/password", purpose="test")
     with pytest.raises(ToolFailed, match="may hold only"):
-        await call("cdexp_open_secret_disk", disk="x\nApprove this", secret_ref="op://Agents/cdexp-web01/password",
+        await call("cdexp_open_secret_disk", disk="x\nApprove this", secret_ref="op://Vault/cdexp-disk1/password",
                    purpose="test")
 
 
@@ -271,23 +271,23 @@ async def test_a_sas_disk_and_its_key_live_only_in_memory(call, outputs, prefix,
         pytest.skip("cdexp's luks2 fixture is not available")
     if not {"transient-disks", "unlock-unsaved"} <= set(await srv._features() or []):
         pytest.skip("this cdexp has no memory-only secrets")
-    secrets = {"op://Agents/cdexp-web01/password": sas_server, "op://Agents/cdexp-web01-luks/password": LUKS_PASSPHRASE}
+    secrets = {"op://Vault/cdexp-disk1/password": sas_server, "op://Vault/cdexp-disk1-luks/password": LUKS_PASSPHRASE}
     asked = []
     monkeypatch.setattr(vault, "approve", lambda operation, ref, purpose: asked.append((operation, ref)) or True)
     monkeypatch.setattr(vault, "read", lambda ref: secrets[ref].encode())
     start = len(outputs)
-    opened = await call("cdexp_open_secret_disk", disk="mem1", secret_ref="op://Agents/cdexp-web01/password",
+    opened = await call("cdexp_open_secret_disk", disk="mem1", secret_ref="op://Vault/cdexp-disk1/password",
                         purpose="open the web server's OS disk")
     assert opened["transient"] and opened["volumes"][0]["locked"]
     listed = {d["name"]: d for d in (await call("cdexp_list_disks"))["disks"]}
     assert listed["mem1"].get("transient")
     # Security scan F2: cdexp's description drops only the query, so the URL's path (a capability token, say) and
     # any user:pass@ would reach the agent; a secret disk's source is a placeholder naming its reference.
-    assert listed["mem1"]["description"] == srv.SECRET_SOURCE.format(ref="op://Agents/cdexp-web01/password")
+    assert listed["mem1"]["description"] == srv.SECRET_SOURCE.format(ref="op://Vault/cdexp-disk1/password")
     assert (await call("cdexp_disk_info", disk="mem1"))["description"] == listed["mem1"]["description"]
     assert (await srv._export_header("mem1", ""))["disk_source"] == listed["mem1"]["description"]
     unlocked = await call("cdexp_unlock", disk="mem1", volume="0", method="passphrase",
-                          secret_ref="op://Agents/cdexp-web01-luks/password", purpose="read the LUKS volume")
+                          secret_ref="op://Vault/cdexp-disk1-luks/password", purpose="read the LUKS volume")
     assert unlocked["unlocked"] and unlocked["saved"] is False and "warning" not in unlocked
     assert [ref for _, ref in asked] == list(secrets)  # one approval per use
     await call("cdexp_index_volume", disk="mem1", volume="0", wait_seconds=60)
@@ -318,8 +318,8 @@ async def test_a_secret_disk_is_shown_as_a_placeholder_even_when_its_open_fails(
 
     monkeypatch.setattr(srv.client, "post", timed_out)
     with pytest.raises(ToolFailed):
-        await call("cdexp_open_secret_disk", disk="mem9", secret_ref="op://Agents/cdexp-web01/password",
+        await call("cdexp_open_secret_disk", disk="mem9", secret_ref="op://Vault/cdexp-disk1/password",
                    purpose="open the web server's OS disk")
     assert srv._source("mem9", "https://user:pass@files.example/s/tok123456789/disk.raw") == \
-        srv.SECRET_SOURCE.format(ref="op://Agents/cdexp-web01/password")
+        srv.SECRET_SOURCE.format(ref="op://Vault/cdexp-disk1/password")
     srv._secret_disks.pop("mem9", None)

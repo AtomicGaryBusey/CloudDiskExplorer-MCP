@@ -416,7 +416,7 @@ async def test_a_qcow2_luks_image_unlocks_through_unlock_image(call, outputs, pr
     posted = _image_disk(monkeypatch, lambda body: {"unlocked": True, "encryption": "image", "saved": False})
     start = len(outputs)
     out = await call("cdexp_unlock", disk="vm", volume="image", method="image_password",
-                     secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+                     secret_ref="op://Vault/cdexp-image/password", purpose="test")
     assert posted == [(("disks", "vm", "unlock-image"), {"password": PASSWORD, "save": False})]
     assert out["unlocked"] and "note" in out and "warning" not in out
     assert all(PASSWORD not in text for text in outputs[start:])
@@ -430,7 +430,7 @@ async def test_a_wrong_image_password_is_redacted(call, outputs, prefix, feature
     start = len(outputs)
     with pytest.raises(ToolFailed, match="bad_key"):
         await call("cdexp_unlock", disk="vm", volume="image", method="image_password",
-                   secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-image/password", purpose="test")
     assert outputs[start:] and all(PASSWORD not in text for text in outputs[start:])
 
 
@@ -438,7 +438,7 @@ async def test_image_password_is_for_volume_image_only(call, prefix, features_on
     _image_disk(monkeypatch, lambda body: pytest.fail("nothing may be posted"))
     with pytest.raises(ToolFailed, match="LUKS"):
         await call("cdexp_unlock", disk="vm", volume="0", method="image_password",
-                   secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-image/password", purpose="test")
 
 
 def test_a_locked_image_points_at_cdexp_unlock():
@@ -482,7 +482,7 @@ async def test_an_image_keyfile_goes_to_unlock_image_as_keyfile_base64(call, out
     monkeypatch.setattr(vault, "read", lambda ref: b"S0VZ\n")
     start = len(outputs)
     out = await call("cdexp_unlock", disk="vm", volume="image", method="image_keyfile",
-                     secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+                     secret_ref="op://Vault/cdexp-image/key", purpose="test")
     assert posted == [(("disks", "vm", "unlock-image"), {"keyfile_base64": "S0VZ", "save": False})]
     assert out["unlocked"] and "note" in out
     assert all("S0VZ" not in text for text in outputs[start:])
@@ -493,10 +493,10 @@ async def test_an_image_keyfile_must_be_base64_and_for_volume_image(call, prefix
     monkeypatch.setattr(vault, "read", lambda ref: b"-----BEGIN PRIVATE KEY-----")
     with pytest.raises(ToolFailed, match="not base64"):
         await call("cdexp_unlock", disk="vm", volume="image", method="image_keyfile",
-                   secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+                   secret_ref="op://Vault/cdexp-image/key", purpose="test")
     with pytest.raises(ToolFailed, match="image_keyfile unlock volume"):
         await call("cdexp_unlock", disk="vm", volume="0", method="image_keyfile",
-                   secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+                   secret_ref="op://Vault/cdexp-image/key", purpose="test")
 
 
 @pytest.mark.parametrize("stored", [b"S0VZ\nS0VZ", b"S0V", b"S0VZ=", b"S0 VZ"])
@@ -506,5 +506,5 @@ async def test_a_key_cdexp_would_not_decode_is_refused_before_any_post(call, pre
     monkeypatch.setattr(vault, "read", lambda ref: stored)
     with pytest.raises(ToolFailed, match="not base64 on one line") as refused:
         await call("cdexp_unlock", disk="vm", volume="image", method="image_keyfile",
-                   secret_ref="op://Agents/cdexp-vm/key", purpose="test")
+                   secret_ref="op://Vault/cdexp-image/key", purpose="test")
     assert stored.decode() not in str(refused.value)

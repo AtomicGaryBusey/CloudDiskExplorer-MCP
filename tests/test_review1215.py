@@ -287,15 +287,15 @@ def test_no_denial_is_remembered_at_start(monkeypatch):
         returncode, stdout = 0, "Approve\n"
 
     monkeypatch.setattr(vault.subprocess, "run", lambda *a, **k: Done())
-    assert vault.approve("unlock", "op://Agents/x/password", "test") is True  # never refused for a denial not made
+    assert vault.approve("unlock", "op://Vault/x/password", "test") is True  # never refused for a denial not made
 
 
 async def test_a_secret_keeps_its_spaces(monkeypatch):
     from clouddiskexplorer_mcp import vault
-    monkeypatch.setenv("CDEXP_MCP_SECRET_PREFIX", "op://Agents/")
+    monkeypatch.setenv("CDEXP_MCP_SECRET_PREFIX", "op://Vault/")
     monkeypatch.setattr(vault, "approve", lambda *a, **k: True)
     monkeypatch.setattr(vault, "read", lambda ref: b"  two spaces both ends  \n")
-    got = await srv._approved_secrets("unlock", ["op://Agents/x/password"], "test")
+    got = await srv._approved_secrets("unlock", ["op://Vault/x/password"], "test")
     assert got == ["  two spaces both ends  "]
 
 

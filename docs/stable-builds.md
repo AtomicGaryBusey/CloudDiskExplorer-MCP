@@ -48,7 +48,7 @@ The same as cdexp's:
    it for a second one the same day): it adds the record below, tags the commit with a tag of that name **signed with
    the cdexp release key** (owner decision, 2026-12-04), and pushes both to `origin` (Hobby Forgejo and GitHub).
    Signing, as cdexp's `tools/release.py` does it, with nothing written to disk or to git config: start a throwaway
-   ssh-agent; pipe `op-agents read "op://Agents/cdexp-release-signing/private key?ssh-format=openssh"` into
+   ssh-agent; pipe `op-agents read "op://VAULT/RELEASE-KEY-ITEM/private key?ssh-format=openssh"` into
    `ssh-add -q -` with that agent's `SSH_AUTH_SOCK`; check with `ssh-add -L` that it holds the key
    `release/release-key.pub` names; `git -c gpg.format=ssh -c user.signingkey=release/release-key.pub tag -s TAG
    COMMIT -m MESSAGE`; kill the agent. Then check it: `git -c gpg.format=ssh -c

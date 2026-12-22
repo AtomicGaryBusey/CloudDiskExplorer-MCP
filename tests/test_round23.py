@@ -138,14 +138,14 @@ SECRET = "https://agent:pa55word99@store.example.net/share/tok3nABCDEFGHIJ/disk.
 ])
 async def test_a_secret_disks_url_never_reaches_an_error(call, monkeypatch, message):
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
-    srv._secret_disks["web01"] = "op://Agents/web01/url"
+    srv._secret_disks["web01"] = "op://Vault/disk1/url"
     srv._secret_urls["web01"] = SECRET
     _failing_open(monkeypatch, message, disks=[])
     with pytest.raises(ToolFailed) as exc:
         await call("cdexp_disk_info", disk="web01")
     text = str(exc.value)
     assert not [p for p in ("tok3n", "SECRETSIG", "pa55word", "disk.vhd", "/share/") if p in text], text
-    assert srv.SECRET_SOURCE.format(ref="op://Agents/web01/url") in text
+    assert srv.SECRET_SOURCE.format(ref="op://Vault/disk1/url") in text
 
 
 async def test_opening_a_secret_disk_keeps_its_url_to_scrub_until_it_is_closed(call, monkeypatch):
@@ -177,10 +177,10 @@ async def test_opening_a_secret_disk_keeps_its_url_to_scrub_until_it_is_closed(c
     monkeypatch.setattr(srv.client, "post", post)
     monkeypatch.setattr(srv.client, "get", get)
     monkeypatch.setattr(srv.client, "request", request)
-    await call("cdexp_open_secret_disk", disk="web01", secret_ref="op://Agents/web01/url", purpose="to read it")
+    await call("cdexp_open_secret_disk", disk="web01", secret_ref="op://Vault/disk1/url", purpose="to read it")
     with pytest.raises(ToolFailed) as exc:
         await call("cdexp_disk_info", disk="web01")
-    assert "disk.vhd" not in str(exc.value) and "op://Agents/web01/url" in str(exc.value)
+    assert "disk.vhd" not in str(exc.value) and "op://Vault/disk1/url" in str(exc.value)
     await call("cdexp_close_inner", disk="web01")
     assert srv._secret_urls == {} and srv._secret_disks == {}
 
@@ -466,7 +466,7 @@ def test_a_host_is_hidden_with_and_without_its_port(monkeypatch, text):
 
 def test_a_secrets_dates_and_versions_are_left_but_its_signature_is_not(monkeypatch):
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
-    srv._secret_disks["sec"] = "op://Agents/x/url"
+    srv._secret_disks["sec"] = "op://Vault/x/url"
     srv._secret_urls["sec"] = ("https://acct.blob.core.windows.net/c/disk.vhd?sv=2021-08-06&se=2026-10-24T00:00:00Z"
                                "&sig=abcdefghijklmnop&X-Amz-Credential=AKIAEXAMPLE1234")
     text = "record written 2026-10-24T00:00:00Z, version 2021-08-06"
@@ -479,7 +479,7 @@ def test_a_secrets_query_values_are_hidden_as_written_and_under_any_parameter_na
     # A credential quoted raw (+ and %2F as written) must be hidden as well as decoded, and a parameter this server
     # has no name for is hidden by default: only known version, date and permission parameters are left.
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
-    srv._secret_disks["sec"] = "op://Agents/x/url"
+    srv._secret_disks["sec"] = "op://Vault/x/url"
     srv._secret_urls["sec"] = ("https://acct.blob.core.windows.net/c/disk.vhd?sv=2021-08-06"
                                "&sig=ab+cd%2Fefgh%3D1234&vendorauth=ZYXWVUTSRQ9876")
     for text in ("refused sig=ab+cd%2Fefgh%3D1234", "refused ab cd/efgh=1234", "refused ZYXWVUTSRQ9876"):
@@ -491,7 +491,7 @@ def test_a_secrets_query_values_are_hidden_as_written_and_under_any_parameter_na
 async def test_a_closed_secret_disks_jobs_stay_scrubbed_while_its_cdexp_runs(call, monkeypatch):
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
     url = "https://share.example.net/s/AbCdEfGhIjKlMn/disk.img"
-    srv._secret_disks["sec"] = "op://Agents/x/url"
+    srv._secret_disks["sec"] = "op://Vault/x/url"
     srv._secret_urls["sec"] = url
 
     async def get(*segments, params=None):
@@ -507,7 +507,7 @@ async def test_a_closed_secret_disks_jobs_stay_scrubbed_while_its_cdexp_runs(cal
     monkeypatch.setattr(srv.client.server, "generation", 7)
     await call("cdexp_close_inner", disk="sec")
     jobs = await call("cdexp_list_jobs")
-    assert "AbCdEfGhIjKlMn" not in json.dumps(jobs) and "op://Agents/x/url" in jobs["jobs"][0]["message"]
+    assert "AbCdEfGhIjKlMn" not in json.dumps(jobs) and "op://Vault/x/url" in jobs["jobs"][0]["message"]
     monkeypatch.setattr(srv.client.server, "generation", 8)  # that cdexp exited, and its jobs with it
     assert srv._scrub(f"read failed: {url}") == f"read failed: {url}"
 

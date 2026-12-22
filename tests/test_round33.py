@@ -540,9 +540,9 @@ async def test_an_encrypted_aff4_unlocks_through_unlock_image(call, outputs, pre
     monkeypatch.setattr(srv.client, "post", post)
     start = len(outputs)
     out = await call("cdexp_unlock", disk="vm", volume="image", method="image_password",
-                     secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+                     secret_ref="op://Vault/cdexp-image/password", purpose="test")
     assert posted == [(("disks", "vm", "unlock-image"), {"password": AFF4_PASSWORD, "save": False})]
     assert out["unlocked"] and all(AFF4_PASSWORD not in text for text in outputs[start:])
     with pytest.raises(ToolFailed, match="AFF4 container"):
         await call("cdexp_unlock", disk="vm", volume="0", method="image_password",
-                   secret_ref="op://Agents/cdexp-vm/password", purpose="test")
+                   secret_ref="op://Vault/cdexp-image/password", purpose="test")

@@ -118,7 +118,7 @@ def test_a_url_or_host_of_a_hidden_source_is_still_hidden_in_cells(monkeypatch):
 
 def test_a_secrets_stem_is_hidden_in_cells_whatever_follows(monkeypatch):
     monkeypatch.setattr(srv, "_secret_urls", {"s": f"https://vault.example.net/x/{STEM}Token77.vhd?sig=abcdefghij"})
-    monkeypatch.setattr(srv, "_secret_disks", {"s": "op://Agents/disk/url"})
+    monkeypatch.setattr(srv, "_secret_disks", {"s": "op://Vault/disk/url"})
     out = srv._scrub_cells([f"a {STEM}Token77 b"])[0]
     assert f"{STEM}Token77" not in out
 
@@ -126,9 +126,9 @@ def test_a_secrets_stem_is_hidden_in_cells_whatever_follows(monkeypatch):
 def test_a_secrets_stem_equal_to_a_blind_one_stays_hidden_in_cells(monkeypatch):
     _blind(monkeypatch)
     monkeypatch.setattr(srv, "_secret_urls", {"s": f"https://vault.example.net/x/{STEM}.vhd?sig=abcdefghij"})
-    monkeypatch.setattr(srv, "_secret_disks", {"s": "op://Agents/disk/url"})
+    monkeypatch.setattr(srv, "_secret_disks", {"s": "op://Vault/disk/url"})
     out = srv._scrub_cells([f"a {STEM} b"])[0]
-    assert STEM not in out and "op://Agents/disk/url" in out
+    assert STEM not in out and "op://Vault/disk/url" in out
 
 
 def test_the_error_scrub_and_the_cell_scrub_keep_their_own_patterns(monkeypatch):

@@ -94,13 +94,13 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range` and `cdexp_carve` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_CARVE` | `1` turns on `cdexp_carve` (PhotoRec under the export root). Unset or anything else (the default): carving is refused |
-| `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://Agents/cdexp-`. Unset (the default): secrets are off |
+| `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
 | `CDEXP_MCP_CASE_WRITE` | `1`: agents may write notes and bookmarks into the open case's examination record (`cdexp_case_note`, `cdexp_bookmark`), each marked as an agent's. Unset (the default): they may only read them (`cdexp_case_notes`) |
 | `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), a split image's part file names, an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
 
 To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above, and for
-secrets `-e CDEXP_MCP_SECRET_PREFIX=op://Agents/cdexp-`.
+secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 
 ## Tools
 
@@ -220,14 +220,14 @@ Exported files are evidence. Treat them as possibly malicious, and never run the
 
 SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration ever holds them.
 
-1. A person stores the secret in the Agents vault, in a terminal:
+1. A person stores the secret in a 1Password vault (`--vault`), in a terminal:
    ```sh
-   uv run --directory ~/CloudDiskExplorer-MCP clouddiskexplorer-mcp store-secret cdexp-web01
-   uv run --directory ~/CloudDiskExplorer-MCP clouddiskexplorer-mcp store-secret cdexp-web01-bek --file web01.BEK
+   uv run --directory ~/CloudDiskExplorer-MCP clouddiskexplorer-mcp store-secret cdexp-disk1
+   uv run --directory ~/CloudDiskExplorer-MCP clouddiskexplorer-mcp store-secret cdexp-disk1-bek --file disk1.BEK
    ```
    The first command asks for the value twice, without showing it. The second stores the file's bytes as base64.
    The value goes to `op-agents` on its standard input, in an item template, never on a command line. Both print
-   the reference to give the agent, for example `op://Agents/cdexp-web01/password`.
+   the reference to give the agent, for example `op://VAULT/cdexp-disk1/password`.
 2. The agent calls `cdexp_open_secret_disk` or `cdexp_unlock` with that reference and a purpose.
 3. The server shows a dialog on the Mac with the operation, the reference and the agent's stated purpose.
    - **Deny** is the default button.

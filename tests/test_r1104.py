@@ -74,7 +74,7 @@ async def test_without_hiding_a_row_keeps_its_text(call, monkeypatch):
 async def test_a_secret_disks_url_is_scrubbed_from_cells_always(call, monkeypatch):
     secret = "https://store.example.net/share/tok3nABCDEFGHIJ/disk.vhd?sig=SECRETSIG123456"
     monkeypatch.setattr(srv, "_secret_urls", {"vault": secret})
-    monkeypatch.setattr(srv, "_secret_disks", {"vault": "op://Agents/disk/url"})
+    monkeypatch.setattr(srv, "_secret_disks", {"vault": "op://Vault/disk/url"})
     _job(monkeypatch, [{"note": f"request to {secret} failed", "ref": "1"}], "exif", ["exif"])
     out = await call("cdexp_job_results", job_id="1-1")
     assert "SECRETSIG" not in json.dumps(out) and "tok3n" not in json.dumps(out)

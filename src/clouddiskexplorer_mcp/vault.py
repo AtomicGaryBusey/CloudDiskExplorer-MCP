@@ -1,6 +1,6 @@
 """Secrets from 1Password, each use approved by a person in a macOS dialog.
 
-An agent names a secret only by its 1Password reference (op://Agents/cdexp-web01/password). The value never
+An agent names a secret only by its 1Password reference (op://VAULT/cdexp-disk1/password). The value never
 reaches the agent: this server reads it with `op-agents read`, hands it to cdexp in a request body (never on a
 command line, which other local users can see), and removes it from anything cdexp answers. cdexp holds it in
 memory only (a transient disk, an unsaved unlock), so 1Password stays the one place it is stored.
@@ -10,7 +10,7 @@ agent's stated purpose. The model cannot see or answer it, and no MCP client set
 button, and nobody answering within two minutes is a Deny.
 
 Off unless a person sets CDEXP_MCP_SECRET_PREFIX, the start every usable reference must have (for example
-op://Agents/cdexp-), so an agent can never ask for a secret outside it.
+op://VAULT/cdexp-), so an agent can never ask for a secret outside it.
 """
 
 from __future__ import annotations
@@ -46,9 +46,9 @@ def prefix() -> str:
     value = os.environ.get(PREFIX_ENV, "")
     if not value:
         raise SecretError(f"secrets are off: a person turns them on by setting {PREFIX_ENV} (for example "
-                          "op://Agents/cdexp-) in this MCP server's configuration")
+                          "op://VAULT/cdexp-) in this MCP server's configuration")
     if not re.fullmatch(r"op://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]*", value):
-        raise SecretError(f"{PREFIX_ENV} must be the start of a 1Password reference, such as op://Agents/cdexp-")
+        raise SecretError(f"{PREFIX_ENV} must be the start of a 1Password reference, such as op://VAULT/cdexp-")
     return value
 
 
@@ -149,7 +149,7 @@ def store_main(argv: list[str]) -> int:
     import base64
 
     parser = argparse.ArgumentParser(prog="clouddiskexplorer-mcp store-secret", description=store_main.__doc__)
-    parser.add_argument("title", help="item title, for example cdexp-web01 (letters, digits, _ . - only)")
+    parser.add_argument("title", help="item title, for example cdexp-disk1 (letters, digits, _ . - only)")
     parser.add_argument("--file", help="store this file's bytes, base64 (BitLocker .BEK, LUKS key file)")
     parser.add_argument("--vault", default="Agents")
     args = parser.parse_args(argv)
