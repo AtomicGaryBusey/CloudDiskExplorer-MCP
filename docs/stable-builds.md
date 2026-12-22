@@ -77,6 +77,26 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261222: ae5ab41 (named 2026-12-22, tag object 000da530)
+
+cdexp: `stable-20261221` (04e5a866105e8cb5a6f88eb186fc3730483c90d8, tag object 7c28367e), the same cdexp as
+mcp-stable-20261221's: only this server moves. **Named for one bug:** cdexp_search_bytes with `owners` read one page
+(about 40 KB) of the owner rows, so matches past it came back with `owner: []`, which reads as "no file covers it"
+(795088e); in mcp-stable-20261221 and older, check an empty owner of a large search with cdexp_owner. Since
+mcp-stable-20261221 also: round r1224's fixes (into_images_call without a hash that would be refused, index_files_gone
+flagged, the mail status by count with mail and news apart, ext_rows_mostly's newest_top, cdexp_zone's pointer, joins of
+names listed before the job was done, partly_read_jobs, a flagged time's own utc_offsets, the regex hint), text-logs'
+no_kernel (refused by this cdexp, which does not declare it), and the clean-up before the repository became public.
+uv.lock unchanged; pyproject.toml without the author's e-mail address. **Carving is off in this pair** unless the examiner
+sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 04e5a866, its own `--basetemp`; run on the working tree that was then committed, unchanged, as ae5ab41) | 1 | 7,974 passed, 0 failed, 39 skipped (exit 0) | 9 min 7 s |
+| Windows 11 x64 (the laptop, under the Task Scheduler; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 04e5a866; a new basetemp outside the profile; both commits in the report header) | 1 | 7,926 passed, 0 failed, 87 skipped (the same 15 file and reason keys as 5c165cc's run), exit 0 | 16 min 28 s |
+| Linux ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 | 2 | (pending) | |
+
 ### mcp-stable-20261221: 5c165cc (named 2026-12-21, tag object 11d8f9a0)
 
 cdexp: `stable-20261221` (04e5a866105e8cb5a6f88eb186fc3730483c90d8, tag object 7c28367e). Since mcp-stable-20261220
