@@ -17953,7 +17953,7 @@ async def cdexp_run_analysis(
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP
-               + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
+               + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
                + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if top and isinstance(job, dict):  # round r1217, item 1: once, at the top, never again inside the job
@@ -18052,7 +18052,7 @@ async def cdexp_run_analysis(
         # Engineering review D-916: every hoisted group leads (CLIENTS_TOP, VIDEOS_TOP, UNREAD_BYTES_TOP and ZIPSCAN_TOP
         # had come after options_read_as).
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
-                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
+                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
                                         *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
@@ -20225,6 +20225,13 @@ IMAGE_VERIFIED_NOTE = {
 # (cdexp's answer), so such a note, on any build, means rows were lost: said first, counted, never echoed.
 MAIL_NONE_NOTE = re.compile(r".*: None", re.S)
 MAIL_ROWS_LOST_TOP = ("mail_rows_lost_notes", "mail_rows_lost_note")
+MAIL_KINDS_TOP = ("mail_kinds", "mail_kinds_note")  # after the lost rows' warning
+# Round r1224, item 3 (HC r1 item 2, r2 item 5: 2 mail among 2,035 messages, nearly all news): where news headers are
+# most of a mail job's messages, its status and first page lead with cdexp's summary.kinds and the where that reads
+# the mail alone.
+MAIL_KINDS_WHERE = {"kind": {"eq": "mail"}}
+MAIL_KINDS_NOTE = ("mail_kinds: most of this job's messages are news (newsgroup posts a newsreader keeps), not mail; "
+                   "cdexp_job_results with where " + json.dumps(MAIL_KINDS_WHERE) + " reads the mail alone")
 MAIL_ROWS_LOST_NOTE = ("this mail job's summary has notes of the form \"PATH: None\": each stands for a message cdexp "
                        "did not list (a cdexp before 04bf731d dropped every live message of an Outlook PST or OST this "
                        "way; on a later cdexp it is a new bug to report). Its rows are not the store's whole contents: "
@@ -20234,7 +20241,14 @@ MAIL_ROWS_LOST_NOTE = ("this mail job's summary has notes of the form \"PATH: No
 def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
     notes = summary.get("notes") if analysis == "mail" and isinstance(summary, dict) else None
     lost = sum(1 for n in notes if isinstance(n, str) and MAIL_NONE_NOTE.fullmatch(n)) if isinstance(notes, list) else 0
-    return {"mail_rows_lost_notes": lost, "mail_rows_lost_note": MAIL_ROWS_LOST_NOTE} if lost else {}
+    out = {"mail_rows_lost_notes": lost, "mail_rows_lost_note": MAIL_ROWS_LOST_NOTE} if lost else {}
+    kinds = summary.get("kinds") if analysis == "mail" and isinstance(summary, dict) else None
+    if isinstance(kinds, dict):
+        counts = {k: kinds.get(k) for k in ("mail", "news")}
+        if all(isinstance(n, int) and not isinstance(n, bool) for n in counts.values()) \
+                and counts["news"] > counts["mail"]:
+            out.update(mail_kinds=counts, mail_kinds_note=MAIL_KINDS_NOTE)
+    return out
 
 
 # Round r1214, item 13 (4 logs: clock-changes "does not say plainly which user-activity times are affected"). cdexp
@@ -23432,7 +23446,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     unread = {**_flagged_since(job), **unread}  # round r1218, item 1
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
-                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
+                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7

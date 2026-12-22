@@ -1109,3 +1109,50 @@ async def test_the_finished_text_logs_status_carries_the_kernel_counts(monkeypat
          summary={"notes": [], "kernel_left_out": 12, "kernel_tagged_kept": 1})
     out = await srv._finished(_done("text-logs"))
     assert out["kernel_left_out"] == 12 and out["kernel_tagged_kept"] == 1 and out["no_kernel_note"] == srv.NO_KERNEL_NOTE
+
+
+def test_a_mail_job_mostly_news_leads_with_its_kinds():
+    # round r1224, item 3 (HC: 2 mail among 2,035 messages, nearly all news)
+    out = srv._mail_rows_lost("mail", {"notes": [], "kinds": {"mail": 2, "news": 2033}})
+    assert out == {"mail_kinds": {"mail": 2, "news": 2033}, "mail_kinds_note": srv.MAIL_KINDS_NOTE}
+    assert '{"kind": {"eq": "mail"}}' in srv.MAIL_KINDS_NOTE
+    assert srv._mail_rows_lost("mail", {"kinds": {"mail": 20, "news": 20}}) == {}  # not most
+    assert srv._mail_rows_lost("mail", {"kinds": {"mail": 2, "news": True}}) == {}
+    assert srv._mail_rows_lost("mail", {"kinds": {"mail": False, "news": 5}}) == {}  # a boolean is no count
+    assert srv._mail_rows_lost("mail", {"kinds": {"news": 5}}) == {}  # a count not given
+    assert srv._mail_rows_lost("mail-diff", {"kinds": {"mail": 0, "news": 5}}) == {}
+
+
+async def test_the_mail_status_carries_its_kinds(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job
+    _job(monkeypatch, [{"subject": "s"}], "mail", ["mail"], summary={"notes": [], "kinds": {"mail": 1, "news": 9}})
+    out = await srv._finished({**_done("mail"), "message": "10 row(s)"})
+    assert out["mail_kinds"] == {"mail": 1, "news": 9}
+
+
+async def test_mail_kinds_lead_the_status_and_the_first_page_after_lost_rows(call, monkeypatch):
+    async def job_in(job_id):
+        return "1"
+
+    async def get(*parts, params=None):
+        if parts == ("info",):
+            return {"features": []}, {}
+        if parts == ("jobs",):
+            return [{"id": 1, "kind": "analysis", "status": "done", "analysis": "mail", "message": "done",
+                     "result": {"rows": 1}}], {}
+        return {"analysis": "mail", "total": 1, "offset": int(params["offset"]),
+                "columns": [{"key": "subject", "label": "subject"}], "rows": [{"subject": "s"}],
+                "summary": {"notes": ["/u/a.ost: None"], "kinds": {"mail": 1, "news": 9}}}, {}
+
+    async def unread(but=None):
+        return {"unread_jobs": 1}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_unread_jobs", unread)
+    lead = [*srv.MAIL_ROWS_LOST_TOP, *srv.MAIL_KINDS_TOP]
+    for tool in ("cdexp_job_results", "cdexp_job_status"):
+        got = await call(tool, job_id="1-1")
+        assert [k for k in got if k != "_untrusted"][:4] == lead, tool
+        assert got["mail_kinds"] == {"mail": 1, "news": 9}

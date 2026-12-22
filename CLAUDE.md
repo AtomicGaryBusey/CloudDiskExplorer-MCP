@@ -5086,6 +5086,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     (integers only, never booleans) with NO_KERNEL_NOTE: a line only tagged kernel is kept and flagged, and the shape is
     forgeable, so the whole log is read without it. Help too. 6 mutants, all killed after one got a case through
     `_finished`.
+  - (3, the rest; cdexp 4395bf96's headline split) a mail job whose summary.kinds counts more news than mail leads
+    its status, started result and first page with `mail_kinds` ({mail, news}, integers only) and MAIL_KINDS_NOTE (the
+    where {"kind": {"eq": "mail"}} reads the mail alone; HC: 2 mail among 2,035), in a group of its own after the lost
+    rows' warning (MAIL_KINDS_TOP). 5 mutants, all killed after one got a case. cdexp's other answers from that list pass through as given, nothing to change here (checked with CDE):
+    owner's per-offset "not looked up: " rows (3cd3a577), evtx summary.per_file (242c9a44; missing means not known),
+    FAT label_written_basis (357527d2, in volume metadata).
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file
