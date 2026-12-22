@@ -107,6 +107,12 @@ e218a9e; both checkouts clean before and after; the old servers (5) stopped by p
 04e5a866 (`pip install --no-deps -e .`, pip check clean), mcp-stable at 5c165cc (`uv sync --frozen`); `cdexp doctor`
 exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected on the venv's entry point; server_info cdexp 04e5a866
 (build dirty false) and mcp_server {tag mcp-stable-20261221, commit 5c165cc, dirty false}, carving off.
+Windows 11 x64 (the laptop, about 17:35 PST, under the standing rule there): both tags good; both lock files unchanged;
+the old processes stopped (4); cdexp-stable from requirements.lock with hashes, then `-e`; mcp-stable `uv sync
+--frozen`; both porcelains clean; server_info cdexp 04e5a866 (build 0.1.1.dev0+g04e5a866, dirty false) and mcp_server
+{tag mcp-stable-20261221, commit 5c165cc, dirty false}; doctor exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get`
+Connected on the .exe entry point; an export of an ext4 fixture's /etc/passwd verified, 1 of 1, the job done with no
+errors (a second export into an existing folder was refused, as the new-folder rule intends).
 
 ### mcp-stable-20261220: e218a9e (named 2026-12-20, tag object 8556d32b)
 
