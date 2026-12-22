@@ -180,7 +180,8 @@ def test_regex_found_reads_the_verdicts_and_never_searches_here_in_a_timed_scan(
             srv._regex_found("x", True, "other")
     finally:
         srv._verdicts.by = None
-    assert srv._regex_found("x", True, "abc") is False  # no where scan: searched here
+    with pytest.raises(srv.ToolError, match="no verdict"):  # nor outside a scan (security review of 5c16ec8)
+        srv._regex_found("x", True, "abc")
 
 
 async def test_a_slow_where_not_regex_stops_at_the_where_deadline(call, monkeypatch):

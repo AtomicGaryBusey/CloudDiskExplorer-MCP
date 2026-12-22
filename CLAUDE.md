@@ -5167,7 +5167,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     left out a tool whose only path was in System32 (checked in the transcripts). 11 mutants, all
     killed. clock-changes' help names cdexp 5d68b1ef (a logon logged twice counts once, its second record listed and
     counted apart; it replaces 810d297e, whose rule a crafted log could use to leave real logons out), and
-    LINKED_LOGONS_WHY says that a linked_logon with no record number names a session whose record was not found beside it.
+    (security review of 5c16ec8, MEDIUM, a gap since r1218's items) items refuses regex and not_regex, which ran in this
+    process with no deadline, and `_regex_found` never matches here: no verdict from the child is an error. 3 mutants, all
+    killed. LINKED_LOGONS_WHY says that a linked_logon with no record number names a session whose record was not found beside it.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

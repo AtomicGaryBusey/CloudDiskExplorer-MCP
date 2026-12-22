@@ -535,6 +535,13 @@ LOG = [{"line": "Accepted password for root from 10.0.0.5"}, {"line": "pam_unix(
        {"line": None}]
 
 
+def _picked(rows, where):
+    """The rows a where keeps, through the scan that matches a regex in its child process."""
+    found = srv._Matched(0, len(rows), srv.time.monotonic() + 20, srv._where_tests(where))
+    assert found.feed(rows, srv._where_tests(where)) == len(rows)
+    return found.kept
+
+
 @pytest.mark.parametrize("test, kept", [
     ({"regex": r"\btor\b"}, [2]),
     ({"regex": r"\bTOR\b", "case_sensitive": True}, []),
@@ -543,8 +550,7 @@ LOG = [{"line": "Accepted password for root from 10.0.0.5"}, {"line": "pam_unix(
     ({"regex": r"password", "not_regex": r"invalid"}, [0]),
 ])
 def test_regex_and_not_regex(test, kept):
-    tests = srv._where_tests({"line": test})
-    assert [i for i, row in enumerate(LOG) if srv._passes(row["line"], tests["line"])] == kept
+    assert _picked(LOG, {"line": test}) == [LOG[i] for i in kept]
 
 
 @pytest.mark.parametrize("test, words", [({"regex": "("}, "not a regular expression"),
@@ -563,8 +569,8 @@ async def test_where_regex_on_a_job(call, monkeypatch):
 
 def test_a_regex_reads_the_text_as_written():
     # casefold turns ß into ss: the regex is matched against the cell as written, with IGNORECASE
-    tests = srv._where_tests({"name": {"regex": "^Straße$"}})
-    assert srv._passes("Straße", tests["name"]) and srv._passes("STRAßE", tests["name"])
+    rows = [{"name": "Straße"}, {"name": "STRAßE"}]
+    assert _picked(rows, {"name": {"regex": "^Straße$"}}) == rows
 
 
 # -- 16: cdexp_system on a Linux root ----------------------------------------------------------------------------------
@@ -633,9 +639,8 @@ def test_an_ordinary_regex_passes(pattern):
 
 
 def test_a_cell_is_searched_to_its_cap():
-    tests = srv._where_tests({"line": {"regex": "needle"}})
-    assert srv._passes("x" * (srv.WHERE_REGEX_TEXT_MAX - 6) + "needle", tests["line"])
-    assert not srv._passes("x" * srv.WHERE_REGEX_TEXT_MAX + "needle", tests["line"])
+    rows = [{"line": "x" * (srv.WHERE_REGEX_TEXT_MAX - 6) + "needle"}, {"line": "x" * srv.WHERE_REGEX_TEXT_MAX + "needle"}]
+    assert _picked(rows, {"line": {"regex": "needle"}}) == rows[:1]
 
 
 @pytest.mark.parametrize("pattern, risky", [("(a+){2,999}", True), ("(?:ab|a){5,}", True), ("(?:a|b){5,}", False), ("(a+){5}", True),

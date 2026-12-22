@@ -24287,10 +24287,8 @@ _verdicts = threading.local()
 
 
 def _regex_found(pattern: str, fold: bool, raw: str) -> bool:
-    known = getattr(_verdicts, "by", None)
-    if known is None:
-        return bool(_where_regex(pattern, fold).search(raw))
-    found = known.get((pattern, fold), {}).get(raw)
+    # Never matched in this process (security review of 5c16ec8: items' regex was, with no deadline).
+    found = (getattr(_verdicts, "by", None) or {}).get((pattern, fold), {}).get(raw)
     if found is None:
         raise ToolError("internal error: a regex test had no verdict from its match process (nothing was matched here)")
     return found
@@ -24491,7 +24489,7 @@ async def cdexp_job_results(
     items: Annotated[dict[str, Any] | None, WithJsonSchema(_where_schema()), Field(description=(
         "Only these items of a list column's cells, each column with where's tests, applied to each item (rows are "
         "not left out by it): {\"files\": {\"not_contains\": \"\\\\System32\\\\\"}} keeps a prefetch row's files "
-        "outside System32; items_left_out counts the items dropped. launched's joined paths are read as a list "
+        "outside System32; items_left_out counts the items dropped (no regex here). launched's joined paths are read as a list "
         "too"))] = None,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
@@ -24506,6 +24504,8 @@ async def cdexp_job_results(
              "columns": list(columns) if columns else None, "rows_as": rows_as,
              "items": json.loads(json.dumps(items, default=str)) if items else None}
     item_tests = _where_tests(items) if items else None  # checked as where's tests are
+    if refused := sorted({key for key, _, _ in _where_regex_tests(item_tests or {})}):
+        raise ToolError(ITEMS_REGEX_REFUSED.format(column=refused[0]))
     if columns_only:  # round 34, item 3: two calls had probed a job's columns with columns ["x"]
         # Round 38, item 5: a columns_only sent with where was refused, and the call made again without it. What
         # shapes or selects rows is left aside and named, as offset and limit are: the answer is the same.
@@ -25450,6 +25450,12 @@ JOINED_WHERE_NOTE = ("this where tests {columns} as one text, every value of a r
                      "matches is left out even where its others do not (a program that ran from a system folder and from "
                      "a user's), and so is a program whose only path matches, such as a tool someone put in a system "
                      "folder. To leave out single values and keep the rows, give the same test in items")
+
+
+# Security review of 5c16ec8 (MEDIUM, since r1218): items' regex ran in this process, on the event loop, with no time
+# limit, where where's runs in a killable child. No evaluation run had used one: refused, not given a child of its own.
+ITEMS_REGEX_REFUSED = ("items {column}: regex and not_regex are not taken in items; use any, not_any, contains, "
+                       "not_contains, prefix or not_prefix there, or a regex in where to choose rows")
 
 
 def _joined_where(analysis: Any, where: dict[str, Any] | None) -> dict[str, Any]:

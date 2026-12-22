@@ -2031,3 +2031,20 @@ def test_clock_changes_help_says_a_logon_logged_twice_counts_once():
     text = srv.ANALYSIS_HELP["clock-changes"]
     assert "5d68b1ef" in text and "linked_logon" in text and "second record(s) of a logon" in text
     assert "logon ID alone" in srv.LINKED_LOGONS_WHY
+
+
+# -- security review of 5c16ec8: a regex never runs in this process ----------------------------------------------------
+
+@pytest.mark.parametrize("test", [{"regex": "a.*b"}, {"not_regex": "a.*b"}, {"regex": "x", "any": ["y"]}])
+async def test_items_takes_no_regex(call, monkeypatch, test):
+    from test_r1110 import _job
+    _job(monkeypatch, LAUNCHED, "launched", ["launched"])
+    with pytest.raises(Exception, match="items paths: regex and not_regex are not taken"):
+        await call("cdexp_job_results", job_id="1-1", items={"program": {"any": ["a"]}, "paths": test})
+
+
+def test_a_regex_with_no_verdict_is_an_error_not_a_match_here(monkeypatch):
+    monkeypatch.setattr(srv, "_where_regex", lambda *_a: pytest.fail("compiled to match in this process"))
+    test = srv.WhereTest(regex="a")
+    with pytest.raises(srv.ToolError, match="no verdict"):
+        srv._passes("abc", test)
