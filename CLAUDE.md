@@ -5074,6 +5074,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     status over MAIL_MESSAGE_CUT_FROM, the empty-stores note is its count (EMPTY_STORES_SAID: named on the first results
     page) and "store N:" notes are left out and counted with the others (`_single_store`; "None" kept). 6 mutants, all
     killed. Not done: paths shortened below per_store_folder, a mail-versus-news count (cdexp's summary.kinds, asked).
+  - (5, part) ext_rows_mostly names, beside an owner's or folder's newest share, the value that leads the newest tenth
+    where it is another (`newest_top`: value, rows, of; counted on the same rows; left out where the cell scrub would
+    change it): Linux 3/3 were told uid 33 and found the window's uid 107 by trial. 4 mutants, all killed. Not done: the
+    shares over a where's rows, and a ready uid call.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

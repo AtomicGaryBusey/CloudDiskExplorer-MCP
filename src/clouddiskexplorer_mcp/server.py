@@ -22407,7 +22407,8 @@ NEWEST_SHARE_OF = 10  # the newest tenth of the rows with a deletion time
 EXT_DOMINANT_NOTE = ("ext_rows_mostly: one owner (uid; root is never named) or one folder (parent_dir) holds most of "
                      "this job's rows; newest says how many of the newest tenth of deletions (by deleted) it holds, counted on the "
                      "same rows as the share overall (non-root owners, or rows naming a folder): "
-                     "where that share is small, the recent deletions are someone else's. Run ext-deleted again with "
+                     "where that share is small, the recent deletions are someone else's, and newest_top names "
+                     "the value that leads them. Run ext-deleted again with "
                      "exclude (that folder, as a pattern) to leave its inodes out, with uid (the other owners' IDs) to "
                      "keep only theirs, or with after and before for a time range")
 
@@ -22632,6 +22633,11 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
                     if based:
                         mostly[label]["newest"] = {"rows": sum(1 for r in based if r[at] == value),
                                                    "of": len(based)}
+                        # Round r1224, item 5 (Linux 3/3: uid 33 named, the window's deletions uid 107's, found by
+                        # trial): where another value leads the newest deletions, it is named too, with its count.
+                        top, m = Counter(r[at] for r in based).most_common(1)[0]
+                        if top != value and (scrub is None or scrub(top) == top):
+                            mostly[label]["newest_top"] = {"value": top, "rows": m, "of": len(based)}
         extra_mostly = {"ext_rows_mostly" + suffix: mostly, "ext_rows_mostly_note": EXT_DOMINANT_NOTE} if mostly else {}
     else:
         extra_mostly = {}

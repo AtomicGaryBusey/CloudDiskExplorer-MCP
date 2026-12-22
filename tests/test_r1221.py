@@ -44,8 +44,12 @@ async def test_root_is_never_named_and_the_newest_tenth_is_counted(monkeypatch):
     attack = [{"uid": 107, "parent_dir": "/tmp", "deleted": f"2019-04-01T00:00:{i:02d}Z"} for i in range(15)]
     out = await srv._row_counts("1-40", "ext-deleted", old + churn + attack, 100)
     mostly = out["ext_rows_mostly"]
-    assert mostly["uid"] == {"value": "113", "rows": 45, "of": 60, "newest": {"rows": 0, "of": 10}}  # root not counted
-    assert mostly["parent_dir"] == {"value": "/var/lib/db", "rows": 85, "of": 100, "newest": {"rows": 0, "of": 10}}
+    # root not counted; round r1224, item 5: the newest deletions' own leader named
+    assert mostly["uid"] == {"value": "113", "rows": 45, "of": 60, "newest": {"rows": 0, "of": 10},
+                             "newest_top": {"value": "107", "rows": 10, "of": 10}}
+    assert mostly["parent_dir"] == {"value": "/var/lib/db", "rows": 85, "of": 100, "newest": {"rows": 0, "of": 10},
+                                    "newest_top": {"value": "/tmp", "rows": 10, "of": 10}}
+    assert "newest_top" in srv.EXT_DOMINANT_NOTE
     assert "newest" in srv.EXT_DOMINANT_NOTE and "root is never named" in srv.EXT_DOMINANT_NOTE
     only_root = [{"uid": 0, "parent_dir": f"/d{i}", "deleted": "t"} for i in range(10)]
     assert "ext_rows_mostly" not in await srv._row_counts("1-41", "ext-deleted", only_root, 10)
@@ -1044,3 +1048,15 @@ def test_the_mail_status_gives_the_empty_stores_by_count_and_leaves_numbered_sto
     short = "; ".join(["a", "store 2: x", empty[:200]])
     assert "message" not in srv._drop_store_notes(short, None)  # a little long stays whole
     assert srv._single_store("store 3: None") is False and srv._single_store("store 3: x") is True
+
+
+async def test_newest_top_is_left_out_where_the_value_leads_or_the_scrub_would_change_it(monkeypatch):
+    await _gen(monkeypatch)
+    rows = [{"uid": 113, "parent_dir": "/d", "deleted": f"2019-02-01T00:00:{i:02d}Z"} for i in range(30)]
+    out = await srv._row_counts("1-43", "ext-deleted", rows, 30)
+    assert "newest_top" not in out["ext_rows_mostly"]["uid"]  # the same value leads the newest too
+    attack = [{"uid": 107, "parent_dir": "/secret-host", "deleted": f"2019-04-01T00:00:{i:02d}Z"} for i in range(5)]
+    monkeypatch.setattr(srv, "_cell_scrubber", lambda: lambda v: v.replace("secret-host", "[hidden]"), raising=False)
+    out = await srv._row_counts("1-44", "ext-deleted", rows + attack, 35)
+    assert out["ext_rows_mostly"]["uid"]["newest_top"]["value"] == "107"
+    assert "newest_top" not in out["ext_rows_mostly"]["parent_dir"]  # evidence the scrub would change: left out
