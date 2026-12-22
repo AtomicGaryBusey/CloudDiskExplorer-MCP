@@ -1296,3 +1296,66 @@ async def test_closing_a_transient_disk_forgets_what_was_listed_on_it(call, monk
     srv._remember_listed("web", "0", "ext-deleted", [9])
     await call("cdexp_close_inner", disk="inner-a")
     assert [k[1] for k in srv._listed_deleted] == ["web"]
+
+
+# -- round r1224, item 2's follow-up: the server's own reads of a job's rows are not the agent's -----------------------
+
+def _owner_job(monkeypatch, rows, fail=False):
+    async def run(**_kw):
+        return {"job": {"id": "1-7", "status": "done"}}
+
+    async def job_in(_job_id):
+        return 7
+
+    async def get(*path, params=None, **_kw):
+        assert path == ("jobs", 7, "result")
+        if fail:
+            raise srv.CdexpApiError(500, "error", "x")
+        at = params["offset"]
+        return {"rows": rows[at:at + params["limit"]], "total": len(rows), "columns": [], "summary": {},
+                "analysis": "owner"}, {}
+
+    async def generation():
+        return 1
+    monkeypatch.setattr(srv, "cdexp_run_analysis", run)
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv, "_results_read", {})
+
+
+def _owner_rows(n):
+    return [{"offset": i * 512, "disk_offset": i * 512, "path": "/" + "d" * 300 + f"/{i}", "stream": None,
+             "deleted": False, "claimed": False, "offset_in_file": 0, "note": ""} for i in range(n)]
+
+
+async def test_every_match_gets_its_owner_past_one_results_page(monkeypatch):
+    rows = _owner_rows(200)  # about 100 KB: more than one cdexp_job_results page holds
+    _owner_job(monkeypatch, rows)
+    matches = [{"offset": r["offset"]} for r in rows]
+    out = await srv._owners_of("d", "0", "0", matches, 10_000_000)
+    assert [m["owner"][0]["path"] for m in matches] == [r["path"] for r in rows]
+    assert out == {"job": "1-7"} and srv._results_read == {"1-7": True}  # every row is on its match
+
+
+async def test_a_match_whose_owner_row_was_not_read_is_never_given_as_no_file(monkeypatch):
+    _owner_job(monkeypatch, _owner_rows(2))
+    matches = [{"offset": 0}, {"offset": 512}, {"offset": 1024}]
+    out = await srv._owners_of("d", "0", "0", matches, 10_000_000)
+    assert "owner" not in matches[2] and out["not_shown"] == 1 and out["note"] == srv.OWNERS_NOT_SHOWN
+    assert srv._results_read == {}
+    _owner_job(monkeypatch, [], fail=True)  # the owner rows could not be read: the search's own answer stands
+    matches = [{"offset": 0}]
+    assert (await srv._owners_of("d", "0", "0", matches, 10_000_000))["not_shown"] == 1 and "owner" not in matches[0]
+
+
+async def test_owners_cut_from_a_match_leave_the_job_unread(monkeypatch):
+    rows = [{**_owner_rows(1)[0], "path": f"/{i}"} for i in range(4)]
+    _owner_job(monkeypatch, rows)
+    matches = [{"offset": 0}]
+    await srv._owners_of("d", "0", "0", matches, 10_000_000)
+    assert len(matches[0]["owner"]) == 3 and srv._results_read == {}
+    _owner_job(monkeypatch, _owner_rows(2))
+    matches = [{"offset": 0}, {"offset": 512}]
+    out = await srv._owners_of("d", "0", "0", matches, 600)  # room for one owner
+    assert out["not_shown"] == 1 and "owner" in matches[0] and srv._results_read == {}

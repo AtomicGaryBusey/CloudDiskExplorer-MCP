@@ -5099,8 +5099,14 @@ before relying on it. When it was created, it matched an independent `ast` count
     is left out counted; a failed read keeps them; cdexp_flagged's own check gives none). **Bug found:** both joins read
     through cdexp_job_results, so an ls marked the job read (it left cdexp_flagged's unread) though the agent had seen a
     few rows of it; `_joined_rows` reads the result route itself, scrubbed, and marks nothing. 23 mutants, all killed
-    after one got a case. Not done: other internal reads of cdexp_job_results (cdexp_match_hashes, cdexp_owner,
-    columns_only's count) were not reviewed for the same.
+    after one got a case. Other internal reads, reviewed after: cdexp_match_hashes
+    reads the result route itself; cdexp_owner gives its rows to the agent, so its read is one; columns_only's count
+    returns before anything is remembered as given.
+  - **Bug found by that review:** cdexp_search_bytes with `owners` read its owner job as one cdexp_job_results page, which
+    stops at the budget (about 40 KB), so each match past it came back with `owner: []`, which reads as "no file covers
+    it" (reproduced with 200 owner rows). `_owners_of` reads every row (`_joined_rows`); a match whose row was not read
+    has no owner and is counted in not_shown (OWNERS_NOT_SHOWN says it is not "no file"); a failed read no longer fails
+    the search; and the owner job counts as read only where every row is on a match. 9 mutants, all killed.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

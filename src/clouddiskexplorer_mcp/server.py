@@ -7882,6 +7882,11 @@ async def _watched(stream: AsyncIterator[bytes], watch: _Watch) -> AsyncIterator
         await asyncio.wait({task})
 
 
+OWNERS_SHOWN = 3  # owner rows listed on one match
+OWNERS_NOT_SHOWN = ("not_shown counts the matches given with no owner here, for the page's room or because their owner "
+                    "row was not read: that is not \"no file covers them\". Call cdexp_owner with those offsets")
+
+
 async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str, Any]], room: int) -> Any:
     """Name the file each match falls in (cdexp's owner analysis), in place on the matches while the page has room:
     the matches' offsets are the disk's when the search was (volume empty), else the volume's."""
@@ -7896,7 +7901,9 @@ async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str
                                     "follow the job, then cdexp_job_results"}
     found: dict[int, list[dict[str, Any]]] = {}
     in_volume: dict[int, int] = {}  # a disk search's match offset -> the same byte's offset in the owners volume
-    for row in (await cdexp_job_results(job_id=job["id"], offset=0, limit=RESULT_MAX)).get("rows", []):
+    # Round r1224, item 2's follow-up: read here, whole, not as one cdexp_job_results page: a page stops at the budget
+    # (about 40 KB), and each match past it came back with owner [], which reads as "no file covers it".
+    for row in await _joined_rows(job["id"], lambda r: isinstance(r, dict), JOB_ROWS_READ_MAX) or []:
         key = row.get("disk_offset") if not volume else row.get("offset")
         try:
             at = int(key)
@@ -7910,19 +7917,22 @@ async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str
         found.setdefault(at, []).append({k: row.get(k) for k in ("path", "stream", "deleted", "claimed",
                                                                   "offset_in_file", "note") if row.get(k) not in
                                          (None, "", False)})
-    left = 0
+    left, cut = 0, False
     for match in matches:
         if match["offset"] in in_volume:  # the range tools and cdexp_owner take it with volume set to owners
             match["volume_offset"] = in_volume[match["offset"]]
             room -= 48  # the key and up to 20 digits, as the SDK indents it
-        owner = found.get(match["offset"], [])[:3]
-        if room - _size(owner) < 0:
+        rows = found.get(match["offset"])  # cdexp gives every offset a row (a note where no file covers it)
+        owner = (rows or [])[:OWNERS_SHOWN]
+        if not rows or room - _size(owner) < 0:
             left += 1
             continue
+        cut = cut or len(rows) > OWNERS_SHOWN
         match["owner"] = owner
         room -= _size(owner) + 16
-    return {"job": job["id"], **({"not_shown": left, "note": "owners left out to fit the page: cdexp_owner with "
-                                  "those offsets"} if left else {})}
+    if not left and not cut:
+        _mark_read(str(job["id"]))  # every row of it is on a match
+    return {"job": job["id"], **({"not_shown": left, "note": OWNERS_NOT_SHOWN} if left else {})}
 
 
 RECOVERED_ROWS_MAX = 50_000  # rows of a fat-orphans or udf-history job that cdexp_search_bytes's recovered reads
