@@ -94,7 +94,7 @@ sets `CDEXP_MCP_CARVE=1`.
 | --- | --- | --- | --- |
 | macOS (this Mac, cdexp pinned at 04e5a866, its own `--basetemp`; run on the working tree that was then committed, unchanged, as ae5ab41) | 1 | 7,974 passed, 0 failed, 39 skipped (exit 0) | 9 min 7 s |
 | Windows 11 x64 (the laptop, under the Task Scheduler; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 04e5a866; a new basetemp outside the profile; both commits in the report header) | 1 | 7,926 passed, 0 failed, 87 skipped (the same 15 file and reason keys as 5c165cc's run), exit 0 | 16 min 28 s |
-| Linux ARM64 | 2 | (pending) | |
+| Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at 04e5a866; its own basetemp under a 0700 folder; both commits in the report header) | 2 | 7,967 passed, 0 failed, 46 skipped (the same 13 Windows- or macOS-only reasons as 5c165cc's run), exit 0; test_carve's 23 all ran | 8 min 12 s |
 | Windows 11 ARM64 | 2 | (pending) | |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
@@ -108,6 +108,11 @@ at 04e5a866; the old processes stopped; mcp-stable `uv sync --frozen`, porcelain
 0.1.1.dev0+g04e5a866, dirty false) and mcp_server {tag mcp-stable-20261222, commit ae5ab41, dirty false}; doctor exit 0
 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected; an export of an ext4 fixture's /etc/passwd verified, 1 of 1,
 its SHA-256 as in earlier deploys. The owners fix was not exercised separately there: it rests on the suite.
+Linux ARM64 (ZGX, the owner's standing permission there, not waiting for the next pair): both tags good; cdexp-stable
+unchanged; uv.lock unchanged; checkouts clean; doctor 25 ok; registration unchanged; the server restarted; server_info
+cdexp 04e5a866 (dirty false) and mcp_server {tag mcp-stable-20261222, commit ae5ab41, dirty false}, carving off,
+export_root_set true; an export verified, 2 of 2 (SHA-256 and SHA-384), folders 0700 and files 0600. The owners fix was not
+exercised separately there either.
 
 ### mcp-stable-20261221: 5c165cc (named 2026-12-21, tag object 11d8f9a0)
 

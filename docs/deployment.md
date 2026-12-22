@@ -98,7 +98,9 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    mcp-stable and cdexp-stable venvs, by full path, before the swap; finish both installs with no tool call between
    (a call then starts a half-updated server); then one call, checked by server_info. Stopping them by that path ends
    other sessions' servers from it too, each started again at its own next call. A connector the app shows as failed
-   is reconnected with the app's reconnect-connector tool. Not yet tried: the CLI alone and Remote Control. `/mcp` is
+   is reconnected with the app's reconnect-connector tool. The server's command line can name the venv's `python` or
+   `python3`, and a sync can change which (Linux ARM64, 2026-12-22): match both (`python[0-9.]*`), or the entry point's
+   path, so no old server is missed. Not yet tried: the CLI alone and Remote Control. `/mcp` is
    the owner's fallback only.
 6. **Check**, every time:
    - `cdexp doctor`, run as the server runs it (cdexp-stable's own cdexp, by full path), exits 0;
