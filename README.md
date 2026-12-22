@@ -1,7 +1,7 @@
 # CloudDiskExplorer-MCP
 
 An MCP server that lets AI agents browse disks and run forensic analyses with
-[Cloud Disk Explorer](https://hobbygit.aurora.zebeth.ai/HobbyClaude/CloudDiskExplorer) (`cdexp`). It drives cdexp's local GUI server over its HTTP
+[Cloud Disk Explorer](https://github.com/AtomicGaryBusey/CloudDiskExplorer) (`cdexp`). It drives cdexp's local GUI server over its HTTP
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 

@@ -6,10 +6,8 @@ images without downloading the whole disk.
 
 ## Remotes
 
-- `origin` fetches from **Hobby Forgejo** (primary):
-  `https://hobbygit.aurora.zebeth.ai/HobbyClaude/CloudDiskExplorer-MCP`. It pushes to Hobby Forgejo and
-  to **GitHub** (secondary), `https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP`. Both repos
-  are private.
+- `origin` fetches from **Hobby Forgejo** (primary; its address is in the git remote configuration, not here). It
+  pushes to Hobby Forgejo and to **GitHub** (secondary), `https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP`.
 - **Every commit and every push goes to both, always.** `.git/hooks/post-commit` runs
   `git push origin <branch>` after each commit. Hooks are not versioned, so a fresh clone needs the hook
   added again, and needs `git remote set-url --add --push origin` for both URLs.
