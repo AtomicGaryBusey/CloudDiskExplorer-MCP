@@ -5080,6 +5080,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     cdexp_match_hashes' time_offset over a disk whose zone is known), as cdexp_timezone's none-found note does (DL r3
     item 7). 2 mutants, both killed after one got a case. Not changed, decided: item 7's count_only with owners stays
     left aside in `ignored` (refusing it had made agents send the call again, the complete-lists runs' item 11).
+  - (cdexp's answer to 4b item 2: a5ac2353, feature text-logs-no-kernel, ed816680) text-logs takes `no_kernel` (a
+    boolean, R1203_OPTIONS: refused without the feature, since an older cdexp ignores it and gives every line;
+    narrowing, NARROWED_BY's words). A finished job's status gives summary.kernel_left_out and kernel_tagged_kept
+    (integers only, never booleans) with NO_KERNEL_NOTE: a line only tagged kernel is kept and flagged, and the shape is
+    forgeable, so the whole log is read without it. Help too. 6 mutants, all killed after one got a case through
+    `_finished`.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

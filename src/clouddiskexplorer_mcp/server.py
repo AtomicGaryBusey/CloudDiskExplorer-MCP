@@ -225,7 +225,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "mail": frozenset({"path", "bodies", "message"}),
     "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files", "uid"}),
     "ext-journal": frozenset({"journal_volume"}),
-    "text-logs": frozenset({"path", "grep", "after", "before", "collapse", "group"}),
+    "text-logs": frozenset({"path", "grep", "after", "before", "collapse", "group", "no_kernel"}),
     "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
     "search-index": frozenset({"path", "stores", "grep", "text"}),
     "explorer": frozenset({"path"}),
@@ -6167,6 +6167,7 @@ NARROWED_BY = {
     "under": "to one folder", "path": "to the files or folders it was given", "name": "to some names",
     "since": "to a time window", "until": "to a time window", "after": "to a time window",
     "before": "to a time window", "ref": "to one entry's records", "reason": "to some kinds of change",
+    "no_kernel": "leaving the kernel's own lines out",
     "exclude": "by leaving some paths out", "summary": "to a summary of each file",
     "closes_only": "to the records that close a change", "rules": "to some rules", "ids": "to some event IDs",
     "providers": "to some providers", "stores": "to some stores", "grep": "to rows matching a text",
@@ -14377,6 +14378,7 @@ CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
                  ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
                  ("text-logs", "group"): ("text-logs-group", "7bb51b40"),
+                 ("text-logs", "no_kernel"): ("text-logs-no-kernel", "ed816680"),  # round r1224's 4b
                  ("evtx", "events"): ("evtx-event-pairs", "094149b4"),
                  ("prefetch", "run_counts"): ("prefetch-list-run-counts", "2f88cfa7"),
                  ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
@@ -14433,6 +14435,8 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         _texts_option(kind, "lifecycle_reason", options, "reason names (USN_REASON_ or not, any case), one or a list")
         if options.get("lifecycles") is not True:
             raise ToolError("journal lifecycle_reason keeps whole lifecycles: give lifecycles: true too")
+    if kind == "text-logs" and "no_kernel" in options and not isinstance(options["no_kernel"], bool):  # ed816680
+        raise _option_error("text-logs no_kernel: true or false", options["no_kernel"])
     if kind == "text-logs" and "group" in options and not isinstance(options["group"], bool):  # cdexp 7bb51b40
         raise _option_error("text-logs group: true or false", options["group"])
     if kind == "text-logs" and options.get("group") is True and options.get("collapse") is True:
@@ -21033,6 +21037,20 @@ def _drop_store_notes(message: str, summary: Any) -> dict[str, Any]:
     return out
 
 
+NO_KERNEL_NOTE = ("no_kernel left kernel_left_out lines out as the kernel's own (program kernel, no pid, a printk "
+                  "stamp) and kept kernel_tagged_kept lines only tagged kernel, each flagged in its note. The tag and "
+                  "the stamp are text any program can write: a forged line in that shape was left out too, so read "
+                  "the whole log without no_kernel for anything that matters")
+
+
+def _no_kernel_counts(summary: Any) -> dict[str, Any]:
+    if not isinstance(summary, dict):
+        return {}
+    counts = {k: summary[k] for k in ("kernel_left_out", "kernel_tagged_kept")
+              if isinstance(summary.get(k), int) and not isinstance(summary.get(k), bool)}
+    return {**counts, "no_kernel_note": NO_KERNEL_NOTE} if any(counts.values()) else {}
+
+
 def _cut_mail_message(message: str) -> dict[str, Any]:
     """message cut at the last note's end ("; ") before MAIL_MESSAGE_KEEP, with message_cut and its note."""
     at = message.rfind("; ", 0, MAIL_MESSAGE_KEEP)
@@ -21105,6 +21123,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_drop_store_notes(out["message"], page.get("summary")))  # round r1223, item 2 (long ones only)
         if len(out["message"]) > MAIL_MESSAGE_CUT_FROM:
             out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
+    if analysis == "text-logs":  # round r1224's 4b (cdexp a5ac2353): what no_kernel left out and kept, with its caveat
+        out.update(_no_kernel_counts(page.get("summary")))
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
     if analysis == "mail" and _outlook_rows(rows):
@@ -26652,6 +26672,12 @@ _help_more("nonzero-map", (
 _help_more("shellbags", (
     "With shellitems-mtp, phones' and cameras' MTP storage and folders are named, with their times; with "
     "shellitems-named, paths name items inside zip files, Windows 7 libraries and saved search views."))
+_help_more("text-logs", (  # cdexp a5ac2353, feature text-logs-no-kernel (ed816680; round r1224's 4b)
+    "With text-logs-no-kernel, no_kernel: true leaves out lines shaped as the kernel's own (program kernel, no pid, a "
+    "message starting with a printk stamp), counted in summary.kernel_left_out; a line only tagged kernel is kept, "
+    "flagged in its note and counted in summary.kernel_tagged_kept. The tag and the stamp are text any program can "
+    "write, so a forged line in that shape is left out too: read the whole log without no_kernel for anything that "
+    "matters."))
 _help_more("text-logs", (  # cdexp 126445a5 (round r1212, item 6b)
     "With text-logs-chat-identities (cdexp 126445a5+), where text-logs reads a chat client's logs its "
     "summary.chat_identities lists each settings file's identities: client, file, nick, alternate_nick, full_name, "

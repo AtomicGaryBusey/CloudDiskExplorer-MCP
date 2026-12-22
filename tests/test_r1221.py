@@ -1078,3 +1078,34 @@ async def test_a_zone_of_record_gets_no_none_note(monkeypatch):
     assert "zone_none_note" not in await zone("d", "0")
     answers["zone"] = {"zone": None}
     assert (await zone("d", "0"))["zone_none_note"] == srv.ZONE_NONE_NOTE
+
+
+# -- round r1224's 4b: text-logs no_kernel (cdexp a5ac2353, feature text-logs-no-kernel) -------------------------------
+
+def test_no_kernel_is_refused_without_its_feature_and_checked_as_a_boolean():
+    assert srv.R1203_OPTIONS[("text-logs", "no_kernel")][0] == "text-logs-no-kernel"
+    assert "no_kernel" in srv.ANALYSIS_OPTIONS["text-logs"]
+    assert "no_kernel" not in srv.NOT_NARROWING  # it leaves lines out
+    with pytest.raises(srv.ToolError, match="no_kernel: true or false"):
+        srv._check_r1203_options("text-logs", {"no_kernel": "yes"})
+    srv._check_r1203_options("text-logs", {"no_kernel": True})
+    assert "forged" in srv.ANALYSIS_HELP["text-logs"] and "kernel_tagged_kept" in srv.ANALYSIS_HELP["text-logs"]
+
+
+def test_a_finished_text_logs_job_gives_what_no_kernel_left_out_and_kept():
+    out = srv._no_kernel_counts({"kernel_left_out": 40, "kernel_tagged_kept": 2})
+    assert out == {"kernel_left_out": 40, "kernel_tagged_kept": 2, "no_kernel_note": srv.NO_KERNEL_NOTE}
+    assert srv._no_kernel_counts({"kernel_tagged_kept": 3})["kernel_tagged_kept"] == 3
+    assert srv._no_kernel_counts({"kernel_left_out": 0, "kernel_tagged_kept": 0}) == {}
+    assert srv._no_kernel_counts({"kernel_left_out": True}) == {}
+    assert srv._no_kernel_counts(None) == {} and srv._no_kernel_counts({}) == {}
+    assert "forged" in srv.NO_KERNEL_NOTE
+
+
+async def test_the_finished_text_logs_status_carries_the_kernel_counts(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job
+    _job(monkeypatch, [{"program": "sshd", "message": "x"}], "text-logs", ["text-logs"],
+         summary={"notes": [], "kernel_left_out": 12, "kernel_tagged_kept": 1})
+    out = await srv._finished(_done("text-logs"))
+    assert out["kernel_left_out"] == 12 and out["kernel_tagged_kept"] == 1 and out["no_kernel_note"] == srv.NO_KERNEL_NOTE
