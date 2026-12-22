@@ -5173,6 +5173,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (9, part) An item of cdexp_read_files, cdexp_hash_files or cdexp_file_types not found behind a link says so
     (`_item_error`: PATH_LINK_NOTE whole once a call, then PATH_LINK_AGAIN; each folder looked up once). 7 mutants, all
     killed. Not done: an analysis' own under or path.
+  - (8) not_recovered's listed pieces that begin after a recovered file's bytes (so without cdexp's first_bytes_type) carry
+    `begins_with`: this server's type of their first 4 KB, in its own words (`_type_pieces`, 10 s in all; it stops at a
+    failed read; the comparison is kept, and the pieces left are tried again when it is asked for). 8 mutants, all killed.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

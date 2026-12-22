@@ -21738,7 +21738,8 @@ NOT_RECOVERED_NOTE = ("not_recovered: the bytes of this map's non-zero runs that
                       "compared places a file in (each row's data_map, else its data_runs, else data_offset for size "
                       "bytes), as volume offsets: bytes in all, runs_count, and the 20 largest runs, largest first (offset, length; "
                       "first_bytes_type, cdexp's match of a map run's first bytes, where the run listed begins where "
-                      "the map's does: what begins there, not what the run is). It "
+                      "the map's does; else begins_with, this server's own match of its first 4 KB, left out where it "
+                      "was not read: what begins there, not what the run is). It "
                       "is interval arithmetic over those rows only: live files and file system structures are not "
                       "compared, so these bytes can be a live file's, metadata, or data no recovery names; "
                       "fat-orphans' runs are assumed contiguous; folders' own records and rows with no runs place "
@@ -21872,6 +21873,25 @@ async def _live_unplaced_note(disk: Any, volume: Any, summary: Any) -> dict[str,
     return {}
 
 
+# Round r1224, item 8 (DL r3: first_bytes_type on none of 19 listed pieces, since each began after a recovered file's
+# bytes; the agent typed them one by one): the other pieces' first 4 KB are typed here, as cdexp_file_types types raw
+# bytes, for at most this long in all. A piece's type is this server's fixed words, never the bytes.
+PIECES_TYPED_SECONDS = 10.0
+
+
+async def _type_pieces(disk: str, volume: str, runs: list[dict[str, Any]]) -> None:
+    """begins_with for each listed piece without cdexp's first_bytes_type. It stops at the first read that fails (a
+    pointer only) or when the time is up; the pieces left are tried again when the kept comparison is asked for."""
+    try:
+        async with asyncio.timeout(PIECES_TYPED_SECONDS):
+            for run in runs:
+                if "first_bytes_type" not in run and "begins_with" not in run:
+                    found, _ = await _sniff(_raw_chunks(disk, volume, run["offset"], min(run["length"], filetypes.HEAD)))
+                    run["begins_with"] = found["description"]
+    except Exception:  # noqa: BLE001 - never the reason the comparison is not given
+        return
+
+
 async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     """For a finished nonzero-map job, the non-zero bytes no finished recovery job of its disk and volume places a file
     in (NOT_RECOVERED_NOTE), or a note that they could not be compared; {} where there is no such job, or on an
@@ -21888,6 +21908,7 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             return {}
         kept = _not_recovered_kept.get((map_id, jobs))
         if kept is not None:
+            await _type_pieces(disk, volume, (kept.get("not_recovered") or {}).get("runs") or [])
             return kept
         deadline = time.monotonic() + NOT_RECOVERED_SECONDS
         try:
@@ -21930,6 +21951,7 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             return found
 
         found = await asyncio.to_thread(compute)
+        await _type_pieces(disk, volume, found["runs"])
         compared: dict[str, Any] = {"map_runs": len(runs), "jobs": [
             {"job_id": job_id, "kind": kinds.get(job_id), "rows": len(rows)} for job_id, rows in recovered]}
         if isinstance(summary, dict):

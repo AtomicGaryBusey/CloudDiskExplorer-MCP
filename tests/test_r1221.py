@@ -2109,3 +2109,80 @@ def test_recycled_with_its_folder_is_a_kind_of_its_own():
     out = srv._deleted_as_counts({"deleted_as": counts})
     assert out["deleted_as_counts"] == counts and "recycled with its folder" in out["deleted_as_note"]
     assert "journal-under-follows" in srv.ANALYSIS_HELP["journal"]
+
+
+# -- round r1224, item 8: what each unrecovered piece begins with ------------------------------------------------------
+
+def _pieces(monkeypatch, data: dict[int, bytes], fail_at: int | None = None):
+    from test_r1112 import _cdexp_jobs
+    _cdexp_jobs(monkeypatch, {
+        "1-1": {"kind": "nonzero-map", "rows": [{"offset": 0, "length": 20000, "end": 20000, "first_bytes_type": "PDF"},
+                                                {"offset": 40000, "length": 9000, "end": 49000}]},
+        "1-2": {"kind": "fat-orphans", "rows": [{"data_offset": 100, "size": 9900}]}})
+    monkeypatch.setattr(srv, "_not_recovered_kept", {})
+    read: list = []
+
+    async def chunks(disk, volume, offset, length):
+        read.append((disk, volume, offset, length))
+        if offset == fail_at:
+            raise srv.CdexpApiError(500, "read_failed", "x")
+        yield data[offset][:length]
+
+    monkeypatch.setattr(srv, "_raw_chunks", chunks)
+    return read
+
+
+async def test_each_unrecovered_piece_says_what_it_begins_with(monkeypatch):
+    from test_r1112 import MAP_JOB
+    read = _pieces(monkeypatch, {10000: b"\xff\xd8\xff\xe0" + b"a" * 9000, 40000: b"\x00\xd8\x01" * 3000})
+    out = await srv._not_recovered(MAP_JOB, {})
+    runs = {r["offset"]: r for r in out["not_recovered"]["runs"]}
+    assert runs[10000] == {"offset": 10000, "length": 10000, "begins_with": "JPEG image"}
+    assert runs[40000]["begins_with"] == srv.filetypes.TYPES["unknown"]
+    assert runs[0] == {"offset": 0, "length": 100, "first_bytes_type": "PDF"}  # cdexp's own: not read again
+    assert sorted(read) == [("pc", "1", 10000, 4096), ("pc", "1", 40000, 4096)]
+    assert await srv._not_recovered(MAP_JOB, {}) == out and len(read) == 2  # kept
+
+
+async def test_a_piece_that_cannot_be_read_costs_no_comparison_and_is_tried_again(monkeypatch):
+    from test_r1112 import MAP_JOB
+    read = _pieces(monkeypatch, {10000: b"\xff\xd8\xff\xe0" + b"a" * 9000}, fail_at=40000)
+    out = await srv._not_recovered(MAP_JOB, {})
+    runs = {r["offset"]: r for r in out["not_recovered"]["runs"]}
+    assert runs[10000]["begins_with"] == "JPEG image" and "begins_with" not in runs[40000]
+    assert out["not_recovered"]["bytes"] == 100 + 10000 + 9000
+    before = len(read)
+
+    async def rows(*_a):
+        raise AssertionError("compared again")
+
+    monkeypatch.setattr(srv, "_rows_whole", rows)
+    out = await srv._not_recovered(MAP_JOB, {})  # the comparison is kept; only the piece left is read again
+    assert out["not_recovered"]["bytes"] == 19100 and [r[2] for r in read[before:]] == [40000]
+
+
+async def test_typing_the_pieces_ends_with_its_time(monkeypatch):
+    async def chunks(*_args):
+        await srv.asyncio.sleep(30)
+        yield b"x"
+
+    monkeypatch.setattr(srv, "_raw_chunks", chunks)
+    monkeypatch.setattr(srv, "PIECES_TYPED_SECONDS", 0.05)
+    runs = [{"offset": 0, "length": 9}]
+    began = srv.time.monotonic()
+    await srv._type_pieces("d", "1", runs)
+    assert "begins_with" not in runs[0]
+    assert srv.time.monotonic() - began < 5
+
+
+async def test_a_short_piece_is_typed_by_its_own_bytes_only(monkeypatch):
+    asked: list = []
+
+    async def chunks(_disk, _volume, _offset, length):
+        asked.append(length)
+        yield (b"plain words " * 9)[:length]
+
+    monkeypatch.setattr(srv, "_raw_chunks", chunks)
+    runs = [{"offset": 60000, "length": 100}]
+    await srv._type_pieces("d", "1", runs)
+    assert asked == [100] and runs[0]["begins_with"] == srv.filetypes.TYPES["text"]
