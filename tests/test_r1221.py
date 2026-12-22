@@ -1,4 +1,5 @@
 """Round r1221's server fixes (the owner's picks by pop-up, 2026-12-19)."""
+import json
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
@@ -1810,3 +1811,65 @@ async def test_the_recycle_bin_offer_is_a_call_until_it_ran(monkeypatch):
     assert "next_calls" not in await srv._next_calls(rows, "usb", "0")
     runs[0] = ("1-1", "usb", "0", "recycle-bin", {"path": ["/x"]}, "done")  # narrower: some records only
     assert (await srv._next_calls(rows, "usb", "0"))["next_calls"]
+
+
+# -- round r1224, item 9: cdexp_accounts' lists, cut to a page, are read on --------------------------------------------
+
+def _accounts_of(monkeypatch, found):
+    async def get(*segments, params=None):
+        assert segments[-1] == "accounts", segments
+        return {"found": json.loads(json.dumps(found))}, {}
+
+    async def require(*_args, **_kw):
+        return None
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_require", require)
+
+
+async def test_an_accounts_list_cut_to_the_page_is_read_on_to_its_end(call, monkeypatch):
+    groups = [{"name": f"g{i}", "gid": i, "members": ["m" * 900]} for i in range(200)]
+    users = [{"name": "a", "uid": 1000, "sudo": ["ALL"]}]
+    linux = {"system": "linux", "location": "system", "users": users, "groups": groups, "backup": {"moved": []}}
+    _accounts_of(monkeypatch, [linux, {"system": "macos", "groups": groups[:3]}])
+    noted: list = []
+    monkeypatch.setattr(srv, "_note_sudo_accounts", lambda _d, _v, data: noted.append(len(data["found"][0]["users"])))
+    page = await call("cdexp_accounts", disk="srv", volume="1")
+    first = page["found"][0]
+    assert 1 < len(first["groups"]) < 200 and first["groups_total"] == 200 and first["users"] == users
+    seen, pages = list(first["groups"]), 1
+    while "rest_calls" in page:
+        [rest] = page["rest_calls"]
+        assert rest["tool"] == "cdexp_accounts" and rest["arguments"] == {
+            "disk": "srv", "volume": "1", "section": "groups", "offset": len(seen)}
+        assert srv._size(page) <= srv.PAGE_BUDGET and page["rest_calls_note"] == srv.ACCOUNTS_REST_NOTE
+        page = await call("cdexp_accounts", **rest["arguments"])
+        found = page["found"][0]
+        assert found["system"] == "linux" and found["groups_total"] == 200 and "users" not in found
+        assert "backup" not in found and page["found"][1]["groups"] == []  # the other finding's were all shown
+        seen += found["groups"]
+        pages += 1
+        assert pages < 40
+    assert [g["gid"] for g in seen] == list(range(200)) and pages > 2
+    assert noted == [1] * pages  # the flag's count reads the whole answer on every page
+
+
+async def test_accounts_whole_lists_and_other_sections(call, monkeypatch):
+    _accounts_of(monkeypatch, [{"system": "linux", "users": [{"name": "a"}], "groups": [{"name": "g"}]}, {"error": "x"}])
+    page = await call("cdexp_accounts", disk="srv", volume="1")
+    assert "rest_calls" not in page and "groups_total" not in page["found"][0]
+    page = await call("cdexp_accounts", disk="srv", volume="1", section="users")
+    assert page["found"] == [{"system": "linux", "users": [{"name": "a"}], "users_total": 1}, {"error": "x"}]
+    assert "rest_calls" not in page
+    page = await call("cdexp_accounts", disk="srv", volume="1", section="users", offset=5)  # past its end
+    assert page["found"][0]["users"] == [] and "rest_calls" not in page
+    with pytest.raises(Exception, match="offset needs section"):
+        await call("cdexp_accounts", disk="srv", volume="1", offset=5)
+
+
+def test_two_findings_cut_apart_go_on_from_the_first_item_not_shown():
+    data = {"found": [{"groups": [1, 2], "groups_total": 9}, {"groups": [1], "groups_total": 5, "users": [1]},
+                      {"groups": [1], "groups_total": 11}, {"oversized": "x", "groups_total": 99}]}
+    calls = srv._accounts_rest(data, "d", "1", 10)
+    assert [c["arguments"] for c in calls] == []  # each total is at or before the end of what was shown
+    assert [c["arguments"]["offset"] for c in srv._accounts_rest(data, "d", "1", 0)] == [1]

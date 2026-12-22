@@ -5154,6 +5154,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     default patterns) offers kind recycle-bin (why `recycle-bin`, no options), on any file system: USB r1 decoded an exFAT
     stick's $I records by hand. Not for the bin's folder alone (every Windows root shows one), nor for files inside a
     recycled folder; a run of it, contents_info included, covers the offer. 10 mutants, all killed.
+  - (9, part) cdexp_accounts reads on a list cut to fit the page: `section` (users, groups, notes, sudoers,
+    deleted_records, sudoers_times) and `offset` give that list of each finding alone (its own fields kept, its other lists
+    and objects left out, KEY_total the whole count), and a cut page gives `rest_calls` (Linux r1 and r2: 29 of 58 groups,
+    no way to the rest). The flags still count the whole answer. 11 mutants, all killed.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

@@ -12432,9 +12432,45 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
     return {"_untrusted": UNTRUSTED, **data}
 
 
+# Round r1224, item 9 (Linux r1, r2 item 6: groups cut to 29 of 58, with no way to the rest): a list cut to fit the page
+# is read on with section and offset. deleted_records is macOS's; sudoers_times cdexp d3a9561b's: each sudoers file read.
+AccountsSection = Literal["users", "groups", "notes", "sudoers", "deleted_records", "sudoers_times"]
+ACCOUNTS_REST_NOTE = ("rest_calls: this call again for the items each cut list left out (section names the list, offset "
+                      "is counted in it; with several findings it is the first not shown in any, so another's items can "
+                      "repeat). A page read with section gives that list only, not the finding's others")
+
+
+def _accounts_section(data: dict[str, Any], section: str, offset: int) -> None:
+    """Each finding's own fields (none of its lists or objects) with its section list from offset, and how many it
+    holds in all."""
+    for i, finding in enumerate(data.get("found") or []):
+        items = finding.get(section)
+        data["found"][i] = {k: v for k, v in finding.items() if not isinstance(v, (list, dict))}
+        if isinstance(items, list):
+            data["found"][i] |= {section: items[offset:], f"{section}_total": len(items)}
+
+
+def _accounts_rest(data: dict[str, Any], disk: str, volume: str, offset: int) -> list[dict[str, Any]]:
+    """A call for each list the page cut, from the first item left out."""
+    calls = []
+    for section in get_args(AccountsSection):
+        left = [offset + len(f[section]) for f in data.get("found") or [] if isinstance(f.get(section), list)
+                and f.get(f"{section}_total", 0) > offset + len(f[section])]
+        if left:
+            calls.append({"tool": "cdexp_accounts", "arguments": {"disk": disk, "volume": volume, "section": section,
+                                                                  "offset": min(left)}})
+    return calls
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
-async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
+async def cdexp_accounts(
+    disk: Disk, volume: Volume,
+    section: Annotated[AccountsSection | None, Field(description="Only this list of each finding, from offset: for a "
+                                                                 "list cut to fit a page (rest_calls gives the call)"
+                                                     )] = None,
+    offset: Annotated[int, Field(ge=0, description="With section: the first item of that list to give")] = 0,
+) -> dict[str, Any]:
     """The local Windows accounts and groups in each SAM hive on this volume (transaction logs replayed),
     the system's own hive first: per user its RID and SID, name, full name, last logon, logon and failed
     logon counts, password last set, account flags (disabled, password never expires, ...), groups,
@@ -12455,12 +12491,18 @@ async def cdexp_accounts(disk: Disk, volume: Volume) -> dict[str, Any]:
     # A Linux finding's notes (one per account shadow names and passwd does not) and sudoers are lists to trim too.
     # The flags are counted before the lists are cut to a page (review of the 2026-11-12 backlog work: a user past the
     # page's half had gone uncounted, and a later trimmed call dropped a flag kept earlier).
-    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, ("users", "groups", "notes", "sudoers",
-                                                                             "deleted_records",
-                                                                             # cdexp d3a9561b: each sudoers file read
-                                                                             "sudoers_times"),
-                                  oversized={"linux": LINUX_OVERSIZED_NOTE},
-                                  before_trim=lambda data: _note_sudo_accounts(disk, volume, data))
+    if offset and section is None:
+        raise ToolError("offset needs section: the list it counts in (users, groups, ...)")
+
+    def before_trim(data: dict[str, Any]) -> None:
+        _note_sudo_accounts(disk, volume, data)
+        if section is not None:
+            _accounts_section(data, section, offset)
+
+    out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, get_args(AccountsSection),
+                                  oversized={"linux": LINUX_OVERSIZED_NOTE}, before_trim=before_trim)
+    if rest := _accounts_rest(out, disk, volume, offset):
+        out |= {"rest_calls": rest, "rest_calls_note": ACCOUNTS_REST_NOTE}
     found = out.get("found") or []
     if any(f.get("system") == "linux" and f.get("error") for f in found):
         out["note"] = LINUX_UNREAD_NOTE
