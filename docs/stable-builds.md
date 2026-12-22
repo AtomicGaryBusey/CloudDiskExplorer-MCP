@@ -77,6 +77,32 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261222c: fe18a73 (named 2026-12-22, tag object 5aab380c)
+
+cdexp: `stable-20261222b` (22463b8ba5af829aa5267a102d6dc2b57d49f917, tag object 6144b772). Mind the names: this pair is
+MCP "c" with cdexp "b"; mcp-stable-20261222b (below) goes with cdexp stable-20261222. **Security fix (62e5c85, MEDIUM):**
+cdexp_job_results' `items` ran a regular expression in the server's own process with no time limit (since r1218's
+`items`, so in earlier stables too): it is refused now, and no regex is ever matched outside the killable child. Since
+mcp-stable-20261222b also: free-search on NTFS, FAT and exFAT, and ext-deleted's holder (55b71d0); recycle-bin offered
+from a bin's records (0c36ad7); cdexp_accounts' lists read on (b6cba64); names_outside_bin, removal and
+accessed_only_files, and hard_links cut whole (3112df3); launched offered from cdexp_system (d8f59f7); evtx's
+linked_logon in counts (5715d8e, 1fe29b3); `items` on launched's paths (5c16ec8); items behind a link (cd342d0); journal
+lifecycles followed out of `under` (fe18a73). uv.lock and pyproject.toml unchanged. Not in it: b8b255f (begins_with).
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean tree at fe18a73 before and after, cdexp pinned at 22463b8b, its own `--basetemp`) | 1 | 8,072 passed, 0 failed, 39 skipped (exit 0) | 8 min 49 s |
+| Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 22463b8b; a new basetemp outside any profile; both commits in the report header) | 1 | 8,024 passed, 0 failed, 87 skipped (the same 15 file and reason keys as the laptop's a77e768 run), exit 0; no time-out, the regex child-process tests included; the four tests that failed on this VM at 5c165cc pass | 10 min 59 s |
+
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
+this repository's release/allowed_signers; cdexp-stable at 22463b8b (`pip install --no-deps -e .`, `pip check` clean);
+mcp-stable at fe18a73 (`uv sync --frozen`), both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings);
+`claude mcp get` Connected on the venv's entry point; server_info cdexp 22463b8b (dirty false) and mcp_server {tag
+mcp-stable-20261222c, commit fe18a73, dirty false}, carving off. Only this session's own server was stopped (by pid); four
+servers of other sessions, none with a cdexp running, keep the older server code until each session restarts or reconnects.
+Rollback: mcp-stable-20261222b with stable-20261222 (without the security fix).
+
 ### mcp-stable-20261222b: a77e768 (named 2026-12-22, tag object 530d7241)
 
 cdexp: `stable-20261222` (8ea58ddc97406ce23079206113b04cb7fd472f8a, tag object ebe2502b). Mind the names: this pair's
