@@ -99,6 +99,11 @@ mcp-stable at a77e768 (`uv sync --frozen`), both checkouts clean; `cdexp doctor`
 `claude mcp get` Connected on the venv's entry point; server_info cdexp 8ea58ddc (dirty false) and mcp_server {tag
 mcp-stable-20261222b, commit a77e768, dirty false}, carving off. Only this session's own server was stopped (by pid); four
 servers of other sessions, none with a cdexp running, keep the older server code until each session restarts or reconnects.
+Windows 11 x64 (the laptop): both tags good; the old processes stopped; cdexp-stable at 8ea58ddc from the hashed lock,
+mcp-stable `uv sync --frozen`, both porcelains clean; server_info cdexp 8ea58ddc (build 0.1.1.dev0+g8ea58ddc, dirty
+false) and mcp_server {tag mcp-stable-20261222b, commit a77e768, dirty false}; doctor exit 0 (23 ok, 2 missing, 0
+warnings); `claude mcp get` Connected; an export of an ext4 fixture's /etc/passwd verified, 1 of 1, its SHA-256 as in
+earlier deploys.
 Rollback: mcp-stable-20261222 with stable-20261221.
 
 ### mcp-stable-20261222: ae5ab41 (named 2026-12-22, tag object 000da530)
