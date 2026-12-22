@@ -5179,8 +5179,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (9, part) A done job of 0 rows whose own path (grep's and yara's under) is not there, or lies behind a link, leads with
     `paths_not_read` (`_paths_missing`: why link, with the part and its target as evidence, or not_found) and
     PATHS_MISSING_NOTE: grep, mail and doc-meta had answered 0 rows without saying so plainly. Not the journal (its records name
-    folders since deleted) nor mail-diff, and not a path the index has in another letter case. 14 mutants, all killed. Asked of cdexp for item 6: a clock verdict for given times
-    (its rules stay in one place; none is copied here).
+    folders since deleted) nor mail-diff, and not a path the index has in another letter case. 14 mutants, all killed. Item 6 (a clock verdict for given
+    times) was asked of cdexp: check_times, below.
 - **clock-changes: records written late are no clock change (cdexp 88f2d4a5 and its follow-ups, 2026-12-22; after
   stable-20261222b).** Most "steps back at a boot with no change logged" were the event log service writing the session before's
   records late (14 of 14 and 6 of 8 on two images). CLOCK_WINDOWS_NOTE had called them "a clock set right silently": it says an
@@ -5188,6 +5188,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   `unlogged_clock_steps_note` (UNLOGGED_STEPS_OLD) says not to report such a step, or a session that "ran fast", without other
   support. No scored finding rested on one. 5 mutants, all killed. (A finished job's `_paths_missing` is also held so that a
   failure never costs the job: the first suite of it had 17 failures.)
+  - (9, part) cdexp_decode_text takes `job_id`, `column` and `piece` (8 or more characters from inside the payload) in place of
+    `text`: the one cell of the job's column that holds the piece is read whole (`_encoded_in_job`; two different cells holding
+    it are refused, a search that did not read every row says so) and the encoded run around the piece decoded, its start and
+    end given (`encoded`). A run had copied a 1.5 KB payload by hand with a typo. 14 mutants, all killed.
+- **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
+  stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
+  feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the
+  first page (`_checked_times`: verdict codes read strictly, notes scrubbed, corrected only with that verdict), and cdexp's copy
+  leaves the summary. CLOCK_WINDOWS_NOTE and CLOCK_JUMPS_NOTE (so cdexp_flagged) name it; CHECKED_TIMES_NOTE says it judges only
+  times this Windows wrote. In COVERING_EXTRAS and NOT_NARROWING (the same rows). 14 mutants, all killed.
+  cdexp bbe12266's notes starting "clock: " on a clock_corrected job (what the correction could not judge) lead it as
+  `clock_doubts` (`_clock_doubts`, scrubbed, cut) with CLOCK_DOUBTS_NOTE: an empty clock_note is no proof. 5 mutants, all killed.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

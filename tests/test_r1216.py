@@ -520,7 +520,8 @@ def test_clock_verdicts_lead_scrubbed_and_cut(monkeypatch):
     assert out["clock_verdicts"][0] == verdicts[0] and out["clock_verdicts"][1].startswith("x [hidden] ")
     assert len(out["clock_verdicts"]) == 2 and len(out["clock_verdicts"][1]) == srv.CLOCK_VERDICT_CHARS
     assert out["affected_windows_note"] == srv.CLOCK_WINDOWS_NOTE and "clock_verdicts" in srv.CLOCK_WINDOWS_NOTE
-    assert list(out)[0] == "clock_verdicts" and srv.CLOCK_WINDOWS_TOP[0] == "clock_verdicts"
+    assert list(out)[0] == "clock_verdicts" and srv.CLOCK_WINDOWS_TOP[:3] == (
+        "checked_times", "checked_times_note", "clock_verdicts")  # the times asked about (check_times) first
     many = srv._clock_windows("clock-changes", {"verdicts": [f"v{i}" for i in range(25)]})
     assert len(many["clock_verdicts"]) == srv.CLOCK_VERDICTS_SHOWN and many["clock_verdicts_left_out"] == 5
     assert srv._clock_windows("clock-changes", {"verdicts": "not a list"}) == {}

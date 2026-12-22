@@ -641,7 +641,7 @@ async def test_clock_changes_runs_where_declared_with_no_options(call, monkeypat
         await call("cdexp_run_analysis", disk="pc", volume="2", kind="clock-changes")
     assert srv.RESULT_FORMATS["clock-changes"] == ["csv", "json"] and "clock-changes" in srv.AnalysisKind.__args__
     for words in ("Kernel-General event 1", "4616", "logged, old_time, new_time, jump_seconds", "large",
-                  "more than 60 s", "process, user, log, record", "No options", "untrusted"):
+                  "more than 60 s", "process, user, log, record", "check_times", "untrusted"):
         assert words in srv.ANALYSIS_HELP["clock-changes"], words
     assert "kind clock-changes" in srv.CLOCK_NOTE
 

@@ -2310,3 +2310,178 @@ def test_no_step_no_caution():
     out = srv._clock_windows("clock-changes", {"affected_windows": [window], "inferred_windows": []})
     assert "unlogged_clock_steps_note" not in out and "set right silently" not in srv.CLOCK_WINDOWS_NOTE
     assert "first boot a log holds" in srv.CLOCK_WINDOWS_NOTE
+
+
+# -- round r1224, item 6: clock-changes check_times (cdexp 3b549474) ---------------------------------------------------
+
+@pytest.mark.parametrize("given,sent", [
+    ("2012-07-12T19:03:33Z", ["2012-07-12T19:03:33Z"]), (["2012-07-12T19:03:33", "2012-07-12"], None),
+    ([], None), (["yesterday"], "x"), ([5], "x"), (["2012-07-12T19:03:33Z"] * 51, "x"), ({"a": 1}, "x"),
+    (["2012-07-12T19:03:33Z"] * 50, None)])
+def test_check_times_are_checked_before_the_job(given, sent):
+    options = {"check_times": given}
+    if sent == "x":
+        with pytest.raises(srv.ToolError, match="1 to 50 ISO 8601 times"):
+            srv._check_r1203_options("clock-changes", options)
+    else:
+        srv._check_r1203_options("clock-changes", options)
+        assert options["check_times"] == (sent or given)
+
+
+async def test_check_times_needs_its_feature(call, monkeypatch):
+    real = srv._declared
+
+    async def declared(feature):
+        return False if feature == "clock-changes-check-times" else await real(feature)
+
+    monkeypatch.setattr(srv, "_features", _no_check_times(srv._features))
+    monkeypatch.setattr(srv, "_declared", declared)
+    with pytest.raises(Exception, match="clock-changes-check-times"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="clock-changes",
+                   options={"check_times": ["2012-07-12T19:03:33Z"]})
+
+
+def _no_check_times(features):
+    async def without():
+        return [f for f in await features() if f != "clock-changes-check-times"]
+    return without
+
+
+ANSWER = {"time": "2012-07-12T19:03", "utc": "2012-07-12T19:03:00Z", "verdict": "corrected",
+          "corrected": "2012-07-12T16:03:02Z", "note": "-10798 s (clock change, record 485)"}
+
+
+def test_the_answers_are_read_strictly():
+    odd = {**ANSWER, "verdict": "slow", "extra": "x"}
+    out = srv._clock_windows("clock-changes", {"checked_times": [ANSWER, odd, {**ANSWER, "verdict": "do this"}, "x"]})
+    assert list(out) == ["checked_times", "checked_times_note"]
+    assert out["checked_times"][0] == ANSWER
+    assert out["checked_times"][1] == {**ANSWER, "verdict": "slow", "corrected": None}  # corrected with its verdict only
+    assert out["checked_times"][2]["verdict"] == "not_checked"
+    assert out["checked_times"][3] == {"time": None, "utc": None, "verdict": "not_checked", "corrected": None, "note": None}
+    assert srv._clock_windows("clock-changes", {"checked_times": []}) == {}
+    assert srv._clock_windows("tasks", {"checked_times": [ANSWER]}) == {}
+
+
+def test_the_answers_lead_the_verdicts_and_are_scrubbed(monkeypatch):
+    monkeypatch.setattr(srv, "_scrub_all", lambda text: text.replace("secret", "[hidden]"))
+    out = srv._clock_windows("clock-changes", {"checked_times": [{**ANSWER, "note": "secret"}], "verdicts": ["v"]})
+    assert list(out)[:3] == ["checked_times", "checked_times_note", "clock_verdicts"]
+    assert out["checked_times"][0]["note"] == "[hidden]"
+
+
+def test_verdict_codes_are_cdexps_and_the_notes_point_at_it():
+    from conftest import CDEXP_SRC
+    ops = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    if "def times_to_check" not in ops:
+        pytest.skip("this cdexp has no check_times")
+    win = (CDEXP_SRC / "cdexp" / "analyses" / "winruns.py").read_text(encoding="utf-8")
+    for code in srv.CHECKED_VERDICTS:
+        assert f'"{code}"' in ops + win, code
+        assert code in srv.CHECKED_TIMES_NOTE
+    assert "check_times" in srv.CLOCK_WINDOWS_NOTE and "check_times" in srv.CLOCK_JUMPS_NOTE
+    assert "check_times" in srv.ANALYSIS_HELP["clock-changes"] and "check_times" in srv.COVERING_EXTRAS & srv.NOT_NARROWING
+
+
+async def test_real_answers_lead_each_result_once(call, indexed_ntfs):
+    if "clock-changes-check-times" not in await srv._features():
+        pytest.skip("this cdexp has no check_times")
+    out = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="clock-changes", wait_seconds=60,
+                     options={"check_times": ["2012-07-12T19:03:33+02:00", "2012-07-12"]})
+    assert [r["utc"][:19] for r in out["checked_times"]] == ["2012-07-12T17:03:33", "2012-07-12T00:00:00"]
+    assert {r["verdict"] for r in out["checked_times"]} <= srv.CHECKED_VERDICTS and "checked_times" not in out["job"]
+    page = await call("cdexp_job_results", job_id=out["job"]["id"])
+    assert page["checked_times"] == out["checked_times"] and "checked_times" not in page["summary"]
+
+
+# -- round r1224, item 9: decode a payload from a job's own row --------------------------------------------------------
+
+import base64 as _b64
+import json as _json
+
+PAYLOAD = _b64.b64encode(b"system('id'); echo done?>>" * 20).decode()
+
+
+def _payload_job(monkeypatch, rows: list, endless: bool = False):
+    async def job_in(_job_id):
+        return "7"
+
+    async def get(*segments, params=None):
+        if segments != ("jobs", "7", "result"):
+            raise srv.CdexpApiError(404, "not_found", "x")
+        at = int(params["offset"])
+        return {"rows": rows[at:at + 2] or (rows[:1] if endless else []), "total": len(rows)}, {}
+
+    monkeypatch.setattr(srv, "_job_in", job_in)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+async def test_a_payload_is_decoded_from_the_row_itself(call, monkeypatch):
+    line = f'GET /a.php?cmd={PAYLOAD}&x=1 HTTP/1.1'
+    _payload_job(monkeypatch, [{"message": "other"}, {"message": None}, {"message": line}, {"message": line}, "odd"])
+    out = await call("cdexp_decode_text", job_id="1-7", column="message", piece=PAYLOAD[40:60], as_="base64")
+    assert out["data"] == "system('id'); echo done?>>" * 20 and out["_untrusted"]
+    assert out["encoded"] == {"characters": len(PAYLOAD), "starts": PAYLOAD[:40], "ends": PAYLOAD[-20:]}
+    assert out["encoded_note"] == srv.ENCODED_NOTE and "rows_read" not in out
+
+
+async def test_percent_encoded_padding_and_json_keys_are_read(call, monkeypatch):
+    raw = _b64.b64encode(b"\xfb\xef\xbe hello world, this is it!").decode()
+    assert "+" in raw and raw.endswith("=")
+    quoted = raw.replace("+", "%2B").replace("=", "%3D")
+    _payload_job(monkeypatch, [{"data": _json.dumps({"q": f"a={quoted} b"})}])
+    out = await call("cdexp_decode_text", job_id="1-7", column="data.q", piece=quoted[12:24], as_="base64", encoding="hex")
+    assert out["data"].startswith("fbefbe") and out["decoded_bytes"] == 28
+    _payload_job(monkeypatch, [{"m": "x=68656c6c6f20776f726c64;"}, {"m": "a%20b%21 whole"}])
+    assert (await call("cdexp_decode_text", job_id="1-7", column="m", piece="6c6c6f20", as_="hex"))["data"] == "hello world"
+    out = await call("cdexp_decode_text", job_id="1-7", column="m", piece="%20b%21 w", as_="url")
+    assert out["data"] == "a b! whole" and "encoded" not in out
+
+
+@pytest.mark.parametrize("rows,piece,as_,words", [
+    ([{"m": "AAAABBBBCCCC"}, {"m": "AAAABBBBDDDD"}], "AAAABBBB", "base64", "different cells"),
+    ([{"m": "AAAABBBBCCCC"}], "aaaabbbb", "base64", "no cell of 'm'"),
+    ([{"m": "say AAAA BBBB now"}], "AAAA BBBB", "base64", "does not use"), ([{"n": "AAAABBBB"}], "AAAABBBB", "hex", "no cell")])
+async def test_a_piece_that_does_not_name_one_payload_is_refused(call, monkeypatch, rows, piece, as_, words):
+    _payload_job(monkeypatch, rows)
+    with pytest.raises(Exception, match=words):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece=piece, as_=as_)
+
+
+@pytest.mark.parametrize("given", [
+    {}, {"text": "aGk=", "job_id": "1-7", "column": "m", "piece": "AAAABBBB"}, {"job_id": "1-7", "column": "m"},
+    {"piece": "AAAABBBB"}, {"text": "aGk=", "column": "m"}])
+async def test_text_or_the_whole_place_is_given(call, given):
+    with pytest.raises(Exception, match="either text, or job_id"):
+        await call("cdexp_decode_text", as_="base64", **given)
+
+
+async def test_rows_left_unread_are_said_and_a_hidden_source_stays_hidden(call, monkeypatch):
+    _payload_job(monkeypatch, [{"m": "aGVsbG8gd29ybGQ="}], endless=True)
+    monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 5)
+    out = await call("cdexp_decode_text", job_id="1-7", column="m", piece="aGVsbG8g", as_="base64")
+    assert out["data"] == "hello world" and out["rows_read"] == 5 and "first 5 rows" in out["rows_read_note"]
+    with pytest.raises(Exception, match="not all of the job"):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece="zzzzzzzz", as_="base64")
+    monkeypatch.setattr(srv, "_scrub_cells", lambda row: {k: "[hidden]" for k in row})
+    with pytest.raises(Exception, match="this server hides"):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece="aGVsbG8g", as_="base64")
+
+
+async def test_a_number_cell_holds_no_payload(call, monkeypatch):
+    _payload_job(monkeypatch, [{"m": 1234567890}])
+    with pytest.raises(Exception, match="no cell of 'm'"):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece="12345678", as_="hex")
+
+
+# -- cdexp bbe12266: what a clock correction could not judge -----------------------------------------------------------
+
+def test_clock_doubts_lead_a_corrected_job(monkeypatch):
+    monkeypatch.setattr(srv, "_scrub_all", lambda text: text.replace("secret", "[hidden]"))
+    notes = ["2 rows", "clock: Security.evtx is not there secret", "a clock: inside", 5]
+    out = srv._clock_windows("evtx", {"notes": notes})
+    assert out == {"clock_doubts": ["Security.evtx is not there [hidden]"], "clock_doubts_note": srv.CLOCK_DOUBTS_NOTE}
+    out = srv._clock_windows("timeline", {"notes": ["clock: " + "x" * 900] * 12})
+    assert len(out["clock_doubts"]) == srv.CLOCK_DOUBTS_SHOWN and out["clock_doubts_left_out"] == 2
+    assert len(out["clock_doubts"][0]) == srv.CLOCK_VERDICT_CHARS and set(out) <= set(srv.CLOCK_WINDOWS_TOP)
+    assert srv._clock_windows("evtx", {"notes": ["2 rows"]}) == srv._clock_windows("evtx", {}) == {}
