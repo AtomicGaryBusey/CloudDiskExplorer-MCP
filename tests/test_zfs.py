@@ -149,3 +149,9 @@ async def test_system_names_the_linux_tools_on_zfs_only_with_a_package_database(
     monkeypatch.setattr(srv, "_windows_findings", findings)
     out = await call("cdexp_system", disk="pool", volume="0:zfs274")
     assert ("linux_note" in out) is noted
+
+
+def test_the_help_names_the_dataset_id_and_the_json_detail():
+    help_text = srv.ANALYSIS_HELP["zfs-history"]
+    assert "dataset_id" in help_text and "detail.KEY" in help_text and "dda88887" in help_text
+    assert srv._cell({"detail": '{"name": "tank/a"}'}, "detail.name") == "tank/a"

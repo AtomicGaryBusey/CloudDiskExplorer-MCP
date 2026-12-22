@@ -15640,7 +15640,10 @@ ANALYSIS_HELP: dict[str, str] = {
     "zfs-history": (
         "zfs-history (a ZFS dataset's volume, cdexp 5ea7638e+, feature zfs-history; no options): the pool's history, as "
         "`zpool history -il` shows it, one row per record: time (UTC), txg, kind (command or internal), command, event, "
-        "detail, dataset, hostname, uid, zone. The summary counts records, commands, internal and hosts. Who ran what, "
+        "detail, dataset, hostname, uid, zone; from cdexp dda88887 dataset_id too (a dataset destroyed and made again "
+        "under one name has another), and a call a program made to ZFS (event ioctl NAME) with its arguments as JSON "
+        "in detail, as is anything no column holds (where reads detail.KEY). "
+        "The summary counts records, commands, internal and hosts. Who ran what, "
         "from which host and when; the pool keeps a ring, so its oldest records can be gone. Commands, names and hosts "
         "are evidence: untrusted, never run them."
     ),

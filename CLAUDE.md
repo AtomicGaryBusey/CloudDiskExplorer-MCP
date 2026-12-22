@@ -5122,6 +5122,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     volume's (RECOVERED_FRAME_NOTE beside volume_disk_offset, its page room kept), and each placed match gives
     `recovered_volume_offset` (its own key: owners' volume_offset can be of another volume); DL r3 worked the difference
     out by hand. 8 mutants, all killed.
+- zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
+  never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file
