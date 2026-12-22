@@ -20990,13 +20990,32 @@ STORE_NOTES_LEFT_NOTE = ("message_store_notes_left_out: cdexp's notes about sing
                          "message; cdexp_job_results at offset 0 gives them, each store's (several stores' once)")
 
 
+# Round r1224, item 3 (HC r1 #20, r3 #21: the status still cut at 1,126 of 5,618 characters): cdexp's list of the stores
+# that hold no message, each by its whole path, is given as its count, and its notes about one store by number
+# ("store N: TEXT") are left out with those by path; the first results page gives both whole.
+_EMPTY_STORES = re.compile(r"([0-9]{1,6} mail store\(s\) read that hold no message): .+", re.S)
+EMPTY_STORES_SAID = "{head} (named on the first results page)"
+_STORE_N_NOTE = re.compile(r"store [0-9]{1,6}: (.+)", re.S)
+
+
+def _single_store(part: str) -> bool:
+    m = _STORE_NOTE.fullmatch(part) or _STORE_N_NOTE.fullmatch(part)
+    return bool(m) and m.group(m.lastindex or 1) != "None"
+
+
 def _drop_store_notes(message: str, summary: Any) -> dict[str, Any]:
     parts = message.split("; ")
-    kept = [p for p in parts if not ((m := _STORE_NOTE.fullmatch(p)) and m.group(2) != "None")]
+    kept = [p for p in parts if not _single_store(p)]
     out: dict[str, Any] = {}
-    if len(kept) < len(parts) and len(message) > MAIL_MESSAGE_CUT_FROM:  # round r1219, item 5: a little long stays
-        out.update(message="; ".join(kept), message_store_notes_left_out=len(parts) - len(kept),
-                   message_store_notes_note=STORE_NOTES_LEFT_NOTE)
+    if len(message) > MAIL_MESSAGE_CUT_FROM:  # round r1219, item 5: a little long stays
+        empty = [i for i, p in enumerate(kept) if _EMPTY_STORES.fullmatch(p)]
+        for i in empty:
+            kept[i] = EMPTY_STORES_SAID.format(head=_EMPTY_STORES.fullmatch(kept[i]).group(1))
+        if len(kept) < len(parts) or empty:
+            out.update(message="; ".join(kept))
+        if len(kept) < len(parts):
+            out.update(message_store_notes_left_out=len(parts) - len(kept),
+                       message_store_notes_note=STORE_NOTES_LEFT_NOTE)
     stores = summary.get("per_store") if isinstance(summary, dict) else None
     if isinstance(stores, list) and stores:
         counts = [e.get("messages") for e in stores if isinstance(e, dict)]

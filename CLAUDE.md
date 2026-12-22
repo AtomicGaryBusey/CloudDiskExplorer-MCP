@@ -5069,6 +5069,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     refusal check that fails offers it as before. 6 mutants, all killed.
   - (2, part) search-index's `index_files_gone` (or `_at_least`) is a cdexp_flagged flag with INDEX_GONE_NOTE (DL PC r3
     never read the job's status, where it had been alone). 3 mutants, all killed.
+  - (3) The mail status was still cut at 1,126 of 5,618 characters (HC r1, r3): a cdexp note listing 13 empty stores by
+    whole path (2,315 characters), and per-store notes "store N: TEXT" that the "PATH: TEXT" rule did not match. On a
+    status over MAIL_MESSAGE_CUT_FROM, the empty-stores note is its count (EMPTY_STORES_SAID: named on the first results
+    page) and "store N:" notes are left out and counted with the others (`_single_store`; "None" kept). 6 mutants, all
+    killed. Not done: paths shortened below per_store_folder, a mail-versus-news count (cdexp's summary.kinds, asked).
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

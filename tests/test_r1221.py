@@ -1024,3 +1024,23 @@ def test_index_files_gone_is_a_flag():
     assert srv.FLAG_NOTES["index_files_gone"] == srv.INDEX_GONE_NOTE
     assert not [f for f in srv._flags_of({"analysis": "search-index", "id": "1-1"}, {})
                 if f.get("flag") == "index_files_gone"]
+
+
+def test_the_mail_status_gives_the_empty_stores_by_count_and_leaves_numbered_store_notes_out():
+    # round r1224, item 3 (HC r1, r3: still cut at 1,126 of 5,618 characters by a 2,315-character list of empty stores)
+    folder = "/Documents and Settings/u/Identities/{X}/Microsoft/Outlook Express"
+    empty = "13 mail store(s) read that hold no message: " + ", ".join(f"{folder}/S{i}.dbx" for i in range(13))
+    parts = ["2035 row(s)", "27 mail store(s), 2035 message(s)", empty, "store 2: 1 message(s) deleted or moved",
+             "store 9: 3 message text(s) no index record points to (marked orphan)", "/x/Inbox.dbx: None"]
+    message = "; ".join(parts + ["padding " * 600])
+    out = srv._drop_store_notes(message, None)
+    assert out["message"].split("; ")[:4] == ["2035 row(s)", "27 mail store(s), 2035 message(s)",
+                                             "13 mail store(s) read that hold no message (named on the first "
+                                             "results page)", "/x/Inbox.dbx: None"]
+    assert out["message_store_notes_left_out"] == 2
+    only_empty = srv._drop_store_notes("; ".join(["a", empty, "padding " * 600]), None)
+    assert only_empty["message"].startswith("a; 13 mail store(s) read that hold no message (named")
+    assert "message_store_notes_left_out" not in only_empty
+    short = "; ".join(["a", "store 2: x", empty[:200]])
+    assert "message" not in srv._drop_store_notes(short, None)  # a little long stays whole
+    assert srv._single_store("store 3: None") is False and srv._single_store("store 3: x") is True
