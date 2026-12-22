@@ -21738,6 +21738,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     counted("mail_attachments", "mail_attachments", "mail_attachments_at_least")  # round 38, item 2
     counted("explorer_searches", "explorer_searches", "explorer_searches_at_least")  # round r1113, item 2
     counted("drive_files_with_checksum", "drive_files_with_checksum", "drive_files_with_checksum_at_least")  # r1219 1
+    counted("index_files_gone", "index_files_gone", "index_files_gone_at_least")  # round r1224, item 2
     flags += [{**f, **_typed_installs_read(str(out.get("id")), summary)} if f.get("flag") == "installs_by_hand" else f
               for f in _summary_flags(out.get("analysis"), summary)]  # round r1215, item 4: the ready call too
     if isinstance(out.get("concurrent_jobs"), list) and out["concurrent_jobs"]:  # backlog item 52
@@ -22751,6 +22752,7 @@ ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history'
 FLAG_NOTES["explorer_searches"] = EXPLORER_SEARCHES_NOTE
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
 FLAG_NOTES["drive_files_with_checksum"] = DRIVE_CHECKSUM_FILES_NOTE
+FLAG_NOTES["index_files_gone"] = INDEX_GONE_NOTE  # round r1224, item 2: DL PC r3 never read the job's status
 
 
 # Round 36, item 5: a journal's "200 of 326026 records listed" (cdexp's note and message) with exactly 200 rows was read

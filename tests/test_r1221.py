@@ -1013,3 +1013,14 @@ async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monk
     plain = {"other_disk": "b", "other_volume": "2"}
     out = await srv._into_images_offer("a", "1", plain)
     assert asked == [] and out["into_images_call"]["arguments"]["options"] == {**plain, "into_images": True}
+
+
+def test_index_files_gone_is_a_flag():
+    # round r1224, item 2: the count was on the job's status only, which DL PC r3 never read
+    flags = srv._flags_of({"analysis": "search-index", "id": "1-1", "index_files_gone": 29}, {})
+    assert {"flag": "index_files_gone", "count": 29} in flags
+    flags = srv._flags_of({"analysis": "search-index", "id": "1-1", "index_files_gone_at_least": 7}, {})
+    assert {"flag": "index_files_gone", "count_at_least": 7} in flags
+    assert srv.FLAG_NOTES["index_files_gone"] == srv.INDEX_GONE_NOTE
+    assert not [f for f in srv._flags_of({"analysis": "search-index", "id": "1-1"}, {})
+                if f.get("flag") == "index_files_gone"]

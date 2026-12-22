@@ -5067,6 +5067,8 @@ before relying on it. When it was created, it matched an independent `ast` count
     same diff hashed inside the images would be refused (`_diff_hash_refusal` on the wider options), the call leaves
     hash and hash_max_size out and its note adds INTO_IMAGES_UNHASHED (hash the changed files with cdexp_hash_files); a
     refusal check that fails offers it as before. 6 mutants, all killed.
+  - (2, part) search-index's `index_files_gone` (or `_at_least`) is a cdexp_flagged flag with INDEX_GONE_NOTE (DL PC r3
+    never read the job's status, where it had been alone). 3 mutants, all killed.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file
