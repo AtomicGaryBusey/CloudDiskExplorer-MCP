@@ -4,7 +4,8 @@ Thank you for helping. This server gives AI agents access to forensic evidence. 
 else here: an agent must not be misled by a result, and nothing in the evidence may give an agent, or whoever wrote
 the evidence, more access than the examiner allowed.
 
-Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). What a
+person has to read or answer also follows [ACCESSIBILITY.md](ACCESSIBILITY.md#for-contributors).
 
 - [Which repository](#which-repository)
 - [Development setup](#development-setup)
