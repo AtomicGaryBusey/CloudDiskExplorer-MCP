@@ -2087,3 +2087,25 @@ async def test_an_items_other_errors_look_for_no_link(monkeypatch):
                       (srv.CdexpApiError(404, "not_found", "x"), None)):
         assert await srv._item_error(exc, "d", "0", path, links) == srv._describe(exc)
     assert asked == [] and links == {}
+
+
+# -- cdexp 04446e5b (round r1224's ask): lifecycles with under follow a file out of its folder ---------------------------
+
+@pytest.mark.parametrize("seen, follows", [(["journal-under-follows"], True), ([], False), (None, False)])
+def test_a_followed_journal_needs_no_second_run(monkeypatch, seen, follows):
+    options = {"lifecycles": True, "under": "/Users/a", "lifecycle_reason": "FILE_DELETE"}
+    monkeypatch.setattr(srv, "_job_options", {"1-1": options, "1-2": {"under": "/Users/a"}})
+    monkeypatch.setattr(srv, "_runs", {"1-1": ("pc", "2", "journal", options)})
+    monkeypatch.setattr(srv, "_features_seen", seen)
+    out = srv._journal_under("journal", "1-1")
+    assert out["under_note"] == (srv.JOURNAL_FOLLOWS_NOTE if follows else srv.JOURNAL_UNDER_NOTE)
+    assert ("without_under_call" in out) is not follows
+    assert out["lifecycle_reason_note"] == srv.LIFECYCLE_DELETE_NOTE  # the job's other notes stay
+    assert srv._journal_under("journal", "1-2") == {}  # records: only those inside, as before
+
+
+def test_recycled_with_its_folder_is_a_kind_of_its_own():
+    counts = {"recycled": 3, "recycled with its folder": 2, "deleted": 1}
+    out = srv._deleted_as_counts({"deleted_as": counts})
+    assert out["deleted_as_counts"] == counts and "recycled with its folder" in out["deleted_as_note"]
+    assert "journal-under-follows" in srv.ANALYSIS_HELP["journal"]

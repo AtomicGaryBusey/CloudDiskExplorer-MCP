@@ -16187,6 +16187,11 @@ _help_more("journal", (
     "alone shows whether the journal holds it. A file restored from the bin and deleted later reads \"deleted: not "
     "from the Recycle Bin; ...\" (counted as deleted). summary.deleted_as counts each kind; deleted_as quotes paths "
     "(evidence)."))
+_help_more("journal", (  # cdexp 04446e5b (round r1224's ask)
+    "With lifecycles and under together (cdexp 04446e5b+, feature journal-under-follows) a file that was in the folder is "
+    "followed after it leaves it (its later names, the Recycle Bin, its deletion), and path, its last, can lie outside; "
+    "records from before it came are not listed. deleted_as is also \"recycled with its folder: ...\", an inference "
+    "(deleted null; it may still be on the volume)."))
 _help_more("journal", (  # cdexp e7f5b055 (round r1224's asks)
     "names_outside_bin (cdexp e7f5b055+, feature journal-names-outside-bin): for a file one of whose names (hard links) "
     "was recycled, a JSON list of {path, last_seen}, at most 16, of the names it kept outside the bin meanwhile: it "
@@ -22654,19 +22659,21 @@ async def _same_as_note(job_id: str, summary: Any) -> dict[str, Any]:
 # delete record" (gone from the volume with no FILE_DELETE listed). cdexp a1f6be6: a file restored from the bin and then
 # deleted reads "deleted: not from the Recycle Bin; ...", which cdexp counts as deleted (the kind is the text before the
 # first colon), as here.
-DELETED_AS_KINDS = ("download placeholder", "replaced", "recycled", "no delete record", "deleted")
+DELETED_AS_KINDS = ("download placeholder", "replaced", "recycled", "recycled with its folder", "no delete record", "deleted")
 DELETED_AS_NOTE = ("deleted_as_counts: cdexp's count of this job's deleted files by how lifecycles' deleted_as reads "
                    "each deletion (summary.deleted_as): \"download placeholder\" (deleted under a browser's "
                    "partial-download name), \"replaced\" (another file took its name within 60 s), \"recycled\" "
                    "(moved into a Recycle Bin, and deleted from it or not, as its text says; seen though an exclude of "
                    "the bin left that record out; or, as \"recycled: deleted from inside a Recycle Bin\", a file "
                    "deleted where it lay inside a bin with no rename of its own among the records, which is an "
-                   "inference from where it lay), \"no delete record\" (gone from the volume, with no FILE_DELETE "
+                   "inference from where it lay), \"recycled with its folder\" (cdexp 04446e5b+: no record of its own "
+                   "since a folder above it went to the bin; an inference, deleted null, and it may still be on the "
+                   "volume), \"no delete record\" (gone from the volume, with no FILE_DELETE "
                    "among the records listed: when it was deleted is not known from them, only that it was after its "
                    "last record; a rerun with ref \"SEGMENT-SEQUENCE\" alone shows whether the journal holds one) or "
                    "\"deleted\" (a file restored from the bin and deleted later is one too, its text saying so). "
                    "The journal does not record who or what deleted a file: \"deleted\" is not \"deleted by the "
-                   "user\", and the first three rest on the file's name or folder, which any program can choose. "
+                   "user\", and all but the last two rest on the file's name or folder, which any program can choose. "
                    "Report each as the journal's record of a deletion, and say who deleted it only from other "
                    "evidence")
 
@@ -23239,6 +23246,13 @@ JOURNAL_UNDER_NOTE = ("under_note: this job was run with under, so a file's reco
                       "(its move into the Recycle Bin or another folder, renames and its deletion there): a lifecycle "
                       "here can end early, and deleted_as can miss how it ended. To follow one file wherever it went, "
                       "run journal with lifecycles and name (its name, as a pattern) and no under")
+# cdexp 04446e5b (round r1224's ask): with lifecycles, a file that was in the folder is followed out of it, so the run
+# without under is no longer offered. Read from the features last seen: this code cannot ask.
+JOURNAL_FOLLOWS_FEATURE = "journal-under-follows"
+JOURNAL_FOLLOWS_NOTE = ("under_note: this job was run with under and lifecycles: a file that was in that folder is "
+                        "followed from then on wherever it went, so a row's path (its last) can lie outside it, and its "
+                        "later names and deletion are here. Records from before a file came to the folder are not "
+                        "listed, and an exclude still leaves out what it matches (the Recycle Bin, if it names it)")
 
 
 # Round r1224, item 9 (DL PC r2: "*/Windows/*", meant for the system's folder, left out a user's
@@ -23273,6 +23287,8 @@ def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
         isinstance(r, str) and r.upper().removeprefix("USN_REASON_") == "FILE_DELETE" for r in reasons) else {}
     deleted_only.update(_exclude_sweeps_profiles(options))
     if isinstance(options, dict) and options.get("lifecycles") and options.get("under") not in (None, "", "/"):
+        if JOURNAL_FOLLOWS_FEATURE in (_features_seen or ()):
+            return {"under_note": JOURNAL_FOLLOWS_NOTE, **deleted_only}
         # Round r1216, item 3: all three W10 runs read the note and ran the job again by hand; the call is the job's
         # own options less under (the caller's own, no evidence), where this server knows its disk and volume.
         run = _runs.get(str(job_id))

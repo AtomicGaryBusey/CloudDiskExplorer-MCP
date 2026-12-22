@@ -5199,6 +5199,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   linked_logons_unmatched, so that it counts what a where does). In r1224's reports a search found no doubled count (they give
   SAM's counts, or each logon's time once); earlier rounds were not checked.
   9 mutants, all killed.
+- **journal lifecycles with under (cdexp 04446e5b, feature journal-under-follows; after stable-20261222).** A file that was
+  in the folder is followed out of it, so where the feature is declared under_note says that (JOURNAL_FOLLOWS_NOTE) and
+  without_under_call is not offered; an older cdexp keeps both. deleted_as' new kind "recycled with its folder" (an
+  inference) is counted (DELETED_AS_KINDS) and explained. 4 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
