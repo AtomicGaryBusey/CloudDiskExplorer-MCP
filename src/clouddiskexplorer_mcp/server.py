@@ -22087,6 +22087,22 @@ UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose 
                "superseded instead")
 
 
+# Round r1224, item 4 (Linux r1 and r3: a packages job stayed on the unread count after typed_installs had given every
+# typed command): the packages jobs whose whole typed_installs list was shown on a status or started result. Not a
+# read: the job's other rows (removals, the installer's packages) were not given.
+_typed_given: dict[str, bool] = {}
+TYPED_GIVEN_NOTE = ("typed_installs_given: this packages job's status listed every install typed by hand or by a script "
+                    "(typed_installs); its other rows (the installer's packages, upgrades, removals) were not read")
+
+
+def _typed_shown(job: dict[str, Any]) -> None:
+    """Remember a packages job shown with its whole typed_installs list (nothing left out, every row counted)."""
+    if job.get("analysis") == "packages" and job.get("typed_installs") and not job.get("typed_installs_left_out"):
+        _typed_given[str(job.get("id"))] = True
+        while len(_typed_given) > FLAGGED_MAX:
+            del _typed_given[next(iter(_typed_given))]
+
+
 def _mark_read(job_id: str) -> None:
     _results_read[job_id] = True
     while len(_results_read) > FLAGGED_MAX:
@@ -22132,6 +22148,8 @@ def _jumps_cover_rows(job: dict[str, Any]) -> bool:
 def _shown(job: Any) -> Any:
     """A finished job's result as it is about to be shown (run_analysis, job_status): its rows count as read when
     rows_here gives them; a shadow copy's google-drive rows_here, given once already, is replaced by a pointer."""
+    if isinstance(job, dict):
+        _typed_shown(job)
     if isinstance(job, dict) and "rows_here" not in job and _jumps_cover_rows(job):
         _mark_read(str(job.get("id")))
     if not isinstance(job, dict) or "rows_here" not in job:
@@ -23150,6 +23168,7 @@ def _unread_split(jobs: Any, generation: Any) -> tuple[list[dict[str, Any]], lis
                            **_compared_by(job, job_id, listed, generation),
                            **_read_in_part_by(job, job_id, listed, generation),
                            **_later_run(job, job_id, listed, generation),
+                           **({"typed_installs_given": True} if _typed_given.get(job_id) else {}),
                            **({"where_matched_none": True} if _where_empty.get(job_id) else {})})
     return unread, superseded
 
@@ -23290,6 +23309,19 @@ SUPERSEDED_JOBS_NOTE = ("superseded_jobs counts finished analyses with unread ro
                         "(cdexp_flagged lists them under superseded)")
 
 
+# Round r1224, item 4 (execution counted unread on every call though the read launched job had its programs): the
+# mid-session count leaves out the jobs whose main content was given another way, and says how many. They are not read:
+# cdexp_flagged's unread still lists each one, and cdexp_clear_jobs still counts it.
+PARTLY_READ_JOBS_NOTE = ("partly_read_jobs counts finished analyses left out of unread_jobs because what they mainly "
+                         "hold was given another way (a read launched job covers their programs, or typed_installs "
+                         "listed every typed install); their other rows were not read: cdexp_flagged lists them under "
+                         "unread, with why")
+
+
+def _partly_read(entry: dict[str, Any]) -> bool:
+    return bool(entry.get("read_in_part_by") or entry.get("typed_installs_given"))
+
+
 async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, Any]:
     """unread_jobs (a count, of the unread jobs other than `but`), the first of them by job ID and kind, and the
     note, or {}; never the reason a call fails. With `but` (a finished job's own status or started result), nothing
@@ -23307,6 +23339,10 @@ async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, An
     # Backlog (superseded unread jobs, "not done"): mid-session, the count of jobs left out of unread_jobs because a
     # later read run covers them, so a count that falls is explained (cdexp_flagged lists them).
     gone = {"superseded_jobs": len(superseded), "superseded_jobs_note": SUPERSEDED_JOBS_NOTE} if superseded else {}
+    partly = sum(map(_partly_read, unread))
+    if partly:
+        unread = [j for j in unread if not _partly_read(j)]
+        gone.update(partly_read_jobs=partly, partly_read_jobs_note=PARTLY_READ_JOBS_NOTE)
     if not unread:
         return gone
     return {"unread_jobs": len(unread),
@@ -23409,6 +23445,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             out["where_matched_none_note"] = WHERE_MATCHED_NONE_NOTE
         if any(item.get("read_in_part_by") for item in unread):  # round r1215, item 6
             out["read_in_part_by_note"] = READ_IN_PART_NOTE
+        if any(j.get("typed_installs_given") for j in unread):
+            out["typed_installs_given_note"] = TYPED_GIVEN_NOTE
         if any(item.get("being_read") for item in unread):
             out["being_read_note"] = BEING_READ_NOTE
     if superseded:  # owner decision (2026-11-13): never dropped silently
@@ -23608,7 +23646,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     Backlog item 43: the paces kept from finished jobs (_prefetch_pace, _lnk_pace, _nonzero_pace, and the search paces)
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
-    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _rows_here_given, _rows_here_picked,
+    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
                    _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
                    _notes_given, _plain_pages, _phases, _raw_messages):
         for job_id in tagged:

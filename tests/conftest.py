@@ -374,6 +374,7 @@ def _per_test_memory(monkeypatch):
     # Round 36: which jobs' rows were read or given in rows_here, and the row counts behind the new flags.
     monkeypatch.setattr(srv, "_results_read", {})
     monkeypatch.setattr(srv, "_where_empty", {})  # round r1218, item 12
+    monkeypatch.setattr(srv, "_typed_given", {})  # round r1224, item 4
     monkeypatch.setattr(srv, "_rows_here_given", {})
     monkeypatch.setattr(srv, "_rows_here_picked", {})
     monkeypatch.setattr(srv, "_drive_later_cache", {})

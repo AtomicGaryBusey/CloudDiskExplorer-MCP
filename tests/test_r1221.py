@@ -1359,3 +1359,64 @@ async def test_owners_cut_from_a_match_leave_the_job_unread(monkeypatch):
     matches = [{"offset": 0}, {"offset": 512}]
     out = await srv._owners_of("d", "0", "0", matches, 600)  # room for one owner
     assert out["not_shown"] == 1 and "owner" in matches[0] and srv._results_read == {}
+
+
+# -- round r1224, item 4: jobs whose main content was given another way leave the mid-session unread count -------------
+
+PACKAGE_ROWS = [{"time": f"2021-01-{i + 1:02d}T00:00:00Z", "action": "install", "package": f"p{i}", "version": "1",
+                 "commandline": f"apt install p{i}" if i < 2 else None, "by_hand": i < 2, "note": ""}
+                for i in range(9)]  # more rows than rows_here gives
+
+
+async def test_a_packages_job_that_gave_its_typed_installs_leaves_the_count_not_the_list(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, PACKAGE_ROWS, "packages", n=2)
+    before = await srv._unread_jobs()
+    assert before["unread_jobs"] == 2 and "partly_read_jobs" not in before
+    status = await call("cdexp_job_status", job_id="1-1")
+    assert len(status["typed_installs"]) == 2 and srv._typed_given == {"1-1": True}
+    after = await srv._unread_jobs()
+    assert after["unread_jobs"] == 1 and [j["job_id"] for j in after["unread_jobs_listed"]] == ["1-2"]
+    assert after["partly_read_jobs"] == 1 and after["partly_read_jobs_note"] == srv.PARTLY_READ_JOBS_NOTE
+    out = await call("cdexp_flagged")
+    entry = next(j for j in out["unread"] if j["job_id"] == "1-1")  # not read: still listed, with why
+    assert entry["typed_installs_given"] is True and out["typed_installs_given_note"] == srv.TYPED_GIVEN_NOTE
+    assert not any(j.get("typed_installs_given") for j in out["unread"] if j["job_id"] == "1-2")
+    assert "1-1" not in srv._results_read
+    srv._forget_jobs({"1-1"})
+    assert srv._typed_given == {}
+
+
+async def test_flagged_alone_gives_no_typed_installs(call, monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, PACKAGE_ROWS, "packages")
+    out = await call("cdexp_flagged")  # its own check of the job is no status shown
+    assert srv._typed_given == {} and "typed_installs_given_note" not in out
+
+
+@pytest.mark.parametrize("job", [
+    {"analysis": "packages", "typed_installs": [1], "typed_installs_left_out": 3},  # cut to its first and last
+    {"analysis": "packages", "typed_installs_at_least": [1]},  # not every row read
+    {"analysis": "packages"},
+    {"analysis": "other", "typed_installs": [1]},
+])
+def test_a_typed_list_not_whole_is_not_given(job):
+    srv._typed_shown({"id": "1-1", **job})
+    assert srv._typed_given == {}
+
+
+def test_the_typed_given_memory_is_bounded(monkeypatch):
+    monkeypatch.setattr(srv, "FLAGGED_MAX", 2)
+    for i in range(4):
+        srv._typed_shown({"id": f"1-{i}", "analysis": "packages", "typed_installs": [1]})
+    assert list(srv._typed_given) == ["1-2", "1-3"]
+
+
+async def test_a_job_read_in_part_leaves_the_count_even_alone(monkeypatch):
+    from test_round36 import _flag_job
+    _flag_job(monkeypatch, [{"program": "a.exe"}], "prefetch", n=2)
+    srv._runs["1-2"] = ("pc", "2", "launched", {})
+    srv._results_read["1-2"] = True
+    out = await srv._unread_jobs()
+    assert out == {"partly_read_jobs": 1, "partly_read_jobs_note": srv.PARTLY_READ_JOBS_NOTE}
+    assert await srv._unread_jobs(but="1-1") == {}  # the job's own status does not count itself

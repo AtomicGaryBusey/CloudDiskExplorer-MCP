@@ -5107,6 +5107,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     it" (reproduced with 200 owner rows). `_owners_of` reads every row (`_joined_rows`); a match whose row was not read
     has no owner and is counted in not_shown (OWNERS_NOT_SHOWN says it is not "no file"); a failed read no longer fails
     the search; and the owner job counts as read only where every row is on a match. 9 mutants, all killed.
+  - (4) The mid-session unread count (cdexp_list_jobs, a finished job's status) leaves out jobs whose main content was
+    given another way, counted as `partly_read_jobs` with PARTLY_READ_JOBS_NOTE: those with `read_in_part_by` (a read
+    launched job), and a packages job whose whole typed_installs list was shown (`_typed_given`; not a cut or partial
+    list, nor cdexp_flagged's own check). They are not read: cdexp_flagged's unread still lists each with why
+    (`typed_installs_given`), and cdexp_clear_jobs still counts them. 14 mutants, all killed. Checked: unread_jobs
+    already rides on job tools only. Not done: flagged_since after a job that ended past the last cdexp_flagged call.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file
