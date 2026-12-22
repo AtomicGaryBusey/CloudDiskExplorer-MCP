@@ -1358,6 +1358,50 @@ UNDER_SLACK_NOTE = ("cdexp says this folder is a deleted name that its parent's 
                     "(slack_name): it is in no index, so nothing was searched under it, and it is not known to be "
                     "absent; cdexp_ls of the parent lists it, and on ext cdexp_run_analysis kind ext-deleted (on XFS, "
                     "xfs-deleted) lists deleted inodes with their names")
+# Round r1224, item 9 (Linux r3: files searched under a folder reached through a link got "no such folder"; and a folder
+# that is itself a link got "the folder exists; nothing in it matches", though the link was never followed).
+UNDER_LINK_NOTE = ("under_link: this part of under is a link, and a search does not follow links, so nothing was "
+                   "searched: this is no absence. Search again with under naming the link's target (target, as the "
+                   "disk stores it: one that does not start with / is relative to the folder the link is in), with "
+                   "the rest of the path after it; a target can also lie on another volume")
+UNDER_PARTS_MAX = 32
+
+
+def _link_of(entry: Any, path: str) -> dict[str, Any]:
+    """under_link and its note where a live or deleted entry is a link (a target, or kind symlink or junction)."""
+    if not isinstance(entry, dict) or not (entry.get("link") or entry.get("kind") in ("symlink", "junction")):
+        return {}
+    target = entry.get("link")
+    return {"under_link": {"path": path, "target": _scrub_cells({"link": target[:1024]})["link"]
+                           if isinstance(target, str) else None}, "under_note": UNDER_LINK_NOTE}
+
+
+async def _empty_under(disk: str, volume: str, under: str) -> dict[str, Any]:
+    """Why a search under a folder selected nothing: under_note (the folder is there; it is not; it is not known), or
+    the link in under's way. An empty answer for a folder that is not there would read as "nothing matches in it"."""
+    async def entry(path: str) -> Any:
+        return (await client.get("disks", disk, "volumes", volume, "entry", params={"path": path}))[0]
+
+    try:
+        return _link_of(await entry(under), under) or {"under_note": "the folder exists; nothing in it matches"}
+    except CdexpApiError as exc:
+        if _unread_404(exc):  # backlog item 39: missing from the index, not known to be absent
+            return {"under_note": UNDER_UNREAD_NOTE}
+        if _slack_404(exc):  # backlog item 87: a deleted folder's name its parent's blocks hold, not "no such"
+            return {"under_note": UNDER_SLACK_NOTE}
+        if exc.code != "not_found":
+            return {}
+    parts = [p for p in under.split("/") if p]
+    try:
+        for n in range(1, min(len(parts), UNDER_PARTS_MAX)):
+            above = "/" + "/".join(parts[:n])
+            if link := _link_of(await entry(above), above):
+                return link
+    except CdexpApiError:
+        pass  # the first part that is not there: no link above it
+    return {"under_note": "there is no such folder on this volume: nothing was searched"}
+
+
 ETC_SLACK_NOTE = ("cdexp says /etc is a deleted name that the root's own directory blocks still hold (slack_name), not a "
                   "folder of the index: this answer reads the live tree only, so none found here does not mean the "
                   "volume never held them; cdexp_run_analysis kind ext-deleted (on XFS, xfs-deleted) lists deleted "
@@ -7091,16 +7135,7 @@ async def cdexp_find(
     elif not rows and not _same_path(under, "/") and noise_excluded:
         result["under_note"] = NOISE_UNDER_NOTE
     elif not rows and not _same_path(under, "/"):
-        try:  # an empty answer for a folder that is not there would read as "nothing matches in it"
-            await client.get("disks", disk, "volumes", volume, "entry", params={"path": under})
-            result["under_note"] = "the folder exists; nothing in it matches"
-        except CdexpApiError as exc:
-            if _unread_404(exc):  # backlog item 39: missing from the index, not known to be absent
-                result["under_note"] = UNDER_UNREAD_NOTE
-            elif _slack_404(exc):  # backlog item 87: a deleted folder's name its parent's blocks hold, not "no such"
-                result["under_note"] = UNDER_SLACK_NOTE
-            elif exc.code == "not_found":
-                result["under_note"] = "there is no such folder on this volume: nothing was searched"
+        result.update(await _empty_under(disk, volume, under))
     if not rows and deleted == "only" and await _fs_type(disk, volume) in NO_DELETED_FS:
         fs_type = await _fs_type(disk, volume)
         features = await _features() or []
@@ -10720,6 +10755,8 @@ async def cdexp_search_files(
     # A stream match is the owning file again, with `stream` set: its data is searched once, as the file's row.
     rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
+    if not rows and said is False and not noise_excluded and not _same_path(under, "/"):
+        unread = await _empty_under(disk, volume, under)  # as cdexp_find says it: nothing selected is not "no match"
     selection = ("search-files", disk, volume, name, under, deleted, tuple(_excludes(exclude)), noise,
                  tuple(sorted(times.items())))
     refused = await _search_files_too_costly(disk, volume, rows, offset, max_files, scan_max_bytes, total_max_bytes,

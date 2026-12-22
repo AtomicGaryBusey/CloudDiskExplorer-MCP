@@ -1597,3 +1597,77 @@ def test_this_servers_own_patterns_are_within_the_limit():
     own = [*srv.WINDOWS_NOISE, *srv.WINDOWS_DIFF_EXCLUDE, *srv.NTFS_METADATA_EXCLUDE, srv.DEFENDER_STORE_EXCLUDE]
     srv._wildcards_ok(own, "own")
     assert max(p.count("*") for p in own) == 4
+
+
+# -- round r1224, item 9: a search under a link is no absence ----------------------------------------------------------
+
+def _tree(monkeypatch, entries):
+    asked = []
+
+    async def get(*segments, params=None):
+        assert segments[-1] == "entry"
+        path = "/" + params["path"].strip("/")
+        asked.append(path)
+        found = entries.get(path)
+        if found is None:
+            raise srv.CdexpApiError(404, "not_found", "no such path")
+        if isinstance(found, Exception):
+            raise found
+        return found, {}
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+FOLDER, LINK = {"kind": "dir", "link": None}, {"kind": "symlink", "link": "/etc/app/sites"}
+
+
+@pytest.mark.parametrize("under, link_at", [("/www/sites", "/www/sites"), ("/www/sites/all/x", "/www/sites")])
+async def test_a_search_under_a_link_says_so(monkeypatch, under, link_at):
+    _tree(monkeypatch, {"/www": FOLDER, "/www/sites": LINK})
+    out = await srv._empty_under("d", "0", under)
+    assert out == {"under_link": {"path": link_at, "target": "/etc/app/sites"}, "under_note": srv.UNDER_LINK_NOTE}
+
+
+async def test_a_folder_that_is_there_or_not_is_said_as_before(monkeypatch):
+    asked = _tree(monkeypatch, {"/www": FOLDER, "/www/a": FOLDER})
+    assert (await srv._empty_under("d", "0", "/www/a"))["under_note"].startswith("the folder exists")
+    assert asked == ["/www/a"]
+    out = await srv._empty_under("d", "0", "/www/b/c/d")
+    assert out == {"under_note": "there is no such folder on this volume: nothing was searched"}
+    assert asked[1:] == ["/www/b/c/d", "/www", "/www/b"]  # no part asked for past the first one missing
+    asked.clear()
+    await srv._empty_under("d", "0", "/www/b")
+    assert asked == ["/www/b", "/www"]  # nor under itself again
+    _tree(monkeypatch, {"/www": srv.CdexpApiError(500, "error", "x")})
+    assert await srv._empty_under("d", "0", "/www") == {}
+
+
+async def test_a_junction_and_a_link_with_no_target_count_and_the_target_is_scrubbed(monkeypatch):
+    monkeypatch.setattr(srv, "_scrub_cells", lambda cell: {k: v.replace("SECRET", "[hidden]") for k, v in cell.items()})
+    _tree(monkeypatch, {"/j": {"kind": "junction", "link": "/SECRET/" + "x" * 5000}, "/k": {"kind": "symlink"},
+                        "/l": {"kind": "dir", "link": "/t"}})
+    target = (await srv._empty_under("d", "0", "/j/a"))["under_link"]["target"]
+    assert target.startswith("/[hidden]/") and len(target) < 1100
+    assert (await srv._empty_under("d", "0", "/k/a"))["under_link"] == {"path": "/k", "target": None}
+    assert (await srv._empty_under("d", "0", "/l"))["under_link"]["target"] == "/t"
+
+
+async def test_a_long_path_is_not_walked_without_end(monkeypatch):
+    path = "".join(f"/{n}" for n in range(200))
+    asked = _tree(monkeypatch, {"/" + "/".join(str(k) for k in range(n)): FOLDER for n in range(1, 200)})
+    await srv._empty_under("d", "0", path)
+    assert len(asked) == srv.UNDER_PARTS_MAX
+
+
+async def test_search_files_says_why_it_selected_nothing(call, indexed_ntfs, monkeypatch):
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", under="/no/such/place")
+    assert out["selected"] == 0 and "no such folder" in out["under_note"]
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", name="*.nothing", under="/big")
+    assert out["under_note"] == "the folder exists; nothing in it matches"
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", name="*.nothing")
+    assert out["selected"] == 0 and "under_note" not in out
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", under="/big", max_files=1)
+    assert out["selected"] > 0 and "under_note" not in out
+    monkeypatch.setattr(srv, "_drop_noise", lambda rows, noise: ([], len(rows)))
+    out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", under="/big", noise="exclude")
+    assert out["noise_excluded"] > 0 and "under_note" not in out  # files matched: the noise filter left them out

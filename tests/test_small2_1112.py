@@ -568,6 +568,8 @@ async def test_file_types_a_page_cut_keeps_the_page_note(monkeypatch):
 
 def _search_find(monkeypatch, headers: dict, features: list[str]):
     async def get(*segments, params=None):
+        if segments[-1] == "entry":  # round r1224, item 9: is the folder there, or a link?
+            return {"kind": "dir", "link": None}, {}
         assert segments[-1] == "find", segments
         return [], dict(headers)
 
@@ -598,6 +600,7 @@ async def test_search_files_says_its_selection_lies_in_an_unread_folder(call, mo
     assert (out.get("not_read_note") == srv.SEARCH_FILES_NOT_READ) is expected
     if expected:
         assert list(out)[1:3] == ["not_read", "not_read_note"]
+    assert ("under_note" in out) is not expected  # an unread folder is never said to be there, or not
 
 
 def _not_found(monkeypatch, extra: dict):

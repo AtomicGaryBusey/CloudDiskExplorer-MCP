@@ -5129,6 +5129,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     AppData/Local/Microsoft/Windows ("*/Windows/*") names the pattern in `exclude_matches_profiles` with
     EXCLUDE_PROFILE_NOTE (anchor it: /Windows/*), on its status and pages (`_exclude_sweeps_profiles`; DL PC r2 lost the
     burn staging folder so). 7 mutants, all killed.
+  - (9, part) A search whose under passes through a link (a target, or kind symlink or junction) gives `under_link` (the
+    part that is a link, and its target as stored: evidence, scrubbed, never put in a call) with UNDER_LINK_NOTE
+    (`_empty_under`, the parts walked from the top, at most UNDER_PARTS_MAX). Linux r3 got "no such folder" for a folder
+    behind one; and a folder that is itself a link had got "the folder exists; nothing in it matches", though no search
+    follows links. cdexp_search_files, which said nothing of an empty selection, gives the same under_note. 15 mutants, all
+    killed after three got cases.
   - **Automated security review of 510af42 (MEDIUM, fixed):** a wildcard pattern (find's name and exclude on an older
     cdexp, a diff's or journal's exclude) was compiled with ".*" for each *, which took about five times as long with every
     * more (1.4 s at seven, on a 50-character path), on the event loop. `_glob_source` makes each piece between two *s
