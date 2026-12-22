@@ -2714,7 +2714,20 @@ def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[
                 out["time_flags"] = flags
                 out.update(_writers_differ(entry))
         return out
-    return entry if full else _brief(entry)
+    return _writer_first(entry) if full else _brief(entry)
+
+
+# Round r1224 (USB r1, friction 1: "a plain writer_zone field would have helped"): cdexp gives it, as writer_offsets
+# and writers, but after the raw utc_offsets, whose sign macOS inverts, so a whole entry was read by the raw one.
+def _writer_first(entry: dict[str, Any]) -> dict[str, Any]:
+    """The entry with cdexp's writer_offsets and writers before its raw utc_offsets; nothing added or left out."""
+    lead = {k: entry[k] for k in ("writer_offsets", "writers") if k in entry}
+    out: dict[str, Any] = {}
+    for key, value in entry.items():
+        if key == "utc_offsets":
+            out.update(lead)
+        out[key] = value  # a key already given keeps its place
+    return out
 
 
 # Round r1113, item 3: cdexp_find gave 74 of up to 500 entries with next_offset 74 and no word why (and 155 of 182 twice);
@@ -3424,7 +3437,8 @@ def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
 MAC_OFFSET_MARKS = ("recorded by macOS, which inverts the offset's sign", "macOS's inverted sign")
 MAC_OFFSET_NOTE = ("mac_offset_rows counts the entries here that macOS wrote on exFAT: macOS records the UTC offset with "
                    "its sign inverted (+240 written by a clock at UTC-04:00), so utc_offsets are as recorded, not the "
-                   "writer's zone. Each such time's times.KEY.basis says so, and times.KEY.local is the writer's clock. "
+                   "writer's zone: writer_offsets gives each time's offset with that sign put right, and its basis "
+                   "(name it in fields in place of utc_offsets; writers says the same in one line). Each such time's times.KEY.basis says so, and times.KEY.local is the writer's clock. "
                    "The btime, mtime and atime shown (ending in Z) are already UTC, each recorded offset applied as its "
                    "basis says (times.KEY.utc): no further shift")  # round r1212, item 15 (USB r1 and r3 each asked)
 
@@ -6409,7 +6423,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
     udf = await _udf_folder_pointer(disk, volume, [entry])  # round r1204, item 7
-    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, "entry": entry, **udf})
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, "entry": _writer_first(entry), **udf})
 
 
 # cdexp adoptions (2026-11-13), backlog item 50 (cdexp 3476402, feature source-waiting-all-routes): before it, cdexp
@@ -7127,7 +7141,8 @@ async def cdexp_find(
     utc_offset: Annotated[str, Field(max_length=10, description=(
         "exFAT (cdexp d9a71cf+): only entries with a time recorded at this UTC offset, for example \"+04:00\", "
         "\"-0430\", \"UTC-5\", \"UTC\", or \"none\" for times recorded without one (the writer's local "
-        "time). Each entry's utc_offsets (in cdexp_stat, minutes east of UTC) says which time has which"))] = "",
+        "time). Each entry's utc_offsets (in cdexp_stat, minutes east of UTC) says which time has which, as recorded; "
+        "writer_offsets gives the writer's own, macOS's inverted sign put right"))] = "",
     streams: Annotated[bool, Field(description="Also list matches on stream names (each as its own row); false "
                                                "lists entries only")] = True,
     count_only: Annotated[bool, Field(description="Only the counts, no entries")] = False,

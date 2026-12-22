@@ -5198,6 +5198,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     `window_counts` on its first page: the same where with distinct uid and parent_dir (`_window_counts`, WINDOW_COUNTS_NOTE);
     EXT_DOMINANT_NOTE names it. No share is computed anew: distinct already counts them. 8 mutants, all killed. (cdexp_owner's
     one bad offset failing all, item 9, is fixed in cdexp 22463b8b: each gets its own row.)
+  - (friction, USB r1 item 1: "a plain writer_zone field") cdexp gives it already, as writer_offsets and writers. The summary
+    (`_brief`) shows only the corrected ones; a whole entry (cdexp_stat, full) gave the raw utc_offsets first, so
+    `_writer_first` puts writer_offsets and writers before them, and MAC_OFFSET_NOTE and find's utc_offset help name them.
+    Not done: bringing writer_offsets with fields ["utc_offsets"] (its basis texts on every entry would overfill a page). 6
+    mutants, all killed, after two dead checks were removed.
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the

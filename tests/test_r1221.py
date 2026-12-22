@@ -1,5 +1,6 @@
 """Round r1221's server fixes (the owner's picks by pop-up, 2026-12-19)."""
 import json
+import typing
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
@@ -2555,3 +2556,39 @@ def test_window_counts_only_where_they_would_say_something(asked, matched, rows,
     out = srv._window_counts("1-1", asked, matched, rows, rows_from)
     assert [c["arguments"]["distinct"] for c in out.get("window_counts", [])] == columns
     assert all(c["arguments"].get("rows_from", 0) == rows_from for c in out.get("window_counts", []))
+
+
+# -- round r1224, friction (USB r1): the writer's own offsets come before the raw ones -----------------------------------
+
+EXFAT_ENTRY = {"path": "/a", "utc_offsets": {"mtime": 240}, "size": 1, "writer_utc_offsets": {"mtime": {"offset": -240}},
+               "writer_offsets": {"mtime": {"offset": -240, "basis": "b"}}, "writers": "mtime by macOS"}
+WRITER_ORDER = ["path", "writer_offsets", "writers", "utc_offsets", "size", "writer_utc_offsets"]
+
+
+def test_a_whole_entry_gives_the_writers_offsets_first():
+    out = srv._shape(EXFAT_ENTRY, True, None)
+    assert out == EXFAT_ENTRY and list(out) == WRITER_ORDER
+    older = {k: v for k, v in EXFAT_ENTRY.items() if not k.startswith("writer")}
+    assert list(srv._writer_first(older)) == list(older) and srv._writer_first(older) == older
+    root = {"path": "/", "writers": "x", "size": 1}
+    assert srv._writer_first(root) == root
+
+
+async def test_stat_gives_the_writers_offsets_first(call, monkeypatch):
+    async def get(*parts, params=None, **kw):
+        return dict(EXFAT_ENTRY), {}
+
+    async def nothing(*a, **k):
+        return {}
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_stat_gaps", nothing)
+    monkeypatch.setattr(srv, "_exfat_unchecked", nothing)
+    monkeypatch.setattr(srv, "_udf_folder_pointer", nothing)
+    out = await srv.cdexp_stat("d", "0", "/a")
+    assert out["entry"] == EXFAT_ENTRY and list(out["entry"]) == WRITER_ORDER
+
+
+def test_the_offset_texts_name_the_writers_own():
+    assert "writer_offsets" in srv.MAC_OFFSET_NOTE and "writers" in srv.MAC_OFFSET_NOTE
+    hints = typing.get_type_hints(srv.cdexp_find, include_extras=True)
+    assert "writer_offsets" in hints["utc_offset"].__metadata__[0].description
