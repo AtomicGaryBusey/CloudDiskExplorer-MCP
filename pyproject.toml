@@ -3,7 +3,7 @@ name = "clouddiskexplorer-mcp"
 version = "0.1.0"
 description = "MCP server for AI agents to drive Cloud Disk Explorer (cdexp) through its local GUI API"
 authors = [
-    { name = "Alex Harmon", email = "aharmon@zebeth.org" }
+    { name = "Alex Harmon" }
 ]
 license = "MIT"
 license-files = ["LICENSE"]
