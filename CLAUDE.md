@@ -5190,7 +5190,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   Windows logs a 4624 for each of a logon's two sessions, so counts of 4624 rows counted such logons twice. `linked_logon`
   is never cut and is evtx's SUBSTANCE_COLUMNS entry; every where, count_only or distinct over rows with it gives
   linked_logon_rows and its note (count a pair as one logon; no corrected number, since a filter can keep one record of a
-  pair), and a whole count_only takes summary.linked_logons. In r1224's reports a search found no doubled count (they give
+  pair), and a whole count_only takes summary.linked_logons (with cdexp 3ef39d74's
+  linked_logons_unmatched, so that it counts what a where does). In r1224's reports a search found no doubled count (they give
   SAM's counts, or each logon's time once); earlier rounds were not checked.
   9 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so

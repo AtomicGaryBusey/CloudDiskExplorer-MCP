@@ -1967,6 +1967,10 @@ async def test_a_count_of_logons_says_which_rows_are_one_logon_twice(call, monke
     assert out["matched"] == 1 and "linked_logon_rows" not in out
     out = await call("cdexp_job_results", job_id="1-1", count_only=True)  # the whole job: cdexp's own count
     assert (out["matched"], out["linked_logon_rows"]) == (4, 2)
+    _job(monkeypatch, LOGONS, "evtx", ["evtx"], summary={"linked_logons": 0, "linked_logons_unmatched": 2, "notes": []})
+    assert (await call("cdexp_job_results", job_id="1-1", count_only=True))["linked_logon_rows"] == 2
+    _job(monkeypatch, LOGONS, "evtx", ["evtx"], summary={"linked_logons": 2, "linked_logons_unmatched": 1, "notes": []})
+    assert (await call("cdexp_job_results", job_id="1-1", count_only=True))["linked_logon_rows"] == 3
     for given in (0, True, None, "2"):
         _job(monkeypatch, LOGONS, "evtx", ["evtx"], summary={"linked_logons": given, "notes": []})
         assert "linked_logon_rows" not in await call("cdexp_job_results", job_id="1-1", count_only=True)

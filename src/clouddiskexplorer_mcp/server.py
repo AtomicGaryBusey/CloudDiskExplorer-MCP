@@ -24775,7 +24775,9 @@ async def cdexp_job_results(
                                             for n in (summary.get(k) for k in ("repeated_lines", "repeated_events"))
                                             )) if isinstance(summary, dict) and isinstance(total, int) else {}
         if page.get("analysis") == "evtx" and isinstance(page.get("summary"), dict):
-            counted |= _linked_logons(page["summary"].get("linked_logons"))
+            # cdexp 3ef39d74 counts the rows whose other record was not found apart: a where's count holds both.
+            linked = [page["summary"].get(k) for k in ("linked_logons", "linked_logons_unmatched")]
+            counted |= _linked_logons(sum(n for n in linked if isinstance(n, int) and not isinstance(n, bool)))
         return {**failures, "analysis": page.get("analysis"), "total": total, "matched": total, **counted,
                 **_ignored(ignored)}
     else:
