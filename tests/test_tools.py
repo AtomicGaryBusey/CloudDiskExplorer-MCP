@@ -3803,14 +3803,18 @@ async def test_search_file_count_only_and_distinct_are_finditers(call):
     words = [m.group() for m in re.finditer(rb"\w+", NOTES_TXT)]
     assert counted["count"] == counted["counts"]["utf-8"] == len(words) == 120 and "matches" not in counted
     assert counted["reached_end"] and "distinct" not in counted
+    starts = [m.start() for m in re.finditer(rb"\w+", NOTES_TXT)]  # round r1224, item 7, for one file too
+    assert counted["first_offsets"] == starts[:20] and counted["first_offsets_note"] == srv.FILE_OFFSETS_NOTE
     top = await call("cdexp_search_file", **args, distinct=True, max_matches=2)
     assert top["count"] == 120 and top["distinct_texts"] == 4 and top["other"] == 0
     assert [(d["match"], d["count"], d["first_offset"]) for d in top["distinct"]] == [("plain", 30, 0),
                                                                                   ("notes", 30, 6)]
+    assert "first_offsets" not in top  # each distinct text has its own first_offset
     # Cut by scan_max_bytes: exactly the matches that start before counted_before, never one the cut could change.
     cut = await call("cdexp_search_file", **args, count_only=True, scan_max_bytes=100)
     assert cut["stopped"] == "scan_max_bytes" and "counted_before" in cut
     assert cut["count"] == sum(1 for m in re.finditer(rb"\w+", NOTES_TXT) if m.start() < cut["counted_before"])
+    assert cut["count"] == 0 and "first_offsets" not in cut
     # Byte 100 falls inside the fourth "nothing" (at 97): the cut must neither count a part of it as a text of its
     # own, nor claim to have counted to the cut when it could not decide that match.
     split = await call("cdexp_search_file", **args, distinct=True, scan_max_bytes=100)
@@ -3819,6 +3823,8 @@ async def test_search_file_count_only_and_distinct_are_finditers(call):
                          scan_max_bytes=100)
     assert literal["count"] == sum(1 for m in re.finditer(rb"nothing", NOTES_TXT)
                                    if m.start() < literal["counted_before"])
+    assert literal["count"] and literal["first_offsets"] == [
+        m.start() for m in re.finditer(rb"nothing", NOTES_TXT) if m.start() < literal["counted_before"]]
 
 
 async def test_search_file_distinct_counts_texts_past_its_key_limit_as_other(call, monkeypatch):

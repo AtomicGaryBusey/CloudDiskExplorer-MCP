@@ -5206,8 +5206,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (7) cdexp_search_bytes with count_only gives `first_offsets` (where the first COUNT_OFFSETS (20) matches it counted
     start, the lowest of every encoding; Searcher.counted_at) and FIRST_OFFSETS_NOTE: cdexp_owner names the file at each,
     or a recovery job's with its recovered, with no second read (DL r3 read one whole disk twice, 180.9 and 137.2 s). Held
-    to re.finditer by the seeded count chains. owners stays left aside in `ignored`, and recovered refused, as decided. Not
-    done: cdexp_search_file's count_only. 9 mutants, all killed.
+    to re.finditer by the seeded count chains. owners stays left aside in `ignored`, and recovered refused, as decided. 9
+    mutants, all killed. cdexp_search_file's count_only gives them too (FILE_OFFSETS_NOTE: cdexp_read_file's offset), not
+    with distinct, whose texts each have their first_offset. 3 mutants, all killed.
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the

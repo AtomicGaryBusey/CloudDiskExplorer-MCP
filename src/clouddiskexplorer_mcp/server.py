@@ -9635,7 +9635,7 @@ async def cdexp_search_file(
         = SEARCH_DEFAULT_SCAN,
     count_only: Annotated[bool, Field(description=(
         "Only counts per encoding, no matches (no max_matches limit); with a list of literals, also "
-        "counts_by_pattern: each literal's count, by pattern_index"))]
+        "counts_by_pattern: each literal's count, by pattern_index. first_offsets says where the first matches start"))]
         = False,
     distinct: Annotated[bool, Field(description=(
         "Counts, and each distinct match text (exact bytes) with its count and first offset: the max_matches "
@@ -9725,7 +9725,7 @@ def _counted(result: dict[str, Any], searcher: textutil.Searcher, counted_before
                f"stopped after scan_max_bytes ({scan_max_bytes}) without reaching the end; raise it")
         result["note"] = why + ". The counts are of the matches starting before counted_before"
     if searcher.distinct is None:
-        return result
+        return {**result, **_counted_offsets(searcher, FILE_OFFSETS_NOTE)}
     ranked = sorted(searcher.distinct.items(), key=lambda kv: (-kv[1][0], kv[1][1]))
     rows = [{"match": textutil.preview(key, encoding)[:textutil.MATCH_PREVIEW], "encoding": encoding, "count": count,
              "first_offset": first, **({"key_cut": True} if longest > textutil.DISTINCT_KEY else {})}
@@ -10295,9 +10295,14 @@ FIRST_OFFSETS_NOTE = (f"first_offsets: where the first matches counted by this c
                       "around one")
 
 
-def _counted_offsets(searcher: textutil.Searcher) -> dict[str, Any]:
+FILE_OFFSETS_NOTE = (f"first_offsets: where in the file the first matches counted start (at most "
+                     f"{textutil.COUNT_OFFSETS}; count says how many there are). No second search is needed for these: "
+                     "cdexp_read_file with offset (and the same stream or variant) reads from one")
+
+
+def _counted_offsets(searcher: textutil.Searcher, note: str = FIRST_OFFSETS_NOTE) -> dict[str, Any]:
     offsets = sorted({at for at, _ in searcher.counted_at})[:textutil.COUNT_OFFSETS]
-    return {"first_offsets": offsets, "first_offsets_note": FIRST_OFFSETS_NOTE} if offsets else {}
+    return {"first_offsets": offsets, "first_offsets_note": note} if offsets else {}
 
 
 SEARCH_UNREAD_SHOWN = 5  # unread_ranges a search result lists (backlog item 73), within its page room
