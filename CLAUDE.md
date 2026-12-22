@@ -5169,6 +5169,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   data, text" as at odds with cdexp_read_file's kind symlink; both were of its target, and the row's own kind was not
   asked for. cdexp 7d1c2d2d (feature ext-deleted-holder, after stable-20261222; output only): `held_now_by`, never cut and
   a name for `_display`, as link_target now is, and data_runs of inline data; help. 6 mutants, all killed.
+- **cdexp e7f5b055 and 45b2b8fc (2026-12-22; r1224's asks, after stable-20261222; output only).** journal lifecycles'
+  names_outside_bin (feature journal-names-outside-bin; deleted_as now only counts a recycled file's other names) comes with
+  deleted_as (COLUMNS_WITH); udf-history's removed brings removal, which alone says that a removal known from the folder's
+  is inferred; diff's help names summary.accessed_only_files (feature diff-accessed-named). No code here read those paths
+  from deleted_as. Found with it: max_cell_chars cut lifecycles' hard_links (and would have cut names_outside_bin) as text,
+  giving broken JSON; both are cut to whole items now (CUT_LISTS, with lists_cut), and where still reads them as text.
+  7 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

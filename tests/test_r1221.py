@@ -1873,3 +1873,35 @@ def test_two_findings_cut_apart_go_on_from_the_first_item_not_shown():
     calls = srv._accounts_rest(data, "d", "1", 10)
     assert [c["arguments"] for c in calls] == []  # each total is at or before the end of what was shown
     assert [c["arguments"]["offset"] for c in srv._accounts_rest(data, "d", "1", 0)] == [1]
+
+
+# -- cdexp e7f5b055 and 45b2b8fc (round r1224's asks): names outside the bin, a removal with its folder ----------------
+
+async def test_a_recycled_files_other_names_and_a_removals_basis_come_with_their_columns(call, monkeypatch):
+    from test_r1110 import _job
+    outside = json.dumps([{"path": "/Users/a/" + "n" * 200, "last_seen": "2015-03-25T15:14:45Z"}] * 3)
+    _job(monkeypatch, [{"path": "/x", "deleted_as": "recycled: moved", "name_taken_by": None,
+                        "names_outside_bin": outside}], "journal", ["separator-safe-lists"])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["path", "deleted_as"])
+    assert page["columns_added"] == ["name_taken_by", "names_outside_bin"]
+    assert "not wholly recycled" in page["columns_added_note"]
+    page = await call("cdexp_job_results", job_id="1-1", columns=["deleted_as"], max_cell_chars=400)
+    assert json.loads(page["rows"][0]["names_outside_bin"]) == json.loads(outside)[:1]  # whole items, still JSON
+    assert page["lists_cut"] == [{"row": 0, "column": "names_outside_bin", "kept": 1, "of": 3}]
+    links = ["/a" * 60, "/b" * 60, "/c" * 60]
+    _job(monkeypatch, [{"path": "/x", "hard_links": json.dumps(links)}], "journal", ["separator-safe-lists"])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["hard_links"], max_cell_chars=260)
+    assert json.loads(page["rows"][0]["hard_links"]) == links[1:]
+    page = await call("cdexp_job_results", job_id="1-1", where={"hard_links": {"contains": "/b/b"}})  # still text
+    assert page["matched"] == 1
+    _job(monkeypatch, [{"path": "/d/f", "removed": "with its folder /d: T (@9)", "removal": "went with it (inferred)"}],
+         "udf-history", [])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["path", "removed"])
+    assert page["columns_added"] == ["removal"] and "inferred" in page["columns_added_note"]
+
+
+def test_help_names_cdexps_answers_to_the_round():
+    for kind, words in (("journal", ("names_outside_bin", "journal-names-outside-bin")),
+                        ("diff", ("accessed_only_files", "diff-accessed-named")),
+                        ("udf-history", ("with its folder PATH", "an inference"))):
+        assert all(w in srv.ANALYSIS_HELP[kind] for w in words), kind

@@ -16126,6 +16126,11 @@ _help_more("journal", (
     "alone shows whether the journal holds it. A file restored from the bin and deleted later reads \"deleted: not "
     "from the Recycle Bin; ...\" (counted as deleted). summary.deleted_as counts each kind; deleted_as quotes paths "
     "(evidence)."))
+_help_more("journal", (  # cdexp e7f5b055 (round r1224's asks)
+    "names_outside_bin (cdexp e7f5b055+, feature journal-names-outside-bin): for a file one of whose names (hard links) "
+    "was recycled, a JSON list of {path, last_seen}, at most 16, of the names it kept outside the bin meanwhile: it "
+    "was not wholly recycled, and deleted_as then says \"but one name only\" with their count. A cdexp before it "
+    "names those paths in deleted_as itself."))
 _help_more("clock-changes", (
     "logged_again is null where it was not counted (more records than the analysis reads for it): may have run "
     "again. With clock-changes-slow (cdexp 7946010+), for a clock set forward over times its log had already "
@@ -16276,7 +16281,9 @@ _help_more("diff", (  # cdexp f5510c3e, 98ff64ab (feature diff-atime)
     "From cdexp f5510c3e summary.accessed_only counts the files whose only change is their accessed time; atime: true "
     "(feature diff-atime) lists them as modified, detail \"accessed only: A -> B\". A file made and moved between "
     "the sides is change added (from, where it was made; detail \"made and moved between them\"), counted in "
-    "summary.added_then_moved: from alone does not mean moved."))
+    "summary.added_then_moved: from alone does not mean moved. With cdexp e7f5b055+ (feature diff-accessed-named) "
+    "summary.accessed_only_files names the first 20 by path (path, accessed_a, accessed), and with hash a file whose "
+    "contents differ is no longer among those counted, as it could be before (it was always listed as modified)."))
 _help_more("diff", (  # cdexp 7b6f0d1d (r1220 USB r1 item 3, r1221 4b item 5)
     "From cdexp 7b6f0d1d each row gives created and modified (side B's, side A's for a removed file) and modified_a "
     "(A's modified time where A had the file: modified, moved, or deleted in B; else null); FAT's are local clock with "
@@ -16287,7 +16294,9 @@ _help_more("udf-history", (  # cdexp 23c998e0
     "keeps an entry named."))
 _help_more("udf-history", (  # cdexp 3f28aa03 (r1220 4b item 6)
     "From cdexp 3f28aa03 removal says it in a sentence (removed when its folder was written at one time; the version "
-    "before still listed it, by name), and last_named and removed say \"not recorded (@N)\" where no time was kept."))
+    "before still listed it, by name), and last_named and removed say \"not recorded (@N)\" where no time was kept. From cdexp 45b2b8fc a file its "
+    "folder still named to the end reads \"with its folder PATH: TIME (@OFFSET)\" in removed when that folder's own "
+    "removal is found: an inference, which removal says."))
 _help_more("burns", (  # cdexp after f5510c3e (r1220 DL PC r1 item 4)
     "Each row's in_folder_at_start is what the burn folder held as that burn began: a \" | \" list of its top items, "
     "each with how it left (deleted, recycled or moved out, and when) or that it stayed (a folder ends in /); "
@@ -19656,7 +19665,11 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1205, item 16: two runs never saw gps_edit_signs (signs that a GPS position was edited) beside the position.
     "exif": {"latitude": ("gps_edit_signs",), "longitude": ("gps_edit_signs",)},
     # Round r1205, item 4 (a): a lifecycle's deleted_as "replaced" was read without the file that took its name.
-    "journal": {"deleted_as": ("name_taken_by",)},
+    # cdexp e7f5b055 (feature journal-names-outside-bin): deleted_as only counts a recycled file's names outside the bin
+    # now, and the column lists them.
+    "journal": {"deleted_as": ("name_taken_by", "names_outside_bin")},
+    # cdexp 45b2b8fc: a removal known from the folder above is an inference, which only removal's sentence says.
+    "udf-history": {"removed": ("removal",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -19700,7 +19713,12 @@ COLUMNS_ADDED_NOTES = {
                  "words searched for, the document or command named; user and key say whose hive and which list "
                  "(RecentDocs keeps a list per extension, each with its own position 0)"),
     "journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
-                "name_taken_by names the file that took this one's name, where deleted_as says it was replaced"),
+                "name_taken_by names the file that took this one's name, where deleted_as says it was replaced; "
+                "names_outside_bin lists the names a recycled file kept outside the bin (hard links), each with when it "
+                "was last seen: such a file was not wholly recycled"),
+    "udf-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                    "removal says in words what removed rests on (a file that went with its folder is inferred from "
+                    "that folder's own removal)"),
     "exif": ("columns_added: columns not asked for, added because a column asked for is read with them: gps_edit_signs "
              "names signs that a photo's GPS position was edited after it was taken (signs, not findings)"),
 }
@@ -25605,10 +25623,13 @@ SEPARATOR_LISTS_FEATURE = "separator-safe-lists"
 JSON_LISTS = {"names": "names_json", "entries": "entries_json", "changes": "changes_json",
               "earlier_names": "earlier_names_json"}
 JSON_LIST_CELLS = frozenset(JSON_LISTS.values())
+# Journal lifecycles' other JSON lists, with no joined cell beside them: cut to whole items too (as text they came out as
+# broken JSON). Only the cut: where reads them as text, as before.
+CUT_LISTS = JSON_LIST_CELLS | {"hard_links", "names_outside_bin"}
 LIKELY_TAG = " [likely its name when deleted]"  # cdexp ops.run_ext_deleted's mark on the likely name
 JBD2_ESCAPED = "; escaped (starts with the jbd2 magic)"  # cdexp ops.run_ext_journal's addition to changes
 LISTS_CUT_NOTE = ("lists_cut names each JSON list cell cut to whole items by max_cell_chars (row: its position on this "
-                  "page; kept of the list's items, the same entries as its joined cell keeps): the cell is still a "
+                  "page; kept of the list's items, the same entries as its joined cell keeps where it has one): the cell is still a "
                   "JSON list; read it whole without max_cell_chars")
 
 
@@ -25675,15 +25696,15 @@ def _listed_entries(row: Any, key: str) -> tuple[list[str], list[str]] | None:
 
 
 def _cut_list(row: dict[str, Any], column: str, most: int) -> tuple[str, int, int] | None:
-    """A JSON list cell (JSON_LIST_CELLS) cut to whole items within `most` characters, still a JSON list: the items its
+    """A JSON list cell (CUT_LISTS) cut to whole items within `most` characters, still a JSON list: the items its
     joined cell's cut keeps (times from that cell's entries where the list gives it back), else the later ones; with
     how many were kept of how many. None where it is no list."""
     items = _json_list(row, column)
     if items is None:
         return None
     texts = [json.dumps(i, separators=(",", ":"), ensure_ascii=False) for i in items]
-    key = next(k for k, c in JSON_LISTS.items() if c == column)
-    listed = _listed_entries(row, key)
+    key = next((k for k, c in JSON_LISTS.items() if c == column), None)
+    listed = _listed_entries(row, key) if key is not None else None
     details = listed[1] if listed is not None else ["" for _ in items]
     kept = _kept_entries([len(t) for t in texts], details, most - 2, row, 1)
     return "[" + ",".join(texts[i] for i in kept) + "]", len(kept), len(items)
@@ -25917,7 +25938,7 @@ def _cut_cells(rows: list[Any], most_given: int | dict[str, int], whole: list[in
                     value, cut = names, cut + (json.loads(names) != json.loads(value))
             elif isinstance(value, str) and len(value) > most and not _keep_cell(key, value):
                 listed = _listed_entries(source, str(key)) if lists is not None and str(key) in JSON_LISTS else None
-                trimmed = _cut_list(source, str(key), most) if lists is not None and str(key) in JSON_LIST_CELLS \
+                trimmed = _cut_list(source, str(key), most) if lists is not None and str(key) in CUT_LISTS \
                     else None
                 if listed is not None:
                     value, cut = _cut_entries(*listed, most, source, value[:most] + CELL_CUT_MARK), cut + 1
