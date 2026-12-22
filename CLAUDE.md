@@ -5191,7 +5191,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (9, part) cdexp_decode_text takes `job_id`, `column` and `piece` (8 or more characters from inside the payload) in place of
     `text`: the one cell of the job's column that holds the piece is read whole (`_encoded_in_job`; two different cells holding
     it are refused, a search that did not read every row says so) and the encoded run around the piece decoded, its start and
-    end given (`encoded`). A run had copied a 1.5 KB payload by hand with a typo. 14 mutants, all killed.
+    end given (`encoded`). A run had copied a 1.5 KB payload by hand with a typo. Automated security review of a8e45e5 (HIGH,
+    MEDIUM), fixed: rows are scrubbed whole under their own columns before any match, and hidden text has no error of its own
+    (a guess had confirmed it piece by piece). 16 mutants, all killed.
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the
@@ -5200,6 +5202,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   times this Windows wrote. In COVERING_EXTRAS and NOT_NARROWING (the same rows). 14 mutants, all killed.
   cdexp bbe12266's notes starting "clock: " on a clock_corrected job (what the correction could not judge) lead it as
   `clock_doubts` (`_clock_doubts`, scrubbed, cut) with CLOCK_DOUBTS_NOTE: an empty clock_note is no proof. 5 mutants, all killed.
+  cdexp 71985680's summary.guest_clock (clock-changes-guest-clock: an inner image's clock against its host's, with the times the
+  offset stands for, or why none) leads the job too (`_guest_clock`, GUEST_CLOCK_NOTE). 5 mutants, all killed.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

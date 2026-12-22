@@ -2456,16 +2456,34 @@ async def test_text_or_the_whole_place_is_given(call, given):
         await call("cdexp_decode_text", as_="base64", **given)
 
 
-async def test_rows_left_unread_are_said_and_a_hidden_source_stays_hidden(call, monkeypatch):
+async def test_rows_left_unread_are_said(call, monkeypatch):
     _payload_job(monkeypatch, [{"m": "aGVsbG8gd29ybGQ="}], endless=True)
     monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 5)
     out = await call("cdexp_decode_text", job_id="1-7", column="m", piece="aGVsbG8g", as_="base64")
     assert out["data"] == "hello world" and out["rows_read"] == 5 and "first 5 rows" in out["rows_read_note"]
     with pytest.raises(Exception, match="not all of the job"):
         await call("cdexp_decode_text", job_id="1-7", column="m", piece="zzzzzzzz", as_="base64")
-    monkeypatch.setattr(srv, "_scrub_cells", lambda row: {k: "[hidden]" for k in row})
-    with pytest.raises(Exception, match="this server hides"):
-        await call("cdexp_decode_text", job_id="1-7", column="m", piece="aGVsbG8g", as_="base64")
+
+
+@pytest.mark.parametrize("rows,column", [
+    ([{"m": "x=aGVsbG8gd29ybGQ= y"}], "m"), ([{"d": '{"k": "aGVsbG8gd29ybGQ="}'}], "d.k"),
+    ([{"d": '{"k": "aGVs\\u0062G8gd29ybGQ="}'}], "d.k")])
+async def test_hidden_text_reads_as_not_there(call, monkeypatch, rows, column):
+    """Automated security review of a8e45e5: a piece of hidden text gets the same answer as a wrong guess."""
+    seen = []
+
+    def scrub(text, column=None):
+        seen.append(column)
+        return text.replace("aGVsbG8gd29ybGQ=", "[hidden]")
+
+    _payload_job(monkeypatch, rows)
+    monkeypatch.setattr(srv, "_cell_scrubber", lambda cells=True: scrub)
+    said = []
+    for piece in ("aGVsbG8g", "zzzzzzzz"):
+        with pytest.raises(Exception, match="holds this piece") as wrong:
+            await call("cdexp_decode_text", job_id="1-7", column=column, piece=piece, as_="base64")
+        said.append(str(wrong.value))
+    assert said[0] == said[1] and set(seen) == {column[0]}  # each string scrubbed by its own column's rule
 
 
 async def test_a_number_cell_holds_no_payload(call, monkeypatch):
@@ -2485,3 +2503,19 @@ def test_clock_doubts_lead_a_corrected_job(monkeypatch):
     assert len(out["clock_doubts"]) == srv.CLOCK_DOUBTS_SHOWN and out["clock_doubts_left_out"] == 2
     assert len(out["clock_doubts"][0]) == srv.CLOCK_VERDICT_CHARS and set(out) <= set(srv.CLOCK_WINDOWS_TOP)
     assert srv._clock_windows("evtx", {"notes": ["2 rows"]}) == srv._clock_windows("evtx", {}) == {}
+
+
+# -- cdexp 71985680: an inner image's clock against its host's ---------------------------------------------------------
+
+def test_the_guest_clock_leads_with_what_it_stands_for(monkeypatch):
+    monkeypatch.setattr(srv, "_scrub_all", lambda text: text.replace("secret", "[hidden]"))
+    raw = {"offset_seconds": -3, "guest_shutdown": "2012-07-12T16:11:45Z", "host_modified": "2012-07-12T16:11:48Z",
+           "host_file": "/secret.vmdk", "from": "2012-07-12T16:03:33Z", "until": "2012-07-12T16:11:45Z",
+           "not_offered": None}
+    out = srv._clock_windows("clock-changes", {"guest_clock": {**raw, "other": "x"}, "verdicts": ["v"]})
+    assert out["guest_clock"] == {**raw, "host_file": "/[hidden].vmdk"} and out["guest_clock_note"] == srv.GUEST_CLOCK_NOTE
+    assert list(out)[:3] == ["guest_clock", "guest_clock_note", "clock_verdicts"]
+    none = srv._clock_windows("clock-changes", {"guest_clock": {**raw, "from": None, "until": None, "not_offered": "a crash"}})
+    assert none["guest_clock"]["not_offered"] == "a crash" and none["guest_clock"]["from"] is None
+    for odd in (None, "x", {}, {**raw, "offset_seconds": True}, {**raw, "offset_seconds": "3"}):
+        assert srv._clock_windows("clock-changes", {"guest_clock": odd}) == {}

@@ -11927,33 +11927,39 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str) -> tup
     """The encoded text around `piece` in the one cell of a done job's column that holds it, and what to say of it."""
     number, values, at = await _job_in(job_id), {}, 0
     deadline, whole = time.monotonic() + JOB_WHERE_SECONDS, False
+    # Automated security review of a8e45e5 (HIGH, MEDIUM): the piece was matched before the scrub, and hidden text had an
+    # error of its own, so guesses could confirm a hidden source piece by piece; and COLUMN.KEY took the wrong column's rule.
+    # Now rows are scrubbed whole, under their own columns, before any match, as where's are: hidden text is not there.
+    scrub, parent = _cell_scrubber(), column.partition(".")[0]
     while at < JOB_ROWS_READ_MAX and len(values) < 2 and time.monotonic() < deadline:
         page, _ = await client.get("jobs", number, "result", params={"offset": at, "limit": RESULT_MAX})
         rows = page.get("rows") or [] if isinstance(page, dict) else []
         if not rows:
             whole = True
             break
+        read = len(rows)
+        if scrub is not None:
+            rows = await asyncio.to_thread(_scrub_cells, rows, scrub)
         for row in rows:
             value = _cell(row, column)
+            if scrub is not None and parent != column:  # decoded from a JSON cell: its escapes can spell a form anew
+                value = _scrub_decoded(value, lambda text: scrub(text, column=parent))
             if isinstance(value, str) and piece in value:
                 values.setdefault(value)
-        at += len(rows)
+        at += read
     if not values:
         raise ToolError(f"no cell of {column!r} read holds this piece, as written (letter case counts), in the {at} "
                         f"row(s) looked through{'' if whole else ', not all of the job: narrow the job'}")
     if len(values) > 1:
         raise ToolError(PIECE_MANY.format(n="at least 2", column=repr(column)))
-    cell = _scrub_cells({column: next(iter(values))})[column]
+    cell = next(iter(values))
     said: dict[str, Any] = {} if whole else {"rows_read": at, "rows_read_note": PIECE_ROWS_LEFT.format(n=at)}
     if as_ not in ENCODED_RUNS:
         return cell, said
     letter, tail = ENCODED_RUNS[as_]
-    start = cell.find(piece)
-    if start < 0:  # the scrub changed that part of the cell
-        raise ToolError("this piece lies in text this server hides (a disk's source): it is not decoded")
     if not re.fullmatch(f"{letter}+{tail}", piece):
         raise ToolError(f"the piece holds characters {as_} does not use: give a piece from inside the payload")
-    first = start
+    first = cell.index(piece)
     while first and re.fullmatch(letter, cell[first - 1]):
         first -= 1
     run = re.compile(f"{letter}*{tail}").match(cell, first).group()
@@ -20713,7 +20719,7 @@ def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
 # time, the clock moved clock_moved_seconds from the one before it) leads the job, read strictly (ISO times, whole
 # seconds), at most CLOCK_WINDOWS_SHOWN; cdexp ace078ff's inferred_windows with no logged change explaining them are
 # counted. Numbers and times only: no source text.
-CLOCK_WINDOWS_TOP = ("checked_times", "checked_times_note", "clock_verdicts", "clock_verdicts_left_out", "affected_windows", "affected_windows_left_out",
+CLOCK_WINDOWS_TOP = ("checked_times", "checked_times_note", "guest_clock", "guest_clock_note", "clock_verdicts", "clock_verdicts_left_out", "affected_windows", "affected_windows_left_out",
                      "unlogged_clock_steps", "unlogged_clock_steps_note", "steps_written_late", "affected_windows_note",
                      "clock_doubts", "clock_doubts_left_out", "clock_doubts_note")
 # cdexp 626b3975 (r1216's 4b, W10 r1 and r2's ask): summary.verdicts, one line per stretch saying how far its times are
@@ -20789,13 +20795,30 @@ def _checked_times(summary: dict[str, Any]) -> dict[str, Any]:
                     "corrected": text["corrected"] if verdict == "corrected" else None, "note": text["note"]})
     return {"checked_times": out, "checked_times_note": CHECKED_TIMES_NOTE}
 
+# cdexp 71985680 (feature clock-changes-guest-clock; round r1224's 4b: guest_clock and clock-changes were reconciled by
+# hand): for an image inside another disk, the guest's clock against the host's and the times that offset stands for.
+GUEST_CLOCK_NOTE = ("guest_clock: how far this image's own clock was from the clock of the machine that held the image "
+                    "(host_file), at its last shutdown: offset_seconds above 0, the guest ran fast. It stands only for "
+                    "guest times between from and until; where not_offered gives a reason it stands for none. It says "
+                    "nothing of other sessions (clock_verdicts does), and the host's clock can itself be wrong")
+
+
+def _guest_clock(summary: dict[str, Any]) -> dict[str, Any]:
+    raw = summary.get("guest_clock")
+    offset = raw.get("offset_seconds") if isinstance(raw, dict) else None
+    if not isinstance(offset, int) or isinstance(offset, bool):
+        return {}
+    text = {k: _scrub_all(raw[k])[:CLOCK_VERDICT_CHARS] if isinstance(raw.get(k), str) else None
+            for k in ("guest_shutdown", "host_modified", "host_file", "from", "until", "not_offered")}
+    return {"guest_clock": {"offset_seconds": offset, **text}, "guest_clock_note": GUEST_CLOCK_NOTE}
+
 
 def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
     if not isinstance(summary, dict):
         return {}
     if analysis != "clock-changes":
         return _clock_doubts(summary)
-    checked = _checked_times(summary)
+    checked = {**_checked_times(summary), **_guest_clock(summary)}
     windows = []
     for w in summary.get("affected_windows") or [] if isinstance(summary.get("affected_windows"), list) else []:
         if not isinstance(w, dict):
