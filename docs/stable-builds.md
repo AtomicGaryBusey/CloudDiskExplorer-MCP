@@ -101,6 +101,13 @@ Not counted: the same commit on x64's Azure Windows 11 VM (build 26200, stock, n
 inherited entries as explicit ones, and a 1 s timing case under load (both fixed on main after the pair, a777ba0 and
 184799b, test-only, verified on the VM); the extra skip was PhotoRec not on cdexp's default path there.
 
+Deployed: macOS (this Mac's own registration, on this session's judgment under the owner's 2026-12-19 instruction):
+both tags good against this repository's release/allowed_signers; no change to uv.lock or pyproject.toml since
+e218a9e; both checkouts clean before and after; the old servers (5) stopped by pid, none left; cdexp-stable at
+04e5a866 (`pip install --no-deps -e .`, pip check clean), mcp-stable at 5c165cc (`uv sync --frozen`); `cdexp doctor`
+exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected on the venv's entry point; server_info cdexp 04e5a866
+(build dirty false) and mcp_server {tag mcp-stable-20261221, commit 5c165cc, dirty false}, carving off.
+
 ### mcp-stable-20261220: e218a9e (named 2026-12-20, tag object 8556d32b)
 
 cdexp: `stable-20261220` (1872f0dbd90b0021406f19a791d419ba85694811, tag object dfe06c61): its progress_phase and the
