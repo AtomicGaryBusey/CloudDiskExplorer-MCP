@@ -77,6 +77,30 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261221: 5c165cc (named 2026-12-21, tag object 11d8f9a0)
+
+cdexp: `stable-20261221` (04e5a866105e8cb5a6f88eb186fc3730483c90d8, tag object 7c28367e). Since mcp-stable-20261220
+(38 commits): round r1223's fixes (renamed_type_changed reading record-sequence references, the mail status leaving
+single-store notes to the first page with stores_with_messages, not_recovered's live bytes by piece offset,
+search_bytes' placements_not_shown, ext_rows_mostly's newest share on the same rows, search_files' modified_after and
+modified_before, drive_type's pointer at usb_volume, find's by_folder pointer), ls joining ext-deleted rows and UDF
+folder names, a diff's into_images offer, search-index's index_files_gone, cdexp_system's programs_against (where cdexp
+declares system-against), execution's recentfilecache, the columns text-logs, ps-history, lnk, pcap and mail bring, and
+cdexp_unlock's at: wording. uv.lock and pyproject.toml unchanged since 4d5836a. **Carving is off in this pair** unless
+the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, cdexp pinned at 04e5a866, the checkout clean at 5c165cc, its own `--basetemp`) | 1 | 7,940 passed, 0 failed, 39 skipped (exit 0) | 7 min 30 s |
+| Windows 11 x64 (the laptop, build 26300, under the Task Scheduler; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 04e5a866, tag verified; basetemp outside the profile; both commits in the report header) | 1 | 7,892 passed, 0 failed, 87 skipped (the same 15 file and reason keys as e218a9e's run), exit 0 | 16 min 37 s |
+| Linux ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+
+Not counted: the same commit on x64's Azure Windows 11 VM (build 26200, stock, non-admin) gave 7,887 passed, 4 failed,
+88 skipped. All four were test environment: three swap-runner probes, where that build's `icacls /inheritance:r` kept
+inherited entries as explicit ones, and a 1 s timing case under load (both fixed on main after the pair, a777ba0 and
+184799b, test-only, verified on the VM); the extra skip was PhotoRec not on cdexp's default path there.
+
 ### mcp-stable-20261220: e218a9e (named 2026-12-20, tag object 8556d32b)
 
 cdexp: `stable-20261220` (1872f0dbd90b0021406f19a791d419ba85694811, tag object dfe06c61): its progress_phase and the
