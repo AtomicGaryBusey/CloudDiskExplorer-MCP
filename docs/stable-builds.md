@@ -92,6 +92,7 @@ in it: f05ca27 (window_counts). **Carving is off in this pair** unless the exami
 | macOS (this Mac, a clean worktree at cf67206, cdexp pinned at 07931d30, its own `--basetemp`; the log was lost when the Mac restarted the same day, so the counts are as noted at the time) | 1 | 8,128 passed, 0 failed, 39 skipped (exit 0) | 7 min 49 s |
 | Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; both commits in the report header; the output kept by x64) | 1 | 8,080 passed, 0 failed, 87 skipped (the skips of fe18a73's run), exit 0 | 11 min 20 s |
 | Linux ARM64 (ZGX; both commits in the report header; cdexp's test checkout) | 2 | 8,121 passed, 0 failed, 46 skipped (the same 46, for the same 13 reasons, as fe18a73's run), exit 0 | 8 min 13 s |
+| Windows 11 ARM64 (RTX; cdexp's test checkout, a basetemp outside the profile; both trees clean after the run) | 2 | 8,083 passed, 0 failed, 84 skipped (the same count, files and reasons as fe18a73's run), exit 0; slower than that run (15 min 53 s), begun minutes after a reboot, the cause not checked | 21 min 2 s |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at 07931d30 (`pip install --no-deps -e .`, `pip check` clean);
