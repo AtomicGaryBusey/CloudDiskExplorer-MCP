@@ -28,10 +28,11 @@ graphical interface of Cloud Disk Explorer has
 ## Known limitations
 
 - **The approval dialog closes after two minutes,** and no answer counts as a refusal. The limit protects your secrets and
-  cannot be changed in the settings today. If it is too short for you, ask the agent to try again, and tell us.
+  cannot be changed in the settings today. If it is too short for you, wait half a minute (no new dialog
+  opens until then), ask the agent to try again, and tell us.
 - **The approval dialog can hold a long text:** what is asked for, and why, in the agent's words.
 - **Large results** come in pages of up to about 40 KB of text, which is a lot to listen to. Ask the agent for a summary,
-  a count or a narrower search.
+  a count or a narrower search. The plain-text form of an analysis can be longer when the agent asks for more at once.
 - **Some tables in the README are long and dense,** above all "Tools" and "cdexp versions".
 
 ## Reporting a barrier
