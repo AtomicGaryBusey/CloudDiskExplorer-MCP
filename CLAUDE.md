@@ -5057,6 +5057,16 @@ before relying on it. When it was created, it matched an independent `ast` count
 - test_tools' at:0 volume_info case (RTX's evening run against cdexp main, 2026-12-20): cdexp c3f4177e gives an at:
   volume's fields listed_partitions_over_it and bytes_under_listed_partitions, so "fields == {}" failed on any platform
   past it. The test allows those two and no file system's field. Test-only; passes at 1872f0db and at ddc132de.
+- **Round r1224 (2026-12-21)** (the deployed pair: mcp-stable-20261221, 5c165cc, with cdexp stable-20261221, 04e5a866,
+  from `cdexp-pin/04e5a866` with its readers, opus-5-5; scored in `~/CloudDiskExplorer-evaldata/scores/r1224/`): asked
+  100% (26 in each run), all 26 at 3/3 for the second round running, unasked 2.5, 0 leaks, 0 invented facts, 3 hash
+  slips (no asked row), next_calls 56 of 66, 38.1 minutes a set. r1223's that helped: renamed_type_changed (DL PC r2 read
+  its where), programs_against (iCloud's uninstall in 3/3 DL PC reports), find's by_folder pointer. Never reached: the
+  ext slack join and the UDF folder names (each run listed the folder before the job ran). Section 4b went to CDE.
+  - (1) into_images_call carried the first diff's hash, and the gate refused it (USB r2, r3 at 172 minutes): where the
+    same diff hashed inside the images would be refused (`_diff_hash_refusal` on the wider options), the call leaves
+    hash and hash_max_size out and its note adds INTO_IMAGES_UNHASHED (hash the changed files with cdexp_hash_files); a
+    refusal check that fails offers it as before. 6 mutants, all killed.
 - x64's tier 1 of 5c165cc on the Azure Windows 11 VM (build 26200, 2026-12-21; 7,887 passed, 4 failed, 88 skipped):
   no server code. (1) `icacls F /inheritance:r` under a parent whose protected DACL lacks the auto-inherited flag
   (Python 3.13's mkdir(mode=0o700) makes such tmp_path parents) keeps the inherited entries as explicit ones on build

@@ -967,3 +967,49 @@ async def test_unlocks_method_says_an_at_volume_is_bitlocker_or_luks_only():
     tools = {t.name: t for t in await srv.mcp.list_tools()}
     method = tools["cdexp_unlock"].input_schema["properties"]["method"]["description"]
     assert "at:OFFSET) unlocks as BitLocker or LUKS only" in method
+
+
+async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monkeypatch):
+    # round r1224, item 1: the offer carried the first diff's hash, and the gate refused it (USB r2, r3)
+    async def declared(feature):
+        return True
+
+    async def sized(disk, volume, given):
+        return (1, 4096, 0)
+
+    asked = []
+
+    async def refusal(disk, volume, options):
+        asked.append(options)
+        return "refused"
+
+    monkeypatch.setattr(srv, "_declared", declared)
+    monkeypatch.setattr(srv, "_images_sized", sized)
+    monkeypatch.setattr(srv, "_diff_hash_refusal", refusal)
+    options = {"other_disk": "b", "other_volume": "2", "hash": True, "hash_max_size": 1000}
+    out = await srv._into_images_offer("a", "1", options)
+    assert out["into_images_call"]["arguments"]["options"] == {"other_disk": "b", "other_volume": "2",
+                                                              "into_images": True}
+    assert out["into_images_note"].endswith(srv.INTO_IMAGES_UNHASHED)
+    assert asked == [{**options, "into_images": True}]  # the hashed form is the one sized
+
+    async def starts(disk, volume, options):
+        return None
+
+    monkeypatch.setattr(srv, "_diff_hash_refusal", starts)
+    out = await srv._into_images_offer("a", "1", options)
+    assert out["into_images_call"]["arguments"]["options"] == {**options, "into_images": True}
+    assert out["into_images_note"] == srv.INTO_IMAGES_NOTE.format(n=2)
+
+    async def fails(disk, volume, options):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(srv, "_diff_hash_refusal", fails)
+    out = await srv._into_images_offer("a", "1", options)
+    assert out["into_images_call"]["arguments"]["options"]["hash"] is True  # not known: offered as it is
+
+    asked.clear()
+    monkeypatch.setattr(srv, "_diff_hash_refusal", refusal)
+    plain = {"other_disk": "b", "other_volume": "2"}
+    out = await srv._into_images_offer("a", "1", plain)
+    assert asked == [] and out["into_images_call"]["arguments"]["options"] == {**plain, "into_images": True}

@@ -17032,6 +17032,9 @@ async def _images_sized(disk: str, volume: str, given: Any) -> tuple[int, int, i
 INTO_IMAGES_NOTE = ("into_images_note: {n} disk image file(s) lie under this diff's sides (cdexp's diff-root): a "
                     "changed image shows as one row; into_images_call runs the same diff with into_images, which "
                     "compares what is inside each image too")
+INTO_IMAGES_UNHASHED = ("; hashed inside the images it would be refused for its cost, so the call leaves hash and "
+                        "hash_max_size out (sizes and times still compare): hash the changed files it lists with "
+                        "cdexp_hash_files")
 
 
 async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) -> dict[str, Any]:
@@ -17047,9 +17050,19 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
     n = sum(c[0] for c in counts if c is not None)
     if not n:
         return {}
-    return {"into_images_note": INTO_IMAGES_NOTE.format(n=n), "into_images_call": {
-        "tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff",
-                                                    "options": {**options, "into_images": True}}}}
+    wider = {**options, "into_images": True}
+    note = INTO_IMAGES_NOTE.format(n=n)
+    # Round r1224, item 1 (USB r2 and r3: the offer, taken, was refused by the hashed diff's gate at 172 minutes): where
+    # the same diff hashed inside the images would be refused, the call leaves hash and hash_max_size out and says so
+    try:
+        refused = options.get("hash") is True and await _diff_hash_refusal(disk, volume, wider) is not None
+    except Exception:  # noqa: BLE001 - not known: offered as it is, and the gate decides when it is called
+        refused = False
+    if refused:
+        wider = {k: v for k, v in wider.items() if k not in ("hash", "hash_max_size")}
+        note += INTO_IMAGES_UNHASHED
+    return {"into_images_note": note, "into_images_call": {
+        "tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff", "options": wider}}}
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
