@@ -1503,3 +1503,26 @@ async def test_a_pcap_pages_common_mac_text_is_given_once(call, monkeypatch):
 def test_nothing_repeated_or_short_is_left_as_it_is(values):
     rows = [{"mac_known_as": v} for v in values] + ["not a row"]
     assert srv._fold_mac(rows) == (rows, {})
+
+
+# -- round r1224, item 9: an exclude meant for /Windows that also drops each user's own Windows folder ----------------
+
+@pytest.mark.parametrize("exclude, swept", [
+    (["*/Windows/*"], ["*/Windows/*"]), (["/x/*", "*/windows/*"], ["*/windows/*"]), (["*Windows*"], ["*Windows*"]),
+    (["/Windows/*"], []), (["*/AppData/*"], []), (["*/Windows/System32/*"], []), ([], []), (None, []), ([5], []),
+])
+def test_an_exclude_that_sweeps_the_profiles_says_so(exclude, swept):
+    srv._remember_options("1-7", {"exclude": exclude} if exclude is not None else {})
+    out = srv._journal_under("journal", "1-7")
+    assert out == ({"exclude_matches_profiles": swept, "exclude_profile_note": srv.EXCLUDE_PROFILE_NOTE} if swept
+                   else {})
+    assert srv._journal_under("text-logs", "1-7") == {}
+
+
+async def test_the_exclude_note_is_on_the_journals_page_beside_the_under_note(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, [{"path": "/a", "name": "a"}], "journal", [])
+    srv._remember_options("1-1", {"lifecycles": True, "under": "/Users/u", "exclude": ["*/Windows/*"]})
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert page["exclude_matches_profiles"] == ["*/Windows/*"] and page["under_note"] == srv.JOURNAL_UNDER_NOTE
+    assert page["exclude_profile_note"] == srv.EXCLUDE_PROFILE_NOTE

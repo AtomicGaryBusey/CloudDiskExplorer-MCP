@@ -5125,6 +5125,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (9, part) A pcap page's commonest `mac_known_as` (shared by two rows or more) is given once as mac_known_as_common,
     its rows marked MAC_COMMON (`_fold_mac`): 36 rows had repeated one 203-character text, 7 KB of pages of 20 to 30 KB
     (HC 3/3). where still reads cdexp's own text. 8 mutants, all killed.
+  - (9, part) A journal job run with an exclude that matches both the system's /Windows and a user's
+    AppData/Local/Microsoft/Windows ("*/Windows/*") names the pattern in `exclude_matches_profiles` with
+    EXCLUDE_PROFILE_NOTE (anchor it: /Windows/*), on its status and pages (`_exclude_sweeps_profiles`; DL PC r2 lost the
+    burn staging folder so). 7 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

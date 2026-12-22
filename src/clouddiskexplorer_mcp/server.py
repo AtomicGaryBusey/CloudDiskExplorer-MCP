@@ -22989,6 +22989,25 @@ JOURNAL_UNDER_NOTE = ("under_note: this job was run with under, so a file's reco
                       "run journal with lifecycles and name (its name, as a pattern) and no under")
 
 
+# Round r1224, item 9 (DL PC r2: "*/Windows/*", meant for the system's folder, left out a user's
+# AppData/Local/Microsoft/Windows too, the burn folder with it, and nothing said so).
+EXCLUDE_PROFILE_NOTE = ("exclude_profile_note: the exclude patterns in exclude_matches_profiles match the system's "
+                        "/Windows and also each user's AppData/Local/Microsoft/Windows (history, burn staging, "
+                        "Explorer's files), so records there are left out of this job: to leave out the system's "
+                        "folder only, anchor the pattern (/Windows/*)")
+_SYSTEM_SAMPLE, _PROFILE_SAMPLE = "/Windows/x", "/Users/user/AppData/Local/Microsoft/Windows/x"
+
+
+def _exclude_sweeps_profiles(options: Any) -> dict[str, Any]:
+    """The job's own exclude patterns that match both the system's Windows folder and a user's own, with the note."""
+    excludes = options.get("exclude") if isinstance(options, dict) else None
+    if not isinstance(excludes, list):
+        return {}
+    both = [x for x in excludes if isinstance(x, str) and all(
+        _name_pattern(x, ascii_case=False).fullmatch(p) for p in (_SYSTEM_SAMPLE, _PROFILE_SAMPLE))]
+    return {"exclude_matches_profiles": both, "exclude_profile_note": EXCLUDE_PROFILE_NOTE} if both else {}
+
+
 def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
     options = _job_options.get(str(job_id)) if analysis == "journal" else None
     # Round r1218, item 5 (W10 r1 and r3): a lifecycle_reason naming FILE_DELETE keeps only lifecycles that end in a
@@ -23000,6 +23019,7 @@ def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
         reasons = [*reasons, *([given] if isinstance(given, str) else given if isinstance(given, list) else [])]
     deleted_only = {"lifecycle_reason_note": LIFECYCLE_DELETE_NOTE} if any(
         isinstance(r, str) and r.upper().removeprefix("USN_REASON_") == "FILE_DELETE" for r in reasons) else {}
+    deleted_only.update(_exclude_sweeps_profiles(options))
     if isinstance(options, dict) and options.get("lifecycles") and options.get("under") not in (None, "", "/"):
         # Round r1216, item 3: all three W10 runs read the note and ran the job again by hand; the call is the job's
         # own options less under (the caller's own, no evidence), where this server knows its disk and volume.
