@@ -91,6 +91,7 @@ in it: f05ca27 (window_counts). **Carving is off in this pair** unless the exami
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at cf67206, cdexp pinned at 07931d30, its own `--basetemp`; the log was lost when the Mac restarted the same day, so the counts are as noted at the time) | 1 | 8,128 passed, 0 failed, 39 skipped (exit 0) | 7 min 49 s |
 | Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; both commits in the report header; the output kept by x64) | 1 | 8,080 passed, 0 failed, 87 skipped (the skips of fe18a73's run), exit 0 | 11 min 20 s |
+| Linux ARM64 (ZGX; both commits in the report header; cdexp's test checkout) | 2 | 8,121 passed, 0 failed, 46 skipped (the same 46, for the same 13 reasons, as fe18a73's run), exit 0 | 8 min 13 s |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at 07931d30 (`pip install --no-deps -e .`, `pip check` clean);
@@ -105,6 +106,11 @@ Deployed: Windows 11 x64 (the laptop, reported by its session): both tags good (
 0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings); `claude mcp get` Connected; server_info cdexp 07931d30 (dirty false) and
 mcp_server {tag mcp-stable-20261222d, commit cf67206, dirty false}; an export of an ext4 fixture's /etc/passwd done, 1 of 1
 file verified, its SHA-256 the same as in earlier deploys.
+
+Deployed: Linux ARM64 (ZGX, reported by its session, after its tier 2): both tags good, both checkouts clean; doctor 25 ok, 0
+missing, 0 warnings; server restarted; server_info cdexp 07931d30 (dirty false) and mcp_server {tag mcp-stable-20261222d,
+commit cf67206, dirty false}, carving off, export root set; an export of an ext4 fixture's /etc, 2 of 2 files verified, SHA-384
+in the provenance equal to a fresh hash.
 
 ### mcp-stable-20261222c: fe18a73 (named 2026-12-22, tag object 5aab380c)
 
