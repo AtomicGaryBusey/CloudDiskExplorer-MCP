@@ -1420,3 +1420,28 @@ async def test_a_job_read_in_part_leaves_the_count_even_alone(monkeypatch):
     out = await srv._unread_jobs()
     assert out == {"partly_read_jobs": 1, "partly_read_jobs_note": srv.PARTLY_READ_JOBS_NOTE}
     assert await srv._unread_jobs(but="1-1") == {}  # the job's own status does not count itself
+
+
+# -- round r1224, item 9: a flagged time's own offsets stay; a regex that does not compile says how to write it -------
+
+def test_an_entry_with_a_flagged_time_keeps_its_own_offsets():
+    same = {"atime": 240, "btime": -240, "mtime": -240}
+    shaped = [{"path": "/a", "utc_offsets": same},
+              {"path": "/b", "utc_offsets": dict(same), "time_flags": {"atime": "accessed before it was created"}},
+              {"path": "/c", "utc_offsets": dict(same), "times": {"btime": {"utc": "x"}, "atime": {"flag": "f"}}},
+              {"path": "/d", "utc_offsets": dict(same), "times": {"atime": {"utc": "x", "flag": None}}},
+              {"path": "/e", "utc_offsets": dict(same), "times": None}]
+    out = srv._fold_offsets(shaped)
+    assert [e["utc_offsets"] for e in out] == [same, same, same, srv.OFFSETS_SAME, srv.OFFSETS_SAME]
+    assert "flagged time keeps its own" in srv.OFFSETS_FOLDED_NOTE
+
+
+async def test_a_regex_that_does_not_compile_says_how_to_match_the_text(call):
+    from conftest import ToolFailed
+    with pytest.raises(ToolFailed) as failed:
+        await call("cdexp_search_files", disk="meta", volume="0", pattern="define('VERSION'", regex=True)
+    assert "unterminated subpattern" in str(failed.value) and srv.REGEX_ERROR_HINT in str(failed.value)
+    assert "\\ before" in srv.REGEX_ERROR_HINT
+    with pytest.raises(srv.ToolError) as plain:  # a literal's own error is not about regular expressions
+        srv._needles("é€", ["latin-1"], False, False, False, False)
+    assert srv.REGEX_ERROR_HINT not in str(plain.value)

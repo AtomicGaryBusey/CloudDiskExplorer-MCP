@@ -2713,7 +2713,8 @@ OFFSETS_SAME = "[the page's common]"  # short, so the fold pays: utc_offsets_fol
 ZONE_FOLDED_NOTE = ("zone_folded counts entries whose zone is this page's zone_common, given there once and left off "
                     "them; an entry with another zone keeps its own")
 OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets are this page's commonest: given whole on "
-                       "the first entry that has them, marked on the others")
+                       "the first entry that has them, marked on the others (an entry with a flagged time keeps its "
+                       "own)")
 
 
 # Round r1221, item 8: the value folded by this call's last _fold_offsets, given once beside the count.
@@ -2759,6 +2760,13 @@ def _fold_writers(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _time_flagged(entry: dict[str, Any]) -> bool:
+    """Whether an entry, as shaped for a page, shows a time that cdexp flags (time_flags, or a flag inside times)."""
+    times = entry.get("times")
+    return bool(entry.get("time_flags")) or isinstance(times, dict) and any(
+        isinstance(t, dict) and t.get("flag") for t in times.values())
+
+
 def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # Round r1220, item 2 (USB 3/3: the first entry's offsets were a minority, so 4 of 131 folded): the value folded is
     # the page's commonest, given whole on the first entry that has it.
@@ -2773,7 +2781,8 @@ def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for entry in shaped:
         value = entry.get("utc_offsets") if isinstance(entry, dict) else None
         if isinstance(value, dict) and value and json.dumps(value, sort_keys=True) == common:
-            if seen and len(common) > len(OFFSETS_SAME):
+            # Round r1224, item 9 (USB r2: the fold hid which writer's offset a flagged time has): its offsets stay.
+            if seen and len(common) > len(OFFSETS_SAME) and not _time_flagged(entry):
                 entry = {**entry, "utc_offsets": OFFSETS_SAME}
             seen = True
         out.append(entry)
@@ -9062,6 +9071,11 @@ def _hex_pattern(pattern: str | list[str], regex: bool,
     return [one(t, f"pattern[{i}] ") for i, t in enumerate(pattern)], ["latin-1"], True
 
 
+REGEX_ERROR_HINT = ("; with regex the pattern is a Python regular expression, where ( ) [ ] { } . * + ? ^ $ | and \\ "
+                    "have a meaning of their own: put \\ before one to match it as itself, or leave regex out to search "
+                    "for the text as written")
+
+
 def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensitive: bool, regex: bool,
              multiline: bool, dotall: bool) -> tuple[list[str], list[textutil.Needle]]:
     """The encodings searched (the default: both for a literal, UTF-8 for a regex) and their compiled patterns: for a
@@ -9072,7 +9086,9 @@ def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensiti
     try:
         return encodings, textutil.needles(pattern, list(dict.fromkeys(encodings)), case_sensitive, regex, multiline,
                                            dotall)
-    except (ValueError, re.error) as exc:
+    except re.error as exc:  # round r1224, item 9 (Linux r3: "define('VERSION'" as a regex, its "(" not escaped)
+        raise ToolError(f"bad pattern: {exc}{REGEX_ERROR_HINT}") from None
+    except ValueError as exc:
         raise ToolError(f"bad pattern: {exc}") from None
 
 

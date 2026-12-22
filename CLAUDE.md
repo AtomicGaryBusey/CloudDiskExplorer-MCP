@@ -5113,6 +5113,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     list, nor cdexp_flagged's own check). They are not read: cdexp_flagged's unread still lists each with why
     (`typed_installs_given`), and cdexp_clear_jobs still counts them. 14 mutants, all killed. Checked: unread_jobs
     already rides on job tools only. Not done: flagged_since after a job that ended past the last cdexp_flagged call.
+  - (9, part) An entry with a flagged time (time_flags, or a flag inside times) keeps its own utc_offsets when a page
+    folds them (`_time_flagged`; USB r2: the fold hid that macOS wrote the flagged atime; in the round's pages at most 5
+    of 147 entries are flagged, so it costs little). A regex that does not compile, in the three search tools, says it is a
+    Python regular expression, that ( and its like need a backslash, and to leave regex out for text as written
+    (REGEX_ERROR_HINT; Linux r3). 6 mutants, all killed.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file
