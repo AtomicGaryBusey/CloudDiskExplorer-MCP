@@ -36,7 +36,7 @@ body:
     attributes:
       label: Can cdexp's command line or GUI do it today?
       options:
-        - Yes
+        - "Yes"
         - No (it may need a change in Cloud Disk Explorer first)
         - I do not know
     validations:
