@@ -90,7 +90,7 @@ in it: f05ca27 (window_counts). **Carving is off in this pair** unless the exami
 | Platform | Tier | Result | Time |
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at cf67206, cdexp pinned at 07931d30, its own `--basetemp`; the log was lost when the Mac restarted the same day, so the counts are as noted at the time) | 1 | 8,128 passed, 0 failed, 39 skipped (exit 0) | 7 min 49 s |
-| Windows 11 x64 (x64's Azure VM; the result relayed by Cloud Disk Explorer (Mac), the output kept by x64) | 1 | 8,080 passed, 0 failed, 87 skipped (the skips of fe18a73's run), exit 0 | 11 min 20 s |
+| Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; both commits in the report header; the output kept by x64) | 1 | 8,080 passed, 0 failed, 87 skipped (the skips of fe18a73's run), exit 0 | 11 min 20 s |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at 07931d30 (`pip install --no-deps -e .`, `pip check` clean);
@@ -100,6 +100,11 @@ the venv's entry point; server_info cdexp 07931d30 (dirty false) and mcp_server 
 dirty false}, carving off. Only this session's own server was stopped (by pid); five servers of other sessions, none with a
 cdexp running, keep the older server code until each session restarts or reconnects. Rollback: mcp-stable-20261222c with
 stable-20261222b.
+
+Deployed: Windows 11 x64 (the laptop, reported by its session): both tags good (objects 5f546142 and 13c97ab9); doctor exit
+0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings); `claude mcp get` Connected; server_info cdexp 07931d30 (dirty false) and
+mcp_server {tag mcp-stable-20261222d, commit cf67206, dirty false}; an export of an ext4 fixture's /etc/passwd done, 1 of 1
+file verified, its SHA-256 the same as in earlier deploys.
 
 ### mcp-stable-20261222c: fe18a73 (named 2026-12-22, tag object 5aab380c)
 
