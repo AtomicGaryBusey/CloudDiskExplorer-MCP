@@ -3243,6 +3243,7 @@ SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     # Round r1216, item 1: launched's default columns leave sources out, and a run read a program's evidence as one
     # artifact's; a page leaving it out now names it.
     "launched": ("sources",),
+    "evtx": ("linked_logon",),  # cdexp 51107d05: null but on a 4624 that is one of two records of one logon
 }
 SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "google-drive": lambda row: row.get("event") == "cloud entry",
@@ -3252,6 +3253,21 @@ SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
 # cdexp 0e82da9: pcap's summary has a note naming each request that carries a body (matched only, never echoed).
 PCAP_BODIES_MARK = "request(s) carry a body"
 PCAP_BODIES_POINTER = "; the summary's notes (on the first page) name each request that carries a body"
+
+
+# cdexp 51107d05 (feature evtx-linked-logon; round r1224's ask): Windows logs a 4624 for each of a logon's two sessions,
+# one elevated and one not, so a count of 4624 rows counts such a logon twice.
+LINKED_LOGONS_WHY = ("a 4624 with linked_logon is one of two records of one logon (Windows can give a logon two "
+                     "sessions, one elevated and one not, and logs each): count each such pair as one logon")
+
+
+def _linked_logons(rows: Any) -> dict[str, Any]:
+    """linked_logon_rows and its note for a count of rows, where some are one of two records of one logon."""
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows <= 0:
+        return {}
+    return {"linked_logon_rows": rows,
+            "linked_logon_note": "linked_logon_rows of the rows counted here have linked_logon: " + LINKED_LOGONS_WHY
+                                 + ". A filter can keep one record of a pair and leave the other out"}
 
 
 def _substance_empty(value: Any) -> bool:
@@ -3280,7 +3296,8 @@ def _substance_left_out(analysis: Any, known: set[Any], columns: list[str], show
                                         "recorded (a body, a text, an exchange's content): add "
                                         + " and ".join(f'"{c}"' for c in counts) + " to columns to read it"
                                         + (PCAP_BODIES_POINTER if analysis == "pcap" and "http" in counts
-                                           and _notes_have(summary, PCAP_BODIES_MARK) else ""))}
+                                           and _notes_have(summary, PCAP_BODIES_MARK) else "")
+                                        + ("; " + LINKED_LOGONS_WHY if analysis == "evtx" else ""))}
 
 
 # Complete-lists runs (2026-11-04), item 14: in 3 of 3 runs on the Linux server, text-logs pages read with the agent's
@@ -19948,7 +19965,9 @@ EVTX_LOGONS_SENTENCE = ("With cdexp b4b950b+ (evtx-decoded-logons), decoded also
                         "type 0 (SYSTEM's at startup) is given as a number; where " + json.dumps(LOGONS_WHERE)
                         + " reads them. From cdexp 9b2db1d5 those five also fill columns account (DOMAIN\\user: "
                         "logged on, off or failed; 4648's whose credentials were used), logon_type and logon_address, "
-                        "empty for other events: filter on account with where, not on decoded's text. On XP it also gives W32Time 35 (the time source the clock was set from, with this "
+                        "empty for other events: filter on account with where, not on decoded's text. From cdexp 51107d05 "
+                        "(evtx-linked-logon) linked_logon names, on a 4624, the other record of the same logon; summary."
+                        "linked_logons counts them: count each pair as one logon. On XP it also gives W32Time 35 (the time source the clock was set from, with this "
                         "machine's and the server's addresses where the text has them), Workstation 3260 (the "
                         "workgroup or domain joined) and EventLog 6011 (the computer's old and new names)")
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
@@ -24746,6 +24765,8 @@ async def cdexp_job_results(
         counted = _repeated_counts(total, *(n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
                                             for n in (summary.get(k) for k in ("repeated_lines", "repeated_events"))
                                             )) if isinstance(summary, dict) and isinstance(total, int) else {}
+        if page.get("analysis") == "evtx" and isinstance(page.get("summary"), dict):
+            counted |= _linked_logons(page["summary"].get("linked_logons"))
         return {**failures, "analysis": page.get("analysis"), "total": total, "matched": total, **counted,
                 **_ignored(ignored)}
     else:
@@ -25519,7 +25540,9 @@ CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "ea
                              # cdexp after 1872f0db: a flow MAC named as a remembered network's
                              "mac_known_as",
                              # cdexp after 1872f0db: which of a recovered message's fields came from the index
-                             "filled_from_index"})
+                             "filled_from_index",
+                             # cdexp 51107d05: evtx's other record of the same logon, and what says so (likely, or named)
+                             "linked_logon"})
 CELL_NOTE_ENDS = ("_note", "_notes")
 
 
@@ -26256,6 +26279,7 @@ class _Matched:
         # cdexp 8447789: text-logs' repeated, N on a syslog "message repeated N times" line, which stands for N more
         # of the message: the matching rows that are such lines, and the events they stand for.
         self.repeated_lines, self.repeated_events = 0, 0
+        self.linked_logons = 0  # cdexp 51107d05: matching rows that are one of two records of one logon
 
     def _get(self, row: Any, key: str) -> Any:
         cell = _cell(row, key)
@@ -26375,6 +26399,8 @@ class _Matched:
                 if isinstance(repeated, int) and not isinstance(repeated, bool) and repeated > 0:
                     self.repeated_lines += 1
                     self.repeated_events += repeated
+                if isinstance(row, dict) and isinstance(row.get("linked_logon"), str):
+                    self.linked_logons += 1
                 if self.distinct is not None:
                     self._tally(row)
                 elif self.first <= self.count < self.last:
@@ -26385,6 +26411,7 @@ class _Matched:
     def report(self) -> dict[str, Any]:
         """The where diagnostics: where_note and its columns, and dropped_null, when they apply."""
         out: dict[str, Any] = _repeated_counts(self.count, self.repeated_lines, self.repeated_events)
+        out |= _linked_logons(self.linked_logons)
         inside = sorted(k for k, found in self.inside.items() if found and k not in self.whole_hit)
         if inside:
             out["where_whole_value_columns"] = inside

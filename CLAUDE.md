@@ -5179,6 +5179,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   from deleted_as. Found with it: max_cell_chars cut lifecycles' hard_links (and would have cut names_outside_bin) as text,
   giving broken JSON; both are cut to whole items now (CUT_LISTS, with lists_cut), and where still reads them as text.
   7 mutants, all killed.
+- **evtx: the two records of one logon (cdexp 51107d05, feature evtx-linked-logon; after stable-20261222; output only).**
+  Windows logs a 4624 for each of a logon's two sessions, so counts of 4624 rows counted such logons twice. `linked_logon`
+  is never cut and is evtx's SUBSTANCE_COLUMNS entry; every where, count_only or distinct over rows with it gives
+  linked_logon_rows and its note (count a pair as one logon; no corrected number, since a filter can keep one record of a
+  pair), and a whole count_only takes summary.linked_logons. In r1224's reports a search found no doubled count (they give
+  SAM's counts, or each logon's time once); earlier rounds were not checked.
+  9 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

@@ -1944,3 +1944,40 @@ async def test_a_prefetch_count_that_fails_offers_nothing(monkeypatch):
     monkeypatch.setattr(srv, "_prefetch_files", files)
     monkeypatch.setattr(srv, "_features", features)
     assert await srv._many_prefetch("pc", "2", [{"product": "p"}]) is False
+
+
+# -- cdexp 51107d05 (round r1224's ask): the two records of one logon --------------------------------------------------
+
+LOGONS = [{"event_id": 4624, "account": "PC\\a", "record": 1, "linked_logon": "logon ID 0x2, record 2 (likely: the next)"},
+          {"event_id": 4624, "account": "PC\\a", "record": 2, "linked_logon": "logon ID 0x1, record 1 (likely: the next)"},
+          {"event_id": 4624, "account": "PC\\b", "record": 3, "linked_logon": None},
+          {"event_id": 4634, "account": "PC\\a", "record": 4, "linked_logon": None}]
+
+
+async def test_a_count_of_logons_says_which_rows_are_one_logon_twice(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, LOGONS, "evtx", ["evtx"], summary={"linked_logons": 2, "notes": []})
+    out = await call("cdexp_job_results", job_id="1-1", where={"event_id": 4624}, count_only=True)
+    assert (out["matched"], out["linked_logon_rows"]) == (3, 2) and srv.LINKED_LOGONS_WHY in out["linked_logon_note"]
+    out = await call("cdexp_job_results", job_id="1-1", distinct="account")
+    assert out["linked_logon_rows"] == 2
+    out = await call("cdexp_job_results", job_id="1-1", where={"record": 1})  # a filter that keeps one of the pair
+    assert (out["matched"], out["linked_logon_rows"]) == (1, 1)
+    out = await call("cdexp_job_results", job_id="1-1", where={"account": "PC\\b"}, count_only=True)
+    assert out["matched"] == 1 and "linked_logon_rows" not in out
+    out = await call("cdexp_job_results", job_id="1-1", count_only=True)  # the whole job: cdexp's own count
+    assert (out["matched"], out["linked_logon_rows"]) == (4, 2)
+    for given in (0, True, None, "2"):
+        _job(monkeypatch, LOGONS, "evtx", ["evtx"], summary={"linked_logons": given, "notes": []})
+        assert "linked_logon_rows" not in await call("cdexp_job_results", job_id="1-1", count_only=True)
+
+
+async def test_a_page_without_linked_logon_names_the_rows_that_have_it(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, LOGONS, "evtx", ["evtx"])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["record", "account"])
+    assert page["substance_left_out"] == {"linked_logon": 2}
+    assert srv.LINKED_LOGONS_WHY in page["substance_left_out_note"]
+    page = await call("cdexp_job_results", job_id="1-1", columns=["record", "linked_logon"], max_cell_chars=16)
+    assert "substance_left_out" not in page and page["rows"][0]["linked_logon"] == LOGONS[0]["linked_logon"]  # never cut
+    assert "evtx-linked-logon" in srv.EVTX_IDS_NOTE
