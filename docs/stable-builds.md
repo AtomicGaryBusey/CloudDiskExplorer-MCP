@@ -103,6 +103,11 @@ mcp-stable-20261222c, commit fe18a73, dirty false}, carving off. Only this sessi
 servers of other sessions, none with a cdexp running, keep the older server code until each session restarts or reconnects.
 Rollback: mcp-stable-20261222b with stable-20261222 (without the security fix).
 
+Deployed: Windows 11 x64 (the laptop, reported by its session): both tags good (objects 5aab380c and 6144b772); doctor exit
+0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings); `claude mcp get` Connected; server_info cdexp 22463b8b (dirty false) and
+mcp_server {tag mcp-stable-20261222c, commit fe18a73, dirty false}; an export of an ext4 fixture's /etc/passwd done, 1 of 1
+file verified, its SHA-256 the same as in earlier deploys.
+
 ### mcp-stable-20261222b: a77e768 (named 2026-12-22, tag object 530d7241)
 
 cdexp: `stable-20261222` (8ea58ddc97406ce23079206113b04cb7fd472f8a, tag object ebe2502b). Mind the names: this pair's
