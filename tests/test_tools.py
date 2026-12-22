@@ -2723,7 +2723,9 @@ async def test_times_show_both_clocks_where_the_raw_one_misleads(call, indexed_n
     ntfs = (await call("cdexp_ls", disk="ntfs", volume="0"))["entries"]
     assert not any("times" in e for e in ntfs)  # UTC recorded: the summary stays small
     assert "times" in (await call("cdexp_ls", disk="ntfs", volume="0", full=True))["entries"][0]
-    assert (await call("cdexp_zone", disk="fat", volume="0"))["zone"] is None
+    none = await call("cdexp_zone", disk="fat", volume="0")
+    assert none["zone"] is None and none["zone_none_note"] == srv.ZONE_NONE_NOTE  # round r1224, item 9
+    assert "cdexp_match_hashes" in srv.ZONE_NONE_NOTE and "time_offset" in srv.ZONE_NONE_NOTE
 
     async def old():
         return ["raw-read"]

@@ -1060,3 +1060,21 @@ async def test_newest_top_is_left_out_where_the_value_leads_or_the_scrub_would_c
     out = await srv._row_counts("1-44", "ext-deleted", rows + attack, 35)
     assert out["ext_rows_mostly"]["uid"]["newest_top"]["value"] == "107"
     assert "newest_top" not in out["ext_rows_mostly"]["parent_dir"]  # evidence the scrub would change: left out
+
+
+async def test_a_zone_of_record_gets_no_none_note(monkeypatch):
+    # round r1224, item 9: the pointer is for a volume with no zone only
+    async def require(*_a):
+        return None
+
+    answers = {"zone": {"zone": "America/Chicago", "source": "examiner"}}
+
+    async def get(*parts, **_kw):
+        return answers["zone"], {}
+
+    monkeypatch.setattr(srv, "_require", require)
+    monkeypatch.setattr(srv.client, "get", get)
+    zone = srv.cdexp_zone.fn if hasattr(srv.cdexp_zone, "fn") else srv.cdexp_zone
+    assert "zone_none_note" not in await zone("d", "0")
+    answers["zone"] = {"zone": None}
+    assert (await zone("d", "0"))["zone_none_note"] == srv.ZONE_NONE_NOTE

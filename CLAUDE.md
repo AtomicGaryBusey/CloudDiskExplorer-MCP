@@ -5078,6 +5078,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     where it is another (`newest_top`: value, rows, of; counted on the same rows; left out where the cell scrub would
     change it): Linux 3/3 were told uid 33 and found the window's uid 107 by trial. 4 mutants, all killed. Not done: the
     shares over a where's rows, and a ready uid call.
+  - (9, part) cdexp_zone with no zone of record gives `zone_none_note` (ZONE_NONE_NOTE: cdexp_timezone, then
+    cdexp_match_hashes' time_offset over a disk whose zone is known), as cdexp_timezone's none-found note does (DL r3
+    item 7). 2 mutants, both killed after one got a case. Not changed, decided: item 7's count_only with owners stays
+    left aside in `ignored` (refusing it had made agents send the call again, the complete-lists runs' item 11).
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

@@ -11925,7 +11925,16 @@ async def cdexp_zone(disk: Disk, volume: Volume) -> dict[str, Any]:
     with `cdexp zone`; the timeline analysis converts with it too."""
     await _require("times-local", "0af98af")
     data, _ = await client.get("disks", disk, "volumes", volume, "zone")
-    return {"_untrusted": UNTRUSTED, **data}
+    out = {"_untrusted": UNTRUSTED, **data}
+    if isinstance(data, dict) and "zone" in data and data["zone"] is None:  # round r1224, item 9 (DL r3 item 7)
+        out["zone_none_note"] = ZONE_NONE_NOTE
+    return out
+
+
+ZONE_NONE_NOTE = ("no zone of record: a FAT or exFAT wall-clock time has no UTC here. cdexp_timezone reads the "
+                  "volume's own zone settings; failing them, the same file on a disk whose zone is known (equal "
+                  "hashes) gives the offset: cdexp_match_hashes over both disks' hashed jobs gives time_offset, the "
+                  "minutes between their times, where most matching files agree")
 
 
 # -- the examiner's case record: notes and bookmarks (cdexp cf346834, feature case-notes) ---------------------------------
