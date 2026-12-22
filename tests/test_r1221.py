@@ -2519,3 +2519,39 @@ def test_the_guest_clock_leads_with_what_it_stands_for(monkeypatch):
     assert none["guest_clock"]["not_offered"] == "a crash" and none["guest_clock"]["from"] is None
     for odd in (None, "x", {}, {**raw, "offset_seconds": True}, {**raw, "offset_seconds": "3"}):
         assert srv._clock_windows("clock-changes", {"guest_clock": odd}) == {}
+
+
+# -- round r1224, item 5: whose deletions fill a time range ------------------------------------------------------------
+
+def _deleted(n, uids=(33, 107), dirs=("/a", "/b"), hour=3):
+    return [{"deleted": f"2016-04-0{hour}T00:{i:02d}:00Z", "uid": uids[i % len(uids)],
+             "parent_dir": dirs[i % len(dirs)]} for i in range(n)]
+
+
+async def test_a_window_of_deletions_offers_its_counts(call, monkeypatch):
+    from test_round26 import _job as job26
+    from test_round27 import FsVolume
+    keys = ["deleted", "uid", "parent_dir"]
+    job26(monkeypatch, _deleted(30) + _deleted(30, uids=(1,), hour=9), "ext-deleted", keys, FsVolume("ext4"))
+    where = {"deleted": {"lt": "2016-04-05T00:00:00Z"}}
+    out = await call("cdexp_job_results", job_id="1-1", where=where, limit=5, columns=["deleted"])
+    assert [c["arguments"] for c in out["window_counts"]] == [
+        {"job_id": "1-1", "where": where, "distinct": "uid"}, {"job_id": "1-1", "where": where, "distinct": "parent_dir"}]
+    assert out["window_counts_note"] == srv.WINDOW_COUNTS_NOTE
+    counted = await call("cdexp_job_results", **out["window_counts"][0]["arguments"])
+    assert {v["value"]: v["count"] for v in counted["distinct"]["values"]} == {33: 15, 107: 15}
+    assert "window_counts" not in await call("cdexp_job_results", job_id="1-1", where=where, limit=5, offset=5)
+    assert "window_counts" not in await call("cdexp_job_results", job_id="1-1", where={"uid": {"eq": 33}}, limit=5)
+
+
+@pytest.mark.parametrize("asked,matched,rows,rows_from,columns", [
+    ({"where": {"deleted": "x"}}, 20, _deleted(4), 0, ["uid", "parent_dir"]), ({"where": {"deleted": "x"}}, 19, _deleted(4), 0, []),
+    ({"where": {"deleted": "x"}}, None, _deleted(4), 0, []), ({"where": None}, 50, _deleted(4), 0, []),
+    ({"where": {"kind": "file"}}, 50, _deleted(4), 0, []),
+    ({"where": {"deleted": "x", "uid": 5}}, 50, _deleted(4), 7, ["parent_dir"]),
+    ({"where": {"deleted": "x"}}, 50, _deleted(4, uids=(1,)), 0, ["parent_dir"]),
+    ({"where": {"deleted": "x"}}, 50, _deleted(4, uids=(1,), dirs=("/a",)), 0, [])])
+def test_window_counts_only_where_they_would_say_something(asked, matched, rows, rows_from, columns):
+    out = srv._window_counts("1-1", asked, matched, rows, rows_from)
+    assert [c["arguments"]["distinct"] for c in out.get("window_counts", [])] == columns
+    assert all(c["arguments"].get("rows_from", 0) == rows_from for c in out.get("window_counts", []))

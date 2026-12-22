@@ -23103,7 +23103,28 @@ EXT_DOMINANT_NOTE = ("ext_rows_mostly: one owner (uid; root is never named) or o
                      "where that share is small, the recent deletions are someone else's, and newest_top names "
                      "the value that leads them. Run ext-deleted again with "
                      "exclude (that folder, as a pattern) to leave its inodes out, with uid (the other owners' IDs) to "
-                     "keep only theirs, or with after and before for a time range")
+                     "keep only theirs, or with after and before for a time range. cdexp_job_results with a where on deleted "
+                     "and distinct uid counts each owner's rows in a time range, with no new run")
+
+
+# Round r1224, item 5 (Linux 3/3 read a window of deletions row by row to find whose they were): a where on deleted
+# over an ext-deleted job, of WINDOW_ROWS_MIN matches or more by more than one owner or in more than one folder, names the
+# counts distinct already gives: the same where, by uid and by parent_dir. No evidence in the calls.
+WINDOW_ROWS_MIN = 20
+WINDOW_COUNTS_NOTE = ("window_counts: this where's matches counted by each owner (uid) and by each folder (parent_dir), "
+                      "the most first, with no rows: run these before paging, to see whose deletions fill this time "
+                      "range; then add uid or parent_dir to the where to read one's rows")
+
+
+def _window_counts(job_id: Any, asked: dict[str, Any], matched: Any, rows: list[Any], rows_from: int) -> dict[str, Any]:
+    where = asked.get("where")
+    if not isinstance(where, dict) or "deleted" not in where or not isinstance(matched, int) or matched < WINDOW_ROWS_MIN:
+        return {}
+    calls = [{"tool": "cdexp_job_results", "arguments": {"job_id": str(job_id), "where": where, "distinct": column,
+                                                         **({"rows_from": rows_from} if rows_from else {})}}
+             for column in ("uid", "parent_dir")
+             if column not in where and len({str(r.get(column)) for r in rows if isinstance(r, dict)}) > 1]
+    return {"window_counts": calls, "window_counts_note": WINDOW_COUNTS_NOTE} if calls else {}
 
 
 def _ext_shares(rows: list[Any]) -> dict[str, Any]:
@@ -25221,6 +25242,8 @@ async def cdexp_job_results(
     if page.get("analysis") == "browser-history":  # round r1203, item 5
         extra.update(await _search_once_call(job_id, shown, known))
         extra.update(await _visits_once_call(job_id, whole[:len(shown)]))  # round r1217, item 2
+    if page.get("analysis") == "ext-deleted" and offset == 0:  # round r1224, item 5
+        extra.update(_window_counts(job_id, asked, extra.get("matched"), shown, rows_from))
     if page.get("analysis") == "text-logs":  # round r1212, item 11: the whole rows (columns may leave keys out)
         extra.update(await _collapse_call(job_id, whole[:len(shown)]))
     if page.get("analysis") == "ext-deleted" and offset == 0 and where is None:  # round r1216, item 4

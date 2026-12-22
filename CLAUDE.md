@@ -5194,6 +5194,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     end given (`encoded`). A run had copied a 1.5 KB payload by hand with a typo. Automated security review of a8e45e5 (HIGH,
     MEDIUM), fixed: rows are scrubbed whole under their own columns before any match, and hidden text has no error of its own
     (a guess had confirmed it piece by piece). 16 mutants, all killed.
+  - (5, the rest) A where on `deleted` over an ext-deleted job, of 20 matches or more by several owners or folders, gives
+    `window_counts` on its first page: the same where with distinct uid and parent_dir (`_window_counts`, WINDOW_COUNTS_NOTE);
+    EXT_DOMINANT_NOTE names it. No share is computed anew: distinct already counts them. 8 mutants, all killed. (cdexp_owner's
+    one bad offset failing all, item 9, is fixed in cdexp 22463b8b: each gets its own row.)
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the
