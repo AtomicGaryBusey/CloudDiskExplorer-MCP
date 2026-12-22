@@ -5134,7 +5134,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     * more (1.4 s at seven, on a 50-character path), on the event loop. `_glob_source` makes each piece between two *s
     atomic and joins runs of *; `_name_pattern` and `_exclude_test` both use it. Equal to the old regex on 40,000 seeded
     cases; the hang tests run in a child with a time limit. The journal's names go through fnmatch, whose own regexes
-    are atomic. cdexp has the same construct in three places (told). 8 mutants, all killed.
+    are atomic. cdexp had the same construct in three places (fixed in bdef9869, after
+    the dda88887 candidate). 8 mutants, all killed. For a cdexp before it, a pattern of more than WILDCARDS_MAX (5) *s is
+    refused before cdexp is asked (`_wildcards_ok`: find's and search_files' name and exclude, a journal's and a diff's
+    exclude); 455 evaluation runs and this server's own patterns have at most 4. It lowers the worst case and does not
+    remove it: five crafted *s can still be slow over many paths there. grep's and yara's go through fnmatch. 8 mutants, all
+    killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

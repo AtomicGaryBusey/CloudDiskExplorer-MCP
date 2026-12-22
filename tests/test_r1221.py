@@ -1556,3 +1556,44 @@ def test_a_pattern_of_many_wildcards_ends_at_once(pattern):
             "print(s._name_pattern(p).fullmatch(t), s._exclude_test(p)(t), s._exclude_sweeps_profiles({'exclude': [p]}))")
     done = subprocess.run([sys.executable, "-c", code, pattern], capture_output=True, text=True, timeout=30)
     assert done.stdout.strip() == "None False {}", done.stderr[-500:]
+
+
+# -- a cdexp before bdef9869 hangs on a pattern of many *: refused before it is asked --------------------------------
+
+
+
+async def test_a_pattern_of_too_many_wildcards_never_reaches_cdexp(call, monkeypatch):
+    most, many = "*a*b*c*d*", "*a*b*c*d*e*"
+    assert (most.count("*"), many.count("*")) == (srv.WILDCARDS_MAX, srv.WILDCARDS_MAX + 1)
+    from conftest import ToolFailed
+    asked = []
+    real = srv.client.get
+
+    async def get(*path, **kw):
+        asked.append((path, str(kw.get("params"))))
+        return await real(*path, **kw)
+
+    async def post(*path, **kw):
+        raise AssertionError("a job was asked for")
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    calls = [("cdexp_find", {"pattern": many}), ("cdexp_find", {"exclude": many}),
+             ("cdexp_find", {"exclude": ["/x/*", many]}),
+             ("cdexp_search_files", {"pattern": "text", "name": many}),
+             ("cdexp_search_files", {"pattern": "text", "exclude": many}),
+             ("cdexp_run_analysis", {"kind": "journal", "options": {"exclude": [many]}}),
+             ("cdexp_run_analysis", {"kind": "diff", "options": {"other_disk": "ntfs", "other_volume": "0",
+                                                                  "exclude": ["/x/*", many]}})]
+    for tool, args in calls:
+        with pytest.raises(ToolFailed, match=r"at most 5 \* in one pattern \(given 6\)"):
+            await call(tool, disk="ntfs", volume="0", **args)
+    assert not any("find" in str(path) or many in params for path, params in asked)
+    for ok in (most, "*?*"):
+        srv._wildcards_ok(ok, "x")
+        assert srv._excludes([ok]) == [ok]
+
+
+def test_this_servers_own_patterns_are_within_the_limit():
+    own = [*srv.WINDOWS_NOISE, *srv.WINDOWS_DIFF_EXCLUDE, *srv.NTFS_METADATA_EXCLUDE, srv.DEFENDER_STORE_EXCLUDE]
+    srv._wildcards_ok(own, "own")
+    assert max(p.count("*") for p in own) == 4

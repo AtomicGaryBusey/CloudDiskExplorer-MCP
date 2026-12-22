@@ -6492,11 +6492,29 @@ Excludes = Annotated[str | list[str], Field(description=(
     "30413110+, find-excludes)"))]
 
 
+# cdexp before bdef9869 matches find's and journal's (and so diff's) wildcard patterns with a regex that takes about ten
+# times as long with every * more, for each path it does not match (measured there: 0.05 s for a path at four
+# repeats, 5.2 s at six).
+# No pattern in 455 evaluation runs, nor any of this server's own, had more than four. Every * counts, those of a run
+# too: cdexp's cost is by each.
+WILDCARDS_MAX = 5
+
+
+def _wildcards_ok(patterns: Any, where: str) -> None:
+    """Refuse a pattern with more than WILDCARDS_MAX *s, before cdexp is asked."""
+    for pattern in [patterns] if isinstance(patterns, str) else patterns:
+        if pattern.count("*") > WILDCARDS_MAX:
+            raise ToolError(f"{where}: at most {WILDCARDS_MAX} * in one pattern (given {pattern.count('*')}): many of "
+                            "them make matching very slow. Leave out the * that add nothing (one * already crosses /), "
+                            "or give the longest part of the name between two *")
+
+
 def _excludes(exclude: str | list[str]) -> list[str]:
     """The exclude patterns given, each stripped, blank ones left out; more than EXCLUDES_MAX refused."""
     patterns = [p.strip() for p in ([exclude] if isinstance(exclude, str) else exclude) if p.strip()]
     if len(patterns) > EXCLUDES_MAX:
         raise ToolError(f"exclude: at most {EXCLUDES_MAX} patterns (given {len(patterns)})")
+    _wildcards_ok(patterns, "exclude")
     return patterns
 
 
@@ -6508,6 +6526,7 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
     can, else here after it. The rows (sorted by path), whether cdexp's limit cut them off, and which it was. notes,
     when given, gets cdexp's X-Cdexp-Note (find-unread-note: `under` is at or below a directory the index build could
     not read), as received."""
+    _wildcards_ok(pattern, "the name pattern")
     params: dict[str, Any] = {"pattern": pattern, **(extra or {})}
     if with_:
         params["with"] = ",".join(with_)
@@ -14694,6 +14713,7 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise _option_error("journal exclude: a list of path patterns (* and ?, any case)", exclude, _is_str)
+        _wildcards_ok(exclude, "journal exclude")
         for key in ("keep_unresolved", "closes_only", "lifecycles"):
             if not isinstance(options.get(key, False), bool):
                 raise _option_error(f"journal {key}: true or false", options[key])
@@ -14719,6 +14739,7 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise _option_error("diff exclude: a list of whole-path patterns (* and ?)", exclude, _is_str)
+        _wildcards_ok(exclude, "diff exclude")
     if kind == "diff":
         # Parity (2026-11-03): cdexp f44b238's root_a and root_b, a folder of each side compared from (cdexp refuses a
         # path that is not a folder there).
