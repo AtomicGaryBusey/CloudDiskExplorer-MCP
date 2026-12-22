@@ -5134,7 +5134,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     (`_empty_under`, the parts walked from the top, at most UNDER_PARTS_MAX). Linux r3 got "no such folder" for a folder
     behind one; and a folder that is itself a link had got "the folder exists; nothing in it matches", though no search
     follows links. cdexp_search_files, which said nothing of an empty selection, gives the same under_note. 15 mutants, all
-    killed after three got cases.
+    killed after three got cases. The same for a tool that takes one path (cdexp_errors: ls, stat, read_file, open_inner
+    and the others): a plain not_found of a path with a link before its last part adds PATH_LINK_NOTE (`_path_link_note`,
+    `_link_above`), naming the part as the caller wrote it and never the target, since an error carries no _untrusted. 9
+    mutants, all killed; a tenth showed a dead check, removed. Not done: the items of the tools that take several paths (cdexp_read_files, cdexp_hash_files,
+    cdexp_file_types), and an analysis' own under or path.
   - **Automated security review of 510af42 (MEDIUM, fixed):** a wildcard pattern (find's name and exclude on an older
     cdexp, a diff's or journal's exclude) was compiled with ".*" for each *, which took about five times as long with every
     * more (1.4 s at seven, on a 50-character path), on the event loop. `_glob_source` makes each piece between two *s

@@ -464,7 +464,7 @@ def cdexp_errors(fn):
             if exc.code not in LEARN_SKIPPED:
                 await _learn_sources(force=True)
             others = _in_flight.get(named, 1) - 1 if named is not None else 0
-            raise ToolError(_describe(exc) + await _fat_at_note(exc, kwargs) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
+            raise ToolError(_describe(exc) + await _fat_at_note(exc, kwargs) + await _path_link_note(exc, kwargs) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
                                                                   were="was" if others == 1 else "were")
                                               if exc.code in IN_FLIGHT_CODES and others > 0 else "")) from None
         except CdexpStartError as exc:
@@ -1391,15 +1391,42 @@ async def _empty_under(disk: str, volume: str, under: str) -> dict[str, Any]:
             return {"under_note": UNDER_SLACK_NOTE}
         if exc.code != "not_found":
             return {}
-    parts = [p for p in under.split("/") if p]
+    return await _link_above(disk, volume, under) or {
+        "under_note": "there is no such folder on this volume: nothing was searched"}
+
+
+async def _link_above(disk: str, volume: str, path: str) -> dict[str, Any]:
+    """_link_of the first part of path, from the top and before its last, that is a link; {} where none is."""
+    parts = [p for p in path.split("/") if p]
     try:
         for n in range(1, min(len(parts), UNDER_PARTS_MAX)):
             above = "/" + "/".join(parts[:n])
-            if link := _link_of(await entry(above), above):
+            entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": above})
+            if link := _link_of(entry, above):
                 return link
     except CdexpApiError:
         pass  # the first part that is not there: no link above it
-    return {"under_note": "there is no such folder on this volume: nothing was searched"}
+    return {}
+
+
+# A path behind a link is "not found" to every tool that takes one path (cdexp follows none). The error names the part
+# that is a link, as the caller wrote it; never its target, which is evidence, and an error carries no _untrusted.
+PATH_LINK_NOTE = ("; {part!r}, a part of this path, is a link, and cdexp follows no links, so this does not say that the "
+                  "file is absent: cdexp_stat of that part gives its target, to use in its place")
+
+
+async def _path_link_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
+    """PATH_LINK_NOTE for a plain not_found of a path with a link in its way; "" otherwise. Never the reason a call
+    fails."""
+    path, disk, volume = (kwargs.get(k) for k in ("path", "disk", "volume"))
+    if exc.code != "not_found" or _unread_404(exc) or _slack_404(exc) \
+            or not all(isinstance(v, str) and v for v in (path, disk, volume)):
+        return ""
+    try:
+        link = await _link_above(disk, volume, path)
+    except Exception:  # noqa: BLE001
+        return ""
+    return PATH_LINK_NOTE.format(part=link["under_link"]["path"]) if link else ""
 
 
 ETC_SLACK_NOTE = ("cdexp says /etc is a deleted name that the root's own directory blocks still hold (slack_name), not a "

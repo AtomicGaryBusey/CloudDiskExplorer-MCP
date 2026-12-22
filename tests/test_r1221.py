@@ -1671,3 +1671,55 @@ async def test_search_files_says_why_it_selected_nothing(call, indexed_ntfs, mon
     monkeypatch.setattr(srv, "_drop_noise", lambda rows, noise: ([], len(rows)))
     out = await call("cdexp_search_files", disk="ntfs", volume="0", pattern="x", under="/big", noise="exclude")
     assert out["noise_excluded"] > 0 and "under_note" not in out  # files matched: the noise filter left them out
+
+
+# -- the same for every tool that takes one path: "not found" behind a link is no absence ------------------------------
+
+@pytest.mark.parametrize("tool, args", [("cdexp_stat", {}), ("cdexp_ls", {}), ("cdexp_read_file", {})])
+async def test_a_path_behind_a_link_says_so_without_its_target(call, monkeypatch, tool, args):
+    from conftest import ToolFailed
+    known = {"/www": FOLDER, "/www/sites": LINK}
+
+    async def get(*segments, params=None, **_kw):
+        path = (params or {}).get("path")
+        if segments[-1] == "entry" and path in known:
+            return known[path], {}
+        if segments == ("info",):
+            return {"features": []}, {}
+        raise srv.CdexpApiError(404, "not_found", "no such path")
+
+    async def post(*_segments, **_kw):
+        raise srv.CdexpApiError(404, "not_found", "no such path")
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    with pytest.raises(ToolFailed) as failed:
+        await call(tool, disk="d", volume="0", path="/www/sites/all/a.txt", **args)
+    said = str(failed.value)
+    assert srv.PATH_LINK_NOTE.format(part="/www/sites") in said and LINK["link"] not in said
+    with pytest.raises(ToolFailed) as failed:
+        await call(tool, disk="d", volume="0", path="/www/other/a.txt", **args)
+    assert "is a link" not in str(failed.value)
+
+
+@pytest.mark.parametrize("code, extra, path", [
+    ("not_found", {}, "@12"), ("not_found", {}, None), ("no_disk", {}, "/www/sites/a"),
+    ("not_found", {"unread": True}, "/www/sites/a"), ("not_found", {"slack_name": True, "inode": 5}, "/www/sites/a")])
+async def test_no_link_is_looked_for_where_the_error_says_something_else(monkeypatch, code, extra, path):
+    asked = _tree(monkeypatch, {"/www": FOLDER, "/www/sites": LINK})
+    exc = srv.CdexpApiError(404, code, "x", extra)
+    assert await srv._path_link_note(exc, {"disk": "d", "volume": "0", "path": path}) == "" and asked == []
+
+
+async def test_a_path_given_without_its_first_slash_gets_the_note_too(monkeypatch):
+    _tree(monkeypatch, {"/www": FOLDER, "/www/sites": LINK})
+    said = await srv._path_link_note(srv.CdexpApiError(404, "not_found", "x"),
+                                     {"disk": "d", "volume": "0", "path": "www/sites/a"})
+    assert said == srv.PATH_LINK_NOTE.format(part="/www/sites")
+
+
+async def test_a_failing_link_check_never_replaces_the_error(monkeypatch):
+    async def broken(*_a, **_k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(srv.client, "get", broken)
+    exc = srv.CdexpApiError(404, "not_found", "x")
+    assert await srv._path_link_note(exc, {"disk": "d", "volume": "0", "path": "/a/b"}) == ""
