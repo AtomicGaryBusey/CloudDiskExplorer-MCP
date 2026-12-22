@@ -687,6 +687,9 @@ class MatchProcess:
         self._release()
 
 
+COUNT_OFFSETS = 20  # count_only: how many of the first matches' offsets are kept, per encoding
+
+
 class Searcher:
     """Non-overlapping matches over a stream fed in chunks, the same as re.finditer over the whole
     stream would give (for regex matches up to REGEX_SPAN long), in offset order across encodings.
@@ -729,6 +732,9 @@ class Searcher:
         self.align, self.bound, self.count_only = align, bound, count_only
         self.at_bound: dict[str, tuple[int, bool]] = {}
         self.counts = {n.encoding: 0 for n in needles_}
+        # Round r1224, item 7: the first counted matches' offsets, COUNT_OFFSETS per encoding (flat: feed's saved state
+        # copies a list's items, not lists inside it).
+        self.counted_at: list[tuple[int, str]] = []
         # For a list of literals: counted matches per literal (its pattern_index), all encodings together.
         literals = next((len(n.literals) for n in needles_ if n.literals is not None), None)
         self.pattern_counts: list[int] | None = None if literals is None else [0] * literals
@@ -842,6 +848,8 @@ class Searcher:
                 elif self.count_only:
                     if self.bound is None or s < self.bound:
                         self.counts[needle.encoding] += 1
+                        if self.counts[needle.encoding] <= COUNT_OFFSETS:
+                            self.counted_at.append((s, needle.encoding))
                         if self.pattern_counts is not None and needle.literals is not None:
                             self.pattern_counts[needle.which(m.group())] += 1
                         if self.distinct is not None:

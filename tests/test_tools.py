@@ -2084,9 +2084,9 @@ def _cut_literals(rng: random.Random) -> list[str]:
 DRAWN_ENCODINGS = [None, None, ["utf-8"], ["utf-16le"], ["latin-1"], ["utf-8", "latin-1"], ["utf-16le", "latin-1"]]
 
 
-async def _count_chain(disk_size: int, cut: bool = False, **kw) -> dict[str, int]:
+async def _count_chain(disk_size: int, cut: bool = False, offsets: set | None = None, **kw) -> dict[str, int]:
     """count_only chained from offset 0 with next_start and resume: the counts summed per encoding. With cut, as
-    _chain's."""
+    _chain's. offsets: filled with every call's first_offsets, and with None where a call counted more than it lists."""
     total: dict[str, int] = {}
     start, resume, calls = 0, None, 0
     while start is not None:
@@ -2096,6 +2096,10 @@ async def _count_chain(disk_size: int, cut: bool = False, **kw) -> dict[str, int
         if out is None:
             continue
         assert "matches" not in out and out["count"] == sum(out["counts"].values())
+        listed = out.get("first_offsets", [])
+        assert listed == sorted(set(listed)) and bool(listed) == bool(out["count"])
+        if offsets is not None:
+            offsets.update(listed if out["count"] <= srv.textutil.COUNT_OFFSETS else [None])
         # never max_matches nor the page
         assert out["stopped"] in (None, "length", "max_seconds") + (("read_error",) if cut else ())
         assert out["next_start"] is None or (out["next_start"], out["resume"]) != (start, resume)  # progress
@@ -2378,10 +2382,13 @@ async def test_search_bytes_count_only_chained_is_finditers_count(monkeypatch, s
             real_matcher = srv._matcher
             m.setattr(srv, "_matcher", lambda patterns, deadline: real_matcher(
                 patterns, None if deadline is None else time.monotonic() + 60))
-            got = await _count_chain(len(disk), cut, **kw)
+            offsets: set = set()
+            got = await _count_chain(len(disk), cut, offsets, **kw)
         want: dict[str, int] = {}
         for _, enc, *_ in _finditer(disk, **kw):
             want[enc] = want.get(enc, 0) + 1
+        if None not in offsets:  # round r1224, item 7: first_offsets are re.finditer's too
+            assert offsets == {m[0] for m in _finditer(disk, **kw)}, (disk, kw)
         assert {e: n for e, n in got.items() if n} == want, (disk, kw)
 
 
@@ -2480,6 +2487,23 @@ async def test_search_bytes_align_and_count_only_cut_the_flood(monkeypatch):
     assert "matches" not in counted and counted["next_start"] is None
     sectors = await _search_bytes(pattern="PK\x03\x04", encodings=["utf-8"], count_only=True, align=512)
     assert sectors["count"] == 8
+    # round r1224, item 7: a count says where its first matches start
+    assert counted["first_offsets"] == [m["offset"] for m in every["matches"]][:20] and len(counted["first_offsets"]) == 20
+    assert counted["first_offsets_note"] == srv.FIRST_OFFSETS_NOTE
+    assert sectors["first_offsets"] == [512 * i for i in range(8)]
+    assert "first_offsets" not in every
+
+
+async def test_a_counts_first_offsets_are_the_lowest_of_every_encoding(monkeypatch):
+    disk = b"\x00" * 7 + b"ab" * 30 + b"\x00" * 5 + b"a\x00b\x00" * 30 + b"\x00" * 40
+    _disk_in_memory(monkeypatch, disk, 1000)
+    wide = await _search_bytes(pattern="ab", encodings=["utf-16le", "utf-8"], count_only=True)
+    assert wide["counts"] == {"utf-16le": 30, "utf-8": 30}
+    assert wide["first_offsets"] == [7 + 2 * i for i in range(20)]
+    none = await _search_bytes(pattern="zz", encodings=["utf-8"], count_only=True)
+    assert none["count"] == 0 and "first_offsets" not in none
+    past = await _search_bytes(pattern="ab", encodings=["utf-8"], count_only=True, length=10)
+    assert past["first_offsets"] == [7, 9]  # a match past the range is the next call's
 
 
 async def test_udf_history_is_an_analysis_without_extract(call, monkeypatch):

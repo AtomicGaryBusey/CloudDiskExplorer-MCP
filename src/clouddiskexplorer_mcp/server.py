@@ -10069,7 +10069,8 @@ async def cdexp_search_bytes(
         "Return `count` and `counts` (per encoding) of the matches in the range in place of the matches, without "
         "max_matches or the page budget: the search goes on to the range's end or max_seconds. When it stops "
         "early, the next count_only call with start=next_start and resume=resume counts the rest; add them up. "
-        "With a list of literals, also counts_by_pattern: each literal's count, by pattern_index"))]
+        "With a list of literals, also counts_by_pattern: each literal's count, by pattern_index. first_offsets "
+        "says where the first matches start"))]
         = False,
     owners: Annotated[str | None, Field(description=(
         "A volume label: also name the file whose data each match falls in (cdexp_owner, cdexp 7c35fa8+). With "
@@ -10280,8 +10281,23 @@ async def cdexp_search_bytes(
         result.update(await _recovered_hint(disk, volume, matches))
     if count_only:
         return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts, **_by_pattern(searcher),
+                **_counted_offsets(searcher),
                 **({"ignored": ignored, "ignored_note": SEARCH_COUNT_IGNORED_NOTE} if ignored else {})}
     return {**result, "matches": matches}
+
+
+# Round r1224, item 7 (DL r3 #31, #33: a count_only over a whole disk, 180.9 s, then the same bytes read again, 137.2 s,
+# to place what it had counted): a count says where its first matches start, so cdexp_owner can place them unread.
+FIRST_OFFSETS_NOTE = (f"first_offsets: where the first matches counted by this call start (at most "
+                      f"{textutil.COUNT_OFFSETS}; count says how many there are). No second search is needed for these: "
+                      "cdexp_owner names the file at each offset, or a recovery job's file with its recovered (for a "
+                      "search of the whole disk, give a volume and disk_offset: true), and cdexp_read_bytes reads "
+                      "around one")
+
+
+def _counted_offsets(searcher: textutil.Searcher) -> dict[str, Any]:
+    offsets = sorted({at for at, _ in searcher.counted_at})[:textutil.COUNT_OFFSETS]
+    return {"first_offsets": offsets, "first_offsets_note": FIRST_OFFSETS_NOTE} if offsets else {}
 
 
 SEARCH_UNREAD_SHOWN = 5  # unread_ranges a search result lists (backlog item 73), within its page room
@@ -10289,7 +10305,7 @@ SEARCH_UNREAD_ROOM = {"unread_bytes_at_least": 1 << 50, "unread_range_count": 1 
                       "unread_ranges": [{"offset": 1 << 50, "length": 1 << 50}] * SEARCH_UNREAD_SHOWN,
                       "image_unread_note": IMAGE_UNREAD_NOTE}
 SEARCH_COUNT_IGNORED_NOTE = ("count_only keeps no match, so owners, which names the file each match falls in, was left "
-                             "aside: search without count_only to place the matches")
+                             "aside: cdexp_owner places first_offsets, or search without count_only for every match")
 
 
 def _by_pattern(searcher: textutil.Searcher) -> dict[str, list[int]]:
