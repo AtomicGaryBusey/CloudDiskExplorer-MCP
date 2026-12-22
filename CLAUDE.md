@@ -394,11 +394,11 @@ before relying on it. When it was created, it matched an independent `ast` count
 
 ## Upstream
 
-- Source: `/Users/aharmon/AzureVhdExplorer` (Python ≥3.10, package `cdexp`, AGPL-3.0-or-later).
+- Source: the cdexp checkout (`CDEXP_SRC`, `~/AzureVhdExplorer` on this Mac) (Python ≥3.10, package `cdexp`, AGPL-3.0-or-later).
   Do not edit it. It belongs to the **Cloud Disk Explorer** Claude session on this Mac.
 - Send questions, feature requests (for example, missing `--json`) and cdexp bugs to that session
   with SendMessage, and include the failing command and its output.
-- The installed CLI is `/Users/aharmon/AzureVhdExplorer/.venv/bin/cdexp`, which is not on PATH.
+- The installed CLI is the checkout's `.venv/bin/cdexp`, which is not on PATH.
   That venv runs Python 3.13, and it is an editable install, so cdexp's main is live.
 - Last verified against cdexp `1af1abe5` (2026-12-03, overnight; the tests run against its live main). The README's "cdexp versions" table says which feature
   needs which cdexp.
@@ -3285,7 +3285,7 @@ before relying on it. When it was created, it matched an independent `ast` count
   data; pytest.exit's returncode: raised while conftest loads, pytest ends with 4 whatever it is); the second run's new mutant on the length check survived and got a case (a volume route's dict answer marks nothing), and the third run killed all 39 (the mutant of the removed failed flag retired); the
   script is `item61/mutate.py` in the session scratchpad, run on a copy of the repository).
   - **61 (a).** The opt-in pin (Upstream section above): `tests/pin-cdexp.sh`, `CDEXP_TEST_CDEXP_SRC`,
-    `CDEXP_TEST_CDEXP_PYTHON`, `conftest.CDEXP_SRC` in place of the five hard-coded `/Users/aharmon/AzureVhdExplorer`
+    `CDEXP_TEST_CDEXP_PYTHON`, `conftest.CDEXP_SRC` in place of the five hard-coded paths to the cdexp checkout
     paths (test_cdexp1104, test_round28, test_parity, test_adopt1109, test_adopt1112), and a run stopped when the pin's
     Python imports another cdexp. Proved on a worktree at cdexp 754258ef (origin/main): test_tools, test_parity,
     test_cdexp1104, test_round28, test_adopt1112 and test_item61, 800 passed, with the cdexp gui running from the pin's
