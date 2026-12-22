@@ -1774,3 +1774,39 @@ async def test_what_a_deleted_inodes_data_is_comes_with_its_kind(call, monkeypat
 def test_ext_deleted_help_names_the_holder():
     text = srv.ANALYSIS_HELP["ext-deleted"]
     assert "held_now_by" in text and "ext-deleted-holder" in text and "kind symlink" in text
+
+
+# -- round r1224, item 9: a Recycle Bin's records among ls's or find's rows offer kind recycle-bin ---------------------
+
+@pytest.mark.parametrize("path, offered", [
+    ("/$RECYCLE.BIN/$IABC123.txt", True), ("/$Recycle.Bin/S-1-5-21-1-1000/$RABC123.docx", True),
+    ("/RECYCLER/S-1-5-21-1-1003/INFO2", True), ("/RECYCLED/INFO2", True),
+    ("/$RECYCLE.BIN", False), ("/$RECYCLE.BIN/desktop.ini", False), ("/$RECYCLE.BIN/S-1-5-21-1-1000", False),
+    ("/$Recycle.Bin/S-1-5-21-1-1000/$RABC123/inside.txt", False), ("/work/$IABC123.txt", False),
+    ("/work/INFO2", False), ("/RECYCLER/S-1-5-21-1-1003/INFO2.txt", False)])
+def test_a_recycle_bins_files_ask_for_its_kind(path, offered):
+    rows = [{"path": path, "kind": "file"}]
+    assert ("recycle-bin" in srv._wanted_kinds(rows)[0]) is offered
+    assert "recycle-bin" not in srv._wanted_kinds(rows, "journal")[0]  # an analysis's rows are its own subject
+
+
+async def test_the_recycle_bin_offer_is_a_call_until_it_ran(monkeypatch):
+    async def features():
+        return ["recycle-bin"]
+
+    runs: list = []
+
+    async def known():
+        return runs
+
+    monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv, "_runs_known", known)
+    rows = [{"path": "/$RECYCLE.BIN/$IABC123.txt", "kind": "file"}]
+    out = await srv._next_calls(rows, "usb", "0")
+    [offer] = out["next_calls"]
+    assert offer["arguments"] == {"disk": "usb", "volume": "0", "kind": "recycle-bin"}
+    assert "ABC123" not in offer["why"] and "UTC" in offer["why"]  # no name from the disk in the call or its why
+    runs.append(("1-1", "usb", "0", "recycle-bin", {"contents_info": True}, "done"))
+    assert "next_calls" not in await srv._next_calls(rows, "usb", "0")
+    runs[0] = ("1-1", "usb", "0", "recycle-bin", {"path": ["/x"]}, "done")  # narrower: some records only
+    assert (await srv._next_calls(rows, "usb", "0"))["next_calls"]

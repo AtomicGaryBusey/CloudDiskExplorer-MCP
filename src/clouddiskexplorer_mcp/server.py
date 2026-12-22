@@ -4071,6 +4071,11 @@ NEXT_WHY = {
                 "path, size and times, its drive (type, serial, label) or network share, and the machine that made "
                 "it, dated by the shortcut's own times; network shortcuts (NetHood) point at network places a user's profile kept. "
                 "They are small files"),
+    "recycle-bin": ("these rows are a Recycle Bin's own files ($I and INFO2 are its records, $R the items it kept): kind "
+                    "recycle-bin decodes every record on the volume, live or deleted, on any file system (removable "
+                    "drives too), into each item's original path, deletion time (UTC) and size, and says whether its "
+                    "contents are still there; it reads only the small record files, so there is no need to decode "
+                    "one by hand"),
     # cdexp b6e55b3 (feature recycle-bin-contents-info): the Data Leakage-style case, items whose contents are only in
     # a shadow copy, typed and hashed there by cdexp in one run (backlog item 5).
     "recycle-bin-contents": ("{n} of this job's items have contents only in a shadow copy (contents_kind names it), "
@@ -4113,7 +4118,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
-                                           "explorer": {},
+                                           "explorer": {}, "recycle-bin": {},
                                            # own backlog item 2: macOS kinds offered from cdexp_system, no options
                                            "persistence": {}, "quarantine": {}, "installs": {}, "tcc": {}, "recent": {},
                                            "hashset": {},  # its sets are the registered ones (_hashset_offer)
@@ -4137,7 +4142,7 @@ WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-i
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin-contents", "recycle-bin-hashes", "nonzero-live",
+             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin", "recycle-bin-contents", "recycle-bin-hashes", "nonzero-live",
              "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent",
              "udf-history-folders", "linux-persistence")
 MACOS_SYSTEM_WHYS = ("macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
@@ -4467,6 +4472,10 @@ def _typed_under(disk: Any, volume: Any, folders: Any) -> int:
     kept = _typed_documents.get((client.server.generation, disk, volume), {})
     return sum(1 for p in kept if any(p.startswith(r) for r in roots))
 LINUX_LOG_FOLDERS = ("/var/log", "/var/lib")
+# Round r1224, item 9 (USB r1 item 5: an exFAT stick's $I records read as bytes and decoded by hand): a Recycle Bin's
+# record ($I, INFO2: cdexp's recyclebin.I_NAME and INFO2_NAME, on folded paths) or an item it kept ($R) among ls's or
+# find's rows. Not the bin's folder, which every Windows volume's root shows, nor what lies inside a recycled folder.
+_BIN_RECORD = re.compile(r"/(?:.*/)?(?:\$recycle\.bin/(?:[^/]+/)?\$[ir][^/]*|(?:recycler|recycled)/(?:[^/]+/)?info2)")
 PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap")
 # What kind pcap's default reads by name (cdexp ops.PCAP_SUFFIXES: .cap and .dmp when their header says so). A capture
 # by content named .dmp is read, so it needs no path pointer; .dmp alone still offers nothing (PCAP_PATTERNS).
@@ -4583,6 +4592,8 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
         wanted.append("doc-meta-recovered")
     if analysis is None and any(p == f or p.startswith(f + "/") for p in paths for f in LINUX_LOG_FOLDERS):
         wanted.append("packages")  # ls and find rows (an analysis's paths there are its own subject)
+    if analysis is None and any(_BIN_RECORD.fullmatch(p) for p in paths):
+        wanted.append("recycle-bin")
     if any(_capture_named(r) for r in rows):
         wanted.append("pcap")
     if _unnamed_capture(rows):

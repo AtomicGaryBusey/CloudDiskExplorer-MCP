@@ -5150,6 +5150,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     exclude); 455 evaluation runs and this server's own patterns have at most 4. It lowers the worst case and does not
     remove it: five crafted *s can still be slow over many paths there. grep's and yara's go through fnmatch. 8 mutants, all
     killed.
+  - (9, part) An ls or find page showing a Recycle Bin's own files ($I, INFO2, or an item's $R; `_BIN_RECORD`, cdexp's
+    default patterns) offers kind recycle-bin (why `recycle-bin`, no options), on any file system: USB r1 decoded an exFAT
+    stick's $I records by hand. Not for the bin's folder alone (every Windows root shows one), nor for files inside a
+    recycled folder; a run of it, contents_info included, covers the offer. 10 mutants, all killed.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both
