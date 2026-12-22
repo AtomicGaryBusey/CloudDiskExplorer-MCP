@@ -5630,7 +5630,9 @@ before relying on it. When it was created, it matched an independent `ast` count
 - **GitHub's dependency graph and Dependabot alerts (2026-12-11, the owner's decision by pop-up).** Alerts were turned
   on (the graph reads pyproject.toml's 2 direct and uv.lock's 41 locked packages; automatic security-fix PRs stay off).
   Its first alert: opentelemetry-api <= 1.45.1 (GHSA-mf5v-w3w3-f6cg, moderate, quadratic-time traceparent parsing), a
-  dependency of mcp, not imported here, and reached only through HTTP headers this stdio server never parses. uv.lock
+  dependency of mcp. (Corrected 2026-12-21: this said stdio made it unreachable, as 0c54714f's message still does. It
+  does not: mcp 2.3.0's OpenTelemetryMiddleware is on by default and reads trace context from each inbound message's
+  JSON _meta, whatever the transport. The fixed version is the remedy.) uv.lock
   moved it alone to 1.46.1 (`uv lock --upgrade-package opentelemetry-api`). Deployed stable checkouts keep their frozen
   lock until the next named build.
 - **cdexp adoptions (2026-12-11; `tests/test_adopt1211.py`).** hashset's help names cdexp cb005297's whole-row verdicts
