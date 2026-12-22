@@ -103,6 +103,11 @@ both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings); `cla
 point; server_info cdexp 04e5a866 (dirty false) and mcp_server {tag mcp-stable-20261222, commit ae5ab41, dirty false},
 carving off. Only this session's own server was stopped (by pid); four servers of other sessions, none with a cdexp
 running, were left on the old build until each session restarts or reconnects.
+Windows 11 x64 (the laptop, that session's choice not to wait for the next pair): both tags good; cdexp-stable unchanged
+at 04e5a866; the old processes stopped; mcp-stable `uv sync --frozen`, porcelain clean; server_info cdexp 04e5a866 (build
+0.1.1.dev0+g04e5a866, dirty false) and mcp_server {tag mcp-stable-20261222, commit ae5ab41, dirty false}; doctor exit 0
+(23 ok, 2 missing, 0 warnings); `claude mcp get` Connected; an export of an ext4 fixture's /etc/passwd verified, 1 of 1,
+its SHA-256 as in earlier deploys. The owners fix was not exercised separately there: it rests on the suite.
 
 ### mcp-stable-20261221: 5c165cc (named 2026-12-21, tag object 11d8f9a0)
 
