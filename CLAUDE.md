@@ -5158,6 +5158,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     deleted_records, sudoers_times) and `offset` give that list of each finding alone (its own fields kept, its other lists
     and objects left out, KEY_total the whole count), and a cut page gives `rest_calls` (Linux r1 and r2: 29 of 58 groups,
     no way to the rest). The flags still count the whole answer. 11 mutants, all killed.
+  - (9, part) cdexp_system offers kind launched (why `launched-system`, no options) where a readable Windows installation's
+    volume holds over PREFETCH_MANY (150) .pf files (`_many_prefetch`, one find, asked only where cdexp declares launched):
+    three W10 runs met the whole-prefetch refusal first. 8 mutants, all killed.
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both

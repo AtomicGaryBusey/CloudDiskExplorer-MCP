@@ -4044,6 +4044,11 @@ NEXT_WHY = {
                         "and address bar (TypedPaths), and the recently used documents, run commands and Office "
                         "files, each list's most recent entry dated by its key's last write; cost: one small "
                         "registry file a user"),
+    # Round r1224, item 9 (W10 3/3: a whole prefetch refused first, launched never offered before it).
+    "launched-system": ("this volume holds many Prefetch files, so a whole prefetch run may be refused until its cost is "
+                        "confirmed: kind launched gives, in one job, every program Windows recorded as run, with its "
+                        "run counts and last run time, from Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump "
+                        "lists; its rows come only at the end. Then prefetch with name gives one program's run times"),
     "index-shadow": ("this shadow copy is not indexed yet, and every analysis needs its volume's index: index it "
                      "first (follow the job with cdexp_job_status), then run the call after this one"),
     # cdexp 2d109bb, a47e116 (feature burns): the staging journal and the cdrom records in one job. Offered in the
@@ -4109,7 +4114,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "pcap-content": "pcap", "evtx-evt": "evtx", "evtx-dhcp": "evtx", "browser-ie": "browser-history",
              "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
              "sticky-notes-present": "sticky-notes", "explorer-system": "explorer",
-             "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
+             "launched-system": "launched", "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
              "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin", "recycle-bin-hashes": "recycle-bin",
              "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine",
              "linux-persistence": "persistence",
@@ -4118,7 +4123,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
 NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]}, "evtx": {"providers": ["cdrom"]},
                                            "sticky-notes": {}, "google-drive": {}, "doc-meta": {"recovered": True},
                                            "packages": {}, "pcap": {}, "clock-changes": {}, "burns": {},
-                                           "explorer": {}, "recycle-bin": {},
+                                           "explorer": {}, "recycle-bin": {}, "launched": {},
                                            # own backlog item 2: macOS kinds offered from cdexp_system, no options
                                            "persistence": {}, "quarantine": {}, "installs": {}, "tcc": {}, "recent": {},
                                            "hashset": {},  # its sets are the registered ones (_hashset_offer)
@@ -4142,7 +4147,7 @@ WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-i
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
-             "clock-changes", "clock-changes-system", "explorer-system", "hashset", "lnk-all", "recycle-bin", "recycle-bin-contents", "recycle-bin-hashes", "nonzero-live",
+             "clock-changes", "clock-changes-system", "explorer-system", "launched-system", "hashset", "lnk-all", "recycle-bin", "recycle-bin-contents", "recycle-bin-hashes", "nonzero-live",
              "macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent",
              "udf-history-folders", "linux-persistence")
 MACOS_SYSTEM_WHYS = ("macos-persistence", "macos-quarantine", "macos-installs", "macos-tcc", "macos-recent")
@@ -12570,6 +12575,8 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
             data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **sticky, **data}
         for why in ("sticky-notes-present", "clock-changes-system", "explorer-system"):
             _merge_calls(data, await _offer_on(disk, volume, why))
+        if await _many_prefetch(disk, volume, data.get("found") or []):
+            _merge_calls(data, await _offer_on(disk, volume, "launched-system"))
         # Own backlog item 2: a macOS finding (macos-system) offers the macOS kinds, each where cdexp declares it and
         # no run has covered it, by _next_calls' rules (a Windows finding offers none of them).
         if any(isinstance(f, dict) and f.get("system") == "macos" and not f.get("error")
@@ -12603,6 +12610,17 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
         if linux:
             data["linux_note"] = LINUX_SYSTEM_NOTE
     return data
+
+
+async def _many_prefetch(disk: str, volume: str, found: list[Any]) -> bool:
+    """Whether a readable Windows installation's volume holds more .pf files than a whole prefetch is started for
+    unasked (PREFETCH_MANY), where cdexp declares launched. Never the reason a call fails."""
+    if not any(isinstance(f, dict) and not f.get("error") and not f.get("system") for f in found):
+        return False  # macOS's and Linux's findings name their system
+    try:
+        return "launched" in (await _features() or []) and (await _prefetch_files(disk, volume) or 0) > PREFETCH_MANY
+    except Exception:  # noqa: BLE001 - a pointer only
+        return False
 
 
 LINUX_SYSTEM_NOTE = ("cdexp_system reads Windows and macOS installations, and found none here. On a Linux root, "

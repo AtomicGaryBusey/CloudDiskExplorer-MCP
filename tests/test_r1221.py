@@ -1905,3 +1905,42 @@ def test_help_names_cdexps_answers_to_the_round():
                         ("diff", ("accessed_only_files", "diff-accessed-named")),
                         ("udf-history", ("with its folder PATH", "an inference"))):
         assert all(w in srv.ANALYSIS_HELP[kind] for w in words), kind
+
+
+# -- round r1224, item 9: cdexp_system offers launched where a whole prefetch would be refused --------------------------
+
+@pytest.mark.parametrize("count, features, finding, offered", [
+    (151, ["system", "launched"], {}, True), (150, ["system", "launched"], {}, False),
+    (None, ["system", "launched"], {}, False), (151, ["system"], {}, False),
+    (151, ["system", "launched"], {"system": "linux"}, False), (151, ["system", "launched"], {"system": "macos"}, False)])
+async def test_system_offers_launched_on_a_volume_with_many_prefetch_files(call, monkeypatch, count, features, finding,
+                                                                          offered):
+    from test_r1113 import _system
+    _system(monkeypatch, files=(), entries=(), features=features)
+    asked: list = []
+
+    async def files(disk, volume):
+        asked.append((disk, volume))
+        return count
+
+    async def findings(*_args, **_kw):
+        return {"_untrusted": "x", "found": [{"product": "p", **finding}, {"error": "unreadable"}]}
+
+    monkeypatch.setattr(srv, "_prefetch_files", files)
+    monkeypatch.setattr(srv, "_windows_findings", findings)
+    out = await call("cdexp_system", disk="pc", volume="2")
+    calls = [c for c in out.get("next_calls", []) if c["arguments"]["kind"] == "launched"]
+    assert [c["arguments"] for c in calls] == ([{"disk": "pc", "volume": "2", "kind": "launched"}] if offered else [])
+    assert bool(asked) is ("launched" in features and not finding)  # one find, only where it could decide something
+
+
+async def test_a_prefetch_count_that_fails_offers_nothing(monkeypatch):
+    async def files(*_args):
+        raise RuntimeError("no answer")
+
+    async def features():
+        return ["launched"]
+
+    monkeypatch.setattr(srv, "_prefetch_files", files)
+    monkeypatch.setattr(srv, "_features", features)
+    assert await srv._many_prefetch("pc", "2", [{"product": "p"}]) is False
