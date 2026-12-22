@@ -97,6 +97,13 @@ sets `CDEXP_MCP_CARVE=1`.
 | Linux ARM64 | 2 | (pending) | |
 | Windows 11 ARM64 | 2 | (pending) | |
 
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
+this repository's release/allowed_signers; cdexp-stable unchanged at 04e5a866; mcp-stable at ae5ab41 (`uv sync --frozen`),
+both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected on the venv's entry
+point; server_info cdexp 04e5a866 (dirty false) and mcp_server {tag mcp-stable-20261222, commit ae5ab41, dirty false},
+carving off. Only this session's own server was stopped (by pid); four servers of other sessions, none with a cdexp
+running, were left on the old build until each session restarts or reconnects.
+
 ### mcp-stable-20261221: 5c165cc (named 2026-12-21, tag object 11d8f9a0)
 
 cdexp: `stable-20261221` (04e5a866105e8cb5a6f88eb186fc3730483c90d8, tag object 7c28367e). Since mcp-stable-20261220
