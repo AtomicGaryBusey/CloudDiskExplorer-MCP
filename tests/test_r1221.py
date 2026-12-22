@@ -2186,3 +2186,127 @@ async def test_a_short_piece_is_typed_by_its_own_bytes_only(monkeypatch):
     runs = [{"offset": 60000, "length": 100}]
     await srv._type_pieces("d", "1", runs)
     assert asked == [100] and runs[0]["begins_with"] == srv.filetypes.TYPES["text"]
+
+
+# -- round r1224, item 9: a job of 0 rows over a path that is not there, or behind a link -----------------------------
+
+def _entries(monkeypatch, entries: dict[str, object], options: dict, code: str = "not_found", named=(), headers=None):
+    asked: list = []
+
+    async def get(*segments, params=None):
+        if segments[-1] == "find":
+            if isinstance(named, Exception):
+                raise named
+            return [{"path": p} for p in named], headers or {}
+        assert segments == ("disks", "d", "volumes", "1", "entry")
+        asked.append(params["path"])
+        if params["path"] in entries:
+            return entries[params["path"]], {}
+        raise srv.CdexpApiError(404, code, "no such path")
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_job_options", {"1-9": options})
+    return asked
+
+
+def _job9(kind="doc-meta"):
+    return {"id": "1-9", "disk": "d", "volume": "1", "analysis": kind}
+
+
+async def test_paths_behind_a_link_or_not_there_are_named(monkeypatch):
+    _entries(monkeypatch, {"/srv": {"kind": "symlink", "link": "/data/srv"}, "/here": {"kind": "directory"}, "/etc": {},
+                           "/lnk": {"kind": "symlink", "link": "real"}},
+             {"path": ["/srv/www", "/here", "etc/none", "/lnk", "@12", "/"]})
+    out = await srv._paths_missing(_job9())
+    assert out["paths_not_read"] == [
+        {"path": "/srv/www", "why": "link", "link": {"path": "/srv", "target": "/data/srv"}},
+        {"path": "etc/none", "why": "not_found"},
+        {"path": "/lnk", "why": "link", "link": {"path": "/lnk", "target": "real"}}]
+    assert out["paths_not_read_note"] == srv.PATHS_MISSING_NOTE
+
+
+@pytest.mark.parametrize("kind,options,named", [
+    ("grep", {"under": "/no", "text": ["x"]}, True), ("yara", {"under": "/no"}, True), ("mail", {"path": "/no"}, True),
+    ("unified-log", {"path": "/no"}, True), ("journal", {"under": "/no"}, False), ("mail-diff", {"path": ["/no"]}, False),
+    ("grep", {"path": "/no"}, False), ("doc-meta", {}, False)])
+async def test_only_kinds_that_read_a_live_path_are_checked(monkeypatch, kind, options, named):
+    _entries(monkeypatch, {}, options)
+    assert bool(await srv._paths_missing(_job9(kind))) is named
+
+
+async def test_paths_not_known_to_be_absent_say_nothing_and_the_check_is_bounded(monkeypatch):
+    _entries(monkeypatch, {}, {"path": ["/no"]}, code="not_indexed")
+    assert await srv._paths_missing(_job9()) == {}
+    _entries(monkeypatch, {}, {"path": [f"/n{i}" for i in range(50)]})
+    assert len((await srv._paths_missing(_job9()))["paths_not_read"]) == srv.PATHS_CHECKED
+    monkeypatch.setattr(srv, "_job_options", {})  # started elsewhere: its options are not known
+    assert await srv._paths_missing(_job9()) == {}
+
+
+async def test_a_path_in_another_letter_case_was_read_and_is_not_named(monkeypatch):
+    for named, headers, says in ((["/Logs", "/x/logs"], None, False), (["/x/logs"], None, True),
+                                 ([], {"X-Cdexp-Truncated": "1"}, False),
+                                 (srv.CdexpApiError(500, "x", "x"), None, False)):
+        _entries(monkeypatch, {}, {"path": ["/logs"]}, named=named, headers=headers)
+        assert bool(await srv._paths_missing(_job9())) is says
+
+
+async def test_a_real_folder_in_another_letter_case_is_not_named(call, indexed_ntfs):
+    out = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="doc-meta", wait_seconds=60,
+                     options={"path": ["/BIG"], "by_content": True})  # /big on this image: NTFS ignores case
+    assert out["job"]["status"] == "done" and "paths_not_read" not in out
+
+
+async def test_a_real_grep_under_a_missing_folder_leads_with_it(call, indexed_ntfs):
+    disk, volume = indexed_ntfs, "0"
+    out = await call("cdexp_run_analysis", disk=disk, volume=volume, kind="grep", wait_seconds=60,
+                     options={"text": ["zzqq-nowhere"], "under": "/no-such-folder"})
+    assert out["paths_not_read"] == [{"path": "/no-such-folder", "why": "not_found"}]
+    assert "paths_not_read" not in out["job"]
+    out = await call("cdexp_run_analysis", disk=disk, volume=volume, kind="grep", wait_seconds=60,
+                     options={"text": ["zzqq-nowhere"], "max_size": 1024})
+    assert "paths_not_read" not in out  # no path given: nothing to say
+
+
+async def test_a_job_with_rows_is_not_asked_about_its_paths(call, indexed_ntfs, monkeypatch):
+    async def missing(_job):
+        return {"paths_not_read": ["asked"]}
+
+    monkeypatch.setattr(srv, "_paths_missing", missing)
+    for text, asked in ((["zzqq-nowhere"], True), (None, False)):
+        options = {"text": text} if text else {"regex": ["."]}
+        out = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="grep", wait_seconds=60,
+                         options={**options, "under": "/big"})
+        assert ("paths_not_read" in out) is asked
+
+
+async def test_a_path_check_that_fails_never_costs_the_job(call, indexed_ntfs, monkeypatch):
+    async def broken(_job):
+        raise KeyError("offset")
+
+    monkeypatch.setattr(srv, "_paths_missing", broken)
+    out = await call("cdexp_run_analysis", disk=indexed_ntfs, volume="0", kind="grep", wait_seconds=60,
+                     options={"text": ["zzqq-nowhere"], "under": "/big"})
+    assert out["job"]["status"] == "done" and out["job"]["columns"] and "paths_not_read" not in out
+
+
+# -- cdexp 88f2d4a5: records written late at a boot are no clock change ------------------------------------------------
+
+STEP = {"from": "2012-07-05T21:08:00Z", "clock_moved_seconds": -91454, "explained_by": None}
+
+
+@pytest.mark.parametrize("extra,late,cautioned", [
+    ({}, None, True), ({"steps_written_late": 12}, 12, False), ({"steps_written_late": 0}, None, False),
+    ({"steps_written_late": True}, None, True), ({"steps_written_late": "12"}, None, True)])
+def test_unlogged_steps_are_cautioned_where_cdexp_cannot_tell_late_records(extra, late, cautioned):
+    out = srv._clock_windows("clock-changes", {"inferred_windows": [STEP], **extra})
+    assert out["unlogged_clock_steps"] == 1 and out.get("steps_written_late") == late
+    assert out.get("unlogged_clock_steps_note") == (srv.UNLOGGED_STEPS_OLD if cautioned else None)
+    assert set(out) <= set(srv.CLOCK_WINDOWS_TOP)
+
+
+def test_no_step_no_caution():
+    window = {"from": "2012-07-05T21:08:00Z", "until": None, "clock_moved_seconds": 60}
+    out = srv._clock_windows("clock-changes", {"affected_windows": [window], "inferred_windows": []})
+    assert "unlogged_clock_steps_note" not in out and "set right silently" not in srv.CLOCK_WINDOWS_NOTE
+    assert "first boot a log holds" in srv.CLOCK_WINDOWS_NOTE

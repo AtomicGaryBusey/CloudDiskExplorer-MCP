@@ -18314,7 +18314,7 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + IMAGE_VERIFIED_TOP
+        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP
                + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
                + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
@@ -18414,7 +18414,7 @@ async def cdexp_run_analysis(
         # Engineering review D-916: every hoisted group leads (CLIENTS_TOP, VIDEOS_TOP, UNREAD_BYTES_TOP and ZIPSCAN_TOP
         # had come after options_read_as).
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
-                                        *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
+                                        *PATHS_MISSING_TOP, *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
                                         *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
@@ -20637,7 +20637,7 @@ def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
 # seconds), at most CLOCK_WINDOWS_SHOWN; cdexp ace078ff's inferred_windows with no logged change explaining them are
 # counted. Numbers and times only: no source text.
 CLOCK_WINDOWS_TOP = ("clock_verdicts", "clock_verdicts_left_out", "affected_windows", "affected_windows_left_out",
-                     "unlogged_clock_steps", "affected_windows_note")
+                     "unlogged_clock_steps", "unlogged_clock_steps_note", "steps_written_late", "affected_windows_note")
 # cdexp 626b3975 (r1216's 4b, W10 r1 and r2's ask): summary.verdicts, one line per stretch saying how far its times are
 # off and which way; cdexp's own text (dates, offsets), scrubbed, each cut to CLOCK_VERDICT_CHARS.
 CLOCK_VERDICTS_SHOWN = 20
@@ -20651,9 +20651,19 @@ CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per
                       "each user-activity time you report, the window it falls in and the shift. "
                       "unlogged_clock_steps counts the log's own records stepping back with no logged change to "
                       "explain them "
-                      "(summary.inferred_windows): an inference, a clock set right silently. On NTFS, timeline and "
+                      "(summary.inferred_windows): an inference that the clock was set back with no change logged, never "
+                      "proof of it. steps_written_late (cdexp 88f2d4a5+) counts steps that are no clock change: records "
+                      "of the session before that the event log service wrote late, at the next boot; at the first boot a log "
+                      "holds the two cannot be told apart, so a step there stays in unlogged_clock_steps. On NTFS, timeline and "
                       "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, take "
                       "options clock_corrected: true for each affected time corrected beside it (time_corrected)")
+
+# cdexp 88f2d4a5: most steps back at a boot were records written late, not a clock set back (14 of 14, and 6 of 8, on two
+# images it checked). A cdexp before it cannot tell them apart, and says the session before most likely ran fast.
+UNLOGGED_STEPS_OLD = ("unlogged_clock_steps: this cdexp (before 88f2d4a5) also counts steps back at a boot that are only "
+                      "records the event log service wrote late, where the clock never moved. Do not report such a step, "
+                      "or that the session before it ran fast (its verdict, or a clock_note resting on it), as a clock "
+                      "change unless something else shows it: a logged change, or times from another source")
 
 
 def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
@@ -20671,6 +20681,8 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
     inferred = summary.get("inferred_windows")
     unlogged = sum(1 for w in inferred if isinstance(w, dict) and w.get("explained_by") is None) \
         if isinstance(inferred, list) else 0
+    late = summary.get("steps_written_late")  # an integer from cdexp 88f2d4a5 on, 0 included
+    late = late if isinstance(late, int) and not isinstance(late, bool) and late >= 0 else None
     raw = summary.get("verdicts")
     verdicts = [_scrub_all(v)[:CLOCK_VERDICT_CHARS] for v in raw if isinstance(v, str) and v.strip()] \
         if isinstance(raw, list) else []
@@ -20683,6 +20695,8 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
             **({"affected_windows_left_out": len(windows) - CLOCK_WINDOWS_SHOWN}
                if len(windows) > CLOCK_WINDOWS_SHOWN else {}),
             **({"unlogged_clock_steps": unlogged} if unlogged else {}),
+            **({"unlogged_clock_steps_note": UNLOGGED_STEPS_OLD} if unlogged and late is None else {}),
+            **({"steps_written_late": late} if late else {}),
             "affected_windows_note": CLOCK_WINDOWS_NOTE}
 
 
@@ -21477,6 +21491,60 @@ async def _match_time_call(job_id: str, analysis: str) -> dict[str, Any]:
             "match_hashes_note": MATCH_TIME_NOTE}
 
 
+# Round r1224, item 9 (the rest of the link hint): a job over a path that is not there, or that lies behind a link, ends
+# done with 0 rows, and grep, mail and doc-meta never say so plainly: it read as "nothing in it". The journal's under is
+# left out (its records name folders since deleted), and mail-diff's path (it is read on two volumes).
+READ_PATH_KINDS = PATH_KINDS - {"mail-diff"} | FOLDER_PATH_KINDS | {"grep", "yara"}
+PATHS_CHECKED = 8
+PATHS_MISSING_TOP = ("paths_not_read", "paths_not_read_note")
+PATHS_MISSING_NOTE = ("paths_not_read: these paths of the job's options were not read, so its 0 rows are no absence. "
+                      "why link: the part named is a link, and cdexp follows none: run it again with the link's target "
+                      "(target, as the disk stores it: relative to the link's folder unless it starts with /; it can lie "
+                      "on another volume). why not_found: the index has no such entry, in any letter case: look for "
+                      "its name with cdexp_find")
+
+
+async def _in_any_case(disk: str, volume: str, path: str) -> bool:
+    """Whether the index has this path in another letter case, or that is not known: an analysis reads its paths
+    ignoring case where the file system does, and the entry route does not."""
+    rows, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                     params={"pattern": path.rsplit("/", 1)[1], "deleted": True})
+    return _find_partial(headers) or any(isinstance(r, dict) and str(r.get("path") or "").casefold() == path.casefold()
+                                         for r in rows)
+
+
+async def _paths_missing(job: dict[str, Any]) -> dict[str, Any]:
+    """For a job of 0 rows this server started, the paths of its options (at most PATHS_CHECKED) that are not there or
+    lie behind a link; {} where each is there, or that is not known."""
+    options = _job_options.get(str(job.get("id"))) or {}
+    disk, volume = job.get("disk"), job.get("volume")
+    if job.get("analysis") not in READ_PATH_KINDS or not (isinstance(disk, str) and isinstance(volume, str)):
+        return {}
+    given = options.get("under") if job["analysis"] in ("grep", "yara") else options.get("path")
+    found = []
+    for path in [given] if isinstance(given, str) else (given if isinstance(given, list) else [])[:PATHS_CHECKED]:
+        if not isinstance(path, str) or not path.strip("/") or path.startswith("@"):
+            continue
+        whole = "/" + path.strip("/")
+        try:
+            entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": whole})
+            link = _link_of(entry, whole)
+            why = "link"
+        except CdexpApiError as exc:
+            if not _plain_not_found(exc):
+                continue
+            link = await _link_above(disk, volume, whole)
+            why = "link" if link else "not_found"
+            try:
+                if not link and await _in_any_case(disk, volume, whole):
+                    continue
+            except CdexpApiError:
+                continue
+        if link or why == "not_found":
+            found.append({"path": path, "why": why, **({"link": link["under_link"]} if link else {})})
+    return {"paths_not_read": found, "paths_not_read_note": PATHS_MISSING_NOTE} if found else {}
+
+
 async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -21503,6 +21571,11 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out = {**job, "columns": keys[:COLUMNS_MAX]}
     rows = page.get("rows") or []
     analysis = job.get("analysis")
+    if not rows and page.get("total") == 0:
+        try:
+            out = {**await _paths_missing(job), **out}
+        except Exception:  # noqa: BLE001 - a pointer is never the reason a finished job is not given
+            pass
     # Round r1219, item 5 (USB r1 and r2 logged a cut that saved about 205 of 1,630 characters): only where the
     # message is at least MAIL_MESSAGE_CUT_FROM long, so a cut saves most of it.
     if analysis == "mail" and isinstance(out.get("message"), str):
@@ -23921,7 +23994,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     unread = {**_flagged_since(job), **unread}  # round r1218, item 1
     failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
-                + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
+                + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
     if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7

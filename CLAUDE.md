@@ -5176,6 +5176,18 @@ before relying on it. When it was created, it matched an independent `ast` count
   - (8) not_recovered's listed pieces that begin after a recovered file's bytes (so without cdexp's first_bytes_type) carry
     `begins_with`: this server's type of their first 4 KB, in its own words (`_type_pieces`, 10 s in all; it stops at a
     failed read; the comparison is kept, and the pieces left are tried again when it is asked for). 8 mutants, all killed.
+  - (9, part) A done job of 0 rows whose own path (grep's and yara's under) is not there, or lies behind a link, leads with
+    `paths_not_read` (`_paths_missing`: why link, with the part and its target as evidence, or not_found) and
+    PATHS_MISSING_NOTE: grep, mail and doc-meta had answered 0 rows without saying so plainly. Not the journal (its records name
+    folders since deleted) nor mail-diff, and not a path the index has in another letter case. 14 mutants, all killed. Asked of cdexp for item 6: a clock verdict for given times
+    (its rules stay in one place; none is copied here).
+- **clock-changes: records written late are no clock change (cdexp 88f2d4a5 and its follow-ups, 2026-12-22; after
+  stable-20261222b).** Most "steps back at a boot with no change logged" were the event log service writing the session before's
+  records late (14 of 14 and 6 of 8 on two images). CLOCK_WINDOWS_NOTE had called them "a clock set right silently": it says an
+  inference, never proof, now; `steps_written_late` gives cdexp's count, and where the summary lacks it (an older cdexp),
+  `unlogged_clock_steps_note` (UNLOGGED_STEPS_OLD) says not to report such a step, or a session that "ran fast", without other
+  support. No scored finding rested on one. 5 mutants, all killed. (A finished job's `_paths_missing` is also held so that a
+  failure never costs the job: the first suite of it had 17 failures.)
 - **free-search on NTFS, FAT and exFAT (cdexp a9928b42 with f353a9c7, feature free-search-ntfs-fat-exfat; after the
   8ea58ddc candidate).** `_free_searchable` gives a costly raw search's free-search pointer there too where declared (its
   time from the volume's size, an upper bound: cdexp gives free_bytes on ext only), and the refusal now gives both
