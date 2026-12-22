@@ -5129,6 +5129,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     AppData/Local/Microsoft/Windows ("*/Windows/*") names the pattern in `exclude_matches_profiles` with
     EXCLUDE_PROFILE_NOTE (anchor it: /Windows/*), on its status and pages (`_exclude_sweeps_profiles`; DL PC r2 lost the
     burn staging folder so). 7 mutants, all killed.
+  - **Automated security review of 510af42 (MEDIUM, fixed):** a wildcard pattern (find's name and exclude on an older
+    cdexp, a diff's or journal's exclude) was compiled with ".*" for each *, which took about five times as long with every
+    * more (1.4 s at seven, on a 50-character path), on the event loop. `_glob_source` makes each piece between two *s
+    atomic and joins runs of *; `_name_pattern` and `_exclude_test` both use it. Equal to the old regex on 40,000 seeded
+    cases; the hang tests run in a child with a time limit. The journal's names go through fnmatch, whose own regexes
+    are atomic. cdexp has the same construct in three places (told). 8 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

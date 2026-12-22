@@ -6378,11 +6378,23 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
 FIND_CHANGED_FEATURE = "find-changed"  # cdexp 3bb37a7: find's changed_after and changed_before
 
 
+def _glob_source(pattern: str) -> str:
+    """The regex source of a * and ? wildcard pattern, for fullmatch, that cannot backtrack without end.
+
+    Automated security review of 510af42 (MEDIUM): ".*" for each * took about five times as long with every * more, on
+    a 50-character path. Between two *s, a piece of fixed length can always take its first place (a match that starts
+    it later leaves the rest less room), so each is atomic, found once and never moved; the last piece is anchored at
+    the end. A run of *s is one."""
+    first, *rest = ["".join("." if c == "?" else re.escape(c) for c in piece) for piece in pattern.split("*")]
+    if not rest:
+        return first
+    return first + "".join(f"(?>.*?{piece})" for piece in rest[:-1] if piece) + ".*" + rest[-1]
+
+
 def _name_pattern(pattern: str, ascii_case: bool = True) -> re.Pattern:
     """cdexp's wildcard pattern: * and ?, everything else literal, case ignored (ASCII only for names,
     as cdexp's find; any letter for exclude, as cdexp's find_filter)."""
-    parts = (".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern)
-    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL | (re.ASCII if ascii_case else 0))
+    return re.compile(_glob_source(pattern), re.IGNORECASE | re.DOTALL | (re.ASCII if ascii_case else 0))
 
 
 # Complete-lists runs (2026-11-04), item 6: a find of deleted files on a Windows 10 desktop was flooded by 288 files in
@@ -16606,8 +16618,7 @@ def _exclude_test(pattern: str) -> Callable[[str], bool]:
     (* and ? only; [ is literal), ignoring case (re.IGNORECASE, not casefold), over the whole path. Review of 30f9016
     (D1, D2): a pattern naming a folder leaves out the folder's entry only, never what it holds, and one without a
     leading / matches nothing, since every path starts with one."""
-    regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
-                       re.IGNORECASE | re.DOTALL)
+    regex = re.compile(_glob_source(pattern), re.IGNORECASE | re.DOTALL)
     return lambda path: regex.fullmatch(path) is not None
 
 

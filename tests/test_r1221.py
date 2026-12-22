@@ -1526,3 +1526,33 @@ async def test_the_exclude_note_is_on_the_journals_page_beside_the_under_note(ca
     page = await call("cdexp_job_results", job_id="1-1")
     assert page["exclude_matches_profiles"] == ["*/Windows/*"] and page["under_note"] == srv.JOURNAL_UNDER_NOTE
     assert page["exclude_profile_note"] == srv.EXCLUDE_PROFILE_NOTE
+
+
+# -- automated security review of 510af42: a wildcard pattern cannot hang the server ----------------------------------
+
+def test_a_wildcard_pattern_matches_as_the_plain_regex_does():
+    import random
+    import re
+    rng = random.Random(1222)
+    hits = 0
+    for _ in range(40_000):
+        pattern = "".join(rng.choice("ab?*.") for _ in range(rng.randint(0, 7)))
+        text = "".join(rng.choice("abA.\n") for _ in range(rng.randint(0, 9)))
+        plain = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
+                           re.IGNORECASE | re.DOTALL)
+        want = plain.fullmatch(text) is not None
+        hits += want
+        assert (srv._name_pattern(pattern).fullmatch(text) is not None) is want, (pattern, text)
+        assert srv._exclude_test(pattern)(text) is want, (pattern, text)
+    assert hits > 3_000  # both answers are tested (4,025 matches with this seed)
+
+
+@pytest.mark.parametrize("pattern", ["*" + "?*" * 40 + "q", "*" + "a*" * 200 + "q", "*" * 5_000 + "q"])
+def test_a_pattern_of_many_wildcards_ends_at_once(pattern):
+    import subprocess
+    import sys
+    # In a child with a time limit, since a regular expression under way cannot be interrupted here.
+    code = ("import sys; import clouddiskexplorer_mcp.server as s; p = sys.argv[1]; t = '/Users/a' + 'a' * 4000; "
+            "print(s._name_pattern(p).fullmatch(t), s._exclude_test(p)(t), s._exclude_sweeps_profiles({'exclude': [p]}))")
+    done = subprocess.run([sys.executable, "-c", code, pattern], capture_output=True, text=True, timeout=30)
+    assert done.stdout.strip() == "None False {}", done.stderr[-500:]
