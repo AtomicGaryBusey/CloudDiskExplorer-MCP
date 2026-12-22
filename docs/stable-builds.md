@@ -77,6 +77,30 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261222b: a77e768 (named 2026-12-22, tag object 530d7241)
+
+cdexp: `stable-20261222` (8ea58ddc97406ce23079206113b04cb7fd472f8a, tag object ebe2502b). Mind the names: this pair's
+cdexp is stable-20261222, while mcp-stable-20261222 (below) goes with cdexp stable-20261221. Since mcp-stable-20261222: a
+wildcard pattern can no longer backtrack without end (d39d291; more than five `*` refused where cdexp is older than
+bdef9869, e2eb1a7), a search or path behind a link names the link and is never read as an absence (c8ec106, a77e768), a
+journal exclude that also drops each user's own Windows folder says so (510af42), a pcap page gives its commonest
+mac_known_as once (f9fb2d8), and a whole-disk search with recovered gives each placed match's volume offset (3a326d8).
+uv.lock and pyproject.toml unchanged. Not in it: 55b71d0 (free-search on NTFS, FAT and exFAT; ext-deleted's holder), whose
+cdexp features came after 8ea58ddc. **Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean tree at a77e768, cdexp pinned at 8ea58ddc, its own `--basetemp`) | 1 | 8,016 passed, 0 failed, 39 skipped (exit 0) | 7 min 38 s |
+| Windows 11 x64 (the laptop, under the Task Scheduler; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 8ea58ddc; a new basetemp outside the profile; both commits in the report header) | 1 | 7,968 passed, 0 failed, 87 skipped (the same 15 file and reason keys as ae5ab41's run), exit 0 | 22 min 15 s (ae5ab41: 16 min 28 s; cause not known, the laptop's load was not recorded) |
+
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
+this repository's release/allowed_signers; cdexp-stable at 8ea58ddc (`pip install --no-deps -e .`, `pip check` clean);
+mcp-stable at a77e768 (`uv sync --frozen`), both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings);
+`claude mcp get` Connected on the venv's entry point; server_info cdexp 8ea58ddc (dirty false) and mcp_server {tag
+mcp-stable-20261222b, commit a77e768, dirty false}, carving off. Only this session's own server was stopped (by pid); four
+servers of other sessions, none with a cdexp running, keep the older server code until each session restarts or reconnects.
+Rollback: mcp-stable-20261222 with stable-20261221.
+
 ### mcp-stable-20261222: ae5ab41 (named 2026-12-22, tag object 000da530)
 
 cdexp: `stable-20261221` (04e5a866105e8cb5a6f88eb186fc3730483c90d8, tag object 7c28367e), the same cdexp as
