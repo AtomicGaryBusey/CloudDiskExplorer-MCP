@@ -94,7 +94,7 @@ the examiner sets `CDEXP_MCP_CARVE=1`.
 | macOS (this Mac, cdexp pinned at 04e5a866, the checkout clean at 5c165cc, its own `--basetemp`) | 1 | 7,940 passed, 0 failed, 39 skipped (exit 0) | 7 min 30 s |
 | Windows 11 x64 (the laptop, build 26300, under the Task Scheduler; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 04e5a866, tag verified; basetemp outside the profile; both commits in the report header) | 1 | 7,892 passed, 0 failed, 87 skipped (the same 15 file and reason keys as e218a9e's run), exit 0 | 16 min 37 s |
 | Linux ARM64 (ZGX, both tags' signatures good; the cdexp test checkout at 04e5a866; both commits in the report header) | 2 | 7,933 passed, 0 failed, 46 skipped (Windows- or macOS-only reasons), exit 0; test_carve's 23 all ran | 8 min 11 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, both tags' signatures good; a clean worktree at the tag after `uv sync --frozen` and a clean cdexp checkout at stable-20261221; `--basetemp` a fresh child of the protected base; both commits in the report header; both trees clean after) | 2 | 7,895 passed, 0 failed, 84 skipped (platform reasons only), exit 0 | 15 min 26 s |
 
 Not counted: the same commit on x64's Azure Windows 11 VM (build 26200, stock, non-admin) gave 7,887 passed, 4 failed,
 88 skipped. All four were test environment: three swap-runner probes, where that build's `icacls /inheritance:r` kept
@@ -117,6 +117,10 @@ Linux ARM64 (ZGX, the owner's standing permission there): both tags good; no cha
 pyproject.toml; checkouts clean; doctor 25 ok; registration unchanged; the server restarted; server_info cdexp 04e5a866
 (dirty false) and mcp_server {tag mcp-stable-20261221, commit 5c165cc, dirty false}, carving off, export_root_set true;
 an export verified, 2 of 2 (SHA-256 and SHA-384), folders 0700 and files 0600.
+Windows 11 ARM64 (RTX, the owner's standing delegation there): the old servers stopped by path (4); cdexp-stable from
+requirements.lock with hashes, then `-e`; mcp-stable `uv sync --frozen`; both clean; doctor 20 ok, 2 missing (as
+before); server_info cdexp 04e5a866 (dirty false) and mcp_server {tag mcp-stable-20261221, commit 5c165cc, dirty
+false}; an export of an NTFS fixture's /$AttrDef verified, provenance logs written. Rollback: the 20261220 pair.
 
 ### mcp-stable-20261220: e218a9e (named 2026-12-20, tag object 8556d32b)
 
