@@ -5122,6 +5122,9 @@ before relying on it. When it was created, it matched an independent `ast` count
     volume's (RECOVERED_FRAME_NOTE beside volume_disk_offset, its page room kept), and each placed match gives
     `recovered_volume_offset` (its own key: owners' volume_offset can be of another volume); DL r3 worked the difference
     out by hand. 8 mutants, all killed.
+  - (9, part) A pcap page's commonest `mac_known_as` (shared by two rows or more) is given once as mac_known_as_common,
+    its rows marked MAC_COMMON (`_fold_mac`): 36 rows had repeated one 203-character text, 7 KB of pages of 20 to 30 KB
+    (HC 3/3). where still reads cdexp's own text. 8 mutants, all killed.
 - zfs-history's help names cdexp dda88887's `dataset_id` and its JSON `detail` (rows pass through; dataset_id is an id, so
   never cut; where reads detail.KEY as any JSON cell's). Help text only.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into

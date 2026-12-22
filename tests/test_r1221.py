@@ -1475,3 +1475,31 @@ def test_only_a_placed_match_of_a_disk_wide_search_gets_its_volume_offset():
     on_volume = [{"offset": 10}]
     srv._place_recovered({"base": None, "analysis": "fat-orphans"}, rows, on_volume, 10 ** 6)
     assert on_volume[0]["recovered"] and "recovered_volume_offset" not in on_volume[0]
+
+
+# -- round r1224, item 9: a pcap page's repeated mac_known_as is given once ----------------------------------------------
+
+KNOWN = "00:11:22:33:44:55 is the access point this volume's Windows remembered: " + "x" * 120
+
+
+async def test_a_pcap_pages_common_mac_text_is_given_once(call, monkeypatch):
+    from test_r1110 import _job
+    other = KNOWN.replace("55 is", "66 is")
+    rows = [{"kind": "flow", "source_mac": "a", "mac_known_as": KNOWN} for _ in range(4)]
+    rows += [{"kind": "flow", "source_mac": "b", "mac_known_as": other}, {"kind": "dns", "mac_known_as": None}]
+    _job(monkeypatch, rows, "pcap", [])
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert [r["mac_known_as"] for r in page["rows"]] == [srv.MAC_COMMON] * 4 + [other, None]
+    assert page["mac_known_as_common"] == KNOWN and page["mac_known_as_common_note"] == srv.MAC_COMMON_NOTE
+    table = await call("cdexp_job_results", job_id="1-1", rows_as="table")
+    assert str(table).count(KNOWN) == 1 and table["mac_known_as_common"] == KNOWN
+    found = await call("cdexp_job_results", job_id="1-1", where={"mac_known_as": {"contains": "44:55"}})
+    assert found["matched"] == 4  # where reads cdexp's own text, not the marker
+    _job(monkeypatch, rows, "evtx", [])  # pcap's column only
+    assert "mac_known_as_common" not in await call("cdexp_job_results", job_id="1-1")
+
+
+@pytest.mark.parametrize("values", [[KNOWN], [KNOWN, KNOWN + "y"], ["short", "short"], [None, None], [5, 5], []])
+def test_nothing_repeated_or_short_is_left_as_it_is(values):
+    rows = [{"mac_known_as": v} for v in values] + ["not a row"]
+    assert srv._fold_mac(rows) == (rows, {})

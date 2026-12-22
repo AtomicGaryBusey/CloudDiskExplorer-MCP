@@ -24609,6 +24609,9 @@ async def cdexp_job_results(
         rows, cut = _cut_values(rows)
         if cut:
             extra.update(values_cut=cut, values_cut_note=SQLITE_VALUES_NOTE)
+    if page.get("analysis") == "pcap":
+        rows, common_mac = _fold_mac(rows)
+        extra.update(common_mac)
     asked_rows = len(rows)
     fit_budget = PAGE_BUDGET - _sent_bytes(asked) - NEXT_PAGE_ROOM  # round r1113, item 6: room for next_page
     # Round r1110c, item 1: two of three runs read a clock-changes job only through this page (unread_jobs leads here,
@@ -24921,6 +24924,26 @@ ROWS_AS_OBJECTS_NOTE = ("rows_as table: this page's first row alone was too larg
 
 def _table_columns(rows: list[Any]) -> list[str]:
     return list(dict.fromkeys(k for r in rows if isinstance(r, dict) for k in r))
+
+
+# Round r1224, item 9 (HC 3/3: one 203-character mac_known_as on 36 rows of a pcap page, 7 KB of 20 to 30): the page's
+# commonest value is given once, and the rows that have it carry a marker naming the field that holds it.
+MAC_COMMON = "[mac_known_as_common]"
+MAC_COMMON_NOTE = ("mac_known_as_common: the mac_known_as text most of this page's rows with one share, given once; a "
+                   f"row that has it shows {MAC_COMMON}")
+
+
+def _fold_mac(rows: list[Any]) -> tuple[list[Any], dict[str, str]]:
+    """The rows with the commonest mac_known_as (where two or more share it) marked, and the fields that give it."""
+    counts = Counter(r["mac_known_as"] for r in rows if isinstance(r, dict) and isinstance(r.get("mac_known_as"), str)
+                     and len(r["mac_known_as"]) > len(MAC_COMMON))
+    if not counts:
+        return rows, {}
+    common, n = counts.most_common(1)[0]
+    if n < 2:
+        return rows, {}
+    return ([{**r, "mac_known_as": MAC_COMMON} if isinstance(r, dict) and r.get("mac_known_as") == common else r
+             for r in rows], {"mac_known_as_common": common, "mac_known_as_common_note": MAC_COMMON_NOTE})
 
 
 def _table_fit(rows: list[Any], budget: int) -> int:
