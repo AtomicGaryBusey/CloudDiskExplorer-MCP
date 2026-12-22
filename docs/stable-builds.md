@@ -95,6 +95,7 @@ lifecycles followed out of `under` (fe18a73). uv.lock and pyproject.toml unchang
 | macOS (this Mac, a clean tree at fe18a73 before and after, cdexp pinned at 22463b8b, its own `--basetemp`) | 1 | 8,072 passed, 0 failed, 39 skipped (exit 0) | 8 min 49 s |
 | Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; HEADs unchanged and both porcelains clean before and after; the cdexp checkout at 22463b8b; a new basetemp outside any profile; both commits in the report header) | 1 | 8,024 passed, 0 failed, 87 skipped (the same 15 file and reason keys as the laptop's a77e768 run), exit 0; no time-out, the regex child-process tests included; the four tests that failed on this VM at 5c165cc pass | 10 min 59 s |
 | Linux ARM64 (ZGX; both tags verified; both commits in the report header) | 2 | 8,065 passed, 0 failed, 46 skipped (the same 46, for the same 13 reasons, as a77e768's run), exit 0 | 8 min 13 s |
+| Windows 11 ARM64 (RTX; both trees clean after the run) | 2 | 8,027 passed, 0 failed, 84 skipped (the same files and reasons as a77e768's run), exit 0; no regex test timed out | 15 min 53 s |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at 22463b8b (`pip install --no-deps -e .`, `pip check` clean);
@@ -113,6 +114,10 @@ Deployed: Linux ARM64 (ZGX, reported by its session, after its tier 2): both che
 missing, 0 warnings; server restarted; server_info cdexp 22463b8b (dirty false) and mcp_server {tag mcp-stable-20261222c,
 commit fe18a73, dirty false}, carving off, export root set; an export of an ext4 fixture's /etc, 2 of 2 files verified, SHA-384
 matching a fresh hash, folders 0700 and files 0600.
+
+Deployed: Windows 11 ARM64 (RTX, reported by its session, after its tier 2): doctor 20 ok, 2 missing (aws, OpenZFS), 0 warnings;
+server_info cdexp 22463b8b (dirty false) and mcp_server {tag mcp-stable-20261222c, commit fe18a73, dirty false}, export root
+set, carving off; a test export 1 of 1 verified, its SHA-256 as expected. With it, all four machines run this pair.
 
 **Known gap (cdexp 22463b8b and earlier; fixed on cdexp main, 88f2d4a5 to 64f43afb):** clock-changes lists log records written
 late at a boot as "no change logged" steps back, and says the session before most likely ran fast, where the clock never moved.
