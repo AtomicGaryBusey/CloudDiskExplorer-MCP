@@ -5118,6 +5118,10 @@ before relying on it. When it was created, it matched an independent `ast` count
     of 147 entries are flagged, so it costs little). A regex that does not compile, in the three search tools, says it is a
     Python regular expression, that ( and its like need a backslash, and to leave regex out for text as written
     (REGEX_ERROR_HINT; Linux r3). 6 mutants, all killed.
+  - (9, part) A whole-disk cdexp_search_bytes with `recovered` says which offsets are the disk's and which the job's
+    volume's (RECOVERED_FRAME_NOTE beside volume_disk_offset, its page room kept), and each placed match gives
+    `recovered_volume_offset` (its own key: owners' volume_offset can be of another volume); DL r3 worked the difference
+    out by hand. 8 mutants, all killed.
 - cdexp 09433c7a moved ops.py's run_* functions (and two column lists, PACKAGE_COLUMNS and WEBAPP_COLUMNS) into
   cdexp/analyses/; ops re-exports every name. Six tests that read cdexp's analysis code by text or ast found nothing
   there. conftest's `cdexp_ops_files` (ops.py and every analyses/*.py), `cdexp_ops_text` and `cdexp_ops_tree` (each file

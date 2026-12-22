@@ -3155,6 +3155,12 @@ async def test_search_bytes_places_matches_in_recovered_files(call, monkeypatch)
     match = next(m for m in on_disk["matches"] if m["offset"] == HELLO)
     assert [r["path"] for r in match["recovered"]] == ["/lost/A.TXT", "/lost/B.DOC", "/lost/short"]
     assert on_disk["recovered"]["volume_disk_offset"] == FAT
+    # Round r1224, item 9: the two offset frames said, and the match's offset in the job's volume given.
+    assert on_disk["recovered"]["volume_disk_offset_note"] == srv.RECOVERED_FRAME_NOTE
+    assert match["recovered_volume_offset"] == HELLO - FAT
+    assert not any("recovered_volume_offset" in m for m in on_disk["matches"] if not m.get("recovered"))
+    assert "volume_disk_offset_note" not in summary
+    assert not any("recovered_volume_offset" in m for m in on_volume["matches"])
     # Only so many rows are read.
     monkeypatch.setattr(srv, "RECOVERED_ROWS_MAX", 2)
     capped = await call("cdexp_search_bytes", disk="hidden", volume=label, **args)

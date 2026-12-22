@@ -8263,7 +8263,8 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
             counts["unknown_offset"] += not known
             counts["partial"] += index in partial
             counts["unread"] += bool(unread)
-        shown: dict[str, Any] = {"recovered": found, **({"recovered_more": len(active) - len(found)}
+        shown: dict[str, Any] = {**({"recovered_volume_offset": x} if found and place["base"] is not None else {}),
+                                 "recovered": found, **({"recovered_more": len(active) - len(found)}
                                                          if len(active) > len(found) else {})}
         if room - _size(shown) < 0:  # nothing more is placed once one does not fit
             counts["left"] = len(matches) - done
@@ -8570,6 +8571,12 @@ PLACEMENTS_NOT_SHOWN_NOTE = ("placements_not_shown counts matches that are liste
                              "with fewer max_matches, to place each one")
 
 
+RECOVERED_FRAME_NOTE = ("this search was of the whole disk, so each match's offset is the disk's; the recovered job's "
+                        "rows (data_offset, data_runs) are in its volume's offsets, which start at volume_disk_offset "
+                        "on the disk. recovered_volume_offset on a match is its offset in that volume (offset less "
+                        "volume_disk_offset): pass it with volume set to the job's volume, or offset with volume empty")
+
+
 async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], room: int,
                         not_shown_note: str = PLACEMENTS_NOT_SHOWN_NOTE,
                         not_shown_key: str = "placements_not_shown") -> dict[str, Any]:
@@ -8587,12 +8594,14 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
             break
     capped = len(rows) >= RECOVERED_ROWS_MAX and len(rows) < page.get("total", 0)
     place = {**place, "by_row": {}}
-    placed = await asyncio.to_thread(_place_recovered, place, rows, matches, room - RECOVERED_FILES_ROOM)
+    frame = 0 if place["base"] is None else len(RECOVERED_FRAME_NOTE) + 40  # the note's room, with its key
+    placed = await asyncio.to_thread(_place_recovered, place, rows, matches, room - RECOVERED_FILES_ROOM - frame)
     out: dict[str, Any] = {"job": place["id"], "analysis": place["analysis"], "volume": place["volume"],
                            "rows_read": len(rows), "assumption": RECOVERED_ASSUMPTIONS[place["analysis"]],
                            "note": RECOVERED_NOTE}
     if place["base"] is not None:
-        out["volume_disk_offset"] = place["base"]  # a match's disk offset less this is its volume offset
+        # Round r1224, item 9 (DL r3 item 2: an agent worked out the 65536 between the two offsets by hand).
+        out["volume_disk_offset"], out["volume_disk_offset_note"] = place["base"], RECOVERED_FRAME_NOTE
     if placed["unplaced"] and place["analysis"] in RUNS_ONLY_PART:
         out["rows_without_runs"], out["rows_without_runs_note"] = placed["unplaced"], RECOVERED_NO_RUNS_NOTE
     elif placed["unplaced"]:

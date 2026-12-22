@@ -1445,3 +1445,33 @@ async def test_a_regex_that_does_not_compile_says_how_to_match_the_text(call):
     with pytest.raises(srv.ToolError) as plain:  # a literal's own error is not about regular expressions
         srv._needles("é€", ["latin-1"], False, False, False, False)
     assert srv.REGEX_ERROR_HINT not in str(plain.value)
+
+
+async def test_the_offset_frame_notes_room_is_kept_from_the_placements(monkeypatch):
+    async def get(*_path, **_kw):
+        return {"rows": [], "total": 0}, {}
+    rooms = []
+
+    def place_rows(place, _rows, _matches, room):
+        rooms.append(room)
+        return {k: 0 for k in ("unplaced", "directories", "too_many_runs", "unknown_offset", "partial", "left", "unread")}
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_place_recovered", place_rows)
+    place = {"id": "1-1", "number": 1, "analysis": "fat-orphans", "volume": "0", "base": None}
+    plain = await srv._recovered_in(place, [], 20_000)
+    disk_wide = await srv._recovered_in({**place, "base": 65536}, [], 20_000)
+    assert rooms[0] - rooms[1] >= srv._size(disk_wide) - srv._size(plain) - 40  # volume_disk_offset itself was there
+
+
+def test_only_a_placed_match_of_a_disk_wide_search_gets_its_volume_offset():
+    rows = [{"path": "/a", "kind": "file", "size": 100, "data_offset": 0}]
+    matches = [{"offset": 65536 + 10}, {"offset": 65536 + 500}]
+    srv._place_recovered({"base": 65536, "analysis": "fat-orphans"}, rows, matches, 10 ** 6)
+    assert matches[0]["recovered_volume_offset"] == 10 and matches[0]["recovered"][0]["offset_in_file"] == 10
+    assert matches[1]["recovered"] == [] and "recovered_volume_offset" not in matches[1]
+    at_zero = [{"offset": 10}]  # a volume that starts the disk is still a disk-wide search
+    srv._place_recovered({"base": 0, "analysis": "fat-orphans"}, rows, at_zero, 10 ** 6)
+    assert at_zero[0]["recovered_volume_offset"] == 10
+    on_volume = [{"offset": 10}]
+    srv._place_recovered({"base": None, "analysis": "fat-orphans"}, rows, on_volume, 10 ** 6)
+    assert on_volume[0]["recovered"] and "recovered_volume_offset" not in on_volume[0]
