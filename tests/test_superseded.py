@@ -17,7 +17,7 @@ def _fresh(monkeypatch):
 
 
 def _job(n, kind="evtx", status="done", rows=4, disk="pc", volume="2", **extra):
-    return {"id": n, "kind": "analysis", "analysis": kind, "status": status, "disk": disk, "volume": volume,
+    return {"id": str(n) if type(n) is int else n, "kind": "analysis", "analysis": kind, "status": status, "disk": disk, "volume": volume,
             "result": {"rows": rows}, **extra}
 
 
@@ -43,20 +43,26 @@ def _ids(items):
     ({"providers": ["cdrom"]}, {"providers": ["disk"]}, False),
     ({"sort": "time"}, {}, False),  # J asked for more than K did
     ({}, {"since": "2020-01-01T00:00:00Z"}, False),
+])
+def test_coverage_decides(j_options, k_options, superseded, kind="evtx"):
+    _ran(1, j_options, kind=kind)
+    _ran(2, k_options, kind=kind)
+    srv._results_read["1-2"] = True
+    unread, over = _split([_job(1, kind=kind), _job(2, kind=kind)])
+    if superseded:
+        assert unread == [] and over == [{"job_id": "1-1", "kind": kind, "rows": 4, "superseded_by": "1-2"}]
+    else:
+        assert _ids(unread) == ["1-1"] and over == []
+
+
+@pytest.mark.parametrize("j_options, k_options, superseded", [
     # Round r1214, item 5: a diff's older_first and labels swap or name its sides: the same rows.
     ({}, {"older_first": True}, True), ({}, {"label_a": "before", "label_b": "after"}, True),
     ({}, {"older_first": "likely"}, True),
     ({"older_first": True}, {}, False),  # J asked for the swap K did not make: left unread, as sort is
 ])
-def test_coverage_decides(j_options, k_options, superseded):
-    _ran(1, j_options)
-    _ran(2, k_options)
-    srv._results_read["1-2"] = True
-    unread, over = _split([_job(1), _job(2)])
-    if superseded:
-        assert unread == [] and over == [{"job_id": "1-1", "kind": "evtx", "rows": 4, "superseded_by": "1-2"}]
-    else:
-        assert _ids(unread) == ["1-1"] and over == []
+def test_a_diffs_sides_and_labels(j_options, k_options, superseded):
+    test_coverage_decides(j_options, k_options, superseded, kind="diff")
 
 
 @pytest.mark.parametrize("k", [dict(volume="3"), dict(kind="lnk"), dict(disk="other")])
@@ -238,8 +244,8 @@ async def test_a_superseded_jobs_flags_are_left_out_and_counted(call, monkeypatc
     assert "flags_left_out" not in (await call("cdexp_flagged"))["superseded"][0]
 
 
-@pytest.mark.parametrize("j_id, k_id", [(1, "2"), ("1", 2), (1, True), (False, 2)])
-def test_a_job_id_not_an_integer_is_no_link(j_id, k_id):
+@pytest.mark.parametrize("j_id, k_id", [(1, "x"), ("x", 2), (1, True), (False, 2)])
+def test_a_job_id_not_a_number_is_no_link(j_id, k_id):
     srv._remember_run(f"1-{j_id}", "pc", "2", "evtx", {})
     srv._remember_run(f"1-{k_id}", "pc", "2", "evtx", {})
     srv._results_read[f"1-{k_id}"] = True

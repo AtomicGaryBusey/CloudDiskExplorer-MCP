@@ -62,7 +62,7 @@ def _jobs_listed(monkeypatch, jobs: list[dict]):
 
 
 def _analysis(job_id: int, kind: str, status: str = "done", disk: str = "pc", volume: str = "2") -> dict:
-    return {"id": job_id, "kind": "analysis", "analysis": kind, "status": status, "disk": disk, "volume": volume}
+    return {"id": str(job_id), "kind": "analysis", "analysis": kind, "status": status, "disk": disk, "volume": volume}
 
 
 # -- 1: an analysis already run, or running, is not offered again ------------------------------------------------------

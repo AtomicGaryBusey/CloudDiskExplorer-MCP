@@ -2404,7 +2404,7 @@ def test_verdict_codes_are_cdexps_and_the_notes_point_at_it():
         assert f'"{code}"' in ops + win, code
         assert code in srv.CHECKED_TIMES_NOTE
     assert "check_times" in srv.CLOCK_WINDOWS_NOTE and "check_times" in srv.CLOCK_JUMPS_NOTE
-    assert "check_times" in srv.ANALYSIS_HELP["clock-changes"] and "check_times" in srv.COVERING_EXTRAS & srv.NOT_NARROWING
+    assert "check_times" in srv.ANALYSIS_HELP["clock-changes"] and "check_times" in srv.COVERING_EXTRAS and "check_times" in srv.NOT_NARROWING
 
 
 async def test_real_answers_lead_each_result_once(call, indexed_ntfs):

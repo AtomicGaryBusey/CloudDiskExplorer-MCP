@@ -6112,40 +6112,68 @@ async def _analyses_run() -> list[tuple[Any, Any, Any, dict[str, Any] | None]]:
 # Review of be20d87: a narrower run (evtx cdrom with ids that found nothing, a time window, a journal since or summary,
 # under one user's folder, search-index with grep) hid the call that would read what it missed. A run covers an offer
 # only with the offer's options, and beyond them only options that select nothing away (COVERING_EXTRAS), or ones
-# left at nothing (null, false, empty). Gap, by design: an analysis started elsewhere (its options unknown), and a run
+# left at their default. Gap, by design: an analysis started elsewhere (its options unknown), and a run
 # this server has forgotten (past RUNS_KEPT), cover only an offer that passes no options.
-COVERING_EXTRAS = frozenset({"free", "sort", "hash", "bodies", "files", "fractions", "keep_unresolved", "streams",
-                             "old_pages", "history",
-                             # cdexp adoptions (2026-11-12): recycle-bin's contents_info adds columns to the same rows;
-                             # browser-history's search_once merges only search rows (_narrows says when that narrows).
-                             "contents_info", "search_once",
-                             # cdexp 22eb63a0: browser-history's clock_corrected adds two columns to the same rows
-                             "clock_corrected", "check_times",  # answers beside the same rows
-                             # cdexp f144a2aa: visits_once leaves out only same_as copies, each of a row it keeps
-                             "visits_once",
-                             # Round r1214, item 5 (USB r2: diff 1-3 not superseded by 1-4, the same sides with
-                             # older_first): a diff's older_first swaps its sides and the labels name them, the same
-                             # rows either way.
-                             "older_first", "label_a", "label_b",
-                             # cdexp f5510c3e: a diff with atime lists every row one without it does, and more
-                             "atime"})
+# Hunt 4, items 1 and 2 (2026-12-23): coverage also decides which unread jobs are superseded, and those cdexp_clear_jobs
+# deletes. An option is listed by the kinds in which cdexp's source shows that it keeps every row and every value of the
+# run without it; an option or a kind not listed does not cover (tests/test_1223_jobs.py fails until a new one is
+# classified). Not here, though they add something: timeline's clock_corrected (it replaces the times), diff's hash (a
+# removed and an added row become one moved row), check-times' history, index-slack's old_pages.
+COVERING_EXTRAS: dict[str, frozenset[str]] = {
+    "free": frozenset({"evtx"}), "sort": frozenset({"evtx"}), "bodies": frozenset({"mail"}),
+    "files": frozenset({"prefetch"}), "fractions": frozenset({"timeline"}),
+    "keep_unresolved": frozenset({"journal"}),
+    # cdexp adoptions (2026-11-12): recycle-bin's contents_info adds columns to the same rows;
+    # browser-history's search_once merges only search rows (_narrows says when that narrows).
+    "contents_info": frozenset({"recycle-bin"}), "search_once": frozenset({"browser-history"}),
+    # cdexp 22eb63a0: columns beside the recorded times, on the same rows
+    "clock_corrected": frozenset({"evtx", "prefetch", "journal", "browser-history", "lnk"}),
+    "check_times": frozenset({"clock-changes"}),  # answers beside the same rows
+    # cdexp f144a2aa: visits_once leaves out only same_as copies, each of a row it keeps
+    "visits_once": frozenset({"browser-history"}),
+    # Round r1214, item 5 (USB r2: diff 1-3 not superseded by 1-4, the same sides with older_first): a diff's
+    # older_first swaps its sides and the labels name them, the same rows either way.
+    "older_first": frozenset({"diff"}), "label_a": frozenset({"diff"}), "label_b": frozenset({"diff"}),
+    "atime": frozenset({"diff"}),  # cdexp f5510c3e: a diff with atime lists every row one without it does, and more
+}
+# The options that cdexp reads as true where they are not given (its gui/analysis.py): given false, they ask for less.
+DEFAULT_TRUE = frozenset({("timeline", "deleted"), ("ext-deleted", "earlier_files"), ("collect", "streams"),
+                          ("check-archive", "all"), ("fat-orphans", "hash"), ("udf-history", "hash"),
+                          ("ext-deleted", "hash"), ("f2fs-deleted", "hash"), ("reiserfs-deleted", "hash")})
+
+
+def _at_default(kind: Any, key: str, value: Any) -> bool:
+    """Whether an option's value asks for what leaving it out does: null, empty, or a boolean at its default. A number
+    never is (a record or segment 0 is a selection)."""
+    if isinstance(value, bool):
+        return value is ((kind, key) in DEFAULT_TRUE)
+    return value is None or value in ("", [], {})
 
 
 def _narrows(kind: Any, key: str, options: dict[str, Any]) -> bool:
-    """Whether an option that selects nothing away in general (COVERING_EXTRAS, NOT_NARROWING) narrows this run:
-    browser-history's search_once gives one search row per terms (the first, times_seen counting the rest), so with
-    kinds that leave visits out (search alone) the rows it merged are read nowhere else; with visits, or no kinds,
-    each page load is still a visit row. Called only for a value that is set: a false one asks for nothing (mutation
-    check: a test of it here was dead code, every caller passing empty values first)."""
+    """Whether an option that selects nothing away in general (COVERING_EXTRAS, NOT_NARROWING) narrows this run: one
+    that is true by default, given false; and browser-history's search_once, which gives one search row per terms (the
+    first, times_seen counting the rest), so with kinds that leave visits out (search alone) the rows it merged are read
+    nowhere else; with visits, or no kinds, each page load is still a visit row. Called only for a value not at its
+    default."""
+    if (kind, key) in DEFAULT_TRUE:
+        return True
     if kind == "browser-history" and key == "search_once":
         kinds = options.get("kinds")
         return isinstance(kinds, list) and bool(kinds) and "visit" not in kinds
     return False
 
 
+def _keeps_all(kind: Any, key: str, options: dict[str, Any]) -> bool:
+    """Whether a run's option leaves out nothing that a run without it gives: at its default, or in COVERING_EXTRAS for
+    this kind and not narrowing here."""
+    return _at_default(kind, key, options[key]) \
+        or (kind in COVERING_EXTRAS.get(key, ()) and not _narrows(kind, key, options))
+
+
 def _covered(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str, Any] | None]]) -> bool:
     """Whether an analysis call is one already run: the same disk, volume and kind, every option it passes, and no
-    other option that narrows what is read (COVERING_EXTRAS); options unknown cover a call that passes none."""
+    other option but those known to leave nothing out (_keeps_all); options unknown cover a call that passes none."""
     offered = arguments.get("options") or {}
     for disk, volume, kind, options in ran:
         if (disk, volume, kind) != (arguments.get("disk"), arguments.get("volume"), arguments.get("kind")):
@@ -6153,9 +6181,8 @@ def _covered(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dict[str,
         if options is None:
             if not offered:
                 return True
-        elif all(options.get(k) == v for k, v in offered.items()) and all(
-                k in offered or (k in COVERING_EXTRAS and not _narrows(kind, k, options))
-                or v in (None, False, "", [], {}) for k, v in options.items()):
+        elif all(options.get(k) == v or _at_default(kind, k, v) for k, v in offered.items()) and all(
+                offered.get(k) == v or _keeps_all(kind, k, options) for k, v in options.items()):
             return True
     return False
 
@@ -6178,14 +6205,10 @@ READ_INSTEAD_NOTE = ("read_instead: calls these rows call for that an analysis a
                      "to pass as it is")
 
 
-def _empty_option(value: Any) -> bool:
-    return value in (None, False, "", [], {})
-
-
 def _wider_run(arguments: dict[str, Any], runs: list[KnownRun]) -> tuple[KnownRun, dict[str, Any]] | None:
     """The first run (done ones first) of an analysis call's kind on its disk and volume, started by this server,
-    that covers the call but for options WHERE_FOR_OPTION applies: every option the run set is the call's own, selects
-    nothing away (COVERING_EXTRAS, OUTPUT_ONLY) or is left at nothing; every option the call sets is the run's own, or one of
+    that covers the call but for options WHERE_FOR_OPTION applies: every option the run set is the call's own or leaves
+    nothing out (_keeps_all, OUTPUT_ONLY); every option the call sets is the run's own, or one of
     those that the run left at nothing. With the where that reads the call's rows from the run's; None otherwise."""
     offered = arguments.get("options") or {}
     kind = arguments.get("kind")
@@ -6195,12 +6218,12 @@ def _wider_run(arguments: dict[str, Any], runs: list[KnownRun]) -> tuple[KnownRu
                 or status not in RUN_COVERS:  # review of 92e87d8 (D2): an unknown status is no run to read
             continue
         # search-index's text (OUTPUT_ONLY) adds each item's text to the same rows.
-        if not all(offered.get(k) == v or k in COVERING_EXTRAS or k in OUTPUT_ONLY or _empty_option(v)
+        if not all(offered.get(k) == v or k in OUTPUT_ONLY or _keeps_all(kind, k, options)
                    for k, v in options.items()):
             continue
         where: dict[str, Any] = {}
         for k, v in offered.items():
-            if options.get(k) == v:
+            if options.get(k) == v or _at_default(kind, k, v):
                 continue
             column = WHERE_FOR_OPTION.get((kind, k))
             values = v if isinstance(v, list) else [v]
@@ -6423,6 +6446,9 @@ NARROWED_BY = {
     "by_content": "to files typed by their content", "targets": "to some targets",
     "search_once": "to one row per search",  # cdexp 977e830, with kinds that leave visits out (_narrows)
     "list": "to only the file list, reading no file",  # backlog item 68: prefetch's list
+    # Given false (DEFAULT_TRUE): what the run then left out.
+    "deleted": "by leaving deleted files out", "earlier_files": "by leaving inodes' earlier files out",
+    "streams": "by leaving named streams out", "all": "to members that do not check out", "hash": "by giving no hashes",
 }
 # Review of 7298a72: search-index's text: true adds each item's text, and selects nothing away: never named as a limit
 # (NOT_NARROWING's options neither: summary, lifecycles and the rest change what a row says, not which are read).
@@ -6448,8 +6474,8 @@ def _narrower_note(arguments: dict[str, Any], ran: list[tuple[Any, Any, Any, dic
             continue
         for key, value in options.items():
             # NOT_NARROWING holds every COVERING_EXTRAS option too.
-            if (key in NOT_NARROWING and not _narrows(kind, key, options)) or key in OUTPUT_ONLY \
-                    or value in (None, False, "", [], {}):
+            if _at_default(kind, key, value) or key in OUTPUT_ONLY \
+                    or (key in NOT_NARROWING and not _narrows(kind, key, options)):
                 continue
             if key in offered:
                 if offered[key] == value:
@@ -23060,8 +23086,8 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     try:
         known = await _runs_known()
         kinds = {run[0]: run[3] for run in known}
-        jobs = tuple(sorted(run[0] for run in known if run[5] == "done" and run[1] == disk and run[2] == volume
-                            and run[3] in NOT_RECOVERED_KINDS))
+        jobs = tuple(sorted((run[0] for run in known if run[5] == "done" and run[1] == disk and run[2] == volume
+                             and run[3] in NOT_RECOVERED_KINDS), key=_job_order))
         if not jobs:
             return {}
         kept = _not_recovered_kept.get((map_id, jobs))
@@ -23529,7 +23555,7 @@ def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
 
 def _note_hashes_across(job_ids: list[str], across: Any) -> None:
     """Keep a cdexp_match_hashes call's groups_across_jobs, when every job is one this server started."""
-    ids = sorted(dict.fromkeys(map(str, job_ids)))
+    ids = sorted(dict.fromkeys(map(str, job_ids)), key=_job_order)
     if len(ids) < 2 or not all(j in _runs for j in ids):
         return
     _keep_tool_flag(("match_hashes", *ids), {"tool": "cdexp_match_hashes", "job_ids": ids,
@@ -24785,14 +24811,15 @@ def _later_run(job: dict[str, Any], job_id: str, listed: list[dict[str, Any]], g
     if job.get("analysis") != "diff" or not run:
         return {}
     sides = {run[:2], (run[3].get("other_disk"), run[3].get("other_volume"))}
-    number = job_id.partition("-")[2]
+    number = _job_number({"id": job_id.partition("-")[2]})
     found = []
     for other in listed:
         other_id = f"{generation}-{other.get('id')}"
         later = _runs.get(other_id)
         if not (later and later[2] == "diff" and other.get("status") == "done" and _results_read.get(other_id)):
             continue
-        if str(other.get("id")).isdigit() and number.isdigit() and int(other["id"]) > int(number) \
+        after = _job_number(other)
+        if after is not None and number is not None and after > number \
                 and {later[:2], (later[3].get("other_disk"), later[3].get("other_volume"))} == sides:
             found.append(other_id)
     return {"later_run": found} if found else {}
@@ -24837,8 +24864,18 @@ SUPERSEDED_NOTE = ("superseded: finished analyses with rows that nothing read, e
 
 
 def _job_number(job: dict[str, Any]) -> int | None:
+    """A job's number from cdexp's listing, where its ID is text ("7"; hunt 4, item 1: read as an integer only, no job was
+    ever superseded). An integer is taken too; a boolean never."""
     number = job.get("id")
-    return number if type(number) is int else None  # cdexp's job IDs are integers; never a boolean
+    if isinstance(number, str) and number.isascii() and number.isdecimal():
+        return int(number)
+    return number if type(number) is int else None
+
+
+def _job_order(job_id: Any) -> tuple[int, int, str]:
+    """A tagged job ID ("GENERATION-NUMBER") as a key that orders jobs as they were started: 1-9 before 1-10."""
+    generation, _, number = str(job_id).partition("-")
+    return (_job_number({"id": generation}) or 0, _job_number({"id": number}) or 0, str(job_id))
 
 
 def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: Any, read: bool = True) -> str | None:
@@ -24847,14 +24884,14 @@ def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: 
 
     A chain (K superseded by a read L supersedes J through L) needs no walk: covering is transitive. K covers J when
     K's options are J's own less some that where reads (_wider_run) plus some that select nothing away, and L covers K
-    likewise, so L's are J's less both sets plus both sets of extras, which covers J by the same two rules; and L,
+    likewise, so L's are J's less both sets plus both sets of extras, which covers J by the same two rules (an
+    option J gave as false that is true by default is likewise given, or not, by each in turn); and L,
     later than K, is later than J. A walk through unread K's gave the same answer on 40,000 random option sets."""
     start = _job_number(job)
     if start is None:
         return None
     disk, volume, kind, options = _runs[f"{generation}-{job.get('id')}"]
-    offer = {"disk": disk, "volume": volume, "kind": kind,
-             "options": {k: v for k, v in options.items() if not _empty_option(v)}}
+    offer = {"disk": disk, "volume": volume, "kind": kind}
     for other in listed:
         number = _job_number(other)
         other_id = f"{generation}-{other.get('id')}"
@@ -24862,7 +24899,10 @@ def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: 
                 or read and not _results_read.get(other_id):
             continue
         run = _runs[other_id]
-        if _covered(offer, [run]) or _wider_run(offer, [(other_id, *run, "done")]) is not None:
+        # An option true by default that J gave as false asked for less: K, which left it alone, gave that and more.
+        wanted = {**offer, "options": {k: v for k, v in options.items()
+                                       if (kind, k) not in DEFAULT_TRUE or run[3].get(k) is False}}
+        if _covered(wanted, [run]) or _wider_run(wanted, [(other_id, *run, "done")]) is not None:
             return other_id
     return None
 
@@ -25313,11 +25353,11 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
         _incomplete[key] = {**_incomplete[key], "index_job_cleared": True}  # D5: its job answers no_job now
     for key in [k for k, v in _prefetch_stopped.items() if v in tagged]:  # review of the r1110 change (3)
         _prefetch_cleared.add(key)
-    order = sorted(tagged, key=lambda t: int(t.partition("-")[2]) if t.partition("-")[2].isdigit() else 0)
+    order = sorted(tagged, key=_job_order)
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "cleared": order,
                            "kept": [_job_out(j, generation) for j in (after if isinstance(after, list) else [])],
                            "cleared_note": CLEARED_NOTE}
-    raced = [f"{generation}-{j}" for j in sorted(running - left, key=lambda s: int(s) if s.isdigit() else 0)]
+    raced = sorted((f"{generation}-{j}" for j in running - left), key=_job_order)
     if raced:  # running at the check, ended before the DELETE: cleared with nothing having read them
         out.update(cleared_while_checking=raced, cleared_while_checking_note=CLEARED_WHILE_CHECKING)
     return out
