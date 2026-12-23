@@ -3979,8 +3979,12 @@ NEXT_CALLS_NOTE = ("next_calls: analyses these rows call for, each a tool and it
 # names' journal were declined: the agent judged it had the payoff, or could not see one. Each why ends with what the
 # call costs and what kind of answer it gives, in generic words; the volume's own facts (how many files, how large the
 # index) are added where its checks already found them (_cost_words).
-SEARCH_INDEX_COST = ("; cost: it reads one file, the index (Windows.edb), once; it gives one row per indexed item, "
-                     "with its times and the fields the index kept")
+# 2026-12-23, on a kept case: 2 to 3 s of CPU time for an index of some tens of MB with a few hundred items, the disk's
+# opening included, whole or its mail alone (under load, so no figure is given to agents); _cost_words' size over a
+# network's pace is the upper bound.
+SEARCH_INDEX_COST = ("; cost: it reads one file, the index (Windows.edb), once: usually seconds, where it "
+                     "is some tens of MB; it gives one row per indexed item, with its times and the fields the index "
+                     "kept")
 STICKY_COST = ("; cost: seconds, since it reads only each user's StickyNotes.snt (small files); it gives each note's "
                "text with its times as rows, and a job of 1 to 5 rows carries them in its own result")
 JOURNAL_BURN_COST = ("; cost: one pass over the volume's change journal, keeping only those three name patterns, so it "
@@ -4002,6 +4006,11 @@ SEARCH_ON_VOLUME_FEATURE = "search-index-on-volume"
 SEARCH_ON_VOLUME_WHY = ("; run again without stores, it also lists the index's files, and on_volume marks those the "
                         "volume no longer holds: the index can give files and mail the volume or the store no longer "
                         "holds")
+# Rounds r1219-r1225: offered from mail pages, for its mail, and seldom run; the files only the index still knows went
+# unreported. Offered from cdexp_system too, which every Windows run calls first, with no options: the whole job costs
+# what its mail alone does, since the index is read whole either way.
+SEARCH_INDEX_SYSTEM_WHY = ("; the finished job counts the indexed files this volume no longer holds at their path "
+                           "(index_files_gone), with the call that reads them (index_gone_call)")
 # Round 34, item 4: on the XP laptop the DHCP offer was taken, and the address came from the time service's records
 # (W32Time), which the suggested where {"provider": "dhcp"} would have left out. Generic and hedged: what such records
 # may hold, not what any one image's do.
@@ -4077,6 +4086,9 @@ NEXT_WHY = {
     "search-index-path": ("these rows are Windows Search's own files (its settings or its index, Windows.edb), and "
                           "the volume holds Outlook mail stores: the index lists their messages with text, recipients "
                           "and attachments, deleted ones too" + SEARCH_INDEX_COST),
+    "search-index-system": ("this volume holds Windows Search's index (Windows.edb), which can still hold the names, "
+                            "times and text of files, mail and browser history deleted since, which the volume and "
+                            "its mail stores may no longer show" + SEARCH_INDEX_COST),
     "sticky-notes-run": ("these rows show Sticky Notes was run (StikyNot.exe), and the volume holds a StickyNotes.snt "
                          "where sticky-notes reads it: the notes' text with their times, and deleted notes' traces"
                          + STICKY_COST),
@@ -4246,7 +4258,8 @@ NEXT_WHY = {
 }
 NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "search-index-path": "search-index",
              "search-index-indexed-only": "search-index", "search-index-indexed-rows": "search-index",
-             "search-index-store-unread": "search-index", "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
+             "search-index-store-unread": "search-index", "search-index-system": "search-index",
+             "sticky-notes-run": "sticky-notes", "journal-burn": "journal",
              "pcap-content": "pcap", "evtx-evt": "evtx", "evtx-dhcp": "evtx", "browser-ie": "browser-history",
              "clock-changes-zone": "clock-changes", "clock-changes-system": "clock-changes",
              "sticky-notes-present": "sticky-notes", "explorer-system": "explorer",
@@ -4269,6 +4282,7 @@ NEXT_OPTIONS: dict[str, dict[str, Any]] = {"search-index": {"stores": ["mapi15"]
 PCAP_AGENTS_FEATURE = "pcap-macs-agents"
 # Whys whose call takes other options than their kind's NEXT_OPTIONS (round 30: evtx with none, for XP's .evt).
 WHY_OPTIONS: dict[str, dict[str, Any]] = {"evtx-evt": {}, "evtx-dhcp": {}, "browser-ie": {}, "lnk-all": {"all": True},
+                                          "search-index-system": {},
                                           "recycle-bin-contents": {"contents_info": True},
                                           "recycle-bin-hashes": {"contents_info": True},
                                           "nonzero-live": {"live": True}}  # and the map's own numbers (offer)
@@ -4279,7 +4293,8 @@ NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "jou
                 "recycle-bin-contents": "recycle-bin-contents-info", "recycle-bin-hashes": "recycle-bin-contents-info", "nonzero-live": "nonzero-live"}  # hashset's offer needs hashsets-list too (_hashset_offer)
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
-WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path", "evtx",
+WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path",
+             "search-index-system", "evtx",
              "evtx-read", "journal-burn", "burns", "burns-read", "sticky-notes", "sticky-notes-run", "sticky-notes-present", "google-drive",
              "doc-meta-recovered",
              "packages", "pcap-content", "pcap", "evtx-dhcp", "evtx-evt", "browser-ie", "clock-changes-zone",
@@ -4791,7 +4806,7 @@ SEARCH_DB_DEFAULT = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Win
 NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-db",),
          "search-index-recovered": ("search-db",), "search-index-path": ("search-db", "outlook"),
          "search-index-indexed-only": ("search-db",), "search-index-indexed-rows": ("search-db",),
-         "search-index-store-unread": ("search-db",),
+         "search-index-store-unread": ("search-db",), "search-index-system": ("search-db",),
          "sticky-notes-run": ("sticky-file",), "doc-meta-recovered": ("recovery-fs",), "packages": ("linux-packages",),
          "pcap": ("pcap-file",), "journal-burn": ("ntfs",), "evtx-evt": ("xp-evt",), "evtx-dhcp": ("xp-evt",), "browser-ie": ("xp-index-dat",),
          "clock-changes-zone": ("vista",), "clock-changes": ("vista",), "clock-changes-system": ("vista",),
@@ -5389,7 +5404,7 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
         if why in REBUILT_COSTS:
             costs[_offer_key(call["arguments"])] = (why, counts.get(why), prefix, cost)
         if NEXT_KIND.get(why, why) == "search-index" and SEARCH_ON_VOLUME_FEATURE in features:
-            call["why"] += SEARCH_ON_VOLUME_WHY
+            call["why"] += SEARCH_INDEX_SYSTEM_WHY if why == "search-index-system" else SEARCH_ON_VOLUME_WHY
         await add(call, why)
 
     try:
@@ -12991,7 +13006,7 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
         sticky = await _sticky_present(disk, volume)
         if sticky:
             data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **sticky, **data}
-        for why in ("sticky-notes-present", "clock-changes-system", "explorer-system"):
+        for why in ("sticky-notes-present", "clock-changes-system", "explorer-system", "search-index-system"):
             _merge_calls(data, await _offer_on(disk, volume, why))
         if await _many_prefetch(disk, volume, data.get("found") or []):
             _merge_calls(data, await _offer_on(disk, volume, "launched-system"))
@@ -23862,7 +23877,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "type_mismatches_at_least", "type_mismatches_note", "mail_attachments", "mail_attachments_at_least",
                   "mail_attachments_note", "explorer_searches", "explorer_searches_at_least",
                   "explorer_searches_note", "address_rows", "address_rows_at_least", "address_rows_note",
-                  "index_files_gone", "index_files_gone_at_least", "index_files_gone_note",
+                  "index_files_gone", "index_files_gone_at_least", "index_gone_call", "index_files_gone_note",
+                  "index_items", "index_items_at_least", "index_items_note",
                   "renamed_folders", "renamed_folders_at_least", "renamed_folders_note",
                   "renamed_type_changed", "renamed_type_changed_at_least", "renamed_type_where",
                   "renamed_type_changed_note",
@@ -23993,11 +24009,13 @@ def _mail_attachment_row(row: Any) -> bool:
 
 # The kinds whose row counts also lead their first results page (round r1110c, item 1): clock-changes jobs are small,
 # where a browser-history or pcap job read again after a where scan would cost a second pass.
-FIRST_PAGE_COUNTS = frozenset({"clock-changes", "explorer", "evtx"})  # explorer: a few hives' lists (round r1113, item 2)
+FIRST_PAGE_COUNTS = frozenset({"clock-changes", "explorer", "evtx",  # explorer: a few hives' lists (round r1113, item 2)
+                               "search-index"})  # 2026-12-23: a few hundred rows on a kept case, counted once a job
 ROW_COUNTERS = {
     "explorer": lambda rows: {"explorer_searches": sum(map(_explorer_search_row, rows))},
     "evtx": lambda rows: {"address_rows": sum(map(_address_row, rows))},
-    "search-index": lambda rows: {"index_files_gone": sum(map(_index_gone_row, rows))},
+    "search-index": lambda rows: {"index_files_gone": sum(map(_index_gone_row, rows)),
+                                  "index_items": _index_stores(rows)},
     "clock-changes": _clock_counts,
     "mail": lambda rows: {"mail_attachments": sum(map(_mail_attachment_row, rows))},
     "browser-history": lambda rows: {"login_names": sum(map(_login_row, rows))},
@@ -24167,6 +24185,21 @@ INDEX_GONE_NOTE = ("index_files_gone counts this job's indexed files that the vo
                    + json.dumps(INDEX_GONE_WHERE) + " reads them")
 
 
+# What the job holds, by kind of item, so that a mail question does not leave its files and browser history unread.
+# cdexp's store names (SEARCH_STORES, any case), any other value as "other": counts only, never a row's text.
+INDEX_STORE_NAMES = {"file": "file", "mapi15": "mapi15", "iehistory": "iehistory", "stickynotes": "StickyNotes",
+                     "csc": "csc"}
+INDEX_ITEMS_NOTE = ("index_items counts this job's rows by store: file, mapi15 (Outlook mail), iehistory (browser "
+                    "history), StickyNotes, csc (offline files); where {\"store\": {\"eq\": \"file\"}} (or another "
+                    "store) reads them")
+INDEX_GONE_COLUMNS = ["path", "item_type", "size", "created", "modified", "accessed", "indexed", "on_volume",
+                      "text_preview"]
+
+
+def _index_stores(rows: list[Any]) -> Counter[str]:
+    return Counter(INDEX_STORE_NAMES.get(str(r.get("store")).casefold(), "other") for r in rows if isinstance(r, dict))
+
+
 def _index_gone_row(row: Any) -> bool:
     return isinstance(row, dict) and row.get("on_volume") in ("missing", "deleted")
 
@@ -24309,6 +24342,9 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
         left = len(_typed_groups(raw["typed_installs"], scrub)) - TYPED_INSTALLS_SHOWN
         if left > 0:
             extra_mostly = {**extra_mostly, "typed_installs_left_out": left}
+    if counts.get("index_files_gone"):
+        extra_mostly = {**extra_mostly, "index_gone_call": {"tool": "cdexp_job_results", "arguments": {
+            "job_id": job_id, "where": json.loads(json.dumps(INDEX_GONE_WHERE)), "columns": [*INDEX_GONE_COLUMNS]}}}
     if counts.get("ntfs_deleted_only", 0) < NTFS_DELETED_MIN:  # a few bury nothing
         counts = {name: n for name, n in counts.items() if name != "ntfs_deleted_only"}
     if _summary_unread(analysis, summary) is not None:
@@ -24436,7 +24472,7 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
 ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE,
-                   "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+                   "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "index_items": INDEX_ITEMS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
@@ -26193,6 +26229,8 @@ async def cdexp_job_results(
     # gives them, ROW_COUNTS_TOP) come first on its first page, with room kept for them.
     counted = (await _row_counts(job_id, page.get("analysis"), [] if scan else whole, total)
                if offset == 0 and page.get("analysis") in FIRST_PAGE_COUNTS else {})
+    if scan:  # the call to a where is no news to a page that has one
+        counted.pop("index_gone_call", None)
     fit_budget -= _sent_bytes(counted) if counted else 0
     fit_budget -= _sent_bytes(hives) if hives else 0
     if page.get("analysis") == "diff" and not offset and isinstance(page.get("summary"), dict) \

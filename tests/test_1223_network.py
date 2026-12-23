@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from test_round26 import Volume
+from conftest import CDEXP_SRC
+from test_round26 import Volume, _done, _job
 from test_round28 import _generation
 
 import clouddiskexplorer_mcp.server as srv
@@ -253,3 +254,105 @@ async def test_a_full_page_is_trimmed_to_hold_the_events(call, monkeypatch):
     out = await call("cdexp_network", disk="pc", volume="2")
     assert "address_events" in out and len(seen) == 2 and seen[-1] <= srv.PAGE_BUDGET - 2000
     assert out["found"][0]["adapters_total"] == 4096
+
+
+# -- search-index: offered whole from cdexp_system, and what its job leads with ------------------------------------------
+
+EDB = srv.SEARCH_DB_DEFAULT
+
+
+def _system(monkeypatch, files=(EDB,), jobs=(), features=("system", "search-index", srv.SEARCH_ON_VOLUME_FEATURE)):
+    volume = Volume(files=files)
+
+    async def get(*segments, params=None):
+        if segments == ("jobs",):
+            return list(jobs), {}
+        if segments[-1] == "system":
+            return {"volume": "2", "found": [{"location": "system", "product_name": "Windows"}]}, {}
+        return volume.answer(segments, params)
+
+    async def declared():
+        return list(features)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_features", declared)
+    _generation(monkeypatch)
+
+
+def _offers(out: dict) -> list[dict]:
+    return [c for c in out.get("next_calls", []) if c["arguments"].get("kind") == "search-index"]
+
+
+async def test_system_offers_the_whole_index(call, monkeypatch):
+    _system(monkeypatch)
+    offer, = _offers(await call("cdexp_system", disk="pc", volume="2"))
+    assert offer["arguments"] == {"disk": "pc", "volume": "2", "kind": "search-index"}  # no stores: files too
+    assert offer["why"] == srv.NEXT_WHY["search-index-system"] + srv.SEARCH_INDEX_SYSTEM_WHY
+    for words in ("deleted since", "usually seconds", "index_files_gone", "index_gone_call"):
+        assert words in offer["why"]
+    assert "without stores" not in offer["why"] and "search-index-system" in srv.WHY_ORDER
+
+
+@pytest.mark.parametrize("files, features", [
+    ((), ("system", "search-index")), ((EDB,), ("system",)), (("/Users/a/Windows.edb",), ("system", "search-index"))])
+async def test_no_offer_without_the_index_or_the_kind(call, monkeypatch, files, features):
+    _system(monkeypatch, files=files, features=features)
+    assert not _offers(await call("cdexp_system", disk="pc", volume="2"))
+
+
+async def test_an_older_cdexp_promises_no_count_of_files_gone(call, monkeypatch):
+    _system(monkeypatch, features=("system", "search-index"))
+    offer, = _offers(await call("cdexp_system", disk="pc", volume="2"))
+    assert offer["why"] == srv.NEXT_WHY["search-index-system"]
+
+
+@pytest.mark.parametrize("options, offered", [({}, False), ({"stores": ["mapi15"]}, True)])
+async def test_a_whole_run_ends_the_offer_and_a_mail_only_run_does_not(call, monkeypatch, options, offered):
+    _system(monkeypatch, jobs=[{**_evtx(1), "analysis": "search-index"}])
+    srv._remember_run("1-1", "pc", "2", "search-index", options)
+    assert bool(_offers(await call("cdexp_system", disk="pc", volume="2"))) is offered
+
+
+INDEX_ROWS = [{"store": "file", "path": "C:\\a", "on_volume": "missing"}, {"store": "File", "on_volume": "live"},
+              {"store": "mapi15", "on_volume": None}, {"store": "evil text", "on_volume": None},
+              {"store": None, "on_volume": None}, {"store": "stickynotes", "on_volume": "deleted"}]
+INDEX_COUNTS = {"file": 2, "mapi15": 1, "other": 2, "StickyNotes": 1}
+
+
+async def test_a_finished_index_job_and_its_first_page_lead_with_what_it_holds(call, monkeypatch):
+    _job(monkeypatch, INDEX_ROWS, "search-index", ["search-index"])
+    _generation(monkeypatch)
+    out = await srv._finished(_done("search-index"))
+    page = await call("cdexp_job_results", job_id="1-1")
+    for got in (out, page):
+        assert got["index_items"] == INDEX_COUNTS and got["index_items_note"] == srv.INDEX_ITEMS_NOTE
+        assert got["index_files_gone"] == 2
+        assert got["index_gone_call"] == {"tool": "cdexp_job_results", "arguments": {
+            "job_id": "1-1", "where": srv.INDEX_GONE_WHERE, "columns": srv.INDEX_GONE_COLUMNS}}
+    assert list(page).index("index_items") < list(page).index("rows")
+    assert {"index_gone_call", "index_items", "index_items_at_least", "index_items_note"} <= set(srv.ROW_COUNTS_TOP)
+    assert "index_files_gone" not in await call("cdexp_job_results", job_id="1-1", offset=1)
+
+
+async def test_the_page_that_reads_the_files_gone_does_not_offer_itself(call, monkeypatch):
+    _job(monkeypatch, INDEX_ROWS, "search-index", ["search-index"])
+    _generation(monkeypatch)
+    page = await call("cdexp_job_results", job_id="1-1")
+    read = await call("cdexp_job_results", **page["index_gone_call"]["arguments"])
+    assert read["matched"] == 2 and "index_gone_call" not in read and read["index_files_gone"] == 2
+
+
+async def test_an_index_with_no_file_gone_gives_its_counts_only(monkeypatch):
+    _job(monkeypatch, INDEX_ROWS[1:4], "search-index", ["search-index"])
+    _generation(monkeypatch)
+    out = await srv._finished(_done("search-index"))
+    assert out["index_items"] == {"file": 1, "mapi15": 1, "other": 1}
+    assert not {"index_gone_call", "index_files_gone"} & set(out)
+
+
+def test_the_index_columns_and_stores_are_cdexps():
+    source = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    columns = source.partition("SEARCH_INDEX_COLUMNS = [")[2].partition("]")[0]
+    assert all(f'"{c}"' in columns for c in srv.INDEX_GONE_COLUMNS)
+    assert set(srv.INDEX_STORE_NAMES) == srv.SEARCH_STORES
+    assert srv._index_stores([None, {"store": "CSC"}]) == {"csc": 1}  # a row that is none is passed over
