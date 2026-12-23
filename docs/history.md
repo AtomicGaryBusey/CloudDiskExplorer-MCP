@@ -5759,3 +5759,13 @@ export roots) brought up to date.
   holds all but 10 or fewer of those asked for, its stopped_note begins with how many are left and says to read them before
   counting; on a job's page the note then comes before the rows. Not built: dropping fields to fit the last rows (the page
   would then differ from what was asked for).
+- **Round r1225, item 8 (each long note once a session): not built, measured (2026-12-23).** Over the round's 18 runs, notes of
+  200 characters or more that an agent had already been given word for word came to 206,093 of 6,234,811 characters of tool
+  results, 3.3%; on the 28 pages the budget stopped, 18,982 of 842,378 (2.3%), so few more rows would have fitted. Against that,
+  a key in a note's place is a caveat lost to an agent whose context was compacted, or to another agent on the same server. What
+  repeats most within one job (its summary's notes and long fields) is already given once (NOTES_GIVEN_NOTE,
+  SUMMARY_GIVEN_NOTE). With this, every item of r1225's list is built or decided.
+- **The signature search counts MP4, MOV, M4A and HEIC too (2026-12-23, left from round r1225's item 9)** (`tests/test_r1221.py`;
+  4 mutants, all killed). Their "ftyp" is 4 bytes in, after the box's size, so it is not at a sector's start; but the size is 16
+  bytes and 4 for each compatible brand, so six patterns (20 to 40 bytes) take the common ones: on this Mac's own media files
+  every ftyp was 24 to 40 bytes. The note says that another size is not counted.

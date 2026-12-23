@@ -3414,7 +3414,10 @@ async def test_the_signature_search_is_a_call_the_tool_takes(call):
 def test_each_signature_begins_the_format_it_is_named_for():
     ends = {"GIF": b"9a", "RAR": b"\0", "RIFF (avi, wav, webp)": b"\0\0\0\0WAVE"}
     types = [srv.filetypes.identify(bytes.fromhex(h) + ends.get(name, b"") + bytes(600))["type"] for name, h in srv.SIGNATURES]
-    assert types == ["ole", "zip", "pdf", "jpeg", "png", "gif", "wav", "asf", "matroska", "rar", "7z", "sqlite"]
+    assert types == ["ole", "zip", "pdf", "jpeg", "png", "gif", "wav", "asf", "matroska", "rar", "7z", "sqlite",
+                     *["mp4"] * 6]
+    assert [int(h[9:11], 16) for name, h in srv.SIGNATURES if "ftyp" in name] == [20, 24, 28, 32, 36, 40]
+    assert "17 MP4, MOV, M4A or HEIC (a 40-byte ftyp)" in srv.SIGNATURE_SEARCH_NOTE
 
 
 @pytest.mark.parametrize("name,signature", [("a.wmv", "3026b2758e66cf11"), ("a.wma", "3026b2758e66cf11"),

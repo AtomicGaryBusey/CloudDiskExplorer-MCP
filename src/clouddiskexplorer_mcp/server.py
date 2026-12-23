@@ -22491,14 +22491,18 @@ SIGNATURES = (("OLE (doc, xls, ppt)", "D0 CF 11 E0 A1 B1 1A E1"), ("ZIP (docx, x
               ("PDF", "25 50 44 46 2D"), ("JPEG", "FF D8 FF"), ("PNG", "89 50 4E 47 0D 0A 1A 0A"), ("GIF", "47 49 46 38"),
               ("RIFF (avi, wav, webp)", "52 49 46 46"), ("ASF (wmv, wma)", "30 26 B2 75 8E 66 CF 11"),
               ("Matroska or WebM", "1A 45 DF A3"), ("RAR", "52 61 72 21 1A 07"), ("7-Zip", "37 7A BC AF 27 1C"),
-              ("SQLite", "53 51 4C 69 74 65 20 66 6F 72 6D 61 74 20 33 00"))
+              ("SQLite", "53 51 4C 69 74 65 20 66 6F 72 6D 61 74 20 33 00"),
+              # ISO/IEC 14496-12's ftyp box: its size (16 bytes and 4 for each compatible brand: here 1 to 6) comes first
+              *((f"MP4, MOV, M4A or HEIC (a {size}-byte ftyp)", f"00 00 00 {size:02X} 66 74 79 70")
+                for size in range(20, 44, 4)))
 SIGNATURE_SEARCH_NOTE = ("signature_search: the largest piece of not_recovered (1 MiB or more) that begins with no known "
                          "signature can still hold whole files further in. This call counts, in its {n} bytes, the sectors "
                          "that begin with a common file signature: counts_by_pattern's pattern_index is, in order, "
                          + ", ".join(f"{i} {name}" for i, (name, _) in enumerate(SIGNATURES))
                          + "; first_offsets gives where the first ones are, to type with cdexp_file_types; for ZIP, "
                          "cdexp_run_analysis kind zipscan with offset (one of them) and length lists the members. A count of 0 "
-                         "leaves out other formats (MP4, text) and files that begin inside a sector")
+                         "leaves out other formats (text, a video with another ftyp size) and files that begin inside a "
+                         "sector")
 
 
 def _signature_search(disk: str, volume: str, runs: Any) -> dict[str, Any]:
