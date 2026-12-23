@@ -7645,6 +7645,30 @@ def _download_kind(told: dict[str, str], short: bool = False, link_cut: bool = F
     return out
 
 
+# Backlog of 2026-12-23, hunt 2 item 4: a link was hashed, typed and searched with no word that it is one, so its empty
+# file's hash, or "no match", read as its target's. What is read differs by file system (the target as text, an Interix
+# link's stored bytes, or nothing), so the note says only that they are the link's own.
+LINK_OWN_NOTE = ("a link: what was read are the link's own bytes (often its target as text, or none), never the contents "
+                 "of the file it names (link): {what}")
+LINK_OWN_WHAT = {"hash": "these are not that file's hashes", "type": "this is not that file's type",
+                 "search": "a match, or none, says nothing of that file"}
+
+
+def _link_fields(entry: dict[str, Any], what: str) -> dict[str, Any]:
+    """kind, link (evidence: scrubbed, then cut) and link_note of an entry (cdexp's) that is a link; else {}."""
+    kind, link = entry.get("kind"), entry.get("link")
+    linked = isinstance(link, str) and bool(link)
+    if kind != "symlink" and not linked:
+        return {}
+    out: dict[str, Any] = {"kind": kind}
+    if linked:
+        text = _scrub_cells({"link": link})["link"]
+        out["link"] = text[:DOWNLOAD_LINK_MAX]
+        if len(text) > DOWNLOAD_LINK_MAX:
+            out["link_cut"] = True
+    return {**out, "link_note": LINK_OWN_NOTE.format(what=LINK_OWN_WHAT[what])}
+
+
 # cdexp 84ef539: where a stream's slack lies (files.slack_layout), as JSON in the slack download's X-Cdexp-Slack header.
 # Read strictly: only these keys, integers (never booleans) and read_whole a boolean; anything else is left out.
 SLACK_INT_KEYS = ("file_end", "sector_size", "sector_end", "cluster_end", "slack_bytes", "nonzero_count",
@@ -9176,6 +9200,7 @@ async def cdexp_file_types(
                      **({"volume": item.volume} if item.volume is not None else {})}
         cut: dict[str, Any] = {}
         told: dict[str, str] = {}
+        linked: dict[str, Any] = {}
         try:
             cdexp_says: dict[str, Any] | None = None
             if item.path is not None:
@@ -9189,6 +9214,7 @@ async def cdexp_file_types(
                 if typed:  # cdexp's verdict first; its type_mismatch quotes the extension: data, under _untrusted
                     stat, _ = await client.get("disks", disk, "volumes", volume, "entry", params=body)
                     cdexp_says = {"file_type": stat.get("file_type"), "type_mismatch": stat.get("type_mismatch")}
+                    linked = _link_fields(stat, "type")
                 ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
                 # Backlog item 45: read on from a cut within the call's max_seconds; still cut, an error, never a
                 # type from part of what the signatures asked for.
@@ -9222,6 +9248,7 @@ async def cdexp_file_types(
                     # Round 23 (asked since round 22): one verdict to read, rather than two that look at odds.
                     entry["verdict"] = {"by": "cdexp", "file_type": cdexp_says["file_type"],
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
+            entry.update(linked)
             entry.update(_recovery(told))  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
@@ -9803,13 +9830,17 @@ async def cdexp_search_file(
     # Backlog item 19: bounded by max_seconds from here, the ticket's POST and each wait for a chunk too (_watched).
     watch = _Watch(disk)
     told: dict[str, str] = {}
+    kinds = await _declared(DOWNLOAD_KIND_FEATURE)
     scanned, reached_end, stopped, matches, more = await _search_stream(
         disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups,
-        watch=watch, deadline=time.monotonic() + max_seconds, **({"told": told} if await _declared(RECOVERY_FEATURE) else {}))
+        watch=watch, deadline=time.monotonic() + max_seconds, **({"told": told} if kinds or await _declared(RECOVERY_FEATURE) else {}))
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped,
                               **await _text_logs_note([path]), **_latin1_note(pattern, encodings),
                               **_escape_pattern_note(pattern, regex)}
+    linked = _download_kind(told, short=True, link_cut=await _declared(LINK_CUT_FEATURE)) if kinds else {}
+    if "link_note" in linked:
+        result.update(linked, link_note=LINK_OWN_NOTE.format(what=LINK_OWN_WHAT["search"]))
     if recovery := _recovery(told):
         result.update(recovery, recovery_note=RECOVERY_NOTE)
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
@@ -11509,7 +11540,8 @@ async def cdexp_hash_files(
             if cut.get("error") is not None:
                 raise cut["error"]
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
-                                    "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(), **_recovery(told)}
+                                    "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
+                                    **_link_fields(entry, "hash"), **_recovery(told)}
             if crc32:
                 item["crc32"] = f"{crc:08x}"
             if cut.get("retries"):

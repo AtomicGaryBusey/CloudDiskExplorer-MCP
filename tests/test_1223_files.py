@@ -215,3 +215,58 @@ async def test_a_large_list_is_read_by_its_place_in_the_key(call, monkeypatch):
 
 def test_data_that_is_not_hex_is_read_as_text():
     assert srv._registry_data({"type": "REG_LINK", "data": "zz"}) == ("text", "zz", 4)
+
+
+# -- hunt 2 item 4: a symbolic link in cdexp_hash_files, cdexp_file_types and cdexp_search_file ----------------------------
+
+@pytest.fixture(scope="session")
+def linkdisk(cdexp_env, tmp_path_factory):
+    image = _archive(tmp_path_factory.mktemp("links") / "links.tar", {
+        "etc/passwd": (b"root:x:0:0\n", 1339009491), "ln.jpg": ("etc/passwd", 1339009491)})
+    subprocess.run([str(CDEXP), "add", "links", str(image)], env=cdexp_env, check=True, capture_output=True)
+    return "links"
+
+
+async def test_a_link_says_so_in_every_file_tool(call, linkdisk):
+    where = {"disk": linkdisk, "volume": "0"}
+    await call("cdexp_index_volume", **where, wait_seconds=60)
+    hashed = await call("cdexp_hash_files", **where, paths=["/ln.jpg", "/etc/passwd"])
+    typed = await call("cdexp_file_types", **where, items=[{"path": "/ln.jpg"}, {"path": "/etc/passwd"}])
+    searched = await call("cdexp_search_file", **where, path="/ln.jpg", pattern="root")
+    for entry, what in ((hashed["items"][0], "hash"), (typed["items"][0], "type"), (searched, "search")):
+        assert (entry["kind"], entry["link"]) == ("symlink", "etc/passwd")
+        assert entry["link_note"] == srv.LINK_OWN_NOTE.format(what=srv.LINK_OWN_WHAT[what])
+    for out in (hashed, typed, searched):
+        assert out["_untrusted"]
+    assert hashed["items"][0]["md5"] != hashed["items"][1]["md5"]
+    plain = await call("cdexp_search_file", **where, path="/etc/passwd", pattern="root")
+    for entry in (hashed["items"][1], typed["items"][1], plain):
+        assert not {"kind", "link", "link_note"} & set(entry)
+    assert plain["matches"]
+
+
+def test_a_links_target_is_scrubbed_then_cut(monkeypatch):
+    monkeypatch.setattr(srv, "_scrub_cells", lambda v: {k: t.replace("secret", "x") for k, t in v.items()})
+    out = srv._link_fields({"kind": "symlink", "link": "a" * (srv.DOWNLOAD_LINK_MAX - 3) + "secret" + "b" * 9}, "hash")
+    assert out["link"] == "a" * (srv.DOWNLOAD_LINK_MAX - 3) + "xbb" and out["link_cut"] is True
+    assert "link_cut" not in srv._link_fields({"kind": "symlink", "link": "a" * srv.DOWNLOAD_LINK_MAX}, "hash")
+    assert srv._link_fields({"kind": "symlink", "link": None}, "type")["link_note"]
+    assert srv._link_fields({"kind": "file", "link": "/t"}, "type")["link"] == "/t"  # a link target, whatever the kind
+    assert srv._link_fields({"kind": "file", "link": None}, "type") == {} == srv._link_fields({"kind": "file", "link": ""}, "type")
+
+
+@pytest.mark.parametrize("features, told", [(("download-kind-header",), True), ((), False)])
+async def test_a_searched_links_headers_are_read_only_where_declared(call, monkeypatch, features, told):
+    from test_adopt1113b import _download
+    asked = _download(monkeypatch, {"x-cdexp-kind": "symlink", "x-cdexp-link": "a%2Fb"}, features=features)
+    out = await call("cdexp_search_file", disk="ext", volume="1", path="/l", pattern="target")
+    assert asked == [told] and out["matches"] and ("link_note" in out) is told
+    assert out.get("link") == ("a/b" if told else None)
+
+
+async def test_a_searched_links_target_cut_by_cdexp_says_so(call, monkeypatch):
+    from test_adopt1113b import _download
+    for features, header, key in (((srv.DOWNLOAD_KIND_FEATURE, srv.LINK_CUT_FEATURE), {"x-cdexp-link-cut": "1"}, "link_cut"),
+                                  ((srv.DOWNLOAD_KIND_FEATURE,), {}, "link_may_be_cut")):
+        _download(monkeypatch, {"x-cdexp-link": "a" * srv.DOWNLOAD_LINK_MAX, **header}, features=features)
+        assert (await call("cdexp_search_file", disk="ext", volume="1", path="/l", pattern="target"))[key] is True
