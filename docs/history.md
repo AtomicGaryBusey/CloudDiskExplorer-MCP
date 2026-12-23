@@ -5850,6 +5850,9 @@ export roots) brought up to date.
   blocks there. A UDF disc with no space bitmap, or one not closed as last written, stays unknown, and QNX4 too.
 - **cdexp 66a77d68 adopted (2026-12-23; feature mail-mime-parts, round r1225's ask):** mail's help names mime_parts, the types of the
   parts a message's copy has, and says that it shows the copy, not what was sent. Text only; one test.
+  On a Windows XP image's Outlook Express stores (r1225-1 case 1): 35 of 2,035 rows have it, 33 text/plain and 2 text/html; the
+  other 2,000 have no message text in the file, which the help now names. mail, google-drive, browser-history, a USB diff and a
+  journal with exclude gave the same rows with e5db1399 and 66a77d68; a diff of a shadow copy differs only in category (12 rows).
 - **A test's folder that no one could delete (2026-12-23):** test_a_mac_acl_grant_to_others left "everyone deny delete" on its
   folder, so a second run with the same --basetemp failed in every fixture (a clean run of c002e50: 2,853 errors, none of the
   product's; with a new basetemp 8,357 passed, 39 skipped). The test takes the entry off again in finally.

@@ -3936,5 +3936,6 @@ def test_finds_noise_keeps_windows_xps_internet_explorer_cache():
 
 def test_mail_help_names_mime_parts_and_what_they_do_not_show():
     text = srv.ANALYSIS_HELP["mail"]
-    for words in ("mime_parts", "66a77d68", "text/x-moz-deleted", "It shows this copy, not what was sent"):
+    for words in ("mime_parts", "66a77d68", "text/x-moz-deleted", "It shows this copy, not what was sent",
+                  "a message whose text is not in the file"):
         assert words in text, words

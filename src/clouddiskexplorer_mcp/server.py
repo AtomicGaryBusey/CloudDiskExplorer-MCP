@@ -28232,8 +28232,9 @@ _help_more("mail", (  # cdexp 197bbb2b, c467d36e (round r1217's mail asks)
     "attachments_removed (mbox and .dbx) counts Thunderbird's marks of attachments it removed (detached or deleted): 0 "
     "means none were removed by Thunderbird, null that the store keeps no such marks."))
 _help_more("mail", (  # cdexp 66a77d68 (round r1225's ask)
-    "With mail-mime-parts (cdexp 66a77d68+) mime_parts (mbox and .dbx; null for .pst and .ost, and for rows only in "
-    "Windows Search's index) names the types of the parts this copy has, in order, containers first (at most 50, then "
+    "With mail-mime-parts (cdexp 66a77d68+) mime_parts (mbox and .dbx; null for .pst and .ost, for rows only in "
+    "Windows Search's index, and for a message whose text is not in the file, such as a newsgroup header never "
+    "downloaded) names the types of the parts this copy has, in order, containers first (at most 50, then "
     "\"; ...\"; \"(as far as parsed)\" where it was read only in part). A message that is text/plain alone had no place "
     "for an attachment; text/x-moz-deleted is what Thunderbird leaves where it deleted one. It shows this copy, not what "
     "was sent: another program can have rewritten it with no mark. Another copy (the recipient's) may tell."))
