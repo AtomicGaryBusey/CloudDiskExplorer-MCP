@@ -331,6 +331,43 @@ async def test_a_running_job_that_was_lost_never_looks_finished(own_cdexp, monke
     assert [j["job_id"] for j in (await srv.cdexp_list_jobs())["lost_jobs"]] == ["1-1", "1-2"]
 
 
+async def test_an_index_whose_end_nobody_saw_is_not_lost_once_it_is_found_complete(own_cdexp, monkeypatch):
+    """Its build finished unseen, so asking for it again starts no job: it stayed in lost_jobs for good."""
+    monkeypatch.setattr(srv, "_index_followers", {})
+    await srv.cdexp_index_volume(disk="one", volume="0", wait_seconds=60)
+    srv._jobs_started["1-1"]["status"] = "running"  # as last seen
+    srv._jobs_started["1-9"] = {"kind": "index", "disk": "two", "volume": "0", "status": "running"}
+    _crash(own_cdexp)
+    assert [j["job_id"] for j in (await srv.cdexp_flagged())["lost_jobs"]] == ["1-1", "1-9"]
+    assert (await srv.cdexp_index_volume(disk="one", volume="0"))["reused"]
+    assert [j["job_id"] for j in (await srv.cdexp_flagged())["lost_jobs"]] == ["1-9"]
+
+
+async def test_a_cancelled_analysis_that_kept_rows_is_lost_with_them(own_cdexp, monkeypatch):
+    monkeypatch.setattr(srv, "_jobs_started", {f"1-{n}": {"kind": "timeline", "disk": "one", "volume": "0",
+                                                          "status": "running"} for n in (1, 2)})
+    for number, kept in ((1, {"partial_rows": 7}), (2, {})):  # cdexp 2f07dd5's kept rows, listed by cdexp_flagged
+        srv._job_out({"id": number, "kind": "analysis", "analysis": "timeline", "status": "cancelled", **kept}, 1)
+    await srv.client.generation()
+    _crash(own_cdexp)
+    assert [(j["job_id"], j["last_status"]) for j in (await srv.cdexp_flagged())["lost_jobs"]] == [("1-1", "cancelled")]
+
+
+def test_only_the_same_options_run_again_take_a_lost_job_off(monkeypatch):
+    ran = {"kind": "timeline", "disk": "one", "volume": "0", "status": "done"}
+    monkeypatch.setattr(srv, "_jobs_started", {
+        "9-1": {**ran, "options": '{"deleted": true}'}, "9-2": {**ran, "options": "{}"},
+        "9-3": {**ran, "kind": "export", "status": "running"},
+        "10-1": {**ran, "options": "{}"}, "10-2": {**ran, "kind": "export", "status": "running"}})  # 10 after 9, as numbers
+    assert [j["job_id"] for j in srv._lost_jobs(10)["lost_jobs"]] == ["9-1", "9-3"]
+
+
+async def test_a_lost_carve_says_that_its_files_stay(own_cdexp, monkeypatch):
+    monkeypatch.setattr(srv, "_jobs_started", {"0-1": {"kind": "carve", "disk": "one", "volume": "0", "status": "running"}})
+    with pytest.raises(srv.ToolError, match="files it had written stay"):
+        await srv.cdexp_job_status(job_id="0-1")
+
+
 async def test_a_long_list_of_lost_jobs_is_cut_with_its_count(own_cdexp, monkeypatch):
     many = srv.LOST_JOBS_LISTED + 3
     monkeypatch.setattr(srv, "_jobs_started", {f"0-{n}": {"kind": "ads", "disk": "one", "volume": "0", "status": "done"}

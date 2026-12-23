@@ -501,7 +501,7 @@ It was last checked against cdexp `8302027`.
 ## Changes that break older callers
 
 - `include_deleted` (true/false) became `deleted`: `include`, `exclude` or `only`.
-- Job IDs are `GENERATION-ID` strings such as `1-3`, not cdexp's bare numbers.
+- Job IDs are `GENERATION-ID` strings such as `48213-3`, not cdexp's bare numbers.
 - `cdexp_search_file` reports `stopped` (`max_matches` or `scan_max_bytes`) and `reached_end` instead of
   `complete`.
 - `cdexp_read_files` and `cdexp_hash_files` give `next_index` to resume, and `not_read`/`not_hashed` is

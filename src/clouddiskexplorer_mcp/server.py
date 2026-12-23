@@ -1226,7 +1226,7 @@ def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
         if job["id"] in _jobs_started and isinstance(job.get("status"), str):
-            _jobs_started[job["id"]]["status"] = job["status"]
+            _jobs_started[job["id"]].update(status=job["status"], kept_rows=_partial(job))
         _observe_phase(job)  # backlog item 71: each read of a running job, on cdexp's own message
         _keep_raw_message(job)  # before the scrub below: _time_left reads the same message (never shown)
         message = job.get("message")
@@ -1692,7 +1692,10 @@ async def _job_in(job_id: str) -> str:
 
 def _job_lost(job_id: str) -> ToolError:
     text = f"job {job_id} belonged to an earlier cdexp gui server, which has exited: its results are gone; start it again"
-    if _jobs_started.get(str(job_id).strip(), {}).get("kind") == "export":
+    kind = _jobs_started.get(str(job_id).strip(), {}).get("kind")
+    if kind == "carve":
+        text += " into a new folder. The files it had written stay in its folder, with the provenance log there"
+    if kind == "export":
         text += (" into a new folder. The files it had copied stay in its folder, and the end record of the provenance "
                  "log there says whether it finished")
     return ToolError(text)
@@ -2788,6 +2791,9 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
     if isinstance(started, dict) and started.get("indexed") and not started.get("job"):
         # cdexp answers job null and indexed true only when it kept a complete index; a job always builds anew.
         started = {**started, "reused": True, "reused_note": INDEX_REUSED_NOTE, **_index_warning(disk, volume)}
+        for job_id, lost in list(_jobs_started.items()):  # a build whose end nothing saw had finished: not lost
+            if (lost["kind"], lost["disk"], lost["volume"]) == ("index", disk, volume):
+                del _jobs_started[job_id]
     if isinstance(started, dict) and started.get("job"):
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         if isinstance(job, dict) and job.get("status") == "running" and job.get("id") not in _index_followers:
@@ -6356,10 +6362,11 @@ LOST_JOBS_LISTED = 20
 LOST_JOBS_NOTE = ("lost_jobs: jobs of an earlier cdexp gui, which exited (a crash, or something ended it) and took "
                   "their results with it. last_status is what was last seen of each, not how it ended; rows_read "
                   "says whether any of its rows were read. Nothing else here covers them (jobs, flags, unread, offers): "
-                  "that is no sign that they found nothing. Run again each one whose rows are still needed; one run "
-                  "again with the same options leaves this list. A lost export's copied files and provenance log stay "
-                  "in its folder. Not listed: jobs last seen failed or cancelled, and exports and index builds last "
-                  "seen done, whose files and index stay")
+                  "that is no sign that they found nothing. Run again each one whose rows are still needed; an analysis "
+                  "or index build run again with the same options leaves this list, an export or a carve stays on it. "
+                  "The files those two had written and their provenance logs stay in their folders. Not listed: jobs "
+                  "last seen failed, or cancelled with no rows kept, and exports and index builds last seen done, whose "
+                  "files and index stay")
 
 
 def _remember_started(job: Any) -> None:
@@ -6380,17 +6387,16 @@ def _run_again_since(job_id: str, job: dict[str, Any]) -> bool:
     or an index build of the same volume."""
     later = {i: j for i, j in _jobs_started.items() if _generation_of(i) > _generation_of(job_id)
              and j["status"] not in ("error", "cancelled")}
-    if job["kind"] == "index":
-        return any((j["kind"], j["disk"], j["volume"]) == ("index", job["disk"], job["volume"]) for j in later.values())
-    run = _runs.get(job_id)
-    return run is not None and any(_runs.get(i) == run for i in later)
+    if job["kind"] != "index" and "options" not in job:  # an export or a carve: what it was asked is not kept here
+        return False
+    return any(all(j.get(k) == job.get(k) for k in ("kind", "disk", "volume", "options")) for j in later.values())
 
 
 def _lost_jobs(generation: Any) -> dict[str, Any]:
     """The jobs that ended with an earlier cdexp gui than `generation`, for the head of a list of jobs; {} for none."""
     lost = [{"job_id": i, "kind": j["kind"], "disk": j["disk"], "volume": j["volume"], "last_status": j["status"],
              "rows_read": bool(_results_read.get(i))} for i, j in _jobs_started.items()
-            if _generation_of(i) < int(generation) and j["status"] not in ("error", "cancelled")
+            if _generation_of(i) < int(generation) and (j["status"] not in ("error", "cancelled") or j.get("kept_rows"))
             and not (j["status"] == "done" and j["kind"] in ("index", "export")) and not _run_again_since(i, j)]
     if not lost:
         return {}
@@ -19983,6 +19989,7 @@ async def cdexp_run_analysis(
         if isinstance(started["job"], dict) and started["job"].get("id") is not None:
             _remember_options(str(started["job"]["id"]), options)
             _remember_run(str(started["job"]["id"]), disk, volume, kind, options)
+            _jobs_started.get(str(started["job"]["id"]), {}).update(options=json.dumps(options, sort_keys=True, default=str))
             if kind in RECOVERED_ASSUMPTIONS:
                 _remember_recovered(str(started["job"]["id"]))
         # A job's title and message can quote the evidence (names from the disk).

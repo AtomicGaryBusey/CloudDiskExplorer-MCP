@@ -6312,3 +6312,9 @@ export roots) brought up to date.
   was marked read, and cdexp_flagged's unread list left it out. cdexp_clear_jobs sent its DELETE to the next cdexp gui and called
   every job of the list "cleared"; it now says that cdexp exited and that nothing was cleared, and lost_jobs keeps them. Not done:
   cdexp_job_results tags its marks the same way (`{await client.generation()}-{number}`, seven places).
+- **lost_jobs: what stays on it and what leaves (2026-12-23, review, `tests/test_rtx_1223_mcp-process.py`):** an index build whose
+  end nobody saw stayed for good, since asking for the index again finds it complete and starts no job: that answer takes it off now.
+  A cancelled analysis that kept rows (partial_rows, which cdexp_flagged reads) was left out, as if it had none: it is listed. The note
+  said that any job run again leaves the list; an export or a carve does not, having no options kept, and it says so. A lost carve's ID
+  says that its files stay in the folder, as an export's does. What a job was asked is kept with it in `_jobs_started`, not read
+  from `_runs`, so that a change to what `_runs` keeps does not touch this list.
