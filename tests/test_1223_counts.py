@@ -215,3 +215,42 @@ async def test_items_refuses_two_names_of_one_column(call, monkeypatch):
     _job(monkeypatch, [{"lnk_modified": "x"}], "lnk", [])
     with pytest.raises(ToolFailed, match="items names one column twice"):
         await _page(call, items={"time": NOT_A, "lnk_mtime": NOT_A})
+
+
+# -- hunt 1, item 7: a regex searches 65,536 characters of a cell, and says so ------------------------------------------
+
+LONG = "z" * 70_000 + "wire transfer"
+MAILS = [{"n": 0, "body": LONG}, {"n": 1, "body": "wire transfer"}, {"n": 2, "body": None}, {"n": 3, "body": LONG},
+         {"n": 4, "body": "y" * srv.WHERE_REGEX_TEXT_MAX}]
+
+
+@pytest.mark.parametrize("test, matched", [({"regex": "wire"}, 1), ({"not_regex": "wire"}, 3),
+                                           ({"regex": "z|w", "not_regex": "wire"}, 2)])
+async def test_cells_a_regex_read_only_in_part_are_counted(call, monkeypatch, test, matched):
+    _job(monkeypatch, MAILS, "mail", ["mail"])
+    out = await _page(call, where={"body": test}, columns=["n"])
+    assert out["matched"] == matched and out["where_regex_cells_cut"] == 2  # a cell once, though two tests read it
+    assert out["where_regex_cells_cut_note"] == srv.WHERE_REGEX_CUT_NOTE and "65536 characters" in srv.WHERE_REGEX_CUT_NOTE
+    assert list(out).index("where_regex_cells_cut") < list(out).index("rows")
+    for more in ({"count_only": True}, {"distinct": "n"}):
+        assert (await _page(call, where={"body": test}, **more))["where_regex_cells_cut"] == 2
+    counted = (await _page(call, where={"body": test}, columns_only=True))["where_count"]
+    assert counted["where_regex_cells_cut"] == 2 and "where_regex_cells_cut_note" in counted
+
+
+async def test_no_cell_is_counted_where_a_regex_read_them_whole(call, monkeypatch):
+    _job(monkeypatch, MAILS, "mail", ["mail"])
+    for where in ({"body": "wire"}, {"body": {"any": ["wire"]}}):
+        out = await _page(call, where=where, columns=["n"])
+        assert out["matched"] == 3 and "where_regex_cells_cut" not in out
+    _job(monkeypatch, [MAILS[1], MAILS[4]], "mail", ["mail"])
+    assert "where_regex_cells_cut" not in await _page(call, where={"body": {"regex": "wire"}})
+
+
+def test_only_the_rows_looked_at_count_as_read_in_part(monkeypatch):
+    import time
+    where = {"body": srv.WhereTest(regex="wire")}
+    found = srv._Matched(0, 9, time.monotonic() + 60, where)
+    monkeypatch.setattr(found, "_feed", lambda rows, where: 1)  # the deadline passed after the first row
+    assert found.feed([MAILS[0], MAILS[3]], where) == 1 and found.regex_cut == 1
+    srv._close_matcher(found)

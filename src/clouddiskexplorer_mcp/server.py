@@ -25484,7 +25484,9 @@ async def cdexp_job_results(
             try:
                 answer = await cdexp_job_results(job_id=job_id, where=where, count_only=True,
                                                  **({"rows_from": rows_from} if rows_from else {}))
-                counted = {k: answer[k] for k in ("matched", "rows_read", "capped", "next_rows_from") if k in answer}
+                counted = {k: answer[k] for k in (
+                    "matched", "rows_read", "capped", "next_rows_from", "where_regex_cells_cut",
+                    "where_regex_cells_cut_note") if k in answer}
             except ToolError:
                 counted = {}
         return {**({"ignored": left, "ignored_note": COLUMNS_IGNORED_NOTE
@@ -25716,6 +25718,8 @@ async def cdexp_job_results(
         if any((extra.get("dropped_null") or {}).values()):  # round r1215, item 12 (W10 r2: 22 null rows unseen)
             ahead = {**ahead, "dropped_null": extra.pop("dropped_null"),
                      **({"dropped_null_note": extra.pop("dropped_null_note")} if "dropped_null_note" in extra else {})}
+        if "where_regex_cells_cut" in extra:  # it decides how matched is read: before the rows
+            ahead = {**ahead, **{k: extra.pop(k) for k in ("where_regex_cells_cut", "where_regex_cells_cut_note")}}
         count = found.count
         if distinct is not None:
             out = {"_untrusted": UNTRUSTED, **failures, **ahead, "analysis": page.get("analysis"), "total": total,
@@ -27331,6 +27335,12 @@ DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tes
                      "only "
                      "because that column was null there (a null cell passes no test but exists: false); every other "
                      "test held in them. To see them, test that column with {\"exists\": false} instead")
+# Hunt of 2026-12-23: a phrase past the cap (the owner's decision) in a 70,000-character mail body gave regex matched 0 and
+# not_regex matched 1, with no word.
+WHERE_REGEX_CUT_NOTE = (f"where_regex_cells_cut counts the cells read that are longer than {WHERE_REGEX_TEXT_MAX} characters "
+                        "in a column tested with regex or not_regex: only that much of each was searched, so text further on is "
+                        "missed by regex, and does not leave a row out of not_regex. any, contains or a plain string "
+                        "(literal text) reads the whole cell")
 DISTINCT_NOTE = ("distinct lists each value of its column among the rows read (matching where, if given), most "
                  "frequent first, with its count and the offset of its first row: without where, the job's row (read "
                  "it with that offset and limit 1, without distinct); with where, its place among the matching rows "
@@ -27438,6 +27448,7 @@ class _Matched:
         # cdexp 8447789: text-logs' repeated, N on a syslog "message repeated N times" line, which stands for N more
         # of the message: the matching rows that are such lines, and the events they stand for.
         self.repeated_lines, self.repeated_events = 0, 0
+        self.regex_cut = 0  # cells tested by a regex or not_regex only up to WHERE_REGEX_TEXT_MAX characters
         self.linked_logons = 0  # cdexp 51107d05: matching rows that are one of two records of one logon
 
     def _get(self, row: Any, key: str) -> Any:
@@ -27515,10 +27526,13 @@ class _Matched:
             self.patterns = list(dict.fromkeys((p, fold) for _, p, fold in tests))
             self.matcher = textutil.MatchProcess([_where_regex(p, fold) for p, fold in self.patterns], self.deadline)
         by: dict[tuple[str, bool], dict[str, bool]] = {}
+        long: set[tuple[int, str]] = set()  # the cells whose text goes on past what is searched: (row, column)
         try:
             for key, pattern, fold in tests:
-                texts = list(dict.fromkeys(_cell_text(cell, False)[:WHERE_REGEX_TEXT_MAX] for row in rows
-                                           if (cell := self._get(row, key)) is not None))
+                whole = [(i, _cell_text(cell, False)) for i, row in enumerate(rows)
+                         if (cell := self._get(row, key)) is not None]
+                long.update((i, key) for i, text in whole if len(text) > WHERE_REGEX_TEXT_MAX)
+                texts = list(dict.fromkeys(text[:WHERE_REGEX_TEXT_MAX] for _, text in whole))
                 answers = self.matcher.search(self.patterns.index((pattern, fold)), texts) if texts else []
                 by.setdefault((pattern, fold), {}).update(zip(texts, answers))
         except textutil.MatchTimeout:
@@ -27528,7 +27542,9 @@ class _Matched:
             raise ToolError(f"the regex test could not go on: {exc}") from None
         _verdicts.by = by
         try:
-            return self._feed(rows, where)
+            looked = self._feed(rows, where)
+            self.regex_cut += sum(1 for i, _ in long if i < looked)
+            return looked
         finally:
             _verdicts.by = None
 
@@ -27575,6 +27591,8 @@ class _Matched:
         """The where diagnostics: where_note and its columns, and dropped_null, when they apply."""
         out: dict[str, Any] = _repeated_counts(self.count, self.repeated_lines, self.repeated_events)
         out |= _linked_logons(self.linked_logons)
+        if self.regex_cut:
+            out.update(where_regex_cells_cut=self.regex_cut, where_regex_cells_cut_note=WHERE_REGEX_CUT_NOTE)
         inside = sorted(k for k, found in self.inside.items() if found and k not in self.whole_hit)
         if inside:
             out["where_whole_value_columns"] = inside
