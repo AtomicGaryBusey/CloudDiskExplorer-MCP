@@ -90,9 +90,12 @@ def test_a_relative_root_is_refused():
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
 def test_a_mac_acl_grant_to_others_is_refused_and_a_deny_is_not(root):
     subprocess.run(["chmod", "+a", "everyone deny delete", str(root)], check=True)
-    pr.check(root)  # a deny entry takes rights away
-    subprocess.run(["chmod", "+a", "everyone allow delete", str(root)], check=True)
-    _refused(root, match="an ACL entry lets another principal change it")
+    try:
+        pr.check(root)  # a deny entry takes rights away
+        subprocess.run(["chmod", "+a", "everyone allow delete", str(root)], check=True)
+        _refused(root, match="an ACL entry lets another principal change it")
+    finally:  # else no one can delete this folder, and a later run with the same --basetemp fails in every fixture
+        subprocess.run(["chmod", "-N", str(root)], check=True)
 
 
 @POSIX_ONLY

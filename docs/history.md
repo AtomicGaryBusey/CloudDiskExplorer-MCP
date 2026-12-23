@@ -5848,3 +5848,8 @@ export roots) brought up to date.
   Text only, so no mutants; two tests.
   In the same change: cdexp 3970cc03 counts a deleted file's blocks in use again on UDF and QNX6, unknown before; RECOVERY_NOTE says
   blocks there. A UDF disc with no space bitmap, or one not closed as last written, stays unknown, and QNX4 too.
+- **cdexp 66a77d68 adopted (2026-12-23; feature mail-mime-parts, round r1225's ask):** mail's help names mime_parts, the types of the
+  parts a message's copy has, and says that it shows the copy, not what was sent. Text only; one test.
+- **A test's folder that no one could delete (2026-12-23):** test_a_mac_acl_grant_to_others left "everyone deny delete" on its
+  folder, so a second run with the same --basetemp failed in every fixture (a clean run of c002e50: 2,853 errors, none of the
+  product's; with a new basetemp 8,357 passed, 39 skipped). The test takes the entry off again in finally.

@@ -3932,3 +3932,9 @@ def test_finds_noise_keeps_windows_xps_internet_explorer_cache():
     cache = "/Temporary Internet Files/Content.IE5/ABCD1234/page[1].htm"
     assert not srv._is_noise("/Documents and Settings/a/Local Settings" + cache)
     assert srv._is_noise("/Users/a/AppData/Local/Microsoft/Windows" + cache)
+
+
+def test_mail_help_names_mime_parts_and_what_they_do_not_show():
+    text = srv.ANALYSIS_HELP["mail"]
+    for words in ("mime_parts", "66a77d68", "text/x-moz-deleted", "It shows this copy, not what was sent"):
+        assert words in text, words
