@@ -5903,5 +5903,5 @@ export roots) brought up to date.
   that brought each (a6b8952e, 221bf915): a cdexp one past f5510c3e lacks both. Text only; one test.
 - **The analysis help is checked against cdexp by machine (2026-12-23):** tests/test_zgx_1223_help.py reads CDEXP_SRC by ast:
   kinds and options both ways, accepted values, column and feature names, commits as ancestors of its HEAD. It pins what is
-  left out on purpose (evtx ranges; evtx's help not naming clock_corrected and events). Not checked: what a sentence says a
+  left out (evtx ranges; check-image's sample, seed and resume, cdexp a994f1fc, not decided; evtx's help not naming clock_corrected and events). Not checked: what a sentence says a
   thing does, and columns, summary fields or values a help leaves out.

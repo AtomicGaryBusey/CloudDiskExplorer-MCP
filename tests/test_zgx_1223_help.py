@@ -23,7 +23,9 @@ EXTRA = {"diff": {"other_disk", "other_volume", "root_a", "root_b"}, "mail-diff"
 # Not offered: they write files, name a file on the examiner's computer, or only shape the CLI's output.
 NOT_OFFERED = {"format", "output", "json", "csv", "extract", "extract_bad", "extract_slack", "extract_unowned",
                "extract_all", "set_files", "rules_text"}
-LEFT_OUT = {"evtx": {"ranges"}}  # not offered as an option of cdexp_run_analysis
+# Not offered as options of cdexp_run_analysis. check-image's are cdexp a994f1fc's (check-image-sample), newer than the
+# adopted set: not decided yet.
+LEFT_OUT = {"evtx": {"ranges"}, "check-image": {"sample", "seed", "resume"}}
 # Offered and not named by its kind's help: evtx's help is held under 1,300 characters.
 UNNAMED = {"evtx": {"clock_corrected", "events"}}
 # Hyphenated words in parentheses that are not features.
