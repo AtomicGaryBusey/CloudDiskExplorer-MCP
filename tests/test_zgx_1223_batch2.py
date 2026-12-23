@@ -403,3 +403,25 @@ async def test_the_unplaced_rows_limits_are_told(call):
     assert "never read, hash, export or look up" in told and "unplaced_directories" in told
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_owner")
     assert "never an unplaced@BYTE row's" in tool.input_schema["properties"]["cluster"]["description"]
+
+# -- check-disk's placed and fill_pattern (cdexp f367459d, feature check-disk-placed) -----------------------------------
+
+async def test_check_disk_places_a_region_and_counts_a_fills_patterns(call, cdexp_env, tmp_path):
+    image = _gz("luks-detached.img.gz")  # its first partition starts at 1 MiB
+    boot = bytearray(512)
+    boot[:3], boot[71:90], boot[510:] = b"\xeb\x00\x90", b"OLD STICK  FAT32   ", b"\x55\xaa"
+    struct.pack_into("<HBHBHHBHHHII", boot, 11, 512, 32, 22, 2, 0, 0, 0xF8, 0, 63, 128, 32, 7821280)
+    struct.pack_into("<IHHIHH", boot, 36, 8, 0, 0, 2, 1, 6)
+    at = 16384 + 38 * 512 + 3 * 32 * 512  # cluster 5 of the FAT32 file system that boot sector tells of
+    image[16384:16896], image[at:at + 1024] = boot, b"\xcc\x33" * 256 + b"\xc3" * 512
+    disk = _add(cdexp_env, tmp_path, "fills", image)
+    job = (await call("cdexp_run_analysis", disk=disk, kind="check-disk", wait_seconds=60))["job"]
+    page = await call("cdexp_job_results", job_id=job["id"], columns=["offset", "what"])
+    row = next(r for r in page["rows"] if r["offset"] == at)
+    assert row["placed"].endswith("its cluster 5") and page["columns_added"] == ["placed"]
+    assert "written over it since" in page["columns_added_note"]
+    whole = (await call("cdexp_job_results", job_id=job["id"]))["rows"]
+    fill = next(r["fill_pattern"] for r in whole if r["offset"] == at)
+    assert [(u["unit"], u["sectors"]) for u in fill["by_sector"]] == [("cc 33", 1), ("c3", 1)] and fill["runs_total"] == 2
+    told = (await call("cdexp_analysis_help", kind="check-disk"))["help"]
+    assert "by_sector gives every repeated unit" in told and "assumes they describe what was there" in told

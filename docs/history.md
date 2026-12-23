@@ -6087,3 +6087,6 @@ export roots) brought up to date.
   them: they offer no doc-meta call, and recovered (cdexp_search_bytes, cdexp_owner) counts them apart as
   rows_of_no_known_geometry, not as rows without data. first_cluster and data_offset bring directory and contents, and the
   help and cdexp_owner's cluster say that their numbers are not this volume's.
+- **check-disk's placed and fill_pattern by sector (cdexp f367459d and 0559a643, feature check-disk-placed; ZGX,
+  2026-12-23):** the help says what each shows, and that placed rests on a boot sector's word; columns with what bring
+  placed. cdexp lists no column fill_pattern, so it is only on a page asked without columns, which the help says.

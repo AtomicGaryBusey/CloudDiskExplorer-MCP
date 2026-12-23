@@ -20835,6 +20835,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # f719cc7f: a first_cluster in an unplaced@BYTE row is another geometry's number, which directory and contents say
     "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",),
                     "first_cluster": ("directory", "contents"), "data_offset": ("directory", "contents")},
+    # cdexp f367459d: where a region lies in a file system the partition table does not list
+    "check-disk": {"what": ("placed",)},
     # cdexp 01190ed1: listed false marks an entry journalctl does not show, and only note says what was not read
     "systemd-journal": {"message": ("listed", "note")},
 }
@@ -20846,6 +20848,9 @@ USB_PAIRING_ADDED = ("columns_added: columns not asked for, added because a colu
                      "usb_pairing says how cdexp paired the target's volume with usb_volume: by serial (with or without "
                      "a device), by label only (likely, not proven), or this volume's own serial")
 COLUMNS_ADDED_NOTES = {
+    "check-disk": ("columns_added: columns not asked for, added because a column asked for is read with them: placed says "
+                   "where a region lies in a file system the partition table does not list, by that file system's boot "
+                   "sector; it does not show whether the bytes are that file system's or were written over it since"),
     "fat-orphans": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "end_check says whether a file's bytes, read as one contiguous run, end as its type does (JPEG, PNG, "
                     "GIF, PDF, ZIP): one that does not may be fragmented, partly overwritten, or have bytes its writer put "
@@ -29294,3 +29299,12 @@ _help_more("fat-orphans", (
     "that cluster (cdexp_owner) for such a row. The directory's own data_offset is where its entries are, not a file. "
     "summary.unplaced_directories counts them (the first 4,096 are listed). Only the start of each free cluster is "
     "looked at, so one that begins inside a cluster is not found."))
+_help_more("check-disk", (
+    "With check-disk-placed (cdexp f367459d+), placed says where a region lies in a FAT or exFAT file system the partition "
+    "table does not list: that file system's offset, the region's bytes within its at:OFFSET:SIZE volume, and the areas "
+    "(reserved sectors, FATs, root directory, clusters N to M, or past the last one). It goes by that boot sector's "
+    "fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or "
+    "were written over it since. fill_pattern (on a page asked without columns) names a fill: unit is the first "
+    "sector's only; by_sector gives every repeated unit with its sectors and first_offset (16 units; other_units_sectors "
+    "counts the rest), runs the first 16 runs of one unit in order, runs_total all of them. A fill stays a finding: which tool wrote it is not known, and same_bytes_as "
+    "names the same bytes, not who wrote them."))

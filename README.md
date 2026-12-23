@@ -493,6 +493,7 @@ It was last checked against cdexp `8302027`.
 | a damaged or wiped GPT read from its second copy: `partition_table` entries `in` `GPT backup`, and `check-disk`'s regions for what no GPT keeps | `9255b980`, `36516c16` (feature `gpt-backup`) |
 | `fat-orphans`' `end_check`: whether a recovered file ends as its type does | `3bd61328` (feature `fat-orphans-end-check`) |
 | `fat-orphans`' rows `unplaced@BYTE`: directories of no known geometry, by name and time, nothing read by their cluster numbers | `f719cc7f` (feature `fat-orphans-unplaced`) |
+| `check-disk`'s `placed` (a region in a file system the partition table does not list) and `fill_pattern` with `by_sector`, `runs` and `runs_total` | `f367459d`, `0559a643` (feature `check-disk-placed`) |
 
 ## Changes that break older callers
 
