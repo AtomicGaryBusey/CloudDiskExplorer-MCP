@@ -494,6 +494,7 @@ It was last checked against cdexp `8302027`.
 | `fat-orphans`' `end_check`: whether a recovered file ends as its type does | `3bd61328` (feature `fat-orphans-end-check`) |
 | `fat-orphans`' rows `unplaced@BYTE`: directories of no known geometry, by name and time, nothing read by their cluster numbers | `f719cc7f` (feature `fat-orphans-unplaced`) |
 | `check-disk`'s `placed` (a region in a file system the partition table does not list) and `fill_pattern` with `by_sector`, `runs` and `runs_total` | `f367459d`, `0559a643` (feature `check-disk-placed`) |
+| `owner`'s shared sentences whole on their first row, "(same as [N] above: ...)" on later ones; a note where more than one live entry holds the byte | `58fd313b` |
 
 ## Changes that break older callers
 

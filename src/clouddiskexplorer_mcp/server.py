@@ -8390,6 +8390,20 @@ OWNERS_NOT_SHOWN = ("not_shown counts the matches given with no owner here, for 
                     "row was not read: that is not \"no file covers them\". Call cdexp_owner with those offsets")
 
 
+# cdexp 58fd313b: a long clause that three or more owner notes share is whole in the first row that has it, and "(same as
+# [N] above: its first words ...)" in the later ones; that first row can be on another page, filtered out or not shown.
+OWNER_SHARED_MARK = "(same as ["
+OWNER_SHARED_NOTE = ("a note's \"(same as [N] above: ...)\" stands for a longer sentence: it is whole, followed by [N], "
+                     "in the first of the owner job's rows that has it, which may not be shown here, and in summary.notes "
+                     "on that job's first page (cdexp_job_results with offset 0: \"[N] in K rows' notes\")")
+
+
+def _owner_shared(rows: list[Any]) -> dict[str, Any]:
+    """shared_notes_note where an owner row shown has a shortened note."""
+    return {"shared_notes_note": OWNER_SHARED_NOTE} if any(
+        isinstance(r, dict) and OWNER_SHARED_MARK in str(r.get("note") or "") for r in rows) else {}
+
+
 async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str, Any]], room: int) -> Any:
     """Name the file each match falls in (cdexp's owner analysis), in place on the matches while the page has room:
     the matches' offsets are the disk's when the search was (volume empty), else the volume's."""
@@ -8435,7 +8449,8 @@ async def _owners_of(disk: str, volume: str, owners: str, matches: list[dict[str
         room -= _size(owner) + 16
     if not left and not cut:
         _mark_read(str(job["id"]))  # every row of it is on a match
-    return {"job": job["id"], **({"not_shown": left, "note": OWNERS_NOT_SHOWN} if left else {})}
+    return {"job": job["id"], **({"not_shown": left, "note": OWNERS_NOT_SHOWN} if left else {}),
+            **_owner_shared([row for match in matches for row in match.get("owner") or []])}
 
 
 RECOVERED_ROWS_MAX = 50_000  # rows of a fat-orphans or udf-history job that cdexp_search_bytes's recovered reads
@@ -26572,6 +26587,8 @@ async def cdexp_job_results(
         extra["stopped_note"] = _few_left(len(rows), asked_rows, "rows") + PAGE_BUDGET_STOP_NOTE.format(
             shown=len(rows), asked=asked_rows)
     shown = whole[:len(rows)]  # _fit keeps a prefix: review of 6695436 (400 notes counted, 38 rows shown)
+    if page.get("analysis") == "owner":
+        extra.update(_owner_shared(rows))
     # Round r1203, item 16: a page asked a mail job run without bodies for its body column, which is then empty.
     if page.get("analysis") == "mail" and columns and "body" in columns \
             and (_runs.get(str(job_id)) or (None, None, None, {}))[3].get("bodies") is not True \
@@ -29306,5 +29323,10 @@ _help_more("check-disk", (
     "fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or "
     "were written over it since. fill_pattern (on a page asked without columns) names a fill: unit is the first "
     "sector's only; by_sector gives every repeated unit with its sectors and first_offset (16 units; other_units_sectors "
-    "counts the rest), runs the first 16 runs of one unit in order, runs_total all of them. A fill stays a finding: which tool wrote it is not known, and same_bytes_as "
-    "names the same bytes, not who wrote them."))
+    "counts the rest), runs the first 16 runs of one unit in order, runs_total all of them. A fill stays a finding: which tool "
+    "wrote it is not known, and same_bytes_as names the same bytes, not who wrote them."))
+_help_more("owner", (
+    "From cdexp 58fd313b, a long sentence that three or more rows' notes share is whole in the first of them, followed by "
+    "its number [N], and later rows say \"(same as [N] above: ...)\": summary.notes on the job's first "
+    "page has each [N] whole too. A note's \"shared: this byte is in the data of more than one live entry\" names them: names of one file (hard links), clones "
+    "that share blocks, or cross-linked files, and it does not say which."))

@@ -425,3 +425,26 @@ async def test_check_disk_places_a_region_and_counts_a_fills_patterns(call, cdex
     assert [(u["unit"], u["sectors"]) for u in fill["by_sector"]] == [("cc 33", 1), ("c3", 1)] and fill["runs_total"] == 2
     told = (await call("cdexp_analysis_help", kind="check-disk"))["help"]
     assert "by_sector gives every repeated unit" in told and "assumes they describe what was there" in told
+
+# -- owner's shared notes (cdexp 58fd313b) ------------------------------------------------------------------------------
+
+async def test_a_shortened_owner_note_says_where_it_is_whole(call, cdexp_env, tmp_path):
+    disk = _add(cdexp_env, tmp_path, "disc", _gz("udf-history-rm3.img.gz"))
+    volume = (await call("cdexp_disk_info", disk=disk))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk=disk, volume=volume, wait_seconds=60)
+    offsets = [n * 2048 for n in (300, 301, 302)]
+    out = await call("cdexp_owner", disk=disk, volume=volume, offsets=offsets, wait_seconds=60)
+    first, second, _ = [r["note"] for r in out["rows"]]
+    assert "(same as [" not in first and "(same as [" in second and out["shared_notes_note"] == srv.OWNER_SHARED_NOTE
+    assert any("in 3 rows' notes: " in note for note in out["summary"]["notes"])
+    # the first row alone is whole; a later page has the shortened notes only, and summary.notes is on the first page
+    whole = await call("cdexp_job_results", job_id=out["job"], limit=1)
+    assert "shared_notes_note" not in whole
+    later = await call("cdexp_job_results", job_id=out["job"], offset=1)
+    assert later["shared_notes_note"] == srv.OWNER_SHARED_NOTE
+    assert "notes" not in later["summary"] and "offset 0" in later["shared_notes_note"]
+    matches = [{"offset": at} for at in offsets]
+    assert (await srv._owners_of(disk, volume, volume, matches, 10 ** 6))["shared_notes_note"] == srv.OWNER_SHARED_NOTE
+    assert "shared_notes_note" not in await srv._owners_of(disk, volume, volume, [{"offset": offsets[0]}], 10 ** 6)
+    told = (await call("cdexp_analysis_help", kind="owner"))["help"]
+    assert "(same as [N] above" in told and "it does not say which" in told

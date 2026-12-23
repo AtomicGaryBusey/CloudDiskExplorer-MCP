@@ -6090,3 +6090,6 @@ export roots) brought up to date.
 - **check-disk's placed and fill_pattern by sector (cdexp f367459d and 0559a643, feature check-disk-placed; ZGX,
   2026-12-23):** the help says what each shows, and that placed rests on a boot sector's word; columns with what bring
   placed. cdexp lists no column fill_pattern, so it is only on a page asked without columns, which the help says.
+- **owner's shared notes (cdexp 58fd313b; ZGX, 2026-12-23):** shared_notes_note where a row shown has "(same as [N] above: ...)":
+  the row above can be on another page, filtered out, or not among cdexp_search_bytes' matches. The help names the
+  "shared:" note of a byte more than one live entry holds.
