@@ -15018,8 +15018,8 @@ _HEX_DIGITS = re.compile(r"(?:[0-9A-Fa-f]{2})+")
 
 
 def _check_free_search(options: dict[str, Any]) -> None:
-    """free-search's options as cdexp takes them: text and hex lists, at least one pattern, ignore_case a boolean,
-    max_bytes a positive integer."""
+    """free-search's options as cdexp takes them: text and hex lists, at least one pattern, max_bytes a positive
+    integer."""
     texts, hexes = options.get("text", []), options.get("hex", [])
     if not (isinstance(texts, list) and all(isinstance(t, str) and 0 < len(t) <= FREE_PATTERN_MAX for t in texts)):
         raise _option_error(f"free-search text: a list of texts, each 1 to {FREE_PATTERN_MAX} characters (searched "
@@ -15030,8 +15030,6 @@ def _check_free_search(options: dict[str, Any]) -> None:
                             f"between allowed), each 1 to {FREE_PATTERN_MAX} bytes", hexes, _is_str)
     if not 0 < len(texts) + len(hexes) <= FREE_PATTERNS_MAX:
         raise ToolError(f"free-search needs 1 to {FREE_PATTERNS_MAX} patterns in text and hex together")
-    if not isinstance(options.get("ignore_case", False), bool):
-        raise _option_error("free-search ignore_case: true or false", options["ignore_case"])
     limit = options.get("max_bytes")
     if limit is not None and not (isinstance(limit, int) and not isinstance(limit, bool) and limit >= 1):
         raise _option_error("free-search max_bytes: a whole number of bytes, at least 1", limit)
@@ -15108,8 +15106,6 @@ def _check_hashset(options: dict[str, Any]) -> None:
     options["sets"] = names
     if "show" in options and options["show"] not in HASHSET_SHOW:
         raise _option_error(f"hashset show: one of {', '.join(HASHSET_SHOW)}", options["show"])
-    if not isinstance(options.get("deleted", False), bool):
-        raise _option_error("hashset deleted: true or false", options["deleted"])
     limit = options.get("max_size")
     if limit is not None and not (isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0):
         raise _option_error("hashset max_size: a whole number of bytes", limit)
@@ -15232,9 +15228,7 @@ def _grep_joined(options: dict[str, Any]) -> None:
 def _check_grep_patterns(options: dict[str, Any]) -> None:
     """grep's patterns as cdexp's grep.compile_search takes them: text, hex and regex lists (one string read as a list
     of it), 1 to 64 in all, each 1 to 4096 characters (text, regex) or bytes (hex, in pairs of digits, spaces allowed);
-    each regex compiled as cdexp compiles it (Python's re over its UTF-8 bytes); ignore_case a boolean."""
-    if not isinstance(options.get("ignore_case", False), bool):
-        raise _option_error("grep ignore_case: true or false", options["ignore_case"])
+    each regex compiled as cdexp compiles it (Python's re over its UTF-8 bytes)."""
     total = 0
     for key in ("text", "hex", "regex"):
         if key not in options:
@@ -15276,10 +15270,6 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
 def _check_parity(kind: str, options: dict[str, Any]) -> None:
     """The newer kinds' options as cdexp takes them (one string read as a list of it where cdexp takes a list)."""
 
-    def flag(key: str) -> None:
-        if key in options and not isinstance(options[key], bool):
-            raise _option_error(f"{kind} {key}: true or false", options[key])
-
     def text(key: str, words: str) -> None:
         value = options.get(key)
         if key in options and not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX):
@@ -15306,24 +15296,18 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
         names("tables", f"a list of {', '.join(SRUM_TABLES)} (default all)", SRUM_TABLES)
     if kind == "biome":
         names("streams", "a list of Biome stream names (any case; default every stream)")
-    if kind in ("quarantine", "persistence"):
-        flag("all")
     if kind == "fsevents":
         text("path", "the FSEvents folder (default /.fseventsd)")
         text("grep", "text the paths hold (any case)")
         names("flags", f"a list of {', '.join(FSEVENTS_FLAGS)} (records with any of them)", FSEVENTS_FLAGS)
     if kind == "installs":
         names("files", 'a list of package identifiers or patterns (["*"] for every package)')
-        flag("check")
         if options.get("check") and not options.get("files"):
             raise ToolError("installs check compares the files the packages' bills of materials list: give files too "
                             '(["*"] for every package)')
     if kind == "ds-store":
         text("under", "a folder (only .DS_Store files under it)")
-        flag("records")
     if kind == "spotlight":
-        flag("deleted_only")
-        flag("attributes")
         text("grep", "text the paths hold (any case)")
     if kind == "unified-log":
         text("path", "a diagnostics folder or a .logarchive folder (default /private/var/db/diagnostics)")
@@ -15344,9 +15328,6 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
                                     options[key])
         names("kinds", f"a list of {', '.join(UNIFIED_KINDS)}", UNIFIED_KINDS, fold=True)
         names("levels", f"a list of {', '.join(UNIFIED_LEVELS)} (any case)", UNIFIED_LEVELS, fold=True)
-        flag("fast")
-    if kind in XFS_KINDS:
-        flag("no_hash")
     if kind == "grep":
         _check_grep_patterns(options)
         text("name", "a file name pattern (* and ?, any case)")
@@ -15605,6 +15586,7 @@ DOC_META_DELETED = ("doc-meta takes no deleted: recovered: true reads the docume
 
 
 def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
+    _check_booleans(kind, options)  # it reads some of them
     if kind == "clock-changes" and options.get("check_times") not in (None, [], ""):  # cdexp 3b549474
         times = options["check_times"]
         times = [times] if isinstance(times, str) else times
@@ -15616,21 +15598,15 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         _texts_option(kind, "lifecycle_reason", options, "reason names (USN_REASON_ or not, any case), one or a list")
         if options.get("lifecycles") is not True:
             raise ToolError("journal lifecycle_reason keeps whole lifecycles: give lifecycles: true too")
-    if kind == "text-logs" and "no_kernel" in options and not isinstance(options["no_kernel"], bool):  # ed816680
-        raise _option_error("text-logs no_kernel: true or false", options["no_kernel"])
     if kind == "text-logs" and options.get("address") not in (None, ""):  # cdexp 587a3326: textlogs.address_matcher
         address = options["address"]
         if not isinstance(address, str) or len(address) > 255 or len(address.split()) != 1:
             raise _option_error("text-logs address: one IP address or host name, as text", address)
         if options.get("collapse") is True or options.get("group") is True:
             raise ToolError("text-logs address gives every line in time order: not with collapse or group")
-    if kind == "text-logs" and "group" in options and not isinstance(options["group"], bool):  # cdexp 7bb51b40
-        raise _option_error("text-logs group: true or false", options["group"])
     if kind == "text-logs" and options.get("group") is True and options.get("collapse") is True:
         raise ToolError("text-logs takes collapse or group, not both: group folds alike lines wherever they are, "
                         "collapse only those one after another")
-    if kind == "text-logs" and "collapse" in options and not isinstance(options["collapse"], bool):
-        raise _option_error("text-logs collapse: true or false", options["collapse"])
     if kind == "evtx" and options.get("events") not in (None, [], ""):
         _texts_option(kind, "events", options, "PROVIDER:ID pairs, one or a list")
         for item in options["events"]:
@@ -15639,8 +15615,6 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
                 raise ToolError("evtx events: each is PROVIDER:ID, the event ID after the last colon (e.g. "
                                 "Microsoft-Windows-Windows Defender:1116)")
     if kind == "prefetch" and "run_counts" in options:
-        if not isinstance(options["run_counts"], bool):
-            raise _option_error("prefetch run_counts: true or false", options["run_counts"])
         if options["run_counts"] and options.get("list") is not True:
             raise ToolError("prefetch run_counts adds run counts to list: give list: true too (without list every "
                             "row has them)")
@@ -15653,12 +15627,6 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
     if kind == "ext-deleted" and options.get("exclude") not in (None, [], ""):  # cdexp 715dbc2a (round r1212, item 2)
         _texts_option(kind, "exclude", options, "a glob, or a list of them (the inode's parent_dir or likely path, any "
                                                 "case): such inodes are left out with their earlier files")
-    if kind == "ext-deleted" and "earlier_files" in options and not isinstance(options["earlier_files"], bool):
-        raise _option_error("ext-deleted earlier_files: true or false", options["earlier_files"])
-    if kind == "diff" and "atime" in options and not isinstance(options["atime"], bool):  # cdexp f5510c3e
-        raise _option_error("diff atime: true or false", options["atime"])
-    if kind == "browser-history" and "visits_once" in options and not isinstance(options["visits_once"], bool):
-        raise _option_error("browser-history visits_once: true or false", options["visits_once"])
     if kind == "prefetch" and options.get("files_matching") not in (None, "", []):  # cdexp c1953f7a
         globs = options["files_matching"]
         listed = [globs] if isinstance(globs, str) else globs
@@ -15671,11 +15639,6 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         if not isinstance(listed, list) or not 1 <= len(listed) <= 1000 or not all(
                 isinstance(u, int) and not isinstance(u, bool) and 0 <= u < 2 ** 32 for u in listed):
             raise _option_error("ext-deleted uid: a user ID (0 to 4294967295) or a list of 1 to 1000", uids)
-    if kind == "logins" and "remote" in options and not isinstance(options["remote"], bool):  # cdexp 5ac6d251
-        raise _option_error("logins remote: true or false", options["remote"])
-    if kind in ("browser-history", "evtx", "prefetch", "journal", "lnk") and "clock_corrected" in options \
-            and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0, 832936f7: NTFS only
-        raise _option_error(f"{kind} clock_corrected: true or false", options["clock_corrected"])
     if kind == "journal" and options.get("clock_corrected") is True and (options.get("summary") or options.get("lifecycles")):
         raise ToolError("journal clock_corrected corrects each record's time: not with summary or lifecycles. Run it on the "
                         "records, with the same name, ref or under")
@@ -15697,7 +15660,41 @@ OPTION_TYPES = {"doc-meta": {"by_content": "true or false", "path": "a path or a
                              "preview": "characters, 1 to 65536", "recovered": "true or false"}}
 
 
+# Hunt 4, item 7 (2026-12-23): the options cdexp reads as true or false, each kind's, checked in one place: it reads some of
+# them with bool(), for which the text "false" is true. diff's older_first (also "likely") and collect's dry_run (only
+# true is offered) have their own checks.
+BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
+    "check-volume": frozenset({"ram_slack", "integrity"}), "check-times": frozenset({"history"}),
+    "journal": frozenset({"keep_unresolved", "summary", "closes_only", "lifecycles", "clock_corrected"}),
+    "index-slack": frozenset({"all", "old_pages"}), "timeline": frozenset({"deleted", "fractions", "clock_corrected"}),
+    "collect": frozenset({"deleted", "streams"}), "diff": frozenset({"deleted", "hash", "into_images", "atime"}),
+    "check-archive": frozenset({"all"}), "fat-orphans": frozenset({"hash"}), "udf-history": frozenset({"hash"}),
+    "owner": frozenset({"disk_offset", "cluster"}), "recycle-bin": frozenset({"contents_info"}),
+    "evtx": frozenset({"free", "clock_corrected"}),
+    "browser-history": frozenset({"search_once", "visits_once", "clock_corrected"}),
+    "lnk": frozenset({"all", "clock_corrected"}),
+    "prefetch": frozenset({"files", "list", "run_counts", "clock_corrected"}), "logins": frozenset({"remote"}),
+    "mail": frozenset({"bodies"}), "ext-deleted": frozenset({"hash", "earlier_files"}),
+    "text-logs": frozenset({"collapse", "group", "no_kernel"}), "doc-meta": frozenset({"by_content", "recovered"}),
+    "search-index": frozenset({"text"}), "free-search": frozenset({"ignore_case"}), "hashset": frozenset({"deleted"}),
+    "f2fs-deleted": frozenset({"earlier", "hash"}), "reiserfs-deleted": frozenset({"hash"}),
+    "quarantine": frozenset({"all"}), "persistence": frozenset({"all"}), "installs": frozenset({"check"}),
+    "ds-store": frozenset({"records"}), "spotlight": frozenset({"deleted_only", "attributes"}),
+    "unified-log": frozenset({"fast"}), "xfs-deleted": frozenset({"no_hash"}), "xfs-log": frozenset({"no_hash"}),
+    "grep": frozenset({"ignore_case"}), "nonzero-map": frozenset({"live"}),
+}
+BOOLEAN_MORE = {("check-archive", "all"): " (false: the txt report lists only members that do not check out)",
+                ("doc-meta", "recovered"): " (here a boolean, not a job ID as in cdexp_search_bytes and cdexp_owner)"}
+
+
+def _check_booleans(kind: str, options: dict[str, Any]) -> None:
+    for key in sorted(BOOLEAN_OPTIONS.get(kind, frozenset()) & set(options)):
+        if not isinstance(options[key], bool):
+            raise _option_error(f"{kind} {key}: true or false{BOOLEAN_MORE.get((kind, key), '')}", options[key])
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
+    _check_booleans(kind, options)
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
     if kind == "owner":
         offsets = options.get("offsets")
@@ -15706,17 +15703,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                            or isinstance(o, str) and re.fullmatch(OFFSET_PATTERN, o) for o in offsets)):
             raise _option_error(f"owner needs offsets: 1 to {OWNER_MAX} byte offsets, numbers or decimal/0x strings",
                                 offsets, lambda o: isinstance(o, (int, str)) and not isinstance(o, bool))
-        for key in ("disk_offset", "cluster"):
-            if not isinstance(options.get(key, False), bool):
-                raise _option_error(f"owner {key}: true or false", options[key])
         if options.get("disk_offset") and options.get("cluster"):
             raise ToolError("owner: cluster numbers are the volume's; leave disk_offset out")
-    if kind == "doc-meta" and not isinstance(options.get("recovered", False), bool):
-        raise _option_error("doc-meta recovered: true or false (here a boolean, not a job ID as in cdexp_search_bytes "
-                            "and cdexp_owner)", options["recovered"])
     if kind == "doc-meta" and "by_content" in options:
-        if not isinstance(options["by_content"], bool):
-            raise _option_error("doc-meta by_content: true or false", options["by_content"])
         if options["by_content"] and not options.get("path"):
             raise ToolError("doc-meta by_content reads the first bytes of every file under the folders named: give "
                             "path a folder (or a list of them)")
@@ -15753,9 +15742,6 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise _option_error("journal exclude: a list of path patterns (* and ?, any case)", exclude, _is_str)
         _wildcards_ok(exclude, "journal exclude")
-        for key in ("keep_unresolved", "closes_only", "lifecycles"):
-            if not isinstance(options.get(key, False), bool):
-                raise _option_error(f"journal {key}: true or false", options[key])
         if options.get("lifecycles") and options.get("summary"):
             # Review of 7298a72: cdexp gives the summary then, not the lifecycles asked for.
             raise ToolError("journal lifecycles gathers records into one row per file, and summary gives totals "
@@ -15772,9 +15758,6 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         for key in ("under", "label_a", "label_b"):
             if key in options and not isinstance(options[key], str):
                 raise _option_error(f"diff {key}: a string", options[key])
-        for key in ("deleted", "hash"):
-            if key in options and not isinstance(options[key], bool):
-                raise _option_error(f"diff {key}: true or false", options[key])
         exclude = options.get("exclude", [])
         if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
             raise _option_error("diff exclude: a list of whole-path patterns (* and ?)", exclude, _is_str)
@@ -15796,9 +15779,6 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         cap = options.get("hash_max_size")  # cdexp 9eab2a64, 49af5d50: as cdexp reads it
         if "hash_max_size" in options and not (isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1):
             raise _option_error("diff hash_max_size: a whole number of bytes, at least 1", cap)
-    if kind == "check-archive" and "all" in options and not isinstance(options["all"], bool):
-        raise _option_error("check-archive all: true or false (false: the txt report lists only members that do not "
-                            "check out)", options["all"])
     if kind == "collect" and "max_size" in options:
         value = options["max_size"]
         if not (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
@@ -15815,23 +15795,12 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if not (isinstance(value, str) and value.strip() and len(value) <= TEXT_MAX and "\0" not in value):
             raise _option_error("xfs-log log_volume: the label of this disk's volume that holds the external log "
                                 "(cdexp_disk_info), a string", value)
-    if kind == "diff" and "into_images" in options and not isinstance(options["into_images"], bool):
-        raise _option_error("diff into_images: true or false", options["into_images"])
     if kind == "lnk" and "all" in options:  # cdexp 98b38d4 (feature lnk-coverage)
-        if not isinstance(options["all"], bool):
-            raise _option_error("lnk all: true or false", options["all"])
         if options["all"] and not _no_path(options.get("path")):
             raise ToolError("lnk: give path or all, not both (all reads every .lnk on the volume)")
     if kind == "diff" and "older_first" in options and not (isinstance(options["older_first"], bool)
                                                             or options["older_first"] == "likely"):
         raise _option_error('diff older_first: true, false or "likely"', options["older_first"])
-    for flag_kind, key in (("browser-history", "search_once"), ("recycle-bin", "contents_info")):
-        if kind == flag_kind and key in options and not isinstance(options[key], bool):
-            raise _option_error(f"{kind} {key}: true or false", options[key])  # cdexp 977e830, b6e55b3
-    if kind == "timeline":
-        for key in ("deleted", "fractions", "clock_corrected"):
-            if key in options and not isinstance(options[key], bool):
-                raise _option_error(f"timeline {key}: true or false", options[key])
     if kind in PATH_KINDS:
         paths = options.get("path", [])
         if not (isinstance(paths, str) or isinstance(paths, list) and all(isinstance(p, str) for p in paths)):
@@ -15873,12 +15842,6 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         sources = options.get("sources", [])
         if not isinstance(sources, list) or not all(s in EXECUTION_SOURCES for s in sources):
             raise _option_error(f"execution sources: a list of {', '.join(EXECUTION_SOURCES)}", sources, _is_str)
-    for flag_kind, key, default in (("prefetch", "files", False), ("prefetch", "list", False), ("mail", "bodies", False),
-                                    ("ext-deleted", "hash", True), ("f2fs-deleted", "hash", True),
-                                    ("f2fs-deleted", "earlier", False),
-                                    ("reiserfs-deleted", "hash", True)):
-        if kind == flag_kind and not isinstance(options.get(key, default), bool):
-            raise _option_error(f"{kind} {key}: true or false", options[key])
     if kind == "prefetch" and options.get("list") is True and options.get("files") is True:
         raise ToolError(PREFETCH_LIST_FILES)  # cdexp's own 400 (backlog item 68)
     if kind == "search-index":
@@ -15890,14 +15853,10 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if grep is not None and not (isinstance(grep, str) and 0 < len(grep) <= 500):
             raise _option_error("search-index grep: a regular expression of 1 to 500 characters (any case), matched "
                                 "against path, url, subject and text", grep)
-        if not isinstance(options.get("text", False), bool):
-            raise _option_error("search-index text: true or false", options["text"])
     if kind == "free-search":
         _check_free_search(options)
     if kind == "nonzero-map":
         _check_nonzero(options)
-        if not isinstance(options.get("live", False), bool):  # cdexp 167368b refuses "true" or 1 too
-            raise _option_error("nonzero-map live: true or false", options["live"])
     if kind == "sqlite":
         _check_sqlite(options)
     if kind == "ext-deleted":
@@ -15927,11 +15886,7 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if options.get("sort", "record") not in EVTX_SORTS:
             raise _option_error('evtx sort: "record" (each file in record order) or "time" (every file\'s rows by '
                                 'time_created)', options["sort"])
-    # Engineering review D-915: cdexp reads these with bool(), so the text "false" ran the slower check; and only must
-    # be a list of TIMES_CHECKS (one text read as a list of it, as elsewhere).
-    for bool_kind, key in (("check-volume", "ram_slack"), ("check-volume", "integrity"), ("check-times", "history")):
-        if kind == bool_kind and key in options and not isinstance(options[key], bool):
-            raise _option_error(f"{kind} {key}: true or false", options[key])
+    # Engineering review D-915: only must be a list of TIMES_CHECKS (one text read as a list of it, as elsewhere).
     if kind == "check-times" and options.get("only") not in (None, [], ""):
         only = [options["only"]] if isinstance(options["only"], str) else options["only"]
         if not (isinstance(only, list) and all(isinstance(v, str) and v in TIMES_CHECKS for v in only)):
@@ -19147,8 +19102,6 @@ async def cdexp_run_analysis(
             raise ToolError("check-volume on FAT, exFAT or UDF takes no options: ram_slack and integrity are NTFS's "
                             "and ReFS's")
     if kind == "evtx" and "free" in options:
-        if not isinstance(options["free"], bool):
-            raise _option_error("evtx free: true or false", options["free"])
         if options["free"]:
             await _require(EVTX_FREE_FEATURE, "40facde")  # an older cdexp ignores it: no carving, as if none found
     if kind == "ext-deleted" and {"after", "before"} & set(options):

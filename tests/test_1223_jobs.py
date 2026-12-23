@@ -12,7 +12,7 @@ import uuid
 import zlib
 
 import pytest
-from conftest import CDEXP, _gunzip
+from conftest import CDEXP, CDEXP_SRC, ToolFailed, _gunzip
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -741,3 +741,45 @@ async def test_closing_retires_all_but_an_inner_image(call, monkeypatch, name, s
     srv._remember_run("1-1", name, "0", "timeline", {})
     await call("cdexp_close_inner", disk=name)
     assert ("1-1" in srv._closed_jobs) is retired and order == (["jobs", "DELETE"] if retired else ["DELETE"])
+
+
+# -- 7: an option that is true or false takes nothing else ---------------------------------------------------------------
+
+# Options here with a name that cdexp reads as true or false for some kind, and that are something else for this one.
+NOT_BOOLEAN = {("yara", "deleted"), ("grep", "deleted"), ("installs", "files"), ("biome", "streams"), ("grep", "text"),
+               ("zipscan", "disk_offset"), ("free-search", "text"), ("collect", "dry_run"), ("diff", "older_first")}
+
+
+def test_every_boolean_option_is_checked():
+    source = (CDEXP_SRC / "src" / "cdexp" / "gui" / "analysis.py")
+    source = (source if source.is_file() else CDEXP_SRC / "cdexp" / "gui" / "analysis.py").read_text()
+    read = set(re.findall(r'(?:bool\(|not )body\.get\("(\w+)"', source)) \
+        | set(re.findall(r'body\.get\("(\w+)"(?:, (?:True|False))?\) is (?:True|False)', source)) \
+        | set(re.findall(r'isinstance\(body\.get\("(\w+)", (?:True|False)\), bool\)', source))
+    assert {"summary", "all", "old_pages", "streams", "hash", "ignore_case"} <= read
+    offered = {(kind, option) for kind, options in srv.ANALYSIS_OPTIONS.items() for option in options}
+    checked = {(kind, option) for kind, options in srv.BOOLEAN_OPTIONS.items() for option in options}
+    assert {(kind, option) for kind, option in offered if option in read} - NOT_BOOLEAN <= checked
+    assert checked <= offered and not checked & NOT_BOOLEAN and srv.DEFAULT_TRUE <= checked
+
+
+@pytest.mark.parametrize("kind, option", sorted((k, o) for k, options in srv.BOOLEAN_OPTIONS.items() for o in options))
+def test_a_boolean_option_takes_true_or_false_alone(kind, option):
+    for value in ("false", "true", 0, 1, None, []):
+        with pytest.raises(srv.ToolError, match=f"^{kind} {option}: true or false.*\\(given "):
+            srv._check_options(kind, {option: value}, set())
+    for value in (True, False):
+        srv._check_booleans(kind, {option: value})
+
+
+@pytest.mark.parametrize("kind, option, said", [("check-archive", "all", "do not check out"),
+                                                ("doc-meta", "recovered", "not a job ID")])
+def test_a_boolean_option_that_can_be_misread_says_more(kind, option, said):
+    with pytest.raises(srv.ToolError, match=said):
+        srv._check_booleans(kind, {option: "x"})
+
+
+@pytest.mark.parametrize("kind, options", [("journal", {"summary": "false"}), ("index-slack", {"all": "false"})])
+async def test_false_as_text_never_reaches_cdexp(call, kind, options):
+    with pytest.raises(ToolFailed, match="true or false"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind=kind, options=options)
