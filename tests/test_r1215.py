@@ -479,7 +479,7 @@ def test_prefetch_list_reads_no_run_time_to_correct():
 
 
 def test_the_windows_note_and_the_help_point_at_clock_corrected():
-    assert "evtx and prefetch, take options clock_corrected: true" in srv.CLOCK_WINDOWS_NOTE
+    assert "journal and lnk, take options clock_corrected: true" in srv.CLOCK_WINDOWS_NOTE
     assert "clock-corrected-evtx-prefetch" in srv.EVTX_IDS_NOTE and len(srv.ANALYSIS_HELP["evtx"]) < 1300
     assert "clock-corrected-evtx-prefetch" in srv.ANALYSIS_HELP["prefetch"]
     # cdexp d6131f1e's folding never fired on real logs (fixed in c24ae209, after stable-20261215): not said.

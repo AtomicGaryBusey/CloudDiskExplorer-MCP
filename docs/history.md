@@ -5769,3 +5769,14 @@ export roots) brought up to date.
   4 mutants, all killed). Their "ftyp" is 4 bytes in, after the box's size, so it is not at a sector's start; but the size is 16
   bytes and 4 for each compatible brand, so six patterns (20 to 40 bytes) take the common ones: on this Mac's own media files
   every ftyp was 24 to 40 bytes. The note says that another size is not counted.
+- **A path that is a link, among others that gave rows, is named (2026-12-23)** (`tests/test_r1221.py`; 6 mutants, all killed
+  after one got a case). A job of 0 rows already names its paths that are links or not there (round r1224, item 9; the older "Not
+  done: an analysis' own under or path" above was out of date). With several paths, cdexp passes one that is itself a link by with
+  no word (neither a file nor a folder), and the others' rows hid it: such a job now leads with paths_not_read, the links alone
+  (PATHS_LINKED_NOTE); a path not there is in cdexp's own notes.
+- **cdexp a6da1186 adopted: clock_corrected on journal and lnk (round r1225's ask, 2026-12-23)** (`tests/test_r1221.py`; 10
+  mutants, all killed). Feature clock-corrected-journal-lnk, refused without it; refused on journal with summary or lifecycles,
+  as cdexp does. A clock job's clock_corrected_calls gives both kinds' runs again (not a summary's or lifecycles'), and shows up
+  to six calls. Not in stable-20261223. Open at cdexp: registry times, and an estimated time as its own field.
+- **The zipscan fix of d2697e7 changed no past run (checked 2026-12-23):** one kept evaluation run scanned by volume offset
+  (r1225-3's DL case), 157,622,143 bytes, under the 256 MiB limit.

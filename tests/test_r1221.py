@@ -3182,7 +3182,7 @@ def _clock_job_row(n):
 async def test_a_clock_job_gives_the_earlier_runs_again_with_clock_corrected(monkeypatch):
     runs = [("pc", "browser-history", {"kinds": ["visit"]}), ("pc", "browser-history", {"kinds": ["visit"]}),
             ("pc", "evtx", {}), ("pc", "evtx", {"clock_corrected": True}), ("other", "timeline", {}),
-            ("pc", "prefetch", {"list": True}), ("pc", "timeline", None), ("pc", "lnk", {}), ("pc", "clock-changes", {})]
+            ("pc", "prefetch", {"list": True}), ("pc", "timeline", None), ("pc", "exif", {}), ("pc", "clock-changes", {})]
     _clock_runs(monkeypatch, runs)
     out = await srv._clock_calls(_clock_job_row(9), "clock-changes", WINDOW)
     assert out["clock_corrected_calls"] == [{"tool": "cdexp_run_analysis", "arguments": {
@@ -3201,7 +3201,7 @@ async def test_a_run_after_the_clock_job_gets_its_own_call_only(monkeypatch):
 
 
 @pytest.mark.parametrize("change", [
-    {"fs": "exfat"}, {"features": []}, {"windows": None}, {"analysis": "lnk", "affected": [(1, "pc", "2")]},
+    {"fs": "exfat"}, {"features": []}, {"windows": None}, {"analysis": "exif", "affected": [(1, "pc", "2")]},
     {"analysis": "evtx"}, {"analysis": "evtx", "affected": [(1, "pc", "3")]}])
 async def test_no_clock_calls_where_no_large_change_is_known_or_they_do_not_fit(monkeypatch, change):
     change = dict(change)
@@ -3211,11 +3211,11 @@ async def test_no_clock_calls_where_no_large_change_is_known_or_they_do_not_fit(
 
 
 async def test_check_times_is_offered_until_used_and_the_calls_are_capped(monkeypatch):
-    runs = [("pc", "evtx", {"ids": [n]}) for n in range(6)] + [("pc", "clock-changes", {"check_times": ["2015-03-22"]})]
+    runs = [("pc", "evtx", {"ids": [n]}) for n in range(8)] + [("pc", "clock-changes", {"check_times": ["2015-03-22"]})]
     _clock_runs(monkeypatch, [("pc", "prefetch", {"list": True}), *runs])
-    out = await srv._clock_calls(_clock_job_row(8), "clock-changes", WINDOW)
+    out = await srv._clock_calls(_clock_job_row(10), "clock-changes", WINDOW)
     calls = out["clock_corrected_calls"]
-    assert "check_times_call" not in out and len(calls) == srv.CLOCK_CALLS_SHOWN < 6
+    assert "check_times_call" not in out and len(calls) == srv.CLOCK_CALLS_SHOWN == len(srv.CLOCK_KINDS)
     assert {c["arguments"]["kind"] for c in calls} == {"evtx"}  # a prefetch list reads no times
 
 
@@ -3588,3 +3588,87 @@ async def test_a_job_page_a_few_rows_short_says_so_before_its_rows(call, monkeyp
     assert [r["n"] if table == "objects" else r[0] for r in rest["rows"]] == list(range(shown + 2 - left, shown + 2))
     many = await call("cdexp_job_results", job_id="1-1", limit=200, rows_as=table, offset=1)
     assert many["next_offset"] is None or many["stopped_note"].startswith("Only")
+
+
+# -- a path that is a link, among others that gave rows (cdexp says nothing of it) ----------------------------------------
+
+async def test_a_linked_path_among_others_is_named_and_a_missing_one_left_to_cdexp(monkeypatch):
+    _entries(monkeypatch, {"/srv": {"kind": "symlink", "link": "/data/srv"}, "/here": {"kind": "directory"},
+                           "/lnk": {"kind": "symlink", "link": "real"}}, {"path": ["/here", "/lnk", "/srv/www", "/none"]})
+    out = await srv._paths_missing(_job9(), links_only=True)
+    assert [(p["path"], p["why"]) for p in out["paths_not_read"]] == [("/lnk", "link"), ("/srv/www", "link")]
+    assert out["paths_not_read_note"] == srv.PATHS_LINKED_NOTE and "the other paths" in srv.PATHS_LINKED_NOTE
+
+
+@pytest.mark.parametrize("options, says", [({"path": ["/here", "/lnk", "/none"]}, True), ({"path": ["/lnk"]}, False),
+                                           ({"path": "/lnk"}, False), ({}, False)])
+async def test_a_job_with_rows_says_which_of_its_paths_it_did_not_read(monkeypatch, options, says):
+    asked = _entries(monkeypatch, {"/here": {"kind": "directory"}, "/lnk": {"kind": "symlink", "link": "real"}}, options)
+    entries = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[0] == "jobs":
+            return {"columns": [{"key": "file"}], "rows": [{"file": "/here/a.doc"}], "total": 1, "summary": {}}, {}
+        if segments[-1] != "entry":  # what the job's other notes ask for
+            raise srv.CdexpApiError(404, "not_found", "x")
+        return await entries(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await srv._finished({**_job9(), "kind": "analysis", "status": "done", "result": {"rows": 1}})
+    assert out["columns"] == ["file"] and ("paths_not_read" in out) is says
+    if says:
+        assert list(out)[0] == "paths_not_read" and out["paths_not_read_note"] == srv.PATHS_LINKED_NOTE
+        assert out["paths_not_read"] == [{"path": "/lnk", "why": "link", "link": {"path": "/lnk", "target": "real"}}]
+    else:  # one path that gave rows was read: nothing is asked
+        assert "/lnk" not in asked
+
+
+# -- cdexp a6da1186: journal and lnk take clock_corrected ----------------------------------------------------------------
+
+async def test_the_journal_and_shortcuts_are_run_again_only_where_the_option_fits(monkeypatch):
+    jl = [srv.CLOCK_CORRECTED_JL_FEATURE]
+    runs = [("pc", "journal", {"lifecycles": True}), ("pc", "journal", {"summary": True}), ("pc", "journal", {"name": "a*"}),
+            ("pc", "lnk", {})]
+    _clock_runs(monkeypatch, runs, features=jl)
+    out = await srv._clock_calls(_clock_job_row(9), "clock-changes", WINDOW)
+    assert [(c["arguments"]["kind"], c["arguments"]["options"]) for c in out["clock_corrected_calls"]] == [
+        ("journal", {"name": "a*", "clock_corrected": True}), ("lnk", {"clock_corrected": True})]
+
+
+@pytest.mark.parametrize("kind", ["journal", "lnk"])
+async def test_the_journals_and_shortcuts_correction_is_checked_and_run(call, monkeypatch, kind):
+    await call("cdexp_index_volume", disk="meta", volume="0", wait_seconds=60)
+    ask = {"disk": "meta", "volume": "0", "kind": kind, "wait_seconds": 60}
+    with pytest.raises(Exception, match=f"{kind} clock_corrected: true or false"):
+        await call("cdexp_run_analysis", **ask, options={"clock_corrected": "yes"})
+    if kind == "journal":
+        for other in ("summary", "lifecycles"):
+            with pytest.raises(Exception, match="not with summary or lifecycles"):
+                await call("cdexp_run_analysis", **ask, options={"clock_corrected": True, other: True})
+    if srv.CLOCK_CORRECTED_JL_FEATURE in await srv._features():
+        out = await call("cdexp_run_analysis", **ask, options={"clock_corrected": True})
+        if kind == "journal":  # this image has no change journal: cdexp took the option and says only that
+            assert out["job"]["status"] == "error" and "no change journal" in out["job"]["message"]
+            return
+        assert out["job"]["status"] == "done" and {"time_corrected", "clock_note"} <= set(out["job"]["columns"])
+
+    async def features():
+        return [kind]
+
+    monkeypatch.setattr(srv, "_features", features)
+    with pytest.raises(Exception, match="a6da1186"):
+        await call("cdexp_run_analysis", **ask, options={"clock_corrected": True})
+
+
+@pytest.mark.parametrize("other", ["summary", "lifecycles"])
+def test_a_journals_correction_is_refused_here_before_cdexp_is_asked(other):
+    with pytest.raises(srv.ToolError, match="Run it on the records"):
+        srv._check_r1203_options("journal", {"clock_corrected": True, other: True})
+    srv._check_r1203_options("journal", {"clock_corrected": True, other: False})
+    srv._check_r1203_options("journal", {"clock_corrected": False, other: True})
+
+
+def test_the_help_says_what_the_correction_leaves_alone():
+    assert "not with summary or lifecycles" in srv.ANALYSIS_HELP["journal"] and "usn" in srv.ANALYSIS_HELP["journal"]
+    assert "target_ times are left alone" in srv.ANALYSIS_HELP["lnk"]
+    assert srv.CLOCK_CORRECTED_JL_FEATURE in srv.CLOCK_WINDOWS_NOTE

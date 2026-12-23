@@ -196,7 +196,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}),
     "check-times": frozenset({"path", "only", "history", "also"}),
     "journal": frozenset({"reason", "since", "until", "name", "ref", "under", "keep_unresolved", "exclude", "rules",
-                          "summary", "closes_only", "lifecycles", "lifecycle_reason"}),
+                          "summary", "closes_only", "lifecycles", "lifecycle_reason", "clock_corrected"}),
     "logfile": frozenset({"record"}),
     "dedup": frozenset({"max_size"}),
     "mlog": frozenset(),
@@ -214,7 +214,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "recycle-bin": frozenset({"path", "contents_info"}),
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected"}),
     "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once"}),
-    "lnk": frozenset({"path", "all"}),
+    "lnk": frozenset({"path", "all", "clock_corrected"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
     "exif": frozenset({"path"}),
@@ -15012,6 +15012,7 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 # (PROVIDER:ID pairs, the ID after the last colon), prefetch run_counts (with list), doc-meta preview (characters of
 # text_preview, 1 to 65,536), ext-deleted name (a glob, or a list, against likely_name, names and names_now).
 CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
+CLOCK_CORRECTED_JL_FEATURE = "clock-corrected-journal-lnk"
 TEXT_LOGS_ADDRESS_FEATURE = "text-logs-address"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
                  ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
@@ -15034,7 +15035,10 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("prefetch", "files_matching"): ("prefetch-files-matching", "c1953f7a"),
                  # cdexp 832936f7 (round r1215's ask): evtx and prefetch take it too (an older cdexp ignores it)
                  ("evtx", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
-                 ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7")}
+                 ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
+                 # cdexp a6da1186 (round r1225's ask)
+                 ("journal", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
+                 ("lnk", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186")}
 CHECK_TIMES_MAX = 50  # cdexp takes 200; the answers (a note each) lead one page here
 MAIL_MESSAGES_MAX = 1000  # cdexp 53a88fd0: identifiers in one mail --message run
 MAIL_MESSAGE_CHARS = 64
@@ -15141,9 +15145,12 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
             raise _option_error("ext-deleted uid: a user ID (0 to 4294967295) or a list of 1 to 1000", uids)
     if kind == "logins" and "remote" in options and not isinstance(options["remote"], bool):  # cdexp 5ac6d251
         raise _option_error("logins remote: true or false", options["remote"])
-    if kind in ("browser-history", "evtx", "prefetch") and "clock_corrected" in options \
+    if kind in ("browser-history", "evtx", "prefetch", "journal", "lnk") and "clock_corrected" in options \
             and not isinstance(options["clock_corrected"], bool):  # cdexp 22eb63a0, 832936f7: NTFS only
         raise _option_error(f"{kind} clock_corrected: true or false", options["clock_corrected"])
+    if kind == "journal" and options.get("clock_corrected") is True and (options.get("summary") or options.get("lifecycles")):
+        raise ToolError("journal clock_corrected corrects each record's time: not with summary or lifecycles. Run it on the "
+                        "records, with the same name, ref or under")
     if kind == "prefetch" and options.get("clock_corrected") is True and options.get("list") is True:
         raise ToolError("prefetch clock_corrected corrects the run times prefetch reads; list reads none: give one")
     if kind == "mail" and options.get("message") not in (None, [], ""):
@@ -16515,6 +16522,15 @@ _help_more("journal", (  # cdexp 04446e5b (round r1224's ask)
     "followed after it leaves it (its later names, the Recycle Bin, its deletion), and path, its last, can lie outside; "
     "records from before it came are not listed. deleted_as is also \"recycled with its folder: ...\", an inference "
     "(deleted null; it may still be on the volume)."))
+_help_more("journal", (  # cdexp a6da1186
+    "clock_corrected (feature clock-corrected-journal-lnk, cdexp a6da1186+, refused without it; NTFS; not with summary or "
+    "lifecycles): time_corrected and clock_note beside each record's time written on a clock a later large change set "
+    "right. since and until go by the recorded times. Where the clock ran a stretch twice the time is left as written: "
+    "usn, the order the records were made in, against the step back shows which time round a record is from."))
+_help_more("lnk", (  # cdexp a6da1186
+    "clock_corrected (feature clock-corrected-journal-lnk, cdexp a6da1186+, refused without it; NTFS): time_corrected is "
+    "lnk_modified corrected, and clock_note speaks of all three lnk_ times. target_ times are left alone with no note: "
+    "another computer can have written them; so can a copied shortcut's own."))
 _help_more("journal", (  # cdexp 33f115b2 (round r1225's asks)
     "Windows 10 and later delete a file by renaming it into /$Extend/$Deleted first, under a name of digits. With "
     "journal-path-before-delete (cdexp 33f115b2+) path_before_delete is where the file was (null where the journal no "
@@ -21028,7 +21044,7 @@ CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per
                       "proof of it. steps_written_late (cdexp 88f2d4a5+) counts steps that are no clock change: records "
                       "of the session before that the event log service wrote late, at the next boot; at the first boot a log "
                       "holds the two cannot be told apart, so a step there stays in unlogged_clock_steps. On NTFS, timeline and "
-                      "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, take "
+                      "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, and its clock-corrected-journal-lnk journal and lnk, take "
                       "options clock_corrected: true for each affected time corrected beside it (time_corrected). For any other time "
                       "this Windows wrote that you report (a registry key's, a file's), clock-changes with check_times: "
                       "[times] says whether its clock was wrong (cdexp 3b549474+)")
@@ -21143,8 +21159,9 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
 # them browser-history ran before clock-changes, so the clock job points back at the runs whose times it puts in doubt, and
 # a run after it carries its own call. The options are the caller's own, with clock_corrected added: no evidence.
 CLOCK_KINDS = {"browser-history": "browser-clock-corrected", "evtx": "clock-corrected-evtx-prefetch",
-               "prefetch": "clock-corrected-evtx-prefetch", "timeline": "clock-corrected"}
-CLOCK_CALLS_SHOWN = 4
+               "prefetch": "clock-corrected-evtx-prefetch", "timeline": "clock-corrected",
+               "journal": "clock-corrected-journal-lnk", "lnk": "clock-corrected-journal-lnk"}
+CLOCK_CALLS_SHOWN = 6  # one for each kind
 _clock_affected: dict[tuple[Any, Any, Any], None] = {}  # (generation, disk, volume) with a large clock change
 CLOCK_CALLS_NOTE = ("clock_corrected_calls: analyses of this volume run without clock_corrected, though its clock was changed "
                     "by a large step (affected_windows on the clock-changes job): each call is the same run with "
@@ -21172,7 +21189,7 @@ async def _clock_calls(job: dict[str, Any], analysis: Any, windows: Any) -> dict
         out: dict[str, Any] = {}
         calls: list[dict[str, Any]] = []
         for job_id, _, _, kind, given, _ in runs:
-            if CLOCK_KINDS.get(kind) not in features or given.get("list") \
+            if CLOCK_KINDS.get(kind) not in features or any(given.get(k) for k in ("list", "summary", "lifecycles")) \
                     or not (analysis == "clock-changes" or job_id == str(job.get("id"))):
                 continue
             again = {**given, "clock_corrected": True}
@@ -22008,6 +22025,13 @@ PATHS_MISSING_NOTE = ("paths_not_read: these paths of the job's options were not
                       "its name with cdexp_find")
 
 
+# A job over several paths, one of them a link or behind one, gives the others' rows, and cdexp passes a path that is a link
+# by with no word (it is neither a file nor a folder there). Paths that are not there are in cdexp's own notes.
+PATHS_LINKED_NOTE = ("paths_not_read: these of the job's paths were not read, so its rows are of the other paths only: the part "
+                     "named is a link, and cdexp follows none. Run it again with the link's target (target, as the disk "
+                     "stores it: relative to the link's folder unless it starts with /; it can lie on another volume)")
+
+
 async def _in_any_case(disk: str, volume: str, path: str) -> bool:
     """Whether the index has this path in another letter case, or that is not known: an analysis reads its paths
     ignoring case where the file system does, and the entry route does not."""
@@ -22017,9 +22041,9 @@ async def _in_any_case(disk: str, volume: str, path: str) -> bool:
                                          for r in rows)
 
 
-async def _paths_missing(job: dict[str, Any]) -> dict[str, Any]:
+async def _paths_missing(job: dict[str, Any], links_only: bool = False) -> dict[str, Any]:
     """For a job of 0 rows this server started, the paths of its options (at most PATHS_CHECKED) that are not there or
-    lie behind a link; {} where each is there, or that is not known."""
+    lie behind a link; {} where each is there, or that is not known. links_only: for a job with rows, the links alone."""
     options = _job_options.get(str(job.get("id"))) or {}
     disk, volume = job.get("disk"), job.get("volume")
     if job.get("analysis") not in READ_PATH_KINDS or not (isinstance(disk, str) and isinstance(volume, str)):
@@ -22038,6 +22062,8 @@ async def _paths_missing(job: dict[str, Any]) -> dict[str, Any]:
             if not _plain_not_found(exc):
                 continue
             link = await _link_above(disk, volume, whole)
+            if links_only and not link:
+                continue
             why = "link" if link else "not_found"
             try:
                 if not link and await _in_any_case(disk, volume, whole):
@@ -22046,7 +22072,8 @@ async def _paths_missing(job: dict[str, Any]) -> dict[str, Any]:
                 continue
         if link or why == "not_found":
             found.append({"path": path, "why": why, **({"link": link["under_link"]} if link else {})})
-    return {"paths_not_read": found, "paths_not_read_note": PATHS_MISSING_NOTE} if found else {}
+    note = PATHS_LINKED_NOTE if links_only else PATHS_MISSING_NOTE
+    return {"paths_not_read": found, "paths_not_read_note": note} if found else {}
 
 
 async def _finished(job: Any, shown: bool = True) -> Any:
@@ -22075,9 +22102,11 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out = {**job, "columns": keys[:COLUMNS_MAX]}
     rows = page.get("rows") or []
     analysis = job.get("analysis")
-    if not rows and page.get("total") == 0:
+    several = (_job_options.get(str(job.get("id"))) or {}).get("path")
+    several = isinstance(several, list) and len(several) > 1
+    if several and rows or not rows and page.get("total") == 0:
         try:
-            out = {**await _paths_missing(job), **out}
+            out = {**await (_paths_missing(job, links_only=True) if rows else _paths_missing(job)), **out}
         except Exception:  # noqa: BLE001 - a pointer is never the reason a finished job is not given
             pass
     # Round r1219, item 5 (USB r1 and r2 logged a cut that saved about 205 of 1,630 characters): only where the
