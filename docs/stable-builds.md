@@ -96,8 +96,8 @@ and hashes (33b0b3e), matches and exports (63ff3c9) and types (49743c3); find, l
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at c002e50, cdexp pinned at e5db1399, its own `--basetemp`) | 1 | 8,357 passed, 0 failed, 39 skipped (exit 0) | 8 min 3 s |
 | Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; both porcelains clean before and after; a new basetemp; both commits in the report header) | 1 | 8,309 passed, 0 failed, 87 skipped (all Windows by design), exit 0 | 11 min 25 s |
-| Windows 11 ARM64 | 2 | (pending) | |
-| Linux ARM64 | 2 | (pending) | |
+| Windows 11 ARM64 (RTX; both commits checked) | 2 | 8,312 passed, 0 failed, 84 skipped | 15 min 28 s |
+| Linux ARM64 (ZGX; both commits checked) | 2 | 8,350 passed, 0 failed, 46 skipped, exit 0 | 8 min 51 s |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at e5db1399 (`pip install --no-deps -e .`, `pip check` clean; its
@@ -112,6 +112,19 @@ dependencies reinstalled from its lock with hashes; doctor exit 0 (23 ok, 2 miss
 Connected, 49 tools; server_info cdexp e5db1399 (dirty false) and mcp_server {tag mcp-stable-20261223, commit c002e50, dirty
 false}; an export of an ext4 fixture's /etc/passwd, 1 verified, 0 errors, its SHA-256 as in earlier deploys. Rollback:
 mcp-stable-20261222e with stable-20261222d.
+
+Deployed: Windows 11 ARM64 (RTX, reported by its session, at 14:40 PST on 2026-12-23): tag good; server_info cdexp e5db1399
+(dirty false) and mcp_server {tag mcp-stable-20261223, commit c002e505, dirty false}; doctor 20 ok, 2 missing (aws, OpenZFS),
+as before; an export check 1 of 1 verified, SHA-256 as expected. Rollback: mcp-stable-20261222e with stable-20261222d.
+An earlier run there, on a heavily loaded laptop, had at least 6 failures and was ended by a crash of the laptop at 92 %, so there
+are no tracebacks; all six passed in the quiet run above. Tight time limits under load would explain them, which is not proven.
+Two faults found there, in this build too: after cdexp crashes, cdexp_list_jobs and cdexp_flagged answer empty, as if nothing had
+been run or found; after the MCP server restarts, an old job ID can name another disk's job, with no warning.
+
+Deployed: Linux ARM64 (ZGX, reported by its session, since 13:32 PST on 2026-12-23): both tags good; requirements.lock and
+uv.lock unchanged; doctor 25 ok, 0 missing, 0 warnings; server_info cdexp e5db1399 (dirty false) and mcp_server {tag
+mcp-stable-20261223, commit c002e50, dirty false}, carving off; an export check 2 of 2 verified, SHA-256 and SHA-384 as in
+earlier deploys, folders 0700 and files 0600. Rollback: mcp-stable-20261222e with stable-20261222d.
 
 Rows compared before pairing (one kept round, r1225-1, ff8e8eb4 against e5db1399): 49 analyses replayed as
 they were called, 41 identical, and 13 more command lines (journal, evtx, diff, launched). No row was lost. The differences are cdexp's
