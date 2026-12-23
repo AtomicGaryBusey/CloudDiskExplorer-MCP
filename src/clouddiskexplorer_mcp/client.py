@@ -26,7 +26,7 @@ from .process import CdexpServer
 
 # httpcore runs `import sniffio` several times in every request, and Python does not remember a module it did not find:
 # each one searched all of sys.path again (8.6 ms each on a busy Windows ARM64, most of a chained search's test time).
-# mcp 2.x does not install it. None in sys.modules answers "not there" at once, which httpcore reads as asyncio, as before.
+# Nothing this project installs brings it in. None in sys.modules answers "not there" at once, which httpcore reads as asyncio, as before.
 if importlib.util.find_spec("sniffio") is None:
     sys.modules["sniffio"] = None  # type: ignore[assignment]
 
