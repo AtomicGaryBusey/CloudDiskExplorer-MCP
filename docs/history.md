@@ -5827,3 +5827,12 @@ export roots) brought up to date.
   cdexp c8e58f2d completes it (a row in an earlier -wal copy of a page is a guess where tables share columns, and its note
   says so). Checking a row's columns against its table, first written here as the way round it, cannot tell two tables with the same
   columns apart (cdexp's session): the known gap in docs/stable-builds.md says what to do instead.
+  Then f371a424: b63cdeb0 to c8e58f2d put the values after a computed (GENERATED ... VIRTUAL) column under the wrong one, and
+  WITHOUT ROWID tables are now read. Read again with it, the same two databases still give 0 rows and the fifth call its same 4.
+  **google-drive lost a time from c8e58f2d to f371a424 (found here by comparing the rows; fixed in cdexp 6ec3379f):** a
+  `modified` stored as a decimal number is given as null with a note, where ff8e8eb4 and b63cdeb0 read it. One row on each of the
+  two volumes. With 245a6e8b all 49 and 47 rows are ff8e8eb4's again, notes too, and the three database reads
+  give the same rows. The suite passed against c8e58f2d and f371a424 (8,350 passed, 39 skipped each) with the time lost: before a
+  cdexp with a changed reader is paired, compare a kept run's rows with the old build's.
+  `scripts/compare-cdexp.py` in the evaluation data folder does it: it replays a kept case's analyses with two builds on a copy
+  of its cache, and shows this loss with f371a424 and none with 245a6e8b.
