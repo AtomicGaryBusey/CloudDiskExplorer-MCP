@@ -20532,6 +20532,7 @@ EVTX_LOGONS_SENTENCE = ("With cdexp b4b950b+ (evtx-decoded-logons), decoded also
                         "machine's and the server's addresses where the text has them), Workstation 3260 (the "
                         "workgroup or domain joined) and EventLog 6011 (the computer's old and new names)")
 FINISHED_ROWS = 200  # rows of a finished analysis read for its column keys and the notes its rows call for
+FINISHED_ROWS_WHERE = f"among this job's first {FINISHED_ROWS} rows"
 STICKY_TOP = ("sticky_text_rows", "sticky_text_rows_at_least", "sticky_found_note")
 EVTX_IDS_NOTE = ("event IDs that usually matter (filter with ids, or where event_id): Security 4624 and 4625 logons "
                  "and failed logons, 4634 logoffs; System 7045 a service installed, 6005 and 6006 the event log "
@@ -22286,7 +22287,9 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out.update(await _burn_note_at(rows, job.get("disk"), job.get("volume"), str(job.get("id")), shown))
     out.update(_burn_setting_note(rows))
     out.update(_mail_note(rows))
-    out.update(_shared_inodes(rows))  # backlog item 55
+    # Backlog item 55. A status shows no page: the counts are of the rows read here, and their notes say so.
+    out.update({k: v.replace("on this page", FINISHED_ROWS_WHERE) if isinstance(v, str) else v
+                for k, v in _shared_inodes(rows).items()})
     out.update(_shadow_note(rows, str(job.get("id")), shown))
     # Round r1112, item 1: a job's own pace is kept before its next_calls are built, which price calls by it (lnk all).
     await _keep_paces(job, page, partial)
@@ -25731,7 +25734,6 @@ async def cdexp_job_results(
         # Round 24: the note reached only the job's status; the agent read this page, and never ran search-index.
         extra.update(await _search_index_note())
     extra.update(_mail_note(rows))
-    extra.update(_shared_inodes(rows))  # backlog item 55
     extra.update(await _burn_note_at(rows, None, None, job_id))
     extra.update(_burn_setting_note(rows))
     extra.update(_shadow_note(rows, job_id))
@@ -25775,20 +25777,20 @@ async def cdexp_job_results(
     if columns:
         rows = [{k: r.get(k) for k in dict.fromkeys(columns)} for r in rows]
         page = {**page, "columns": [c for c in page.get("columns") or [] if c.get("key") in columns]}
+    # Hunt of 2026-12-23: these counts were of the rows asked for, before the page budget cut the page, though their notes say
+    # this page's: each is kept per row, and shown_notes adds up those of the rows shown.
+    items_dropped: list[dict[str, int]] = []
+    cells_each: list[int] = []
     if item_tests:  # r1218 W10 r1 item 3: prefetch's whole files lists; the items of a list cell filtered here
-        rows, dropped = _filter_items(rows, item_tests, JOINED_ITEMS.get(page.get("analysis"), ()))
-        extra["items_left_out"] = dropped
+        rows, items_dropped = _filter_items(rows, item_tests, JOINED_ITEMS.get(page.get("analysis"), ()))
         extra["items_note"] = ITEMS_NOTE
     entries_cut: list[int] = []
     lists_cut: list[dict[str, Any]] | None = None
     if max_cell_chars is not None:
         if SEPARATOR_LISTS_FEATURE in (await _features() or []):
             lists_cut = []
-        rows, cut = _cut_cells(rows, max_cell_chars, entries_cut, whole, lists_cut)
+        rows, _ = _cut_cells(rows, max_cell_chars, entries_cut, whole, lists_cut, cells_each)
         extra["max_cell_chars"] = max_cell_chars
-        extra["cells_cut"] = cut
-        if cut:
-            extra["cells_cut_note"] = CELLS_CUT_NOTE
         if any(isinstance(r, dict) and isinstance(r.get("http"), str) and '"preview_cut":true' in r["http"]
                for r in rows):
             extra["http_cut_note"] = HTTP_CUT_NOTE
@@ -25796,9 +25798,8 @@ async def cdexp_job_results(
                                            for k, v in r.items()) for r in rows):
             extra["url_cut_note"] = URL_CUT_NOTE  # backlog item 54
     elif page.get("analysis") == "sqlite":
-        rows, cut = _cut_values(rows)
-        if cut:
-            extra.update(values_cut=cut, values_cut_note=SQLITE_VALUES_NOTE)
+        fitted = [_cut_values([row]) for row in rows]
+        rows, cells_each = [r[0] for r, _ in fitted], [cut for _, cut in fitted]
     if page.get("analysis") == "pcap":
         rows, common_mac = _fold_mac(rows)
         extra.update(common_mac)
@@ -25835,7 +25836,15 @@ async def cdexp_job_results(
     def shown_notes(kept: int) -> dict[str, Any]:
         """What is said of the first `kept` rows shown (backlog item 70: said again for fewer, after a refit)."""
         shown = whole[:kept]
-        notes: dict[str, Any] = {}
+        notes: dict[str, Any] = _shared_inodes(shown)  # backlog item 55
+        if item_tests:
+            notes["items_left_out"] = {c: sum(d[c] for d in items_dropped[:kept]) for c in item_tests}
+        cut = sum(cells_each[:kept])
+        if max_cell_chars is not None:
+            notes["cells_cut"] = cut
+        if cut:
+            notes.update({"cells_cut_note": CELLS_CUT_NOTE} if max_cell_chars is not None else
+                         {"values_cut": cut, "values_cut_note": SQLITE_VALUES_NOTE})
         if hives is not None:
             notes["artifacts"] = _execution_artifacts(shown) or []
         if cut_rows := [i for i in entries_cut if i < kept]:
@@ -25863,20 +25872,24 @@ async def cdexp_job_results(
                                       _store_indexes(page.get("summary")) if bodies_run[3] else None))
         return notes
 
-    said_of_shown = shown_notes(len(rows))
+    async def shown_calls(kept: int) -> dict[str, Any]:
+        """The ready calls that the first `kept` rows shown ask for, their notes counting those rows."""
+        shown = whole[:kept]
+        calls: dict[str, Any] = {}
+        if page.get("analysis") == "browser-history":  # round r1203, item 5
+            calls.update(await _search_once_call(job_id, shown, known))
+            calls.update(await _visits_once_call(job_id, shown))  # round r1217, item 2
+        if page.get("analysis") == "ext-deleted" and offset == 0:  # round r1224, item 5
+            calls.update(_window_counts(job_id, asked, extra.get("matched"), shown, rows_from))
+        if page.get("analysis") == "text-logs":  # round r1212, item 11: the whole rows (columns may leave keys out)
+            calls.update(await _collapse_call(job_id, shown))
+            calls.update(_messages_call(job_id, asked, shown))
+        if page.get("analysis") == "ext-deleted" and offset == 0 and where is None:  # round r1216, item 4
+            calls.update(await _earlier_files_call(job_id, shown))
+        return calls
+
+    said_of_shown = {**shown_notes(len(rows)), **await shown_calls(len(rows))}
     extra.update(said_of_shown)
-    # Round r1203, item 3: on a shadow copy's google-drive job, a page that left the checksum out gives the read that
-    # shows every cloud entry with one (it had reached the agent only on the flag, one call before its report).
-    if page.get("analysis") == "browser-history":  # round r1203, item 5
-        extra.update(await _search_once_call(job_id, shown, known))
-        extra.update(await _visits_once_call(job_id, whole[:len(shown)]))  # round r1217, item 2
-    if page.get("analysis") == "ext-deleted" and offset == 0:  # round r1224, item 5
-        extra.update(_window_counts(job_id, asked, extra.get("matched"), shown, rows_from))
-    if page.get("analysis") == "text-logs":  # round r1212, item 11: the whole rows (columns may leave keys out)
-        extra.update(await _collapse_call(job_id, whole[:len(shown)]))
-        extra.update(_messages_call(job_id, asked, shown))
-    if page.get("analysis") == "ext-deleted" and offset == 0 and where is None:  # round r1216, item 4
-        extra.update(await _earlier_files_call(job_id, whole[:len(shown)]))
     # Round r1205, item 13: two runs asked for a "from this account" flag; mail's from_owner (cdexp's inference per
     # store) was among the job's columns, unused. A where on the sender or recipients, where the job has from_owner and
     # the where does not test it, says so.
@@ -25892,6 +25905,8 @@ async def cdexp_job_results(
     if page.get("analysis") == "mail" and isinstance(where, dict) \
             and getattr(where.get("from_owner"), "exists", None) is not None:
         extra["from_owner_exists_note"] = FROM_OWNER_EXISTS_NOTE
+    # Round r1203, item 3: on a shadow copy's google-drive job, a page that left the checksum out gives the read that
+    # shows every cloud entry with one (it had reached the agent only on the flag, one call before its report).
     if page.get("analysis") == "google-drive" and "checksum" in (said_of_shown.get("substance_left_out") or {}) \
             and "read_with" not in extra:
         try:
@@ -26061,12 +26076,6 @@ async def cdexp_job_results(
         # Round r1205, item 12: three runs met cdexp's CLI words in the summary's notes before this, which came after
         # the rows and the summary. It now comes before the rows (and so before the summary they are followed by).
         out = _put_before(out, "rows", "notes_here", here)
-    if out.get("stopped") == "page_budget" and ("collapse_call" in out or "group_call" in out or "messages_call" in out):
-        # Round r1217, item 12: two runs paged repeats to the budget and read the call only after; on such a page it
-        # comes before the rows.
-        for key in ("collapse_call", "collapse_note", "group_call", "group_note", "messages_call", "messages_note"):
-            if key in out:
-                out = _put_before(out, "rows", key, out[key])
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
         out["narrow_note"] = _narrow_note(page.get("summary"), _job_options.get(tagged, {}))  # backlog item 36
     out.update(_diff_unread(page.get("analysis"), page.get("summary")))
@@ -26098,12 +26107,18 @@ async def cdexp_job_results(
             out["next_offset"] = offset + keep if offset + keep < count else None
             out.update(stopped="page_budget", stopped_note=_few_left(keep, asked_rows, "rows")
                        + PAGE_BUDGET_STOP_NOTE.format(shown=keep, asked=asked_rows))
-            said_of_shown = shown_notes(keep)
+            said_of_shown = {**shown_notes(keep), **await shown_calls(keep)}
             out.update(said_of_shown)
             out.update(_next_page(job_id, asked, out["next_offset"], extra.get("next_rows_from") if scan else None,
                                   rows_from, limit, max_cell_chars))
         rows = out["rows"]
         end = offset + len(rows)
+    if out.get("stopped") == "page_budget" and ("collapse_call" in out or "group_call" in out or "messages_call" in out):
+        # Round r1217, item 12: two runs paged repeats to the budget and read the call only after; on such a page it
+        # comes before the rows.
+        for key in ("collapse_call", "collapse_note", "group_call", "group_note", "messages_call", "messages_note"):
+            if key in out:
+                out = _put_before(out, "rows", key, out[key])
     if out.get("stopped") == "page_budget" and _few_left(len(rows), asked_rows, "rows"):  # round r1225, item 11
         for key in ("stopped", "stopped_note"):
             out = _put_before(out, "rows", key, out[key])
@@ -26499,12 +26514,14 @@ def _joined_where(analysis: Any, where: dict[str, Any] | None) -> dict[str, Any]
 
 
 def _filter_items(rows: list[Any], tests: dict[str, Any],
-                  joined: Iterable[str] = ()) -> tuple[list[Any], dict[str, int]]:
+                  joined: Iterable[str] = ()) -> tuple[list[Any], list[dict[str, int]]]:
     """Each row's list cells (a list, or a JSON list as text; a `joined` column's " | "-joined text) with only the items
-    that pass the column's test."""
-    dropped = dict.fromkeys(tests, 0)
+    that pass the column's test, and per row how many each column left out."""
+    each = []
     out = []
     for row in rows:
+        dropped = dict.fromkeys(tests, 0)
+        each.append(dropped)
         if not isinstance(row, dict):
             out.append(row)
             continue
@@ -26528,7 +26545,7 @@ def _filter_items(rows: list[Any], tests: dict[str, Any],
             dropped[column] += len(cell) - len(kept)
             row[column] = json.dumps(kept, ensure_ascii=False) if text else kept
         out.append(row)
-    return out, dropped
+    return out, each
 
 
 def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_from: Any, rows_from: int, limit: int,
@@ -27020,13 +27037,15 @@ def _column_forms(rows: Any) -> dict[str, Any]:
 
 
 def _cut_cells(rows: list[Any], most_given: int | dict[str, int], whole: list[int] | None = None,
-               full: list[Any] | None = None, lists: list[dict[str, Any]] | None = None) -> tuple[list[Any], int]:
+               full: list[Any] | None = None, lists: list[dict[str, Any]] | None = None,
+               each: list[int] | None = None) -> tuple[list[Any], int]:
     """Rows with each text cell longer than `most` characters cut to them and marked, except identifiers (_keep_cell);
     " | "-joined entries by whole entries (_cut_joined), the index of each row so cut appended to `whole`; how many
     were cut. With `lists` (cdexp declares separator-safe-lists), a joined cell whose JSON list gives it back is cut
     by that list's entries (exact: not named in `whole`), and a JSON list cell to whole items, each so cut appended to
     `lists`; `full` holds each row's every column, where `rows` shows some. Round r1216, item 2: `most_given` is a
-    number for every column, or a column's own (an object; "*" for the columns it does not name, else none cut)."""
+    number for every column, or a column's own (an object; "*" for the columns it does not name, else none cut).
+    `each` gets each row's own number of cells cut."""
     cut = 0
     out = []
     if isinstance(most_given, dict):
@@ -27034,8 +27053,11 @@ def _cut_cells(rows: list[Any], most_given: int | dict[str, int], whole: list[in
     else:
         per_column, rest = {}, most_given
     for at, row in enumerate(rows):
+        before = cut
         if not isinstance(row, dict):
             out.append(row)
+            if each is not None:
+                each.append(0)
             continue
         source = full[at] if full is not None and at < len(full) and isinstance(full[at], dict) else row
         shown = {}
@@ -27082,6 +27104,8 @@ def _cut_cells(rows: list[Any], most_given: int | dict[str, int], whole: list[in
                     value, cut = value[:most] + CELL_CUT_MARK, cut + 1
             shown[key] = value
         out.append(shown)
+        if each is not None:
+            each.append(cut - before)
     return out, cut
 
 
