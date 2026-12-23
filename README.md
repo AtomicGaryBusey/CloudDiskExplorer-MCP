@@ -176,13 +176,14 @@ files can never stand in for either. Two exports started at once into one folder
 Each export folder holds:
 - `cdexp-manifest.csv`, cdexp's manifest: one row per file, with its hashes and timestamps;
 - `cdexp-mcp-provenance.jsonl`, the provenance log. It is created before cdexp starts, so an evidence file of
-  that name gets a suffix. Each export also appends the same records to `.cdexp-mcp/cdexp-mcp-provenance.jsonl`
+  that name gets a suffix. Each export also appends its records to `.cdexp-mcp/cdexp-mcp-provenance.jsonl`
   in the root, where cdexp never writes, so that log traces every export.
 
-The log has three kinds of JSON line:
+The log has these kinds of JSON line:
 
 | Record | Contents |
 |---|---|
+| `export_request` | in the root's log only, written before cdexp is asked for the export: the time, the `purpose`, the request and the folder. An export that cannot be recorded so is not started. With nothing after it for that folder, the server was killed as the export began: the folder can hold files that no log lists |
 | `export` | job, start time, the agent's stated `purpose`, the request (disk, volume, paths, recursive, deleted), the folder, the disk's source, the image details (type, size, and an E01's case details and stored hashes), the volume (label, filesystem, offset), the cdexp and server versions, and the examiner machine and account |
 | `file` | one per file: file name; source (image, disk, volume, path, ref, deleted); destination; bytes; MD5, SHA-1 and SHA-256 as cdexp wrote them; `check`, a re-hash of the written file by this server (`verified: true` when all three hashes and the size match; only files inside
 the export's folder are read); cdexp's notes (EFS ciphertext, WOF decompressed); and `metadata`, the entry's full file-system metadata as `cdexp_stat` gives it (all timestamps, $FILE_NAME times, attributes, owner, streams) |

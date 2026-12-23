@@ -19206,9 +19206,9 @@ async def cdexp_export(
         (F1: cdexp's start_export starts the job before it answers, so a lost answer, a server error or a malformed one
         does not show that nothing was written). '' once logged, else what went wrong (said in the error)."""
         entry: dict[str, Any] = {"record": record, "at": _utc_now(), "purpose": purpose, "requested": requested,
-                                 "folder": str(target), "reason": reason}
+                                 "folder": str(target), **({"reason": reason} if reason else {})}
         entry.update({"no_export_bytes_written": True} if record == "refused" else
-                     {"write_state": "unknown", "export_may_be_running": True})
+                     {"write_state": "unknown", "export_may_be_running": True} if record == "unconfirmed" else {})
         try:
             await _to_end(export.append, logs[1:], [entry])
         except OSError as exc:
@@ -19224,6 +19224,11 @@ async def cdexp_export(
     # file relative to it, so a swap after our check is refused before any byte (409 output_changed). On Windows too
     # since cdexp's Windows half (cdexp/winat.py) passed on both Windows hosts (RTX 72d88134, x64 b8a55036; NTFS).
     held = OUTPUT_IDENTITY_FEATURE in (await _features() or [])
+    # ZGX, 2026-12-23: the `export` record comes after cdexp's answer (it holds the job's ID), and cdexp writes from the
+    # request on. A server killed in between left files that no log mentions. As cdexp_carve does, the request is in the
+    # root's log first, and one that cannot be logged is not sent.
+    if unlogged := await logged("export_request", ""):
+        raise ToolError(f"the export was not sent{unlogged}")
     try:
         started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
             "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target),

@@ -71,8 +71,8 @@ async def test_a_lost_answer_leaves_a_running_export_recorded_as_unconfirmed(cal
 
     # The adapter's account: unconfirmed in the root's log, nothing appended to the folder's log by its path.
     root_log = export_root / export.PRIVATE / export.LOG_NAME
-    (record,) = [json.loads(line) for line in root_log.read_text().splitlines()]
-    assert record["record"] == "unconfirmed" and record["write_state"] == "unknown"
+    (asked, record) = [json.loads(line) for line in root_log.read_text().splitlines()]
+    assert asked["record"] == "export_request" and record["record"] == "unconfirmed" and record["write_state"] == "unknown"
     assert record["export_may_be_running"] is True and record["reason"] == "timeout"
     assert "no_export_bytes_written" not in record
     assert (folder / export.LOG_NAME).read_bytes() == b""

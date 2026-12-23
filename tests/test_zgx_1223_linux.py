@@ -9,7 +9,7 @@ import sys
 import time
 
 import pytest
-from conftest import CDEXP
+from conftest import CDEXP, ToolFailed
 from test_export import _records, export_root  # noqa: F401 - a fixture
 from test_lifecycle import _alive, _end, _start_with_cdexp, server_env  # noqa: F401 - a fixture
 
@@ -123,3 +123,45 @@ async def test_an_interrupted_exports_end_says_files_can_be_there_without_a_reco
     assert "can hold files with no record here" in end["message"] and "cut short" in end["message"]
     assert "cdexp-manifest.csv lists the files it finished" in end["message"]
     assert "files are missing" not in end["message"]
+
+
+# -- an export is in the root's log before cdexp is asked for it -------------------------------------------------------
+
+async def test_the_request_is_in_the_roots_log_before_cdexp_is_asked(call, indexed_ntfs, export_root,  # noqa: F811
+                                                                      monkeypatch):
+    """A server killed as cdexp wrote its first file left evidence in the folder and nothing in either log."""
+    root_log = export_root / export.PRIVATE / export.LOG_NAME
+    real_post, at_request = srv.client.post, []
+
+    async def post(*segments, **kw):
+        if segments[-1] == "export":
+            at_request.append((_records(root_log), _records(export_root / "asked" / export.LOG_NAME)))
+        return await real_post(*segments, **kw)
+    monkeypatch.setattr(srv.client, "post", post)
+    out = await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
+                     purpose="asked first", folder="asked", wait_seconds=30)
+    ((in_root, in_folder),) = at_request
+    (request,) = in_root
+    assert request["record"] == "export_request" and request["purpose"] == "asked first" and request["at"]
+    assert request["requested"]["paths"] == ["/big/renamed-201.txt"]
+    assert request["folder"] == out["folder"] == str(export_root / "asked")
+    assert "reason" not in request and "no_export_bytes_written" not in request and "write_state" not in request
+    assert in_folder == []
+    assert [r["record"] for r in _records(root_log)] == ["export_request", "export", "file", "end"]
+
+
+async def test_a_request_that_cannot_be_logged_is_not_sent(call, indexed_ntfs, export_root, monkeypatch):  # noqa: F811
+    asked = []
+
+    async def post(*segments, **_kw):
+        asked.append(segments)
+        raise AssertionError("sent")
+
+    def append(_logs, _records):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(export, "append", append)
+    with pytest.raises(ToolFailed, match="the export was not sent; this could not be logged in the root's provenance"):
+        await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
+                   purpose="no room", folder="noroom")
+    assert asked == []

@@ -160,7 +160,8 @@ async def test_export_writes_files_and_their_provenance(call, indexed_ntfs, expo
     folder = export_root / "case1"
     for log in (folder / export.LOG_NAME, export_root / export.PRIVATE / export.LOG_NAME):
         records = _records(log)
-        assert [r["record"] for r in records] == ["export", "file", "file", "end"]
+        asked = ["export_request"] if log.parent.name == export.PRIVATE else []  # the root's log: before cdexp is asked
+        assert [r["record"] for r in records] == [*asked, "export", "file", "file", "end"]
     start, *files, end = _records(folder / export.LOG_NAME)
     assert start["purpose"] == "copy two files for the provenance test" and start["cdexp_version"]
     assert start["requested"]["paths"] == ["/big/renamed-201.txt", deleted] and start["volume"]["label"] == "0"

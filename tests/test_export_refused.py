@@ -42,7 +42,8 @@ async def test_a_path_cdexp_refuses_is_logged_as_refused_in_the_root_log(call, i
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/no/such/file.txt"],
                    purpose="a path the volume does not hold", folder="refused-1")
     folder_log, root_log = _logs(export_root, "refused-1")
-    (record,) = _records(root_log)
+    (asked, record) = _records(root_log)
+    assert asked["record"] == "export_request"
     assert record["record"] == "refused" and record["no_export_bytes_written"] is True and "write_state" not in record
     assert record["requested"]["paths"] == ["/no/such/file.txt"] and record["purpose"].startswith("a path")
     assert record["folder"] == str(export_root / "refused-1") and record["reason"] == "not_found"
@@ -57,7 +58,8 @@ async def test_a_structured_refusal_gives_cdexps_code_or_unknown_never_its_text(
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                    purpose="refused by a stand-in", folder="refused-2")
     folder_log, root_log = _logs(export_root, "refused-2")
-    (record,) = _records(root_log)
+    (asked, record) = _records(root_log)
+    assert asked["record"] == "export_request"
     assert record["record"] == "refused" and record["reason"] == reason and record["no_export_bytes_written"] is True
     assert "/secret/path" not in json.dumps(record) and _records(folder_log) == []
 
@@ -73,7 +75,8 @@ async def test_a_refusal_after_the_folder_was_replaced_writes_nothing_into_the_r
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                    purpose="the folder is replaced", folder="held")
     assert list((export_root / "held").iterdir()) == []  # the replacement: nothing written into it
-    (record,) = _records(_logs(export_root, "held")[1])
+    (asked, record) = _records(_logs(export_root, "held")[1])
+    assert asked["record"] == "export_request"
     assert record["record"] == "refused" and record["reason"] == "not_found"
 
 
@@ -96,7 +99,8 @@ async def test_a_request_whose_outcome_is_not_known_is_never_called_refused(call
     with pytest.raises(Exception, match="not known: it may be running") as raised:
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                    purpose="an answer lost after the job started", folder="unconfirmed")
-    (record,) = _records(_logs(export_root, "unconfirmed")[1])
+    (asked, record) = _records(_logs(export_root, "unconfirmed")[1])
+    assert asked["record"] == "export_request"
     assert record["record"] == "unconfirmed" and record["reason"] == reason
     assert record["write_state"] == "unknown" and record["export_may_be_running"] is True
     assert "no_export_bytes_written" not in record and marker.exists()
@@ -113,7 +117,8 @@ async def test_an_answer_with_no_job_is_unconfirmed(call, indexed_ntfs, export_r
     with pytest.raises(Exception, match="did not start an export job. Whether"):
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                    purpose="a malformed success", folder="nojob")
-    (record,) = _records(_logs(export_root, "nojob")[1])
+    (asked, record) = _records(_logs(export_root, "nojob")[1])
+    assert asked["record"] == "export_request"
     assert record["record"] == "unconfirmed" and record["write_state"] == "unknown"
 
 

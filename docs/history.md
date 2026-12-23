@@ -5874,3 +5874,10 @@ export roots) brought up to date.
   and "later files are missing". It now says that the export is not complete, that the folder can hold files with no record in
   the log, the last one possibly cut short, and that cdexp-manifest.csv lists the finished ones (checked: the cut file has no
   row there). Text only; 2 mutants, both killed. After a signal or a kill there is still no `end` record, as README says.
+- **cdexp_export's request is logged before cdexp is asked (ZGX, 2026-12-23):** the `export` record holds the job's ID, so it
+  is written after cdexp's answer, and cdexp writes from the request on. The server killed (SIGKILL) at cdexp's first file left
+  evidence files with nothing in either log in 14 of 15 runs; now none of 15. An `export_request` record (time, purpose,
+  request, folder) goes to the root's log first, and one that cannot be logged is not sent, as cdexp_carve does since its
+  Codex review (item 3). To the root's log only, as `refused` and `unconfirmed` are; the folder's own log is unchanged. The
+  tests that counted the root's records expect one more. cdexp_export_range already logged before it wrote. 4 mutants, all
+  killed after one got an assertion. Readers of the root's log meet a new record kind (README's table has it).
