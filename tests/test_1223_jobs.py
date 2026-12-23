@@ -2,9 +2,12 @@
 a find points at, a diff's sides, its hash estimate, runs of a disk that was closed, and options that are true or false."""
 from __future__ import annotations
 
+import http.server
+import json
 import re
 import struct
 import subprocess
+import threading
 import uuid
 import zlib
 
@@ -469,3 +472,272 @@ async def test_images_contents_stay_counted_beside_the_cap(monkeypatch):
     _gate(monkeypatch, 40 * GIB, 20 * GIB, [("/vm.vhd", 11 * GIB)], images=30 * GIB)
     text = await srv._diff_hash_refusal("a", "1", {**HASHED, "into_images": True})
     assert "come to about 78.0 GiB" in text
+
+
+# -- 6: a disk's name given to another image -----------------------------------------------------------------------------
+
+IMAGES: dict[str, bytes] = {}
+
+
+class _Images(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_HEAD(self):
+        self._answer(False)
+
+    def do_GET(self):
+        self._answer(True)
+
+    def _answer(self, body):
+        data = IMAGES[self.path]
+        asked = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        first, last = (int(asked[1]), min(int(asked[2] or len(data) - 1), len(data) - 1)) if asked else (0, len(data) - 1)
+        self.send_response(206 if asked else 200)
+        self.send_header("Content-Length", str(last - first + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", '"x"')
+        if asked:
+            self.send_header("Content-Range", f"bytes {first}-{last}/{len(data)}")
+        self.end_headers()
+        if body:
+            self.wfile.write(data[first:last + 1])
+
+
+async def test_a_reused_name_has_none_of_the_closed_disks_runs(call, monkeypatch, tmp_path):
+    IMAGES["/one.img"] = _gunzip("floppy-1440.img.gz", tmp_path).read_bytes()
+    IMAGES["/two.img"] = IMAGES["/one.img"].replace(b"README  TXT", b"\xe5EADME  TXT")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Images)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = "/one.img"
+
+    async def secret(*_a):
+        return f"http://127.0.0.1:{server.server_port}{at}"
+
+    async def opened():
+        await call("cdexp_open_secret_disk", disk="s1", secret_ref="op://Agents/x/y", purpose="test")
+        await call("cdexp_index_volume", disk="s1", volume="0", wait_seconds=60)
+
+    monkeypatch.setattr(srv, "_approved_secret", secret)
+    offer = {"disk": "s1", "volume": "0", "kind": "fat-orphans", "options": {}}
+    try:
+        await opened()
+        first = (await call("cdexp_run_analysis", disk="s1", volume="0", kind="fat-orphans", wait_seconds=60))["job"]["id"]
+        elsewhere = (await call("cdexp_run_analysis", disk="s1", volume="0", kind="timeline", wait_seconds=60))["job"]["id"]
+        srv._runs.pop(elsewhere)  # as a job this server did not start
+        assert srv._run_covers(offer, await srv._runs_known())
+        mapped = (await call("cdexp_run_analysis", disk="s1", volume="0", kind="nonzero-map", wait_seconds=60))["job"]["id"]
+        for tool in ("cdexp_job_results", "cdexp_job_status"):
+            assert "read_first" in json.dumps(await call(tool, job_id=mapped))
+        await call("cdexp_close_inner", disk="s1")
+        at = "/two.img"
+        await opened()
+        known = await srv._runs_known()
+        assert not [run for run in known if run[1] == "s1"] and not srv._run_covers(offer, known)
+        assert {first, elsewhere} <= srv._closed_jobs
+        assert "rows" in await call("cdexp_job_results", job_id=first)  # its rows can still be read
+        for tool in ("cdexp_job_results", "cdexp_job_status"):  # but no call reads them on the name
+            assert "read_first" not in json.dumps(await call(tool, job_id=mapped))
+        again = await call("cdexp_run_analysis", disk="s1", volume="0", kind="fat-orphans", wait_seconds=60)
+        assert [run[0] for run in await srv._runs_known() if run[1] == "s1"] == [again["job"]["id"]]
+    finally:
+        server.shutdown()
+
+
+def test_retired_runs_keep_to_their_own_opening():
+    srv._remember_run("1-1", "s1", "0", "timeline", {})
+    srv._remember_run("1-2", "s1", "0", "timeline", {})
+    srv._remember_run("1-3", "pc", "0", "diff", {"other_disk": "s1", "other_volume": "0"})
+    srv._remember_run("1-4", "pc", "0", "check-times", {"also": ["s1:0", "s1", "s10"]})
+    srv._remember_run("1-5", "pc", "0", "timeline", {"other_disk": "x"})
+    srv._retire_runs("s1", [_job(8, "lnk", disk="s1"), _job(9, "lnk"), "x"], 1)
+    assert srv._closed_jobs == {"1-1", "1-2", "1-3", "1-4", "1-8"}
+    closed = srv._runs["1-1"][0]
+    assert closed != "s1" and "\0" in closed and srv._runs["1-2"][0] == closed
+    assert srv._runs["1-3"][0] == "pc" and srv._runs["1-3"][3]["other_disk"] == closed
+    assert srv._runs["1-4"][3]["also"] == [closed + ":0", closed, "s10"] and srv._runs["1-5"][0] == "pc"
+    assert list(srv._runs) == ["1-1", "1-2", "1-3", "1-4", "1-5"]
+    srv._remember_run("1-6", "s1", "0", "timeline", {})
+    srv._retire_runs("s1")
+    assert srv._runs["1-6"][0] not in ("s1", closed) and srv._runs["1-1"][0] == closed
+    # Runs of one opening still supersede each other; another opening's run does not.
+    srv._results_read["1-6"] = True
+    listed = [_job(n, "timeline", disk="s1", volume="0") for n in (1, 2, 6)]
+    assert srv._unread_split(listed, 1)[1] == []
+    srv._results_read["1-2"] = True
+    assert [j["superseded_by"] for j in srv._unread_split(listed, 1)[1]] == ["1-2"]
+    srv._forget_jobs({"1-1", "1-8"})
+    assert srv._closed_jobs == {"1-2", "1-3", "1-4", "1-6"}
+
+
+def test_retiring_drops_the_offers_that_name_the_disk(monkeypatch):
+    def offer(disk, **options):
+        arguments = {"disk": disk, "volume": "0", "kind": "diff", "options": options}
+        srv._offers[("1", srv._offer_key(arguments))] = arguments
+
+    offer("s1")
+    offer("pc", other_disk="s1")
+    offer("pc", other_disk="x")
+    monkeypatch.setattr(srv, "_offer_files", {("s1", "0", "pcap"): {}, ("pc", "0", "pcap"): {}})
+    monkeypatch.setattr(srv, "_burn_seen", {("s1", "0"): True, ("pc", "0"): True})
+    srv._retire_runs("s1")
+    assert [(o["disk"], o["options"]) for o in srv._offers.values()] == [("pc", {"other_disk": "x"})]
+    assert list(srv._offer_files) == [("pc", "0", "pcap")] and list(srv._burn_seen) == [("pc", "0")]
+
+
+async def test_a_job_listed_for_a_closed_disk_is_no_known_run(monkeypatch):
+    async def generation():
+        return 1
+
+    async def get(*_segments, params=None):
+        return [_job(1, "lnk", disk="s1"), _job(2, "lnk", disk="s1")], {}
+
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv.client, "get", get)
+    srv._closed_jobs.add("1-1")
+    assert [run[0] for run in await srv._runs_known()] == ["1-2"]
+
+
+async def test_clearing_a_closed_disks_job_keeps_the_new_disks_offer(monkeypatch):
+    """A job started elsewhere (its options unknown) on the closed disk does not take the new disk's offer away."""
+    seen = []
+
+    async def generation():
+        return 1
+
+    async def get(*_segments, params=None):
+        return [_job(1, "lnk", disk="s1"), _job(2, "lnk", disk="s1")], {}
+
+    async def request(*_a, **_k):
+        return [], {}
+
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "request", request)
+    monkeypatch.setattr(srv, "_forget_offers_covered", lambda _g, known: seen.extend(run[0] for run in known))
+    srv._closed_jobs.add("1-1")
+    await srv.cdexp_clear_jobs(even_unread=True)
+    assert seen == ["1-2"]
+
+
+COPIES = [{"same_as": "/a", "search_terms": "x", "message": "m", "earlier_file": True, "inode": 1}] * 40
+
+
+@pytest.mark.parametrize("kind, build, key", [
+    ("text-logs", lambda: srv._collapse_call("1-1", COPIES), "group_call"),
+    ("ext-deleted", lambda: srv._earlier_files_call("1-1", COPIES), "earlier_files_call"),
+    ("browser-history", lambda: srv._visits_once_call("1-1", COPIES), "visits_once_call"),
+    ("browser-history", lambda: srv._search_once_call("1-1", COPIES, {"search_terms"}), "search_once_call"),
+    ("diff", lambda: srv._diff_rerun("1-1", "diff", {"sides_order": {"older": "B"}}), "older_first_call"),
+])
+async def test_a_closed_disks_job_offers_no_run_again(monkeypatch, kind, build, key):
+    async def declared(_feature):
+        return True
+
+    monkeypatch.setattr(srv, "_declared", declared)
+    srv._remember_run("1-1", "s1", "0", kind, {})
+    assert key in await build()
+    srv._retire_runs("s1")
+    assert key not in await build()
+
+
+async def test_a_closed_disks_mail_and_journal_jobs_offer_none(monkeypatch):
+    async def features():
+        return ["mail-message"]
+
+    monkeypatch.setattr(srv, "_features", features)
+    options = {"lifecycles": True, "under": "/Users"}
+    monkeypatch.setattr(srv, "_job_options", {"1-2": options})
+    srv._remember_run("1-1", "s1", "0", "mail", {})
+    srv._remember_run("1-2", "s1", "0", "journal", options)
+    assert await srv._bodies_ready("1-1") and "without_under_call" in srv._journal_under("journal", "1-2")
+    srv._retire_runs("s1")
+    assert await srv._bodies_ready("1-1") is None and "without_under_call" not in srv._journal_under("journal", "1-2")
+
+
+async def test_a_closed_disks_rows_offer_nothing_on_the_name(monkeypatch):
+    asked = []
+
+    async def offer_on(*args):
+        asked.append(args)
+        return {}
+
+    async def features():
+        asked.append("features")
+        return []
+
+    monkeypatch.setattr(srv, "_offer_on", offer_on)
+    monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv, "_burn_seen", {("s1", "0"): True})
+    monkeypatch.setattr(srv, "_job_options", {"1-1": {"under": "/x"}})
+    wanted = [(["evtx-read"], set(), None, {})]
+    await srv._next_calls([], "s1", "0", "lnk", job_id="1-1", wanted=wanted)
+    await srv._journal_burn_again("1-1", "s1", "0", {})
+    assert asked and asked[-1] == ("s1", "0", "journal-burn")
+    asked.clear()
+    srv._closed_jobs.add("1-1")
+    assert await srv._next_calls([], "s1", "0", "lnk", job_id="1-1", wanted=wanted) == {}
+    await srv._journal_burn_again("1-1", "s1", "0", {})
+    assert asked == []
+
+
+async def test_a_closed_disks_map_is_not_compared_with_the_new_disks_jobs(monkeypatch):
+    asked = []
+
+    async def known():
+        asked.append(1)
+        return []
+
+    monkeypatch.setattr(srv, "_runs_known", known)
+    job = {"id": "1-1", "disk": "s1", "volume": "0"}
+    await srv._not_recovered(job, {})
+    assert asked == [1]
+    srv._closed_jobs.add("1-1")
+    assert await srv._not_recovered(job, {}) == {} and asked == [1]
+
+
+async def test_a_search_index_that_failed_on_the_closed_disk_is_offered_on_the_new_one(monkeypatch):
+    async def generation():
+        return 1
+
+    async def get(*_segments, params=None):
+        return [{**_job(1, "search-index", disk="s1", volume="0"), "status": "error"}], {}
+
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv.client, "get", get)
+    srv._remember_run("1-1", "s1", "0", "search-index", {})
+    call = {"disk": "s1", "volume": "0", "kind": "search-index", "options": {}}
+    assert await srv._not_worth_offering(call) is True
+    srv._retire_runs("s1")
+    assert await srv._not_worth_offering(call) is False
+
+
+@pytest.mark.parametrize("name, secret, retired", [("s1", True, True), ("s1", False, True),
+                                                   ("inner-0123456789ab", False, False),
+                                                   ("inner-0123456789ab", True, True)])
+async def test_closing_retires_all_but_an_inner_image(call, monkeypatch, name, secret, retired):
+    """An inner image's name comes from its source: opened again it is the same disk, and its runs stand."""
+    order = []
+
+    async def get(*segments, params=None):
+        if segments == ("jobs",):
+            order.append("jobs")
+            raise srv.CdexpApiError(500, "x", "x")  # the runs this server started are known without the list
+        return [{"name": name, "transient": True}], {}
+
+    async def request(*_a, **_k):
+        order.append("DELETE")
+        return {}, {}
+
+    async def generation():
+        return 1
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "request", request)
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv, "_secret_disks", {name: "op://Agents/x/y"} if secret else {})
+    srv._remember_run("1-1", name, "0", "timeline", {})
+    await call("cdexp_close_inner", disk=name)
+    assert ("1-1" in srv._closed_jobs) is retired and order == (["jobs", "DELETE"] if retired else ["DELETE"])

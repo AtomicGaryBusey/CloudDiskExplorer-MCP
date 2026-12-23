@@ -27,6 +27,7 @@ import heapq
 import importlib.metadata
 import inspect
 import ipaddress
+import itertools
 import json
 import os
 import stat
@@ -5332,6 +5333,8 @@ async def _next_calls(rows: list[Any], disk: Any, volume: Any, analysis: Any = N
     server started it, and are left out when those are not known. A call of the job's own kind on its own volume is
     never offered; a google-drive job whose summary says its databases are gone offers google-drive on the volume's
     shadow copies. A pointer is never the reason a call fails: any error leaves it out."""
+    if job_id is not None and str(job_id) in _closed_jobs:
+        return {}  # hunt 4, item 6: that disk is closed, and its name can be another disk's
     if wanted is None:
         wanted = _wanted_groups(rows, analysis, job_id, summary, also)
     shadow = analysis == "google-drive" and _drive_gone(summary)
@@ -5623,7 +5626,7 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
 
             def failed_at_default(j: Any) -> bool:
                 run = _runs.get(f"{generation}-{j.get('id')}")
-                return run is not None and not (run[3] or {}).get("path")
+                return run is not None and run[0] == disk and not (run[3] or {}).get("path")
 
             if any(isinstance(j, dict) and j.get("kind") == "analysis" and j.get("status") == "error"
                    and (j.get("disk"), j.get("volume"), j.get("analysis")) == (disk, volume, kind)
@@ -6077,6 +6080,48 @@ def _remember_run(job_id: str, disk: Any, volume: Any, kind: str, options: dict[
         del _runs[next(iter(_runs))]
 
 
+# Hunt 4, item 6 (2026-12-23): a transient disk's name can be given to another image once it is closed, and the new disk then
+# took the first one's runs as its own: its offers counted as run, and read_instead pointed at the other image's rows. A
+# disk is known here by its name and its opening: at the close, the runs on it (or against it) keep their jobs but get a
+# name no disk can have, the same one for all runs of that opening, so that they still cover and supersede each other.
+_closed_jobs: set[str] = set()  # tagged IDs of the analyses run on, or against, a disk closed since
+_closings = itertools.count(1)
+
+
+def _retire_runs(disk: str, listed: Any = (), generation: Any = None) -> None:
+    """Take this disk's runs and offers out of what its name says from now on. `listed`: cdexp's job list (of that gui
+    generation), for the jobs this server did not start."""
+    closed = f"{disk}\0closed {next(_closings)}"  # no disk's name holds a NUL
+
+    def renamed(value: Any) -> Any:
+        if isinstance(value, list):  # check-times' also: NAME or NAME:VOLUME
+            return [closed + v[len(disk):] if isinstance(v, str) and (v == disk or v.startswith(disk + ":")) else v
+                    for v in value]
+        return closed if value == disk else value
+
+    for job_id, (ran_on, volume, kind, options) in list(_runs.items()):
+        told = {k: renamed(v) if k in ("other_disk", "also") else v for k, v in options.items()}
+        if ran_on == disk or told != options:
+            _runs[job_id] = (renamed(ran_on), volume, kind, told)
+            _closed_jobs.add(job_id)
+    _closed_jobs.update(f"{generation}-{job.get('id')}" for job in (listed if isinstance(listed, list) else [])
+                        if isinstance(job, dict) and job.get("disk") == disk)
+    for key in [k for k in _offers if disk in _offer_disks(json.loads(k[1]))]:
+        del _offers[key]
+    for places in (_offer_files, _burn_seen):
+        for place in [k for k in places if k[0] == disk]:
+            del places[place]
+
+
+def _offer_disks(arguments: dict[str, Any]) -> tuple[Any, Any]:
+    return arguments.get("disk"), (arguments.get("options") or {}).get("other_disk")
+
+
+def _open_run(job_id: Any) -> tuple[Any, Any, str, dict[str, Any]] | None:
+    """A job's run as this server started it, for a call that runs it again: None too where its disk was closed."""
+    return None if str(job_id) in _closed_jobs else _runs.get(str(job_id))
+
+
 # A run as _runs_known lists it: (tagged job ID, disk, volume, kind, options or None, status or None).
 KnownRun = tuple[str, Any, Any, Any, "dict[str, Any] | None", Any]
 
@@ -6099,6 +6144,8 @@ async def _runs_known() -> list[KnownRun]:
         if job_id in _ranges_jobs:  # backlog item 24: this server's own ranges job covers no offer
             continue
         run = mine.get(job_id)
+        if run is None and job_id in _closed_jobs:
+            continue  # its disk was closed: the name can be another disk's now
         out.append((job_id, job.get("disk"), job.get("volume"), job.get("analysis"), None, job.get("status"))
                    if run is None else (job_id, *run[:3], run[3], job.get("status")))
     return out
@@ -6420,7 +6467,7 @@ async def _journal_burn_again(job_id: str, disk: Any, volume: Any, out: dict[str
     called for the staging journal: that call again, in out's next_calls."""
     try:
         options = _job_options.get(job_id)
-        if options is None or not _journal_leaves_out_burn(options):
+        if options is None or job_id in _closed_jobs or not _journal_leaves_out_burn(options):
             return
         if disk is None:
             disk, volume = await _job_place(job_id)
@@ -14177,6 +14224,7 @@ async def cdexp_open_inner(
     return result
 
 
+INNER_NAME = re.compile(r"inner-[0-9a-f]{12}")  # as cdexp's open_inner names an image: a hash of its source
 INNER_INDEX_CALLS_MAX = 8
 INNER_INDEX_NOTE = ("index_calls: each volume of this image with a file system, indexed with cdexp_index_volume "
                     "before cdexp_ls, cdexp_find or an analysis can read it")
@@ -14198,6 +14246,14 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
         raise ToolError(f"{disk!r} is not a transient disk (from cdexp_open_inner or cdexp_open_secret_disk); "
                         "saved disks are removed by a person with cdexp remove")
     _forget_layout(disk)  # backlog item 61 (b): opened again, it is read again (before: an answer lost still closed it)
+    # Before the DELETE, whose answer can be lost. An inner image's name comes from its source (cdexp's open_inner): opened
+    # again it is the same disk, and its runs stand.
+    if not INNER_NAME.fullmatch(disk) or disk in _secret_disks:
+        try:
+            jobs, _ = await client.get("jobs")
+        except Exception:  # noqa: BLE001 - the runs this server started are known without it
+            jobs = []
+        _retire_runs(disk, jobs, await client.generation())
     removed, _ = await client.request("DELETE", "disks", disk)
     if disk in _secret_urls:  # its jobs stay listed, and their messages can quote its URL
         _retired_secrets[disk] = (client.server.generation, _secret_disks.get(disk, "1Password"), _secret_urls[disk])
@@ -15375,7 +15431,7 @@ def _messages_call(job_id: Any, asked: dict[str, Any], shown: list[Any]) -> dict
 
 async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     """collapse_call and its note for a text-logs page whose rows repeat the row before; {} otherwise."""
-    run = _runs.get(str(job_id))
+    run = _open_run(job_id)
     if run is None or run[2] != "text-logs" or not isinstance(run[3], dict) or run[3].get("collapse") is True \
             or run[3].get("group") is True or run[3].get("address"):  # cdexp refuses address with either
         return {}
@@ -15412,7 +15468,7 @@ EARLIER_FILES_NOTE = ("{n} of the {m} row(s) shown are inodes' earlier files, of
 async def _earlier_files_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     """earlier_files_call and its note for an ext-deleted first page mostly of a few inodes' earlier files; {}
     otherwise."""
-    run = _runs.get(str(job_id))
+    run = _open_run(job_id)
     if run is None or run[2] != "ext-deleted" or not isinstance(run[3], dict) or run[3].get("earlier_files") is False:
         return {}
     earlier = [r for r in shown if isinstance(r, dict) and r.get("earlier_file")]
@@ -15434,7 +15490,7 @@ VISITS_ONCE_NOTE = ("{n} row(s) shown are copies of a visit kept in another of t
 
 
 async def _visits_once_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
-    run = _runs.get(str(job_id))
+    run = _open_run(job_id)
     if run is None or run[2] != "browser-history" or not isinstance(run[3], dict) or run[3].get("visits_once") is True:
         return {}
     copies = sum(1 for r in shown if isinstance(r, dict) and r.get("same_as"))
@@ -15448,7 +15504,7 @@ async def _visits_once_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
 
 async def _search_once_call(job_id: Any, shown: list[Any], known: set[Any]) -> dict[str, Any]:
     """search_once_call and its note for a browser-history page whose rows repeat a search; {} otherwise."""
-    run = _runs.get(str(job_id))
+    run = _open_run(job_id)
     if "search_terms" not in known:
         return {}
     options = run[3] if run is not None and isinstance(run[3], dict) else {}
@@ -20399,7 +20455,7 @@ async def _bodies_ready(job_id: str) -> tuple | None:
     """(the run, whether cdexp declares mail-message-unused, and mail-message-store) of a mail job this server started
     (its options known),
     where cdexp declares mail-message; else None."""
-    run = _runs.get(job_id)
+    run = _open_run(job_id)
     if not run:
         return None
     try:
@@ -21793,7 +21849,7 @@ SIDES_NOT_SWAPPED_NOTE = ("older_first: true swapped nothing: cdexp knows no ord
 
 
 async def _diff_rerun(job_id: str, analysis: Any, summary: Any) -> dict[str, Any]:
-    run = _runs.get(job_id)
+    run = _open_run(job_id)
     order = summary.get("sides_order") if analysis == "diff" and isinstance(summary, dict) else None
     if not run or not isinstance(order, dict):  # a swap is only on asking, and reports older A: nothing to test
         return {}
@@ -22740,7 +22796,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["execution_note"] = EXECUTION_NOTE
     elif analysis == "zipscan":
         out.update(_zipscan_on(job, page.get("summary")))  # cdexp 46f0ae9, a1f6be6
-    elif analysis == "nonzero-map":  # backlog item 12
+    elif analysis == "nonzero-map" and str(job.get("id")) not in _closed_jobs:  # backlog item 12
         out.update(_nonzero_next(job.get("disk"), job.get("volume"), rows, page.get("summary")))
         out.update(await _live_unplaced_note(job.get("disk"), job.get("volume"), page.get("summary")))  # item 69
         out.update(await _not_recovered(job, page.get("summary")))  # round r1112, item 2
@@ -23121,7 +23177,7 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     in (NOT_RECOVERED_NOTE), or a note that they could not be compared; {} where there is no such job, or on an
     error (a pointer only)."""
     disk, volume, map_id = job.get("disk"), job.get("volume"), str(job.get("id"))
-    if not (isinstance(disk, str) and isinstance(volume, str) and volume):
+    if not (isinstance(disk, str) and isinstance(volume, str) and volume) or map_id in _closed_jobs:
         return {}
     try:
         known = await _runs_known()
@@ -24615,7 +24671,7 @@ def _journal_under(analysis: Any, job_id: Any) -> dict[str, Any]:
             return {"under_note": JOURNAL_FOLLOWS_NOTE, **deleted_only}
         # Round r1216, item 3: all three W10 runs read the note and ran the job again by hand; the call is the job's
         # own options less under (the caller's own, no evidence), where this server knows its disk and volume.
-        run = _runs.get(str(job_id))
+        run = _open_run(job_id)
         rest = {k: v for k, v in options.items() if k not in ("under", "keep_unresolved")}
         return {"under_note": JOURNAL_UNDER_NOTE, **deleted_only,
                 **({"without_under_call": {"tool": "cdexp_run_analysis", "arguments": {
@@ -25339,6 +25395,7 @@ def _forget_jobs(tagged: set[str]) -> None:
         for key in [k for k in memory if isinstance(k, tuple) and len(k) > at and str(k[at]) in tagged]:
             del memory[key]
     _recovered_started[:] = [j for j in _recovered_started if j not in tagged]
+    _closed_jobs.difference_update(tagged)
     _ranges_jobs.difference_update(tagged)  # its rows, once read, stay kept: the copy's logs do not change
     for key in [k for k in _tool_flags if k[:1] == ("match_hashes",) and set(map(str, k[1:])) & tagged]:
         del _tool_flags[key]
@@ -25385,6 +25442,8 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
         if job_id in _ranges_jobs:  # this server's own header read covers no offer (as in _runs_known)
             continue
         run = _runs.get(job_id)
+        if run is None and job_id in _closed_jobs:
+            continue
         known.append((job_id, job.get("disk"), job.get("volume"), job.get("analysis"), None, "done") if run is None
                      else (job_id, *run[:3], run[3], "done"))
     _forget_offers_covered(str(generation), known)
@@ -26615,7 +26674,7 @@ async def cdexp_job_results(
     # Round 36, item 5: with the summary's notes, which a later page leaves out (so the note comes on the first only).
     extra.update(_journal_listed(page.get("analysis"), page.get("summary"), total))
     extra.update(_journal_under(page.get("analysis"), job_id))  # round r1212, item 7
-    if not offset and page.get("analysis") == "nonzero-map":  # backlog item 12: the raw tools for its runs
+    if not offset and page.get("analysis") == "nonzero-map" and tagged not in _closed_jobs:  # backlog item 12: the raw tools for its runs
         place = _runs.get(tagged)
         if place is None:
             try:

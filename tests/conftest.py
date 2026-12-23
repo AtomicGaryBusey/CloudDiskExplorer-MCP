@@ -387,6 +387,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_tool_flags", {})  # round 37: the flags of cdexp_accounts and cdexp_match_hashes
     monkeypatch.setattr(srv, "_offers", {})  # round 38: next_calls offered, for cdexp_flagged's offered_not_run
     monkeypatch.setattr(srv, "_job_offers", {})
+    monkeypatch.setattr(srv, "_closed_jobs", set())  # hunt 4, item 6
     monkeypatch.setattr(srv, "_flag_failed", {})  # review of c035a91 (D3): jobs whose flag check failed
     # Round r1104: the offsets a where's pages gave, the summary notes given, and the files behind per-file offers.
     monkeypatch.setattr(srv, "_where_matched", {})
