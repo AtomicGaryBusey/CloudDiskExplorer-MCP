@@ -136,7 +136,7 @@ Deleted = Annotated[Literal["include", "exclude", "only"], Field(
     description="Deleted entries: include them (the default), exclude them, or list only them")]
 Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "Operating system bookkeeping (the /.Spotlight-V100, /.fseventsd, /System Volume Information and /$Extend trees; "
-    "and in find and search_files Internet Explorer's own cache, an app container's INetCache and Chromium's and "
+    "and in find and search_files Internet Explorer's own cache (not Windows XP's), an app container's INetCache and Chromium's and "
     "Firefox's caches, never their history, nor Office's and Outlook's copies, nor Windows Defender's scan store, "
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
@@ -7589,7 +7589,7 @@ LINK_CUT_SAID = "link_cut: cdexp says the target is longer than the 4,000 charac
 # of another form is unknown, never left out: only cdexp's sending none means a live file, or one with no clusters.
 RECOVERY_FEATURE = "deleted-clusters-in-use"
 RECOVERY_VALUE = re.compile(r"([0-9]{1,15}) ([0-9]{1,15})")
-RECOVERY_NOTE = ("recovery: this is a deleted file, read from the clusters it had. in_use_now counts those that another file "
+RECOVERY_NOTE = ("recovery: this is a deleted file, read from the clusters (blocks, on UDF and QNX6) it had. in_use_now counts those that another file "
                  "uses now: what is read there, with any hash, match or type taken from it, is that file's, never this one's. 0: all are free now, so "
                  "the contents are most likely still its own, not proven: a cluster can have been used again and freed. null: "
                  "not known. Say so with anything you report from its contents")
@@ -16758,6 +16758,13 @@ _help_more("diff", (  # cdexp 3cf61b6b
     "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
     "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "
     "is noise, cookies are not (they name sites visited)."))
+_help_more("diff", (  # cdexp 63080341 (round r1225's ask)
+    "With diff-categories-windows (cdexp 63080341+) category can also be browser history, event logs, registry (hives and "
+    "their logs), NTFS metadata or Windows upkeep (what Windows writes as it runs, told by a file's name and place, which "
+    "anyone can give a file). None of these five is noise. A row with none has category null, so to leave upkeep out read "
+    "the job's rows twice: where category exists false, then category not \"Windows upkeep\" (a not test alone drops "
+    "every row with no category). From then on diff's noise takes in Windows XP's Internet Explorer cache too; "
+    "cdexp_find's does not, since saved web pages there are often evidence."))
 _help_more("launched", (  # cdexp after f5510c3e (r1220 HC r1 item 5)
     "From cdexp after f5510c3e each row's folders counts the folders its program's name was seen in; a row joining "
     "programs of one name from more than one folder is named in a note and summary.joined_folders (counts summed; "

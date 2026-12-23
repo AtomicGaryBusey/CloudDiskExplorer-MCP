@@ -3913,3 +3913,22 @@ async def test_listings_say_a_deleted_files_type_can_be_anothers(call):
         assert "deleted_typed_rows" not in await call(tool, **at, **more)
     empty = await call("cdexp_find", **at, deleted="only", types=True, offset=len(find["entries"]) + 5)
     assert not empty["entries"] and "deleted_typed_rows" not in empty  # counts this page's rows only
+
+
+async def test_diffs_windows_categories_and_how_to_leave_upkeep_out(call):
+    text = str(await call("cdexp_analysis_help", kind="diff"))
+    for word in ("browser history", "event logs", "registry", "NTFS metadata", "Windows upkeep", "63080341"):
+        assert word in text, word
+    rows = [{"category": None}, {"category": "Windows upkeep"}, {"category": "registry"}]
+
+    def kept(test):
+        tests = srv._where_tests({"category": test})
+        return [r["category"] for r in rows if srv._passes(r["category"], tests["category"])]
+
+    assert kept({"exists": False}) == [None] and kept({"not": "Windows upkeep"}) == ["registry"]  # the help's two reads
+
+
+def test_finds_noise_keeps_windows_xps_internet_explorer_cache():
+    cache = "/Temporary Internet Files/Content.IE5/ABCD1234/page[1].htm"
+    assert not srv._is_noise("/Documents and Settings/a/Local Settings" + cache)
+    assert srv._is_noise("/Users/a/AppData/Local/Microsoft/Windows" + cache)

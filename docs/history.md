@@ -5840,3 +5840,11 @@ export roots) brought up to date.
   cdexp with a changed reader is paired, compare a kept run's rows with the old build's.
   `scripts/compare-cdexp.py` in the evaluation data folder does it: it replays a kept case's analyses with two builds on a copy
   of its cache, and shows this loss with f371a424 and none with 245a6e8b.
+- **cdexp 63080341 adopted (2026-12-23; feature diff-categories-windows, round r1225's ask):** diff's help names the five new
+  categories, and how to leave Windows upkeep out in two reads: category is null on ordinary rows, and a not test alone drops nulls.
+  cdexp also made Windows XP's Internet Explorer cache noise in diff. **Not done, decided:** the same in cdexp_find and
+  cdexp_search_files: a diff's noise is what changed by itself, a find's is what is hidden from a search, and saved webmail pages
+  in that cache are often evidence. The Noise text said Internet Explorer's cache without saying that XP's is kept; it does now.
+  Text only, so no mutants; two tests.
+  In the same change: cdexp 3970cc03 counts a deleted file's blocks in use again on UDF and QNX6, unknown before; RECOVERY_NOTE says
+  blocks there. A UDF disc with no space bitmap, or one not closed as last written, stays unknown, and QNX4 too.
