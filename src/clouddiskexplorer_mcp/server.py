@@ -13522,7 +13522,9 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     mount_points (which user's Explorer mounted which volume or share); with usb-mount-paired-by a volume's
     mount_paired_by says how it was paired with a device, a label pairing not proven. Windows 7 records no
     last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. Times are ns
-    since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index."""
+    since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index.
+    With cdexp 4f9ee45a+, on Windows XP, setupapi.log is read where there is no setupapi.dev.log (setupapi_log
+    names it; setupapi_unfinished_local: an install not shown to have finished); the notes give its limits."""
     data = await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
                                    within=USB_TIMES)
     # Round r1216, item 11: two runs met a volume with no device paired (unpaired) and no next step. Where a lnk or

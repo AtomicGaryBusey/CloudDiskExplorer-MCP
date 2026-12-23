@@ -90,3 +90,9 @@ def test_packages_help_says_states_are_per_architecture_and_reads_dpkgs_updates(
     text = srv.ANALYSIS_HELP["packages"]
     assert "packages-per-arch" in text and "installed_now is that of the package and architecture" in text
     assert "packages-dpkg-updates" in text and "/var/lib/dpkg/updates" in text
+
+
+def test_usbs_description_names_windows_xps_log_and_its_limits():
+    text = " ".join(srv.cdexp_usb.__doc__.split())
+    assert "on Windows XP, setupapi.log" in text and "setupapi_unfinished_local" in text and "notes give its limits" in text
+    assert len(srv.cdexp_usb.__doc__) < 1848
