@@ -1,6 +1,7 @@
 """cdexp's batch of 2026-12-23 (899ea5f1 to 29c45212) as this server offers it."""
 
 import copy
+import gzip
 import json
 import subprocess
 import tarfile
@@ -9,7 +10,7 @@ import pytest
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import vault
-from conftest import CDEXP, CDEXP_PYTHON, FIXTURES
+from conftest import CDEXP, CDEXP_PYTHON, FIXTURES, ZIP_BYTES
 from test_round26 import _features, _post
 
 # -- kind systemd-journal (cdexp 01190ed1, feature systemd-journal from 663d85e5) --------------------------------------
@@ -260,3 +261,25 @@ async def test_a_long_list_of_volumes_at_an_offset_is_cut_with_its_count(call, m
 async def test_the_volume_parameter_names_the_volumes_at_an_offset():
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_ls")
     assert '"at:OFFSET:apfs0"' in tool.input_schema["properties"]["volume"]["description"]
+
+# -- volume 0:zip (cdexp 600807b4, feature zip-beside-volume) -----------------------------------------------------------
+
+def _gz(name: str) -> bytearray:
+    return bytearray(gzip.decompress((FIXTURES / name).read_bytes()))
+
+
+def _add(cdexp_env, folder, name: str, data: bytes, file: str = "") -> str:
+    path = folder / (file or name + ".img")
+    path.write_bytes(data)
+    subprocess.run([str(CDEXP), "add", name, str(path)], env=cdexp_env, check=True, capture_output=True)
+    return name
+
+
+async def test_a_zip_at_the_end_of_a_disk_is_noted_beside_its_volume(call, cdexp_env, tmp_path):
+    image = _gz("linux-ext4.img.gz")
+    plain = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "nozip", image))
+    assert "zip_beside_note" not in plain and len(plain["volumes"]) == 1
+    image[-8192:-8192 + len(ZIP_BYTES)] = ZIP_BYTES
+    info = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "withzip", image))
+    assert [v["label"] for v in info["volumes"]] == ["0", "0:zip"] and info["volumes"][0]["fs_type"] == "ext"
+    assert info["zip_beside_note"] == srv.ZIP_BESIDE_NOTE and "Examine volume 0 first" in srv.ZIP_BESIDE_NOTE

@@ -6075,3 +6075,6 @@ export roots) brought up to date.
   volumes_total). cdexp_unlock takes them, and at:OFFSET itself: it had refused every at: label, because it looked for the
   label in the disk's own list, though its method text said at:OFFSET unlocks. A label is checked against what cdexp lists
   there before any dialog. Tests: tests/test_zgx_1223_batch2.py, on cdexp's own encrypted ZFS and APFS fixtures.
+- **Volume 0:zip (cdexp 600807b4 to cf635218, feature zip-beside-volume; ZGX, 2026-12-23):** a disk with no partition table
+  that ends in a ZIP or an Office document lists its first volume and the ZIP. cdexp_disk_info adds zip_beside_note: look
+  at volume 0 first, and an answer from an earlier cdexp may cover the ZIP alone.

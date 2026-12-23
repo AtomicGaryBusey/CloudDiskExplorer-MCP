@@ -2447,6 +2447,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                             "reads one)")
     if any(isinstance(v, dict) and v.get("fs_type") == "erofs" for v in data.get("volumes") or []):
         data["erofs_note"] = EROFS_NOTE
+    if any(isinstance(v, dict) and v.get("label") == ZIP_BESIDE for v in data.get("volumes") or []):
+        data["zip_beside_note"] = ZIP_BESIDE_NOTE
     # Review of 30f9016 (D6): while the source waits out an outage cdexp's answer reads nothing from it; the container
     # check would read its first bytes, and wait on the outage itself.
     container = None if data.get("source_waiting") else await _raw_container(disk, data)
@@ -2509,6 +2511,16 @@ EROFS_NOTE = ("an EROFS volume (a read-only image, as Android's system, vendor a
 CONTAINER_AFF_NOTE = ("these bytes are an AFF image (container_type), which cdexp opened as a raw disk: cdexp before "
                       "a3a9583 does not read AFF, so its volumes and contents here are the image file's own bytes, not "
                       "the disk inside. Update cdexp, then restart this server's cdexp (restart the MCP server)")
+
+
+# cdexp 600807b4 to cf635218 (feature zip-beside-volume): a ZIP or an Office document in the last 64 KiB of a disk with no
+# partition table is volume 0:zip beside the volume the disk starts with; before, only the ZIP was listed.
+ZIP_BESIDE = "0:zip"
+ZIP_BESIDE_NOTE = ("volume 0:zip is a ZIP archive that ends near the end of this disk, which has no partition table: "
+                   "usually a file of volume 0 (a ZIP or an Office document), or what is left of one. Examine volume 0 "
+                   "first; a file found in 0:zip is not a second copy of what volume 0 holds. cdexp before 600807b4 "
+                   "listed only the ZIP on such a disk and said nothing of volume 0, so an earlier answer or index of "
+                   "this disk may cover the ZIP alone: indexed says whether volume 0 has an index of its own")
 
 
 def _container_note(container: str) -> str:

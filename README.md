@@ -489,6 +489,7 @@ It was last checked against cdexp `8302027`.
 | `time_estimated` with `clock_corrected`: an estimate beside the recorded time, labelled as one | `a055c3fa` (feature `clock-time-estimated`) |
 | kind `systemd-journal` (the entries of systemd's journal files; `path`, `unit`, `grep`, `after`, `before`, `limit`, `fields`; `listed` false for an entry no list in its file leads to; a Linux triage line) | `01190ed1`, `663d85e5` (feature `systemd-journal`) |
 | the volumes of an APFS container or a ZFS pool at an offset (`at:OFFSET:apfs0`, `at:OFFSET:zfs68`), listed by `cdexp_volume_info` on `at:OFFSET` and unlocked by their labels | `9cc24047`, `e59a312f` (feature `volume-at-containers`) |
+| volume `0:zip`: a ZIP near the end of a disk with no partition table, beside the volume the disk starts with (before, only the ZIP was listed) | `600807b4`, `cf635218` (feature `zip-beside-volume`) |
 
 ## Changes that break older callers
 
