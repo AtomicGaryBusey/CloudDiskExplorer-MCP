@@ -6318,3 +6318,9 @@ export roots) brought up to date.
   said that any job run again leaves the list; an export or a carve does not, having no options kept, and it says so. A lost carve's ID
   says that its files stay in the folder, as an export's does. What a job was asked is kept with it in `_jobs_started`, not read
   from `_runs`, so that a change to what `_runs` keeps does not touch this list.
+- **A later server's job IDs always count on (2026-12-23, asked by the MCP principal, `tests/test_rtx_1223_mcp-process.py`):** two
+  random starts out of 999,000 meet with a chance of about (a + b - 1) in 1,000,000 where the two servers ran a and b cdexp guis,
+  for each earlier server of the conversation, and a later server's IDs sorted before an earlier one's half the time. The start is
+  now the tenths of a second since 2026-01-01 (nine digits, `308412345-3`), with nothing to store: it is past the earlier server's
+  unless the clock was set back between them by just that much, or that server started cdexp more than ten times a second. The
+  random start is kept for a clock before 2026. An ID is still GENERATION-NUMBER, both whole numbers.

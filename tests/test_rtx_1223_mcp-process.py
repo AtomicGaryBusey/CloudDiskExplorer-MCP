@@ -394,4 +394,19 @@ async def test_a_job_id_of_an_earlier_server_names_no_job_of_the_next(tmp_path):
             if disk == "two":
                 old = await client.call_tool("cdexp_job_status", {"job_id": ids[0]})
                 assert old.is_error and "earlier cdexp gui" in old.content[0].text
-    assert ids[0] != ids[1]
+    first, second = (int(i.partition("-")[0]) for i in ids)
+    assert first < second
+
+
+def test_a_later_servers_ids_always_count_on(monkeypatch):
+    """A random start could fall on an earlier server's, and sorted a later server's jobs before an earlier one's."""
+    now = 1798070400.0  # 2026-12-24
+    monkeypatch.setattr(srv.time, "time", lambda: now)
+    starts = []
+    for _ in range(200):
+        starts.append(srv._first_generation())
+        now += 0.3  # shorter than any server that gave a job ID ran
+    assert all(a + 2 < b + 1 for a, b in zip(starts, starts[1:]))  # past an earlier one that started cdexp twice
+    assert srv._reading_key(f"{starts[0]}-12") == f"{starts[0]}-12" and starts[0] < 2 ** 53
+    now = 0.0  # a clock that lost its date: still a number that an ID can carry, and seldom the same
+    assert len({srv._first_generation() for _ in range(50)}) > 40 and srv._first_generation() >= 1000
