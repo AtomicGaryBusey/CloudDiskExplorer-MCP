@@ -19770,6 +19770,33 @@ def _store_numbers(where: dict[str, Any], summary: Any) -> tuple[dict[str, Any],
     return {**where, "store": test.model_copy(update={"eq": None, "in_": list(numbered.values())})}, numbered
 
 
+# Round r1225, item 4 (DL PC r1: not_in ["Service", "5", "0"] left nothing out): evtx's logon_type is in words, "logon type
+# 5, service". A number in its eq, in or not_in is read as that type.
+LOGON_TYPE_NOTE = ("logon_type_read_as: where's numbers for logon_type were read as logon types, since the column holds "
+                   "\"logon type N\" and its meaning in words. Rows of other events have no logon_type, and no test on it "
+                   "matches them: not_in leaves them out too")
+
+
+def _logon_numbers(where: dict[str, Any]) -> tuple[dict[str, Any], list[int]]:
+    test = where["logon_type"]
+    update: dict[str, Any] = {}
+    read: list[int] = []
+    for key, values, target in (("eq", None if test.eq is None else [test.eq], "regex"), ("in_", test.in_, "regex"),
+                                ("not_in", test.not_in, "not_regex")):
+        numbers = [int(v) for v in values or [] if re.fullmatch("[0-9]{1,3}", str(v))]  # "True" is none
+        if not numbers:
+            continue
+        if getattr(test, target) is not None:  # one expression a test: the number, compared as written, would match nothing
+            raise ToolError(f"where logon_type: a number beside {target}: write the type into {target} instead "
+                            "(\"logon type 2,\")")
+        others = "".join(f"|{re.escape(str(v))}$" for v in values if not re.fullmatch("[0-9]{1,3}", str(v)))
+        # eq and in both hold where both are given: each looks ahead from the cell's start
+        update.update({key: None, target: update.get(target, "^")
+                       + f"(?=logon type (?:{'|'.join(map(str, numbers))})(?:,|$){others})"})
+        read += numbers
+    return ({**where, "logon_type": test.model_copy(update=update)} if read else where), sorted(set(read))
+
+
 def _store_indexes(summary: Any) -> dict[str, int]:
     """summary.per_store's store -> index (cdexp 5b6f7f49), integers only; {} where there is none."""
     out: dict[str, int] = {}
@@ -20204,7 +20231,8 @@ EVTX_LOGONS_SENTENCE = ("With cdexp b4b950b+ (evtx-decoded-logons), decoded also
                         "pairs each with its 4624) and 4648 (explicit credentials: whose, for which server); logon "
                         "type 0 (SYSTEM's at startup) is given as a number; where " + json.dumps(LOGONS_WHERE)
                         + " reads them. From cdexp 9b2db1d5 those five also fill columns account (DOMAIN\\user: "
-                        "logged on, off or failed; 4648's whose credentials were used), logon_type and logon_address, "
+                        "logged on, off or failed; 4648's whose credentials were used), logon_type (a where on it takes the "
+                        "type's number too, in eq, in or not_in) and logon_address, "
                         "empty for other events: filter on account with where, not on decoded's text. From cdexp 51107d05 "
                         "(evtx-linked-logon) linked_logon names, on a 4624, the other record of the same logon; summary."
                         "linked_logons counts them: count each pair as one logon. On XP it also gives W32Time 35 (the time source the clock was set from, with this "
@@ -25052,6 +25080,10 @@ async def cdexp_job_results(
         where, numbered = _store_numbers(where, page.get("summary"))  # round r1218, item 4
         if numbered:
             aliased = {**aliased, "store_read_as": numbered, "store_read_as_note": STORE_READ_AS_NOTE}
+    if page.get("analysis") == "evtx" and isinstance(where, dict) and isinstance(where.get("logon_type"), WhereTest):
+        where, numbers = _logon_numbers(where)
+        if numbers:
+            aliased = {**aliased, "logon_type_read_as": numbers, "logon_type_read_as_note": LOGON_TYPE_NOTE}
     tested = {*(where or {}), *([distinct] if distinct is not None else [])}
     # where and distinct also take COLUMN.KEY, a key inside a column's JSON object (_cell); columns do not.
     unknown = sorted({*(columns or [])} - known | {k for k in tested - known if k.partition(".")[0] not in known

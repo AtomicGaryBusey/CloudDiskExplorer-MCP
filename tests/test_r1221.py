@@ -2911,3 +2911,45 @@ def test_deleted_again_cut_takes_odd_shapes_as_they_are():
     assert srv._deleted_again_cut({"a": 1}, 0) == {"a": 1}
     assert srv._deleted_again_cut({"deleted_again": ["x", {"path": "/p"}]}, 0) == {"deleted_again": ["x", {"path": "/p"}]}
     assert "earlier_files: false or name, only the rows given" in srv.ANALYSIS_HELP["ext-deleted"]
+
+
+# -- round r1225, item 4: evtx's logon_type, in words, filtered by its number ------------------------------------------
+
+LOGON_ROWS = [{"n": 1, "logon_type": "logon type 2, interactive (at the keyboard)"}, {"n": 2, "logon_type": "logon type 5, service"},
+              {"n": 3, "logon_type": "logon type 0"}, {"n": 4, "logon_type": "logon type 12, cached remote interactive"},
+              {"n": 5, "logon_type": None}]
+
+
+@pytest.mark.parametrize("test,rows,read", [
+    (2, [1], [2]), (1, [], [1]), ({"eq": "0"}, [3], [0]), ({"in": [2, "12"]}, [1, 4], [2, 12]),
+    ({"not_in": ["Service", "5", "0"]}, [1, 4], [0, 5]), ({"in": ["logon type 5, service", 0]}, [2, 3], [0]),
+    ({"in": ["logon type 5", 0]}, [3], [0]),                              # a text is still the whole cell
+    ({"in": [2, 5], "not_in": [5]}, [1], [2, 5]),
+    ({"eq": 2, "in": [2, 5]}, [1], [2, 5]), ({"not_in": [5], "regex": "interactive"}, [1, 4], [5]),
+    ({"any": ["2"]}, [1, 4], None), ("service", [2], None), ({"eq": True}, [], None), ({"in": ["logon type 0"]}, [3], None)])
+async def test_a_logon_types_number_is_read_as_the_type(call, monkeypatch, test, rows, read):
+    from test_round26 import _job
+    _job(monkeypatch, LOGON_ROWS, "evtx", [])
+    page = await call("cdexp_job_results", job_id="1-1", where={"logon_type": test})
+    assert [r["n"] for r in page["rows"]] == rows and page.get("logon_type_read_as") == read
+    assert page.get("logon_type_read_as_note") == (srv.LOGON_TYPE_NOTE if read else None)
+
+
+async def test_a_logon_type_number_beside_an_expression_is_refused(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, LOGON_ROWS, "evtx", [])
+    with pytest.raises(Exception, match="write the type into regex"):
+        await call("cdexp_job_results", job_id="1-1", where={"logon_type": {"eq": 2, "regex": "at the"}})
+
+
+async def test_only_evtx_has_logon_types_read_so(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, LOGON_ROWS, "network", [])
+    page = await call("cdexp_job_results", job_id="1-1", where={"logon_type": 2})
+    assert page["matched"] == 0 and "logon_type_read_as" not in page
+
+
+def test_cdexp_still_writes_logon_types_so():
+    from conftest import CDEXP_SRC
+    assert 'f"logon type {number}, {LOGON_TYPES[number]}"' in (CDEXP_SRC / "cdexp" / "evtx.py").read_text(encoding="utf-8")
+    assert "not_in" in srv.LOGON_TYPE_NOTE and "takes the type's number" in srv.EVTX_LOGONS_SENTENCE

@@ -5650,3 +5650,10 @@ export roots) brought up to date.
     `encoded.after` shows what follows it in the cell. A piece that runs into the wrapper is refused, as before.
   - Not done yet: section 4a's other items (typed installs without an offer; logon_type by its number; rows that differ only in
     digits folded; the noisy owner named before the page fills; clock answers; notes given once; and the smaller ones).
+- **Round r1225, item 4 (2026-12-22): evtx's logon_type filtered by its number** (`tests/test_r1221.py`; 13 mutants, all killed,
+  after one dead check was removed and one case added). The column is in words ("logon type 5, service"), so DL PC r1's
+  `not_in ["Service", "5", "0"]` left nothing out. In a where on an evtx job, a number (or its digits) in logon_type's eq, in or
+  not_in is read as that type (`_logon_numbers`), and `logon_type_read_as` says so, with a note that rows of other events
+  have no logon_type and pass no test. Other values in the list stay whole-cell texts. A number beside the agent's own regex
+  (or not_regex) is refused with what to write instead. Not changed: `any` and plain text still look inside the cell, so
+  "2" there also finds type 12.
