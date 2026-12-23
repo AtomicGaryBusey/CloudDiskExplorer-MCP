@@ -178,3 +178,24 @@ def test_case_sensitive_keeps_the_forms_apart():
     for test in ({"any": "jos\u00e9"}, {"regex": "jos\u00e9"}, {"eq": ONE}, {"prefix": ONE}):
         assert _kept([APART.lower(), ONE], {**test, "case_sensitive": True}) == [1], test
     assert _kept([APART.lower(), ONE], {"regex": "jose\u0301", "case_sensitive": True}) == [0]
+
+
+# -- item 11: mail's store numbers in every whole-value test ----------------------------------------------------------------
+
+STORES = {"per_store": [{"store": f"/oe/{n}.dbx", "index": i} for i, n in enumerate("abc", 1)]}
+
+
+@pytest.mark.parametrize("test, matched, read_as", [
+    ({"not_in": ["1"]}, ["b", "c"], ["1"]), ({"not_in": [1, "2"]}, ["c"], ["1", "2"]), ({"eq": "1"}, ["a"], ["1"]),
+    ({"eq": 1, "in": ["2"]}, [], ["1", "2"]), ({"in": ["1", "2"], "not_in": ["2"]}, ["a"], ["1", "2"]),
+    ({"in": ["1", "2"], "not_in": ["/oe/b.dbx"]}, ["a"], ["1", "2"]),  # each test by itself
+    ({"not_in": ["1", "9"]}, ["a", "b", "c"], None), ({"eq": True}, [], None), ({"any": "1"}, [], None),
+])
+async def test_store_numbers_are_read_in_eq_in_and_not_in(call, monkeypatch, test, matched, read_as):
+    from test_round26 import _job
+    from test_r1203 import FsVolume
+    rows = [{"store": f"/oe/{n}.dbx", "subject": n} for n in "abc"]
+    _job(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"), summary=STORES)
+    out = await call("cdexp_job_results", job_id="1-1", where={"store": test})
+    assert [r["subject"] for r in out["rows"]] == matched
+    assert sorted(out.get("store_read_as", {})) == (read_as or [])

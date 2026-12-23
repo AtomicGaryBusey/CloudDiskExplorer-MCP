@@ -20387,20 +20387,23 @@ BODIES_INDEXED_NOTE = ("; read_bodies names each message by its store's number (
                        "identifier, N#IDENTIFIER, so each reads one store's message only")
 
 
-# Round r1218, item 4 (HC r1 and r2: {"store": {"in": ["1", ...]}} matched 0 rows): a mail where on store whose eq or
-# in values are all this job's store numbers (summary.per_store's index) is read as those stores' paths, and said.
+# Round r1218, item 4 (HC r1 and r2: {"store": {"in": ["1", ...]}} matched 0 rows): a mail where on store whose eq, in or
+# not_in values are all this job's store numbers (summary.per_store's index) is read as those stores' paths, and said.
 STORE_READ_AS_NOTE = ("store_read_as: where's store values were this job's store numbers (summary.per_store), read as "
                       "those stores' paths, which the store column holds; the numbers are not the column's values")
 
 
 def _store_numbers(where: dict[str, Any], summary: Any) -> tuple[dict[str, Any], dict[str, str]]:
     test = where["store"]
-    values = [test.eq] if test.eq is not None else list(test.in_ or [])
     by_index = {str(i): store for store, i in _store_indexes(summary).items()}
-    if not values or not by_index or not all(str(v) in by_index and not isinstance(v, bool) for v in values):
-        return where, {}
-    numbered = {str(v): by_index[str(v)] for v in values}
-    return {**where, "store": test.model_copy(update={"eq": None, "in_": list(numbered.values())})}, numbered
+    update: dict[str, Any] = {}
+    numbered: dict[str, str] = {}
+    for key, values in (("eq", None if test.eq is None else [test.eq]), ("in_", test.in_), ("not_in", test.not_in)):
+        if values and all(str(v) in by_index for v in values):  # each test by itself; "True" is no number
+            paths = [by_index[str(v)] for v in values]
+            update[key] = paths[0] if key == "eq" else paths
+            numbered.update(zip(map(str, values), paths))
+    return ({**where, "store": test.model_copy(update=update)} if update else where), numbered
 
 
 # Round r1225, item 4 (DL PC r1: not_in ["Service", "5", "0"] left nothing out): evtx's logon_type is in words, "logon type
