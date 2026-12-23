@@ -25422,7 +25422,8 @@ async def cdexp_job_results(
         "next_rows_from, with the same where), to match the rows after those read"))] = 0,
     count_only: Annotated[bool, Field(description=(
         "Only the count: matched (the rows passing where, with rows_read and capped as for rows; without where, "
-        "every row), and no rows (columns and max_cell_chars are then left aside)"))] = False,
+        "every row; for text-logs with the job's summary), and no rows (columns, items and max_cell_chars are then "
+        "left aside)"))] = False,
     max_cell_chars: Annotated[CellChars | dict[str, CellChars] | None, Field(description=(
         "Cut each text cell longer than this to this many characters, ending it with \"" + "[...cut]" + "\" "
         "(cells_cut counts them): for long URLs or data fields. Or an object, column to characters ({\"url\": 120, "
@@ -25755,8 +25756,14 @@ async def cdexp_job_results(
             # cdexp 3ef39d74 counts the rows whose other record was not found apart: a where's count holds both.
             linked = [page["summary"].get(k) for k in ("linked_logons", "linked_logons_unmatched")]
             counted |= _linked_logons(sum(n for n in linked if isinstance(n, int) and not isinstance(n, bool)))
-        return {**failures, "analysis": page.get("analysis"), "total": total, "matched": total, **counted,
-                **_ignored(ignored)}
+        out = {**failures, "analysis": page.get("analysis"), "total": total, "matched": total, **counted,
+               **_ignored(ignored)}
+        # Round r1223, item 11 (HC r2: a text-logs count came with no summary): its summary (the logs read, mIRC's names),
+        # where it fits.
+        if isinstance(summary, dict) and not offset:
+            whole_summary = {"_untrusted": UNTRUSTED, **out, "summary": _scrub_all(summary)}
+            out = whole_summary if _sent_bytes(whole_summary) <= PAGE_BUDGET else {**out, "summary_note": SUMMARY_LONG_NOTE}
+        return out
     else:
         rows, count = page.get("rows", []), total
         extra.update(aliased)
@@ -26637,6 +26644,7 @@ COLUMNS_UNKNOWN_NOTE = ("columns_unknown: columns asked for that this job's rows
                         "(the other columns asked for are shown; columns_only lists the job's columns)")
 
 
+SUMMARY_LONG_NOTE = "this job's summary is too long for a count: a page of its rows (offset 0) gives it"
 DISTINCT_IGNORED_NOTE = "distinct gives values and no rows, so the arguments in ignored, which shape rows, were left aside"
 
 

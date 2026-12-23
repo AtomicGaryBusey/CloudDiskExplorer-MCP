@@ -151,8 +151,10 @@ async def test_job_results_count_only_gives_the_count_and_no_rows(call, monkeypa
     _job(monkeypatch, LOG, "text-logs")
     out = await call("cdexp_job_results", job_id="1-1", where={"path": "/var/log/"}, count_only=True)
     assert out["matched"] == 3 and out["rows_read"] == 7 and out["capped"] is False and "rows" not in out
-    assert await call("cdexp_job_results", job_id="1-1", count_only=True) == {"analysis": "text-logs", "total": 7,
-                                                                              "matched": 7}
+    # Round r1223, item 11: a text-logs count gives the job's summary too (2026-12-23), still with no rows.
+    assert await call("cdexp_job_results", job_id="1-1", count_only=True) == {
+        "_untrusted": srv.UNTRUSTED, "analysis": "text-logs", "total": 7, "matched": 7,
+        "summary": {"lines": 1, "notes": ["a note"]}}
     monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 4)
     monkeypatch.setattr(srv, "RESULT_MAX", 4)
     capped = await call("cdexp_job_results", job_id="1-1", where={"path": "/var/log/"}, count_only=True)

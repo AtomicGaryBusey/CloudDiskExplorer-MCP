@@ -359,3 +359,20 @@ def test_launcheds_paths_are_kept_whole_as_the_help_says_of_paths():
     paths = " | ".join("C:\\Program Files\\Some Vendor\\tool.exe" for _ in range(4))
     assert srv._cut_cells([{"paths": paths, "folders": paths}], 40) == (
         [{"paths": paths, "folders": paths[:40] + srv.CELL_CUT_MARK}], 1)
+
+
+async def test_a_text_logs_count_gives_the_jobs_summary(call, monkeypatch):
+    rows = [{"message": "m"}] * 3
+    summary = {"notes": ["3 text log(s)"], "chat_identities": [{"nick": "EVIDENCE"}]}
+    _job(monkeypatch, rows, "text-logs", ["text-logs"], summary=summary)
+    monkeypatch.setattr(srv, "_scrub", lambda text: text.replace("3 text", "THREE text"))
+    out = await _page(call, count_only=True)
+    assert out["matched"] == 3 and out["_untrusted"] == srv.UNTRUSTED
+    assert out["summary"] == {"notes": ["THREE text log(s)"], "chat_identities": [{"nick": "EVIDENCE"}]}
+    assert "summary" not in await _page(call, count_only=True, offset=1)
+    assert "summary" not in await _page(call, count_only=True, where={"message": "m"})  # a where's count is asked often
+    _job(monkeypatch, rows, "text-logs", ["text-logs"], summary={"notes": ["x" * srv.PAGE_BUDGET]})
+    out = await _page(call, count_only=True)
+    assert "summary" not in out and out["summary_note"] == srv.SUMMARY_LONG_NOTE and out["matched"] == 3
+    _job(monkeypatch, rows, "journal", ["journal"], summary=summary)
+    assert "summary" not in await _page(call, count_only=True)
