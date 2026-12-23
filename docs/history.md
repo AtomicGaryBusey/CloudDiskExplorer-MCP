@@ -6099,17 +6099,25 @@ export roots) brought up to date.
   others', and image_cut_note for a VHD opened by its footer's copy. raw:PATH is not offered: a person adds a source.
 - **The help check passes against an older named cdexp (2026-12-23):** an item that rests on a commit CDEXP_SRC does not
   have yet (it descends from its HEAD) skips and names the commit: each pinned left-out option, mime_parts and
-  mail-mime-parts (66a77d68), diff-categories-windows (63080341), and each commit the help names, a case apiece. A commit git does not know or one off that line,
-  and an unpinned option of cdexp's, still fail.
+  mail-mime-parts (66a77d68), diff-categories-windows (63080341), and each commit the help names, a case apiece. A
+  commit git does not know or one off that line, and an unpinned option of cdexp's, still fail.
 - **check-image's sample offered (2026-12-23, cdexp a994f1fc):** sample, seed and resume, refused without
-  check-image-sample (an older cdexp ignores them and hashes the whole image). A sample's job says it is no verification:
-  cdexp's verified false had carried the whole check's note, "a chunk was damaged, a table was repaired, ...". Over a
-  network the cost gate counts the share, six times over for cdexp's page reads (its own measure: 1% fetched 5.6 times).
-- **packages' states per architecture and dpkg's unfinished updates, said (2026-12-23, cdexp 7821d9de, 0db0aab6):**\n  help only; both are cdexp's own rows and notes.
-- **usb's description names Windows XP's setupapi.log (2026-12-23, cdexp 0556ad4c, usb-xp-setupapi):** the fields pass\n  through, and cdexp's own note on the answer gives the log's limits.
-- **logins' 64-bit ARM records, said (2026-12-23, cdexp 40022fd3):** an older cdexp read them at x86's size without a word.
-- **evtx's ranges offered (2026-12-23):** cdexp's one row per log from its headers (evtx-ranges), which this server only ran for\n  itself. No filter goes with it, and its rows carry no sort note. evtx's help is full: cdexp_analysis_help gives `more`.
-- **evtx's events and clock_corrected named (2026-12-23):** in cdexp_analysis_help's `more`, its help being at its limit.
+  check-image-sample (an older cdexp ignores them and hashes the whole image). A sample's job says it is no
+  verification: cdexp's verified false had carried the whole check's note, "a chunk was damaged, a table was repaired,
+  ...". Over a network the cost gate counts the share, six times over for cdexp's page reads (its own measure: 1%
+  fetched 5.6 times).
+- **packages' states per architecture and dpkg's unfinished updates, said (2026-12-23, cdexp 7821d9de, 0db0aab6):** help
+  only; both are cdexp's own rows and notes.
+- **usb's description names Windows XP's setupapi.log (2026-12-23, cdexp 0556ad4c, usb-xp-setupapi):** the fields pass
+  through, and cdexp's own note on the answer gives the log's limits.
+- **logins' 64-bit ARM records, said (2026-12-23, cdexp 40022fd3):** an older cdexp read them at x86's size without a
+  word.
+- **evtx's ranges offered (2026-12-23):** cdexp's one row per log from its headers (evtx-ranges), which this server only
+  ran for itself. No filter goes with it, and its rows carry no sort note. evtx's help is full: cdexp_analysis_help
+  gives `more`.
+- **evtx's events and clock_corrected named (2026-12-23):** in cdexp_analysis_help's `more`, its help being at its
+  limit.
 - **text-logs group explained (2026-12-23):** the help named it only as what address does not take.
 - **execution's bam and recentfilecache and browser-history's host, named (2026-12-23):** accepted and not said.
-- **Six columns that change how a row reads, explained (2026-12-23):** ext-deleted, hashset, mail, nonzero-map,\n  recycle-bin, prefetch. fsevents' page_written was covered already (the page files' times).
+- **Six columns that change how a row reads, explained (2026-12-23):** ext-deleted, hashset, mail, nonzero-map,
+  recycle-bin, prefetch. fsevents' page_written was covered already (the page files' times).
