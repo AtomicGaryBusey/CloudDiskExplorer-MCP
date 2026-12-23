@@ -164,3 +164,54 @@ def test_the_unfinished_jobs_are_cut_to_the_page_with_their_count_and_never_to_n
     flag = next(iter(srv.FLAG_NOTES))
     flags = [{"flag": flag, "count": 1, "pad": "x" * 60} for _ in range(3000)]
     assert len(srv._flagged_fitted({"flagged": flags, "notes": {}, "not_finished": ended})["not_finished"]) == 1
+
+
+# -- hunt 1, item 6: items on a wrong column, on no list, or beside what gives no rows -----------------------------------
+
+LISTS = [{"n": i, "path": "/a | /b", "files": ["C:\\a", "C:\\b"], "names": None} for i in range(3)]
+NOT_A = {"not_contains": "C:\\a"}
+
+
+async def test_items_refuses_a_column_the_job_does_not_have(call, monkeypatch):
+    _job(monkeypatch, LISTS, "prefetch", [])
+    for column in ("filez", "files.x"):
+        with pytest.raises(ToolFailed, match=f"no column '{column}'"):
+            await _page(call, items={column: NOT_A})
+    with pytest.raises(ToolFailed, match="nearest columns: 'filez': files"):
+        await _page(call, items={"filez": NOT_A}, columns=["n", "filez"])
+    _job(monkeypatch, [{"lnk_modified": "x", "target_modified": ["a", "b"]}], "lnk", [])
+    alias = next(a for a, c in srv.COLUMN_ALIASES["lnk"].items() if c == "lnk_modified")
+    out = await _page(call, items={alias: NOT_A})  # read as where reads it
+    assert out["columns_read_as"] == {alias: "lnk_modified"} and out["items_no_list"] == ["lnk_modified"]
+
+
+async def test_items_names_a_column_with_no_list_in_any_row_read(call, monkeypatch):
+    _job(monkeypatch, LISTS, "prefetch", [])
+    out = await _page(call, items={"files": NOT_A, "path": NOT_A, "names": NOT_A})
+    assert out["items_no_list"] == ["path", "names"] and out["items_no_list_note"] == srv.ITEMS_NO_LIST_NOTE
+    assert out["items_left_out"] == {"files": 3} and list(out).index("items_no_list") < list(out).index("rows")
+    out = await _page(call, items={"files": {"not_contains": "zzz"}})
+    assert out["items_left_out"] == {"files": 0} and "items_no_list" not in out
+    out = await _page(call, items={"files": NOT_A}, columns=["n"])  # not shown: nothing left out of it
+    assert out["items_no_list"] == ["files"] and out["items_left_out"] == {} and "columns leaves it out" in out["items_no_list_note"]
+    _job(monkeypatch, [{**LISTS[0], "files": None}, LISTS[1]], "prefetch", [])
+    assert "items_no_list" not in await _page(call, items={"files": NOT_A})  # one row's list is enough
+    out = await _page(call, items={"files": NOT_A}, where={"n": 99})  # no row read: nothing is known of the column
+    assert "items_no_list" not in out and out["items_left_out"] == {"files": 0}
+
+
+async def test_items_beside_what_gives_no_rows_is_named_as_left_aside(call, monkeypatch):
+    _job(monkeypatch, LISTS, "prefetch", [])
+    out = await _page(call, items={"filez": NOT_A}, count_only=True)
+    assert out["ignored"] == ["items"] and out["ignored_note"] == srv.COUNT_IGNORED_NOTE and out["matched"] == 3
+    out = await _page(call, items={"files": NOT_A}, distinct="path", columns=["n"], max_cell_chars=20)
+    assert out["ignored"] == ["columns", "max_cell_chars", "items"] and out["ignored_note"] == srv.DISTINCT_IGNORED_NOTE
+    assert "ignored" not in await _page(call, distinct="path")
+    out = await _page(call, items={"files": NOT_A}, columns_only=True)
+    assert out["ignored"] == ["items"] and out["ignored_note"].startswith(srv.COLUMNS_IGNORED_NOTE)
+
+
+async def test_items_refuses_two_names_of_one_column(call, monkeypatch):
+    _job(monkeypatch, [{"lnk_modified": "x"}], "lnk", [])
+    with pytest.raises(ToolFailed, match="items names one column twice"):
+        await _page(call, items={"time": NOT_A, "lnk_mtime": NOT_A})

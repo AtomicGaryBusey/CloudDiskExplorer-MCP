@@ -25462,7 +25462,7 @@ async def cdexp_job_results(
         # shapes or selects rows is left aside and named, as offset and limit are: the answer is the same.
         given = [n for n, v in (("columns", columns), ("where", where), ("distinct", distinct),
                                 ("count_only", count_only), ("rows_from", rows_from),
-                                ("numbers_alike", numbers_alike)) if v]
+                                ("numbers_alike", numbers_alike), ("items", items)) if v]
         try:
             page, _ = await client.get("jobs", await _job_in(job_id), "result",
                                        params={"offset": 0, "limit": COLUMN_FORMS_ROWS})
@@ -25496,9 +25496,11 @@ async def cdexp_job_results(
     if count_only and distinct is not None:
         raise ToolError("count_only gives a count and no rows, and distinct counts each value: give one of them")
     # Round 23: count_only with columns was refused; they shape rows, and a count has none, so they are left aside.
-    ignored = [n for n, v in (("columns", columns), ("max_cell_chars", max_cell_chars)) if v] if count_only else []
+    # Hunt of 2026-12-23: items beside either was ignored in silence, and columns and max_cell_chars beside distinct.
+    ignored = [n for n, v in (("columns", columns), ("max_cell_chars", max_cell_chars), ("items", items)) if v] \
+        if count_only or distinct is not None else []
     if ignored:
-        columns = max_cell_chars = None
+        columns = max_cell_chars = item_tests = None
     if isinstance(max_cell_chars, dict) and not 0 < len(max_cell_chars) <= CELL_CHARS_COLUMNS_MAX:
         raise ToolError(f"max_cell_chars as an object names 1 to {CELL_CHARS_COLUMNS_MAX} columns (\"*\" for the "
                         "others)")
@@ -25539,7 +25541,8 @@ async def cdexp_job_results(
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),
-                                                     *([distinct] if distinct is not None else [])]) if known else {}
+                                                     *([distinct] if distinct is not None else []),
+                                                     *(item_tests or {})]) if known else {}
     if read_as:
         columns = [read_as.get(c, c) for c in columns] if columns else columns  # rows are built by dict.fromkeys
         if where:
@@ -25549,6 +25552,10 @@ async def cdexp_job_results(
                 raise ToolError(f"where names one column twice, as {', '.join(map(repr, twice))}: give one test "
                                 "object for it")
             where = dict(zip(targets, where.values()))
+        if item_tests:
+            asked_items, item_tests = item_tests, {read_as.get(k, k): test for k, test in item_tests.items()}
+            if len(item_tests) < len(asked_items):
+                raise ToolError("items names one column twice, by two names: give one test object for it")
         distinct = read_as.get(distinct, distinct) if distinct is not None else None
     aliased = {"columns_read_as": read_as, "columns_read_as_note": COLUMNS_READ_AS_NOTE
                if page.get("analysis") in ("lnk", "jumplists") else COLUMNS_READ_AS_OTHER} if read_as else {}
@@ -25563,12 +25570,13 @@ async def cdexp_job_results(
     tested = {*(where or {}), *([distinct] if distinct is not None else [])}
     # where and distinct also take COLUMN.KEY, a key inside a column's JSON object (_cell); columns do not.
     unknown = sorted({*(columns or [])} - known | {k for k in tested - known if k.partition(".")[0] not in known
-                                                     or "." not in k}) if known else []
+                                                     or "." not in k} | set(item_tests or {}) - known) if known else []
     # Round 38, item 5: a column a job does not have, asked for among others to show, was refused and the call made
     # again without it. Left out with a note (rows show fewer columns: nothing is selected differently). One that
     # where or distinct tests is still refused (a where without it would match other rows), as are columns none of
     # which the job has.
-    shown_unknown = [c for c in unknown if c not in tested]
+    # So is one that items tests (hunt of 2026-12-23: it gave items_left_out 0, which reads as nothing left out).
+    shown_unknown = [c for c in unknown if c not in tested and c not in (item_tests or {})]
     if shown_unknown and len(shown_unknown) == len(unknown) and len(set(columns or []) - set(shown_unknown)):
         columns = [c for c in columns or [] if c not in shown_unknown]
         # Round r1212, item 16: an agent called these "silently dropped" (HC r3): they lead the page now, with the
@@ -25719,7 +25727,8 @@ async def cdexp_job_results(
                    "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
                                                        rows_from if where is None else 0),
                    "distinct_note": DISTINCT_NOTE,
-                   **({"numbers_alike_note": NUMBERS_ALIKE_NOTE} if numbers_alike else {})}
+                   **({"numbers_alike_note": NUMBERS_ALIKE_NOTE} if numbers_alike else {}),
+                   **_ignored(ignored, DISTINCT_IGNORED_NOTE)}
             # Repeated runs (2026-11-03), item 1: a browser-history job read through distinct (its urls' values, the
             # rows' substance) was listed unread by cdexp_flagged. A distinct page that gave values is a read; a
             # count_only (a number, no row's text) is not, nor a distinct that listed none.
@@ -25807,6 +25816,9 @@ async def cdexp_job_results(
     if item_tests:  # r1218 W10 r1 item 3: prefetch's whole files lists; the items of a list cell filtered here
         rows, items_dropped = _filter_items(rows, item_tests, JOINED_ITEMS.get(page.get("analysis"), ()))
         extra["items_note"] = ITEMS_NOTE
+        no_list = [c for c in item_tests if rows and not any(c in d for d in items_dropped)]
+        if no_list:
+            ahead = {**ahead, "items_no_list": no_list, "items_no_list_note": ITEMS_NO_LIST_NOTE}
     entries_cut: list[int] = []
     lists_cut: list[dict[str, Any]] | None = None
     if max_cell_chars is not None:
@@ -25861,7 +25873,8 @@ async def cdexp_job_results(
         shown = whole[:kept]
         notes: dict[str, Any] = _shared_inodes(shown)  # backlog item 55
         if item_tests:
-            notes["items_left_out"] = {c: sum(d[c] for d in items_dropped[:kept]) for c in item_tests}
+            notes["items_left_out"] = {c: sum(d.get(c, 0) for d in items_dropped[:kept]) for c in item_tests
+                                       if c not in ahead.get("items_no_list", ())}
         cut = sum(cells_each[:kept])
         if max_cell_chars is not None:
             notes["cells_cut"] = cut
@@ -26508,6 +26521,10 @@ ITEMS_NOTE = ("items_left_out: per column, the list items this page's rows left 
               "themselves are all here; a list given as JSON text stays JSON text, and launched's paths stay "
               "joined, null where none is left)")
 
+ITEMS_NO_LIST_NOTE = ("items_no_list: in no row read for this page does this column show a list (its cells are single "
+                      "values or null, or columns leaves it out), so items left nothing out of it. To test a column's "
+                      "single values, use where")
+
 
 # Round r1224, item 9 (W10 r2: a not_any of "\\Windows\\" on launched's paths, to hide the system's own programs, left out
 # a tool whose only path was in System32): such a where takes the row away, and with it any program that ran from there,
@@ -26539,11 +26556,11 @@ def _joined_where(analysis: Any, where: dict[str, Any] | None) -> dict[str, Any]
 def _filter_items(rows: list[Any], tests: dict[str, Any],
                   joined: Iterable[str] = ()) -> tuple[list[Any], list[dict[str, int]]]:
     """Each row's list cells (a list, or a JSON list as text; a `joined` column's " | "-joined text) with only the items
-    that pass the column's test, and per row how many each column left out."""
+    that pass the column's test, and per row how many each column left out (a column with no list there has no count)."""
     each = []
     out = []
     for row in rows:
-        dropped = dict.fromkeys(tests, 0)
+        dropped: dict[str, int] = {}
         each.append(dropped)
         if not isinstance(row, dict):
             out.append(row)
@@ -26554,7 +26571,7 @@ def _filter_items(rows: list[Any], tests: dict[str, Any],
             if column in joined and isinstance(cell, str):
                 values = cell.split(JOINED_SEP)
                 kept = [v for v in values if _passes(v, test)]
-                dropped[column] += len(values) - len(kept)
+                dropped[column] = len(values) - len(kept)
                 row[column] = JOINED_SEP.join(kept) or None
                 continue
             if isinstance(cell, str) and cell.startswith("["):
@@ -26565,7 +26582,7 @@ def _filter_items(rows: list[Any], tests: dict[str, Any],
             if not isinstance(cell, list):
                 continue
             kept = [v for v in cell if _passes(v, test)]
-            dropped[column] += len(cell) - len(kept)
+            dropped[column] = len(cell) - len(kept)
             row[column] = json.dumps(kept, ensure_ascii=False) if text else kept
         out.append(row)
     return out, each
@@ -26613,8 +26630,11 @@ COLUMNS_UNKNOWN_NOTE = ("columns_unknown: columns asked for that this job's rows
                         "(the other columns asked for are shown; columns_only lists the job's columns)")
 
 
-def _ignored(names: list[str]) -> dict[str, Any]:
-    return {"ignored": names, "ignored_note": COUNT_IGNORED_NOTE} if names else {}
+DISTINCT_IGNORED_NOTE = "distinct gives values and no rows, so the arguments in ignored, which shape rows, were left aside"
+
+
+def _ignored(names: list[str], note: str = COUNT_IGNORED_NOTE) -> dict[str, Any]:
+    return {"ignored": names, "ignored_note": note} if names else {}
 
 
 CELL_CUT_MARK = "[...cut]"
