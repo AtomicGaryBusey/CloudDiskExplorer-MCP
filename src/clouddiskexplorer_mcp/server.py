@@ -25485,7 +25485,7 @@ async def cdexp_job_results(
                 answer = await cdexp_job_results(job_id=job_id, where=where, count_only=True,
                                                  **({"rows_from": rows_from} if rows_from else {}))
                 counted = {k: answer[k] for k in (
-                    "matched", "rows_read", "capped", "next_rows_from", "where_regex_cells_cut",
+                    "matched", "rows_read", "capped", "timed_out", "next_rows_from", "where_regex_cells_cut",
                     "where_regex_cells_cut_note") if k in answer}
             except ToolError:
                 counted = {}
@@ -25703,7 +25703,10 @@ async def cdexp_job_results(
             extra["rows_from"] = rows_from
         if found.timed_out:
             extra["timed_out"] = True
-        if rows_from + read < total:  # the rows after those read: a later call matches them from here
+        if found.timed_out and not read and _where_regex_tests(where or {}):
+            ahead = {"rows_not_read": total - rows_from,
+                     "rows_not_read_note": PATTERN_TOO_SLOW_NOTE.format(seconds=JOB_WHERE_SECONDS)}
+        elif rows_from + read < total:  # the rows after those read: a later call matches them from here
             extra["next_rows_from"] = rows_from + read
             # Round 37, item 3: a journal's where, capped, showed harmless rows on its first page, and the rows wanted
             # were past the cap. Said first in the result.
@@ -25739,7 +25742,7 @@ async def cdexp_job_results(
             if out["distinct"].get("listed"):
                 _mark_read(f"{await client.generation()}-{number}")
             if extra.get("timed_out"):
-                out["capped_note"] = _timed_out_note()
+                out["capped_note"] = _timed_out_note("next_rows_from" in extra)
             elif extra.get("capped"):
                 out["capped_note"] = _capped_note(page.get("analysis"))
             return out
@@ -25760,7 +25763,7 @@ async def cdexp_job_results(
     if count_only:
         out = {**failures, **ahead, "analysis": page.get("analysis"), "total": total, **extra, **_ignored(ignored)}
         if extra.get("timed_out"):
-            out["capped_note"] = _timed_out_note()
+            out["capped_note"] = _timed_out_note("next_rows_from" in extra)
         elif extra.get("capped"):
             out["capped_note"] = _capped_note(page.get("analysis"))
         return out
@@ -26104,7 +26107,7 @@ async def cdexp_job_results(
     if extra.get("summary_given_before") and isinstance(out.get("summary"), dict):  # round r1110, item 7
         out["summary"] = {k: v for k, v in out["summary"].items() if k not in extra["summary_given_before"]}
     if extra.get("timed_out"):
-        out["capped_note"] = _timed_out_note()
+        out["capped_note"] = _timed_out_note("next_rows_from" in extra)
     elif extra.get("capped"):
         out["capped_note"] = _capped_note(page.get("analysis"))
         if out.get("matched") == 0:  # round r1219, item 12 (W10 r2: 0 matches of the first 50,000 read as none)
@@ -27218,7 +27221,9 @@ CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal jo
                   "change), then match where on its fewer rows; cdexp_analysis_help journal gives each")
 
 
-def _timed_out_note() -> str:
+def _timed_out_note(go_on: bool = True) -> str:
+    if not go_on:
+        return f"matching stopped after {JOB_WHERE_SECONDS} s, before any row was read: rows_not_read_note says what to do"
     return (f"matching stopped after {JOB_WHERE_SECONDS} s, at rows_read: matching rows after it are not counted or "
             "listed. Call again with the same where and rows_from: next_rows_from to match the rest; or narrow the "
             "analysis's own options, or test fewer columns")
@@ -27227,6 +27232,11 @@ def _timed_out_note() -> str:
 ROWS_NOT_READ_NOTE = ("this call matched only the job's rows {first} to {last} of {total}: the rows_not_read rows after "
                       "them were not read, and rows among them can match too, possibly the ones wanted (no page of "
                       "this call shows them). Call again with the same where and rows_from: {next}")
+# Hunt of 2026-12-23: a pattern that took all the time on the first cells was answered with "call again with rows_from: 0",
+# the same call.
+PATTERN_TOO_SLOW_NOTE = ("no row could be read with this pattern in the time ({seconds} s), so matched 0 says nothing of what the "
+                         "job holds. The same call again would do the same: simplify the pattern (fewer .* or .+ in it), or "
+                         "test literal text with any or contains, which read the job's rows quickly")
 WHERE_KEPT_ALL_NOTE = ("every row read passed this where (matched equals rows_read): it left none of them out. If it was "
                        "meant to narrow, check its tests against the rows' values (distinct gives one column's values)")
 # Round 38, item 4: an offset read off an unfiltered page (a row's place in the job), sent with a where, skipped the

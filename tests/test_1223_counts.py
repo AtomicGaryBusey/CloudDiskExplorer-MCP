@@ -316,3 +316,38 @@ def test_the_keys_seen_are_bounded_scrubbed_and_cut(monkeypatch):
     found.keys_absent["data.name0"] = {"name1": None}
     found.scrub = lambda text: text.upper() + "!" * 99
     assert found.nearest_keys("data.name0") == [("NAME1" + "!" * 99)[:srv.VALUE_SEEN_CHARS]]
+
+
+# -- hunt 1, item 10: a pattern that let no row be read ------------------------------------------------------------------
+
+@pytest.mark.parametrize("more", [{}, {"count_only": True}, {"distinct": "n"}])
+@pytest.mark.parametrize("start", [0, 2])
+async def test_a_pattern_too_slow_to_read_a_row_is_not_answered_with_the_same_call(call, monkeypatch, start, more):
+    _job(monkeypatch, [{"n": i, "body": "x"} for i in range(5)], "mail", ["mail"])
+
+    def too_slow(self, index, texts):
+        raise srv.textutil.MatchTimeout()
+    monkeypatch.setattr(srv.textutil.MatchProcess, "search", too_slow)
+    out = await _page(call, where={"body": {"regex": ".*a.*b"}}, **({"rows_from": start} if start else {}), **more)
+    assert out["timed_out"] is True and out["rows_read"] == 0 and out["rows_not_read"] == 5 - start
+    assert "next_rows_from" not in out and "next_page" not in out
+    assert out["rows_not_read_note"] == srv.PATTERN_TOO_SLOW_NOTE.format(seconds=srv.JOB_WHERE_SECONDS)
+    assert "simplify the pattern" in out["rows_not_read_note"] and "says nothing" in out["rows_not_read_note"]
+    assert "Call again" not in out["capped_note"] and "before any row was read" in out["capped_note"]
+    counted = (await _page(call, where={"body": {"regex": ".*a.*b"}}, columns_only=True))["where_count"]
+    assert counted["timed_out"] is True and "next_rows_from" not in counted
+
+
+async def test_a_pattern_that_ran_out_after_some_rows_still_says_where_to_go_on(call, monkeypatch):
+    _job(monkeypatch, [{"n": i, "body": "x"} for i in range(srv.RESULT_MAX + 5)], "mail", ["mail"])
+    real, calls = srv.textutil.MatchProcess.search, []
+
+    def second_page_slow(self, index, texts):
+        calls.append(1)
+        if len(calls) > 1:
+            raise srv.textutil.MatchTimeout()
+        return real(self, index, texts)
+    monkeypatch.setattr(srv.textutil.MatchProcess, "search", second_page_slow)
+    out = await _page(call, where={"body": {"regex": "y"}})
+    assert out["timed_out"] is True and out["next_rows_from"] == out["rows_read"] == srv.RESULT_MAX
+    assert "rows_from: next_rows_from" in out["capped_note"] and out["next_page"]["rows_from"] == srv.RESULT_MAX
