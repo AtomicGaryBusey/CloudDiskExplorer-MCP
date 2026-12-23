@@ -3,8 +3,11 @@
 import copy
 import gzip
 import json
+import struct
 import subprocess
 import tarfile
+import uuid
+import zlib
 
 import pytest
 
@@ -283,3 +286,35 @@ async def test_a_zip_at_the_end_of_a_disk_is_noted_beside_its_volume(call, cdexp
     info = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "withzip", image))
     assert [v["label"] for v in info["volumes"]] == ["0", "0:zip"] and info["volumes"][0]["fs_type"] == "ext"
     assert info["zip_beside_note"] == srv.ZIP_BESIDE_NOTE and "Examine volume 0 first" in srv.ZIP_BESIDE_NOTE
+
+# -- a GPT read from its second copy (cdexp 9255b980, feature gpt-backup) -----------------------------------------------
+
+def _gpt() -> bytearray:
+    """A 1 MiB disk with one GPT partition (sectors 100 to 899), written as both copies."""
+    sectors, image = 2048, bytearray(MIB)
+    image[446:462], image[510:512] = struct.pack("<B3xB3xII", 0, 0xEE, 1, sectors - 1), b"\x55\xaa"
+    entries = bytearray(128 * 128)
+    entries[:128] = (uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le + uuid.UUID(int=1).bytes_le
+                     + struct.pack("<QQQ", 100, 899, 0) + "one".encode("utf-16-le").ljust(72, b"\0"))
+    for here, other, at in ((1, sectors - 1, 2), (sectors - 1, 1, sectors - 33)):
+        header = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, here, other, 34,
+                                       sectors - 34, bytes(16), at, 128, 128, zlib.crc32(entries)))
+        header[16:20] = struct.pack("<I", zlib.crc32(header))
+        image[here * 512:here * 512 + 92], image[at * 512:at * 512 + len(entries)] = header, entries
+    return image
+
+
+async def test_a_gpt_read_from_its_second_copy_is_noted(call, cdexp_env, tmp_path):
+    image = _gpt()
+    whole = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "gptwhole", image))
+    assert "gpt_backup_note" not in whole and whole["volumes"][0]["offset"] == 51200
+    image[2 * 512 + 33] ^= 2  # the first copy's entry alone: its partition begins elsewhere
+    info = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "gptdamaged", image))
+    assert info["volumes"][0]["offset"] == 51200 and "read from the backup GPT" in info["volumes"][0]["description"]
+    assert {e["in"] for e in info["partition_table"]["entries"]} >= {"GPT", "GPT backup"}
+    assert info["gpt_backup_note"] == srv.GPT_BACKUP_NOTE and "listed twice" in srv.GPT_BACKUP_NOTE
+    job = (await call("cdexp_run_analysis", disk="gptdamaged", kind="check-disk", wait_seconds=60))["job"]
+    told = (await call("cdexp_analysis_help", kind="check-disk"))["help"]
+    named = [r["what"] for r in (await call("cdexp_job_results", job_id=job["id"]))["rows"]]
+    said = "unexplained: data in a GPT's unused entries"
+    assert any(what.startswith(said) for what in named) and said in told, named

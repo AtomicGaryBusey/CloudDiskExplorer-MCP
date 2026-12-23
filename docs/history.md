@@ -6078,3 +6078,6 @@ export roots) brought up to date.
 - **Volume 0:zip (cdexp 600807b4 to cf635218, feature zip-beside-volume; ZGX, 2026-12-23):** a disk with no partition table
   that ends in a ZIP or an Office document lists its first volume and the ZIP. cdexp_disk_info adds zip_beside_note: look
   at volume 0 first, and an answer from an earlier cdexp may cover the ZIP alone.
+- **A GPT read from its backup (cdexp 9255b980 and 1082c871, feature gpt-backup; ZGX, 2026-12-23):** cdexp_disk_info adds
+  gpt_backup_note where partition_table has an entry of the second copy: both copies are listed, so a partition can be there
+  twice, and the reason for the damage is not known. check-disk's help names the two new regions (36516c16).

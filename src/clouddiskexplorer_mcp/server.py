@@ -2449,6 +2449,10 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["erofs_note"] = EROFS_NOTE
     if any(isinstance(v, dict) and v.get("label") == ZIP_BESIDE for v in data.get("volumes") or []):
         data["zip_beside_note"] = ZIP_BESIDE_NOTE
+    table = data.get("partition_table")
+    if isinstance(table, dict) and any(isinstance(e, dict) and e.get("in") == GPT_BACKUP
+                                       for e in table.get("entries") or []):
+        data["gpt_backup_note"] = GPT_BACKUP_NOTE
     # Review of 30f9016 (D6): while the source waits out an outage cdexp's answer reads nothing from it; the container
     # check would read its first bytes, and wait on the outage itself.
     container = None if data.get("source_waiting") else await _raw_container(disk, data)
@@ -2511,6 +2515,17 @@ EROFS_NOTE = ("an EROFS volume (a read-only image, as Android's system, vendor a
 CONTAINER_AFF_NOTE = ("these bytes are an AFF image (container_type), which cdexp opened as a raw disk: cdexp before "
                       "a3a9583 does not read AFF, so its volumes and contents here are the image file's own bytes, not "
                       "the disk inside. Update cdexp, then restart this server's cdexp (restart the MCP server)")
+
+
+# cdexp 9255b980 and 1082c871 (feature gpt-backup): a GPT whose first copy is damaged or gone is read from its second. The
+# table's entries say which copy each is of; both are listed then, so one partition can be there twice.
+GPT_BACKUP = "GPT backup"
+GPT_BACKUP_NOTE = ("the first copy of this disk's GPT is damaged or gone, so cdexp also read the second copy, at the end "
+                   "of the disk, whose checksums hold. partition_table lists the entries of both, by in: \"GPT\" is the "
+                   "first copy as it is written, \"GPT backup\" the second, so one partition can be listed twice, and an "
+                   "entry only the first copy has may be damage or an edit. The first partition's description, and "
+                   "partition_table's notes, say what was found and which copy the volumes come from. Why the first copy "
+                   "is damaged (an accident, a wipe, an edit) is not shown by this")
 
 
 # cdexp 600807b4 to cf635218 (feature zip-beside-volume): a ZIP or an Office document in the last 64 KiB of a disk with no
@@ -29238,3 +29253,9 @@ _help_more("prefetch", (
     "ran twice is left as written."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
+
+# -- cdexp's batch of 2026-12-23 (899ea5f1 to 29c45212), ZGX ------------------------------------------------------------
+_help_more("check-disk", (
+    "With gpt-backup (cdexp 36516c16+), \"unexplained: data in a GPT's unused entries\" and \"unexplained: data after the "
+    "end of a GPT header\" are bytes no GPT keeps there, whatever its checksums say: a deleted entry's remains, or data "
+    "put there. A copy of the GPT that fails its checks is named as damaged, with the reason."))
