@@ -5712,3 +5712,10 @@ export roots) brought up to date.
   With it, the security review of 405f896 (medium, right): the volume labels a no_volume error lists can hold a name from
   the disk, and an error carries no `_untrusted`. Hidden characters are escaped and a label past 80 characters is cut, such a one
   is never given as the label to use, and the text says that labels can be the disk's data.
+- **Round r1225, item 9 (2026-12-23)** (`tests/test_r1221.py`; 16 mutants, all killed). A nonzero-map's not_recovered said only
+  that its largest piece (157 MB in the case) began with no known signature, and in every round since r1222 the agents wrote
+  their own signature lists for it, or searched for three. The largest piece of 1 MiB or more that begins with none now comes with
+  `signature_search` (`_signature_search`): one count_only cdexp_search_bytes over that piece (at most 4 GiB) for 12 common
+  signatures at sector starts, whose first_offsets point at each. The note names each pattern_index, and says that 0 leaves out
+  other formats and files that begin inside a sector. A test of the signatures showed that cdexp_file_types, for a raw offset,
+  did not know Windows Media or Matroska (cdexp does): `asf` and `matroska` are types now, with their extensions. Not done: MP4 (its signature is 4 bytes in, so not at a sector's start).

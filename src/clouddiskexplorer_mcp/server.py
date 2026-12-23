@@ -22434,6 +22434,33 @@ async def _type_pieces(disk: str, volume: str, runs: list[dict[str, Any]]) -> No
         return
 
 
+# Round r1225, item 9 (DL 3/3 and most rounds before: a piece of 157 MB with "no known signature" at its start holds files
+# further in, and each run wrote its own list of signatures, or searched for three): the largest such piece gets one search.
+SIGNATURE_PIECE_MIN = 1 << 20
+SIGNATURES = (("OLE (doc, xls, ppt)", "D0 CF 11 E0 A1 B1 1A E1"), ("ZIP (docx, xlsx, pptx)", "50 4B 03 04"),
+              ("PDF", "25 50 44 46 2D"), ("JPEG", "FF D8 FF"), ("PNG", "89 50 4E 47 0D 0A 1A 0A"), ("GIF", "47 49 46 38"),
+              ("RIFF (avi, wav, webp)", "52 49 46 46"), ("ASF (wmv, wma)", "30 26 B2 75 8E 66 CF 11"),
+              ("Matroska or WebM", "1A 45 DF A3"), ("RAR", "52 61 72 21 1A 07"), ("7-Zip", "37 7A BC AF 27 1C"),
+              ("SQLite", "53 51 4C 69 74 65 20 66 6F 72 6D 61 74 20 33 00"))
+SIGNATURE_SEARCH_NOTE = ("signature_search: the largest piece of not_recovered (1 MiB or more) that begins with no known "
+                         "signature can still hold whole files further in. This call counts, in its {n} bytes, the sectors "
+                         "that begin with a common file signature: counts_by_pattern's pattern_index is, in order, "
+                         + ", ".join(f"{i} {name}" for i, (name, _) in enumerate(SIGNATURES))
+                         + "; first_offsets gives where the first ones are, to type with cdexp_file_types. A count of 0 "
+                         "leaves out other formats (MP4, text) and files that begin inside a sector")
+
+
+def _signature_search(disk: str, volume: str, runs: Any) -> dict[str, Any]:
+    for run in runs if isinstance(runs, list) else []:  # largest first
+        if run["length"] >= SIGNATURE_PIECE_MIN and run.get("begins_with") == filetypes.TYPES["unknown"]:
+            length = min(run["length"], SEARCH_COST_LARGE)
+            return {"signature_search": {"tool": "cdexp_search_bytes", "arguments": {
+                "disk": disk, "volume": volume, "pattern": [h for _, h in SIGNATURES], "hex": True,
+                "start": str(run["offset"]), "length": length, "align": 512, "count_only": True}},
+                "signature_search_note": SIGNATURE_SEARCH_NOTE.format(n=length)}
+    return {}
+
+
 async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     """For a finished nonzero-map job, the non-zero bytes no finished recovery job of its disk and volume places a file
     in (NOT_RECOVERED_NOTE), or a note that they could not be compared; {} where there is no such job, or on an
@@ -22451,7 +22478,7 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
         kept = _not_recovered_kept.get((map_id, jobs))
         if kept is not None:
             await _type_pieces(disk, volume, (kept.get("not_recovered") or {}).get("runs") or [])
-            return kept
+            return {**kept, **_signature_search(disk, volume, (kept.get("not_recovered") or {}).get("runs"))}
         deadline = time.monotonic() + NOT_RECOVERED_SECONDS
         try:
             mapped = await _rows_whole(map_id, deadline)
@@ -22505,7 +22532,7 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             out["not_live_note"] = NOT_LIVE_NOTE.format(
                 folders=NOT_LIVE_FOLDERS[await _declared(FAT_FOLDERS_FEATURE)])
         _keep_not_recovered((map_id, jobs), out)
-        return out
+        return {**out, **_signature_search(disk, volume, found["runs"])}
     except Exception:  # noqa: BLE001 - a pointer only
         return {}
 

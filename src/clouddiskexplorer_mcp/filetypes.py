@@ -64,6 +64,8 @@ TYPES: dict[str, str] = {
     "ogg": "Ogg media",
     "flac": "FLAC audio",
     "amr": "AMR audio",
+    "asf": "Windows Media (ASF: WMV, WMA)",
+    "matroska": "Matroska or WebM video",
     "7z": "7-Zip archive",
     "rar": "RAR archive",
     "gzip": "gzip compressed data",
@@ -123,6 +125,7 @@ EXTENSIONS: dict[str, frozenset[str]] = {
     **_ext("wav", {"wav"}), **_ext("mp3", {"mp3"}), **_ext("mp4 m4v", {"mp4"}), **_ext("m4a", {"m4a", "mp4"}),
     **_ext("mov qt", {"mov"}), **_ext("heic heif", {"heic"}), **_ext("ogg oga ogv opus", {"ogg"}),
     **_ext("flac", {"flac"}), **_ext("amr", {"amr"}),
+    **_ext("wmv wma asf", {"asf"}), **_ext("mkv mka webm", {"matroska"}),
     **_ext("7z", {"7z"}), **_ext("rar", {"rar"}), **_ext("gz tgz", {"gzip"}), **_ext("bz2 tbz2", {"bzip2"}),
     **_ext("xz txz", {"xz"}), **_ext("tar", {"tar"}),
     **_ext("db", {"sqlite", "ole"}),  # Thumbs.db is OLE2
@@ -383,7 +386,8 @@ _MAGIC: tuple[tuple[int, bytes, str], ...] = (
     (0, b"\xfe\xed\xfa\xce", "macho"), (0, b"\xfe\xed\xfa\xcf", "macho"), (0, b"\xce\xfa\xed\xfe", "macho"),
     (0, b"\xcf\xfa\xed\xfe", "macho"), (0, b"\xd4\xc3\xb2\xa1", "pcap"), (0, b"\xa1\xb2\xc3\xd4", "pcap"),
     (0, b"\x4d\x3c\xb2\xa1", "pcap"), (0, b"\xa1\xb2\x3c\x4d", "pcap"), (0, b"\x0a\x0d\x0d\x0a", "pcapng"),
-    (0, b"ID3", "mp3"), (0, b"OggS", "ogg"), (0, b"fLaC", "flac"), (0, b"#!AMR", "amr"), (0, b"{\\rtf", "rtf"),
+    (0, b"ID3", "mp3"), (0, b"OggS", "ogg"), (0, b"fLaC", "flac"), (0, b"#!AMR", "amr"),
+    (0, bytes.fromhex("3026b2758e66cf11"), "asf"), (0, b"\x1a\x45\xdf\xa3", "matroska"), (0, b"{\\rtf", "rtf"),
     (257, b"ustar", "tar"),
     # Disk images: a sparse VMDK extent, a dynamic VHD (its footer copy at the start), VHDX, QCOW, EWF, AFF, VDI.
     (0, b"KDMV", "vmdk"), (0, b"COWD", "vmdk"), (0, b"# Disk DescriptorFile", "vmdk-descriptor"),

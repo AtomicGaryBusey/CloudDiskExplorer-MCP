@@ -162,6 +162,8 @@ SAMPLES = {
     "ogg": b"OggS\x00\x02" + bytes(20),
     "flac": b"fLaC\x00\x00\x00\x22",
     "amr": b"#!AMR\n<\x91",
+    "asf": bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c"),
+    "matroska": b"\x1aE\xdf\xa3\x01\x00\x00\x00\x00\x00\x00\x23B\x86\x81\x01",
     "tar": bytes(257) + b"ustar\x0000" + bytes(250),
     "vmdk": b"KDMV\x01\x00\x00\x00\x03\x00\x00\x00" + bytes(500),
     "vmdk-descriptor": b"# Disk DescriptorFile\nversion=1\nCID=fffffffe\n",

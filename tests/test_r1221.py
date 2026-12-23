@@ -3364,3 +3364,63 @@ def test_wipe_renames_says_what_it_is_not():
     assert "names neither the program nor the user" in srv.WIPE_RENAMES_NOTE
     assert "a tool can wipe without renaming" in srv.WIPE_RENAMES_NOTE
     assert "null does not say that a file was not wiped" in srv.ANALYSIS_HELP["journal"]
+
+
+# -- round r1225, item 9: the largest unidentified piece gets one search for signatures ------------------------------
+
+def _piece(offset, length, begins=srv.filetypes.TYPES["unknown"]):
+    return {"offset": offset, "length": length, **({"begins_with": begins} if begins else {})}
+
+
+@pytest.mark.parametrize("runs,start,length", [
+    ([_piece(108392577, 157622143), _piece(0, 2 << 20)], "108392577", 157622143),
+    ([_piece(5, 9 << 20, "JPEG image"), _piece(6, 8 << 20, None), _piece(7, 1 << 20)], "7", 1 << 20),
+    ([_piece(9, 5 << 30)], "9", 4 << 30)])
+def test_the_largest_unidentified_piece_gets_a_signature_search(runs, start, length):
+    out = srv._signature_search("d", "0", runs)
+    args = out["signature_search"]["arguments"]
+    assert (args["disk"], args["volume"], args["start"], args["length"]) == ("d", "0", start, length)
+    assert args["hex"] is args["count_only"] is True and args["align"] == 512
+    assert f"its {length} bytes" in out["signature_search_note"] and "0 OLE" in out["signature_search_note"]
+
+
+@pytest.mark.parametrize("runs", [[], None, [_piece(0, (1 << 20) - 1)], [_piece(0, 9 << 20, "text")]])
+def test_no_signature_search_for_small_or_known_pieces(runs):
+    assert srv._signature_search("d", "0", runs) == {}
+
+
+async def test_the_signature_search_comes_with_the_comparison_each_time(monkeypatch):
+    from test_r1112 import MAP_JOB
+    _pieces(monkeypatch, {10000: b"\xff\xd8\xff\xe0" + b"a" * 9000, 40000: b"\x00\xd8\x01" * 3000})
+    monkeypatch.setattr(srv, "SIGNATURE_PIECE_MIN", 5000)
+    for _ in range(2):  # computed, then kept
+        out = await srv._not_recovered(MAP_JOB, {})
+        assert out["signature_search"]["arguments"]["start"] == "40000" and out["not_recovered"]["bytes"] == 19100
+
+
+async def test_the_signature_search_is_a_call_the_tool_takes(call):
+    """On the floppy image: each count is the one a plain read of the image's sectors gives."""
+    import gzip
+
+    from conftest import CDEXP_SRC
+    image = gzip.decompress((CDEXP_SRC / "tests/fixtures/floppy-1440.img.gz").read_bytes())
+    args = srv._signature_search("floppy", "0", [_piece(0, len(image))])["signature_search"]["arguments"]
+    out = await call("cdexp_search_bytes", **args)
+    sectors = [image[at:at + 16] for at in range(0, len(image), 512)]
+    assert out["counts_by_pattern"] == [sum(s.startswith(bytes.fromhex(h)) for s in sectors) for _, h in srv.SIGNATURES]
+    assert out["stopped"] is None
+
+
+def test_each_signature_begins_the_format_it_is_named_for():
+    ends = {"GIF": b"9a", "RAR": b"\0", "RIFF (avi, wav, webp)": b"\0\0\0\0WAVE"}
+    types = [srv.filetypes.identify(bytes.fromhex(h) + ends.get(name, b"") + bytes(600))["type"] for name, h in srv.SIGNATURES]
+    assert types == ["ole", "zip", "pdf", "jpeg", "png", "gif", "wav", "asf", "matroska", "rar", "7z", "sqlite"]
+
+
+@pytest.mark.parametrize("name,signature", [("a.wmv", "3026b2758e66cf11"), ("a.wma", "3026b2758e66cf11"),
+                                            ("a.asf", "3026b2758e66cf11"), ("a.mkv", "1a45dfa3"), ("a.webm", "1a45dfa3"),
+                                            ("a.mka", "1a45dfa3")])
+def test_a_videos_signature_is_what_its_extension_says(name, signature):
+    ft = srv.filetypes
+    assert ft.compare(ft.identify(bytes.fromhex(signature) + bytes(64)), name)["mismatch"] is False
+    assert ft.compare(ft.identify(b"PK\x03\x04" + bytes(64)), name)["mismatch"] is True
