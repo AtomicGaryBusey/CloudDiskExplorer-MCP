@@ -6348,3 +6348,14 @@ export roots) brought up to date.
 - **The tests' order (ZGX, 2026-12-23):** a file run first decided tests in others. conftest now empties every private
   container of the server's in each test (`MEMORY`), and after each file takes the disks and jobs it added out of the shared
   cdexp and counts its gui as the first again: a job "1-9" of a mock was an older gui's after a test had restarted it.
+- **Windows: exports under a long path (2026-12-23, a review of the Windows file handling on ARM64;
+  `tests/test_rtx_1223_mcp_winfs.py`).** With LongPathsEnabled off, Windows' default, a Win32 call by path finds nothing at
+  260 characters or more, while the export's folders are made by handle at any length. Three faults followed. An export
+  folder whose log passed 259 characters (a folder of about 233) gave `provenance_error` with an empty log in the folder,
+  though cdexp had copied the files; a folder past 260 was refused as "renamed, replaced or removed meanwhile", which was
+  not so. A deep evidence path below an ordinary folder was recorded `verified: false`, "cannot read the exported file",
+  for an intact copy. And `check_private` took a component past 260 for one that is not there yet, so it was not checked
+  (cdexp_export_range wrote below it). `winfs.extended` gives a path of 240 UTF-16 units or more in its extended form
+  (cdexp's winpath rule) and every call by path takes it; what is shown and recorded stays the ordinary path. An export
+  root of such a length now works too; it was said not to exist.
+  17 mutants: 14 killed, 2 after a case was added, and one that showed a needless change, taken out.

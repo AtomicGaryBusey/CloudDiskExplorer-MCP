@@ -125,6 +125,30 @@ if WINDOWS:
     _k32, _ntdll, _advapi32 = _declare()
 
 
+# Without LongPathsEnabled (Windows' default) a Win32 call finds nothing at a path of 260 UTF-16 units or more, though
+# NtCreateFile, which works by handle, makes folders there: so every call by path takes `extended`'s form of it.
+LONG_PATH = 240  # as cdexp's winpath.LONG_PATH: a folder's own limit is 248
+_EXTENDED, _EXTENDED_UNC = "\\\\?\\", "\\\\?\\UNC\\"
+
+
+def extended(path: str | os.PathLike[str]) -> str:
+    """The text to open `path` by: a long one (LONG_PATH) in its extended form (\\\\?\\C:\\..., \\\\?\\UNC\\server\\share\\...),
+    which Windows opens whatever its length; a shorter one, or one already extended, as it is."""
+    text = os.fspath(path)
+    if text.startswith(_EXTENDED) or len(text.encode("utf-16-le", "surrogatepass")) // 2 < LONG_PATH:
+        return text
+    full = os.path.abspath(text)  # an extended path is taken literally: normalised first, as Windows does a plain one
+    return _EXTENDED_UNC + full[2:] if full.startswith("\\\\") else _EXTENDED + full
+
+
+def plain(path: str | os.PathLike[str]) -> str:
+    """`path` without the extended form's prefix: to compare and to show, never to open."""
+    text = os.fspath(path)
+    if text.startswith(_EXTENDED_UNC):
+        return "\\\\" + text[len(_EXTENDED_UNC):]
+    return text[len(_EXTENDED):] if text.startswith(_EXTENDED) else text
+
+
 _SID: list[str] = []
 
 
@@ -269,7 +293,7 @@ def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: i
 
 def open_root(path: str | os.PathLike[str]) -> Dir:
     """The export root (a folder a person configured), opened by its path, never through a link at its last part."""
-    handle = _k32.CreateFileW(os.fspath(path), DIR_ACCESS, SHARE, None, OPEN_EXISTING,
+    handle = _k32.CreateFileW(extended(path), DIR_ACCESS, SHARE, None, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, None)
     if handle in (None, INVALID_HANDLE_VALUE):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -336,7 +360,7 @@ def open_append_at(parent: Dir, name: str) -> int:
 def open_append(path: str | os.PathLike[str]) -> int:
     """A log file by its path (made if missing), for appending only; a link at its last part is refused."""
     made_private = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), _descriptor(folder=False), False)
-    handle = _k32.CreateFileW(os.fspath(path), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, SHARE,
+    handle = _k32.CreateFileW(extended(path), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, SHARE,
                               ctypes.byref(made_private),  # a file made here: the private list itself
                               4,  # OPEN_ALWAYS
                               FILE_FLAG_OPEN_REPARSE_POINT, None)
@@ -440,7 +464,7 @@ def check_private(root: os.PathLike[str] | str, below: list[str]) -> None:
         path = root
         for part in PureWindowsPath(rel).parts:
             path = path / part
-            if not os.path.lexists(str(path)):
+            if not os.path.lexists(extended(path)):
                 break
             _private_component(str(path), inside=True, me=me, error=NotPrivate)
 
@@ -460,7 +484,7 @@ def _persistent_acls(root: Any, error: type) -> None:
 
 def _private_component(path: str, inside: bool, me: str, error: type) -> None:
     _declare_security()
-    attributes = _k32.GetFileAttributesW(path)
+    attributes = _k32.GetFileAttributesW(extended(path))
     if attributes == 0xFFFFFFFF:
         raise error(f"{path}: cannot be examined")
     if attributes & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT: a junction, a symbolic link
@@ -469,7 +493,7 @@ def _private_component(path: str, inside: bool, me: str, error: type) -> None:
         raise error(f"{path}: not a directory")
     owner, dacl, sd = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     # SE_FILE_OBJECT 1; OWNER_SECURITY_INFORMATION 1 | DACL_SECURITY_INFORMATION 4
-    if _advapi32.GetNamedSecurityInfoW(path, 1, 0x1 | 0x4, ctypes.byref(owner), None, ctypes.byref(dacl), None,
+    if _advapi32.GetNamedSecurityInfoW(extended(path), 1, 0x1 | 0x4, ctypes.byref(owner), None, ctypes.byref(dacl), None,
                                        ctypes.byref(sd)) != 0:
         raise error(f"{path}: its owner and ACL cannot be read")
     try:

@@ -59,6 +59,17 @@ class ExportError(Exception):
     pass
 
 
+def io_path(path: str | os.PathLike[str]) -> Path:
+    """The path to open `path` by: on Windows a long one in its extended form (winfs.extended), else `path` itself. What
+    is shown and recorded stays `path`."""
+    return Path(_win.extended(path)) if _win is not None else Path(path)
+
+
+def _plain(path: Path) -> Path:
+    """`path` to compare or show: without Windows' extended prefix."""
+    return Path(_win.plain(path)) if _win is not None else path
+
+
 def root() -> Path:
     """The export root a person configured, resolved; an error saying how to configure it if not."""
     value = os.environ.get(ROOT_ENV, "")
@@ -69,9 +80,10 @@ def root() -> Path:
         raise ExportError("export is not offered on this platform: it makes and writes each folder through an open "
                           "descriptor of the one before it (dir_fd), which this operating system does not support")
     path = Path(value).expanduser()
-    if not path.is_absolute() or not path.is_dir():
+    if not path.is_absolute() or not io_path(path).is_dir():
         raise ExportError(f"{ROOT_ENV} must name an existing folder by its absolute path")
-    path = path.resolve()
+    opened = io_path(path)
+    path = opened.resolve() if opened == path else _plain(opened.resolve())  # extended here only: shown without it
     _private(path)  # security review H2/H3: at the start of every export
     return path
 
@@ -181,6 +193,11 @@ def _parts(name: str) -> list[str]:
     return parts
 
 
+def _resolved(path: Path) -> Path:
+    """`path` with its links resolved, to compare with another path (_plain)."""
+    return _plain(io_path(path).resolve())
+
+
 def folder(base: Path, name: str) -> Path:
     """`name` as a new folder, as `open_folder` makes it, by its path (cdexp_export hands cdexp a path)."""
     target, fd = open_folder(base, name)
@@ -219,7 +236,7 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
     once. Each part is made and opened inside the one before it, never through a symbolic link, so a folder
     swapped for a link while this runs, or later, cannot send what is written through the descriptor elsewhere."""
     parts = _parts(name)
-    if not base.joinpath(*parts).resolve().is_relative_to(base):  # before anything is created
+    if not _resolved(base.joinpath(*parts)).is_relative_to(_plain(base)):  # before anything is created
         raise ExportError(f"folder resolves outside the export root: {name!r}")
     fd = _open_dir(base)
     try:
@@ -240,7 +257,7 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
             if n < len(parts) and (_exists(fd, LOG_NAME) or _exists(fd, MANIFEST_NAME)):
                 raise ExportError(f"folder is inside an earlier export's folder ({part}): choose a new folder")
         target = base.joinpath(*parts)
-        if target.resolve() != target:
+        if _resolved(target) != _plain(target):
             raise ExportError(f"folder resolves outside the export root: {name!r}")
         os.close(create_file_at(fd, LOG_NAME))
         return target, fd
@@ -272,12 +289,13 @@ class At:
 
 def root_log(base: Path) -> Path:
     """The log of every export, in the root's private folder (created if needed, never through a link)."""
-    private = base / PRIVATE
+    private = io_path(base / PRIVATE)
     if private.is_symlink() or private.is_junction():  # a junction: Windows' link to a folder
-        raise ExportError(f"{private} is a symbolic link")
+        raise ExportError(f"{base / PRIVATE} is a symbolic link")
     private.mkdir(mode=0o700, exist_ok=True)
-    log = private / LOG_NAME
-    if log.is_symlink() or (log.exists() and not log.is_file()):
+    log = base / PRIVATE / LOG_NAME
+    opened = io_path(log)
+    if opened.is_symlink() or (opened.exists() and not opened.is_file()):
         raise ExportError(f"{log} is not a regular file")
     # Security review H2/H3: an existing log folder is not made private by mkdir: checked, the log file too.
     _private(base, [PRIVATE, f"{PRIVATE}/{LOG_NAME}"])
@@ -321,7 +339,7 @@ def free_space(where: Path | int) -> int | None:
         if statvfs is None:  # Windows: a path by disk_usage, an open file by its handle's final path
             if isinstance(where, int):
                 return _win.free_space_of_fd(where) if _win is not None else None
-            return shutil.disk_usage(where).free
+            return shutil.disk_usage(io_path(where)).free
         stats = statvfs(where)
     except OSError:
         return None
@@ -356,7 +374,7 @@ class Manifest:
 
     def new_rows(self) -> list[dict[str, str]]:
         try:
-            with open(self.path, "rb") as f:
+            with open(io_path(self.path), "rb") as f:
                 f.seek(self.offset)
                 data = f.read()
         except FileNotFoundError:
@@ -420,10 +438,11 @@ def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
     """Our own hashes of the written file against cdexp's manifest row. Only a file inside the export folder
     is read, whatever the row says."""
     output = Path(row.get("output", ""))
-    if not output.is_absolute() or not output.resolve().is_relative_to(inside) or output.is_symlink():
+    opened = io_path(output)  # a deep evidence path passes 260 characters below an ordinary export folder
+    if not output.is_absolute() or not _resolved(output).is_relative_to(_plain(inside)) or opened.is_symlink():
         return {"verified": False, "error": "the manifest names a file outside this export's folder: not read"}
     try:
-        ours = rehash(str(output))
+        ours = rehash(str(opened))
     except OSError as exc:
         return {"verified": False, "error": f"cannot read the exported file ({type(exc).__name__})"}
     # cdexp 222e7290..0a147220 (feature manifest-sha384): a manifest whose header has the sha384 column gives every

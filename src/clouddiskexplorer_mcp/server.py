@@ -20351,7 +20351,7 @@ def _folder_identity(path: Path) -> tuple[int, int] | None:
     not a folder now. The Windows swap dry runs (2026-12-04): cdexp writes by path, and re-created a folder renamed
     after the check, so the folder's identity is compared before cdexp is asked to write and while it writes."""
     try:
-        st = os.lstat(path)
+        st = os.lstat(export.io_path(path))
     except OSError:
         return None
     return (st.st_dev, st.st_ino) if stat.S_ISDIR(st.st_mode) else None
