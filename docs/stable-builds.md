@@ -20,7 +20,7 @@ The same as cdexp's:
 1. **Every commit.** Its tests, a mutation check where source changes, and the full suite on the Mac, before it is
    pushed (CLAUDE.md).
 2. **A candidate.** This session picks a commit and asks the Windows x64 session for a whole run at it (the full
-   suite, as in CLAUDE.md's "Overnight item h"), stating the Mac's own counts and time at that commit and the cdexp
+   suite, as in docs/history.md's "Overnight item h"), stating the Mac's own counts and time at that commit and the cdexp
    commit or stable tag it was tested against.
 3. **The verdict.** A tier-1 run passes with 0 failed and 0 errors, each skip having its known reason (Windows: the
    symbolic-link tests without Developer Mode, the POSIX-only stand-ins, the POSIX shell harness), and with a passed

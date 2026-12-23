@@ -72,7 +72,8 @@ the client: a running server keeps the code it started with.
 | `tests/` | pytest tests, run against a real `cdexp gui` |
 | `evals/` | Whole examinations done by an agent, to find what misleads it. They use a model subscription; you do not need them for a pull request |
 | `docs/` | Deployment, and the record of named stable builds |
-| `CLAUDE.md` | The maintainers' working record: design notes and measurements, with the reasons for many decisions |
+| `CLAUDE.md` | The maintainers' setup, standing decisions and rules |
+| `docs/history.md` | The maintainers' working record: reviews, evaluation rounds, design notes and measurements, with the reasons for many decisions |
 
 ## Tests
 
