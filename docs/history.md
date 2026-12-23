@@ -6535,3 +6535,7 @@ export roots) brought up to date.
   file_types' least-time test had the 1 s floor (a read 1.2 s late) and raises it to 20 s; search_files' max_seconds test
   set time.monotonic for the whole process, so another reader's calls moved its deadline and hung the event loop, and
   now stands in for the server's own `time` only. Test-only; 3 mutants, all killed.
+- **Two tests that failed in another order (2026-12-23).** The eleven files run backwards: the FAT triage test indexed
+  `floppy`, the disk the "says how to index" test needs unindexed (it now uses `fat`); the default result-text page test
+  read 34,816 bytes, not 32,768, after a test that kept a secret widened the reads by the scrub's margin. Left as it
+  is: test_token_never_reaches_a_tool_result says it runs last, and fails when run alone or first. Test-only.

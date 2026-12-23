@@ -427,9 +427,10 @@ async def test_triage_counts_deleted_entries(call, indexed_ntfs, expected):
 
 
 async def test_triage_on_fat_skips_the_ntfs_checks(call):
-    label = (await call("cdexp_disk_info", disk="floppy"))["volumes"][0]["label"]
-    await call("cdexp_index_volume", disk="floppy", volume=label, wait_seconds=30)
-    triage = await call("cdexp_triage", disk="floppy", volume=label)
+    # "fat", the FAT disk for tests that index: "floppy" must stay unindexed, whatever order the tests run in
+    label = (await call("cdexp_disk_info", disk="fat"))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="fat", volume=label, wait_seconds=30)
+    triage = await call("cdexp_triage", disk="fat", volume=label)
     assert triage["fs_type"] != "ntfs" and triage["anomalies_checked"] == ["truncated-times"]
     assert "skipped on this filesystem" in triage["note"] and any("check-disk" in s for s in triage["suggested_analyses"])
 
@@ -4622,6 +4623,9 @@ async def test_job_result_text_default_fits_one_page(call, monkeypatch):
     content = line * 2000
     asked: list = []
     _fake_result_file(monkeypatch, content, asked)
+    # The reads widen by the scrub's margin where anything is hidden, as after a test that kept a secret: this is of the
+    # page's size alone
+    monkeypatch.setattr(srv, "_window_scrubber", lambda: None)
     out = await call("cdexp_job_result_text", job_id="1-1", format="csv")
     assert asked == [srv.RESULT_TEXT_DEFAULT] == [32 * 1024]
     sent = pydantic_core.to_json(out, indent=2)
