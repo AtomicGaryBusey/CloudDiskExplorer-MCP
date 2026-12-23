@@ -20365,14 +20365,14 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     files: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []  # overnight item c0: rows cdexp marked NOT EXPORTED
     status, message, errors = "interrupted", "", []
-    try:
-        await asyncio.to_thread(export.append, logs, [header])
+    try:  # _to_end: a cancelled append finishes first, so the end record is never written before it
+        await _to_end(export.append, logs, [header])
         while True:
             job = await _job(job_id)  # first the status, then the rows: a finished job's rows are all there
             rows = await asyncio.to_thread(manifest.new_rows)
             records = [_not_exported_record(disk, volume, job_id, row) if _not_exported(row)
                        else await _file_record(disk, volume, job_id, row, target) for row in rows]
-            await asyncio.to_thread(export.append, logs, records)
+            await _to_end(export.append, logs, records)
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
                        "verified": r["check"]["verified"], **({"recovery": r["recovery"]} if "recovery" in r else {})}
                       for r in records if r["record"] == "file"]

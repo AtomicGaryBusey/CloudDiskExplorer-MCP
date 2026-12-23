@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -283,3 +284,38 @@ def test_a_new_folder_refused_after_it_is_made_is_not_kept_open(tmp_path, monkey
         srv._new_folder(tmp_path.resolve(), "case", "d", "0", make)
     with pytest.raises(OSError):  # closed already
         export.close_dir(made[0][1])
+
+
+# -- a log's lines keep their order when the server stops (every platform) -------------------------------------------
+
+@pytest.mark.parametrize("held", ["export", "file"])
+async def test_a_cancelled_exports_end_record_comes_last(tmp_path, monkeypatch, held):
+    import asyncio
+    import threading
+    import clouddiskexplorer_mcp.server as srv
+    written, waiting = [], threading.Event()
+
+    def append(logs, records):  # `held`'s record waits, as for a program that reads the log without sharing it
+        for record in records:
+            if record["record"] == held:
+                waiting.set()
+                time.sleep(0.3)
+            written.append(record["record"])
+
+    async def job(job_id):
+        return {"status": "running"}
+
+    async def file_record(*args):
+        return {"record": "file"}
+
+    monkeypatch.setattr(export, "append", append)
+    monkeypatch.setattr(export.Manifest, "new_rows", lambda self: [{}])
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "_file_record", file_record)
+    task = asyncio.create_task(srv._follow_export("1-1", "d", "0", tmp_path, [], {"record": "export"}))
+    assert await asyncio.to_thread(waiting.wait, 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.5)  # a record still waiting would be written now
+    assert written == ["export", "end"] if held == "export" else written == ["export", "file", "end"]

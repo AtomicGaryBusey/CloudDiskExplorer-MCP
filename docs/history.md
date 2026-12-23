@@ -6385,3 +6385,8 @@ export roots) brought up to date.
   cdexp_export_range or cdexp_carve had just made, its open descriptor was never closed: on Windows the folder could not be
   renamed or deleted until the server ended. Tested on every platform.
   1 mutant, killed.
+- **A cancelled export's end record comes last (2026-12-23, the review of the bullets above).** The provenance follower
+  appended in a thread that a cancellation (the server stopping) left running, and wrote the end record beside it. An
+  append can now wait 2 seconds for a reader, so `end` could land before the `export` or `file` record that waited. The
+  follower lets an append finish first (`_to_end`), as the range export does. Tested on every platform.
+  2 mutants, both killed.
