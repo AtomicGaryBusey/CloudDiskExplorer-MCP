@@ -20455,7 +20455,12 @@ def _new_folder(base: Path, folder: str, disk: str, volume: str,
     made = _make_folder(base, folder, disk, volume, make)
     # Security review H2/H3: the folder made, and any folders the agent's path names above it, private like the root.
     target = made[0] if isinstance(made, tuple) else made
-    export._private(base, [str(Path(target).relative_to(base))])
+    try:
+        export._private(base, [str(Path(target).relative_to(base))])
+    except BaseException:
+        if isinstance(made, tuple):  # open_folder's descriptor or handle: held on Windows, the folder stays locked
+            export.close_dir(made[1])
+        raise
     return made
 
 

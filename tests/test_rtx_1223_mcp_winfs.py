@@ -263,3 +263,23 @@ def test_a_synced_folder_named_another_way_is_still_seen(tmp_path, monkeypatch, 
     for folder, service in ((synced / "exports", "OneDrive"), (tmp_path, None)):
         monkeypatch.setenv(export.ROOT_ENV, _long(folder) if extended_root else str(folder))
         assert export.cloud_synced(export.root()) == service
+
+
+# -- a refused new folder is let go of (every platform) --------------------------------------------------------------
+
+def test_a_new_folder_refused_after_it_is_made_is_not_kept_open(tmp_path, monkeypatch):
+    import clouddiskexplorer_mcp.server as srv
+    made = []
+
+    def make(base, name):
+        made.append(export.open_folder(base, name))
+        return made[-1]
+
+    def refuse(root, below=None):
+        raise export.ExportError("not private")
+
+    monkeypatch.setattr(export, "_private", refuse)
+    with pytest.raises(export.ExportError, match="not private"):
+        srv._new_folder(tmp_path.resolve(), "case", "d", "0", make)
+    with pytest.raises(OSError):  # closed already
+        export.close_dir(made[0][1])

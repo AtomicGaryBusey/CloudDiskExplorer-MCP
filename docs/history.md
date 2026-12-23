@@ -6381,3 +6381,7 @@ export roots) brought up to date.
   root with OneDrive's variable as written, so a variable that names the folder through a junction or by its short name, or
   a root given in the extended form, lost the warning. Each place is compared resolved too.
   2 mutants, both killed.
+- **A new folder refused after it is made is let go of (2026-12-23).** Where `_new_folder`'s check refused the folder that
+  cdexp_export_range or cdexp_carve had just made, its open descriptor was never closed: on Windows the folder could not be
+  renamed or deleted until the server ended. Tested on every platform.
+  1 mutant, killed.
