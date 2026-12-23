@@ -487,6 +487,7 @@ It was last checked against cdexp `8302027`.
 | `journal`: `path_before_delete` (where a file was before Windows 10 renamed it into `/$Extend/$Deleted`) and `path_now`; `under` no longer leaves those deletions out | `33f115b2` (features `journal-path-before-delete`, `journal-path-now`) |
 | `journal` and `lnk`: `clock_corrected` (refused without the feature) | `a6da1186` (feature `clock-corrected-journal-lnk`) |
 | `time_estimated` with `clock_corrected`: an estimate beside the recorded time, labelled as one | `a055c3fa` (feature `clock-time-estimated`) |
+| kind `systemd-journal` (the entries of systemd's journal files; `path`, `unit`, `grep`, `after`, `before`, `limit`, `fields`; `listed` false for an entry no list in its file leads to; a Linux triage line) | `01190ed1`, `663d85e5` (feature `systemd-journal`) |
 
 ## Changes that break older callers
 

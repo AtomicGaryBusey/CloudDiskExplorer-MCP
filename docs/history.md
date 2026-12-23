@@ -6063,3 +6063,10 @@ export roots) brought up to date.
     place (_check_booleans) in place of the checks spread over the file; new are journal's summary, index-slack's all and old_pages, collect's
     deleted and streams, and hash of fat-orphans and udf-history. A test reads cdexp's gui/analysis.py for the options it reads so. diff's
     older_first ("likely") and collect's dry_run (only true is offered) keep their own checks.
+- **Kind systemd-journal (cdexp 663d85e5, feature systemd-journal; ZGX, 2026-12-23):** options path, unit, grep, after, before,
+  limit and fields, checked as cdexp checks them; a grep that can backtrack without end is refused, as unified-log's is.
+  since and until are read as after and before (journalctl's names). Default columns leave out the file (some 130
+  characters a row), host, boot_id and fields; message brings listed and note. summary.journal_files (up to 1,000) is cut to
+  20 on the first page. listed false is told as cdexp tells it: why is not known. It is not a flag for that reason. A cost
+  note where the disk is remote and there is no limit. Tests: tests/test_zgx_1223_batch2.py, one on a real job over a journal
+  file cdexp's own maker writes.

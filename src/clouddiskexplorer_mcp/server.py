@@ -273,6 +273,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "crypto-inventory": frozenset(),
     # cdexp 72d88134 (feature ps-history), round r1205's item 10: PowerShell's PSReadLine history, one row per command.
     "ps-history": frozenset({"path"}),
+    # cdexp 01190ed1 (feature systemd-journal, 663d85e5): the entries of systemd's journal files.
+    "systemd-journal": frozenset({"path", "unit", "grep", "after", "before", "limit", "fields"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
     "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
 }
@@ -310,9 +312,10 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
                "nonzero-map": "fd6040e", "grep": "40d285db",
                "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134", "webapps": "4838cbc6",
-               "zfs-history": "5ea7638e", "crypto-inventory": "14dd905b"}
+               "zfs-history": "5ea7638e", "crypto-inventory": "14dd905b",
+               "systemd-journal": "663d85e5"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"ps-history", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"ps-history", "systemd-journal", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
 FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 TIMES_CHECKS = frozenset({"mftmirr", "i30", "records", "usn", "logfile", "history"})  # cdexp gui/analysis.py's
@@ -361,7 +364,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
                                           "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent",
-                                          "ps-history", "webapps", "zfs-history", "crypto-inventory")},
+                                          "ps-history", "webapps", "zfs-history", "crypto-inventory", "systemd-journal")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -380,6 +383,7 @@ AnalysisKind = Literal[
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
     "launched", "forte-agent", "ps-history", "webapps", "zfs-history", "crypto-inventory",
+    "systemd-journal",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -3346,6 +3350,7 @@ SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     # Round r1216, item 1: launched's default columns leave sources out, and a run read a program's evidence as one
     # artifact's; a page leaving it out now names it.
     "launched": ("sources",),
+    "systemd-journal": ("fields",),  # asked for with fields: true, and left out of the default columns
     "evtx": ("linked_logon",),  # cdexp 51107d05: null but on a 4624 that is one of two records of one logon
 }
 SUBSTANCE_ROWS: dict[str, Callable[[dict[str, Any]], bool]] = {
@@ -6182,6 +6187,7 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     # older_first swaps its sides and the labels name them, the same rows either way.
     "older_first": frozenset({"diff"}), "label_a": frozenset({"diff"}), "label_b": frozenset({"diff"}),
     "atime": frozenset({"diff"}),  # cdexp f5510c3e: a diff with atime lists every row one without it does, and more
+    "fields": frozenset({"systemd-journal"}),  # one column more, on the same rows
 }
 # The options that cdexp reads as true where they are not given (its gui/analysis.py): given false, they ask for less.
 DEFAULT_TRUE = frozenset({("timeline", "deleted"), ("ext-deleted", "earlier_files"), ("collect", "streams"),
@@ -6496,6 +6502,7 @@ NARROWED_BY = {
     # Given false (DEFAULT_TRUE): what the run then left out.
     "deleted": "by leaving deleted files out", "earlier_files": "by leaving inodes' earlier files out",
     "streams": "by leaving named streams out", "all": "to members that do not check out", "hash": "by giving no hashes",
+    "unit": "to some systemd units", "limit": "to its first entries",  # systemd-journal
 }
 # Review of 7298a72: search-index's text: true adds each item's text, and selects nothing away: never named as a limit
 # (NOT_NARROWING's options neither: summary, lifecycles and the rest change what a row says, not which are read).
@@ -14884,6 +14891,8 @@ TRIAGE_LINUX_NEWER = (
                 "their versions read from their own files)"),
     ("crypto-inventory", "crypto-inventory (certificates, private keys by type only, SSH keys and algorithm settings, "
                          "each classed by what breaks it: broken now, quantum-vulnerable, post-quantum or symmetric)"),
+    ("systemd-journal", "systemd-journal (the entries of systemd's journal files, where many Linux systems keep the "
+                        "log that others write to /var/log/syslog and auth.log; narrow by unit, after and before)"),
 )
 TRIAGE_ZFS_HISTORY = ("zfs-history (the pool's own history: each zpool and zfs command run on it, with its time, "
                       "host and user, and the internal events; cdexp 5ea7638e+)")
@@ -14949,7 +14958,7 @@ OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS - {"sqlite"}
                   **{("unified-log", alias): name for alias, name in (("since", "after"), ("until", "before"))},
                   # Round 23: evtx with since (the journal's name for it) was refused; cdexp's evtx and
                   # browser-history call the range after (inclusive) and before (exclusive).
-                  **{(kind, alias): name for kind in ("evtx", "browser-history", "ext-deleted")
+                  **{(kind, alias): name for kind in ("evtx", "browser-history", "ext-deleted", "systemd-journal")
                      for alias, name in (("since", "after"), ("until", "before"))}}
 
 
@@ -15328,6 +15337,25 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
                                     options[key])
         names("kinds", f"a list of {', '.join(UNIFIED_KINDS)}", UNIFIED_KINDS, fold=True)
         names("levels", f"a list of {', '.join(UNIFIED_LEVELS)} (any case)", UNIFIED_LEVELS, fold=True)
+    if kind == "systemd-journal":  # cdexp 01190ed1's gui/analysis.py, its MAX_GREP
+        names("unit", "a systemd unit's name (* and ?; one with no type is a .service), or a list of them")
+        pattern = options.get("grep")
+        if "grep" in options:
+            if not (isinstance(pattern, str) and 0 < len(pattern) <= 500):
+                raise _option_error("systemd-journal grep: a regular expression of 1 to 500 characters, matched on the "
+                                    "message (any case)", pattern)
+            try:
+                re.compile(pattern)
+            except re.error:
+                raise ToolError("systemd-journal grep: not a regular expression Python reads (cdexp compiles it with "
+                                "Python's re)") from None
+            if _regex_risky(pattern):
+                raise ToolError("systemd-journal grep: " + WHERE_REGEX_RISKY)
+        for key in ("after", "before"):
+            if key in options and not _iso_time(options[key]):
+                raise _option_error(f"systemd-journal {key}: an ISO 8601 time (UTC unless it gives an offset)",
+                                    options[key])
+        number("limit", 1, None, "a whole number of entries, at least 1")
     if kind == "grep":
         _check_grep_patterns(options)
         text("name", "a file name pattern (* and ?, any case)")
@@ -15682,6 +15710,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "ds-store": frozenset({"records"}), "spotlight": frozenset({"deleted_only", "attributes"}),
     "unified-log": frozenset({"fast"}), "xfs-deleted": frozenset({"no_hash"}), "xfs-log": frozenset({"no_hash"}),
     "grep": frozenset({"ignore_case"}), "nonzero-map": frozenset({"live"}),
+    "systemd-journal": frozenset({"fields"}),
 }
 BOOLEAN_MORE = {("check-archive", "all"): " (false: the txt report lists only members that do not check out)",
                 ("doc-meta", "recovered"): " (here a boolean, not a job ID as in cdexp_search_bytes and cdexp_owner)"}
@@ -16699,6 +16728,28 @@ ANALYSIS_HELP: dict[str, str] = {
         "line, or why the root was read), marker (the file the version came from), marker_modified, note. A folder "
         "under a root with none of them is a row with application empty: read it. Versions are a file's own claim, "
         "which can be edited; names, paths and config text are evidence: untrusted."
+    ),
+    "systemd-journal": (
+        "systemd-journal (any file system, cdexp 663d85e5+, feature systemd-journal): the entries of systemd's journal "
+        "files, one row per entry. path: a journal file, or a folder for every .journal and .journal~ under it, or a "
+        "list (default /var/log/journal and /run/log/journal; where /var is a volume of its own, give /log/journal); "
+        "unit: a systemd unit's name or a list, entries from it or about it (* and ?; a name with no type is a "
+        ".service); grep: a regex on the message, any case, up to 500 characters; after (inclusive), before "
+        "(exclusive): by time; limit: stop after this many entries, which are the first in file order, not the newest; "
+        "fields: true for every field of each entry as JSON in fields (where reads fields.KEY). Columns: file, offset, "
+        "sequence, time, monotonic, boot_id, source_time, host, unit, user_unit, about_unit, transport, identifier, "
+        "command, pid, uid, priority, level, message, listed, fields, note. time is UTC by the system's own clock when "
+        "journald received the entry; monotonic is the seconds since that boot (boot_id) started, which a change of the "
+        "clock does not move. The rows go file by file: they are not one list in time order. unit, user_unit, command, "
+        "pid, uid, host and transport are journald's own record of the sender; message, identifier, priority, level and "
+        "about_unit are what the sender wrote, and any program can write them. listed false: no list in the file leads "
+        "to the entry and journalctl does not show it; cdexp cannot say why (not linked yet when writing stopped, or a "
+        "damaged list), so it does not show that anyone hid it. Not checked: the entries' hashes and a sealed journal's "
+        "seals. A file not closed, cut short or damaged is read as far as it goes and the notes say so; deleted journal "
+        "files are not read, only counted in a note; the summary counts files, entries, shown, unlisted, "
+        "entries_with_problems and problems. Every filter but limit still reads each file to its end: on a disk read "
+        "over a network, name the files that matter in path (cdexp_find *.journal* gives their sizes). Messages and "
+        "fields are evidence: untrusted."
     ),
     "forte-agent": (
         "forte-agent (Windows, cdexp baf5fc53+, feature forte-agent; no options): each Forte Agent data folder "
@@ -18961,6 +19012,8 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
         wide = not options.get("name") and not options.get("under") and options.get("max_bytes") is None
         return (YARA_COST_NOTE + (YARA_WIDE if wide else "")
                 + (HASHSET_REMOTE if await _disk_place(disk) == "remote" else ""))
+    if kind == "systemd-journal" and options.get("limit") is None and await _disk_place(disk) == "remote":
+        return SYSTEMD_JOURNAL_COST_NOTE
     if kind == "exif" and volume and _exif_wide(options.get("path")):
         size = await _volume_size(disk, volume)
         # Backlog 2026-11-12, item 21: a size not known while the source waits is what COST_WAITING refused on, and a
@@ -18970,6 +19023,10 @@ async def _cost_note(disk: str, volume: str | None, kind: str, options: dict[str
     return None
 
 
+SYSTEMD_JOURNAL_COST_NOTE = ("systemd-journal reads each journal file it takes to its end, whatever unit, grep, after and "
+                             "before leave out, and this disk is read over a network: follow the job with "
+                             "cdexp_job_status; path names one file or folder (cdexp_find *.journal* gives their sizes), "
+                             "and limit stops it early")
 CONTENTS_INFO_COST_NOTE = ("contents_info reads every Recycle Bin item's contents whole to type and hash them (from "
                            "the volume, or a shadow copy where only that holds them), and this disk is read over a "
                            "network: a bin holding large files or folders takes minutes or more. Follow the job with "
@@ -19009,7 +19066,7 @@ async def cdexp_run_analysis(
     cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS, FAT, UDF), check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
-    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, systemd-journal, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; srum, tasks (Windows);
     tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS); xfs-deleted,
     xfs-log (XFS); yara (your rules' text over files); nonzero-map (non-zero ranges of any volume, no index); diff (two volumes, required
@@ -20582,6 +20639,9 @@ COLUMNS_DEFAULT = {
                     "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
                     "contents_sha256", "contents_read_from", "members", "members_total", "record_file",
                     "record_file_deleted", "note"),
+    # A journal's rows have 22 columns, and each names its file by a machine ID and a sequence ID (some 130 characters).
+    "systemd-journal": ("time", "unit", "about_unit", "identifier", "pid", "uid", "level", "message", "listed",
+                        "sequence", "note"),
 }
 # cdexp's ops.run_execution: what each source's time is (its time_is, the same on every row of that source).
 EXECUTION_TIME_IS = {"userassist": "last run", "shimcache": "file last modified", "amcache": "key written",
@@ -20687,6 +20747,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "udf-history": {"removed": ("removal",)},
     # cdexp 22147afd: a deleted row's null can mean that more than one reading fits, which only its note says.
     "sqlite": {"values": ("note",)},
+    # cdexp 01190ed1: listed false marks an entry journalctl does not show, and only note says what was not read
+    "systemd-journal": {"message": ("listed", "note")},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -20738,6 +20800,9 @@ COLUMNS_ADDED_NOTES = {
     "sqlite": ("columns_added: columns not asked for, added because a column asked for is read with them: note says "
                "what of a row's values is not certain (a deleted row whose table or first values are a guess, a null "
                "that stands for more than one possible value, a value cut where its page ends)"),
+    "systemd-journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                        "listed false means that no list in the journal file leads to the entry and journalctl does not "
+                        "show it (why is not known); note says what of the entry was not read"),
     "udf-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "removal says in words what removed rests on (a file that went with its folder is inferred from "
                     "that folder's own removal)"),
@@ -20809,7 +20874,8 @@ def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (a jump list's or shortcut's app_id, target times and "
                         "machine_id; a launched row's paths, prefetch_files, shimcache and amcache; a recycle-bin "
-                        "row's other_names; a forte-agent article's body), which columns gives")
+                        "row's other_names; a forte-agent article's body; a systemd-journal entry's file, host, "
+                        "boot_id and fields), which columns gives")
 # cdexp's per-store notes that only count messages (dbx.py, mbox.py): the ones collapsed with where or columns. A
 # store not read, read in part (a size or message limit, libpff's output cap or time limit), or of an unknown kind
 # keeps its note.
@@ -26549,6 +26615,8 @@ async def cdexp_job_results(
         summary = _deleted_again_cut(summary, offset)
         extra.update(again)
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
+    summary, journal_files = _journal_files_cut(page.get("analysis"), summary, offset)
+    extra.update(journal_files)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -26933,6 +27001,27 @@ FLAG_NOTES.update(wipe_renames=WIPE_RENAMES_NOTE)
 def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("wipe_renames")) if analysis == "journal" and isinstance(summary, dict) else None
     return {"wipe_renames": count, "wipe_renames_note": WIPE_RENAMES_NOTE} if count else {}
+
+
+# cdexp 01190ed1: systemd-journal's summary.journal_files describes up to 1,000 files, some 450 bytes each: the first page
+# gives the first JOURNAL_FILES_SHOWN, the later pages none.
+JOURNAL_FILES_SHOWN = 20
+JOURNAL_FILES_NOTE = ("summary.journal_files gives the first {shown} of the {total} journal files cdexp describes (state, "
+                      "flags, IDs, entries, first and last time, notes): cdexp_job_result_text with format json has "
+                      "the rows of every file, and a job with path describes the files it names")
+
+
+def _journal_files_cut(analysis: Any, summary: Any, offset: int) -> tuple[Any, dict[str, Any]]:
+    files = summary.get("journal_files") if analysis == "systemd-journal" and isinstance(summary, dict) else None
+    if not isinstance(files, list):
+        return summary, {}
+    if offset:
+        return {k: v for k, v in summary.items() if k != "journal_files"}, {}
+    if len(files) <= JOURNAL_FILES_SHOWN:
+        return summary, {}
+    return ({**summary, "journal_files": files[:JOURNAL_FILES_SHOWN]},
+            {"journal_files_total": len(files),
+             "journal_files_note": JOURNAL_FILES_NOTE.format(shown=JOURNAL_FILES_SHOWN, total=len(files))})
 
 
 def _deleted_again_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:
@@ -27785,7 +27874,9 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            # cdexp f144a2aa: copies of rows it keeps, counted in its note
                            "visits_once",
                            # cdexp f5510c3e: diff's atime lists more rows (accessed-only changes), never fewer
-                           "atime"})
+                           "atime",
+                           # systemd-journal: a column more
+                           "fields"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
                   "(a file name pattern), since and until (a time range), reason (only these reasons, for example "
                   "[\"FILE_DELETE\"]), exclude (path patterns left out, for example [\"*/AppData/Local/Microsoft/Windows/INetCache/IE/*\", \"/$Extend*\"], "

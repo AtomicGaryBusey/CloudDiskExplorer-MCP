@@ -16,7 +16,7 @@ from conftest import CDEXP_SRC
 
 # API option -> this server's name for it. xfs-deleted and xfs-log take no_hash under its own name.
 RENAMED = {"no_hash": "hash", "no_deleted": "deleted", "no_streams": "streams", "target": "targets", "names": "name",
-           "list_only": "list", "no_earlier_files": "earlier_files", "uids": "uid"}
+           "list_only": "list", "no_earlier_files": "earlier_files", "uids": "uid", "units": "unit"}
 # Read by cdexp's _options without being a KINDS default.
 EXTRA = {"diff": {"other_disk", "other_volume", "root_a", "root_b"}, "mail-diff": {"other_disk", "other_volume"},
          "collect": {"max_size"}}

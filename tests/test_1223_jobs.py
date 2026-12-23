@@ -75,6 +75,7 @@ NOT_COVERING = {
     "grep": {"text", "hex", "regex", "ignore_case", "name", "under", "exclude", "deleted", "max_size", "max_bytes",
              "max_file_hits", "max_hits"},
     "launched": set(), "forte-agent": set(), "webapps": set(), "zfs-history": set(), "crypto-inventory": set(),
+    "systemd-journal": {"path", "unit", "grep", "after", "before", "limit"},
     "ps-history": {"path"}, "nonzero-map": {"start", "min_run", "granularity", "max_runs", "live"},
 }
 
