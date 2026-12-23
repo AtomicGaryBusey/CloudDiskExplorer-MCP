@@ -16,3 +16,9 @@ def test_a_document_with_no_preview_says_why_in_its_note():
     # cdexp's doc-meta rows have no text_note: what its readers put there is added to the note column
     assert "text_note" not in srv.ANALYSIS_HELP["doc-meta"]
     assert "the row's note says why a document gives none" in srv.ANALYSIS_HELP["doc-meta"]
+
+
+def test_ext_journals_block_types_are_spelled_as_cdexp_writes_them():
+    text = srv.ANALYSIS_HELP["ext-journal"]
+    assert "group descriptors, block bitmap, inode bitmap" in text and "rows of block_type revoked" in text
+    assert "GDT" not in text and "bitmaps" not in text

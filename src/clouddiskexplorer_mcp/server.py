@@ -16055,10 +16055,11 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "ext-journal": (
         'ext-journal (ext only, cdexp a91f4c8+): one row per block in the jbd2 journal: the transaction\'s sequence, '
-        'committed time and state (intact, or why not; in the log or checkpointed), block, block_type (inode table, '
-        'directory, bitmaps, superblock, GDT, other), group; for inode-table blocks `changes` (each inode\'s copy '
+        'committed time and state (intact, or why not; in the log or checkpointed), block, block_type (superblock, '
+        'group descriptors, block bitmap, inode bitmap, inode table, directory, other (data, indirect block or '
+        'unrecognised)), group; for inode-table blocks `changes` (each inode\'s copy '
         'against the inode now, extents too); for directory blocks `entries` (deleted ones in rec_len slack too); '
-        'revoked. What the volume looked like in its last minutes of writes: names of files since deleted, earlier '
+        'revoked blocks are rows of block_type revoked. What the volume looked like in its last minutes of writes: names of files since deleted, earlier '
         'sizes and extents. No options.'
     ),
     "zipscan": (

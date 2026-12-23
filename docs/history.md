@@ -5895,3 +5895,7 @@ export roots) brought up to date.
 - **doc-meta's help named a column that does not exist (2026-12-23):** "text_note says why a document gives none". cdexp's
   readers set text_note and run_doc_meta adds it to the row's note; no row has a text_note field. The help says the note.
   Text only; one test.
+- **ext-journal's block_type values were misspelled (2026-12-23):** the help gave "bitmaps" and "GDT", and listed "revoked"
+  as if a column; cdexp writes "block bitmap", "inode bitmap", "group descriptors" and "other (data, indirect block or
+  unrecognised)", and a revoked block is a row of block_type revoked. A where on the old names matched nothing. Text only;
+  one test.
