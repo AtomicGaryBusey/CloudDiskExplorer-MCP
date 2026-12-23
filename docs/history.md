@@ -5890,3 +5890,5 @@ export roots) brought up to date.
   mutants, all killed. Measured and sound without a change: a real timeline job of 1,001,003 rows (any page 0.01 s, a where call
   0.5 to 0.8 s, the whole job by next_rows_from 21 calls and 9.8 s, server peak 146 MB).
 - **Each folder below the export root gets the root's file-system check (ZGX, 2026-12-23)**, by descriptor; tests/test_zgx_1223_folders.py.
+- **The help of fat-orphans and udf-history said "No options" (2026-12-23, help checked against cdexp):** both take hash,
+  offered since the kinds were added (cdexp's no_hash). Their help names it. Text only; one test.

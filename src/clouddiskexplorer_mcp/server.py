@@ -16337,7 +16337,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'cdexp_export_range with volume set to this volume, offset data_offset and length size (data_offset counts '
         "from the volume's start: pass the volume, never add the partition's offset yourself), only when contents is "
         '"contiguous and free" (and even then the run is an assumption). Check types with cdexp_file_types (items '
-        'of offset data_offset, length size and name). No options.'
+        'of offset data_offset, length size and name). hash: bool (default true; false skips sha256).'
     ),
     "udf-history": (
         'udf-history (UDF, cdexp 1cd8cf0+): files and folders the current tree no longer reaches (deleted, or in an '
@@ -16346,8 +16346,8 @@ ANALYSIS_HELP: dict[str, str] = {
         '("OFFSET+LENGTH;..." volume byte ranges: pass the string as it is as `runs` to cdexp_hash_range or '
         'cdexp_export_range, with the same volume, to hash or export the file whole; data_runs can total more than '
         "size, and cdexp's sha256 covers size bytes, so shorten the last run to compare), times, sha256. Check types "
-        "with cdexp_file_types (offset: the first run's OFFSET, with the same volume). No options "
-        "(cdexp's extract writes outside the export root). A folder's row has inside (cdexp 3263a32+): how many "
+        "with cdexp_file_types (offset: the first run's OFFSET, with the same volume). hash: bool "
+        "(default true; false skips sha256). cdexp's extract is not offered (it writes outside the export root). A folder's row has inside (cdexp 3263a32+): how many "
         "files (and how many with data recorded) and folders were found under it, and the path prefix of their rows, "
         "or nothing under it found."
     ),
