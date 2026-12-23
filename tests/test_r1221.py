@@ -3750,7 +3750,7 @@ def _recovering(monkeypatch, headers, features=("deleted-clusters-in-use",)):
 
 
 RECOVERY_READS = [("cdexp_read_file", {"path": "/a"}), ("cdexp_read_files", {"paths": ["/a", "/b"]}),
-         ("cdexp_hash_files", {"paths": ["/a", "/b"]})]
+         ("cdexp_hash_files", {"paths": ["/a", "/b"]}), ("cdexp_file_types", {"items": [{"path": "/a"}, {"path": "/b"}]})]
 
 
 @pytest.mark.parametrize("tool,args", RECOVERY_READS)
@@ -3758,7 +3758,7 @@ async def test_the_bytes_and_the_hash_of_a_deleted_file_say_it(call, monkeypatch
     asked = _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"})
     out = await call(tool, disk="pc", volume="1", **args)
     assert set(asked) == {True} and out["recovery_note"] == srv.RECOVERY_NOTE
-    assert [i["recovery"] for i in out.get("items", [out])] == [CLUSTERS_USED] * len(args.get("paths", [1]))
+    assert [i["recovery"] for i in out.get("items", [out])] == [CLUSTERS_USED] * len(args.get("paths") or args.get("items") or [1])
     _recovering(monkeypatch, {})  # a live file
     out = await call(tool, disk="pc", volume="1", **args)
     assert "recovery_note" not in out and "'recovery'" not in str(out)
@@ -3875,3 +3875,14 @@ async def test_a_real_export_of_a_deleted_file_carries_its_clusters(call, tmp_pa
     logs = [p for p in root.rglob("cdexp-mcp-provenance.jsonl") if ".cdexp-mcp" not in p.parts]
     record = next(r for r in map(json.loads, logs[0].read_text().splitlines()) if r["record"] == "file")
     assert record["recovery"]["clusters"] > 0 and record["recovery"]["in_use_now"] == 0
+
+
+async def test_a_raw_items_type_has_no_recovery(call, monkeypatch):
+    _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"})
+
+    async def raw(*_a):
+        yield b"%PDF-1.4"
+
+    monkeypatch.setattr(srv, "_raw_chunks", raw)
+    out = await call("cdexp_file_types", disk="pc", volume="1", items=[{"offset": "0", "length": 8}, {"path": "/a"}])
+    assert ["recovery" in i for i in out["items"]] == [False, True]

@@ -7574,7 +7574,7 @@ LINK_CUT_SAID = "link_cut: cdexp says the target is longer than the 4,000 charac
 RECOVERY_FEATURE = "deleted-clusters-in-use"
 RECOVERY_VALUE = re.compile(r"([0-9]{1,15}) ([0-9]{1,15})")
 RECOVERY_NOTE = ("recovery: this is a deleted file, read from the clusters it had. in_use_now counts those that another file "
-                 "uses now: what is read there, with any hash over it or match in it, is that file's, never this one's. 0: all are free now, so "
+                 "uses now: what is read there, with any hash, match or type taken from it, is that file's, never this one's. 0: all are free now, so "
                  "the contents are most likely still its own, not proven: a cluster can have been used again and freed. null: "
                  "not known. Say so with anything you report from its contents")
 
@@ -9135,6 +9135,7 @@ async def cdexp_file_types(
     typed = any(i.path is not None for i in items) and "file-types" in (await _features() or [])
     deadline, timed_out = time.monotonic() + max_seconds, False  # backlog item 28: raw items' reads are bounded
     links: dict[str, str] = {}  # _item_error's
+    recovers = any(i.path is not None for i in items) and await _declared(RECOVERY_FEATURE)
     for item in items:
         if item.path is None and time.monotonic() >= deadline:
             timed_out = True
@@ -9146,6 +9147,7 @@ async def cdexp_file_types(
                      **({"length": item.length} if item.length is not None else {}),
                      **({"volume": item.volume} if item.volume is not None else {})}
         cut: dict[str, Any] = {}
+        told: dict[str, str] = {}
         try:
             cdexp_says: dict[str, Any] | None = None
             if item.path is not None:
@@ -9162,7 +9164,8 @@ async def cdexp_file_types(
                 ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
                 # Backlog item 45: read on from a cut within the call's max_seconds; still cut, an error, never a
                 # type from part of what the signatures asked for.
-                stream = _download_resumed(disk, volume, body, ticket, deadline, cut, _resumable_for(body))
+                stream = _download_resumed(disk, volume, body, ticket, deadline, cut, _resumable_for(body),
+                                           headers=told if recovers else None)
             else:
                 stream = _raw_chunks(disk, volume if item.volume is None else item.volume, given["offset"],
                                      min(item.length or filetypes.OLE_LIMIT, filetypes.OLE_LIMIT))
@@ -9191,6 +9194,7 @@ async def cdexp_file_types(
                     # Round 23 (asked since round 22): one verdict to read, rather than two that look at odds.
                     entry["verdict"] = {"by": "cdexp", "file_type": cdexp_says["file_type"],
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
+            entry.update(_recovery(told))  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
         except ToolError as exc:

@@ -5812,3 +5812,12 @@ export roots) brought up to date.
     got a case): each file record of an export, and its item in the summary, carries `recovery` from the manifest's clusters and
     clusters_in_use, and the summary counts deleted_reused and deleted_unknown. cdexp's session measured it: of 400 deleted
     files with a size on a Windows 10 image, 314 had every cluster in use again; on a Windows 7 image, 28 of 887.
+  - And for a type (2026-12-23; 3 mutants, all killed): cdexp_file_types gives `recovery` on a path item, since a later file's
+    bytes under a deleted file's name read as a disguised file. Not done: find's and ls's type_mismatch on a deleted row
+    (cdexp's column; their rows carry ntfs_recovery only where cdexp gives it).
+- **cdexp's sqlite named the wrong table (fixed in b63cdeb0; checked here 2026-12-23):** a row went to the first table whose
+  columns it fitted, in every earlier cdexp. Of 5,364 analysis calls in the kept transcripts 13 ran sqlite. Five calls' results were
+  looked at: four gave no rows, and the fifth's 4 rows (two tables asked for, r1218-2 case 4) are the same with ff8e8eb4 and
+  b63cdeb0, though without its table filter 12 of 35 rows changed. google-drive, a scored case, gave identical rows with
+  both (49 and 47, two volumes, one run's caches copied). Not checked: the other 8 calls, and packages. No text of ours matched
+  what changed.
