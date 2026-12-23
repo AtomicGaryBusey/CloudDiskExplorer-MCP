@@ -84,3 +84,9 @@ async def test_a_sample_of_a_large_remote_image_is_gated_by_its_share(monkeypatc
     assert await srv._too_costly("pc", None, "check-image", {"sample": "0.5"}) is None
     large = await srv._too_costly("pc", None, "check-image", {"sample": 50})
     assert "sample of 50%" in large and "verifies the whole image" not in large
+
+
+def test_packages_help_says_states_are_per_architecture_and_reads_dpkgs_updates():
+    text = srv.ANALYSIS_HELP["packages"]
+    assert "packages-per-arch" in text and "installed_now is that of the package and architecture" in text
+    assert "packages-dpkg-updates" in text and "/var/lib/dpkg/updates" in text

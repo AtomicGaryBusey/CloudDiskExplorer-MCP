@@ -33,6 +33,7 @@ OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "res
 # Names and features a kind's help gives that only a cdexp with this commit has.
 NEWER_NAMES = {("mail", "mime_parts"): "66a77d68"}
 NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-categories-windows"): "63080341",
+                  ("packages", "packages-per-arch"): "25b6c6ab", ("packages", "packages-dpkg-updates"): "25b6c6ab",
                   ("check-image", "check-image-sample"): "b41819e0"}
 # Offered and not named by its kind's help: evtx's help is held under 1,300 characters.
 UNNAMED = {"evtx": {"clock_corrected", "events"}}

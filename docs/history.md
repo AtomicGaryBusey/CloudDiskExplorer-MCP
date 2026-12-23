@@ -6105,3 +6105,4 @@ export roots) brought up to date.
   check-image-sample (an older cdexp ignores them and hashes the whole image). A sample's job says it is no verification:
   cdexp's verified false had carried the whole check's note, "a chunk was damaged, a table was repaired, ...". Over a
   network the cost gate counts the share, six times over for cdexp's page reads (its own measure: 1% fetched 5.6 times).
+- **packages' states per architecture and dpkg's unfinished updates, said (2026-12-23, cdexp 7821d9de, 0db0aab6):**\n  help only; both are cdexp's own rows and notes.

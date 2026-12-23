@@ -29460,6 +29460,11 @@ _help_more("check-image", (  # cdexp a994f1fc
     "hashes; not AFF). A sample is never verified: no whole-image hash is computed, even at 100, and image_verified is "
     "false. seed: the number a sample's summary gives, to read the same chunks again. resume: true continues an "
     "interrupted sample of the same share on the unchanged image. seed and resume go with sample."), drop="No options.")
+_help_more("packages", (  # cdexp 7821d9de, 0db0aab6
+    "With packages-per-arch (cdexp 25b6c6ab+) installed_now is that of the package and architecture (before it, one state "
+    "for a name, the last read), and a package with triggers still to run is installed. With packages-dpkg-updates "
+    "(cdexp 25b6c6ab+) the changes an interrupted dpkg left in /var/lib/dpkg/updates are read over status, as dpkg "
+    "does: such a row's source names the file and its note what status says."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 
