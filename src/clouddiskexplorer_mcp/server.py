@@ -12561,6 +12561,29 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
             found[largest] = {"oversized": TRIM_NOTES["oversized"]}
 
 
+# cdexp c79320b4 (feature system-uninstall-command): each program's UninstallString and DisplayIcon as written. A list too
+# long for the page is halved, so on a full desktop two more texts a program would cost half the programs: on a page
+# that does not fit, these two go first, and the note says where they are.
+PROGRAM_COMMANDS = ("uninstall_command", "display_icon")
+PROGRAM_COMMANDS_NOTE = ("each program's uninstall_command and display_icon were left out so that more programs fit this "
+                         "page: they are its Uninstall key's UninstallString and DisplayIcon (cdexp_registry on the "
+                         "program's key, under the SOFTWARE hive)")
+
+
+def _lighter_programs(data: dict[str, Any], budget: int) -> None:
+    """Over budget, the programs without PROGRAM_COMMANDS, and the note where one was left out."""
+    if _size(data) <= budget:
+        return
+    left = False
+    for finding in data.get("found") or []:
+        programs = finding.get("programs") if isinstance(finding, dict) else None
+        for program in programs if isinstance(programs, list) else []:
+            for key in PROGRAM_COMMANDS if isinstance(program, dict) else ():
+                left = program.pop(key, None) is not None or left
+    if left:
+        data["program_commands_note"] = PROGRAM_COMMANDS_NOTE
+
+
 async def _windows_findings(disk: str, volume: str, route: str, times: frozenset[str],
                             lists: tuple[str, ...], since: str = "2f45384",
                             within: dict[str, frozenset[str]] | None = None,
@@ -12717,7 +12740,8 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     system "linux" (linux-system, cdexp 24864031+): release, hostname, zone, kernels, boots from the kernel logs
     (logged: syslog's local time, no year) and install_clues (files' own times, which can be set)."""
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_LISTS, since="e1d0b27",
-                                   within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED})
+                                   within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED},
+                                   before_trim=lambda d: _lighter_programs(d, PAGE_BUDGET - 2000))
     if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
         # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
         sticky = await _sticky_present(disk, volume)
@@ -12747,6 +12771,7 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
                 finding["boots_note"] = BOOTS_NOTE.format(first=BOOTS_EDGE, last=BOOTS_SHOWN - BOOTS_EDGE,
                                                           total=finding["boots_total"])
         if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
+            _lighter_programs(data, PAGE_BUDGET)
             await asyncio.to_thread(_trim_lists, data, SYSTEM_LISTS, PAGE_BUDGET, {"linux": SYSTEM_LINUX_OVERSIZED})
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
         try:
@@ -16472,6 +16497,10 @@ _help_more("launched", (  # cdexp after f5510c3e (r1220 HC r1 item 5)
     "From cdexp after f5510c3e each row's folders counts the folders its program's name was seen in; a row joining "
     "programs of one name from more than one folder is named in a note and summary.joined_folders (counts summed; "
     "per_path splits them)."))
+_help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
+    "uninstall_entry is the program's Uninstall entry (summary.ran_not_installed names programs that ran with none), and uninstall_match how "
+    "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
+    "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference."))
 _help_more("journal", (  # cdexp 697d40ec, 09ddcada, 7d4cb336
     "With ref, summary.ref_records counts own, own_in_journal, children and renames: \"every one is listed\" holds "
     "only where own equals own_in_journal."))

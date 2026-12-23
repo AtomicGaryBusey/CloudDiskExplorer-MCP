@@ -2645,3 +2645,69 @@ async def test_address_reaches_cdexp(call, indexed_ntfs):
     out = await call("cdexp_run_analysis", **args)
     page = await call("cdexp_job_results", job_id=out["job"]["id"])
     assert page["total"] == 0 and page["summary"]["address"]["address"] == "10.0.0.5"  # cdexp's own usual form
+
+
+# -- cdexp c79320b4: a program's uninstall_command and display_icon give way before a program does -----------------------
+
+def _programs(n, commands=True):
+    return [{"name": f"Program {i}", "version": "1.0", "publisher": "P" * 40, "written": None, "wow64": False,
+             "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + "k" * 30,
+             **({"uninstall_command": "C:\\" + "u" * 200, "display_icon": "C:\\" + "i" * 100} if commands else {})}
+            for i in range(n)]
+
+
+async def _system(call, monkeypatch, programs):
+    real = srv.client.get
+
+    async def get(*parts, params=None, **kw):
+        if parts[-1:] == ("system",):
+            return {"found": [{"location": "system", "product": "X", "programs": programs}]}, {}
+        return await real(*parts, params=params, **kw)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_system", disk="fat", volume="0")
+    return out, out["found"][0]
+
+
+async def test_a_long_programs_list_loses_its_commands_first(call, monkeypatch):
+    out, finding = await _system(call, monkeypatch, _programs(70))
+    assert len(finding["programs"]) == 70 and "programs_total" not in finding
+    assert not any(k in p for p in finding["programs"] for k in srv.PROGRAM_COMMANDS)
+    assert out["program_commands_note"] == srv.PROGRAM_COMMANDS_NOTE
+
+
+async def test_a_short_programs_list_keeps_its_commands(call, monkeypatch):
+    out, finding = await _system(call, monkeypatch, _programs(5))
+    assert all(p["uninstall_command"] and p["display_icon"] for p in finding["programs"])
+    assert "program_commands_note" not in out
+
+
+def test_lighter_programs_notes_only_what_it_left_out():
+    data = {"found": [{"programs": _programs(3, commands=False) + ["x"]}, "x", {"programs": None}]}
+    srv._lighter_programs(data, 10)  # an older cdexp gives neither field
+    assert "program_commands_note" not in data
+    none = {"found": [{"programs": [{"name": "a", "uninstall_command": None, "display_icon": None}]}]}
+    srv._lighter_programs(none, 10)
+    assert "program_commands_note" not in none and none["found"][0]["programs"] == [{"name": "a"}]
+    icon = {"found": [{"programs": [{"name": "a", "uninstall_command": None, "display_icon": "i"}]}]}
+    srv._lighter_programs(icon, 10)
+    assert icon["program_commands_note"] == srv.PROGRAM_COMMANDS_NOTE
+    first = {"found": [{"programs": [{"name": "a", "uninstall_command": "u"}, {"name": "b"}]}]}
+    srv._lighter_programs(first, 10)
+    assert "program_commands_note" in first
+
+
+async def test_the_commands_give_way_after_the_offers_too(call, monkeypatch):
+    programs = _programs(60)
+    while srv._size({"found": [{"programs": programs}]}) > srv.PAGE_BUDGET - 6000:
+        programs.pop()
+
+    async def shadows(disk, volume):
+        return {"compare_with": ["x" * 6500]}
+    monkeypatch.setattr(srv, "_system_shadows", shadows)
+    out, finding = await _system(call, monkeypatch, programs)
+    assert len(finding["programs"]) == len(programs) and "programs_total" not in finding
+    assert "program_commands_note" in out and "uninstall_command" not in finding["programs"][0]
+
+
+def test_launcheds_help_says_an_uninstallers_folder_is_an_inference():
+    assert "uninstall_match calls an inference" in srv.ANALYSIS_HELP["launched"]

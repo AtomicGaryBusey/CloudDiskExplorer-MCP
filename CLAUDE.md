@@ -5214,6 +5214,13 @@ before relying on it. When it was created, it matched an independent `ast` count
   feature, checked as cdexp checks it, not with collapse or group (nor are those two offered on such a job's pages); it
   narrows. The help says that the files overlap, so counts are never added. A finished logins job with failed logins names it
   (`address_note`, fixed words). 13 mutants, all killed.
+- **cdexp c79320b4 (r1224's XP asks; after stable-20261222c).** cdexp_system's programs gain uninstall_command and display_icon
+  (feature system-uninstall-command). A programs list too long for a page is halved, so on a page that does not fit these two
+  go first (`_lighter_programs`, before the trim and again after the offers), with PROGRAM_COMMANDS_NOTE. launched's
+  uninstall_match by an uninstaller's folder is an inference: help only. summary.ran_not_installed is shorter on XP and
+  Windows 10 since; no scoring key or script here reads it. 7 mutants, all killed.
+  **The next pair needs cdexp e72249f8 or later:** in c79320b4 an UninstallString or DisplayIcon with a drive letter that only
+  folds to an ASCII one ends launched with an error (crafted evidence could stop the run). c79320b4 is in no named build.
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the
