@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -39,17 +40,33 @@ def find_cdexp() -> str:
     return found
 
 
-def exits_on_stdin_eof(executable: str) -> bool | None:
-    """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later); None where it gave no answer in
-    time, which says nothing of it."""
-    try:
-        usage = subprocess.run([executable, "gui", "--help"], capture_output=True, text=True,
-                               timeout=STARTUP_SECONDS).stdout
-    except subprocess.TimeoutExpired:
-        return None
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return "--exit-on-stdin-eof" in usage
+def exits_on_stdin_eof(executable: str) -> bool:
+    """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later). CdexpStartError where it gave no
+    whole answer, which says nothing of it: taken for an older cdexp, the gui would outlive this process."""
+    # Into a file, not a pipe: behind a wrapper script the timeout ends the wrapper alone, and reading a pipe to its
+    # end then waits, without a limit, for the program behind it (subprocess.run does so on Windows).
+    with tempfile.TemporaryFile() as answer:
+        try:
+            proc = subprocess.Popen([executable, "gui", "--help"], stdin=subprocess.DEVNULL, stdout=answer,
+                                    stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise _cannot_run(executable, exc) from None
+        try:
+            code = proc.wait(timeout=STARTUP_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise CdexpStartError(f"cdexp gui --help did not answer within {STARTUP_SECONDS:.0f} s; the next call "
+                                  "tries again") from None
+        if code:
+            raise CdexpStartError(f"cdexp gui --help exited with status {code}; the next call tries again")
+        answer.seek(0)
+        return b"--exit-on-stdin-eof" in answer.read()
+
+
+def _cannot_run(executable: str, exc: OSError) -> CdexpStartError:
+    # os.access says every file is executable on Windows: only a start finds out.
+    return CdexpStartError(f"the system cannot run {executable}: {exc.strerror or type(exc).__name__}")
 
 
 class CdexpServer:
@@ -99,9 +116,6 @@ class CdexpServer:
         executable = self._executable or find_cdexp()
         if self._watches_parent is None:
             self._watches_parent = exits_on_stdin_eof(executable)
-            if self._watches_parent is None:  # never taken for an older cdexp: that one would outlive this process
-                raise CdexpStartError(f"cdexp gui --help did not answer within {STARTUP_SECONDS:.0f} s; the next call "
-                                      "tries again")
         # With --exit-on-stdin-eof, cdexp's stdin is a pipe whose write end only this process holds and never
         # writes to: when this process ends, however it ends (SIGKILL included), the pipe closes and cdexp
         # stops and cleans up. Older cdexp has no such option; signals and the lifespan then stop it.
@@ -122,9 +136,8 @@ class CdexpServer:
                 errors="replace",
                 env=self._env,
             )
-        except OSError as exc:  # os.access says every file is executable on Windows: only the start finds out
-            raise CdexpStartError(f"the system cannot run {executable}: {exc.strerror or type(exc).__name__}"
-                                  ) from None
+        except OSError as exc:
+            raise _cannot_run(executable, exc) from None
         lines: queue.Queue[str | None] = queue.Queue()
         started = threading.Event()
 

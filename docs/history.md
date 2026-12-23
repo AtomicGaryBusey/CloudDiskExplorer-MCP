@@ -6297,3 +6297,8 @@ export roots) brought up to date.
   job, 0 rows and no word of it. main() now starts the count at a random number from 1000 to 999999 (IDs look like 48213-3), so an
   old ID is refused as an earlier cdexp gui's. What was run before a server's restart is not known to the next one: lost_jobs names
   only jobs of this server's own.
+- **A cdexp gui --help that fails is no answer either (2026-12-23, review, `tests/test_rtx_1223_mcp-process.py`):** the fix of the
+  slow one left two ways to the same fault. A help that could not run, or that exited with an error (a cdexp being replaced), was
+  still kept as "no --exit-on-stdin-eof" for the session. And on Windows the time limit did not hold behind a .cmd wrapper:
+  subprocess.run ends the wrapper alone and then reads the pipe to its end, which the program behind it holds, with the start's lock
+  taken. The answer goes to a temporary file now, and each such case is a CdexpStartError that the next call tries again.

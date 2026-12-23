@@ -41,6 +41,11 @@ STAND_IN = """import pathlib, sys, time
 here = pathlib.Path(__file__).parent
 (here / "args.txt").write_text(" ".join(sys.argv[1:]))
 if "--help" in sys.argv:
+    slow = here / "slow-help"
+    for _ in range(200 if slow.exists() else 0):  # until the test takes the file away, at most 20 s
+        time.sleep(0.1 if slow.exists() else 0)
+    if (here / "broken-help").exists():
+        sys.exit(3)
     print("--exit-on-stdin-eof")
     sys.exit()
 if not (here / "silent").exists():
@@ -73,22 +78,29 @@ def _comes(path: Path, seconds: float = 15.0) -> bool:
     return path.exists()
 
 
-def test_a_slow_help_does_not_leave_cdexp_without_its_stop_for_good(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fault, says", [("slow-help", "did not answer"), ("broken-help", "exited with status 3"),
+                                         ("no-program", "cannot run")])
+def test_a_help_without_an_answer_does_not_leave_cdexp_without_its_stop_for_good(tmp_path, monkeypatch, fault, says):
     """One `gui --help` past its time was read as "no such option": every cdexp gui of the session then ran without
-    --exit-on-stdin-eof, and outlived a server that was killed."""
-    run, slow = subprocess.run, [True]
-
-    def once_slow(command, **kwargs):
-        if "--help" in command and slow:
-            slow.clear()
-            raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
-        return run(command, **kwargs)
-
-    monkeypatch.setattr(process.subprocess, "run", once_slow)
+    --exit-on-stdin-eof, and outlived a server that was killed. So was one that failed (review: a cdexp being
+    replaced), and the time limit did not hold behind a wrapper on Windows, whose program kept the pipe open."""
     server = process.CdexpServer(executable=_stand_in(tmp_path))
     try:
-        with pytest.raises(process.CdexpStartError, match="did not answer"):
-            server.connection()
+        with monkeypatch.context() as patch:
+            if fault == "slow-help":
+                patch.setattr(process, "STARTUP_SECONDS", 1.0)
+            if fault == "no-program":
+                def refused(*_args, **_kwargs):
+                    raise PermissionError(13, "Permission denied")
+
+                patch.setattr(process.subprocess, "Popen", refused)
+            else:
+                (tmp_path / fault).write_text("")
+            began = time.monotonic()
+            with pytest.raises(process.CdexpStartError, match=says):
+                server.connection()
+            assert time.monotonic() - began < 12
+        (tmp_path / fault).unlink(missing_ok=True)
         server.connection()  # asked again, not remembered as an older cdexp
         assert server.watches_parent
         assert "--exit-on-stdin-eof" in (tmp_path / "args.txt").read_text()
