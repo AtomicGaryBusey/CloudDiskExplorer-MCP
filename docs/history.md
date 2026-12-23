@@ -6111,3 +6111,4 @@ export roots) brought up to date.
 - **evtx's ranges offered (2026-12-23):** cdexp's one row per log from its headers (evtx-ranges), which this server only ran for\n  itself. No filter goes with it, and its rows carry no sort note. evtx's help is full: cdexp_analysis_help gives `more`.
 - **evtx's events and clock_corrected named (2026-12-23):** in cdexp_analysis_help's `more`, its help being at its limit.
 - **text-logs group explained (2026-12-23):** the help named it only as what address does not take.
+- **execution's bam and recentfilecache and browser-history's host, named (2026-12-23):** accepted and not said.

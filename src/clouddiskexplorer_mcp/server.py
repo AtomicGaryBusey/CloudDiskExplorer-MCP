@@ -29505,6 +29505,10 @@ _help_more("text-logs", (  # cdexp 7bb51b40
     "last_time, the last; the note, how many processes wrote them (pid then empty) and the ports. For messages each "
     "written by its own process, as sshd's refusals, which collapse cannot fold. Access-log requests and continuation "
     "lines stay rows of their own."))
+_help_more("execution", (
+    "sources also takes bam and recentfilecache (both read by default)."))
+_help_more("browser-history", (
+    "kinds also takes host: Internet Explorer's day records of the sites visited, which are not visits."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 

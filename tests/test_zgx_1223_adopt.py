@@ -144,3 +144,10 @@ def test_evtxs_events_and_clock_corrected_are_named_outside_its_help():
 def test_text_logs_help_says_what_group_does():
     text = srv.ANALYSIS_HELP["text-logs"]
     assert "group: true" in text and "wherever they are in one file" in text
+
+
+def test_every_accepted_source_and_kind_of_these_two_is_named():
+    for kind, values in (("execution", srv.EXECUTION_SOURCES), ("browser-history", srv.BROWSER_KINDS)):
+        assert [v for v in values if v not in srv.ANALYSIS_HELP[kind].replace('":Host:"', "").split("kind are")[0]] == []
+    assert "sources also takes bam and recentfilecache" in srv.ANALYSIS_HELP["execution"]
+    assert "kinds also takes host" in srv.ANALYSIS_HELP["browser-history"]
