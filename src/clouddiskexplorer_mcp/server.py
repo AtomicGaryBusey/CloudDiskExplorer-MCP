@@ -23312,9 +23312,19 @@ NOT_RECOVERED_SHOWN = 20  # runs listed
 NOT_RECOVERED_SECONDS = 20.0
 NOT_RECOVERED_KEPT = 64
 _not_recovered_kept: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
+# Backlog of 2026-12-23 (r1225 DL r2 reran a map from a later offset to see all 33): runs_offset pages the rest. The
+# whole list of a few comparisons is kept, and for each map the jobs of the list its first page showed, so that the
+# pages that follow are of that one list even where another recovery job has finished since.
+NOT_RECOVERED_LISTS_KEPT = 4
+_not_recovered_lists: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
+_not_recovered_shown: dict[str, tuple[str, ...]] = {}
+NOT_RECOVERED_NEWER = ("runs_newer_note: a recovery job of this volume has finished, or gone, since this list was "
+                       "compared. This page goes on in the earlier list; cdexp_job_results without runs_offset compares "
+                       "again, from the first page")
 NOT_RECOVERED_NOTE = ("not_recovered: the bytes of this map's non-zero runs that no row of the recovery jobs in "
                       "compared places a file in (each row's data_map, else its data_runs, else data_offset for size "
-                      "bytes), as volume offsets: bytes in all, runs_count, and the 20 largest runs, largest first (offset, length; "
+                      "bytes), as volume offsets: bytes in all, runs_count, and the runs, largest first, 20 a page "
+                      "(next_runs_offset: cdexp_job_results with that runs_offset lists the next; offset, length; "
                       "first_bytes_type, cdexp's match of a map run's first bytes, where the run listed begins where "
                       "the map's does; else begins_with, this server's own match of its first 4 KB, left out where it "
                       "was not read: what begins there, not what the run is). It "
@@ -23518,6 +23528,7 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             return {}
         kept = _not_recovered_kept.get((map_id, jobs))
         if kept is not None:
+            _shown_list(map_id, jobs)
             await _type_pieces(disk, volume, (kept.get("not_recovered") or {}).get("runs") or [])
             return {**kept, **_signature_search(disk, volume, (kept.get("not_recovered") or {}).get("runs"))}
         deadline = time.monotonic() + NOT_RECOVERED_SECONDS
@@ -23547,17 +23558,22 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
         def compute() -> dict[str, Any]:
             covered = _covered_runs([row for _, rows in recovered for row in rows])
             left = _uncovered(runs, covered)
+            # Round r1220, item 7 (DL 3/3: the first 20 runs were small ones): the largest first.
+            every = [{"offset": s, "length": e - s} for s, e in sorted(left, key=lambda r: (r[0] - r[1], r[0]))]
             found = {"bytes": sum(e - s for s, e in left), "runs_count": len(left),
-                     # Round r1220, item 7 (DL 3/3: the first 20 runs were small ones): the largest first.
-                     "runs": [{"offset": s, "length": e - s}
-                              for s, e in sorted(left, key=lambda r: (r[0] - r[1], r[0]))[:NOT_RECOVERED_SHOWN]],
-                     "map_bytes": sum(e - s for s, e in runs)}
+                     "runs": every[:NOT_RECOVERED_SHOWN], "map_bytes": sum(e - s for s, e in runs)}
             typed = _map_first_bytes(mapped or [])
-            for run in found["runs"]:
+            for run in every:
                 if run["offset"] in typed:  # the run begins where a map run begins: what that run begins with
                     run["first_bytes_type"] = typed[run["offset"]]
             if live is not None:
-                found.update(_not_live(runs, left, live, found["runs"], listed))
+                found.update(_not_live(runs, left, live, every, listed))
+            if len(every) > NOT_RECOVERED_SHOWN:
+                found["next_runs_offset"] = NOT_RECOVERED_SHOWN
+                _not_recovered_lists.pop((map_id, jobs), None)
+                _not_recovered_lists[(map_id, jobs)] = every
+                while len(_not_recovered_lists) > NOT_RECOVERED_LISTS_KEPT:
+                    del _not_recovered_lists[next(iter(_not_recovered_lists))]
             return found
 
         found = await asyncio.to_thread(compute)
@@ -23569,13 +23585,56 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
                 if isinstance(_number(summary.get(key)), int):
                     compared[key] = _number(summary.get(key))
         out = {"not_recovered": {**found, "compared": compared}, "not_recovered_note": NOT_RECOVERED_NOTE}
+        if "next_runs_offset" in found:
+            out["next_runs_call"] = _runs_call(map_id, NOT_RECOVERED_SHOWN)
         if "not_live" in found:
             out["not_live_note"] = NOT_LIVE_NOTE.format(
                 folders=NOT_LIVE_FOLDERS[await _declared(FAT_FOLDERS_FEATURE)])
         _keep_not_recovered((map_id, jobs), out)
+        _shown_list(map_id, jobs)
         return {**out, **_signature_search(disk, volume, found["runs"])}
     except Exception:  # noqa: BLE001 - a pointer only
         return {}
+
+
+def _runs_call(map_id: str, offset: int) -> dict[str, Any]:
+    return {"tool": "cdexp_job_results", "arguments": {"job_id": map_id, "runs_offset": offset}}
+
+
+def _shown_list(map_id: str, jobs: tuple[str, ...]) -> None:
+    _not_recovered_shown.pop(map_id, None)
+    _not_recovered_shown[map_id] = jobs
+    while len(_not_recovered_shown) > NOT_RECOVERED_KEPT:
+        del _not_recovered_shown[next(iter(_not_recovered_shown))]
+
+
+async def _not_recovered_page(job: dict[str, Any], summary: Any, offset: int) -> dict[str, Any]:
+    """not_recovered's runs from `offset` (NOT_RECOVERED_SHOWN of them), of the list the map's first page showed; a list
+    no longer kept is compared again. Where there is no list to page, what _not_recovered says instead."""
+    disk, volume, map_id = job.get("disk"), job.get("volume"), str(job.get("id"))
+    known = await _runs_known()
+    jobs = tuple(sorted(run[0] for run in known if run[5] == "done" and run[1] == disk and run[2] == volume
+                        and run[3] in NOT_RECOVERED_KINDS))
+    key = (map_id, _not_recovered_shown.get(map_id, jobs))
+    if key not in _not_recovered_lists or key not in _not_recovered_kept:
+        _not_recovered_kept.pop((map_id, jobs), None)  # its list has gone: compared again
+        out = await _not_recovered(job, summary)
+        key = (map_id, jobs)
+        if key not in _not_recovered_lists:
+            return out  # fewer runs than one page, or not compared: said there
+    every, first = _not_recovered_lists[key], _not_recovered_kept[key]
+    page = every[offset:offset + NOT_RECOVERED_SHOWN]
+    await _type_pieces(disk, volume, page)
+    end = offset + len(page)
+    found = {k: v for k, v in first["not_recovered"].items() if k not in ("runs", "next_runs_offset")}
+    found.update(runs_offset=offset, runs=page, next_runs_offset=end if end < len(every) else None)
+    out = {"not_recovered": found,
+           **{k: first[k] for k in ("not_recovered_note", "not_live_note") if k in first}}
+    if found["next_runs_offset"] is not None:
+        out["next_runs_call"] = _runs_call(map_id, end)
+    if key[1] != jobs:
+        out["runs_newer_note"] = NOT_RECOVERED_NEWER
+    return out
 
 
 # Backlog item 53 (cdexp 167368b, feature nonzero-live): a map run with live gives each run's live_bytes, how much of
@@ -26284,6 +26343,22 @@ CellChars = Annotated[int, Field(ge=16, le=100_000)]
 CELL_CHARS_COLUMNS_MAX = 64
 
 
+async def _runs_page(job_id: str, offset: int, left: list[str]) -> dict[str, Any]:
+    """cdexp_job_results with runs_offset: a nonzero-map's not_recovered from that run on (backlog of 2026-12-23)."""
+    number = await _job_in(job_id)
+    try:
+        page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": 1})
+    except CdexpApiError as exc:
+        raise ToolError(await _why_no_result(job_id, exc)) from None
+    if page.get("analysis") != "nonzero-map":
+        raise ToolError("runs_offset pages a nonzero-map job's not_recovered only")
+    tagged = f"{await client.generation()}-{number}"
+    place = _runs.get(tagged) or await _job_place(job_id)
+    out = await _not_recovered_page({"id": tagged, "disk": place[0], "volume": place[1]}, page.get("summary"), offset)
+    return {**({"ignored": left} if left else {}), "analysis": "nonzero-map", **out,
+            **({} if out else {"note": "not_recovered is given once a recovery job of this map's volume has finished"})}
+
+
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_job_results(
@@ -26351,6 +26426,9 @@ async def cdexp_job_results(
         "not left out by it): {\"files\": {\"not_contains\": \"\\\\System32\\\\\"}} keeps a prefetch row's files "
         "outside System32; items_left_out counts the items dropped (no regex here). launched's joined paths are read as a list "
         "too"))] = None,
+    runs_offset: Annotated[int, Field(ge=0, description=(
+        "nonzero-map only: instead of rows, not_recovered's runs from this one on (its next_runs_offset), 20 a call"))
+    ] = 0,
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
     columns, total row count and summary (coverage,
@@ -26363,6 +26441,11 @@ async def cdexp_job_results(
     asked = {"where": json.loads(json.dumps(where, default=str)) if where else None,
              "columns": list(columns) if columns else None, "rows_as": rows_as,
              "items": json.loads(json.dumps(items, default=str)) if items else None}
+    if runs_offset:
+        left = [n for n, v in (("offset", offset), ("columns", columns), ("where", where), ("distinct", distinct),
+                               ("rows_from", rows_from), ("count_only", count_only), ("columns_only", columns_only),
+                               ("items", items)) if v]
+        return await _runs_page(job_id, runs_offset, left)
     item_tests = _where_tests(items) if items else None  # checked as where's tests are
     if refused := sorted({key for key, _, _ in _where_regex_tests(item_tests or {})}):
         raise ToolError(ITEMS_REGEX_REFUSED.format(column=refused[0]))
