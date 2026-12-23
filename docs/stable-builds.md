@@ -77,6 +77,36 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261222e: a009571 (named 2026-12-22, tag object 0ff0e18d)
+
+cdexp: `stable-20261222d` (ff8e8eb41415a353b9c74f4bc98d7b082d236907, tag object bd1bfaeb). **Needed for its page cache fixes:** in every earlier pair, two cdexp
+processes on one remote disk with one cache folder could leave zeros in cached pages (since 2026-10-30); on macOS one
+process was enough where an inner image was read beside its remote outer disk; and on Windows a single process could damage
+a cache's last page (since 2026-10-12). This cdexp reads suspect pages of older caches again; an index or a result already
+made from them is not repaired. Every server still running the older pair must be reconnected: an old process can blank
+pages again. It happened in practice: 11 kept evaluation runs held blanked pages, with no index, hash or score found
+changed (`docs/history.md`).
+Since mcp-stable-20261222d also: window_counts (f05ca27); a Mac entry's writer_offsets before its raw utc_offsets
+(6174019); first_offsets with count_only (d6273aa, bb622ee); text-logs' address and logins' address_note (8886b47);
+launched's uninstall fields left out before programs are cut (e878fda); browser-history's url_accounts (bbe1e5e); a page of
+repeated log messages offers the distinct ones (e872835); ext-deleted's deleted_again (2be47e2). uv.lock and pyproject.toml
+unchanged. **Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at a009571, cdexp pinned at ff8e8eb4, its own `--basetemp`) | 1 | 8,165 passed, 0 failed, 39 skipped (exit 0) | 7 min 55 s |
+| Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; HEADs unchanged and both porcelains clean before and after; a new basetemp outside any profile; both commits in the report header) | 1 | 8,117 passed, 0 failed, 87 skipped (the same 15 file and reason keys as cf67206's run), exit 0 | 11 min 3 s |
+
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
+this repository's release/allowed_signers; cdexp-stable at ff8e8eb4 (`pip install --no-deps -e .`, `pip check` clean);
+mcp-stable at a009571 (`uv sync --frozen`), both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings);
+`claude mcp get` Connected on the venv's entry point; server_info cdexp ff8e8eb4 (dirty false) and mcp_server {tag
+mcp-stable-20261222e, commit a009571, dirty false}, carving off. Only this session's own server was stopped (by pid, before
+the swap). Six servers of other sessions (five Claude sessions and one Codex) keep the older server code until each
+reconnects. None had a cdexp process running, and the page cache is cdexp's: one of them that starts cdexp now starts it
+from cdexp-stable, which is the new build. Rollback: mcp-stable-20261222d with stable-20261222c (without the page cache
+fixes).
+
 ### mcp-stable-20261222d: cf67206 (named 2026-12-22, tag object 5f546142)
 
 cdexp: `stable-20261222c` (07931d30e651e2f58b8e93fe5676d8669631e59d, tag object 13c97ab9). Mind the names: this pair is

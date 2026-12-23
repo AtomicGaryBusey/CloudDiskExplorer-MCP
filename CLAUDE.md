@@ -114,13 +114,12 @@ Each has its story in `docs/history.md`.
 - Security and custody policy, secrets, scope and publishing are the owner's decisions, asked by pop-up. Releases, eval
   rounds and which fixes to build are this session's.
 
-**The next pair needs cdexp d2a3813c or later** (the candidate is 5e6647b0). Before it, two cdexp processes on one remote disk
-with one cache folder could leave zeros in cached pages (every system, since 2026-10-30), and Windows could damage a cache's
-last page with a single process (since 2026-10-12); results made so may rest on them. One
-process was enough on macOS where an image inside a remote disk (`inner:`, cdexp_open_inner) was read beside that disk. Each
-evaluation case has a cache of its own and one cdexp gui, so only the USB case, which opens such images, was exposed: 11 of
-its kept runs hold blanked pages, with no scored answer changed (`docs/history.md`, at its end). Until the pair is deployed, keep two processes off one remote
-disk, read no inner image beside its remote outer disk, and keep suspect caches as they are.
+**Pairs before mcp-stable-20261222e can damage the page cache** (fixed in cdexp d2a3813c; that pair has ff8e8eb4). Two cdexp
+processes on one remote disk with one cache folder could leave zeros in cached pages (every system, since 2026-10-30); on
+macOS one process was enough where an image inside a remote disk was read beside that disk; and Windows could damage a
+cache's last page with a single process (since 2026-10-12). The new cdexp repairs pages, not an index or a result made from
+them. 11 kept runs of the USB case hold blanked pages, with no scored answer changed (`docs/history.md`, at its end): keep
+their caches unopened by the new build until cdexp's session has made its test from them.
 
 ## CodeGraph
 
