@@ -118,8 +118,9 @@ Each has its story in `docs/history.md`.
 processes on one remote disk with one cache folder could leave zeros in cached pages (every system, since 2026-10-30); on
 macOS one process was enough where an image inside a remote disk was read beside that disk; and Windows could damage a
 cache's last page with a single process (since 2026-10-12). The new cdexp repairs pages, not an index or a result made from
-them. 11 kept runs of the USB case hold blanked pages, with no scored answer changed (`docs/history.md`, at its end): keep
-their caches unopened by the new build until cdexp's session has made its test from them.
+them. 11 kept runs of the USB case hold blanked pages, with no scored answer changed (`docs/history.md`, at its end;
+`DAMAGED-CACHES.txt` in the evaluation data folder names them). cdexp's session has its test (3ab4e850) and no longer needs
+those caches.
 
 ## CodeGraph
 

@@ -1926,7 +1926,9 @@ async def test_system_offers_launched_on_a_volume_with_many_prefetch_files(call,
         return count
 
     async def findings(*_args, **_kw):
-        return {"_untrusted": "x", "found": [{"product": "p", **finding}, {"error": "unreadable"}]}
+        # cdexp's Windows finding names its SYSTEM hive in `system` (round r1225: it was taken for another system's)
+        return {"_untrusted": "x", "found": [{"product": "p", "system": "/Windows/System32/config/SYSTEM", **finding},
+                                             {"error": "unreadable"}]}
 
     monkeypatch.setattr(srv, "_prefetch_files", files)
     monkeypatch.setattr(srv, "_windows_findings", findings)
@@ -1934,6 +1936,26 @@ async def test_system_offers_launched_on_a_volume_with_many_prefetch_files(call,
     calls = [c for c in out.get("next_calls", []) if c["arguments"]["kind"] == "launched"]
     assert [c["arguments"] for c in calls] == ([{"disk": "pc", "volume": "2", "kind": "launched"}] if offered else [])
     assert bool(asked) is ("launched" in features and not finding)  # one find, only where it could decide something
+
+
+async def test_a_real_windows_finding_can_have_launched_offered(call, monkeypatch):
+    """Round r1225: the offer never came on Windows, as only a made-up finding had been tested."""
+    await call("cdexp_index_volume", disk="winsys", volume="0", wait_seconds=60)
+    real = (await call("cdexp_system", disk="winsys", volume="0"))["found"]
+    assert real and real[0]["system"].lower().endswith("/system")
+
+    async def files(*_args):
+        return srv.PREFETCH_MANY + 1
+
+    async def features():
+        return ["launched"]
+
+    monkeypatch.setattr(srv, "_prefetch_files", files)
+    monkeypatch.setattr(srv, "_features", features)
+    assert await srv._many_prefetch("winsys", "0", real) is True
+    assert await srv._many_prefetch("pc", "2", [{"product": "p"}]) is True  # a finding that names no hive
+    for other in ({"system": "linux"}, {"system": "macos"}, {"system": "/x", "error": "unreadable"}, None):
+        assert await srv._many_prefetch("pc", "2", [other]) is False
 
 
 async def test_a_prefetch_count_that_fails_offers_nothing(monkeypatch):
@@ -2423,8 +2445,49 @@ async def test_a_payload_is_decoded_from_the_row_itself(call, monkeypatch):
     _payload_job(monkeypatch, [{"message": "other"}, {"message": None}, {"message": line}, {"message": line}, "odd"])
     out = await call("cdexp_decode_text", job_id="1-7", column="message", piece=PAYLOAD[40:60], as_="base64")
     assert out["data"] == "system('id'); echo done?>>" * 20 and out["_untrusted"]
-    assert out["encoded"] == {"characters": len(PAYLOAD), "starts": PAYLOAD[:40], "ends": PAYLOAD[-20:]}
+    assert out["encoded"] == {"characters": len(PAYLOAD), "starts": PAYLOAD[:40], "ends": PAYLOAD[-20:],
+                              "after": "&x=1 HTTP/1.", "rows": 2}
     assert out["encoded_note"] == srv.ENCODED_NOTE and "rows_read" not in out
+
+
+@pytest.mark.parametrize("as_,raw", [("base64", b"\xfb\xef\xbe\xff\xff hello world, this is it!"),
+                                     ("base64url", b"\xfb\xef\xbe\xff\xff hello world, this is it!"), ("hex", b"hello world")])
+async def test_one_payload_in_different_wrappers_is_one_payload(call, monkeypatch, as_, raw):
+    """Round r1225 (3 of 3 runs): two requests held one payload, and the piece was refused as naming two."""
+    payload = {"base64": _b64.b64encode(raw), "base64url": _b64.urlsafe_b64encode(raw), "hex": raw.hex().encode()}[as_].decode()
+    quoted = payload
+    for char, code in (("+", "%2B"), ("/", "%2f"), ("-", "%2D"), ("_", "%5f"), ("=", "%3D")):
+        quoted = quoted.replace(char, code)
+    _payload_job(monkeypatch, [{"m": f"a=eval%28base64_decode%28{quoted}%29%29&b=1"}, {"m": f"exec('{payload}') now"}])
+    out = await call("cdexp_decode_text", job_id="1-7", column="m", piece=payload[8:18], as_=as_, encoding="hex")
+    assert out["data"] == raw.hex() and out["encoded"]["rows"] == 2
+    assert out["encoded"]["starts"] == quoted[:40] and out["encoded"]["after"] == "%29%29&b=1"  # as the first row has it
+    # a piece that runs into the wrapper names no payload
+    with pytest.raises(Exception, match="from inside the payload"):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece="28" + quoted[:12], as_=as_)
+
+
+async def test_lenient_takes_a_payload_over_a_full_stop(call, monkeypatch):
+    whole = " ".join(f"word{n}" for n in range(30))
+    payload = _b64.b64encode(whole.encode()).decode()
+    split = payload[:44] + "." + payload[44:]
+    _payload_job(monkeypatch, [{"m": f"x%28{split}%29"}])
+    out = await call("cdexp_decode_text", job_id="1-7", column="m", piece=payload[8:30], as_="base64", lenient=True)
+    assert out["data"] == whole and out["skipped"] == 1 and out["encoded"]["characters"] == len(split)
+    out = await call("cdexp_decode_text", job_id="1-7", column="m", piece=payload[8:30], as_="base64")
+    assert out["data"] == whole[:33] and out["encoded"]["after"] == split[44:56]  # what follows shows that it goes on
+    assert "lenient" in out["encoded_note"]
+
+
+async def test_two_payloads_in_one_cell_are_two(call, monkeypatch):
+    _payload_job(monkeypatch, [{"m": "a=AAAABBBBCCCC&b=AAAABBBBDDDD"}])
+    with pytest.raises(Exception, match="2 different payloads"):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece="AAAABBBB", as_="base64")
+    out = await call("cdexp_decode_text", job_id="1-7", column="m", piece="BBBBDDDD", as_="base64")
+    assert out["encoded"]["characters"] == 12 and "rows" not in out["encoded"]
+    _payload_job(monkeypatch, [{"m": "a%20b%21 one"}, {"m": "a%20b%21 two"}])  # url decodes the cell: the cells differ
+    with pytest.raises(Exception, match="2 different cells"):
+        await call("cdexp_decode_text", job_id="1-7", column="m", piece="a%20b%21", as_="url")
 
 
 async def test_percent_encoded_padding_and_json_keys_are_read(call, monkeypatch):
@@ -2441,7 +2504,7 @@ async def test_percent_encoded_padding_and_json_keys_are_read(call, monkeypatch)
 
 
 @pytest.mark.parametrize("rows,piece,as_,words", [
-    ([{"m": "AAAABBBBCCCC"}, {"m": "AAAABBBBDDDD"}], "AAAABBBB", "base64", "different cells"),
+    ([{"m": "AAAABBBBCCCC"}, {"m": "AAAABBBBDDDD"}], "AAAABBBB", "base64", "different payloads"),
     ([{"m": "AAAABBBBCCCC"}], "aaaabbbb", "base64", "no cell of 'm'"),
     ([{"m": "say AAAA BBBB now"}], "AAAA BBBB", "base64", "does not use"), ([{"n": "AAAABBBB"}], "AAAABBBB", "hex", "no cell")])
 async def test_a_piece_that_does_not_name_one_payload_is_refused(call, monkeypatch, rows, piece, as_, words):

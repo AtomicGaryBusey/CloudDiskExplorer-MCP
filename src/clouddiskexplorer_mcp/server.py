@@ -11949,19 +11949,35 @@ def _decoded(text: str, as_: str, lenient: bool = False) -> tuple[bytes, int]:
 
 # Round r1224, item 9 (Linux r2: a 1.5 KB base64 payload copied by hand from a log row, with a typo): the payload is
 # taken from the job's own cell, found by a short piece of it. The encoded run around the piece is what is decoded.
-ENCODED_RUNS = {"base64": (r"[A-Za-z0-9+/%]", r"(?:=|%3[Dd]){0,2}"), "base64url": (r"[A-Za-z0-9_%-]", r"(?:=|%3[Dd]){0,2}"),
-                "hex": (r"[0-9A-Fa-f]", "")}
-PIECE_MANY = ("{n} different cells of {column} hold this piece: give a longer piece of the one meant (a payload's start is "
-              "often shared; take the piece from further in)")
+# Round r1225 (3 of 3 runs): one payload in two requests was refused as two cells, so payloads are compared, not cells. A
+# %XX that is no letter of the alphabet (%28, a bracket) ends a run: "decode%28" had been joined to the payload after it.
+# name: (a letter as written, a letter as %XX, the padding)
+ENCODED_RUNS = {"base64": ("[A-Za-z0-9+/]", "2[BbFf]", "(?:=|%3[Dd]){0,2}"),
+                "base64url": ("[A-Za-z0-9_-]", "(?:2[Dd]|5[Ff])", "(?:=|%3[Dd]){0,2}"), "hex": ("[0-9A-Fa-f]", "(?!)", "")}
+PIECE_MANY = ("at least 2 different {what} of {column} hold this piece: give a longer piece of the one meant (a payload's "
+              "start is often shared; take the piece from further in)")
+ENCODED_AFTER = 12
 PIECE_ROWS_LEFT = ("rows_read: only the job's first {n} rows were looked through, so a later cell can hold this piece too")
 ENCODED_NOTE = ("encoded: the start and end of the run of characters decoded, taken whole from the cell around the piece: "
                 "check that it starts where the payload does (a path or a name joined to it by a character of the "
-                "alphabet would be in it)")
+                "alphabet would be in it). after: what follows it in the cell. Where the payload goes on past a full stop, "
+                "lenient: true takes it over the stop. rows: how many of the rows read hold this same payload")
 
 
-async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str) -> tuple[str, dict[str, Any]]:
-    """The encoded text around `piece` in the one cell of a done job's column that holds it, and what to say of it."""
-    number, values, at = await _job_in(job_id), {}, 0
+def _encoded_runs(cell: str, piece: str, as_: str, lenient: bool) -> list[re.Match[str]]:
+    """The encoded runs of a cell that hold `piece` (group 1)."""
+    letter, escaped, tail = ENCODED_RUNS[as_]
+    letters = f"(?:{letter}|%{escaped})+"
+    if lenient:
+        letters += rf"(?:\.{letters})*"
+    return [m for m in re.finditer(f"%(?!{escaped})[0-9A-Fa-f]{{2}}|({letters}{tail})", cell) if m[1] and piece in m[1]]
+
+
+async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenient: bool) -> tuple[str, dict[str, Any]]:
+    """The encoded text around `piece` in a done job's column, where one payload alone holds it, and what to say of it."""
+    number, at = await _job_in(job_id), 0
+    values: dict[str, dict[str, Any]] = {}  # by the payload (for url and quoted-printable, the cell): what to say of it
+    outside = False
     deadline, whole = time.monotonic() + JOB_WHERE_SECONDS, False
     # Automated security review of a8e45e5 (HIGH, MEDIUM): the piece was matched before the scrub, and hidden text had an
     # error of its own, so guesses could confirm a hidden source piece by piece; and COLUMN.KEY took the wrong column's rule.
@@ -11980,27 +11996,32 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str) -> tup
             value = _cell(row, column)
             if scrub is not None and parent != column:  # decoded from a JSON cell: its escapes can spell a form anew
                 value = _scrub_decoded(value, lambda text: scrub(text, column=parent))
-            if isinstance(value, str) and piece in value:
-                values.setdefault(value)
+            if not isinstance(value, str) or piece not in value:
+                continue
+            if as_ not in ENCODED_RUNS:
+                values.setdefault(value, {})
+                continue
+            runs = _encoded_runs(value, piece, as_, lenient)
+            outside = outside or not runs
+            for payload in {unquote_to_bytes(m[1]).decode("latin-1"): m for m in reversed(runs)}.items():
+                run, end = payload[1][1], payload[1].end()
+                said = values.setdefault(payload[0], {"characters": len(run), "starts": run[:40], "ends": run[-20:],
+                                                      "after": value[end:end + ENCODED_AFTER], "rows": 0})
+                said["rows"] += 1
         at += read
+    if not values and outside:
+        raise ToolError(f"the piece holds characters {as_} does not use, or runs over a payload's end: give a piece from "
+                        "inside the payload")
     if not values:
         raise ToolError(f"no cell of {column!r} read holds this piece, as written (letter case counts), in the {at} "
                         f"row(s) looked through{'' if whole else ', not all of the job: narrow the job'}")
     if len(values) > 1:
-        raise ToolError(PIECE_MANY.format(n="at least 2", column=repr(column)))
-    cell = next(iter(values))
-    said: dict[str, Any] = {} if whole else {"rows_read": at, "rows_read_note": PIECE_ROWS_LEFT.format(n=at)}
-    if as_ not in ENCODED_RUNS:
-        return cell, said
-    letter, tail = ENCODED_RUNS[as_]
-    if not re.fullmatch(f"{letter}+{tail}", piece):
-        raise ToolError(f"the piece holds characters {as_} does not use: give a piece from inside the payload")
-    first = cell.index(piece)
-    while first and re.fullmatch(letter, cell[first - 1]):
-        first -= 1
-    run = re.compile(f"{letter}*{tail}").match(cell, first).group()
-    said.update(encoded={"characters": len(run), "starts": run[:40], "ends": run[-20:]}, encoded_note=ENCODED_NOTE)
-    return (unquote_to_bytes(run).decode("latin-1") if "%" in run else run), said
+        raise ToolError(PIECE_MANY.format(what="payloads" if as_ in ENCODED_RUNS else "cells", column=repr(column)))
+    (text, encoded), = values.items()
+    if encoded.get("rows") == 1:
+        del encoded["rows"]
+    return text, {**({} if whole else {"rows_read": at, "rows_read_note": PIECE_ROWS_LEFT.format(n=at)}),
+                  **({"encoded": encoded, "encoded_note": ENCODED_NOTE} if encoded else {})}
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False, idempotent_hint=True))
@@ -12025,7 +12046,7 @@ async def cdexp_decode_text(
         "With job_id: the column whose cell holds it (COLUMN.KEY for a key of a JSON cell)"))] = None,
     piece: Annotated[str | None, Field(min_length=8, max_length=1024, description=(
         "With job_id: 8 or more characters from inside the payload, exactly as written, that no other payload of the "
-        "column holds. base64, base64url and hex decode the whole run around it; url and quoted-printable the cell"))] = None,
+        "column holds (one payload in several rows is one). base64, base64url and hex decode the whole run around it; url and quoted-printable the cell"))] = None,
 ) -> dict[str, Any]:
     """Decode base64, base64url, URL (%XX), hex or quoted-printable text, such as a payload found in a
     log, and show the bytes as cdexp_read_file does (text detected, or base64). Local: no disk is read. A payload in a
@@ -12036,7 +12057,7 @@ async def cdexp_decode_text(
         raise ToolError("give either text, or job_id, column and piece together")
     found: dict[str, Any] = {}
     if text is None:
-        text, found = await _encoded_in_job(job_id, column, piece, as_)
+        text, found = await _encoded_in_job(job_id, column, piece, as_, lenient)
     data, skipped = _decoded(text, as_, lenient)
     if offset > len(data):
         raise ToolError(f"offset {offset} is past the end of the {len(data)} decoded bytes")
@@ -12790,8 +12811,11 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
 async def _many_prefetch(disk: str, volume: str, found: list[Any]) -> bool:
     """Whether a readable Windows installation's volume holds more .pf files than a whole prefetch is started for
     unasked (PREFETCH_MANY), where cdexp declares launched. Never the reason a call fails."""
-    if not any(isinstance(f, dict) and not f.get("error") and not f.get("system") for f in found):
-        return False  # macOS's and Linux's findings name their system
+    # `system` is a system's name in macOS's and Linux's findings, and the SYSTEM hive's path in a Windows one (round
+    # r1225: any value was taken for another system's, so the offer never came on Windows).
+    if not any(isinstance(f, dict) and not f.get("error") and str(f.get("system") or "/").startswith("/")
+               for f in found):
+        return False
     try:
         return "launched" in (await _features() or []) and (await _prefetch_files(disk, volume) or 0) > PREFETCH_MANY
     except Exception:  # noqa: BLE001 - a pointer only

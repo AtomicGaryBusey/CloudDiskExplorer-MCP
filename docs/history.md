@@ -5633,3 +5633,20 @@ export roots) brought up to date.
   - cdexp's session opened copies of r1222-3's two stores with 5e6647b0: all 219 blanked pages were read again and right.
   - The caches are kept unchanged. The list of pages is `zero-pages-20261222.json` in the evaluation data folder, the
     scripts (zeros.py, compare.py, compare1.py) in its `scripts/`. NIST's server refuses Python's urllib (403), not curl.
+- **Round r1225 (2026-12-22, mcp-stable-20261222e with cdexp stable-20261222d from `cdexp-pin/ff8e8eb4`, opus-5-5; scored in
+  `~/CloudDiskExplorer-evaldata/scores/r1225/`): asked 98.1%** (24.5, 26 and 26 of 26), 24 rows at 3/3, unasked 2.83 of 4 (the
+  highest of four rounds), 0 leaks, 0 invented facts, 0 hash slips; next_calls 56 of 77 taken; 310 turns and 34.5 minutes a
+  set. The two rows lost are both in run 1: a packages job offered four times and never run, and one of two MD5s left out of
+  the report. Its 96 page caches hold no blanked page. Section 4b went to CDE: the diff that ended in a TypeError (hash with
+  deleted) is fixed in cdexp c83c9183, not in stable-20261222d; until the next stable, run that diff without hash.
+  Fixed here (`tests/test_r1221.py`; 19 mutants, all killed):
+  - Item 1: cdexp_system's launched offer (d8f59f7) never came on Windows. `_many_prefetch` took any `system` in a finding for
+    macOS's or Linux's, and a Windows finding's `system` is its SYSTEM hive's path. Its test had a made-up finding without the
+    field; the cases now have it, and one test reads a real finding (the winsys disk).
+  - Item 3: cdexp_decode_text from a job's cell was refused in 3 of 3 runs, as two requests held one payload in different
+    wrappers. Payloads are compared now, not cells (`_encoded_runs`), and `encoded.rows` counts the rows that hold it. Two
+    more faults lay behind the refusal: a %XX that is no letter of the alphabet did not end a run, so "decode%28" was joined to
+    the payload after it; and a payload split by a full stop ended there. With lenient the run goes over the stop, and
+    `encoded.after` shows what follows it in the cell. A piece that runs into the wrapper is refused, as before.
+  - Not done yet: section 4a's other items (typed installs without an offer; logon_type by its number; rows that differ only in
+    digits folded; the noisy owner named before the page fills; clock answers; notes given once; and the smaller ones).
