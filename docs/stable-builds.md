@@ -107,6 +107,13 @@ reconnects. None had a cdexp process running, and the page cache is cdexp's: one
 from cdexp-stable, which is the new build. Rollback: mcp-stable-20261222d with stable-20261222c (without the page cache
 fixes).
 
+Deployed: Windows 11 x64 (the laptop, reported by its session): both tags good (objects 0ff0e18d and bd1bfaeb); doctor exit
+0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings); `claude mcp get` Connected; server_info cdexp ff8e8eb4 (dirty false) and
+mcp_server {tag mcp-stable-20261222e, commit a009571, dirty false}; an export of an ext4 fixture's /etc/passwd done, 1 of 1
+file verified, its SHA-256 the same as in earlier deploys. The only server processes there were that session's own six
+(matched by executable path and command line, so the base interpreter's children too): all stopped before the swap, and
+none of the old build left after it.
+
 ### mcp-stable-20261222d: cf67206 (named 2026-12-22, tag object 5f546142)
 
 cdexp: `stable-20261222c` (07931d30e651e2f58b8e93fe5676d8669631e59d, tag object 13c97ab9). Mind the names: this pair is
