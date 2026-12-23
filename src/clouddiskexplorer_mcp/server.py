@@ -25547,9 +25547,62 @@ def _ordered(cell: Any, bound: Any, whole_second: bool = False) -> int | None:
     return (a > b) - (a < b)
 
 
-def _passes(cell: Any, test: str | WhereTest) -> bool:
+# JSON writes a backslash, a quote and control characters in a string otherwise (and some writers any character past
+# ASCII), so "Users\\bob" was in no evtx data cell and no prefetch files list, and a not of it kept every row.
+_JSON_ESCAPES = re.compile(r"[^ !#-\[\]-~]")
+_JSON_START = re.compile(r"\s*[\[{]")
+_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"')
+
+
+def _unescaped(cell: Any, scrub: Callable[[str], str] | None = None) -> str | None:
+    """A list, an object, or a text holding one as JSON: its JSON text with each string as it reads (one backslash where
+    JSON writes two); None where that changes nothing or the cell is no JSON. The whole text, not its strings apart, so
+    that ^ and $ mean the cell's ends with or without a backslash in it. `scrub`: a form spelled with escapes can come
+    back in what was decoded (_scrub_decoded)."""
+    text = _cell_text(cell, False) if isinstance(cell, (list, dict)) else cell
+    if not isinstance(text, str) or "\\" not in text or not _JSON_START.match(text):
+        return None
+    if text is cell:
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+    if text.count("\\") == 2 * text.count("\\\\"):  # every escape is a backslash's own: much faster on long lists
+        text = text.replace("\\\\", "\\")
+    else:
+        text = _JSON_STRING.sub(lambda m: f'"{json.loads(m[0])}"' if "\\" in m[0] else m[0], text)
+    return scrub(text) if scrub is not None else text
+
+
+def _finder(cell: Any, fold: bool, scrub: Callable[[str], str] | None = None) -> Callable[[str], bool]:
+    """Whether a test's text is inside a cell's text, or, where JSON writes one of its characters otherwise, inside the
+    cell's JSON text as it reads (_unescaped, once a cell and only then)."""
+    text = _cell_text(cell, fold)
+    read: list[str] = []
+
+    def found(value: str) -> bool:
+        value = _cell_text(value, fold)
+        if value in text:
+            return True
+        if not _JSON_ESCAPES.search(value):
+            return False
+        if not read:
+            read.append(_cell_text(_unescaped(cell, scrub), fold))
+        return value in read[0]
+
+    return found
+
+
+def _regex_texts(cell: Any, scrub: Callable[[str], str] | None = None) -> list[str]:
+    """The texts a regex test searches in a cell, each to WHERE_REGEX_TEXT_MAX: its text, and its JSON text as it reads
+    where that differs (a pattern's own backslashes say nothing of the characters it matches)."""
+    read = _unescaped(cell, scrub)
+    return [t[:WHERE_REGEX_TEXT_MAX] for t in (_cell_text(cell, False), read) if t is not None]
+
+
+def _passes(cell: Any, test: str | WhereTest, scrub: Callable[[str], str] | None = None) -> bool:
     if isinstance(test, str):
-        return test.casefold() in _cell_text(cell)
+        return _finder(cell, True, scrub)(test)
     # A null (or absent) cell passes exists: false and no other test, not, not_prefix and not_in included: a column
     # that is null in every row would otherwise pass a not-filter in every row.
     if cell is None:
@@ -25557,15 +25610,13 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
     if test.exists is False:
         return False
     fold = not test.case_sensitive
-    text = _cell_text(cell, fold)
-
-    def folded(v: str) -> str:
-        return v.casefold() if fold else v
-
-    if test.prefix is not None and not any(text.startswith(folded(v)) for v in _listed(test.prefix)):
-        return False
-    if test.not_prefix is not None and any(text.startswith(folded(v)) for v in _listed(test.not_prefix)):
-        return False
+    inside = _finder(cell, fold, scrub)
+    if test.prefix is not None or test.not_prefix is not None:
+        text = _cell_text(cell, fold)
+        if test.prefix is not None and not any(text.startswith(_cell_text(v, fold)) for v in _listed(test.prefix)):
+            return False
+        if test.not_prefix is not None and any(text.startswith(_cell_text(v, fold)) for v in _listed(test.not_prefix)):
+            return False
     if test.contains is not None or test.not_contains is not None:
         # A list cell's elements; any other cell is read as a list of that one value. Round 33, item 2: on a text
         # cell, a text value is looked for inside it, ignoring case ({"path": {"contains": ".tmp"}} matched no row,
@@ -25574,7 +25625,7 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
 
         def holds(v: Any) -> bool:
             if isinstance(cell, str) and isinstance(v, str):
-                return folded(v) in text
+                return inside(v)
             return any(_equal(e, v, fold) for e in elements)
 
         if test.contains is not None and not all(holds(v) for v in _listed(test.contains)):
@@ -25583,14 +25634,12 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
             return False
     if test.any_ is not None:
         # Any of the texts inside the cell, ignoring case; in a list cell, inside any one element.
-        wanted = [folded(v) for v in _listed(test.any_)]
-        elements = cell if isinstance(cell, list) else [cell]
-        if not any(w in _cell_text(e, fold) for e in elements for w in wanted):
+        finders = [_finder(e, fold, scrub) for e in cell] if isinstance(cell, list) else [inside]
+        if not any(f(v) for f in finders for v in _listed(test.any_)):
             return False
     if test.not_any is not None:  # round r1220, item 9: none of the texts inside the cell, nor any one element
-        unwanted = [folded(v) for v in _listed(test.not_any)]
-        elements = cell if isinstance(cell, list) else [cell]
-        if any(w in _cell_text(e, fold) for e in elements for w in unwanted):
+        finders = [_finder(e, fold, scrub) for e in cell] if isinstance(cell, list) else [inside]
+        if any(f(v) for f in finders for v in _listed(test.not_any)):
             return False
     if test.eq is not None and not _equal(cell, test.eq, fold):
         return False
@@ -25604,12 +25653,12 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
     if test.lte is not None and _ordered(cell, test.lte, whole_second=True) not in (-1, 0):
         return False
     if test.regex is not None or test.not_regex is not None:  # round r1203, item 12: the text as written
-        raw = _cell_text(cell, False)[:WHERE_REGEX_TEXT_MAX]
-        if test.regex is not None and not _regex_found(test.regex, fold, raw):
+        texts = _regex_texts(cell, scrub)
+        if test.regex is not None and not any(_regex_found(test.regex, fold, t) for t in texts):
             return False
-        if test.not_regex is not None and _regex_found(test.not_regex, fold, raw):
+        if test.not_regex is not None and any(_regex_found(test.not_regex, fold, t) for t in texts):
             return False
-    return test.not_ is None or not any(folded(v) in text for v in _listed(test.not_))
+    return test.not_ is None or not any(inside(v) for v in _listed(test.not_))
 
 
 # Security review V1, part 2: where's regex tests are decided in a child process too (textutil.MatchProcess.search),
@@ -27436,12 +27485,12 @@ def _names_most(names: Any, most: int) -> int:
 # columns_only says each column's form, from the first rows read: words of this server's, never a cell's value.
 COLUMN_FORMS_ROWS = 20
 COLUMN_FORMS_NOTE = ("column_forms: each column's form in the first rows (text; joined text, entries joined by \" | \", "
-                     "which where tests as one text; a JSON list as text, which contains and any test per item; a list; "
-                     "an object; a number; a boolean; a time in ISO 8601; null in every row read): write where's tests "
+                     "which where tests as one text; a JSON list or JSON object, which where tests as one text too; a "
+                     "JSON list read by item, where contains and any test each item; a list; an object; a number; a boolean; a time in ISO 8601; null in every row read): write where's tests "
                      "for that form")
 
 
-def _column_form(value: Any) -> str | None:
+def _column_form(value: Any, key: str = "") -> str | None:
     if value is None:
         return None
     if isinstance(value, bool):
@@ -27454,7 +27503,9 @@ def _column_form(value: Any) -> str | None:
         return "object"
     text = str(value)
     if text.startswith("[") and isinstance(_json_or_none(text), list):
-        return "JSON list"
+        return "JSON list read by item" if key in JSON_LIST_CELLS else "JSON list"
+    if text.startswith("{") and isinstance(_json_or_none(text), dict):
+        return "JSON object"
     if _DISTINCT_TIME.fullmatch(text):
         return "time"
     if JOINED_SEP in text:
@@ -27465,7 +27516,7 @@ def _column_form(value: Any) -> str | None:
 def _json_or_none(text: str) -> Any:
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -27473,7 +27524,7 @@ def _column_forms(rows: Any) -> dict[str, Any]:
     forms: dict[str, str] = {}
     for row in rows if isinstance(rows, list) else []:
         for key, value in row.items() if isinstance(row, dict) else ():
-            form = _column_form(value)
+            form = _column_form(value, key)
             if form is not None and key not in forms:
                 forms[key] = form
     keys = {k for r in rows or [] if isinstance(r, dict) for k in r}
@@ -27872,6 +27923,10 @@ class _Matched:
             return _scrub_decoded(cell, self.scrub)
         return cell
 
+    def _holds(self, row: Any, key: str, test: str | WhereTest) -> bool:
+        cell = self._get(row, key)
+        return _passes(cell, test) if self.scrub is None else _passes(cell, test, self.scrub)
+
     def _diagnose(self, row: dict[str, Any], where: dict[str, Any], passed: bool) -> None:
         for key in self.texted - self.list_cells:
             if isinstance(self._get(row, key), list):
@@ -27897,15 +27952,15 @@ class _Matched:
                 values = [test.eq] if test.eq is not None else test.in_ or []
                 left = [v for v in values if isinstance(v, str) and v and v not in found]
                 if left:
-                    text = _cell_text(cell)
-                    found += [v for v in left if v.casefold() in text]
+                    inside = _finder(cell, True, self.scrub)
+                    found += [v for v in left if inside(v)]
         for key in self.contained_all - self.contained_lists:
             if isinstance(self._get(row, key), (list, str)):
                 self.contained_lists.add(key)
         if passed or not self.null_dropped:
             return
         nulls = [k for k in self.null_dropped if self._get(row, k) is None]
-        if nulls and all(k in nulls or _passes(self._get(row, k), t) for k, t in where.items()):
+        if nulls and all(k in nulls or self._holds(row, k, t) for k, t in where.items()):
             for key in nulls:
                 self.null_dropped[key] += 1
 
@@ -27943,10 +27998,9 @@ class _Matched:
         long: set[tuple[int, str]] = set()  # the cells whose text goes on past what is searched: (row, column)
         try:
             for key, pattern, fold in tests:
-                whole = [(i, _cell_text(cell, False)) for i, row in enumerate(rows)
-                         if (cell := self._get(row, key)) is not None]
-                long.update((i, key) for i, text in whole if len(text) > WHERE_REGEX_TEXT_MAX)
-                texts = list(dict.fromkeys(text[:WHERE_REGEX_TEXT_MAX] for _, text in whole))
+                cells = [(i, cell) for i, row in enumerate(rows) if (cell := self._get(row, key)) is not None]
+                long.update((i, key) for i, cell in cells if len(_cell_text(cell, False)) > WHERE_REGEX_TEXT_MAX)
+                texts = list(dict.fromkeys(text for _, cell in cells for text in _regex_texts(cell, self.scrub)))
                 answers = self.matcher.search(self.patterns.index((pattern, fold)), texts) if texts else []
                 by.setdefault((pattern, fold), {}).update(zip(texts, answers))
         except textutil.MatchTimeout:
@@ -27968,7 +28022,7 @@ class _Matched:
             if i % 256 == 0 and time.monotonic() > self.deadline:
                 self.timed_out = True
                 return i
-            passed = all(_passes(self._get(row, key), test) for key, test in where.items())
+            passed = all(self._holds(row, key, test) for key, test in where.items())
             self.looked += 1
             for key in self.filled:
                 if self._get(row, key) is not None:
