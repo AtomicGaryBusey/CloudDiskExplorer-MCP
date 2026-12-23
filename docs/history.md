@@ -5821,3 +5821,6 @@ export roots) brought up to date.
   b63cdeb0, though without its table filter 12 of 35 rows changed. google-drive, a scored case, gave identical rows with
   both (49 and 47, two volumes, one run's caches copied). Not checked: the other 8 calls, and packages. No text of ours matched
   what changed.
+  cdexp c8e58f2d completes it (a row in an earlier -wal copy of a page is a guess where tables share columns, and its note
+  says so). Checking a row's columns against its table, first written here as the way round it, cannot tell two tables with the same
+  columns apart (cdexp's session): the known gap in docs/stable-builds.md says what to do instead.

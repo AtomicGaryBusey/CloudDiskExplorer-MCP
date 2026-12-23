@@ -138,8 +138,9 @@ this, the pair is on all four machines.
   /$Extend/$Deleted, so a count of deletions under a folder can be too low (every system). With `lifecycles`, or without
   `under`, they are listed. Fixed in 33f115b2.
 - `sqlite` can list rows under the wrong table, and leave some out (every system, every cdexp before b63cdeb0): a row went to the
-  first table whose columns it fitted. On one Chrome profile 12 of 35 rows carried another table's name. Check that a row's
-  columns fit the table named. google-drive uses the same reader: on the evaluation case checked, its rows were the same.
+  first table whose columns it fitted. On one Chrome profile 12 of 35 rows carried another table's name. Where the database has another table with the
+  same columns, do not name the table from this output: confirm it in an exported copy opened with SQLite.
+  Completed in c8e58f2d. google-drive uses the same reader: on the evaluation case checked, its rows were the same.
 
 ### mcp-stable-20261222d: cf67206 (named 2026-12-22, tag object 5f546142)
 
