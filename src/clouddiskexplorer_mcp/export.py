@@ -190,12 +190,22 @@ def _parts(name: str) -> list[str]:
     if any(_RESERVED.fullmatch(p) or p.endswith((".", " ")) for p in parts):
         raise ExportError(f"folder parts may not be a name Windows reserves (CON, NUL, COM1, ...) or end in a dot or "
                           f"a space: {name!r}")
+    if _win is not None and any(c in p for p in parts for c in '<>"|?*'):  # no file system there takes them
+        raise ExportError(f"folder parts may not hold any of < > \" | ? * on Windows: {name!r}")
     return parts
 
 
 def _resolved(path: Path) -> Path:
     """`path` with its links resolved, to compare with another path (_plain)."""
     return _plain(io_path(path).resolve())
+
+
+def _own_name(path: Path, part: str) -> None:
+    """Refuse, before anything is made in it, a folder named by another of its names: its short (8.3) name, or a letter
+    Windows folds and Python does not. The records would name a path that no folder listing shows."""
+    own = _resolved(path).name
+    if Path(own) != Path(part):
+        raise ExportError(f"folder part {part!r} is another name of the folder {own!r}: give its own name")
 
 
 def folder(base: Path, name: str) -> Path:
@@ -244,16 +254,23 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
         for n, part in enumerate(parts, 1):
             try:
                 _mkdir_at(fd, part)
+                existed = False
             except FileExistsError:
                 if n == len(parts):
                     raise ExportError(f"folder already exists: each export needs a new folder ({name!r})") from None
+                existed = True
             try:
                 inner = _open_dir_at(fd, part)
-            except OSError:  # ELOOP: a symbolic link (on Windows a junction too); ENOTDIR: a file
-                raise ExportError(f"folder passes through a symbolic link or a file: {name!r}") from None
+            except OSError as exc:  # ELOOP: a symbolic link (on Windows a junction too); ENOTDIR: a file
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):  # EMLINK: O_NOFOLLOW's on FreeBSD
+                    raise ExportError(f"folder passes through a symbolic link or a file: {name!r}") from None
+                raise ExportError(f"folder part {part!r} cannot be opened ({errno.errorcode.get(exc.errno or 0, 'error')}"
+                                  f": {exc.strerror}): {name!r}") from None
             close_dir(fd)
             fd = inner
             _held_filesystem(fd, base.joinpath(*parts[:n]))
+            if existed and _win is not None:
+                _own_name(base.joinpath(*parts[:n]), part)
             if n < len(parts) and (_exists(fd, LOG_NAME) or _exists(fd, MANIFEST_NAME)):
                 raise ExportError(f"folder is inside an earlier export's folder ({part}): choose a new folder")
         target = base.joinpath(*parts)

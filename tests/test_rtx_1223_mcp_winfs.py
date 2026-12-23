@@ -138,3 +138,60 @@ def test_a_component_that_cannot_be_examined_is_refused(tmp_path):
         _icacls(child, "/remove:d", me)
     (tmp_path / "f").write_bytes(b"")
     privateroot.check(tmp_path, ["p/none", "none/c", "p/a?b", "f/c"])  # nothing of these names: no component to examine
+from conftest import ToolFailed
+
+
+# -- a refusal says what is wrong, before anything is made -----------------------------------------------------------
+
+@windows
+async def test_a_folder_named_by_its_short_name_is_refused_with_its_own(call, indexed_ntfs, export_root):
+    import ctypes
+    own = export_root / "A long folder name"
+    export.folder(export_root, "A long folder name/one")
+    text = ctypes.create_unicode_buffer(600)
+    ctypes.windll.kernel32.GetShortPathNameW(str(own), text, 600)
+    short = Path(text.value).name
+    if short == own.name:
+        pytest.skip("this volume makes no short (8.3) names")
+    with pytest.raises(ToolFailed, match="another name of the folder 'A long folder name'"):
+        await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"], purpose="short name",
+                   folder=f"{short}/two")
+    assert os.listdir(own) == ["one"]
+    assert export.folder(export_root, "A LONG folder name/two") == own / "two"  # another case is no other name
+
+
+@windows
+@pytest.mark.parametrize("tool", ["cdexp_export", "cdexp_export_range"])
+@pytest.mark.parametrize("folder, said", [
+    ("case/what?", "may not hold any of"), ("a|b", "may not hold any of"), ("case/NUL", "Windows reserves")])
+async def test_a_name_windows_does_not_take_is_said_to_be_so(call, indexed_ntfs, export_root, tool, folder, said):
+    asked = {"volume": "0", "paths": ["/big/renamed-201.txt"]} if tool == "cdexp_export" else {"offset": "0", "length": 16}
+    with pytest.raises(ToolFailed, match=said):
+        await call(tool, disk=indexed_ntfs, purpose="a bad name", folder=folder, **asked)
+    assert os.listdir(export_root) == []
+
+
+@windows
+def test_a_folder_that_cannot_be_opened_is_not_called_a_link(tmp_path):
+    export.folder(tmp_path, "case/one")
+    me = f"*{winfs.user_sid()}"
+    _icacls(tmp_path / "case", "/deny", f"{me}:(AD)")
+    try:
+        with pytest.raises(export.ExportError, match=r"'case' cannot be opened \(EACCES: Access is denied"):
+            export.folder(tmp_path, "case/two")
+    finally:
+        _icacls(tmp_path / "case", "/remove:d", me)
+
+
+@windows
+async def test_a_folder_that_cannot_be_made_gives_the_reason(call, indexed_ntfs, export_root):
+    log = export.root_log(export_root)
+    me = f"*{winfs.user_sid()}"
+    _icacls(export_root, "/deny", f"{me}:(AD)")
+    try:
+        with pytest.raises(ToolFailed, match=r"cannot create the export folder or its log \(EACCES: Access is denied"):
+            await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"], purpose="denied",
+                       folder="case")
+    finally:
+        _icacls(export_root, "/remove:d", me)
+    assert log.parent.is_dir()

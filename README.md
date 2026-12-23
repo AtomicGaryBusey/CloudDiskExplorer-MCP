@@ -168,7 +168,8 @@ The agent names only a relative folder inside the root, and each export gets a *
   Windows by default; on Linux `Case1` and `case1` are two folders, each with its own log);
 - so is one inside an earlier export's folder;
 - absolute paths, `..`, names starting with a dot, symbolic links (and on Windows junctions), names Windows reserves
-  (`CON`, `NUL.txt`, `COM1`, ...) and names ending in a dot or a space are refused too;
+  (`CON`, `NUL.txt`, `COM1`, ...) and names ending in a dot or a space are refused too, and on Windows names holding
+  any of `< > " | ? *` and a folder's short name (`LONGNA~1`);
 - the default is a new folder named after the disk, volume and UTC time.
 
 Exported evidence can hold files named like the log or the manifest. Because folders are never reused, those

@@ -6364,3 +6364,11 @@ export roots) brought up to date.
   could change among them) passed unchecked, against the rule that what cannot be established is refused. `_missing` takes
   only Windows' own "no such file, folder or name" as missing.
   4 mutants, all killed after one got a case.
+- **Windows: a refused export folder says why (2026-12-23).** A parent named by its short (8.3) name was refused as
+  "resolves outside the export root" after the new folder had been made in it, and left behind; it is refused before
+  anything is made, with the folder's own name (`_own_name`). A name holding `< > " | ? *` gave "cannot create the export
+  folder or its log (OSError)", and a reserved name could be called not private: `_parts` answers first. A parent that
+  cannot be opened (denied, or held by another program) was called a symbolic link or a file: it gives the error. The
+  other errors of making the folder give Windows' words, as cdexp_export_range's did. POSIX still takes the six characters.
+  **Not done:** `NUL .txt` (a space before the extension) is still accepted; Windows 11 opens it as an ordinary name.
+  6 mutants, all killed.

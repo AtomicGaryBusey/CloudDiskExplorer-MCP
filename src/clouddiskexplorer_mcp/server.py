@@ -20446,6 +20446,7 @@ def _parents_private(base: Path, folder: str) -> None:
     parent was refused only after the export's folder and log were made inside it). Parts not there yet are made here,
     private, and checked again by _new_folder."""
     if folder:
+        export._parts(folder)  # first: a name that cannot be used is said to be so, not that it is not private
         export._private(base, [folder.replace("\\", "/")])  # its parts as export._parts splits them
 
 
@@ -20528,7 +20529,7 @@ async def cdexp_export(
     except export.ExportError as exc:
         raise ToolError(str(exc)) from None
     except OSError as exc:
-        raise ToolError(f"cannot create the export folder or its log ({type(exc).__name__})") from None
+        raise ToolError(f"cannot create the export folder or its log ({_os_error(exc)})") from None
     logs = [target / export.LOG_NAME, everything]
     requested = {"disk": disk, "volume": volume, "paths": paths, "recursive": recursive, "deleted": deleted,
                  **({} if streams is None else {"streams": streams}), **({"deleted_names": True} if deleted_names else {})}
@@ -20698,7 +20699,7 @@ async def cdexp_carve(
     except export.ExportError as exc:
         raise ToolError(str(exc)) from None
     except OSError as exc:
-        raise ToolError(f"cannot create the carve folder or its log ({type(exc).__name__})") from None
+        raise ToolError(f"cannot create the carve folder or its log ({_os_error(exc)})") from None
     try:
         return await _carve_started(disk, volume, volume_info, disk_info, info, sources, purpose, names, free_only,
                                     base, everything, target, folder_fd, wait_seconds, ctx)
