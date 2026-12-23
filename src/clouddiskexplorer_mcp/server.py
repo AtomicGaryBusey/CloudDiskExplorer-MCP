@@ -2071,19 +2071,27 @@ class _ScrubPattern:
     for it (cached by which items). An item absent from the text cannot match it, so matches are the full pattern's.
     re matches İ (U+0130) and ı (U+0131) with i and I, which casefold keeps apart: every other character re matches
     in any case has the same casefold (checked over all of Unicode, 2026-11-09). Either one in a form or in the text
-    turns the check off."""
+    turns the check off.
+
+    ZGX, 2026-12-23: with 30 saved disks each cell was looked through for some 1,000 literals. Most hold a shorter one (a
+    URL its host, a path its file's stem): each is kept under one literal inside it (`roots`), and looked for only where
+    that one is in the text. A text without the shorter one cannot hold the longer, so the items present are the same."""
 
     def __init__(self, items: list[tuple[str, str, str | None]]) -> None:
         self.items = items
         self.full = re.compile("|".join(f"(?P<g{i}>{src})" for i, (src, _, _) in enumerate(items)), re.IGNORECASE)
         self.check = not any(c in src for src, _, _ in items for c in TURKISH_I)
+        self.roots: dict[str, list[tuple[int, str]]] = {}  # a literal holding no other -> the items kept under it
+        for i, need in sorted(((i, need) for i, (_, need, _) in enumerate(items)), key=lambda item: len(item[1])):
+            self.roots.setdefault(next((root for root in self.roots if root in need), need), []).append((i, need))
         self.cache: dict[tuple[int, ...], re.Pattern[str]] = {}
 
     def for_text(self, text: str) -> re.Pattern[str] | None:
         if not self.check or any(c in text for c in TURKISH_I):
             return self.full
         folded = text.casefold()
-        present = tuple(i for i, (_, need, _) in enumerate(self.items) if need in folded)
+        present = tuple(sorted(i for root, held in self.roots.items() if root in folded
+                               for i, need in held if need in folded))
         if not present:
             return None
         if present not in self.cache:

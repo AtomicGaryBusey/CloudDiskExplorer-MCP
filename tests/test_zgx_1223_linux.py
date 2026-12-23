@@ -165,3 +165,52 @@ async def test_a_request_that_cannot_be_logged_is_not_sent(call, indexed_ntfs, e
         await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
                    purpose="no room", folder="noroom")
     assert asked == []
+
+
+# -- the time of a scan where sources are hidden -----------------------------------------------------------------------
+
+SOURCES = {f"disk{i}": f"https://host{i}.example.org/cases/evidence-{i}/image-{i}.E01" for i in range(30)}
+
+
+@pytest.fixture
+def hidden_sources(monkeypatch):
+    monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", "1")
+    monkeypatch.setattr(srv, "_saved_sources", dict(SOURCES))
+    monkeypatch.setattr(srv, "_scrub_memo", {})
+
+
+class _Counting(str):
+    """A text that counts how often something is looked for in it."""
+    looks = 0
+
+    def casefold(self):
+        return self
+
+    def __contains__(self, part):
+        type(self).looks += 1
+        return super().__contains__(part)
+
+
+@pytest.mark.parametrize("cells", [True, False])
+def test_a_text_with_no_source_in_it_costs_few_looks(hidden_sources, monkeypatch, cells):
+    """30 saved disks gave 1,026 forms, each looked for in every cell: 7 to 24 s of a scan of 50,000 rows."""
+    pattern, _, _ = srv._scrubber_full({}, cells=cells)
+    assert len(pattern.items) > 1000
+    monkeypatch.setattr(_Counting, "looks", 0)
+    assert pattern.for_text(_Counting("/users/user5/appdata/local/dir12/file-0000012.dat")) is None
+    assert _Counting.looks < 100
+
+
+@pytest.mark.parametrize("cells", [True, False])
+def test_the_forms_found_are_those_looked_for_one_by_one(hidden_sources, cells):
+    """The same items are chosen as by looking for each form alone: nothing hidden before is shown now."""
+    pattern, _, _ = srv._scrubber_full({}, cells=cells)
+    texts = [need for _, need, _ in pattern.items]
+    texts += [f"x {a} y {b.upper()} z" for a, b in zip(texts, texts[7:] + texts[:7])]
+    texts += [t[1:] for t in texts] + [t[:-1] for t in texts] + ["", "nothing here", "image-", "disk"]
+    texts += [f"read of {url[:n]}: HTTP 500" for url in SOURCES.values() for n in (20, 30, len(url) - 2, len(url))]
+    for text in texts:
+        folded = text.casefold()
+        present = [i for i, (_, need, _) in enumerate(pattern.items) if need in folded]
+        got = pattern.for_text(text)
+        assert (list(got.groupindex) if got is not None else []) == [f"g{i}" for i in present], text

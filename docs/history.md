@@ -5881,3 +5881,11 @@ export roots) brought up to date.
   Codex review (item 3). To the root's log only, as `refused` and `unconfirmed` are; the folder's own log is unchanged. The
   tests that counted the root's records expect one more. cdexp_export_range already logged before it wrote. 4 mutants, all
   killed after one got an assertion. Readers of the root's log meet a new record kind (README's table has it).
+- **The scrub of hidden sources, 7 to 12 times quicker (ZGX, 2026-12-23):** under CDEXP_MCP_HIDE_SOURCES with 30 saved disks (URLs),
+  the pattern has 1,026 items, and `_ScrubPattern.for_text` looked for each item's literal in every cell. A where over 50,000
+  rows (one call's worth of a million) took 9.4 s on narrow rows and 31.1 s on evtx rows read by COLUMN.KEY, against 0.5 and
+  0.7 s with nothing hidden, half of the 60 s limit (stub rows, ZGX, the stub's own time taken off). Each literal is now kept
+  under a shorter one inside it (56 of them) and looked for only where that one is in the text: 0.9 and 2.6 s. The items chosen
+  are the same: a test compares them with a look for each, over every form, pairs of forms, and forms cut at either end. 4
+  mutants, all killed. Measured and sound without a change: a real timeline job of 1,001,003 rows (any page 0.01 s, a where call
+  0.5 to 0.8 s, the whole job by next_rows_from 21 calls and 9.8 s, server peak 146 MB).
