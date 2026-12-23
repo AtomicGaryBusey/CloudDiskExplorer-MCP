@@ -2842,7 +2842,7 @@ CARVED_FOLDED_NOTE = ("carved_folded counts entries whose carved text, cdexp's e
 
 # Round r1219, item 11 (USB 3/3: exFAT find pages stopped at 130 of 147 entries, each repeating the same utc_offsets): a
 # page's utc_offsets equal to the first entry's that has them are given once, the later ones marked.
-OFFSETS_SAME = "[the page's common]"  # short, so the fold pays: utc_offsets_folded_note says which entry gives it
+OFFSETS_SAME = "[the page's common]"  # short, so the fold pays: the field's _folded_note says which entry gives it
 ZONE_FOLDED_NOTE = ("zone_folded counts entries whose zone is this page's zone_common, given there once and left off "
                     "them; an entry with another zone keeps its own")
 OFFSETS_FOLDED_NOTE = ("utc_offsets_folded counts entries whose utc_offsets are this page's commonest: given whole on "
@@ -2900,26 +2900,35 @@ def _time_flagged(entry: dict[str, Any]) -> bool:
         isinstance(t, dict) and t.get("flag") for t in times.values())
 
 
+# Round r1225, item 11 (USB r1: writer_offsets, the same three objects on 63 of 68 entries, took 48% of a find page, which
+# stopped at 68 of 114): cdexp's writer_offsets are folded as utc_offsets are, each field by its own commonest value.
+OFFSET_FIELDS = ("writer_offsets", "utc_offsets")
+
+
 def _fold_offsets(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # Round r1220, item 2 (USB 3/3: the first entry's offsets were a minority, so 4 of 131 folded): the value folded is
     # the page's commonest, given whole on the first entry that has it.
-    texts = [json.dumps(e["utc_offsets"], sort_keys=True) for e in shaped
-             if isinstance(e, dict) and isinstance(e.get("utc_offsets"), dict) and e["utc_offsets"]]
-    if not texts:
-        return shaped
-    common = Counter(texts).most_common(1)[0][0]
-    _offsets_folded.set(json.loads(common))
-    seen = False
-    out = []
-    for entry in shaped:
-        value = entry.get("utc_offsets") if isinstance(entry, dict) else None
-        if isinstance(value, dict) and value and json.dumps(value, sort_keys=True) == common:
-            # Round r1224, item 9 (USB r2: the fold hid which writer's offset a flagged time has): its offsets stay.
-            if seen and len(common) > len(OFFSETS_SAME) and not _time_flagged(entry):
-                entry = {**entry, "utc_offsets": OFFSETS_SAME}
-            seen = True
-        out.append(entry)
-    return out
+    commons: dict[str, Any] = {}
+    for field in OFFSET_FIELDS:
+        texts = [json.dumps(e[field], sort_keys=True) for e in shaped
+                 if isinstance(e, dict) and isinstance(e.get(field), dict) and e[field]]
+        if not texts:
+            continue
+        common = Counter(texts).most_common(1)[0][0]
+        commons[field] = json.loads(common)
+        seen = False
+        out = []
+        for entry in shaped:
+            value = entry.get(field) if isinstance(entry, dict) else None
+            if isinstance(value, dict) and value and json.dumps(value, sort_keys=True) == common:
+                # Round r1224, item 9 (USB r2: the fold hid which writer's offset a flagged time has): its offsets stay.
+                if seen and len(common) > len(OFFSETS_SAME) and not _time_flagged(entry):
+                    entry = {**entry, field: OFFSETS_SAME}
+                seen = True
+            out.append(entry)
+        shaped = out
+    _offsets_folded.set(commons)
+    return shaped
 
 
 def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2959,13 +2968,14 @@ def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:
         if isinstance(entries, list) else 0
     if folded:
         out = {**out, "carved_folded": folded, "carved_folded_note": CARVED_FOLDED_NOTE}
-    same = sum(1 for e in entries or [] if isinstance(e, dict) and e.get("utc_offsets") == OFFSETS_SAME) \
-        if isinstance(entries, list) else 0
-    if same:
-        # Round r1221, item 8 (USB r3 item 1): the common value itself, once, beside the count.
-        common = _offsets_folded.get()
-        out = {**out, "utc_offsets_folded": same, **({"utc_offsets_common": common} if common else {}),
-               "utc_offsets_folded_note": OFFSETS_FOLDED_NOTE}
+    for field in OFFSET_FIELDS:
+        same = sum(1 for e in entries if isinstance(e, dict) and e.get(field) == OFFSETS_SAME) \
+            if isinstance(entries, list) else 0
+        if same:
+            # Round r1221, item 8 (USB r3 item 1): the common value itself, once, beside the count.
+            common = (_offsets_folded.get() or {}).get(field)
+            out = {**out, f"{field}_folded": same, **({f"{field}_common": common} if common else {}),
+                   f"{field}_folded_note": OFFSETS_FOLDED_NOTE.replace("utc_offsets", field)}
     zone = _zone_folded.get()
     if zone and isinstance(entries, list):  # round r1222, item 11: the common zone once
         folded = sum(1 for p in zone[1] if p < len(entries))
@@ -10065,7 +10075,8 @@ async def cdexp_search_bytes(
     start: Annotated[int, Field(ge=0, le=JSON_EXACT_MAX)] | Offset = "0",
     length: Annotated[int | None, Field(ge=1, le=SEARCH_BYTES_MAX, description=(
         "Bytes to search from start (matches that start in them are reported); default to the end of the disk or "
-        "volume, at most 16 GiB a call (read over the network for a cloud disk)"))] = None,
+        "volume, at most 16 GiB a call (read over the network for a cloud disk: 4 GB took about 4 minutes on one, "
+        "though nearly all of it was zeros, so give a volume or a length where one will do)"))] = None,
     volume: Annotated[str, Field(description=(
         "As for cdexp_read_bytes. Empty: the whole disk as stored (partition gaps, unpartitioned space, an "
         "encrypted volume's ciphertext). A volume label (or at:OFFSET): that volume's bytes, offsets from its first "

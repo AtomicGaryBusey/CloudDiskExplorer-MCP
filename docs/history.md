@@ -5719,3 +5719,11 @@ export roots) brought up to date.
   signatures at sector starts, whose first_offsets point at each. The note names each pattern_index, and says that 0 leaves out
   other formats and files that begin inside a sector. A test of the signatures showed that cdexp_file_types, for a raw offset,
   did not know Windows Media or Matroska (cdexp does): `asf` and `matroska` are types now, with their extensions. Not done: MP4 (its signature is 4 bytes in, so not at a sector's start).
+- **Round r1225, items 11 (in part) and 12 (2026-12-23)** (`tests/test_r1221.py`; 12 mutants, all killed).
+  - Item 11: 63 of 68 entries of a find page repeated the same writer_offsets, 48% of its bytes, and it stopped at 68 of 114.
+    They are folded as utc_offsets are since r1219 (`_fold_offsets` over `OFFSET_FIELDS`): the page's commonest value once
+    (`writer_offsets_common`), marked on the later entries, an entry with a flagged time keeping its own. Not done: a page that
+    stops one entry before the end (146 of 147); its next_offset and stopped_note say so.
+  - Item 12, decided: a whole-disk text search of 4.0 GB took 253 s with no estimate given first. The limit (4 GiB) was set so
+    that this very disk is searched in one call (rounds 19 and 20), and the search found 20 matches that were used, so a refusal
+    would add a call and save nothing. The length parameter's text gives the measured time instead.

@@ -3424,3 +3424,34 @@ def test_a_videos_signature_is_what_its_extension_says(name, signature):
     ft = srv.filetypes
     assert ft.compare(ft.identify(bytes.fromhex(signature) + bytes(64)), name)["mismatch"] is False
     assert ft.compare(ft.identify(b"PK\x03\x04" + bytes(64)), name)["mismatch"] is True
+
+
+# -- round r1225, item 11: a page's repeated writer_offsets given once ------------------------------------------------
+
+def _written(basis):
+    return {k: {"offset": -240, "basis": basis} for k in ("btime", "mtime", "atime")}
+
+
+def test_repeated_writer_offsets_are_given_once_beside_utc_offsets():
+    mac, plain, raw = _written("macOS wrote this entry"), _written("as recorded"), {"btime": 240, "mtime": 240}
+    shaped = [{"path": "/w", "writer_offsets": plain, "utc_offsets": raw}, {"path": "/a", "writer_offsets": mac, "utc_offsets": raw},
+              {"path": "/b", "writer_offsets": dict(mac), "utc_offsets": {"btime": 0}},
+              {"path": "/f", "writer_offsets": dict(mac), "time_flags": {"atime": "f"}}, {"path": "/n", "writer_offsets": None}]
+    out = srv._fold_offsets(shaped)
+    assert [e["writer_offsets"] for e in out] == [plain, mac, srv.OFFSETS_SAME, mac, None]
+    assert [e.get("utc_offsets") for e in out] == [raw, srv.OFFSETS_SAME, {"btime": 0}, None, None]
+    page = srv._entries_as_table({"entries": out}, True)
+    assert page["writer_offsets_common"] == mac and page["writer_offsets_folded"] == 1
+    assert page["utc_offsets_common"] == raw and page["utc_offsets_folded"] == 1
+    assert "writer_offsets_folded counts entries whose writer_offsets" in page["writer_offsets_folded_note"]
+    assert page["utc_offsets_folded_note"] == srv.OFFSETS_FOLDED_NOTE
+    only = srv._entries_as_table({"entries": srv._fold_offsets(shaped[2:3])}, False)
+    assert "writer_offsets_folded" not in only and "utc_offsets_folded" not in only
+
+
+def test_a_page_holds_more_entries_with_the_writer_offsets_folded(monkeypatch):
+    rows = [{"path": f"/folder/file{n}", "size": n, "writer_offsets": _written("macOS wrote this entry and inverts the sign")}
+            for n in range(200)]
+    folded = len(srv._fit_entries(rows, True))
+    monkeypatch.setattr(srv, "OFFSET_FIELDS", ("utc_offsets",))
+    assert folded == 200 > len(srv._fit_entries(rows, True))
