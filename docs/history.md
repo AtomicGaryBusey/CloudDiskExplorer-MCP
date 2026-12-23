@@ -6154,3 +6154,29 @@ export roots) brought up to date.
   out. Batch 2's mutation check (ZGX): 15 mutants on _at_volume_there, _unplaced_row, _journal_files_cut and _owner_shared, all killed, one after a
   test was added (any error had passed for a locked place, and the dialog would have been shown).
   The Mac compared cdexp 25b6c6ab with 29c45212 (one case from 5d8a47a9) on the six disks of round r1225: no row lost.
+- **diff's help says rows hold volume paths (2026-12-23)** (`tests/test_1223_small.py`). The help still said that rows'
+  paths are relative to the side's folder and to put the folder before them, which ROOTS_NOTE and cdexp's run_diff
+  contradict: an agent that followed it built a path with the folder twice. It now says a row's path is its whole path on
+  its volume (with into_images, IMAGE#PATH), and that under and exclude are relative to the side's folder. The comment at
+  `_cdexp_root`'s section and test_tm_roots' docstring said the same wrong thing and are corrected. Text only, no mutants.
+- **find by_folder counts entries with no size (2026-12-23)** (`tests/test_1223_small.py`; 5 mutants, all killed). A null
+  size (ext's deleted files) was added as 0 bytes with no word. The folder now gives `unsized`, and by_folder_note says
+  that its bytes is the total without them. A size sent as decimal text (above 2^53) is now summed too.
+- **nonzero-map's not_recovered is paged (2026-12-23)** (`tests/test_1223_small.py`; 20 mutants, all killed, 5 after their
+  cases were added). cdexp_job_results takes `runs_offset`: 20 runs a call, largest first, with next_runs_offset,
+  next_runs_call, runs_count and the runs' live_bytes and first bytes. Pages follow the list the map's first page
+  showed, and say so (runs_newer_note) where the recovery jobs have changed since. The whole list of 4 comparisons is
+  kept (NOT_RECOVERED_LISTS_KEPT); one dropped is compared again. Not done: a first page given between two later
+  pages, after another recovery job finished, moves the following pages to the newer list.
+- **check-archive says the route for encrypted members (2026-12-23)** (`tests/test_1223_small.py`; 5 mutants, all killed).
+  `encrypted_note`, where a status or page shows a member unchecked as encrypted: cdexp_unlock on the archive opened as a
+  disk (cdexp opens an archive named by path with no password, so one stored as a file goes through cdexp_open_inner),
+  for zip, 7z and RAR, then check-archive without path. Not run end to end on an encrypted archive here. Not done: a note
+  where an archive's encrypted file list stops the listing itself.
+- **search_bytes' page room for recovered_note is held by a test (2026-12-23)** (1 mutant, killed).
+- **A ready call for cut names_outside_bin lists (2026-12-23)** (`tests/test_1223_small.py`; 9 mutants, all killed).
+  `names_outside_bin_call`: the page's rows from the first to the last with such a cut, columns names_outside_bin and no
+  max_cell_chars, with the agent's own where, items and rows_from. No row's text is in it.
+- **Not built: masking a secret disk's inner image whose open-inner answer was lost.** It does not reproduce: cdexp
+  28e79df (2026-10-24) and later describe it "inner:URL (its host and path are not shown)#...", so no host is listed
+  (checked with cli._describe at 0faf8307). Only a cdexp older than that, older than every named pair, would show it.
