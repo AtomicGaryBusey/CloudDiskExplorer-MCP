@@ -26,6 +26,7 @@ import hashlib
 import heapq
 import importlib.metadata
 import inspect
+import ipaddress
 import json
 import os
 import stat
@@ -13285,6 +13286,12 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
                                    oversized={"linux": NETWORK_LINUX_OVERSIZED})
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
+    if adapters:
+        events = await _address_events(disk, volume)  # before found: agents act on what leads
+        if events:
+            data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **events, **data}
+            await asyncio.to_thread(_trim_lists, data, NETWORK_LISTS, PAGE_BUDGET - 2000,
+                                    {"linux": NETWORK_LINUX_OVERSIZED})
     if adapters and not any(a.get("addresses") for a in adapters):
         # Generic on purpose: product names here were one evaluation case's answer route (round 21 review).
         data["where_else"] = ("no adapter has an address in the registry (no DHCP lease kept, or a static address "
@@ -13304,6 +13311,103 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
         data.update(await _settings_search(disk, volume))  # round r1220, item 8: run them here (taken 0 of 6)
         _merge_calls(data, await _offer_on(disk, volume, "evtx-dhcp"))  # round 33, item 5
     return data
+
+
+# Round r1225 (3 runs of 3): no adapter had an address, and every agent put it together from the evtx job's rows by
+# hand. Where a finished evtx job on this disk and volume holds the rows address_rows counts (_address_row), the
+# addresses in them lead cdexp_network's result: grouped by address, MAC, event and log, with the first and last time,
+# since one card can log the same event thousands of times. Read from the event's own strings, as cdexp decodes them
+# (evtx._dhcp_1007, evtx.time_peers). No job is started here, and nothing here fails the call: the offer stays.
+ADDRESS_GROUPS_SHOWN = 10
+ADDRESS_JOBS_READ = 4  # finished evtx jobs looked in: whole ones first
+ADDRESS_LOG_SHOWN = 300  # characters of a log's path (XP's own are about 40)
+ADDRESS_EVENTS_NOTE = ("address_events: addresses that events in the finished evtx job address_events_job name, each "
+                       "with its number of events and their first and last time (UTC, by this machine's clock then). "
+                       "They are events at a time, not an adapter's configuration, and name no adapter. Dhcp 1007: a "
+                       "network card (mac) gave itself this address, 169.254 where no DHCP server answered; W32Time "
+                       "35: this machine used this address to reach a time server. cdexp_job_results on that job "
+                       "with where " + json.dumps(ADDRESS_WHERE) + " reads the events")
+ADDRESS_EVENTS_PART_NOTE = ("address_events_partial: that job was run with options or started elsewhere, or not all its "
+                            "rows were read here, so other address events can be missing from this list")
+
+
+def _event_address(row: dict[str, Any]) -> tuple[str, str | None] | None:
+    """(address, MAC or None) an _address_row's event strings name for this machine; None where they are not in the
+    form cdexp decodes, or name no address (0.0.0.0)."""
+    try:
+        data = row.get("data")
+        strings = (json.loads(data) if isinstance(data, str) else data)["Data"]
+        mac = None
+        if row.get("event_id") == 1007:
+            digits, text = strings[0].strip(), strings[1].strip()
+            if not re.fullmatch(r"[0-9A-Fa-f]{12}", digits):
+                return None
+            mac = ":".join(digits[i:i + 2] for i in range(0, 12, 2)).upper()
+        else:  # "time.example (ntp.m|0x1|192.0.2.5:123->198.51.100.1:123)": this machine's side
+            text = strings[0].partition("->")[0].rpartition("|")[2].rpartition(":")[0]
+        address = ipaddress.IPv4Address(text)
+    except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError):
+        return None
+    return None if address.is_unspecified else (str(address), mac)
+
+
+async def _address_job_rows(job_id: str) -> tuple[list[dict[str, Any]], bool]:
+    """A finished evtx job's _address_row rows, and whether every row of it was read (at most JOB_ROWS_READ_MAX, within
+    ROW_COUNTS_SECONDS)."""
+    held = _row_counts_cache.get((await client.generation(), job_id))
+    if held is not None and held[1] and not held[0].get("address_rows"):
+        return [], True  # counted already: none
+    number = await _job_in(job_id)
+    deadline = time.monotonic() + ROW_COUNTS_SECONDS
+    found: list[dict[str, Any]] = []
+    read = 0
+    while read < JOB_ROWS_READ_MAX and time.monotonic() < deadline:
+        page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
+        rows = page.get("rows") or []
+        found += filter(_address_row, rows)
+        read += len(rows)
+        if not rows or read >= page["total"]:
+            return found, read >= page["total"]
+    return found, False
+
+
+async def _address_events(disk: Any, volume: Any) -> dict[str, Any]:
+    """address_events and its notes from the first finished evtx job here that names an address; {} for none, for a
+    volume with Vista-or-later logs (the two events are Windows 2000's and XP's) and for any error."""
+    try:
+        jobs = [run for run in await _runs_known() if run[1:4] == (disk, volume, "evtx") and run[5] == "done"]
+        if not jobs or await _volume_check(disk, volume, "vista"):
+            return {}
+        offer = {"disk": disk, "volume": volume, "kind": "evtx"}
+        limited = {run[0]: run[4] is None or not _covered(offer, [run[1:5]]) for run in jobs}
+        for job_id in sorted(limited, key=lambda j: limited[j])[:ADDRESS_JOBS_READ]:
+            rows, whole = await _address_job_rows(job_id)
+            groups: dict[tuple[Any, ...], list[Any]] = {}
+            unread = 0
+            for row in rows:
+                named = _event_address(row)
+                if named is None:
+                    unread += 1
+                    continue
+                key = (*named, row["provider"], row["event_id"], str(row.get("file") or "")[:ADDRESS_LOG_SHOWN])
+                groups.setdefault(key, []).append(row.get("time_created"))
+            if not groups:
+                continue
+            events = [{"address": address, **({"mac": mac} if mac else {}), "provider": provider, "event_id": event_id,
+                       "log_path": log, "events": len(times), "first_time": min(filter(None, times), default=None),
+                       "last_time": max(filter(None, times), default=None)}
+                      for (address, mac, provider, event_id, log), times in groups.items()]
+            return {"address_events": _scrub_cells(events[:ADDRESS_GROUPS_SHOWN]), "address_events_job": job_id,
+                    **({"address_events_left_out": len(events) - ADDRESS_GROUPS_SHOWN}
+                       if len(events) > ADDRESS_GROUPS_SHOWN else {}),
+                    **({"address_events_unread": unread} if unread else {}),
+                    "address_events_note": ADDRESS_EVENTS_NOTE
+                    + (". address_events_unread counts such events whose address is not in the form read here"
+                       if unread else ""),
+                    **({"address_events_partial": ADDRESS_EVENTS_PART_NOTE} if limited[job_id] or not whole else {})}
+    except Exception:  # noqa: BLE001 - never the reason a call fails: the offer says how to read them
+        pass
+    return {}
 
 
 IPV4_PATTERN = r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b"
