@@ -6520,3 +6520,9 @@ export roots) brought up to date.
   the whole value. Test-only. 25 mutants of the code those tests cover: 22 killed at once, 2 written with the wrong line
   ending and killed when rewritten, and 1 (the flush's wait) survived until its test recorded the range file's descriptor
   and not the folder log's.
+- **httpcore's missing sniffio was searched for at every request (2026-12-23).** httpcore runs `import sniffio` several
+  times a request inside a try, and a module Python did not find is searched for again each time: mcp 2.x no longer brings
+  it in. On Windows ARM64 one failed import took 8.6 ms, and one chained-search test (about 13,000 requests) spent half its
+  time or more there: 124.7, 112.5 and 407.3 s as it was, 50.8, 69.0 and 53.0 s with the miss remembered (three pairs,
+  turn about, on a busy machine). The server now puts None in sys.modules for it where it is not installed, which
+  httpcore reads as asyncio, as before. Test: tests/test_rtx_1223_suite.py.
