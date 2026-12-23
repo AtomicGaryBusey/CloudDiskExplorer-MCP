@@ -5892,3 +5892,6 @@ export roots) brought up to date.
 - **Each folder below the export root gets the root's file-system check (ZGX, 2026-12-23)**, by descriptor; tests/test_zgx_1223_folders.py.
 - **The help of fat-orphans and udf-history said "No options" (2026-12-23, help checked against cdexp):** both take hash,
   offered since the kinds were added (cdexp's no_hash). Their help names it. Text only; one test.
+- **doc-meta's help named a column that does not exist (2026-12-23):** "text_note says why a document gives none". cdexp's
+  readers set text_note and run_doc_meta adds it to the row's note; no row has a text_note field. The help says the note.
+  Text only; one test.

@@ -16450,7 +16450,7 @@ _help_more("prefetch", (
 _help_more("doc-meta", (
     "It takes no deleted option: deleted documents the index lists are read anyway, and recovered is for the rest. "
     "preview: N (feature doc-meta-preview, cdexp f7f254e6+): text_preview's length, 1 to 65,536 characters (default "
-    "300); text_note says why a document gives none."))
+    "300); the row's note says why a document gives none."))
 _help_more("ext-deleted", (
     "name: a glob, or a list (feature ext-deleted-names, cdexp 2253802a+): only inodes whose likely_name, names or "
     "names_now match, in any case."))

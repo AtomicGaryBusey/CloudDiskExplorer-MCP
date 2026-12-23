@@ -10,3 +10,9 @@ def test_the_recovery_kinds_say_their_hash_option(kind):
     assert "hash" in srv.ANALYSIS_OPTIONS[kind]
     assert "hash: bool (default true; false skips sha256)" in srv.ANALYSIS_HELP[kind]
     assert "No options" not in srv.ANALYSIS_HELP[kind]
+
+
+def test_a_document_with_no_preview_says_why_in_its_note():
+    # cdexp's doc-meta rows have no text_note: what its readers put there is added to the note column
+    assert "text_note" not in srv.ANALYSIS_HELP["doc-meta"]
+    assert "the row's note says why a document gives none" in srv.ANALYSIS_HELP["doc-meta"]
