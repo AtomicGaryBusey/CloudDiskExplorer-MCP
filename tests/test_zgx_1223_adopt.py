@@ -133,3 +133,9 @@ async def test_evtx_ranges_takes_no_filter(call, sent, more):
     with pytest.raises(ToolFailed, match="evtx ranges"):
         await call("cdexp_run_analysis", disk="pc", volume="0", kind="evtx", options={"ranges": True, **more})
     assert posts == []
+
+
+def test_evtxs_events_and_clock_corrected_are_named_outside_its_help():
+    assert len(srv.ANALYSIS_HELP["evtx"]) < 1300
+    more = srv.HELP_MORE["evtx"]
+    assert "events: PROVIDER:ID" in more and "clock_corrected: true" in more

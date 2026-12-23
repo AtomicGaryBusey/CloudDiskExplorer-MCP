@@ -36,8 +36,8 @@ NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-catego
                   ("packages", "packages-per-arch"): "25b6c6ab", ("packages", "packages-dpkg-updates"): "25b6c6ab",
                   ("logins", "logins-arm64"): "25b6c6ab",
                   ("check-image", "check-image-sample"): "b41819e0"}
-# Offered and not named by its kind's help: evtx's help is held under 1,300 characters.
-UNNAMED = {"evtx": {"clock_corrected", "events"}}
+# Offered and not named by its kind's help or HELP_MORE.
+UNNAMED: dict[str, set[str]] = {}
 # Hyphenated words in parentheses that are not features.
 NOT_FEATURES = {"97-2003", "known-bad", "live-before-reuse", "latest-deleted-entry-before-reuse", "disk-level"}
 # Words of a column list that are not columns.

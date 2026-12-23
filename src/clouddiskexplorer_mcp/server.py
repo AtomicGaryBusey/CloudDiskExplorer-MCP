@@ -17126,7 +17126,11 @@ ANALYSIS_HELP: dict[str, str] = {
 HELP_MORE = {
     "evtx": ("ranges: true (feature evtx-ranges, cdexp 34c8bc8+, refused without it): one row per log instead of its "
              "records: the oldest and newest record's number and written time, from the headers (.evt logs are read "
-             "whole), to see whether two copies of a log overlap before reading either. Only path goes with it."),
+             "whole), to see whether two copies of a log overlap before reading either. Only path goes with it. "
+             "events: PROVIDER:ID, one or a list (feature evtx-event-pairs, cdexp 094149b4+): only those providers' "
+             "events of those IDs, the ID after the last colon. clock_corrected: true (feature "
+             "clock-corrected-evtx-prefetch, cdexp 832936f7+; NTFS): beside a time written on a wrong clock that a "
+             "later large change set right, time_corrected and clock_note."),
 }
 
 

@@ -6109,3 +6109,4 @@ export roots) brought up to date.
 - **usb's description names Windows XP's setupapi.log (2026-12-23, cdexp 0556ad4c, usb-xp-setupapi):** the fields pass\n  through, and cdexp's own note on the answer gives the log's limits.
 - **logins' 64-bit ARM records, said (2026-12-23, cdexp 40022fd3):** an older cdexp read them at x86's size without a word.
 - **evtx's ranges offered (2026-12-23):** cdexp's one row per log from its headers (evtx-ranges), which this server only ran for\n  itself. No filter goes with it, and its rows carry no sort note. evtx's help is full: cdexp_analysis_help gives `more`.
+- **evtx's events and clock_corrected named (2026-12-23):** in cdexp_analysis_help's `more`, its help being at its limit.
