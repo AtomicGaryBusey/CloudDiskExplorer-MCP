@@ -5256,12 +5256,10 @@ Wanted = list[tuple[list[str], set[str], Any, dict[str, int]]]
 
 
 # Backlog item 10 (2026-11-12): a diff side compared from a folder (root_a, root_b, or a Time Machine backup's folder
-# that cdexp chose itself) gives its rows' paths relative to that folder (cdexp's relative(): path[len(root):] or "/").
-# Such a path is no path of the volume, so a next_call or a per-file offer built from it would name another file, or
-# take a file inside the folder for one at cdexp's default place. Where the side's root is known, its rows are given
-# the root back (exact: root + the relative path, the inverse of cdexp's cut); where it is not known, they are left
-# out of offers. summary.roots (cdexp 47a3235) gives both roots; an older cdexp's are the root options given, and a
-# side given none is not known where cdexp's Time Machine note says a backup folder was compared.
+# that cdexp chose itself) still gives its rows their paths on the volume, the folder included; only under, exclude and
+# the matching of the two sides are relative to it (cdexp's relative()). summary.roots (cdexp 47a3235) gives both
+# roots; an older cdexp's are the root options given, and a side given none is not known where cdexp's Time Machine
+# note says a backup folder was compared.
 TM_COMPARED_NOTE = "a Time Machine backup is compared without"  # cdexp f44b238's note, when a root is a backup folder
 # Backlog item 36 (cdexp b3ef4a4): diff-summary-roots says every diff summary has roots, and diff-root-route answers
 # GET .../diff-root, where diff would compare a volume from (its own rule, ops._diff_root), before any job.
@@ -17398,8 +17396,9 @@ _help_more("diff", (
     "images_older (A or B) says only which image was acquired first: no order of the sides themselves."))
 _help_more("diff", (
     "With cdexp 47a3235+ summary.roots gives the folder each side was compared from (\"/\" the whole volume) and "
-    "a_chosen, b_chosen where diff chose a Time Machine backup's folder itself: rows' paths, under and exclude are "
-    "relative to those folders, so put the folder before a row's path to read its file."))
+    "a_chosen, b_chosen where diff chose a Time Machine backup's folder itself. A row's path is its whole path on "
+    "its volume, that folder included (with into_images, a row inside an image reads IMAGE#PATH); under and exclude "
+    "are relative to the side's folder, so name a path there by the row's path less the folder."))
 _help_more("persistence", (
     "With persistence-linux (cdexp d0478a2+), on a Linux root: kind cron job, cron setting (a crontab's SHELL=, "
     "LD_PRELOAD= and the like), cron script, anacron job, at job, systemd unit (every Exec setting, past 64 cut with a count of the rest, "

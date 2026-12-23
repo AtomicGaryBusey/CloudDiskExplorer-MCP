@@ -1,6 +1,6 @@
 """Backlog item 10 (2026-11-12): Time Machine sides in diffs. With no root_a or root_b, cdexp's diff compares a Time
-Machine backup volume from its backup folder by itself (ops._diff_root), and its rows' paths, under and exclude are
-relative to that folder; cdexp 47a3235's summary.roots says where each side was compared from."""
+Machine backup volume from its backup folder by itself (ops._diff_root), and under and exclude are relative to that
+folder (its rows' paths are the volume's); cdexp 47a3235's summary.roots says where each side was compared from."""
 from __future__ import annotations
 
 import pytest
