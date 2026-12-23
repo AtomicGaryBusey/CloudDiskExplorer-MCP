@@ -7196,6 +7196,19 @@ NO_DELETED_NTFS_NOTE = ("no MFT record not in use matches: a deleted file's reco
                         "index slack) still name them")
 
 
+# Round r1225 (W10 r2; evals backlog item 5): a find for a folder's name listed the folder and one shortcut, and the
+# folder then read as if it held only that. Said only where a few entries match, a live folder among them, and the
+# pattern names something; not where only folders were asked for.
+FOLDER_MATCH_FEW = 20
+FOLDER_MATCH_NOTE = ("the pattern was matched against names only, so what is inside a matching folder is not listed here: "
+                     "search with under set to that folder, or list it with cdexp_ls")
+
+
+def _folder_match(rows: list[dict[str, Any]], pattern: str) -> bool:
+    return len(rows) <= FOLDER_MATCH_FEW and bool(pattern.strip("*?")) and any(
+        r.get("kind") == "dir" and not r.get("deleted") and not r.get("stream") for r in rows)
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_find(
@@ -7369,6 +7382,8 @@ async def cdexp_find(
         result["by_folder_note"] = (f"{base or '/'} itself counts the entries directly in it; each other key, all "
                                     "entries below that folder")
         return result
+    if not kind and _folder_match(rows, pattern):
+        result["folder_match_note"] = FOLDER_MATCH_NOTE
     if count_only:
         return result
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")

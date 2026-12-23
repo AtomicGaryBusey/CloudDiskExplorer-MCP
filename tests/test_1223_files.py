@@ -270,3 +270,24 @@ async def test_a_searched_links_target_cut_by_cdexp_says_so(call, monkeypatch):
                                   ((srv.DOWNLOAD_KIND_FEATURE,), {}, "link_may_be_cut")):
         _download(monkeypatch, {"x-cdexp-link": "a" * srv.DOWNLOAD_LINK_MAX, **header}, features=features)
         assert (await call("cdexp_search_file", disk="ext", volume="1", path="/l", pattern="target"))[key] is True
+
+
+# -- evals item 5: a folder among find's matches ------------------------------------------------------------------------
+
+async def test_find_says_that_a_matching_folders_contents_were_not_searched(call):
+    linked = {"disk": "linked", "volume": "0"}
+    await call("cdexp_index_volume", **linked, wait_seconds=60)
+    out = await call("cdexp_find", **linked, pattern="docs")
+    assert any(e["kind"] == "dir" for e in out["entries"]) and out["folder_match_note"] == srv.FOLDER_MATCH_NOTE
+    assert (await call("cdexp_find", **linked, pattern="docs", count_only=True))["folder_match_note"]
+    for quiet in ({"pattern": "*"}, {"pattern": "*.pdf"}, {"pattern": "docs", "kind": ["dir"]},
+                  {"pattern": "docs", "by_folder": True}):
+        assert "folder_match_note" not in await call("cdexp_find", **linked, **quiet), quiet
+
+
+def test_the_folder_note_is_for_few_live_folders():
+    folder, file = {"path": "/a", "kind": "dir"}, {"path": "/b", "kind": "file"}
+    few = [folder] + [file] * (srv.FOLDER_MATCH_FEW - 1)
+    assert srv._folder_match(few, "a*") and not srv._folder_match([*few, file], "a*")
+    assert not srv._folder_match([{**folder, "deleted": True}], "a") and not srv._folder_match([], "a")
+    assert not srv._folder_match([{**folder, "stream": "s"}], "a") and not srv._folder_match([folder], "*?*")
