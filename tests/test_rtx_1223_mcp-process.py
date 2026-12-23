@@ -239,6 +239,51 @@ async def test_a_job_number_is_never_asked_of_another_cdexp(own_cdexp, monkeypat
     assert srv.client._unreachable(httpx.ConnectError("x"), 2).code == "unreachable"
 
 
+async def test_a_text_read_as_cdexp_dies_marks_no_job_of_the_next_as_read(own_cdexp, monkeypatch):
+    """cdexp_flagged's unread list then left out a job of the next cdexp gui that nothing had read."""
+    await srv.cdexp_index_volume(disk="one", volume="0", wait_seconds=60)
+    rows = await _started("one", "timeline")
+    text = (await srv.cdexp_job_status(job_id=rows))["result"]["formats"][0]
+    monkeypatch.setattr(srv, "_results_read", {})
+    post = srv.client.post
+
+    async def then_dies(*segments, **kwargs):
+        out = await post(*segments, **kwargs)
+        if segments[-1] == "result-ticket":
+            _crash(own_cdexp)
+        return out
+
+    monkeypatch.setattr(srv.client, "post", then_dies)
+    with pytest.raises(srv.ToolError):
+        await srv.cdexp_job_result_text(job_id=rows, format=text)
+    assert rows == "1-2" and list(srv._results_read) == [rows]
+
+
+@pytest.mark.parametrize("dies_after", ["GET", "DELETE"])
+async def test_a_clear_as_cdexp_dies_forgets_no_job(own_cdexp, monkeypatch, dies_after):
+    """Between the list and the clear, the next cdexp gui answered for no job of the list, and all were called cleared."""
+    monkeypatch.setattr(srv, "_index_followers", {})
+    await srv.cdexp_index_volume(disk="one", volume="0", wait_seconds=60)
+    rows = await _started("one", "timeline")
+    request, deaths = srv.client.request, []
+
+    async def dies(method, *segments, **kwargs):
+        out = await request(method, *segments, **kwargs)
+        if segments == ("jobs",) and method == dies_after and not deaths:
+            deaths.append(1)
+            _crash(own_cdexp)
+        return out
+
+    monkeypatch.setattr(srv.client, "request", dies)
+    if dies_after == "GET":
+        with pytest.raises(srv.ToolError, match="nothing was cleared"):
+            await srv.cdexp_clear_jobs(even_unread=True)
+        assert [j["job_id"] for j in (await srv.cdexp_list_jobs())["lost_jobs"]] == [rows]
+    else:  # cleared first: the answer names the jobs by the cdexp gui that had them
+        assert (await srv.cdexp_clear_jobs(even_unread=True))["cleared"] == ["1-1", rows]
+        assert "lost_jobs" not in await srv.cdexp_list_jobs()
+
+
 # -- the jobs a cdexp took with it ------------------------------------------------------------------------------------
 
 async def _started(disk: str, kind: str) -> str:

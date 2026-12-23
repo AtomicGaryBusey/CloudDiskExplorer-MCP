@@ -26421,6 +26421,10 @@ def _forget_jobs(tagged: set[str]) -> None:
         del _tool_flags[key]
 
 
+CLEAR_EXITED = ("the cdexp gui server exited before the clear, and its jobs with it: nothing was cleared by this call. "
+                "cdexp_list_jobs names them under lost_jobs")
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True,
                                       open_world_hint=False))
 @cdexp_errors
@@ -26433,9 +26437,8 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
     this server kept of each cleared job (flags, unread marks, runs) is forgotten: call cdexp_flagged first."""
     if any(not task.done() for task in [*_exports.values(), *_index_followers.values()]):
         raise ToolError(CLEAR_FOLLOWING)
-    before, _ = await client.get("jobs")
+    before, generation = await _job_list()
     before = [j for j in (before if isinstance(before, list) else []) if isinstance(j, dict) and "id" in j]
-    generation = await client.generation()
     _note_spans(before, generation)  # backlog item 52: a cleared job's span still overlaps the jobs kept
     # Review of bb93d39 (D1): cdexp clears every job not running at the DELETE, so one running at this check that ends
     # before it would be cleared unread: refused while any job runs, unless even_unread.
@@ -26449,7 +26452,10 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
             raise ToolError(CLEAR_UNREAD.format(n=len(unread)))
         if running:
             raise ToolError(CLEAR_RUNNING.format(n=len(running)))
+    answered_by.set(None)
     after, _ = await client.request("DELETE", "jobs")
+    if await _answering() != generation:  # it answered for its own jobs, none of those listed above
+        raise ToolError(CLEAR_EXITED)
     left = {str(j.get("id")) for j in (after if isinstance(after, list) else []) if isinstance(j, dict)}
     cleared = [j for j in before if str(j["id"]) not in left]
     tagged = {f"{generation}-{j['id']}" for j in cleared}
@@ -29932,7 +29938,8 @@ async def cdexp_job_result_text(
         ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": format}))
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
-    _mark_read(f"{await client.generation()}-{number}")  # round 36, item 1a
+    # Tagged by the ID's own cdexp gui: asked again after a crash, the next one's job of that number was marked read.
+    _mark_read(f"{getattr(number, 'generation', None) or await client.generation()}-{number}")  # round 36, item 1a
     # Round 23: a blind examination's check-image report, as text, printed the E01's labels that disk_info hides. Each
     # line is blinded as _blind_info blinds the summary; offsets stay cdexp's, and the line offset starts inside is
     # read from its start (the bytes before it are read and discarded anyway).

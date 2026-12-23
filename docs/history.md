@@ -6307,3 +6307,8 @@ export roots) brought up to date.
   left the server and the starting cdexp for up to a minute. Both waits look at `CdexpServer.closing`
   (ZGX's, above) every 0.1 s and give the start up. ZGX's fault was seen here too, on Windows (an export's follower started a
   second cdexp gui in 3 of 3 stops); its flag mends it, and a test of it that runs on Windows is added.
+- **Read marks and clears name the cdexp gui they were made in (2026-12-23, review, `tests/test_rtx_1223_mcp-process.py`):**
+  cdexp_job_result_text asked for the generation again after its ticket, so with cdexp dead by then the next one's job of that number
+  was marked read, and cdexp_flagged's unread list left it out. cdexp_clear_jobs sent its DELETE to the next cdexp gui and called
+  every job of the list "cleared"; it now says that cdexp exited and that nothing was cleared, and lost_jobs keeps them. Not done:
+  cdexp_job_results tags its marks the same way (`{await client.generation()}-{number}`, seven places).
