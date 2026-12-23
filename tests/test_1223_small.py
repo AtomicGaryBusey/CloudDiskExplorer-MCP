@@ -193,3 +193,48 @@ async def test_search_bytes_leaves_room_for_the_recovered_note(call, monkeypatch
                      context=64)
     assert out["stopped"] == "page_budget" and out["recovered_note"] == srv.RECOVERED_HINT_NOTE
     assert srv._size(out) <= srv.PAGE_BUDGET
+
+
+# -- names_outside_bin cut: the ready call ------------------------------------------------------------------------
+
+NAMES = json.dumps([{"path": "/Users/a/" + "n" * 200, "last_seen": "2015-03-25T15:14:45Z"}] * 3)
+
+
+def _recycled(monkeypatch, cut_rows):
+    rows = [{"path": f"/p{i}", "names_outside_bin": NAMES if i in cut_rows else None} for i in range(6)]
+    _job(monkeypatch, rows, "journal", ["separator-safe-lists"])
+
+
+async def test_cut_names_outside_bin_come_with_a_call_for_them(call, monkeypatch):
+    _recycled(monkeypatch, {1, 3})
+    page = await call("cdexp_job_results", job_id="1-1", max_cell_chars=300)
+    asked = page["names_outside_bin_call"]
+    assert asked == {"tool": "cdexp_job_results", "arguments": {
+        "job_id": "1-1", "offset": 1, "limit": 3, "columns": ["names_outside_bin"]}}
+    assert page["names_outside_bin_call_note"] == srv.NAMES_CALL_NOTE
+    got = await call(asked["tool"], **asked["arguments"])
+    assert got["rows"][0]["names_outside_bin"] == NAMES and got["rows"][2]["names_outside_bin"] == NAMES
+
+
+async def test_the_names_call_follows_the_page_s_where(call, monkeypatch):
+    _recycled(monkeypatch, {3, 5})
+    where = {"names_outside_bin": {"exists": True}}
+    page = await call("cdexp_job_results", job_id="1-1", where=where, max_cell_chars=300)
+    arguments = page["names_outside_bin_call"]["arguments"]
+    assert arguments["where"] == where and arguments["offset"] == 0 and arguments["limit"] == 2
+    got = await call("cdexp_job_results", **arguments)
+    assert [r["names_outside_bin"] for r in got["rows"]] == [NAMES, NAMES]
+    later = await call("cdexp_job_results", job_id="1-1", where={"path": {"prefix": "/p"}}, rows_from=2,
+                       items={"names_outside_bin": {"not_contains": "zzz"}}, max_cell_chars=300)
+    arguments = later["names_outside_bin_call"]["arguments"]
+    assert arguments["rows_from"] == 2 and arguments["offset"] == 1 and arguments["limit"] == 3
+    assert arguments["items"] == {"names_outside_bin": {"not_contains": "zzz"}}
+
+
+async def test_no_names_call_where_nothing_was_cut(call, monkeypatch):
+    _recycled(monkeypatch, {1})
+    assert "names_outside_bin_call" not in await call("cdexp_job_results", job_id="1-1")
+    _job(monkeypatch, [{"path": "/x", "hard_links": json.dumps(["/a" * 60, "/b" * 60, "/c" * 60])}], "journal",
+         ["separator-safe-lists"])
+    page = await call("cdexp_job_results", job_id="1-1", max_cell_chars=260)
+    assert page["lists_cut"] and "names_outside_bin_call" not in page

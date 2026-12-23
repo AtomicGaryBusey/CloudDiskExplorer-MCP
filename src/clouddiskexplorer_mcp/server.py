@@ -26916,6 +26916,7 @@ async def cdexp_job_results(
         if cut_lists := [c for c in lists_cut or [] if c["row"] < kept]:
             notes["lists_cut"] = cut_lists
             notes["lists_cut_note"] = LISTS_CUT_NOTE
+            notes.update(_names_call(job_id, asked, cut_lists, offset, rows_from))
         if columns and "note" in known and "note" not in columns:
             # Round 25: both mail pages chose columns without note, where cdexp names a recovered message's indexed
             # copy.
@@ -27666,6 +27667,26 @@ def _filter_items(rows: list[Any], tests: dict[str, Any],
             row[column] = json.dumps(kept, ensure_ascii=False) if text else kept
         out.append(row)
     return out, each
+
+
+# Backlog of 2026-12-23 (r1225 DL PC r2 item 8: names_outside_bin cut to 1 or 2 of 8 names, with no call for the rest).
+NAMES_CALL_NOTE = ("names_outside_bin_call gives this page's rows from the first to the last whose names_outside_bin was "
+                   "cut, that column whole")
+
+
+def _names_call(job_id: str, asked: dict[str, Any], cut: list[dict[str, Any]], offset: int,
+                rows_from: int) -> dict[str, Any]:
+    """The ready call for names_outside_bin lists a page cut: the agent's own where, items and rows_from, offsets and
+    the column's name, never a row's text."""
+    at = [c["row"] for c in cut if c.get("column") == "names_outside_bin"]
+    if not at:
+        return {}
+    arguments: dict[str, Any] = {"job_id": job_id, **{k: asked[k] for k in ("where", "items") if asked[k]},
+                                 **({"rows_from": rows_from} if rows_from else {}),
+                                 "offset": offset + min(at), "limit": max(at) - min(at) + 1,
+                                 "columns": ["names_outside_bin"]}
+    return {"names_outside_bin_call": {"tool": "cdexp_job_results", "arguments": arguments},
+            "names_outside_bin_call_note": NAMES_CALL_NOTE}
 
 
 def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_from: Any, rows_from: int, limit: int,
