@@ -5819,8 +5819,11 @@ export roots) brought up to date.
   columns it fitted, in every earlier cdexp. Of 5,364 analysis calls in the kept transcripts 13 ran sqlite. Five calls' results were
   looked at: four gave no rows, and the fifth's 4 rows (two tables asked for, r1218-2 case 4) are the same with ff8e8eb4 and
   b63cdeb0, though without its table filter 12 of 35 rows changed. google-drive, a scored case, gave identical rows with
-  both (49 and 47, two volumes, one run's caches copied). Not checked: the other 8 calls, and packages. No text of ours matched
-  what changed.
+  both (49 and 47, two volumes, one run's caches copied). No text of ours matched what changed.
+  The rest, checked the same day: the other 8 calls gave no rows either. Since the fault could also leave rows out, the two
+  databases behind the 12 empty results were read with ff8e8eb4 and c8e58f2d: 0 rows with both (one copy of each, from
+  r1225-1 case 2, its first image, and r1223-2 case 4). All 72 packages calls were on one Linux root, whose r122x transcripts name
+  dpkg's status file and never an rpm database, the only one read through SQLite. So no kept result is known to rest on it.
   cdexp c8e58f2d completes it (a row in an earlier -wal copy of a page is a guess where tables share columns, and its note
   says so). Checking a row's columns against its table, first written here as the way round it, cannot tell two tables with the same
   columns apart (cdexp's session): the known gap in docs/stable-builds.md says what to do instead.
