@@ -1224,6 +1224,8 @@ async def _skipped_info(disk: str) -> dict[str, Any] | None:
 def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
+        if job["id"] in _jobs_started and isinstance(job.get("status"), str):
+            _jobs_started[job["id"]]["status"] = job["status"]
         _observe_phase(job)  # backlog item 71: each read of a running job, on cdexp's own message
         _keep_raw_message(job)  # before the scrub below: _time_left reads the same message (never shown)
         message = job.get("message")
@@ -1688,8 +1690,11 @@ async def _job_in(job_id: str) -> str:
 
 
 def _job_lost(job_id: str) -> ToolError:
-    return ToolError(f"job {job_id} belonged to an earlier cdexp gui server, which has exited: its results "
-                     "are gone; start it again")
+    text = f"job {job_id} belonged to an earlier cdexp gui server, which has exited: its results are gone; start it again"
+    if _jobs_started.get(str(job_id).strip(), {}).get("kind") == "export":
+        text += (" into a new folder. The files it had copied stay in its folder, and the end record of the provenance "
+                 "log there says whether it finished")
+    return ToolError(text)
 
 
 async def _answering() -> int:
@@ -1713,7 +1718,9 @@ async def _job_list() -> tuple[Any, int]:
 
 async def _with_job(response: Any) -> Any:
     if isinstance(response, dict) and isinstance(response.get("job"), dict):
-        return {**response, "job": _job_out(response["job"], await _answering())}
+        job = _job_out(response["job"], await _answering())
+        _remember_started(job)
+        return {**response, "job": job}
     return response
 
 
@@ -6338,6 +6345,57 @@ def _offer_disks(arguments: dict[str, Any]) -> tuple[Any, Any]:
 def _open_run(job_id: Any) -> tuple[Any, Any, str, dict[str, Any]] | None:
     """A job's run as this server started it, for a call that runs it again: None too where its disk was closed."""
     return None if str(job_id) in _closed_jobs else _runs.get(str(job_id))
+
+
+# RTX, 2026-12-23: a cdexp gui that exits takes its jobs and their results with it, and the next one's job list is empty:
+# cdexp_list_jobs and cdexp_flagged then read as if nothing had been run or found. Each job started is kept here with the
+# last status seen of it (_job_out), and those of an earlier generation are named in both.
+_jobs_started: dict[str, dict[str, Any]] = {}  # tagged job ID -> kind, disk, volume, and the last status seen
+LOST_JOBS_LISTED = 20
+LOST_JOBS_NOTE = ("lost_jobs: jobs of an earlier cdexp gui, which exited (a crash, or something ended it) and took "
+                  "their results with it. last_status is what was last seen of each, not how it ended; rows_read "
+                  "says whether any of its rows were read. Nothing else here covers them (jobs, flags, unread, offers): "
+                  "that is no sign that they found nothing. Run again each one whose rows are still needed; one run "
+                  "again with the same options leaves this list. A lost export's copied files and provenance log stay "
+                  "in its folder. Not listed: jobs last seen failed or cancelled, and exports and index builds last "
+                  "seen done, whose files and index stay")
+
+
+def _remember_started(job: Any) -> None:
+    if not (isinstance(job, dict) and job.get("id") is not None):
+        return
+    _jobs_started[str(job["id"])] = {"kind": job.get("analysis") or job.get("kind"), "disk": job.get("disk"),
+                                     "volume": job.get("volume"), "status": job.get("status")}
+    while len(_jobs_started) > RUNS_KEPT:
+        del _jobs_started[next(iter(_jobs_started))]
+
+
+def _generation_of(job_id: str) -> int:
+    return int(job_id.partition("-")[0])
+
+
+def _run_again_since(job_id: str, job: dict[str, Any]) -> bool:
+    """Whether a later cdexp gui was given the same work, and it did not fail: the same analysis with the same options,
+    or an index build of the same volume."""
+    later = {i: j for i, j in _jobs_started.items() if _generation_of(i) > _generation_of(job_id)
+             and j["status"] not in ("error", "cancelled")}
+    if job["kind"] == "index":
+        return any((j["kind"], j["disk"], j["volume"]) == ("index", job["disk"], job["volume"]) for j in later.values())
+    run = _runs.get(job_id)
+    return run is not None and any(_runs.get(i) == run for i in later)
+
+
+def _lost_jobs(generation: Any) -> dict[str, Any]:
+    """The jobs that ended with an earlier cdexp gui than `generation`, for the head of a list of jobs; {} for none."""
+    lost = [{"job_id": i, "kind": j["kind"], "disk": j["disk"], "volume": j["volume"], "last_status": j["status"],
+             "rows_read": bool(_results_read.get(i))} for i, j in _jobs_started.items()
+            if _generation_of(i) < int(generation) and j["status"] not in ("error", "cancelled")
+            and not (j["status"] == "done" and j["kind"] in ("index", "export")) and not _run_again_since(i, j)]
+    if not lost:
+        return {}
+    left = len(lost) - LOST_JOBS_LISTED
+    return {"lost_jobs": lost[:LOST_JOBS_LISTED], **({"lost_jobs_left_out": left} if left > 0 else {}),
+            "lost_jobs_note": LOST_JOBS_NOTE}
 
 
 # A run as _runs_known lists it: (tagged job ID, disk, volume, kind, options or None, status or None).
@@ -26044,9 +26102,10 @@ async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, An
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_list_jobs() -> dict[str, Any]:
-    """Every index build and analysis since the cdexp gui server started, oldest first."""
+    """Every index build and analysis since the cdexp gui server started, oldest first. lost_jobs, first: those of an
+    earlier cdexp gui, which exited with their results."""
     jobs, generation = await _job_list()
-    return {"_untrusted": UNTRUSTED, **await _unread_jobs(jobs), "jobs": [_job_out(job, generation) for job in jobs]}
+    return {"_untrusted": UNTRUSTED, **_lost_jobs(generation), **await _unread_jobs(jobs), "jobs": [_job_out(job, generation) for job in jobs]}
 
 
 @mcp.tool(annotations=LOCAL_READ)
@@ -26121,7 +26180,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     flagged += _tool_flags_now(generation)  # round 37, item 1
     total = len(flagged)
     flagged = flagged[offset:]
-    out: dict[str, Any] = {"flagged": flagged, "jobs_checked": checked, "flagged_note": FLAGGED_NOTE,
+    out: dict[str, Any] = {**_lost_jobs(generation), "flagged": flagged, "jobs_checked": checked, "flagged_note": FLAGGED_NOTE,
                            "notes": {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in flagged)}}
     if offset:
         out.update(offset=offset, flagged_total=total)
@@ -26339,7 +26398,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     Backlog item 43: the paces kept from finished jobs (_prefetch_pace, _lnk_pace, _nonzero_pace, and the search paces)
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
-    for memory in (_index_jobs, _runs, _job_options, _no_rows_seen, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
+    for memory in (_index_jobs, _runs, _jobs_started, _job_options, _no_rows_seen, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
                    _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
                    _notes_given, _plain_pages, _phases, _raw_messages):
         for job_id in tagged:

@@ -156,3 +156,58 @@ async def test_a_job_number_is_never_asked_of_another_cdexp(own_cdexp, monkeypat
     # A request that failed as its cdexp died, another being up already: gone, not out of reach.
     assert srv.client._unreachable(httpx.ConnectError("x"), 1).code == "server_exited"
     assert srv.client._unreachable(httpx.ConnectError("x"), 2).code == "unreachable"
+
+
+# -- the jobs a cdexp took with it ------------------------------------------------------------------------------------
+
+async def _started(disk: str, kind: str) -> str:
+    out = await srv.cdexp_run_analysis(disk=disk, volume="0", kind=kind, wait_seconds=60)
+    assert out["job"]["status"] == "done"
+    return out["job"]["id"]
+
+
+async def test_jobs_lost_with_cdexp_are_named_where_jobs_are_listed(own_cdexp, monkeypatch):
+    """After a crash the job list was empty and cdexp_flagged had nothing: read as nothing run, nothing found."""
+    monkeypatch.setattr(srv, "_runs", {})
+    index = (await srv.cdexp_index_volume(disk="one", volume="0", wait_seconds=60))["job"]["id"]
+    rows, lnk = await _started("one", "timeline"), await _started("one", "lnk")
+    assert (await srv.cdexp_job_results(job_id=rows))["total"]
+    for listed in (await srv.cdexp_list_jobs(), await srv.cdexp_flagged()):
+        assert "lost_jobs" not in listed
+    _crash(own_cdexp)
+    for listed in (await srv.cdexp_list_jobs(), await srv.cdexp_flagged()):
+        assert listed["lost_jobs"] == [  # not the index build seen done: its index is in the cache
+            {"job_id": rows, "kind": "timeline", "disk": "one", "volume": "0", "last_status": "done", "rows_read": True},
+            {"job_id": lnk, "kind": "lnk", "disk": "one", "volume": "0", "last_status": "done", "rows_read": False}]
+        assert listed["lost_jobs_note"] == srv.LOST_JOBS_NOTE and index not in str(listed)
+    again = await _started("one", "timeline")
+    listed = await srv.cdexp_list_jobs()
+    assert again == "2-1" and [j["job_id"] for j in listed["lost_jobs"]] == [lnk]
+
+
+async def test_a_running_job_that_was_lost_never_looks_finished(own_cdexp, monkeypatch):
+    monkeypatch.setattr(srv, "_jobs_started", {
+        "1-1": {"kind": "index", "disk": "one", "volume": "0", "status": "running"},
+        "1-2": {"kind": "export", "disk": "one", "volume": "0", "status": "running"},
+        "1-3": {"kind": "ads", "disk": "one", "volume": "0", "status": "error"},
+        "1-4": {"kind": "ads", "disk": "one", "volume": "0", "status": "cancelled"},
+        "1-5": {"kind": "export", "disk": "one", "volume": "0", "status": "done"}})
+    await srv.client.generation()
+    _crash(own_cdexp)
+    listed = await srv.cdexp_list_jobs()
+    assert [(j["job_id"], j["last_status"]) for j in listed["lost_jobs"]] == [("1-1", "running"), ("1-2", "running")]
+    assert listed["jobs"] == []
+    with pytest.raises(srv.ToolError, match="provenance log"):  # its files are there, whatever became of the job
+        await srv.cdexp_job_status(job_id="1-2")
+    await srv.cdexp_index_volume(disk="one", volume="0", wait_seconds=60)
+    assert [j["job_id"] for j in (await srv.cdexp_list_jobs())["lost_jobs"]] == ["1-2"]
+    srv._jobs_started["3-1"] = srv._jobs_started.pop("2-1") | {"status": "error"}  # had it failed, 1-1 is still wanting
+    assert [j["job_id"] for j in (await srv.cdexp_list_jobs())["lost_jobs"]] == ["1-1", "1-2"]
+
+
+async def test_a_long_list_of_lost_jobs_is_cut_with_its_count(own_cdexp, monkeypatch):
+    many = srv.LOST_JOBS_LISTED + 3
+    monkeypatch.setattr(srv, "_jobs_started", {f"0-{n}": {"kind": "ads", "disk": "one", "volume": "0", "status": "done"}
+                                               for n in range(1, many + 1)})
+    listed = await srv.cdexp_list_jobs()
+    assert len(listed["lost_jobs"]) == srv.LOST_JOBS_LISTED and listed["lost_jobs_left_out"] == 3

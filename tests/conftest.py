@@ -393,6 +393,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_where_matched", {})
     monkeypatch.setattr(srv, "_plain_pages", {})  # round r1110, item 1
     monkeypatch.setattr(srv, "_prefetch_stopped", {})  # round r1110, item 2
+    monkeypatch.setattr(srv, "_jobs_started", {})  # RTX, 2026-12-23: the jobs a cdexp gui that exits takes with it
     monkeypatch.setattr(srv, "_index_jobs", {})  # what each index job's messages said
     monkeypatch.setattr(srv, "_prefetch_cleared", set())
     monkeypatch.setattr(srv, "_read_as_next", {})

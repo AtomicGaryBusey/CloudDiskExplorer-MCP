@@ -6283,3 +6283,11 @@ export roots) brought up to date.
   the generation that answered, and `_job_in` gives a `JobNumber`, which the client sends to no other generation (server_exited).
   A request whose cdexp died while another call had already started the next said "cannot reach the cdexp gui server"; it says that
   the server exited and its jobs are gone.
+- **Jobs lost with cdexp are named (2026-12-23, `tests/test_rtx_1223_mcp-process.py`):** a cdexp gui that crashes or is killed is
+  started again by the next call, silently, with an empty job list. cdexp_list_jobs then gave "jobs": [] and cdexp_flagged, the
+  check before a report, "flagged": [] and jobs_checked 0, after finished analyses: the same answers as when nothing was run or
+  found. Only a call naming an old ID was told. Both now lead with lost_jobs (at most 20, with a count of the rest): each job
+  this server started in an earlier cdexp gui, its kind, disk, volume, last_status (as last seen: "running" for one cut off) and
+  rows_read. Left out: failed and cancelled jobs, index builds and exports seen done (their index and files stay), and what was
+  run again since with the same options. An export's lost ID also says where its files and provenance log stay. Not done: the calls
+  in between (cdexp_find, say) do not mention the restart.
