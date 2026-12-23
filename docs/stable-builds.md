@@ -96,6 +96,7 @@ unchanged. **Carving is off in this pair** unless the examiner sets `CDEXP_MCP_C
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at a009571, cdexp pinned at ff8e8eb4, its own `--basetemp`) | 1 | 8,165 passed, 0 failed, 39 skipped (exit 0) | 7 min 55 s |
 | Windows 11 x64 (x64's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; HEADs unchanged and both porcelains clean before and after; a new basetemp outside any profile; both commits in the report header) | 1 | 8,117 passed, 0 failed, 87 skipped (the same 15 file and reason keys as cf67206's run), exit 0 | 11 min 3 s |
+| Windows 11 ARM64 (RTX, the RTX Spark laptop; the whole suite at a009571 with cdexp ff8e8eb4, both trees clean after) | 2 | 8,120 passed, 0 failed, 84 skipped (the same count, files and reasons as cf67206's run), exit 0 | 16 min 10 s |
 
 Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
 this repository's release/allowed_signers; cdexp-stable at ff8e8eb4 (`pip install --no-deps -e .`, `pip check` clean);
@@ -113,6 +114,12 @@ mcp_server {tag mcp-stable-20261222e, commit a009571, dirty false}; an export of
 file verified, its SHA-256 the same as in earlier deploys. The only server processes there were that session's own six
 (matched by executable path and command line, so the base interpreter's children too): all stopped before the swap, and
 none of the old build left after it.
+
+Deployed: Windows 11 ARM64 (RTX, reported by its session, since 22:30 PST on 2026-12-22): server_info cdexp ff8e8eb4
+(dirty false) and mcp_server {tag mcp-stable-20261222e, commit a009571, dirty false}, the export root set, carving off;
+doctor 20 ok, 2 missing (aws and OpenZFS), 0 warnings; an export of `/$AttrDef` done, 1 of 1 file verified, its SHA-256 as
+expected. No cdexp gui or MCP server from before the swap was left running: all were that session's own. Rollback:
+mcp-stable-20261222d with stable-20261222c.
 
 ### mcp-stable-20261222d: cf67206 (named 2026-12-22, tag object 5f546142)
 

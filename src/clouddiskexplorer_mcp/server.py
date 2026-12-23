@@ -12822,6 +12822,9 @@ SYSTEM_INSTALLS_NOTE = ("typed_installs: the package commands run outside the in
                         "cdexp_job_status with that job. Report each with its time and command line")
 SYSTEM_INSTALLS_NONE = ("installs_job is the packages job this call ran: it marked no install as typed by hand or by a "
                         "script, which its logs may not reach back to show; its rows list what is installed")
+SYSTEM_INSTALLS_UNREAD = ("installs_job is the packages job this call ran: it marked no install as typed by hand or by a "
+                          "script, but it could not read everything (see above), so that is not known. Run packages again, "
+                          "or read its logs, before saying that nothing was installed")
 SYSTEM_INSTALLS_RUNNING = ("installs_job is the packages job this call started, not finished yet: cdexp_job_status with it "
                            "gives typed_installs, the package commands run by hand or by a script")
 
@@ -12839,9 +12842,18 @@ async def _system_installs(disk: str, volume: str) -> dict[str, Any]:
             return {**out, "installs_note": SYSTEM_INSTALLS_RUNNING}
         if job.get("status") != "done":
             return {}
-        listed = started.get("typed_installs") or started.get("typed_installs_at_least")
+        # Security review of 1fe9de5: cdexp_run_analysis remembers its result as shown, and this shows a part of it. So the
+        # job is unread again (its rows are not here), and its installs count as given only where nothing is cut.
+        for memory in (_results_read, _typed_given):
+            memory.pop(str(job["id"]), None)
+        # The review's second finding: what the job could not read is said here too, and then none marked is not said.
+        gaps = {k: started[k] for k in (*CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP, *PATHS_MISSING_TOP) if k in started}
+        out = {**gaps, **out}
+        name = "typed_installs" if started.get("typed_installs") else "typed_installs_at_least"
+        listed = started.get(name)
         if not listed:
-            return {**out, "installs_note": SYSTEM_INSTALLS_NONE}
+            unread = {*gaps} & {*PARTIAL_TOP, *READ_FAILURES_TOP, *PATHS_MISSING_TOP}
+            return {**out, "installs_note": SYSTEM_INSTALLS_UNREAD if unread else SYSTEM_INSTALLS_NONE}
     except Exception:  # noqa: BLE001 - never the reason cdexp_system fails
         return {}
     shown = [{k: _cut_middle(v, SYSTEM_INSTALLS_CUT[k]) if k in SYSTEM_INSTALLS_CUT and isinstance(v, str) else v
@@ -12850,7 +12862,9 @@ async def _system_installs(disk: str, volume: str) -> dict[str, Any]:
     while _size(shown) > SYSTEM_INSTALLS_ROOM:  # the first and the last commands stay
         del shown[len(shown) // 2]
         left += 1
-    return {"typed_installs": shown, **({"typed_installs_left_out": left} if left else {}), **out,
+    if shown == listed and not left and name == "typed_installs":
+        _typed_shown({**job, "analysis": "packages", "typed_installs": shown})
+    return {name: shown, **({"typed_installs_left_out": left} if left else {}), **out,
             "installs_note": SYSTEM_INSTALLS_NOTE}
 
 
@@ -21049,6 +21063,58 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
             "affected_windows_note": CLOCK_WINDOWS_NOTE}
 
 
+# Round r1225, item 7 (check_times used in 2 of 9 runs that could; W10 r3 learned of clock_corrected at the end). In all of
+# them browser-history ran before clock-changes, so the clock job points back at the runs whose times it puts in doubt, and
+# a run after it carries its own call. The options are the caller's own, with clock_corrected added: no evidence.
+CLOCK_KINDS = {"browser-history": "browser-clock-corrected", "evtx": "clock-corrected-evtx-prefetch",
+               "prefetch": "clock-corrected-evtx-prefetch", "timeline": "clock-corrected"}
+CLOCK_CALLS_SHOWN = 4
+_clock_affected: dict[tuple[Any, Any, Any], None] = {}  # (generation, disk, volume) with a large clock change
+CLOCK_CALLS_NOTE = ("clock_corrected_calls: analyses of this volume run without clock_corrected, though its clock was changed "
+                    "by a large step (affected_windows on the clock-changes job): each call is the same run with "
+                    "clock_corrected, which gives time_corrected and clock_note beside each time it can judge. Run it before "
+                    "you report times from that analysis")
+CHECK_TIMES_CALL_NOTE = ("check_times_call: put the times your report gives in its check_times (ISO 8601, at most {n}): it "
+                         "answers for each whether the clock that wrote it was wrong. Without times it only runs "
+                         "clock-changes again")
+
+
+async def _clock_calls(job: dict[str, Any], analysis: Any, windows: Any) -> dict[str, Any]:
+    disk, volume = job.get("disk"), job.get("volume")
+    if analysis != "clock-changes" and analysis not in CLOCK_KINDS:
+        return {}
+    try:
+        key = (await client.generation(), disk, volume)
+        if analysis == "clock-changes" and windows:
+            _clock_affected[key] = None
+            while len(_clock_affected) > FLAGGED_MAX:
+                del _clock_affected[next(iter(_clock_affected))]
+        if key not in _clock_affected or await _fs_type(disk, volume) != "ntfs":
+            return {}
+        features = await _features() or []
+        runs = [run for run in await _runs_known() if run[1:3] == (disk, volume) and isinstance(run[4], dict)]
+        out: dict[str, Any] = {}
+        calls: list[dict[str, Any]] = []
+        for job_id, _, _, kind, given, _ in runs:
+            if CLOCK_KINDS.get(kind) not in features or given.get("list") \
+                    or not (analysis == "clock-changes" or job_id == str(job.get("id"))):
+                continue
+            again = {**given, "clock_corrected": True}
+            call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind, "options": again}}
+            if call not in calls and not any(run[3] == kind and run[4] == again for run in runs):
+                calls.append(call)
+        if calls:
+            out = {"clock_corrected_calls": calls[:CLOCK_CALLS_SHOWN], "clock_corrected_calls_note": CLOCK_CALLS_NOTE}
+        if analysis == "clock-changes" and "clock-changes-check-times" in features \
+                and not any(run[3] == "clock-changes" and run[4].get("check_times") for run in runs):
+            out.update(check_times_call={"tool": "cdexp_run_analysis", "arguments": {
+                "disk": disk, "volume": volume, "kind": "clock-changes", "options": {"check_times": []}}},
+                check_times_note=CHECK_TIMES_CALL_NOTE.format(n=CHECK_TIMES_MAX))
+        return out
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+
+
 # Round r1214, items 9 and 10 (DL PC r1, USB r2: "added" read as "only in the older side" until a rerun; USB r2's
 # older_first: true swapped nothing where only likely_older was known). From cdexp's own summary.sides_order, for a diff
 # this server started (its options known): older B with nothing swapped and older_first not asked, or older_first true
@@ -22047,8 +22113,10 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_unpaired_read(job, analysis))
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
+    clock = _clock_windows(analysis, page.get("summary"))
     out = {**_read_failures(job, page.get("summary")), **_image_verified(analysis, page.get("summary")),
-           **_mail_rows_lost(analysis, page.get("summary")), **_clock_windows(analysis, page.get("summary")),
+           **_mail_rows_lost(analysis, page.get("summary")), **clock,
+           **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")), **_url_accounts_named(analysis, page.get("summary")),

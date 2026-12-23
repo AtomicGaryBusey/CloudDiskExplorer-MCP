@@ -3079,7 +3079,7 @@ async def test_system_gives_the_typed_installs(monkeypatch):
 
 async def test_systems_typed_installs_keep_the_first_and_the_last_within_their_room(monkeypatch):
     listed = _typed(50, 200)
-    _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs_at_least": listed})
+    _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs": listed})
     out = await srv._system_installs("lx", "0")
     shown = [e["commandline"] for e in out["typed_installs"]]
     assert srv._size(out["typed_installs"]) <= srv.SYSTEM_INSTALLS_ROOM and 2 < len(shown) < 50
@@ -3147,3 +3147,123 @@ async def test_a_windows_finding_runs_no_packages(call, monkeypatch):
     monkeypatch.setattr(srv, "cdexp_run_analysis", run)
     await call("cdexp_system", disk="d", volume="1")
     assert calls == []
+
+
+# -- round r1225, item 7: the clock job points at the runs whose times it puts in doubt --------------------------------
+
+WINDOW = [{"from": "2015-03-22T14:33:53Z", "until": None, "clock_moved_seconds": -244832}]
+CLOCK_FEATURES = [*srv.CLOCK_KINDS.values(), "clock-changes-check-times"]
+
+
+def _clock_runs(monkeypatch, runs, features=CLOCK_FEATURES, fs="ntfs", affected=()):
+    async def generation():
+        return 1
+
+    async def features_():
+        return list(features)
+
+    async def fs_type(disk, volume):
+        return fs
+
+    async def known():
+        return [(f"1-{i}", disk, "2", kind, options, "done") for i, (disk, kind, options) in enumerate(runs, 1)]
+
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv, "_features", features_)
+    monkeypatch.setattr(srv, "_fs_type", fs_type)
+    monkeypatch.setattr(srv, "_runs_known", known)
+    monkeypatch.setattr(srv, "_clock_affected", dict.fromkeys(affected))
+
+
+def _clock_job_row(n):
+    return {"id": f"1-{n}", "disk": "pc", "volume": "2"}
+
+
+async def test_a_clock_job_gives_the_earlier_runs_again_with_clock_corrected(monkeypatch):
+    runs = [("pc", "browser-history", {"kinds": ["visit"]}), ("pc", "browser-history", {"kinds": ["visit"]}),
+            ("pc", "evtx", {}), ("pc", "evtx", {"clock_corrected": True}), ("other", "timeline", {}),
+            ("pc", "prefetch", {"list": True}), ("pc", "timeline", None), ("pc", "lnk", {}), ("pc", "clock-changes", {})]
+    _clock_runs(monkeypatch, runs)
+    out = await srv._clock_calls(_clock_job_row(9), "clock-changes", WINDOW)
+    assert out["clock_corrected_calls"] == [{"tool": "cdexp_run_analysis", "arguments": {
+        "disk": "pc", "volume": "2", "kind": "browser-history", "options": {"kinds": ["visit"], "clock_corrected": True}}}]
+    assert out["clock_corrected_calls_note"] == srv.CLOCK_CALLS_NOTE
+    assert out["check_times_call"]["arguments"] == {"disk": "pc", "volume": "2", "kind": "clock-changes",
+                                                    "options": {"check_times": []}}
+    assert out["check_times_note"] == srv.CHECK_TIMES_CALL_NOTE.format(n=srv.CHECK_TIMES_MAX)
+    assert await srv._clock_calls(_clock_job_row(9), "clock-changes", None)  # the same volume, remembered
+
+
+async def test_a_run_after_the_clock_job_gets_its_own_call_only(monkeypatch):
+    _clock_runs(monkeypatch, [("pc", "evtx", {}), ("pc", "prefetch", {})], affected=[(1, "pc", "2")])
+    out = await srv._clock_calls(_clock_job_row(2), "prefetch", None)
+    assert [c["arguments"]["kind"] for c in out["clock_corrected_calls"]] == ["prefetch"] and "check_times_call" not in out
+
+
+@pytest.mark.parametrize("change", [
+    {"fs": "exfat"}, {"features": []}, {"windows": None}, {"analysis": "lnk", "affected": [(1, "pc", "2")]},
+    {"analysis": "evtx"}, {"analysis": "evtx", "affected": [(1, "pc", "3")]}])
+async def test_no_clock_calls_where_no_large_change_is_known_or_they_do_not_fit(monkeypatch, change):
+    change = dict(change)
+    analysis, windows = change.pop("analysis", "clock-changes"), change.pop("windows", WINDOW)
+    _clock_runs(monkeypatch, [("pc", "evtx", {})], **change)
+    assert await srv._clock_calls(_clock_job_row(1), analysis, windows) == {}
+
+
+async def test_check_times_is_offered_until_used_and_the_calls_are_capped(monkeypatch):
+    runs = [("pc", "evtx", {"ids": [n]}) for n in range(6)] + [("pc", "clock-changes", {"check_times": ["2015-03-22"]})]
+    _clock_runs(monkeypatch, [("pc", "prefetch", {"list": True}), *runs])
+    out = await srv._clock_calls(_clock_job_row(8), "clock-changes", WINDOW)
+    calls = out["clock_corrected_calls"]
+    assert "check_times_call" not in out and len(calls) == srv.CLOCK_CALLS_SHOWN < 6
+    assert {c["arguments"]["kind"] for c in calls} == {"evtx"}  # a prefetch list reads no times
+
+
+async def test_a_clock_jobs_status_carries_the_calls(monkeypatch):
+    from test_r1212 import _clock_job
+    _clock_job(monkeypatch, {"affected_windows": WINDOW})
+    seen = []
+
+    async def calls(job, analysis, windows):
+        seen.append((job["id"], analysis, windows))
+        return {"check_times_note": "x"}
+
+    monkeypatch.setattr(srv, "_clock_calls", calls)
+    out = await srv._finished({"id": "1-1", "kind": "analysis", "status": "done", "analysis": "clock-changes",
+                               "result": {"rows": 0}})
+    assert seen == [("1-1", "clock-changes", WINDOW)] and out["check_times_note"] == "x"
+
+
+def test_the_clock_kinds_features_are_the_ones_their_option_needs():
+    needs = {kind: feature for (kind, key), (feature, _) in srv.R1203_OPTIONS.items() if key == "clock_corrected"}
+    assert {**needs, "timeline": srv.CLOCK_CORRECTED_FEATURE} == srv.CLOCK_KINDS
+
+
+# -- security review of 1fe9de5: cdexp_system shows a part of its packages job, and says what the job could not read ----
+
+@pytest.mark.parametrize("started,given", [
+    ({"typed_installs": _typed(2)}, True), ({"typed_installs": _typed(2, 500)}, False),
+    ({"typed_installs": _typed(50, 110)}, False), ({"typed_installs_at_least": _typed(2)}, False),
+    ({"typed_installs": _typed(2), "typed_installs_left_out": 3}, False), ({}, False)])
+async def test_systems_packages_job_stays_unread_and_its_installs_given_only_whole(monkeypatch, started, given):
+    _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, **started})
+    monkeypatch.setattr(srv, "_results_read", {"1-4": True, "1-5": True})  # as cdexp_run_analysis left them
+    monkeypatch.setattr(srv, "_typed_given", {"1-4": True})
+    out = await srv._system_installs("lx", "0")
+    assert out["installs_job"] == "1-4" and srv._results_read == {"1-5": True}
+    assert srv._typed_given == ({"1-4": True} if given else {})
+    assert ("typed_installs_at_least" in out) is ("typed_installs_at_least" in started)
+
+
+@pytest.mark.parametrize("gap,note", [
+    ({"read_failures": 2, "read_failures_note": "n"}, srv.SYSTEM_INSTALLS_UNREAD),
+    ({"partial_rows": 2, "partial_note": "n"}, srv.SYSTEM_INSTALLS_UNREAD),
+    ({"paths_not_read": ["/a"], "paths_not_read_note": "n"}, srv.SYSTEM_INSTALLS_UNREAD),
+    ({"concurrent_jobs": ["1-1"], "concurrent_note": "n"}, srv.SYSTEM_INSTALLS_NONE)])
+async def test_system_says_what_its_packages_job_could_not_read(monkeypatch, gap, note):
+    _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, **gap})
+    out = await srv._system_installs("lx", "0")
+    assert out == {**gap, "installs_job": "1-4", "installs_note": note}
+    _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs": _typed(1), **gap})
+    out = await srv._system_installs("lx", "0")
+    assert out["typed_installs"] and gap.items() <= out.items()

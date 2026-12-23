@@ -5684,3 +5684,16 @@ export roots) brought up to date.
     name of its own would have been hidden, and counted as NTFS's. The count and the where now share one expression, NTFS's own
     form (24 hex digits); a nested path, another name or another length stays. All 232 such names in the rounds' kept
     transcripts fit it. Left: a file someone names with 24 hex digits there still reads as NTFS's.
+- **Round r1225, item 7 (in part), and a security review of 1fe9de5 (2026-12-22)** (`tests/test_r1221.py`; 33 mutants, all
+  killed, after one check that did nothing was removed).
+  - Item 7: check_times was used in 2 of the 9 runs that could, and W10 r3 learned of clock_corrected only at the end. In all
+    nine browser-history had run before clock-changes, so an offer on browser-history alone would come too early: a clock-changes
+    job with a large change now gives `clock_corrected_calls` (`_clock_calls`: this volume's browser-history, evtx, prefetch and
+    timeline runs again, their own options with clock_corrected, at most 4) and `check_times_call`, whose times the agent fills
+    in; a run finishing after it carries its own call. NTFS only, each where cdexp declares it, none that has run already.
+    Not done: naming a not_known time's session and its correction in the note (cdexp's text), and the verdicts as a table.
+  - The review (two medium, both right): cdexp_system's own packages job counted as read, and its installs as given, though
+    cdexp_system shows a part of it: cdexp_flagged would have left the job out. It is unread again now, and its installs are given
+    only where nothing was cut. And what the job could not read was dropped, with "none marked" said over it: the read
+    failures, partial rows, paths not read and concurrent work are passed on, and with any but the last the note says that it is not
+    known (`SYSTEM_INSTALLS_UNREAD`). `typed_installs_at_least` keeps its name.
