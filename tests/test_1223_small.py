@@ -173,3 +173,23 @@ async def test_another_analysis_gives_no_archive_note(call, monkeypatch):
 def test_the_archive_note_names_the_route():
     for words in ("cdexp_unlock", "cdexp_open_inner", "1Password", "without path"):
         assert words in srv.ARCHIVE_ENCRYPTED_NOTE
+
+
+# -- search_bytes' page room for recovered_note -------------------------------------------------------------------
+
+async def test_search_bytes_leaves_room_for_the_recovered_note(call, monkeypatch):
+    """A term in the page's room that no test held: with a long note, a full page stays within PAGE_BUDGET."""
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    await call("cdexp_run_analysis", disk="hidden", volume=label, kind="fat-orphans", wait_seconds=30)
+    real = srv._recovered_job
+
+    async def with_rows(*a, **k):
+        return {**await real(*a, **k), "rows": 3}
+
+    monkeypatch.setattr(srv, "_recovered_job", with_rows)
+    monkeypatch.setattr(srv, "RECOVERED_HINT_NOTE", "x" * 20_000)
+    out = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern="00", hex=True, max_matches=1000,
+                     context=64)
+    assert out["stopped"] == "page_budget" and out["recovered_note"] == srv.RECOVERED_HINT_NOTE
+    assert srv._size(out) <= srv.PAGE_BUDGET
