@@ -6275,3 +6275,11 @@ export roots) brought up to date.
   answer: the call fails with that reason, the next one asks again, and the limit is STARTUP_SECONDS. (2) A start given up after
   30 s killed only the process it had started. Behind a .cmd or shell wrapper that is the wrapper, and cdexp ran on until the
   server ended, its stdin still held open here. Its stdin is closed first now. cdexp.exe itself ended with its launcher before.
+- **A job ID always names the cdexp gui that gave it (2026-12-23, `tests/test_rtx_1223_mcp-process.py`):** the tag was read by asking
+  for the connection again after the answer, which starts a new cdexp where the first has died: the index job of a cdexp killed
+  right after it answered was given as 2-1, the ID the next cdexp gives its own first job. And a call looks at the ID once and then
+  sends the bare number (a long read of rows many times): after a restart in between, it reached the new cdexp's job of that number.
+  Both shown by killing cdexp at that point; a reader that crashes cdexp as its job starts would do it. `client.answered_by` holds
+  the generation that answered, and `_job_in` gives a `JobNumber`, which the client sends to no other generation (server_exited).
+  A request whose cdexp died while another call had already started the next said "cannot reach the cdexp gui server"; it says that
+  the server exited and its jobs are gone.

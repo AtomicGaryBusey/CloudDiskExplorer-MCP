@@ -56,7 +56,7 @@ from mcp.types import ToolAnnotations
 from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, ValidationError,
                       WithJsonSchema, model_validator)
 
-from .client import CdexpApiError, CdexpClient, waiting_seen
+from .client import CdexpApiError, CdexpClient, JobNumber, answered_by, waiting_seen
 from . import export, filetypes, textutil, timeconv, vault
 from .process import CdexpServer, CdexpStartError
 
@@ -1683,14 +1683,37 @@ async def _job_in(job_id: str) -> str:
     if not sep or not generation.isdigit() or not number:
         raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 1-3)")
     if int(generation) != await client.generation():
-        raise ToolError(f"job {job_id} belonged to an earlier cdexp gui server, which has exited: its results "
-                        "are gone; start it again")
-    return number
+        raise _job_lost(job_id)
+    return JobNumber(number, int(generation))
+
+
+def _job_lost(job_id: str) -> ToolError:
+    return ToolError(f"job {job_id} belonged to an earlier cdexp gui server, which has exited: its results "
+                     "are gone; start it again")
+
+
+async def _answering() -> int:
+    """The generation of the cdexp gui that gave this call's last answer, for the job IDs in it."""
+    generation = answered_by.get()
+    return await client.generation() if generation is None else generation
+
+
+async def _post(*segments: str, body: dict[str, Any] | None = None) -> Any:
+    """client.post, with nothing of an earlier answer left for _answering."""
+    answered_by.set(None)
+    return await client.post(*segments, body=body)
+
+
+async def _job_list() -> tuple[Any, int]:
+    """cdexp's job list, and the generation of the cdexp gui that gave it."""
+    answered_by.set(None)
+    jobs, _ = await client.get("jobs")
+    return jobs, await _answering()
 
 
 async def _with_job(response: Any) -> Any:
     if isinstance(response, dict) and isinstance(response.get("job"), dict):
-        return {**response, "job": _job_out(response["job"], await client.generation())}
+        return {**response, "job": _job_out(response["job"], await _answering())}
     return response
 
 
@@ -2752,7 +2775,7 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
                             f"\"{token}\" (confirm_cost_token: {token}; true is not enough), with the same arguments")
     if await _parse_unsafe():
         await _await_parses()  # nor beside another call's parsing request
-    started = await _with_job(await client.post("disks", disk, "volumes", volume, "index",
+    started = await _with_job(await _post("disks", disk, "volumes", volume, "index",
                                                 body={"rebuild": True} if rebuild else {}))
     if isinstance(started, dict) and started.get("indexed") and not started.get("job"):
         # cdexp answers job null and indexed true only when it kept a complete index; a job always builds anew.
@@ -19896,7 +19919,7 @@ async def cdexp_run_analysis(
     segments =("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     if await _parse_unsafe():
         await _await_parses()  # backlog item 56: not started beside another call's parsing request
-    started = await _with_job(await client.post(*segments, body=options))
+    started = await _with_job(await _post(*segments, body=options))
     if isinstance(started, dict) and started.get("job"):
         if isinstance(started["job"], dict) and started["job"].get("id") is not None:
             _remember_options(str(started["job"]["id"]), options)
@@ -20383,7 +20406,7 @@ async def cdexp_export(
     if unlogged := await logged("export_request", ""):
         raise ToolError(f"the export was not sent{unlogged}")
     try:
-        started = await _with_job(await client.post("disks", disk, "volumes", volume, "export", body={
+        started = await _with_job(await _post("disks", disk, "volumes", volume, "export", body={
             "paths": [{"path": p, "deleted": True} for p in paths] if deleted_names else paths, "output": str(target),
             "recursive": recursive, "deleted": deleted, **({} if streams is None else {"streams": streams}),
             **({"output_identity": {"device": str(identity[0]), "inode": str(identity[1])}} if held else {})}))
@@ -20558,7 +20581,7 @@ async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: di
     if unrecorded:
         raise ToolError(f"the carve request was not sent{unrecorded}")
     try:
-        started = await _with_job(await client.post(*route, body=body))
+        started = await _with_job(await _post(*route, body=body))
     except CdexpApiError as exc:
         code = exc.code if re.fullmatch(r"[a-z_]{1,32}", str(exc.code)) else "unknown"
         known = 400 <= (exc.status or 0) < 500 and code not in ("unknown", "http_error")
@@ -25715,10 +25738,12 @@ def _journal_summary_text(summary: Any, job: dict[str, Any]) -> dict[str, Any]:
 
 async def _job(job_id: str) -> dict[str, Any]:
     number = await _job_in(job_id)
-    jobs, _ = await client.get("jobs")
+    jobs, generation = await _job_list()
+    if getattr(number, "generation", generation) != generation:  # cdexp died since _job_in, and this is the next one's
+        raise _job_lost(job_id)
     for job in jobs:
         if str(job.get("id")) == number:
-            return _job_out(job, await client.generation())
+            return _job_out(job, generation)
     raise ToolError(f"no job {job_id!r}")
 
 
@@ -26020,8 +26045,7 @@ async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, An
 @cdexp_errors
 async def cdexp_list_jobs() -> dict[str, Any]:
     """Every index build and analysis since the cdexp gui server started, oldest first."""
-    jobs, _ = await client.get("jobs")
-    generation = await client.generation()
+    jobs, generation = await _job_list()
     return {"_untrusted": UNTRUSTED, **await _unread_jobs(jobs), "jobs": [_job_out(job, generation) for job in jobs]}
 
 
@@ -26042,8 +26066,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     (superseded those a later, wider run read in their place), not_finished those that failed or were cancelled with
     no rows, offered_not_run the analyses next_calls offered that no run covers. Fixed words and counts only, no evidence text; each flag's words are
     in notes. A finished job not checked yet is checked here (its first rows read, as cdexp_job_status does)."""
-    generation = await client.generation()
-    jobs, _ = await client.get("jobs")
+    jobs, generation = await _job_list()
     deadline = time.monotonic() + FLAGGED_SECONDS
     # Round r1218, item 1: the analyses finished by this call; one finishing after it says so on its own result.
     _flagged_seen[generation] = {f"{generation}-{j.get('id')}" for j in jobs if isinstance(jobs, list)
@@ -26270,7 +26293,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
 @cdexp_errors
 async def cdexp_cancel_job(job_id: JobId) -> dict[str, Any]:
     """Ask a running analysis to stop. Index builds cannot be cancelled."""
-    job = _job_out(await client.post("jobs", await _job_in(job_id), "cancel"), await client.generation())
+    job = _job_out(await _post("jobs", await _job_in(job_id), "cancel"), await _answering())
     if isinstance(job, dict) and not job.get("cancellable", True):
         return {**job, "note": f"{job.get('kind')} jobs cannot be cancelled; it carries on"}
     job = await _wait(job, CANCEL_WAIT)  # a job stops at its next check for cancellation

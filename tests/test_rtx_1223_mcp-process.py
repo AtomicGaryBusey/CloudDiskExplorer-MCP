@@ -3,14 +3,20 @@ real process: cdexp itself, or a small stand-in where cdexp must misbehave on co
 
 from __future__ import annotations
 
+import asyncio
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import httpx
 import pytest
+from conftest import CDEXP, _gunzip
 
+import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import process
+from clouddiskexplorer_mcp.client import CdexpApiError
 
 
 # -- a cdexp that cannot be started -----------------------------------------------------------------------------------
@@ -28,7 +34,7 @@ def test_a_file_that_is_no_program_is_named_as_the_reason(tmp_path):
 
 # -- a cdexp that starts slowly ---------------------------------------------------------------------------------------
 
-STAND_IN = """import pathlib, sys
+STAND_IN = """import pathlib, sys, time
 here = pathlib.Path(__file__).parent
 (here / "args.txt").write_text(" ".join(sys.argv[1:]))
 if "--help" in sys.argv:
@@ -37,6 +43,8 @@ if "--help" in sys.argv:
 if not (here / "silent").exists():
     print("cdexp gui running at http://127.0.0.1:9/#token=abc", flush=True)
 sys.stdin.read()  # as gui --exit-on-stdin-eof: until the pipe closes
+if (here / "slow-end").exists():  # as cdexp does while a read of the source is under way
+    time.sleep(1.5)
 (here / "ended").write_text("")
 """
 
@@ -94,3 +102,57 @@ def test_a_start_given_up_leaves_no_cdexp_behind(tmp_path, monkeypatch):
         server.connection()
     assert _comes(tmp_path / "args.txt")
     assert _comes(tmp_path / "ended")
+
+
+# -- a cdexp that dies, and the one started after it ------------------------------------------------------------------
+
+@pytest.fixture
+def own_cdexp(tmp_path, monkeypatch):
+    """A cdexp gui of this test's own, to be killed, over one small disk saved under two names."""
+    env = {**os.environ, "CDEXP_CONFIG": str(tmp_path / "config"), "CDEXP_CACHE": str(tmp_path / "cache")}
+    image = _gunzip("ntfs-slack.img.gz", tmp_path)
+    for name in ("one", "two"):
+        subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
+    server = process.CdexpServer(executable=str(CDEXP), env=env)
+    monkeypatch.setattr(srv.client, "server", server)
+    yield server
+    server.stop()
+
+
+def _crash(server: process.CdexpServer) -> None:
+    server._proc.kill()
+    server._proc.wait()
+
+
+def _index(disk: str):
+    return srv.client.post("disks", disk, "volumes", "0", "index")
+
+
+async def test_a_started_job_keeps_the_generation_of_the_cdexp_that_started_it(own_cdexp):
+    response = await _index("one")
+    _crash(own_cdexp)
+    started = await srv._with_job(response)  # was 2-1: the ID the next cdexp gives another job
+    assert started["job"]["id"] == "1-1"
+    with pytest.raises(srv.ToolError, match="earlier cdexp gui"):
+        await srv._job("1-1")
+
+
+async def test_a_job_number_is_never_asked_of_another_cdexp(own_cdexp, monkeypatch):
+    await _index("one")
+    number = await srv._job_in("1-1")
+    _crash(own_cdexp)  # between a call's look at the ID and its request (or between two pages of rows)
+    other = await srv._with_job(await _index("two"))
+    assert other["job"]["id"] == "2-1" and number == "1"
+    with pytest.raises(CdexpApiError) as raised:
+        await srv.client.post("jobs", number, "cancel")
+    assert raised.value.code == "server_exited"
+
+    async def looked_at_before(_job_id):
+        return number
+
+    monkeypatch.setattr(srv, "_job_in", looked_at_before)
+    with pytest.raises(srv.ToolError, match="earlier cdexp gui"):
+        await srv._job("1-1")  # was disk two's job, under the ID 2-1
+    # A request that failed as its cdexp died, another being up already: gone, not out of reach.
+    assert srv.client._unreachable(httpx.ConnectError("x"), 1).code == "server_exited"
+    assert srv.client._unreachable(httpx.ConnectError("x"), 2).code == "unreachable"

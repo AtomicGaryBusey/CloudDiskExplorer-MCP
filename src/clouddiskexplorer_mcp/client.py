@@ -38,6 +38,23 @@ waiting_seen: contextvars.ContextVar[list["CdexpApiError"] | None] = contextvars
                                                                                            default=None)
 
 
+# The generation (CdexpServer) of the cdexp gui that answered this context's last request: what tags a job ID in that
+# answer. Asking for the connection again could start another cdexp, whose number would then name another job.
+answered_by: contextvars.ContextVar[int | None] = contextvars.ContextVar("cdexp_answered_by", default=None)
+
+
+class JobNumber(str):
+    """A job's number in one cdexp gui (`generation`): a request with it goes to no other, whose job of that number is
+    another job."""
+
+    generation: int
+
+    def __new__(cls, number: str, generation: int) -> "JobNumber":
+        made = super().__new__(cls, number)
+        made.generation = generation
+        return made
+
+
 class CdexpApiError(Exception):
     def __init__(self, status: int, code: str, message: str, extra: dict[str, Any] | None = None):
         super().__init__(message)
@@ -80,26 +97,29 @@ class CdexpClient:
         """Which cdexp gui process answers now (it is started if needed)."""
         return (await self._connection())[2]
 
-    def _unreachable(self, exc: Exception) -> CdexpApiError:
-        if isinstance(exc, httpx.ReadTimeout) and self.server.running:
+    def _unreachable(self, exc: Exception, generation: int | None = None) -> CdexpApiError:
+        # Where the request's own generation is given: another call may have started the next cdexp already.
+        gone = not self.server.running or generation not in (None, self.server.generation)
+        if isinstance(exc, httpx.ReadTimeout) and not gone:
             return CdexpApiError(0, "timeout", f"cdexp gui did not answer within {TIMEOUT.read:.0f} s; it is still "
                                  "running, probably still opening or reading a remote image: try again shortly, "
                                  "one disk at a time")
-        if not self.server.running:
-            return CdexpApiError(0, "server_exited", "the cdexp gui server exited; it is started again on the "
-                                 "next call, and its jobs are gone")
+        if gone:
+            return _exited()
         return CdexpApiError(0, "unreachable", f"cannot reach the cdexp gui server ({type(exc).__name__})")
 
     async def request(self, method: str, *segments: str, params: dict[str, Any] | None = None,
                       body: dict[str, Any] | None = None) -> tuple[Any, httpx.Headers]:
-        base, token, _ = await self._connection()
+        base, token, generation = await self._connection()
+        _same_cdexp(segments, generation)
         headers = {"X-Cdexp-Token": token}
         try:
             async with _http(base) as http:
                 response = await http.request(method, api_path(*segments), params=_query(params), headers=headers,
                                               json=body)
         except httpx.HTTPError as exc:
-            raise self._unreachable(exc) from None
+            raise self._unreachable(exc, generation) from None
+        answered_by.set(generation)
         if response.status_code >= 400:
             raise _error(response)
         try:
@@ -133,7 +153,8 @@ class CdexpClient:
         """A ticketed download's bytes as they arrive (params: more query parameters, such as a range). Stopping early closes the connection, which ends the
         download server-side. The response has no Content-Length by design: the end is known only by
         reading to it, and a reset after the headers is an error, never a short file."""
-        base, _, _ = await self._connection()
+        base, _, generation = await self._connection()
+        _same_cdexp(segments, generation)
         try:
             async with _http(base) as http:
                 async with http.stream("GET", api_path(*segments), params={**(_query(params) or {}),
@@ -146,8 +167,8 @@ class CdexpClient:
                     async for chunk in response.aiter_bytes():
                         yield chunk
         except httpx.HTTPError as exc:
-            if not self.server.running or isinstance(exc, httpx.ReadTimeout):
-                raise self._unreachable(exc) from None
+            if not self.server.running or self.server.generation != generation or isinstance(exc, httpx.ReadTimeout):
+                raise self._unreachable(exc, generation) from None
             raise CdexpApiError(0, "read_failed", f"the download was cut off ({type(exc).__name__})") from None
 
     async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int,
@@ -172,6 +193,16 @@ class CdexpClient:
         finally:
             await stream.aclose()
         return bytes(kept), False
+
+
+def _exited() -> CdexpApiError:
+    return CdexpApiError(0, "server_exited", "the cdexp gui server exited; it is started again on the next call, and "
+                         "its jobs are gone")
+
+
+def _same_cdexp(segments: tuple[str, ...], generation: int) -> None:
+    if any(isinstance(s, JobNumber) and s.generation != generation for s in segments):
+        raise _exited()
 
 
 def _http(base: str) -> httpx.AsyncClient:
