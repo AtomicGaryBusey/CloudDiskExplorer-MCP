@@ -52,7 +52,9 @@ NOT_COVERING = {
              "folder_depth", "into_images", "hash_max_size"},
     "mail-diff": {"other_disk", "other_volume", "path"}, "check-archive": {"path", "all"}, "fat-orphans": {"hash"},
     "udf-history": {"hash"}, "owner": {"offsets", "disk_offset", "cluster"}, "recycle-bin": {"path"},
-    "evtx": {"path", "ids", "providers", "after", "before", "events"},
+    "evtx": {"path", "ids", "providers", "after", "before", "events", "ranges"},
+    # another seed reads other chunks, so its findings do not stand for theirs
+    "check-image": {"sample", "seed"},
     "browser-history": {"path", "kinds", "after", "before"}, "lnk": {"path", "all"}, "jumplists": {"path"},
     "shellbags": {"path"}, "exif": {"path"}, "prefetch": {"path", "name", "list", "run_counts", "files_matching"},
     "execution": {"sources"}, "logins": {"path", "remote"}, "zipscan": {"path", "offset", "length", "disk_offset"},

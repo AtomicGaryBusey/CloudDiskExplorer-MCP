@@ -6250,6 +6250,7 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     # older_first swaps its sides and the labels name them, the same rows either way.
     "older_first": frozenset({"diff"}), "label_a": frozenset({"diff"}), "label_b": frozenset({"diff"}),
     "atime": frozenset({"diff"}),  # cdexp f5510c3e: a diff with atime lists every row one without it does, and more
+    "resume": frozenset({"check-image"}),  # it goes on with the sample of the same share
     "fields": frozenset({"systemd-journal"}),  # one column more, on the same rows
 }
 # The options that cdexp reads as true where they are not given (its gui/analysis.py): given false, they ask for less.
@@ -6561,6 +6562,8 @@ NARROWED_BY = {
     "table": "to one table", "state": "to some states", "sources": "to some sources", "recovered": "to recovered files",
     "by_content": "to files typed by their content", "targets": "to some targets",
     "search_once": "to one row per search",  # cdexp 977e830, with kinds that leave visits out (_narrows)
+    "ranges": "to one row per log",  # evtx
+    "sample": "to a share of the image's chunks",  # check-image
     "list": "to only the file list, reading no file",  # backlog item 68: prefetch's list
     # Given false (DEFAULT_TRUE): what the run then left out.
     "deleted": "by leaving deleted files out", "earlier_files": "by leaving inodes' earlier files out",
@@ -15913,7 +15916,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "collect": frozenset({"deleted", "streams"}), "diff": frozenset({"deleted", "hash", "into_images", "atime"}),
     "check-archive": frozenset({"all"}), "fat-orphans": frozenset({"hash"}), "udf-history": frozenset({"hash"}),
     "owner": frozenset({"disk_offset", "cluster"}), "recycle-bin": frozenset({"contents_info"}),
-    "evtx": frozenset({"free", "clock_corrected"}),
+    "evtx": frozenset({"free", "clock_corrected", "ranges"}), "check-image": frozenset({"resume"}),
     "browser-history": frozenset({"search_once", "visits_once", "clock_corrected"}),
     "lnk": frozenset({"all", "clock_corrected"}),
     "prefetch": frozenset({"files", "list", "run_counts", "clock_corrected"}), "logins": frozenset({"remote"}),
@@ -15938,8 +15941,6 @@ def _check_booleans(kind: str, options: dict[str, Any]) -> None:
 
 
 def _check_evtx_ranges(options: dict[str, Any]) -> None:
-    if not isinstance(options["ranges"], bool):
-        raise _option_error("evtx ranges: true or false", options["ranges"])
     others = [k for k in ("ids", "providers", "events", "after", "before", "free", "clock_corrected", "sort")
               if options.get(k) not in (None, False, [], "") and not (k == "sort" and options[k] == "record")]
     if options["ranges"] and others:
@@ -15966,8 +15967,6 @@ def _check_sample(options: dict[str, Any]) -> None:
     seed = options.get("seed")
     if seed not in (None, "") and not (not isinstance(seed, bool) and re.fullmatch(r"[0-9]{1,18}", str(seed))):
         raise _option_error("check-image seed: a whole number, as a sample's summary gives it", seed)
-    if not isinstance(options.get("resume", False), bool):
-        raise _option_error("check-image resume: true or false", options["resume"])
 
 
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
