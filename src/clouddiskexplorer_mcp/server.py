@@ -27312,6 +27312,11 @@ WHERE_RANGE_SEEN_NOTE = ("where_range_seen: for each column tested with gte, gt,
 WHERE_FILLED_NOTE = ("no row read matched: for each column tested, how many of the rows read had a value there (not "
                      "null). 0 means that column is empty in every row read, so no test on its values could match; "
                      "otherwise its values just did not pass (distinct shows them)")
+KEYS_SEEN_MAX = 1000
+WHERE_KEYS_ABSENT_NOTE = ("where_keys_absent: no row read has these COLUMN.KEY names at all, so the key may be misspelt (keys "
+                          "are matched as written, case included), or in rows not read: each with the keys seen in that "
+                          "column nearest to it, if any (evidence, under _untrusted). It says nothing of the value looked "
+                          "for")
 WHERE_ABSENT_NOTE = ("an eq or in test of where_absent_columns matched no row read, and none of its text values is in "
                      "any of that column's cells read, whole or inside, ignoring case: a plain string or an any test of "
                      "them would match nothing there either. The text may be in another column, or written otherwise")
@@ -27390,6 +27395,10 @@ class _Matched:
         # Round r1212, item 20 (Linux r3 item 9): a where on modified matched nothing, and "nothing that day" could not
         # be told from a column with no values. Each column tested: the rows read with a value (not null) there.
         self.filled, self.looked = {k: 0 for k in where}, 0
+        # Hunt of 2026-12-23: {"data.targetusername": ...} for TargetUserName was said to be an empty column. Each
+        # COLUMN.KEY tested that no row read has had yet, with the keys seen in its place (at most KEYS_SEEN_MAX); a key
+        # leaves with the first row that has it, so rows are read twice only for one that is not there.
+        self.keys_absent: dict[str, dict[str, None]] = {k: {} for k in where if "." in k}
         # Round r1216, item 14 (Linux r1: a gte on persistence's modified matched 0): for each column tested with a
         # range bound, the least and most of its cells read that order against that bound (_ordered), so a range that
         # missed says what the column holds.
@@ -27559,6 +27568,12 @@ class _Matched:
             for key in self.filled:
                 if self._get(row, key) is not None:
                     self.filled[key] += 1
+            for key, seen in list(self.keys_absent.items()):
+                there = _keys_there(row, key)
+                if key.partition(".")[2] in there:
+                    del self.keys_absent[key]
+                elif len(seen) < KEYS_SEEN_MAX:
+                    seen.update(dict.fromkeys(there))
             for key, bound in self.ranged.items():
                 cell = self._get(row, key)
                 if cell is None or _ordered(cell, bound) is None:  # a boolean orders against nothing
@@ -27621,8 +27636,14 @@ class _Matched:
                     "most": v[1][:VALUE_SEEN_CHARS] if isinstance(v[1], str) else v[1]}
                 for k, v in sorted(self.range_seen.items())}}
             out["where_range_seen_note"] = WHERE_RANGE_SEEN_NOTE
-        if self.count == 0 and self.looked and self.filled:  # round r1212, item 20
-            out["where_columns_filled"] = dict(self.filled)
+        absent_keys = self.keys_absent if self.looked else {}
+        if absent_keys:
+            out["where_keys_absent"] = {"_untrusted": UNTRUSTED,
+                                        **{k: self.nearest_keys(k) for k in sorted(absent_keys)}}
+            out["where_keys_absent_note"] = WHERE_KEYS_ABSENT_NOTE
+        filled = {k: n for k, n in self.filled.items() if k not in absent_keys}
+        if self.count == 0 and self.looked and filled:  # round r1212, item 20
+            out["where_columns_filled"] = filled
             out["where_columns_filled_note"] = WHERE_FILLED_NOTE
         every = sorted(self.contained_lists) if self.count == 0 else []
         if every:
@@ -27640,6 +27661,15 @@ class _Matched:
             if any(self.null_dropped.values()):
                 out["dropped_null_note"] = DROPPED_NULL_NOTE
         return out
+
+    def nearest_keys(self, key: str) -> list[str]:
+        """The keys seen where COLUMN.KEY was looked for whose names are nearest KEY's, in any case (at most
+        NEAREST_MAX, scrubbed as the cells are)."""
+        folded: dict[str, str] = {}
+        for name in self.keys_absent[key]:
+            folded.setdefault(name.casefold(), name)
+        near = difflib.get_close_matches(key.partition(".")[2].casefold(), list(folded), n=NEAREST_MAX, cutoff=0.6)
+        return [(self.scrub(folded[n]) if self.scrub else folded[n])[:VALUE_SEEN_CHARS] for n in near]
 
     def values_seen(self, columns: list[str]) -> dict[str, list[str]]:
         """For each eq or in column that matched no row, its text values among the rows read (at most
@@ -27742,6 +27772,22 @@ def _cell(row: Any, key: str) -> Any:
         except ValueError:
             return None
     return value.get(name) if isinstance(value, dict) else None
+
+
+def _keys_there(row: Any, key: str) -> Iterable[str]:
+    """The keys a row has where _cell looks for COLUMN.KEY's: those of the column's JSON object, or of a separator-safe
+    list's items; the whole of `key` where the row has a column of that very name."""
+    if not isinstance(row, dict):
+        return ()
+    if key in row:
+        return (key.partition(".")[2],)
+    column = key.partition(".")[0]
+    if column in JSON_LIST_CELLS:
+        return [k for i in _json_list(row, column) or () if isinstance(i, dict) for k in i]
+    value = row.get(column)
+    if isinstance(value, str) and value.lstrip().startswith("{"):
+        value = _json_or_none(value)
+    return value if isinstance(value, dict) else ()
 
 
 def _cell_text(value: Any, fold: bool = True) -> str:

@@ -254,3 +254,65 @@ def test_only_the_rows_looked_at_count_as_read_in_part(monkeypatch):
     monkeypatch.setattr(found, "_feed", lambda rows, where: 1)  # the deadline passed after the first row
     assert found.feed([MAILS[0], MAILS[3]], where) == 1 and found.regex_cut == 1
     srv._close_matcher(found)
+
+
+# -- hunt 1, item 9: a COLUMN.KEY no row has -----------------------------------------------------------------------------
+
+EVENTS = [{"n": 0, "data": '{"LogonType": 3, "TargetUserName": "bob"}'}, {"n": 1, "data": {"TargetUserName": None}},
+          {"n": 2, "data": None}, {"n": 3, "data": "{not json"}, {"n": 4, "data": '{"LogonType": 2}'}]
+
+
+async def test_a_key_no_row_has_is_named_with_the_nearest_seen(call, monkeypatch):
+    _job(monkeypatch, EVENTS, "evtx", ["evtx"])
+    out = await _page(call, where={"data.targetusername": "bob", "n": {"gte": 0}, "data.LogonType": {"exists": True}})
+    absent = out["where_keys_absent"]
+    assert absent == {"_untrusted": srv.UNTRUSTED, "data.targetusername": ["TargetUserName"]}
+    assert out["where_keys_absent_note"] == srv.WHERE_KEYS_ABSENT_NOTE
+    assert out["matched"] == 0 and out["where_columns_filled"] == {"n": 5, "data.LogonType": 2}  # not called an empty column
+    out = await _page(call, where={"data.zzz": "bob"})
+    assert out["where_keys_absent"]["data.zzz"] == [] and "where_columns_filled" not in out
+    out = await _page(call, where={"data.zzz": {"exists": False}}, count_only=True)
+    assert out["matched"] == 5 and "data.zzz" in out["where_keys_absent"]  # every row passes, and why
+
+
+async def test_a_key_a_row_has_is_not_named(call, monkeypatch):
+    _job(monkeypatch, EVENTS, "evtx", ["evtx"])
+    out = await _page(call, where={"data.TargetUserName": "alice"})
+    assert out["where_columns_filled"] == {"data.TargetUserName": 1} and "where_keys_absent" not in out
+    _job(monkeypatch, EVENTS[1:2], "evtx", ["evtx"])  # there, and null
+    out = await _page(call, where={"data.TargetUserName": "alice"})
+    assert out["where_columns_filled"] == {"data.TargetUserName": 0} and "where_keys_absent" not in out
+    _job(monkeypatch, [{"a.b": None}], "evtx", ["evtx"])  # a column of that very name
+    assert "where_keys_absent" not in await _page(call, where={"a.b": "x"})
+    names = [{"names_json": '[{"name": "a"}, 5, {"state": "s"}]'}, "not a row"]
+    _job(monkeypatch, names[:1], "ext-deleted", ["ext-deleted"])
+    assert "where_keys_absent" not in await _page(call, where={"names_json.state": "zz"})
+    assert (await _page(call, where={"names_json.stat": "zz"}))["where_keys_absent"]["names_json.stat"] == ["state"]
+    assert srv._keys_there(names[1], "a.b") == ()
+
+
+async def test_the_nearest_key_is_found_in_any_case_and_a_plain_column_is_no_key(call, monkeypatch):
+    _job(monkeypatch, [{"n": 1, "data": {"SID": 1, "LogonType": 2}}], "evtx", ["evtx"])
+    out = await _page(call, where={"data.sid": 1, "data.LOGONTYPE": 2})
+    assert out["where_keys_absent"] == {"_untrusted": srv.UNTRUSTED, "data.sid": ["SID"], "data.LOGONTYPE": ["LogonType"]}
+    _job(monkeypatch, [{"n": 1, "path": "/a"}, {"n": 2}], "evtx", ["evtx"])
+    out = await _page(call, where={"path": "zz"}, rows_from=1)  # the one row read has no such cell
+    assert out["rows_read"] == 1 and "where_keys_absent" not in out and out["where_columns_filled"] == {"path": 0}
+
+
+async def test_nothing_is_said_of_keys_where_no_row_was_read(call, monkeypatch):
+    _job(monkeypatch, EVENTS, "evtx", ["evtx"])
+    monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", -1)
+    assert "where_keys_absent" not in await _page(call, where={"data.zzz": "bob"})
+
+
+def test_the_keys_seen_are_bounded_scrubbed_and_cut(monkeypatch):
+    import time
+    where = {"data.name0": "x"}
+    found = srv._Matched(0, 9, time.monotonic() + 60, where)
+    monkeypatch.setattr(srv, "KEYS_SEEN_MAX", 3)
+    found.feed([{"data": {f"k{i}": 1}} for i in range(9)], srv._where_tests(where))
+    assert list(found.keys_absent["data.name0"]) == ["k0", "k1", "k2"]
+    found.keys_absent["data.name0"] = {"name1": None}
+    found.scrub = lambda text: text.upper() + "!" * 99
+    assert found.nearest_keys("data.name0") == [("NAME1" + "!" * 99)[:srv.VALUE_SEEN_CHARS]]
