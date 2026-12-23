@@ -19003,7 +19003,9 @@ FOLDER_CHANGED = ("the export folder is no longer the one this server made and c
                   "removed meanwhile): custody of what cdexp wrote is unproven")
 
 
-EXPORT_INTERRUPTED = "the MCP server stopped while the export ran: cdexp stops with it, so later files are missing"
+EXPORT_INTERRUPTED = ("the MCP server stopped while the export ran, and cdexp with it: the export is not complete. The "
+                      "folder can hold files with no record here, the last one possibly cut short; cdexp-manifest.csv "
+                      "lists the files it finished")
 
 
 def _folder_identity(path: Path) -> tuple[int, int] | None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -97,3 +98,28 @@ async def test_the_lifespan_closes_before_it_stops_and_opens_again(monkeypatch):
     async with srv.lifespan(srv.mcp):
         seen.append(stand.closing)
     assert seen == [False, True]
+
+
+# -- what the log says of an export the stop cut short ------------------------------------------------------------------
+
+async def test_an_interrupted_exports_end_says_files_can_be_there_without_a_record(tmp_path, monkeypatch):
+    """19 files were whole in the folder and one cut short, with none in the log, whose end said only "later files are
+    missing"."""
+    async def job(_job_id):
+        return {"status": "running"}
+    monkeypatch.setattr(srv, "_job", job)
+    target = tmp_path / "x"
+    target.mkdir()
+    log = target / export.LOG_NAME
+    monkeypatch.setattr(export, "append", lambda logs, records: [
+        log.open("a").write("".join(json.dumps(r) + "\n" for r in records))])
+    task = asyncio.create_task(srv._follow_export("1-1", "d", "0", target, [log], {"record": "export"}))
+    await asyncio.sleep(0.3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    end = _records(log)[-1]
+    assert end["status"] == "interrupted" and end["files"] == 0
+    assert "can hold files with no record here" in end["message"] and "cut short" in end["message"]
+    assert "cdexp-manifest.csv lists the files it finished" in end["message"]
+    assert "files are missing" not in end["message"]

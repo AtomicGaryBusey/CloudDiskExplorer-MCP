@@ -5869,3 +5869,8 @@ export roots) brought up to date.
   it on entry. The export's `end` record is `interrupted` there, not `provenance_error`. 6 mutants, all killed. Not changed: a
   client that closes stdout alone, or closes stdin while it leaves a full stdout pipe unread, keeps the server process (without
   cdexp) until it closes the other end, dies or sends SIGTERM.
+- **What an interrupted export's `end` record says (ZGX, 2026-12-23):** a 60-file export stopped after 1.5 s left 19 whole files
+  and one cut short in the folder, none of them in the log yet (the re-hash was under way), and the `end` record said `files: 0`
+  and "later files are missing". It now says that the export is not complete, that the folder can hold files with no record in
+  the log, the last one possibly cut short, and that cdexp-manifest.csv lists the finished ones (checked: the cut file has no
+  row there). Text only; 2 mutants, both killed. After a signal or a kill there is still no `end` record, as README says.
