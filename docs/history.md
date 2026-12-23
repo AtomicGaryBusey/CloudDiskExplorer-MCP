@@ -5792,3 +5792,7 @@ export roots) brought up to date.
   nothing here relied on the old order. 8a42564e reads times to 100 ns: this server passes times through as text, and its own
   arithmetic is for sorting and for differences of seconds. Its `reg --clock-corrected` is on the command line only: for a
   registry time, clock-changes' check_times stays the way.
+- **cdexp a055c3fa adopted: time_estimated (feature clock-time-estimated, 2026-12-23)** (`tests/test_r1221.py`; 6 mutants, all
+  killed). With clock_corrected, the estimate that was only words in clock_note is a column too. A bare time in its own column
+  is easily reported as the time, so a page showing one gives time_estimated_note, and four kinds' help says it (evtx's help is
+  held under 1,300 characters and is full; its pages say it). clock-changes' estimate_seconds is passed through in its summary.

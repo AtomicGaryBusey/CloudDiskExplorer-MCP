@@ -478,6 +478,7 @@ It was last checked against cdexp `8302027`.
 | `journal`: `wipe_renames` on `lifecycles` rows, counted first on the job and in `cdexp_flagged` | `6de6f90c` (feature `journal-wipe-renames`; older builds: no such column) |
 | `journal`: `path_before_delete` (where a file was before Windows 10 renamed it into `/$Extend/$Deleted`) and `path_now`; `under` no longer leaves those deletions out | `33f115b2` (features `journal-path-before-delete`, `journal-path-now`) |
 | `journal` and `lnk`: `clock_corrected` (refused without the feature) | `a6da1186` (feature `clock-corrected-journal-lnk`) |
+| `time_estimated` with `clock_corrected`: an estimate beside the recorded time, labelled as one | `a055c3fa` (feature `clock-time-estimated`) |
 
 ## Changes that break older callers
 

@@ -3685,3 +3685,29 @@ async def test_a_real_link_among_paths_is_named_and_its_target_reads(call):
 
 def test_the_ext_deleted_help_says_what_names_one_file():
     assert "inode and generation together name one file" in srv.ANALYSIS_HELP["ext-deleted"]
+
+
+# -- cdexp a055c3fa: time_estimated is an estimate, and a page that shows one says so -----------------------------------
+
+@pytest.mark.parametrize("cells,said", [
+    (["2015-03-22T10:00:00Z", None, "", "2015-03-22T11:00:00Z"], 2), ([None, ""], 0), ([], 0)])
+def test_shown_estimated_times_are_counted(cells, said):
+    out = srv._time_estimated([*({"time_estimated": c} for c in cells), {"time": "x"}, "no row"])
+    assert out == ({"time_estimated_note": srv.TIME_ESTIMATED_NOTE.format(n=said)} if said else {})
+
+
+async def test_a_page_with_estimated_times_says_they_are_estimates(call, monkeypatch):
+    from test_r1216 import _job
+    rows = [{"file": "a", "time_corrected": None, "clock_note": "n", "time_estimated": "2015-03-22T10:00:00Z"},
+            {"file": "b", "time_corrected": None, "clock_note": None, "time_estimated": None}]
+    _job(monkeypatch, rows, "prefetch", ["prefetch"])
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert out["time_estimated_note"] == srv.TIME_ESTIMATED_NOTE.format(n=1)
+    assert "time_estimated_note" not in await call("cdexp_job_results", job_id="1-1", offset=1)
+    assert "time_estimated_note" not in await call("cdexp_job_results", job_id="1-1", columns=["file"])
+    assert "time_estimated_note" in await call("cdexp_job_results", job_id="1-1", columns=["file", "time_estimated"])
+
+
+def test_the_help_calls_the_estimated_time_an_estimate():
+    for kind in ("prefetch", "browser-history", "lnk", "journal"):
+        assert "never report it as the corrected time" in srv.ANALYSIS_HELP[kind]

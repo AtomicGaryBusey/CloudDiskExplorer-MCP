@@ -16682,6 +16682,11 @@ for _kind in ("prefetch", "browser-history"):  # cdexp 7cc1d731
         "From cdexp 7cc1d731, with clock_corrected, a time in a boot session that logged no correction can get a "
         "clock_note offering the estimate from clock-changes' sessions (\"about N s fast, as K of M corrected "
         "sessions were\"): an estimate, labelled as one and never applied; summary.clock_corrected counts them."))
+for _kind in ("prefetch", "browser-history", "lnk", "journal"):  # cdexp a055c3fa; evtx's help is full: the page says it
+    _help_more(_kind, (
+        "With clock-time-estimated (cdexp a055c3fa+), clock_corrected also gives time_estimated: the first time less its "
+        "session's estimated or measured offset, in whole seconds. An estimate good to about a minute, empty where a time "
+        "was corrected: never report it as the corrected time."))
 _help_more("diff", (  # cdexp 3cf61b6b
     "From cdexp 3cf61b6b each row names a category to filter by (cookies, certificate cache, Office copies, browser "
     "cache, search index, macOS metadata, swap), counted in summary.categories; Windows' certificate download cache "
@@ -21075,6 +21080,18 @@ CLOCK_NOTE_MARK = "clock: "
 CLOCK_DOUBTS_SHOWN = 10
 CLOCK_DOUBTS_NOTE = ("clock_doubts: what cdexp's clock correction could not judge on this volume. A row with an empty "
                      "clock_note is not proof that its clock was right: say so with any time you report from this job")
+
+
+# cdexp a055c3fa (feature clock-time-estimated): the estimate that was only words in clock_note is a column too. A bare
+# time in a column of its own is easily reported as the time, so a page with one says what it is.
+TIME_ESTIMATED_NOTE = ("time_estimated ({n} of the rows shown): the row's first time less its session's estimated or measured "
+                       "clock offset, which is good to about a minute. It is no corrected time: report the recorded time, and "
+                       "this beside it as an estimate, with the reason in clock_note")
+
+
+def _time_estimated(shown: list[Any]) -> dict[str, Any]:
+    n = sum(1 for r in shown if isinstance(r, dict) and isinstance(r.get("time_estimated"), str) and r["time_estimated"])
+    return {"time_estimated_note": TIME_ESTIMATED_NOTE.format(n=n)} if n else {}
 
 
 def _clock_doubts(summary: dict[str, Any]) -> dict[str, Any]:
@@ -25706,6 +25723,7 @@ async def cdexp_job_results(
             notes.update(_continued_left_out(page.get("analysis"), columns, shown))
         notes.update(_continued_in_where(page.get("analysis"), where, shown))
         notes.update(_sticky_rows_note(page.get("analysis"), shown))
+        notes.update(_time_estimated(shown) if not columns or "time_estimated" in columns else {})
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
         if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
             notes.update(_bodies_call(bodies_run[0], shown, bodies_run[1], bodies_run[2],
