@@ -796,6 +796,11 @@ def _display_text(value: str) -> str | None:
     return shown if len(shown) <= DISPLAY_MAX else shown[:DISPLAY_MAX - len(DISPLAY_CUT)] + DISPLAY_CUT
 
 
+# Backlog of 2026-12-23: by_folder's bytes had taken an entry with no size as 0 bytes, with no word.
+FIND_UNSIZED_NOTE = ("; unsized counts that folder's entries whose size is not known: its bytes is the total without "
+                     "them")
+
+
 # Dicts whose keys are names, not fields: an entry's streams (stream name -> size), find's by_folder and a diff's
 # unread_directories (folder -> count or sides). Their keys that need it are given by their place among the dict's
 # keys, as a list's names are: _display[KEY] = {"keys": {"0": escaped, ...}}.
@@ -7552,13 +7557,19 @@ async def cdexp_find(
             top = base + "/" + rest.split("/")[0] if "/" in rest else base + "/"
             group = folders.setdefault(top, {"entries": 0, "bytes": 0})
             group["entries"] += 1
-            group["bytes"] += row.get("size") if isinstance(row.get("size"), int) else 0
+            size = _taken_off(row.get("size"))
+            if size is None:  # a cleared size (ext's deleted files) is not 0: counted beside the total
+                group["unsized"] = group.get("unsized", 0) + 1
+            else:
+                group["bytes"] += size
         ordered = sorted(folders.items(), key=lambda kv: -kv[1]["entries"])
         result["by_folder"] = dict(ordered[:BY_FOLDER_MAX])
         if len(ordered) > BY_FOLDER_MAX:
             result["by_folder_total"] = len(ordered)
         result["by_folder_note"] = (f"{base or '/'} itself counts the entries directly in it; each other key, all "
                                     "entries below that folder")
+        if any("unsized" in group for group in result["by_folder"].values()):
+            result["by_folder_note"] += FIND_UNSIZED_NOTE
         return result
     if not kind and _folder_match(rows, pattern):
         result["folder_match_note"] = FOLDER_MATCH_NOTE
