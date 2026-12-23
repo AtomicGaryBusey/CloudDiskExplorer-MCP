@@ -291,3 +291,56 @@ def test_the_folder_note_is_for_few_live_folders():
     assert srv._folder_match(few, "a*") and not srv._folder_match([*few, file], "a*")
     assert not srv._folder_match([{**folder, "deleted": True}], "a") and not srv._folder_match([], "a")
     assert not srv._folder_match([{**folder, "stream": "s"}], "a") and not srv._folder_match([folder], "*?*")
+
+
+# -- evals item 6: a time that matches nothing in a text log --------------------------------------------------------------
+
+@pytest.mark.parametrize("pattern, is_time", [
+    ("08:15", True), ("Mar 16 08:", True), ("Mar  6", True), ("2019-03-16", True), ("16/Mar/2019", True),
+    (r"Mar 1[67] 0[89]:", True), (r"\d\d:\d\d", True), (r"0[89]:[0-5]\d", True), (r"\s08:15", True),
+    (["root", "23:59:01"], True), (r"\d{2}:\d{2}", True), (r"Mar\s+16", True), (r"^\[?08:15", True),
+    ("sshd", False), ("10.0.0.1:22", False), ("00:1a:2b:3c:4d:5e", False), ("00:11:22:33:44:55", False),
+    ("fe80::1:22", False), ("Marine 5", False), ("uid=0:0", False), ("1234:5678", False), ("192.168.1.10", False)])
+def test_what_reads_as_a_time(pattern, is_time):
+    assert srv._searches_time(pattern) is is_time
+
+
+@pytest.fixture(scope="session")
+def logdisk(cdexp_env, tmp_path_factory):
+    line = (b"Mar 16 08:15:01 host sshd[1]: session opened\n", 1339009491)
+    image = _archive(tmp_path_factory.mktemp("logs") / "logs.tar", {
+        "var/log/auth.log": line, "srv/app.log": line, "srv/app.log.1": line, "srv/notes": line, "srv/app.login": line,
+        "var/log/syslog.2.gz": line, "srv/link.log": ("app.log", 1339009491)})
+    subprocess.run([str(CDEXP), "add", "logs", str(image)], env=cdexp_env, check=True, capture_output=True)
+    return "logs"
+
+
+async def test_a_time_not_found_in_a_log_says_which_clock_logs_use(call, logdisk):
+    where = {"disk": logdisk, "volume": "0"}
+    await call("cdexp_index_volume", **where, wait_seconds=60)
+
+    async def note(path, pattern, **more):
+        return (await call("cdexp_search_file", **where, path=path, pattern=pattern, **more)).get("log_time_note")
+    assert await note("/var/log/auth.log", "12:15:01") == srv.LOG_TIME_NOTE + srv.LOG_TIME_KIND
+    assert await note("/srv/app.log", "12:15:01") == await note("/srv/app.log.1", "12:15", count_only=True) == srv.LOG_TIME_NOTE
+    assert await note("/srv/app.log", "Mar 17", distinct=True) == srv.LOG_TIME_NOTE
+    assert await note("/srv/app.log", "08:15:01") is None  # found
+    assert await note("/srv/app.log", "08:15:01", count_only=True) is None
+    assert await note("/srv/app.log", "nobody") is None
+    for path in ("/var/log/syslog.2.gz", "/srv/notes", "/srv/app.login", "/srv/link.log"):  # compressed, no log by its name, a link
+        assert await note(path, "12:15:01") is None, path
+
+
+async def test_the_time_note_names_text_logs_only_where_cdexp_has_it(call, monkeypatch):
+    from test_adopt1113b import _download
+    _download(monkeypatch, {}, features=(), data=b"Mar 16 08:15:01 x\n")
+    out = await call("cdexp_search_file", disk="ext", volume="1", path="/var/log/syslog", pattern="12:15")
+    assert out["log_time_note"] == srv.LOG_TIME_NOTE
+
+
+@pytest.mark.parametrize("regex", [True, False])
+async def test_the_utf16_note_stays_a_regexs(call, monkeypatch, regex):
+    from test_adopt1113b import _download
+    _download(monkeypatch, {}, features=(), data=("nothing here at all, " * 9).encode("utf-16-le"))
+    out = await call("cdexp_search_file", disk="ext", volume="1", path="/x", pattern="absent", regex=regex)
+    assert ("utf16_note" in out) is regex

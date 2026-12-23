@@ -7716,6 +7716,37 @@ def _is_text_log(path: Any) -> bool:
     return any(parts[-1] == n or parts[-1].startswith((n + ".", n + "-")) for n in TEXT_LOG_NAMES)
 
 
+# Round r1225 (Linux r1; evals backlog item 6): a UTC time searched for in a log kept in local time matched nothing, with
+# no word on the log's clock. No converted time is given: which clock a log uses is not known here.
+_TIME_HOUR = r"(?:\d{1,2}|\d?\[[\d-]+\]|(?:\\d(?:\{\d(?:,\d)?\})?){1,2})"
+_TIME_MINUTE = r"(?:[0-5]\d(?!\d)|[0-5]?\[[\d-]+\]|\\d)"
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+SEARCHED_TIME = re.compile(rf"(?:(?<![\w.:=\]}}])|(?<=\\[sb])){_TIME_HOUR}:{_TIME_MINUTE}"
+                           rf"|\b{_MONTH}(?: +|\\s[+*]?)[\d\[]|\d/{_MONTH}\b|\b(?:19|20)\d\d-[01]\d\b", re.IGNORECASE)
+HEX_PAIRS = re.compile(r"(?:[0-9a-f]{1,2}:){3,}", re.IGNORECASE)  # a MAC address, not a time
+LOG_NAME = re.compile(r"\.log(?:[.-]\d+)*$", re.IGNORECASE)
+LOG_PACKED = (".gz", ".bz2", ".xz", ".zst", ".lz4")
+LOG_TIME_NOTE = ("nothing here matched a time: a text log is often kept in the machine's local time, not UTC, and logs write "
+                 "times in different ways. cdexp_timezone gives the zone set on this volume: check which clock the "
+                 "searched time is in before you report that nothing happened then")
+LOG_TIME_KIND = "; cdexp_run_analysis kind text-logs gives each line's time in UTC, with after and before"
+
+
+def _searches_time(pattern: str | list[str]) -> bool:
+    """Whether a search's pattern (a regex too) holds what reads as a time of day or a date."""
+    return any(SEARCHED_TIME.search(HEX_PAIRS.sub(" ", t)) for t in ([pattern] if isinstance(pattern, str) else pattern))
+
+
+async def _log_time_note(path: str, pattern: str | list[str]) -> dict[str, str]:
+    """The note for a search of `path` that matched nothing; {} where it is no text log, or no time was searched for."""
+    known = _is_text_log(path)
+    if path.casefold().endswith(LOG_PACKED) or not (known or LOG_NAME.search(path.rsplit("/", 1)[-1])) \
+            or not _searches_time(pattern):
+        return {}
+    kind = known and "text-logs" in (await _features() or [])
+    return {"log_time_note": LOG_TIME_NOTE + (LOG_TIME_KIND if kind else "")}
+
+
 async def _text_logs_note(paths: Any) -> dict[str, str]:
     """A fixed pointer to text-logs when a path read or searched is a Linux text log and cdexp has text-logs."""
     if any(_is_text_log(p) for p in paths) and "text-logs" in (await _features() or []):
@@ -9869,8 +9900,11 @@ async def cdexp_search_file(
         result.update(watch.fields())
     result.update(watch.waited())  # backlog item 20: a wait of STALL_SECONDS or more, however the search ended
     searcher = more.get("searcher")
-    if regex and more["utf16"] and not (sum(searcher.counts.values()) if searcher else matches):
-        result["utf16_note"] = REGEX_UTF16_NOTE
+    if not (sum(searcher.counts.values()) if searcher else matches):
+        if regex and more["utf16"]:
+            result["utf16_note"] = REGEX_UTF16_NOTE
+        if "link_note" not in result:
+            result.update(await _log_time_note(path, pattern))
     if searcher is not None:
         return _counted(result, searcher, more["counted_before"], max_matches, scan_max_bytes, stopped)
     if stopped == "max_matches":
