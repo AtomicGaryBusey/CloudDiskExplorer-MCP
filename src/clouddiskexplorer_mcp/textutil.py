@@ -27,17 +27,79 @@ STRINGS_MAX = 2000
 UTF16_MIN_BYTES = 32
 
 
-def _utf8(data: bytes) -> str | None:
-    """UTF-8, allowing only a character cut off by the end of the read (never other bad bytes)."""
+def _part(data: bytes) -> dict:
+    return {"count": len(data), "hex": data.hex()}
+
+
+def _utf8(data: bytes, inside: bool = False) -> dict | None:
+    """UTF-8 as {"encoding", "data"}, allowing only a character cut off by the end of the read (trailing_bytes), and,
+    where the read starts inside a file (`inside`), the end of a character begun before it (leading_bytes): at most 3
+    continuation bytes with text after them. Any other bad byte gives None."""
+    body, lead = data, 0
+    if inside:
+        while lead < 3 and data[lead:lead + 1] and data[lead] & 0xC0 == 0x80:
+            lead += 1
+        body = data[lead:]
+        if not body:
+            return None
+    end = len(body)
     try:
-        return data.decode("utf-8")
+        text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        if exc.reason != "unexpected end of data" or exc.start < len(data) - 3:
+        if exc.reason != "unexpected end of data":
             return None
-        try:
-            return data[: exc.start].decode("utf-8")
-        except UnicodeDecodeError:
-            return None
+        end = exc.start  # the decoder stops at the first fault, so all before it is good
+        text = body[:end].decode("utf-8")
+    return {"encoding": "utf-8", "data": text, **({"leading_bytes": _part(data[:lead])} if lead else {}),
+            **({"trailing_bytes": _part(body[end:])} if end < len(body) else {})}
+
+
+def _utf16_halves(data: bytes, codec: str, inside: bool) -> tuple[int, int]:
+    """(start, end) of data's whole UTF-16 characters: without a last odd byte, a first half of a surrogate pair at the
+    end, and, where the read starts inside a file, a second half at the start."""
+    high = 1 if codec == "utf-16-le" else 0
+    end = len(data) // 2 * 2
+    start = 2 if inside and end > 2 and 0xDC <= data[high] <= 0xDF else 0
+    if end and 0xD8 <= data[end - 2 + high] <= 0xDB:
+        end -= 2
+    return start, end
+
+
+def _utf16_parts(out: dict, data: bytes, start: int, end: int) -> dict:
+    """`out` with the bytes the text leaves out: UTF-16 is read in pairs, so say what a last odd byte was."""
+    if start:
+        out["leading_bytes"] = _part(data[:start])
+    if len(data) - end == 1:
+        out["trailing_byte"] = data[end:].hex()
+    elif end < len(data):
+        out["trailing_bytes"] = _part(data[end:])
+    return out
+
+
+def boundary(data: bytes, at: int, encoding: str) -> int:
+    """Where to end a page of `data` read in `encoding` and cut at `at`: `at`, or the start of the character that goes on
+    past it. Never 0, so a page always gives something."""
+    if encoding == "utf-8":
+        for back in range(1, min(3, at - 1) + 1):
+            byte = data[at - back]
+            if byte & 0xC0 != 0x80:
+                return at - back if byte >= (0xC2, 0xE0, 0xF0)[back - 1] and byte <= 0xF4 else at
+    elif encoding in ("utf-16le", "utf-16be"):
+        return _utf16_halves(data[:at], {"utf-16le": "utf-16-le"}.get(encoding, "utf-16-be"), False)[1] or at
+    return at
+
+
+def tail_skip(data: bytes, encoding: Encoding, offset: int) -> int:
+    """How many bytes of `data`, a file's last ones from `offset`, come before its first whole character. A file's UTF-16
+    has its characters at even offsets."""
+    if len(data) < 2 or encoding not in ("auto", "utf-8", "utf-16le", "utf-16be"):
+        return 0
+    found, odd = decode(data, encoding, offset), 0
+    if offset % 2:
+        even = decode(data[1:], encoding, offset + 1)
+        if even["encoding"].startswith("utf-16"):
+            found, odd = even, 1
+    return odd + found.get("leading_bytes", {}).get("count", 0)
 
 
 def _readable(text: str) -> bool:
@@ -64,31 +126,26 @@ def _one_script(body: bytes, codec: str) -> bool:
     return any(highs[i + need - 1] - highs[i] < 128 for i in range(len(highs) - need + 1))
 
 
-def _utf16(data: bytes, codec: str, strict_shape: bool) -> str | None:
-    """UTF-16 text, if the bytes decode cleanly and read as text. Without the Latin zero-byte shape
+def _utf16(data: bytes, codec: str, strict_shape: bool, inside: bool = False) -> dict | None:
+    """UTF-16 text as {"encoding", "data"} and the parts of characters left out at its ends, if the bytes decode cleanly and read as text. Without the Latin zero-byte shape
     (Cyrillic, CJK) the bar is higher: no NUL characters and 95% readable, since binary seldom decodes
     without a lone surrogate and seldom reads as text."""
-    body = data[: len(data) // 2 * 2]
+    start, end = _utf16_halves(data, codec, inside)
+    body = data[start:end]
     try:
         text = body.decode(codec)
     except UnicodeDecodeError:
         return None
+    out = _utf16_parts({"encoding": codec.replace("-16-", "-16"), "data": text}, data, start, end)
     if strict_shape:
-        return text if _readable(text) else None
+        return out if _readable(text) else None
     if len(body) < UTF16_MIN_BYTES or "\x00" in text or not _one_script(body, codec):
         return None
     # Single-byte text (ASCII, cp1252) decodes as printable CJK too; real UTF-16 outside Latin script
     # has few bytes in the printable ASCII range, single-byte text mostly such bytes.
     if sum(1 for b in body if 0x20 <= b < 0x7F or b in (9, 10, 13)) >= 0.8 * len(body):
         return None
-    return text if sum(1 for c in text if c.isprintable() or c.isspace()) >= 0.95 * len(text) else None
-
-
-def _flag_odd(out: dict, body: bytes) -> dict:
-    """UTF-16 is read in pairs: a last odd byte is not part of the text, so say what it was."""
-    if len(body) % 2:
-        out["trailing_byte"] = body[-1:].hex()
-    return out
+    return out if sum(1 for c in text if c.isprintable() or c.isspace()) >= 0.95 * len(text) else None
 
 
 def _mostly_text(data: bytes) -> bool:
@@ -100,7 +157,10 @@ def _mostly_text(data: bytes) -> bool:
 
 
 def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0, strings_min_length: int = 4) -> dict:
-    """{"encoding": what was used, "data": text} or, for "strings", {"encoding": "strings", "strings": [...]}."""
+    """{"encoding": what was used, "data": text} or, for "strings", {"encoding": "strings", "strings": [...]}. Bytes of
+    a character that `data` holds only in part are left out of the text and given: leading_bytes (only where base_offset
+    says that something comes before `data`), trailing_bytes, trailing_byte."""
+    inside = base_offset > 0
     if encoding == "strings":
         found = list(strings(data, strings_min_length, base_offset))
         out: dict = {"encoding": "strings", "strings": found[:STRINGS_MAX]}
@@ -112,15 +172,21 @@ def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0, strin
     if encoding == "hex":
         return {"encoding": "hex", "data": data.hex()}
     if encoding != "auto":
-        codec = {"utf-16le": "utf-16-le", "utf-16be": "utf-16-be"}.get(encoding, encoding)
-        return {"encoding": encoding, "data": data.decode(codec, errors="replace")}
+        if encoding == "utf-8" and (whole := _utf8(data, inside)) is not None:
+            return whole
+        codec = {"utf-16le": "utf-16-le", "utf-16be": "utf-16-be"}.get(encoding)
+        if codec:
+            start, end = _utf16_halves(data, codec, inside)
+            return _utf16_parts({"encoding": encoding, "data": data[start:end].decode(codec, errors="replace")},
+                                data, start, end)
+        return {"encoding": encoding, "data": data.decode(encoding, errors="replace")}
     # Zero fill after text (file slack, preallocated logs) is set aside, not counted against the text.
     body = data.rstrip(b"\x00")
     padding = len(data) - len(body)
     if padding and len(body) % 2 and data[len(body):len(body) + 1] == b"\x00":
         body = data[: len(body) + 1]  # UTF-16LE text keeps the zero high byte of its last character
         padding -= 1
-    out = _auto(body) if body else {"encoding": "base64", "data": ""}
+    out = _auto(body, inside) if body else {"encoding": "base64", "data": ""}
     if padding and out["encoding"] != "base64":
         out["trailing_zero_bytes"] = padding
     elif padding:
@@ -128,33 +194,33 @@ def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0, strin
     return out
 
 
-def _auto(data: bytes) -> dict:
+def _auto(data: bytes, inside: bool) -> dict:
     if data.startswith(b"\xef\xbb\xbf"):
-        text = _utf8(data[3:])
-        if text is not None:
-            return {"encoding": "utf-8", "bom": True, "data": text}
+        out = _utf8(data[3:])
+        if out is not None:
+            return {**out, "bom": True}
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         le = data[:2] == b"\xff\xfe"
         codec = "utf-16-le" if le else "utf-16-be"
         # A BOM followed by binary is not text: outside the Latin shape, the bar of the shapeless path.
-        text = _utf16(data[2:], codec, strict_shape=_latin_shape(data[2:], 1 if le else 0))
-        if text is not None:
-            return _flag_odd({"encoding": "utf-16le" if le else "utf-16be", "bom": True, "data": text}, data[2:])
+        out = _utf16(data[2:], codec, strict_shape=_latin_shape(data[2:], 1 if le else 0))
+        if out is not None:
+            return {**out, "bom": True}
     # Before UTF-8: ASCII text in UTF-16 is valid UTF-8 too (a NUL beside every character), while real
     # UTF-8 text almost never has a NUL in every other byte.
-    for codec, label, zero_at in (("utf-16-le", "utf-16le", 1), ("utf-16-be", "utf-16be", 0)):
+    for codec, zero_at in (("utf-16-le", 1), ("utf-16-be", 0)):
         if _latin_shape(data, zero_at):
-            text = _utf16(data, codec, strict_shape=True)
-            if text is not None:
-                return _flag_odd({"encoding": label, "data": text}, data)
-    text = _utf8(data)
-    if text is not None and _readable(text):
-        return {"encoding": "utf-8", "data": text}
+            out = _utf16(data, codec, strict_shape=True, inside=inside)
+            if out is not None:
+                return out
+    out = _utf8(data, inside)
+    if out is not None and _readable(out["data"]):
+        return out
     # UTF-16LE in other scripts (Cyrillic, CJK) has no zero bytes to recognise it by; try it before
     # cp1252, which would otherwise read it as mojibake.
-    text = _utf16(data, "utf-16-le", strict_shape=False)
-    if text is not None:
-        return _flag_odd({"encoding": "utf-16le", "data": text}, data)
+    out = _utf16(data, "utf-16-le", strict_shape=False, inside=inside)
+    if out is not None:
+        return out
     if _mostly_text(data):
         return {"encoding": "cp1252", "data": data.decode("cp1252", errors="replace")}
     return {"encoding": "base64", "data": base64.b64encode(data).decode("ascii")}
@@ -172,6 +238,27 @@ def strings(data: bytes, min_length: int = 4, base_offset: int = 0) -> Iterator[
     found += [(m.start(), "utf-16le", m.group().decode("utf-16-le")) for m in utf16_run.finditer(data)]
     for offset, kind, text in sorted(found):
         yield {"offset": base_offset + offset, "encoding": kind, "text": text}
+
+
+_PRINTABLE = bytes(range(0x20, 0x7F)) + b"\t"
+
+
+def strings_end(data: bytes) -> tuple[int, bool]:
+    """Where to end a page of strings of `data` that goes on after its last byte: the start of a run still open there
+    (however short), so that the next page gives it whole; and whether a run open there fills `data` and is cut all the
+    same (between two characters)."""
+    size = len(data)
+    start = len(data.rstrip(_PRINTABLE))
+    split = False
+    for end in (size, size - 1):  # a UTF-16LE run ending with a whole character, or with the first byte of one
+        if end < size and data[end] not in _PRINTABLE:
+            continue
+        at = end
+        while at >= 2 and data[at - 1] == 0 and data[at - 2] in _PRINTABLE:
+            at -= 2
+        split = at == 0 and 0 < end < size
+        start = min(start, at)
+    return (start, False) if start else (size - split, True)
 
 
 REGEX_SPAN = 4096        # a regex match is found exactly if it is at most this long

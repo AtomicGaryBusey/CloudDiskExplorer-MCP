@@ -7728,6 +7728,9 @@ async def cdexp_read_file(
         # Backlog item 46: max_seconds ran out mid-read, after bytes of the window came: they are given, marked
         # partial, as a read cut off is (backlog item 45), instead of nothing.
         data, more, timed_out = bytes(kept), None, watch.words()
+    if tail:  # it starts at a character, as offset then says (hunt 2, item 1)
+        skip = textutil.tail_skip(data, encoding, offset)
+        data, offset = data[skip:], offset + skip
     # nonzero tells data from zero fill at a glance (slack that Windows zeroes, sparse ranges).
     out = {"_untrusted": UNTRUSTED, "path": path, "stream": stream or None, "variant": variant or None,
            "offset": offset, "bytes": len(data), "nonzero": len(data) - data.count(0), "truncated": more,
@@ -7758,7 +7761,7 @@ async def cdexp_read_file(
         # A variant, or a cdexp without download-range: client.download read from byte 0 and dropped what came first.
         out["offset_note"] = OFFSET_NOTE
     return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length,
-                                start=offset == 0 and variant in ("", "raw"))}
+                                start=offset == 0 and variant in ("", "raw"), more=out["truncated"])}
 
 
 TEXT_LOG_NAMES = ("syslog", "auth.log", "messages", "kern.log")  # and their rotations: syslog.1, messages-20200101
@@ -7949,28 +7952,104 @@ def _prefetch_start(data: bytes) -> bool:
     return data[:4] == b"MAM\x04" or data[4:8] == b"SCCA"
 
 
+# Hunt 2, item 1 (2026-12-23): a page cut inside a character lost it, and the next page, starting with its other half, was
+# read in another encoding. A page now ends where a character (or, for strings, a string) starts.
+PART_NOTE = ("leading_bytes and trailing_bytes: bytes read as part of a character that begins before, or goes on after, "
+             "the bytes read, so left out of data")
+ODD_UTF16_NOTE = ("offset is odd: a file's UTF-16 text normally has its characters at even offsets, so this may be read "
+                  "one byte out of step (wrong characters, or utf-16le and utf-16be swapped): compare a read from an "
+                  "even offset")
+END_NOTE = ("the last {left} of the bytes read begin a {what} that goes on after them: they are left for the next read, "
+            "from next_offset")
+STRING_CUT_NOTE = ("the last string goes on at next_offset, where a rest shorter than strings_min_length is not listed")
+STRINGS_ROOM = 700  # bytes kept free for cut_to_fit, next_offset and STRING_CUT_NOTE
+
+
 def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, offset: int,
-               strings_min_length: int, budget: int = PAGE_BUDGET, start: bool = False) -> dict[str, Any]:
+               strings_min_length: int, budget: int = PAGE_BUDGET, start: bool = False,
+               more: bool | None = False) -> dict[str, Any]:
     """`data` encoded, cut to what fits `budget` (a page) beside `out`; `returned` and `cut_to_fit` say so.
-    start: `data` is the start of a file, so that auto gives an executable's strings, not its base64."""
-    encoded = _encode(data, encoding, offset, strings_min_length)
-    note = {}
+    start: `data` is the start of a file, so that auto gives an executable's strings, not its base64.
+    more: bytes are known to follow `data`, so its end is a cut too: next_offset says where to read on."""
+    note: dict[str, Any] = {}
+
+    def encode(shown: int) -> dict[str, Any]:
+        found = {**_encode(data[:shown], encoding, offset), **note}
+        if "leading_bytes" in found or "trailing_bytes" in found:
+            found["part_note"] = PART_NOTE
+        if offset % 2 and found["encoding"].startswith("utf-16") and "bom" not in found:
+            found["utf16_note"] = ODD_UTF16_NOTE
+        return found
+
+    encoded = {} if encoding == "strings" else encode(len(data))
     if (encoding == "auto" and start and encoded.get("encoding") == "base64"
             and filetypes.identify(data).get("type") in EXECUTABLE_TYPES):
         encoding, note = "strings", {"encoding_note": EXECUTABLE_NOTE}
-        encoded = {**_encode(data, encoding, offset, strings_min_length), **note}
     if start and _prefetch_start(data):  # round r1212, item 20
         note = {**note, "prefetch_note": PREFETCH_BYTES_NOTE}
         encoded = {**encoded, **note}
+    if encoding == "strings":
+        return _fit_strings({**out, **note}, note, data, offset, strings_min_length, budget, more)
+
+    def cut(at: int) -> tuple[int, dict[str, Any]]:
+        """The page that ends at `at`, or at the start of the character there in the encoding it is read in."""
+        found = encoded
+        while True:
+            at = textutil.boundary(data, at, found["encoding"])
+            found = {**encode(at), "next_offset": offset + at}
+            if textutil.boundary(data, at, found["encoding"]) == at:  # read in another encoding once cut: again
+                return at, found
+
     shown = len(data)
-    while _size({**out, **encoded}) > budget and shown > 16:  # base64 and hex outgrow a page below 64 KiB
-        shown = shown * 3 // 4
-        encoded = {**_encode(data[:shown], encoding, offset, strings_min_length), **note}
-    if shown < len(data):
-        encoded["cut_to_fit"] = f"only the first {shown} of the {len(data)} bytes read fit a page: read from offset " \
-                                f"{offset + shown} for the rest"
+    if more:
         encoded["next_offset"] = offset + shown
+    if more and textutil.boundary(data, shown, encoded["encoding"]) < shown:
+        shown, encoded = cut(shown)
+        encoded["end_note"] = END_NOTE.format(left=len(data) - shown, what="character")
+    while _size({**out, **encoded}) > budget and shown > 16:  # base64 and hex outgrow a page below 64 KiB
+        shown, encoded = cut(shown * 3 // 4)
+        encoded["cut_to_fit"] = _cut_words(shown, len(data), offset)
     return {"returned": shown, **encoded}
+
+
+def _cut_words(shown: int, read: int, offset: int) -> str:
+    return f"only the first {shown} of the {read} bytes read fit a page: read from offset {offset + shown} for the rest"
+
+
+def _fit_strings(out: dict[str, Any], note: dict[str, Any], data: bytes, offset: int, min_length: int, budget: int,
+                 more: bool | None) -> dict[str, Any]:
+    """_fit_bytes for encoding strings: the strings that fit, and next_offset at the start of the first left out. A
+    string open where `data` ends is left whole for the next read (`more`), and only one that fills the page is cut."""
+    found = list(textutil.strings(data, min_length, offset))
+    room = budget - _size({**out, "returned": 0, "encoding": "strings", "strings": []}) - STRINGS_ROOM
+    kept, used = 0, 0
+    for item in found:
+        used += _size(item) + 20  # in the result, its 5 lines are two levels deeper than _size takes them
+        if used > room:
+            break
+        kept += 1
+    shown, given, words = len(data), found[:kept], {}
+    if kept < len(found):
+        if kept:
+            shown = found[kept]["offset"] - offset
+        else:
+            first = found[0]
+            text = first["text"]
+            while _size({**first, "text": text}) > room and len(text) > 16:
+                text = text[:len(text) * 3 // 4]
+            shown = first["offset"] - offset + len(text) * (2 if first["encoding"] == "utf-16le" else 1)
+            given, words = [{**first, "text": text}], {"string_note": STRING_CUT_NOTE}
+        words["cut_to_fit"] = _cut_words(shown, len(data), offset)
+    elif more:
+        shown, fills = textutil.strings_end(data)
+        given = [item for item in found if item["offset"] - offset < shown]
+        if fills:
+            words["string_note"] = STRING_CUT_NOTE
+        elif shown < len(data):
+            words["end_note"] = END_NOTE.format(left=len(data) - shown, what="string")
+    return {"returned": shown, "encoding": "strings", "strings": given,
+            **({"strings_total": len(found)} if len(found) > textutil.STRINGS_MAX else {}), **note, **words,
+            **({"next_offset": offset + shown} if shown < len(data) or more else {})}
 
 
 RAW_MAX, HEXDUMP_MAX = 64 * 1024, 4096
@@ -8072,15 +8151,14 @@ async def cdexp_read_bytes(
                "length_cut_note": LENGTH_CUT_NOTE.format(most=RAW_MAX)} if asked > length else {}),
            "volume": data.get("volume"), "offset": start, "length": length,
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
-    if asked > length and len(raw) == length:
-        out["next_offset"] = start + length
     out.update(await _image_unread(disk, volume, [(start, len(raw))]) or {})  # backlog item 73
     base = await _volume_start(disk, volume)
     if base is not None:
         out["volume_disk_offset"] = base
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
-    return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length)}
+    return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length,
+                                more=asked > length and len(raw) == length)}
 
 
 FAT_ENTRIES_FEATURE = "fat-entries"
@@ -9314,7 +9392,8 @@ async def cdexp_read_files(
             item.update(_recovery(told))
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             # Cut to its share rather than left out: the start is what a batch is for.
-            item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True))
+            item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True,
+                                   more=item["truncated"]))
         except CdexpApiError as exc:
             item = {"path": path, "error": await _item_error(exc, disk, volume, path, links)}
             if exc.code == "not_found" and not stream and ":" in path.rsplit("/", 1)[-1]:
@@ -29056,6 +29135,8 @@ async def cdexp_job_result_text(
     async def shown(data: bytes, more: bool) -> dict[str, Any]:
         if more and format != "json" and b"\n" in data:
             data = data[:data.rindex(b"\n") + 1]  # whole lines only: one line longer than max_bytes is cut as it is
+        elif more:
+            data = data[:textutil.boundary(data, len(data), "utf-8")]  # between two characters (hunt 2, item 1)
         # Blinded first, then scrubbed (as before the window scrub): a placeholder put in first could keep a blind
         # pattern from matching (automated review of e0e61f3). The context around the piece is read as it is.
         text = _blind_lines(head, data, head_known) if blind else data
@@ -29063,7 +29144,7 @@ async def cdexp_job_result_text(
             text = await asyncio.to_thread(window[0], context, text, full[len(data):])
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
                "truncated": more,
-               "next_offset": offset + len(data) if more else None, **_encode(text)}
+               "next_offset": offset + len(data) if more else None, **_encode(text, base_offset=offset)}
         if offset:
             out["offset_note"] = RESULT_OFFSET_NOTE
         # Round 25: diff's txt said "inner:DISK_A#PATH inner:DISK_B#PATH"; notes_here rode on job_results pages only.
