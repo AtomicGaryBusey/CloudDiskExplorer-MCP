@@ -6083,3 +6083,7 @@ export roots) brought up to date.
   twice, and the reason for the damage is not known. check-disk's help names the two new regions (36516c16).
 - **fat-orphans' end_check (cdexp 3bd61328, feature fat-orphans-end-check; ZGX, 2026-12-23):** the help says what it shows and
   what it does not; columns with contents or file_type bring it.
+- **fat-orphans' unplaced@BYTE rows (cdexp f719cc7f, feature fat-orphans-unplaced; ZGX, 2026-12-23):** nothing is built on
+  them: they offer no doc-meta call, and recovered (cdexp_search_bytes, cdexp_owner) counts them apart as
+  rows_of_no_known_geometry, not as rows without data. first_cluster and data_offset bring directory and contents, and the
+  help and cdexp_owner's cluster say that their numbers are not this volume's.

@@ -376,3 +376,30 @@ async def test_end_check_comes_with_contents_and_is_told(call, orphan_job):
     assert page["columns_added"] == ["end_check"] and "not thereby whole" in page["columns_added_note"]
     told = (await call("cdexp_analysis_help", kind="fat-orphans"))["help"]
     assert "files_not_ending_as_their_type" in told and page["summary"]["files_not_ending_as_their_type"] == 1
+
+
+async def test_an_unplaced_directorys_rows_carry_no_call_and_are_counted_apart(call, orphans, orphan_job):
+    page = await call("cdexp_job_results", job_id=orphan_job, columns=["name", "kind", "size", "first_cluster"])
+    rows = {r["name"]: r for r in page["rows"] if r["directory"] == f"unplaced@{orphans[1]}"}
+    assert set(rows) == {"", "REPORT.DOC"} and rows["REPORT.DOC"]["first_cluster"] == MISPLACED
+    assert "cannot be told" in rows["REPORT.DOC"]["contents"] and page["summary"]["unplaced_directories"] == 1
+    assert "doc-meta" not in json.dumps(page)  # REPORT.DOC is the one document named
+    # what lies in the cluster REPORT.DOC records is not in it, and the row is not one of a file with no data
+    found = await call("cdexp_search_bytes", disk="orphans", volume="0", pattern="NOT ITS CONTENTS", recovered=orphan_job)
+    assert found["matches"] and not any(m.get("recovered") for m in found["matches"])
+    placed = next(v for v in found.values() if isinstance(v, dict) and "rows_read" in v)
+    assert placed["rows_of_no_known_geometry"] == 1 and "rows_without_data" not in placed
+    with pytest.raises(Exception, match="no known geometry"):
+        await call("cdexp_read_file", disk="orphans", volume="0", path=f"@{orphans[1] + 64}")
+
+
+def test_a_document_that_can_be_placed_still_offers_doc_meta():
+    row = {"directory": "orphan@20", "name": "REPORT.DOC", "kind": "file"}
+    assert srv._names_documents([row]) and not srv._names_documents([{**row, "directory": "unplaced@83968"}])
+
+
+async def test_the_unplaced_rows_limits_are_told(call):
+    told = (await call("cdexp_analysis_help", kind="fat-orphans"))["help"]
+    assert "never read, hash, export or look up" in told and "unplaced_directories" in told
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_owner")
+    assert "never an unplaced@BYTE row's" in tool.input_schema["properties"]["cluster"]["description"]

@@ -492,6 +492,7 @@ It was last checked against cdexp `8302027`.
 | volume `0:zip`: a ZIP near the end of a disk with no partition table, beside the volume the disk starts with (before, only the ZIP was listed) | `600807b4`, `cf635218` (feature `zip-beside-volume`) |
 | a damaged or wiped GPT read from its second copy: `partition_table` entries `in` `GPT backup`, and `check-disk`'s regions for what no GPT keeps | `9255b980`, `36516c16` (feature `gpt-backup`) |
 | `fat-orphans`' `end_check`: whether a recovered file ends as its type does | `3bd61328` (feature `fat-orphans-end-check`) |
+| `fat-orphans`' rows `unplaced@BYTE`: directories of no known geometry, by name and time, nothing read by their cluster numbers | `f719cc7f` (feature `fat-orphans-unplaced`) |
 
 ## Changes that break older callers
 

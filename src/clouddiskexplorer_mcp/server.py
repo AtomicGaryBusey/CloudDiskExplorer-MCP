@@ -4718,9 +4718,15 @@ def _extensionless_capture(rows: list[Any]) -> bool:
                and filetypes.extension(str(r.get("path") or r.get("name")).rstrip()) is None for r in rows)
 
 
+def _unplaced_row(row: Any) -> bool:
+    """A fat-orphans row of a directory that fits no known FAT geometry (cdexp f719cc7f, directory unplaced@BYTE): the
+    cluster numbers it records are not this volume's, so nothing can be read by them, and no call is built on it."""
+    return isinstance(row, dict) and str(row.get("directory") or "").startswith("unplaced@")
+
+
 def _names_documents(rows: list[Any]) -> bool:
     for r in rows:
-        if not isinstance(r, dict):
+        if not isinstance(r, dict) or _unplaced_row(r):
             continue
         if isinstance(r.get("file_type"), str) and r["file_type"].casefold().startswith(DOCUMENT_TYPES):
             return True
@@ -8463,6 +8469,9 @@ RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first b
 RECOVERED_RUNS_MAX = 4096  # runs of one row that are placed, as the range tools' runs allow
 RECOVERED_DIRS_NOTE = ("folders' own records (rows of kind dir) are not placed, since their size is not recorded: a "
                        "match in one lists none of these rows")
+RECOVERED_NO_GEOMETRY_NOTE = ("rows_of_no_known_geometry counts fat-orphans' files in directories that fit no known FAT "
+                              "geometry (directory unplaced@BYTE): they had data, but where it is cannot be told, so a "
+                              "match in one lists none of these rows")
 RECOVERED_RUNS_NOTE = ("rows with more than 4096 data_runs are not placed: a match in one lists none of these rows "
                        "(cdexp_job_results gives their runs)")
 RECOVERED_OFFSET_NOTE = ("offset_in_file is null where a row's data_runs can leave pieces of the file out and say "
@@ -8668,7 +8677,7 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                      room: int) -> dict[str, int]:
     """Put `recovered` (and recovered_more) on each match, in offset order, until one does not fit `room`; the rest
     are counted in `left`. Run in a thread: up to 50,000 rows of up to 4096 runs each."""
-    extents, counts = [], {"unplaced": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0,
+    extents, counts = [], {"unplaced": 0, "no_geometry": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0,
                            "left": 0, "unread": 0}
     whole: set[int] = set()  # rows whose place in the file is known: a data_map, or runs that are the whole file
     by_row: dict[int, int] = place.setdefault("by_row", {})  # row index -> matches its data covers (every match)
@@ -8688,7 +8697,7 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
         if runs is None:
             # A folder's own records (fat-orphans gives an orphaned folder's first cluster as data_offset, with no
             # size), or a file with no data (or none of its own place).
-            counts["directories" if row.get("kind") == "dir" else "unplaced"] += 1
+            counts["directories" if row.get("kind") == "dir" else "no_geometry" if _unplaced_row(row) else "unplaced"] += 1
             continue
         runs = _merged(runs)  # review of 9be56b7: reiserfs-deleted gives one run per block
         if len(runs) > RECOVERED_RUNS_MAX:
@@ -9094,6 +9103,8 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         out["rows_without_runs"], out["rows_without_runs_note"] = placed["unplaced"], RECOVERED_NO_RUNS_NOTE
     elif placed["unplaced"]:
         out["rows_without_data"] = placed["unplaced"]  # no data_runs, nor data_offset and size: a file with no data
+    if placed["no_geometry"]:
+        out["rows_of_no_known_geometry"], out["no_known_geometry_note"] = placed["no_geometry"], RECOVERED_NO_GEOMETRY_NOTE
     if placed["directories"]:
         out["directories_not_placed"], out["directories_note"] = placed["directories"], RECOVERED_DIRS_NOTE
     if placed["too_many_runs"]:
@@ -17440,8 +17451,8 @@ async def cdexp_owner(
         "cluster numbers, with cluster"))],
     disk_offset: Annotated[bool, Field(description="The offsets are the disk's, not the volume's")] = False,
     cluster: Annotated[bool, Field(description=(
-        "The numbers are FAT/exFAT cluster numbers (exfat_recovery's, fat-orphans' first_cluster), not byte "
-        "offsets (cdexp 1ffcf63+)"))] = False,
+        "The numbers are FAT/exFAT cluster numbers (exfat_recovery's, fat-orphans' first_cluster, but never an "
+        "unplaced@BYTE row's, which are not this volume's), not byte offsets (cdexp 1ffcf63+)"))] = False,
     wait_seconds: WaitSeconds = 30,
     recovered: Annotated[JobId | None, Field(description=(
         "A finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job of this volume: list on each offset the job's rows whose "
@@ -20821,7 +20832,9 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # cdexp 22147afd: a deleted row's null can mean that more than one reading fits, which only its note says.
     "sqlite": {"values": ("note",)},
     # cdexp 3bd61328: whether a recovered file ends as its type does tests what contents assumes (one contiguous run)
-    "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",)},
+    # f719cc7f: a first_cluster in an unplaced@BYTE row is another geometry's number, which directory and contents say
+    "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",),
+                    "first_cluster": ("directory", "contents"), "data_offset": ("directory", "contents")},
     # cdexp 01190ed1: listed false marks an entry journalctl does not show, and only note says what was not read
     "systemd-journal": {"message": ("listed", "note")},
 }
@@ -20836,7 +20849,9 @@ COLUMNS_ADDED_NOTES = {
     "fat-orphans": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "end_check says whether a file's bytes, read as one contiguous run, end as its type does (JPEG, PNG, "
                     "GIF, PDF, ZIP): one that does not may be fragmented, partly overwritten, or have bytes its writer put "
-                    "after the end; one that does is not thereby whole in the middle"),
+                    "after the end; one that does is not thereby whole in the middle. directory and contents say whether a "
+                    "row can be read at all: of an unplaced@BYTE row nothing can, and its first_cluster is not this "
+                    "volume's"),
     "ext-deleted": COLUMNS_ADDED_NOTE + ("; kind and link_target say what a row's data is: for kind symlink the bytes "
                                          "are the link's target, not a file's contents; held_now_by names the live "
                                          "file that holds the first of the blocks in use now: what is read there is "
@@ -29271,3 +29286,11 @@ _help_more("fat-orphans", (
     "other types and files not read say \"not checked\". One that does not may be fragmented, so wrong from some point "
     "on, partly overwritten, or have bytes its writer put after the end; one that does is not thereby whole in the "
     "middle. summary.files_not_ending_as_their_type counts the first."))
+_help_more("fat-orphans", (
+    "With fat-orphans-unplaced (cdexp f719cc7f+), directory unplaced@BYTE marks a directory in a free cluster that fits no "
+    "known FAT geometry (an earlier format's, or a directory's cluster copied there): a row for it, then one for each "
+    "entry in that cluster, with names, sizes and times alone. Their first_cluster is the number recorded, not one of "
+    "this volume's: nothing is read by it, so there is no hash and no place, and never read, hash, export or look up "
+    "that cluster (cdexp_owner) for such a row. The directory's own data_offset is where its entries are, not a file. "
+    "summary.unplaced_directories counts them (the first 4,096 are listed). Only the start of each free cluster is "
+    "looked at, so one that begins inside a cluster is not found."))
