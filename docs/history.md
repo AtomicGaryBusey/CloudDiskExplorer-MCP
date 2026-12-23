@@ -6372,3 +6372,8 @@ export roots) brought up to date.
   other errors of making the folder give Windows' words, as cdexp_export_range's did. POSIX still takes the six characters.
   **Not done:** `NUL .txt` (a space before the extension) is still accepted; Windows 11 opens it as an ordinary name.
   6 mutants, all killed.
+- **Windows: a provenance append waits for a reader that does not share (2026-12-23).** A program that opens the log for
+  reading without letting others write (FILE_SHARE_READ alone) made an append fail at once, and the export ended in
+  `provenance_error` with its later files not logged. The append is tried again for up to 2 seconds (`_once_shared`,
+  `SHARE_WAIT`) on a sharing violation only; one that lasts fails as before.
+  3 mutants, all killed.

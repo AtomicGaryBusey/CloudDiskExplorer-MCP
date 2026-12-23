@@ -195,3 +195,43 @@ async def test_a_folder_that_cannot_be_made_gives_the_reason(call, indexed_ntfs,
     finally:
         _icacls(export_root, "/remove:d", me)
     assert log.parent.is_dir()
+
+
+# -- a log another program is reading --------------------------------------------------------------------------------
+
+def _hold(path):
+    """`path` open for reading as many programs open it: others may read it, not write to it. A function closing it."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                     wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(str(path), 0x80000000, 0x1, None, 3, 0, None)  # GENERIC_READ, FILE_SHARE_READ
+    assert handle != wintypes.HANDLE(-1).value
+    return lambda: kernel32.CloseHandle(handle)
+
+
+@windows
+@pytest.mark.parametrize("held_folder", [False, True])
+def test_an_append_waits_for_a_reader_that_does_not_share(tmp_path, monkeypatch, held_folder):
+    import threading
+    target, folder = export.open_folder(tmp_path, "case")
+    try:
+        path = target / export.LOG_NAME
+        log = export.At(folder, export.LOG_NAME, path) if held_folder else path
+        timer = threading.Timer(0.4, _hold(path))
+        timer.start()
+        export.append([log], [{"record": "after the reader"}])
+        timer.join()
+        assert _records(path) == [{"record": "after the reader"}]
+        monkeypatch.setattr(winfs, "SHARE_WAIT", 0.2)
+        close = _hold(path)
+        try:
+            with pytest.raises(export.AppendError, match="used by another process"):
+                export.append([log], [{"record": "never"}])
+        finally:
+            close()
+    finally:
+        export.close_dir(folder)

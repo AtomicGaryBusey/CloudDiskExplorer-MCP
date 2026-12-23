@@ -26,6 +26,8 @@ from __future__ import annotations
 import ctypes
 import errno
 import os
+import time
+from collections.abc import Callable
 from ctypes import wintypes
 from typing import Any
 
@@ -347,12 +349,31 @@ def open_read_at(parent: Dir, name: str) -> int:
     return _fd(handle, os.O_RDONLY)
 
 
+SHARE_WAIT = 2.0  # seconds: how long an append waits for a program that reads the log without sharing it for writing
+_ERROR_SHARING_VIOLATION = 32
+
+
+def _once_shared(opening: Callable[[], int]) -> int:
+    """`opening`'s handle, tried again for up to SHARE_WAIT while another program holds the file so that no one may
+    write to it (an editor or a scanner reading it): such a read is usually over at once, and a provenance record that
+    could not be written ends the log. Any other error, and one that lasts, is raised."""
+    deadline = time.monotonic() + SHARE_WAIT
+    while True:
+        try:
+            return opening()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != _ERROR_SHARING_VIOLATION or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.05)
+
+
 def open_append_at(parent: Dir, name: str) -> int:
     """The file `name` in `parent` (made if missing), open for appending only: with FILE_APPEND_DATA alone, every
     write lands at the end, as O_APPEND's do; a link there is refused. A file made here gets the private list itself,
     as create_file_at's do, not by inheritance from its folder (cdexp's review of its port, 2026-12-04)."""
-    handle = _nt_create(parent, name, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN_IF,
-                        FILE_NON_DIRECTORY_FILE | OPTIONS, _descriptor(folder=False))
+    handle = _once_shared(lambda: _nt_create(
+        parent, name, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN_IF,
+        FILE_NON_DIRECTORY_FILE | OPTIONS, _descriptor(folder=False)))
     _no_link(handle, name, folder=False)
     return _fd(handle, os.O_WRONLY | os.O_APPEND)
 
@@ -360,12 +381,17 @@ def open_append_at(parent: Dir, name: str) -> int:
 def open_append(path: str | os.PathLike[str]) -> int:
     """A log file by its path (made if missing), for appending only; a link at its last part is refused."""
     made_private = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), _descriptor(folder=False), False)
-    handle = _k32.CreateFileW(extended(path), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, SHARE,
-                              ctypes.byref(made_private),  # a file made here: the private list itself
-                              4,  # OPEN_ALWAYS
-                              FILE_FLAG_OPEN_REPARSE_POINT, None)
-    if handle in (None, INVALID_HANDLE_VALUE):
-        raise ctypes.WinError(ctypes.get_last_error())
+
+    def opening() -> int:
+        handle = _k32.CreateFileW(extended(path), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, SHARE,
+                                  ctypes.byref(made_private),  # a file made here: the private list itself
+                                  4,  # OPEN_ALWAYS
+                                  FILE_FLAG_OPEN_REPARSE_POINT, None)
+        if handle in (None, INVALID_HANDLE_VALUE):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return handle
+
+    handle = _once_shared(opening)
     _no_link(handle, os.fspath(path), folder=False)
     return _fd(handle, os.O_WRONLY | os.O_APPEND)
 
