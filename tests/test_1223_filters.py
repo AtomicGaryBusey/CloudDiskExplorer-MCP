@@ -199,3 +199,23 @@ async def test_store_numbers_are_read_in_eq_in_and_not_in(call, monkeypatch, tes
     out = await call("cdexp_job_results", job_id="1-1", where={"store": test})
     assert [r["subject"] for r in out["rows"]] == matched
     assert sorted(out.get("store_read_as", {})) == (read_as or [])
+
+
+# -- a prefix test on a joined column reads its first value only --------------------------------------------------------------
+
+@pytest.mark.parametrize("test, matched, notes", [
+    ({"not_prefix": "C:\\Windows\\"}, ["b.exe"], ["JOINED_PREFIX_NOTE"]),
+    ({"prefix": "C:\\"}, ["a.exe", "b.exe"], ["JOINED_PREFIX_NOTE"]),  # it left no row out
+    ({"not_prefix": "D:\\", "not_any": "\\users\\"}, [], ["JOINED_WHERE_NOTE", "JOINED_PREFIX_NOTE"]),
+    ({"not_any": "zzz"}, ["a.exe", "b.exe"], []), ({"any": "\\users\\"}, ["a.exe", "b.exe"], []),
+])
+async def test_a_prefix_on_joined_paths_says_it_tests_the_first(call, monkeypatch, test, matched, notes):
+    from test_r1110 import _job
+    rows = [{"program": "a.exe", "paths": "C:\\Windows\\a.exe | C:\\Users\\a\\a.exe"},
+            {"program": "b.exe", "paths": "C:\\Users\\a\\b.exe | C:\\Windows\\b.exe"}]
+    _job(monkeypatch, rows, "launched", ["launched"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"paths": test})
+    assert [r["program"] for r in out["rows"]] == matched
+    assert out.get("where_joined_note", "") == ". ".join(getattr(srv, n).format(columns="paths") for n in notes)
+    _job(monkeypatch, rows, "execution", ["execution"])  # another kind's text is no list
+    assert "where_joined_note" not in await call("cdexp_job_results", job_id="1-1", where={"paths": test})

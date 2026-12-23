@@ -26156,8 +26156,7 @@ async def cdexp_job_results(
         if where and read and found.count == read:  # round 37, item 4
             # Round r1217, item 8 (DL PC r3: a not_prefix that excluded nothing read as one that worked): first.
             ahead = {**ahead, "where_kept_all_note": WHERE_KEPT_ALL_NOTE}
-        if found.count < read:
-            ahead = {**ahead, **_joined_where(page.get("analysis"), where)}
+        ahead = {**ahead, **_joined_where(page.get("analysis"), where, found.count < read)}
         if any((extra.get("dropped_null") or {}).values()):  # round r1215, item 12 (W10 r2: 22 null rows unseen)
             ahead = {**ahead, "dropped_null": extra.pop("dropped_null"),
                      **({"dropped_null_note": extra.pop("dropped_null_note")} if "dropped_null_note" in extra else {})}
@@ -26992,6 +26991,11 @@ JOINED_WHERE_NOTE = ("this where tests {columns} as one text, every value of a r
                      "matches is left out even where its others do not (a program that ran from a system folder and from "
                      "a user's), and so is a program whose only path matches, such as a tool someone put in a system "
                      "folder. To leave out single values and keep the rows, give the same test in items")
+# Round r1225 (DL PC r2, W10 r2): a not_prefix on launched's paths left in the programs whose first path only was
+# elsewhere, with no word.
+JOINED_PREFIX_NOTE = ("prefix and not_prefix on {columns} test only the start of the whole text, so only a row's first "
+                      "value, never the others joined after it by \" | \". The same test in items tests each value, and "
+                      "keeps the rows")
 
 
 # Security review of 5c16ec8 (MEDIUM, since r1218): items' regex ran in this process, on the event loop, with no time
@@ -27000,12 +27004,17 @@ ITEMS_REGEX_REFUSED = ("items {column}: regex and not_regex are not taken in ite
                        "not_contains, prefix or not_prefix there, or a regex in where to choose rows")
 
 
-def _joined_where(analysis: Any, where: dict[str, Any] | None) -> dict[str, Any]:
-    """JOINED_WHERE_NOTE for a where that leaves rows out by text inside a joined column (JOINED_ITEMS)."""
-    columns = sorted(k for k, test in (where or {}).items() if k in JOINED_ITEMS.get(analysis, ())
-                     and isinstance(test, WhereTest) and any(
-                         v is not None for v in (test.not_any, test.not_contains, test.not_regex)))
-    return {"where_joined_note": JOINED_WHERE_NOTE.format(columns=", ".join(columns))} if columns else {}
+def _joined_where(analysis: Any, where: dict[str, Any] | None, left_out: bool) -> dict[str, Any]:
+    """The notes of a where on a joined column (JOINED_ITEMS): JOINED_WHERE_NOTE where it left rows out by text inside
+    one, JOINED_PREFIX_NOTE for a test of its start (left out or kept, the other values were not read)."""
+    joined = {k: t for k, t in sorted((where or {}).items()) if k in JOINED_ITEMS.get(analysis, ())
+              and isinstance(t, WhereTest)}
+    inside = [k for k, t in joined.items() if left_out
+              and any(v is not None for v in (t.not_any, t.not_contains, t.not_regex))]
+    start = [k for k, t in joined.items() if t.prefix is not None or t.not_prefix is not None]
+    notes = [note.format(columns=", ".join(columns))
+             for note, columns in ((JOINED_WHERE_NOTE, inside), (JOINED_PREFIX_NOTE, start)) if columns]
+    return {"where_joined_note": ". ".join(notes)} if notes else {}
 
 
 def _filter_items(rows: list[Any], tests: dict[str, Any],
