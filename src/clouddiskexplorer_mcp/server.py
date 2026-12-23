@@ -400,12 +400,16 @@ client = CdexpClient(server_process)
 
 @asynccontextmanager
 async def lifespan(_app: MCPServer):
+    server_process.closing = False
     try:
         yield None
     finally:
         # Review of round 24: a follower polling after this would start cdexp again.
         for task in list(_index_followers.values()):
             task.cancel()
+        # ZGX, 2026-12-23: an export's follower asked for its job after the stop, which started a second cdexp gui; it
+        # stayed for as long as the client held stdin open. Nothing starts one from here on.
+        server_process.closing = True
         await asyncio.to_thread(server_process.stop)
 
 
@@ -18999,6 +19003,9 @@ FOLDER_CHANGED = ("the export folder is no longer the one this server made and c
                   "removed meanwhile): custody of what cdexp wrote is unproven")
 
 
+EXPORT_INTERRUPTED = "the MCP server stopped while the export ran: cdexp stops with it, so later files are missing"
+
+
 def _folder_identity(path: Path) -> tuple[int, int] | None:
     """A folder's identity (device or volume serial, and inode or file ID), not following a link; None if the path is
     not a folder now. The Windows swap dry runs (2026-12-04): cdexp writes by path, and re-created a folder renamed
@@ -19043,11 +19050,13 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 return _export_summary(status, message, errors, files, logs, failed)
             await asyncio.sleep(EXPORT_POLL)
     except asyncio.CancelledError:
-        message = "the MCP server stopped while the export ran: cdexp stops with it, so later files are missing"
+        message = EXPORT_INTERRUPTED
         raise
     except Exception as exc:  # whatever it was, the log says so, and cdexp_job_status gives the summary
         status, message = "provenance_error", f"following the export failed ({type(exc).__name__}): later files " \
                                               "may be missing from this log; cdexp's manifest still lists them"
+        if getattr(client.server, "closing", False):  # the stop itself, seen by this look at the job
+            status, message = "interrupted", EXPORT_INTERRUPTED
         if identity is not None and await asyncio.to_thread(_folder_identity, target) != identity:
             status, message = "custody_unproven", FOLDER_CHANGED
         return _export_summary(status, message, errors, files, logs, failed)

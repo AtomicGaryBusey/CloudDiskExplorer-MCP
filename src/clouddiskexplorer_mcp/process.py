@@ -66,6 +66,7 @@ class CdexpServer:
         self._token = ""
         self._watches_parent = watch_parent
         self.generation = 0
+        self.closing = False  # set as the MCP server ends: no cdexp gui is started from then on
 
     def __repr__(self) -> str:
         state = "running" if self.running else "stopped"
@@ -84,6 +85,8 @@ class CdexpServer:
         """(base URL, token, generation), starting the server if needed. Blocking."""
         with self._lock:
             if not self.running:
+                if self.closing:
+                    raise CdexpStartError("the MCP server is stopping: cdexp gui is not started again")
                 self._start()
             return self._base_url, self._token, self.generation
 
@@ -152,6 +155,7 @@ class CdexpServer:
 
     def stop_from_signal(self) -> None:
         """stop() for a signal handler: takes no lock, which the interrupted code might hold."""
+        self.closing = True
         _end(self._proc)
 
 

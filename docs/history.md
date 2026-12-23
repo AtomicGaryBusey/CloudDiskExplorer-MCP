@@ -5862,3 +5862,10 @@ export roots) brought up to date.
   databases cdexp's session looked at hold no such table.
 - **cdexp 5d8a47a9 adopted (2026-12-23):** sqlite's help says what a row on a page no table has now may be (an index's entry, another
   table's row, part of a long value), and that the notes count what was not looked for or not listed. Text only.
+- **No second cdexp gui as the server stops (ZGX, 2026-12-23):** with an export under way, its follower's next look at the job
+  came after the lifespan had stopped cdexp, and `connection()` started another. On stdin's end it lived until the server had
+  exited (under 1 s here); with only stdout closed the server waits for stdin, and the second cdexp gui stayed with it.
+  `CdexpServer.closing` is set before the stop (and by `stop_from_signal`), and `connection()` then refuses; the lifespan clears
+  it on entry. The export's `end` record is `interrupted` there, not `provenance_error`. 6 mutants, all killed. Not changed: a
+  client that closes stdout alone, or closes stdin while it leaves a full stdout pipe unread, keeps the server process (without
+  cdexp) until it closes the other end, dies or sends SIGTERM.
