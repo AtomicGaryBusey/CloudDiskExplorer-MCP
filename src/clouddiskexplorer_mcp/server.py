@@ -25496,11 +25496,12 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
     return tests
 
 
-_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
 def _number(value: Any) -> int | float | None:
-    """A cell or bound as a number: a JSON number, or a decimal string (cdexp sends integers above 2^53 so)."""
+    """A cell or bound as a number: a JSON number, or a decimal string (cdexp sends integers above 2^53 so).
+    Never an exponent from text: a hash such as 52E41234 read as one was infinity, and equal to every other."""
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -25511,15 +25512,16 @@ def _number(value: Any) -> int | float | None:
 
 
 def _equal(cell: Any, value: Any, fold: bool = True) -> bool:
-    """eq: numbers as numbers (1102 and "1102" alike), true and false as themselves, anything else as text
-    ignoring case (a list or object as its JSON text; fold False: as written). true is no number (_number), so never
+    """eq: a number and a text as numbers (1102 and "1102" alike), true and false as themselves, anything else, two
+    texts included (version 1.10 is not 1.1), as text ignoring case (a list or object as its JSON text; fold False: as written). true is no number (_number), so never
     equal to 1; and a true or false tested matches only a JSON true or false (review of round 22: it matched the text
     "TRUE")."""
     if isinstance(value, bool):
         return isinstance(cell, bool) and cell is value
-    a, b = _number(cell), _number(value)
-    if a is not None and b is not None:
-        return a == b
+    if not (isinstance(cell, str) and isinstance(value, str)):
+        a, b = _number(cell), _number(value)
+        if a is not None and b is not None:
+            return a == b
     return _cell_text(cell, fold) == _cell_text(value, fold)
 
 

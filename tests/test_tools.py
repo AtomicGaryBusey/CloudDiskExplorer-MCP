@@ -4517,7 +4517,7 @@ async def test_job_results_where_tests_exactly_and_by_range(call, monkeypatch):
     assert await _where(call, {"event_id": {"in": [4624, 11020]}}) == [i for i, v in enumerate(ids)
                                                                        if v in ("4624", 11020)]
     assert await _where(call, {"event_id": {"eq": True}}) == [i for i, v in enumerate(ids) if v is True]
-    assert await _where(call, {"n": {"eq": 3.0}}) == [3] and await _where(call, {"n": {"in": ["3e0", 5]}}) == [3, 5]
+    assert await _where(call, {"n": {"eq": 3.0}}) == [3] and await _where(call, {"n": {"in": ["3", 5]}}) == [3, 5]
     assert await _where(call, {"n": {"eq": True}}) == []  # true is not 1
     assert await _where(call, {"channel": {"eq": "SECURITY"}}) == list(range(0, 600, 2))  # text ignoring case
     assert await _where(call, {"channel": {"eq": "Secur"}}) == []
