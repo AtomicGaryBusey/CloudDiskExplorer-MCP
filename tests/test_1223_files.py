@@ -32,14 +32,15 @@ open(sys.argv[1], "wb").write(hw.hive(root))
 """
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def regdisk(cdexp_env, tmp_path_factory):
     work = tmp_path_factory.mktemp("bigreg")
     subprocess.run([str(CDEXP_PYTHON), "-I", "-c", HIVE, str(work / "HIVE"), str(FIXTURES.parent)], check=True, text=True,
                    input=json.dumps({"blob": BLOB.hex(), "text": TEXT, "list": LIST}))
     image = _archive(work / "bigreg.tar", {"HIVE": ((work / "HIVE").read_bytes(), 1339009491)})
     subprocess.run([str(CDEXP), "add", "bigreg", str(image)], env=cdexp_env, check=True, capture_output=True)
-    return "bigreg"
+    yield "bigreg"
+    subprocess.run([str(CDEXP), "remove", "bigreg"], env=cdexp_env, capture_output=True)  # other files list the saved disks
 
 
 async def _joined(call, arguments):
@@ -219,12 +220,13 @@ def test_data_that_is_not_hex_is_read_as_text():
 
 # -- hunt 2 item 4: a symbolic link in cdexp_hash_files, cdexp_file_types and cdexp_search_file ----------------------------
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def linkdisk(cdexp_env, tmp_path_factory):
     image = _archive(tmp_path_factory.mktemp("links") / "links.tar", {
         "etc/passwd": (b"root:x:0:0\n", 1339009491), "ln.jpg": ("etc/passwd", 1339009491)})
     subprocess.run([str(CDEXP), "add", "links", str(image)], env=cdexp_env, check=True, capture_output=True)
-    return "links"
+    yield "links"
+    subprocess.run([str(CDEXP), "remove", "links"], env=cdexp_env, capture_output=True)  # other files list the saved disks
 
 
 async def test_a_link_says_so_in_every_file_tool(call, linkdisk):
@@ -305,14 +307,15 @@ def test_what_reads_as_a_time(pattern, is_time):
     assert srv._searches_time(pattern) is is_time
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def logdisk(cdexp_env, tmp_path_factory):
     line = (b"Mar 16 08:15:01 host sshd[1]: session opened\n", 1339009491)
     image = _archive(tmp_path_factory.mktemp("logs") / "logs.tar", {
         "var/log/auth.log": line, "srv/app.log": line, "srv/app.log.1": line, "srv/notes": line, "srv/app.login": line,
         "var/log/syslog.2.gz": line, "srv/link.log": ("app.log", 1339009491)})
     subprocess.run([str(CDEXP), "add", "logs", str(image)], env=cdexp_env, check=True, capture_output=True)
-    return "logs"
+    yield "logs"
+    subprocess.run([str(CDEXP), "remove", "logs"], env=cdexp_env, capture_output=True)  # other files list the saved disks
 
 
 async def test_a_time_not_found_in_a_log_says_which_clock_logs_use(call, logdisk):

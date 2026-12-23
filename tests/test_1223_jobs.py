@@ -544,6 +544,8 @@ async def test_a_reused_name_has_none_of_the_closed_disks_runs(call, monkeypatch
         again = await call("cdexp_run_analysis", disk="s1", volume="0", kind="fat-orphans", wait_seconds=60)
         assert [run[0] for run in await srv._runs_known() if run[1] == "s1"] == [again["job"]["id"]]
     finally:
+        if "s1" in srv._secret_disks:  # other files list the open disks
+            await call("cdexp_close_inner", disk="s1")
         server.shutdown()
 
 
