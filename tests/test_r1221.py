@@ -3267,3 +3267,57 @@ async def test_system_says_what_its_packages_job_could_not_read(monkeypatch, gap
     _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs": _typed(1), **gap})
     out = await srv._system_installs("lx", "0")
     assert out["typed_installs"] and gap.items() <= out.items()
+
+
+# -- round r1225, item 13: an unknown volume names the label meant; a raw item with no length says what that can hide ---
+
+@pytest.mark.parametrize("volume,says", [("0/", 'the label is "0", exactly'), (" 0", 'the label is "0", exactly'),
+                                         ("7", 'volume labels: ["0"]')])
+async def test_an_unknown_volume_names_the_disks_labels(call, volume, says):
+    with pytest.raises(Exception, match="no_volume") as failed:
+        await call("cdexp_ls", disk="floppy", volume=volume, path="/")
+    assert says in str(failed.value)
+
+
+@pytest.mark.parametrize("info,given,code,note", [
+    ({"volumes": [{"label": "lvm:Vg/root"}, {"label": "0"}]}, "LVM:vg/root/", "no_volume",
+     '; the label is "lvm:Vg/root", exactly as written here'),
+    ({"volumes": [{"label": "a"}, {"label": "A"}]}, "a/", "no_volume", '; this disk\'s volume labels: ["a", "A"]'),
+    ({"volumes": [{"label": str(i)} for i in range(14)]}, "x", "no_volume", " and 2 more (cdexp_disk_info)"),
+    ({"volumes": []}, "x", "no_volume", ""), ({}, "x", "no_volume", ""), ({"volumes": [{"label": "0"}]}, "0/", "busy", ""),
+    ({"volumes": [{"label": "0"}]}, None, "no_volume", "")])
+async def test_the_volume_note_is_exact_or_a_list_or_nothing(monkeypatch, info, given, code, note):
+    async def get(*segments, params=None):
+        return info, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    got = await srv._volume_note(srv.CdexpApiError(404, code, "none"), {"disk": "d", "volume": given})
+    assert got.endswith(note) and bool(got) is bool(note)
+    assert "13" not in got
+
+
+@pytest.mark.parametrize("item,found,noted", [
+    ({"offset": 0}, "unknown", True), ({"offset": 0, "length": 129}, "unknown", False), ({"offset": 0}, "jpeg", False),
+    ({"path": "/a.xyz"}, "unknown", False)])
+async def test_an_unknown_raw_type_without_a_length_says_so(call, monkeypatch, item, found, noted):
+    async def sniff(*_args):
+        return {"type": found, "description": "x"}, 4096
+
+    async def nothing(*_args, **_kw):
+        if False:
+            yield b""
+
+    async def post(*_segments, body=None):
+        return {"ticket": "t"}
+
+    async def features():
+        return []
+
+    monkeypatch.setattr(srv, "_sniff", sniff)
+    monkeypatch.setattr(srv, "_sniff_within", sniff)
+    monkeypatch.setattr(srv, "_raw_chunks", nothing)
+    monkeypatch.setattr(srv, "_download_resumed", nothing)
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_features", features)
+    out = await call("cdexp_file_types", disk="floppy", volume="0", items=[item])
+    assert out["items"][0]["type"] == found and (out.get("length_note") == srv.TYPES_LENGTH_NOTE) is noted

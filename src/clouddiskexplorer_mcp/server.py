@@ -464,7 +464,8 @@ def cdexp_errors(fn):
             if exc.code not in LEARN_SKIPPED:
                 await _learn_sources(force=True)
             others = _in_flight.get(named, 1) - 1 if named is not None else 0
-            raise ToolError(_describe(exc) + await _fat_at_note(exc, kwargs) + await _path_link_note(exc, kwargs) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
+            raise ToolError(_describe(exc) + await _fat_at_note(exc, kwargs) + await _path_link_note(exc, kwargs)
+                            + _scrub(await _volume_note(exc, kwargs)) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
                                                                   were="was" if others == 1 else "were")
                                               if exc.code in IN_FLIGHT_CODES and others > 0 else "")) from None
         except CdexpStartError as exc:
@@ -524,6 +525,29 @@ async def _fat_at_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         return ""
     return FAT_AT_NOTE if fs_type in ("fat", "exfat") else ""
+
+
+# Round r1225, item 13 (DL PC r1 asked for volume "1/", and got only that there is none): the disk's own label where the
+# one given differs from it by case, spaces or slashes alone, else the labels there are. Never the reason a call fails.
+NO_VOLUME_LABELS = 12
+
+
+async def _volume_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
+    given = kwargs.get("volume")
+    if exc.code != "no_volume" or not isinstance(given, str):
+        return ""
+    try:
+        info, _ = await client.get("disks", kwargs.get("disk"))
+        labels = [v["label"] for v in info["volumes"] if isinstance(v.get("label"), str)]
+    except Exception:  # noqa: BLE001
+        return ""
+    meant = [x for x in labels if x.strip(" /").casefold() == given.strip(" /").casefold()]
+    if len(meant) == 1:
+        return f"; the label is {json.dumps(meant[0], ensure_ascii=False)}, exactly as written here"
+    if not labels:
+        return ""
+    more = f" and {len(labels) - NO_VOLUME_LABELS} more (cdexp_disk_info)" if len(labels) > NO_VOLUME_LABELS else ""
+    return f"; this disk's volume labels: {json.dumps(labels[:NO_VOLUME_LABELS], ensure_ascii=False)}{more}"
 
 
 # Round r1109, item 8: five to seven calls on one remote image at once each waited out the whole read timeout, while
@@ -9119,6 +9143,8 @@ async def cdexp_file_types(
         result["note"] = TYPES_TIME_NOTE.format(n=len(out))
     # Review of e385a6f: a capture named otherwise is not read by pcap's default. Round 28: with cdexp's
     # pcap-macs-agents an extensionless one is, so it gets the call instead (_next_calls: the note or the call).
+    if any("offset" in e and "length" not in e and e.get("type") == "unknown" for e in result["items"]):
+        result["length_note"] = TYPES_LENGTH_NOTE
     typed_paths = [e for e in result["items"] if "path" in e]
     _note_typed_documents(disk, volume, typed_paths)  # round r1212, item 14
     elsewhere = {"pcap-unnamed"} if _unnamed_capture(typed_paths) else set()
@@ -9134,6 +9160,10 @@ async def cdexp_file_types(
     return result
 
 
+# Round r1225, item 13 (DL r3: a 129-byte text file typed unknown by its offset, as the 64 KB after it were read too).
+TYPES_LENGTH_NOTE = ("a raw item of unknown type here was given no length: its bytes were read on past the file's end, if it is "
+                     "a short one, and what follows can hide a text file's type. Give each its length (the file's size) "
+                     "before saying that its type is unknown")
 TYPES_TIME_NOTE = ("max_seconds passed before the raw item items[{n}]: call again with items[{n}:] (listed in "
                    "not_read when they fit)")
 RAW_TYPE_TIMEOUT = ("the raw read did not give the bytes to type within {seconds:.1f} s (what was left of max_seconds), "

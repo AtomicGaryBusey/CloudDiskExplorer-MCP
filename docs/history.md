@@ -5697,3 +5697,8 @@ export roots) brought up to date.
     only where nothing was cut. And what the job could not read was dropped, with "none marked" said over it: the read
     failures, partial rows, paths not read and concurrent work are passed on, and with any but the last the note says that it is not
     known (`SYSTEM_INSTALLS_UNREAD`). `typed_installs_at_least` keeps its name.
+- **Round r1225, item 13 (two of its small ones, 2026-12-22)** (`tests/test_r1221.py`; 13 mutants, all killed). A no_volume error
+  names the disk's own label where the one given differs only by case, spaces or slashes ("1/"), else lists up to 12 labels
+  (`_volume_note`, scrubbed); it guesses no nearer label, since "1" and "2" are as near as any. cdexp_file_types says
+  (`length_note`) that a raw item typed unknown with no length was read on past a short file's end, which hid a 129-byte text
+  file's type. Not done: the item's six others.
