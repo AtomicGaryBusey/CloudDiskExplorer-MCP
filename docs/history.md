@@ -6110,3 +6110,4 @@ export roots) brought up to date.
 - **logins' 64-bit ARM records, said (2026-12-23, cdexp 40022fd3):** an older cdexp read them at x86's size without a word.
 - **evtx's ranges offered (2026-12-23):** cdexp's one row per log from its headers (evtx-ranges), which this server only ran for\n  itself. No filter goes with it, and its rows carry no sort note. evtx's help is full: cdexp_analysis_help gives `more`.
 - **evtx's events and clock_corrected named (2026-12-23):** in cdexp_analysis_help's `more`, its help being at its limit.
+- **text-logs group explained (2026-12-23):** the help named it only as what address does not take.

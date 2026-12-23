@@ -139,3 +139,8 @@ def test_evtxs_events_and_clock_corrected_are_named_outside_its_help():
     assert len(srv.ANALYSIS_HELP["evtx"]) < 1300
     more = srv.HELP_MORE["evtx"]
     assert "events: PROVIDER:ID" in more and "clock_corrected: true" in more
+
+
+def test_text_logs_help_says_what_group_does():
+    text = srv.ANALYSIS_HELP["text-logs"]
+    assert "group: true" in text and "wherever they are in one file" in text

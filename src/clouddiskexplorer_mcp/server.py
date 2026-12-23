@@ -29499,6 +29499,12 @@ _help_more("logins", (  # cdexp 40022fd3
     "With logins-arm64 (cdexp 25b6c6ab+) the records of 64-bit ARM Linux (400-byte utmp, wtmp and btmp, 296-byte "
     "lastlog; RISC-V and LoongArch are taken to be the same, not checked) are read at their own size, and a note says "
     "so. An older cdexp misread them with no warning: read them again with a newer one."))
+_help_more("text-logs", (  # cdexp 7bb51b40
+    "group: true (feature text-logs-group, cdexp 7bb51b40+, not with collapse): alike lines (kind, host, program and "
+    "message, a port aside) are one row wherever they are in one file, not only one after another: collapsed, how many; "
+    "last_time, the last; the note, how many processes wrote them (pid then empty) and the ports. For messages each "
+    "written by its own process, as sshd's refusals, which collapse cannot fold. Access-log requests and continuation "
+    "lines stay rows of their own."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 
