@@ -2,8 +2,11 @@
 check-archive's encrypted members, search_bytes page room, names_outside_bin)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 from conftest import ToolFailed
+from test_round26 import _done, _job
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -142,3 +145,31 @@ async def test_runs_offset_reads_a_real_map(call, indexed_ntfs, monkeypatch):
     with pytest.raises(ToolFailed, match="nonzero-map job's not_recovered only"):
         await call("cdexp_job_results", job_id=other["job"]["id"], runs_offset=20)
     assert (await call("cdexp_job_results", job_id=job_id, runs_offset=20, offset=3))["ignored"] == ["offset"]
+
+
+# -- check-archive's encrypted members ----------------------------------------------------------------------------
+
+ENCRYPTED = {"path": "a.txt", "status": "unchecked", "detail": "encrypted (AES-256)"}
+
+
+@pytest.mark.parametrize("row, said", [
+    (ENCRYPTED, True),
+    ({"path": "a.txt", "status": "unchecked", "detail": "tar keeps no checksum of the data"}, False),
+    ({"path": "a.txt", "status": "ok", "detail": "encrypted (AES-256)"}, False),
+])
+async def test_check_archive_says_the_route_for_encrypted_members(call, monkeypatch, row, said):
+    _job(monkeypatch, [row], "check-archive", [])
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert (page.get("encrypted_note") == srv.ARCHIVE_ENCRYPTED_NOTE) is said
+    status = await srv._finished(_done("check-archive"))
+    assert (status.get("encrypted_note") == srv.ARCHIVE_ENCRYPTED_NOTE) is said
+
+
+async def test_another_analysis_gives_no_archive_note(call, monkeypatch):
+    _job(monkeypatch, [ENCRYPTED], "grep", [])
+    assert "encrypted_note" not in await call("cdexp_job_results", job_id="1-1")
+
+
+def test_the_archive_note_names_the_route():
+    for words in ("cdexp_unlock", "cdexp_open_inner", "1Password", "without path"):
+        assert words in srv.ARCHIVE_ENCRYPTED_NOTE

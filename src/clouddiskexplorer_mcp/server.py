@@ -3568,6 +3568,23 @@ def _deleted_types(rows: list[Any]) -> dict[str, Any]:
     return {"deleted_typed_rows": n, "deleted_types_note": DELETED_TYPES_NOTE} if n else {}
 
 
+# Backlog of 2026-12-23 (r1225 USB r1: unchecked, and no next step). cdexp opens an archive file inside a volume (path)
+# with no password, so only one opened as a disk (cdexp_open_inner) can have its password unlocked.
+ARCHIVE_ENCRYPTED_NOTE = ("members unchecked as encrypted were not read. For a zip, 7z or RAR the examiner's route is "
+                          "cdexp_unlock (method password, a 1Password reference) on the archive opened as a disk (one "
+                          "stored as a file inside a volume: cdexp_open_inner first), then check-archive on that disk, "
+                          "without path")
+
+
+def _archive_encrypted(analysis: Any, rows: list[Any]) -> dict[str, str]:
+    """ARCHIVE_ENCRYPTED_NOTE where check-archive's rows here hold a member cdexp left unchecked as encrypted."""
+    if analysis == "check-archive" and any(
+            isinstance(r, dict) and r.get("status") == "unchecked" and str(r.get("detail")).startswith("encrypted (")
+            for r in rows):
+        return {"encrypted_note": ARCHIVE_ENCRYPTED_NOTE}
+    return {}
+
+
 def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
     """shared_inode_rows and SHARED_INODE_NOTE where rows hold ext entries whose inode_names is over 1; and on the same
     pages, known_bad_rows (a hashset job's known-bad matches) and live_namesake_rows (_live_namesakes)."""
@@ -23093,6 +23110,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Backlog item 55. A status shows no page: the counts are of the rows read here, and their notes say so.
     out.update({k: v.replace("on this page", FINISHED_ROWS_WHERE) if isinstance(v, str) else v
                 for k, v in _shared_inodes(rows).items()})
+    out.update(_archive_encrypted(analysis, rows))
     out.update(_shadow_note(rows, str(job.get("id")), shown))
     # Round r1112, item 1: a job's own pace is kept before its next_calls are built, which price calls by it (lnk all).
     await _keep_paces(job, page, partial)
@@ -26770,6 +26788,7 @@ async def cdexp_job_results(
         # Round 24: the note reached only the job's status; the agent read this page, and never ran search-index.
         extra.update(await _search_index_note())
     extra.update(_mail_note(rows))
+    extra.update(_archive_encrypted(page.get("analysis"), rows))
     extra.update(await _burn_note_at(rows, None, None, job_id))
     extra.update(_burn_setting_note(rows))
     extra.update(_shadow_note(rows, job_id))
