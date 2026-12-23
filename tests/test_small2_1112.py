@@ -303,9 +303,10 @@ async def test_a_files_probe_with_a_file_read_whole_keeps_its_pace_while_the_sou
     monkeypatch.setattr(srv.client, "post", post)
     monkeypatch.setattr(srv.client, "chunks", chunks)
     monkeypatch.setattr(srv, "_source_waiting_now", now)
-    monkeypatch.setattr(srv, "FILES_PROBE_SECONDS", 0.2)
+    # Long enough that a busy machine still reads the first file within it: at 0.2 s it did not, once loaded
+    monkeypatch.setattr(srv, "FILES_PROBE_SECONDS", 1.5)
     files, got, spent = await REAL_PROBE_FILES("d", "1", ROWS * 2, 3)
-    assert (files, got) == (1, 1000) and spent < 0.2
+    assert (files, got) == (1, 1000) and spent < 1.5
 
 
 async def test_the_files_gate_probes_again_after_a_wait(monkeypatch):

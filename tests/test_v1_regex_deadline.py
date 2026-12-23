@@ -145,9 +145,21 @@ async def test_a_slow_where_regex_stops_at_the_where_deadline(call, monkeypatch)
     monkeypatch.setattr(srv, "JOB_WHERE_SECONDS", 1)
     rows = [{"name": "a" * 3000} for _ in range(5)]
     job26(monkeypatch, rows, "mail", ["mail"], FsVolume("ntfs"))
+    given = []  # seconds from its making to the deadline each match child is given
+    real = textutil.MatchProcess
+
+    def timed(patterns, deadline):
+        given.append(deadline - time.monotonic())
+        return real(patterns, deadline)
+
+    monkeypatch.setattr(textutil, "MatchProcess", timed)
     began = time.perf_counter()
     out = await call("cdexp_job_results", job_id="1-1", where={"name": {"regex": SLOW_WHERE}})
-    assert _elapsed(began) < BOUND and out["timed_out"] is True and out["rows"] == []
+    assert out["timed_out"] is True and out["rows"] == []
+    assert given and all(seconds <= 1 for seconds in given)  # the where deadline, and no later one
+    # The whole call also reads the job and starts a process: 17 s of it on a loaded Windows machine. What ends a
+    # child late is bounded above by the tests of one; this only catches a match that is not ended at all.
+    assert _elapsed(began) < 60
 
 
 async def test_where_regex_verdicts_come_from_the_child(call, monkeypatch):

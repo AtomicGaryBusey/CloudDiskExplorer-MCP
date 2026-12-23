@@ -6526,3 +6526,6 @@ export roots) brought up to date.
   time or more there: 124.7, 112.5 and 407.3 s as it was, 50.8, 69.0 and 53.0 s with the miss remembered (three pairs,
   turn about, on a busy machine). The server now puts None in sys.modules for it where it is not installed, which
   httpcore reads as asyncio, as before. Test: tests/test_rtx_1223_suite.py.
+- **Three tests failed on a loaded machine only (2026-12-23).** The loopback client's cost was timed (5 ms) and is now
+  watched: no certificate is loaded. The where-regex deadline was bounded by the whole call's time (4.3 to 17 s against
+  3.0) and is now bounded by the deadline its child is given. The files probe had 0.2 s to read its first file.

@@ -26,12 +26,18 @@ def test_a_loopback_client_has_no_tls_or_proxy(monkeypatch):
     assert made[1]["verify"] is True and made[1]["trust_env"] is True  # TLS, were there any, is verified
 
 
-def test_a_loopback_client_is_cheap():
-    import time
-    started = time.perf_counter()
+def test_a_loopback_client_is_cheap(monkeypatch):
+    # The cost was a verifying SSL context's certificates, loaded for every request (13 ms on the Mac, 300 ms on Windows
+    # x64). Watched for itself, not timed: a bound of 5 ms failed on a busy machine.
+    import ssl
+    loaded = []
+    for name in ("load_verify_locations", "load_default_certs"):
+        monkeypatch.setattr(ssl.SSLContext, name, lambda *args, **kwargs: loaded.append(1))
     for _ in range(20):
         client._http("http://127.0.0.1:5000")
-    assert (time.perf_counter() - started) / 20 < 0.005  # was about 13 ms here, 300 ms on Windows x64
+    assert loaded == []
+    client._http("https://example.invalid")
+    assert loaded  # the watch sees a verifying context being built
 
 
 def test_a_symlink_refused_by_windows_skips(tmp_path, monkeypatch):
