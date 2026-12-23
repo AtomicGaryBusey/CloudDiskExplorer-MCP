@@ -3886,3 +3886,30 @@ async def test_a_raw_items_type_has_no_recovery(call, monkeypatch):
     monkeypatch.setattr(srv, "_raw_chunks", raw)
     out = await call("cdexp_file_types", disk="pc", volume="1", items=[{"offset": "0", "length": 8}, {"path": "/a"}])
     assert ["recovery" in i for i in out["items"]] == [False, True]
+
+
+@pytest.mark.parametrize("row,n", [
+    ({"deleted": True, "file_type": "text"}, 1), ({"deleted": False, "file_type": "text"}, 0), ({"file_type": "text"}, 0),
+    ({"deleted": True, "file_type": None}, 0), ({"deleted": True}, 0), ("text", 0)])
+def test_deleted_rows_with_a_type_are_counted(row, n):
+    assert srv._deleted_types([row]) == (
+        {"deleted_typed_rows": n, "deleted_types_note": srv.DELETED_TYPES_NOTE} if n else {})
+
+
+async def test_listings_say_a_deleted_files_type_can_be_anothers(call):
+    await call("cdexp_index_volume", disk="ntfs", volume="0", wait_seconds=60)
+    at = {"disk": "ntfs", "volume": "0"}
+    find = await call("cdexp_find", **at, deleted="only", types=True, limit=1000)
+    typed = [e for e in find["entries"] if e.get("file_type")]
+    assert typed and find["deleted_typed_rows"] == len(typed) and find["deleted_types_note"] == srv.DELETED_TYPES_NOTE
+    one = await call("cdexp_find", **at, deleted="only", types=True, limit=1000, fields=["size"])
+    assert one["deleted_typed_rows"] == len(typed)  # the rows' own deleted, whatever fields are shown
+    listed = [await call("cdexp_ls", **at, path=p, deleted="only", types=True, limit=1000)
+              for p in {e["path"].rsplit("/", 1)[0] or "/" for e in typed}]
+    assert sum(x.get("deleted_typed_rows", 0) for x in listed) == len(typed)
+    stat = await call("cdexp_stat", **at, path=f"@{typed[0]['ref']}")
+    assert stat["deleted_typed_rows"] == 1
+    for tool, more in (("cdexp_find", {"deleted": "exclude", "types": True}), ("cdexp_find", {"deleted": "only"})):
+        assert "deleted_typed_rows" not in await call(tool, **at, **more)
+    empty = await call("cdexp_find", **at, deleted="only", types=True, offset=len(find["entries"]) + 5)
+    assert not empty["entries"] and "deleted_typed_rows" not in empty  # counts this page's rows only

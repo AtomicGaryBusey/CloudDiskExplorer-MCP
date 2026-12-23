@@ -3096,7 +3096,7 @@ async def cdexp_ls(
                if any(headers.get(h) is not None for h in SLACK_HEADERS) and await _declared(LS_SLACK_COUNTS) else {})
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
-           **_shared_inodes(shown), **await _xfs_slack(shown, disk, volume),
+           **_shared_inodes(shown), **_deleted_types(shown), **await _xfs_slack(shown, disk, volume),
            **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume), **await _udf_folder_pointer(disk, volume, shown),
            **await _ext_slack_pointer(disk, volume, path, shown), **await _archive_pointer(disk, volume, path, shown),
@@ -3471,6 +3471,20 @@ SHARED_INODE_NOTE = ("shared_inode_rows counts the deleted ext names on this pag
                      "names; do not report them as each name's. ext-deleted weighs the names (likely_name). With cdexp "
                      "35b573ed+ such rows' own size and times are null and the inode's are in "
                      "ext_recovery.inode_fields (size, created, modified, changed, accessed)")
+
+
+# 2026-12-23: a deleted file's type is judged from the clusters it had, and another file may use them now: its bytes under
+# the old name read as a disguised file. cdexp's listings do not say whether the clusters are used again; a read does.
+DELETED_TYPES_NOTE = ("deleted_typed_rows counts the deleted files here with a file_type. It is judged from the place the "
+                      "file's contents had. Where that is clusters (not a small NTFS file kept in its own record), another file "
+                      "may use them now: file_type and type_mismatch are then about that file's bytes, not this one's. Before calling a deleted file disguised, read it with cdexp_file_types: recovery there, "
+                      "where cdexp gives it, says how many of its clusters are in use now")
+
+
+def _deleted_types(rows: list[Any]) -> dict[str, Any]:
+    """deleted_typed_rows and its note where rows (a listing's, or one entry) hold deleted files with a file_type."""
+    n = sum(1 for r in rows if isinstance(r, dict) and r.get("deleted") and isinstance(r.get("file_type"), str))
+    return {"deleted_typed_rows": n, "deleted_types_note": DELETED_TYPES_NOTE} if n else {}
 
 
 def _shared_inodes(rows: list[Any]) -> dict[str, Any]:
@@ -6478,7 +6492,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
     udf = await _udf_folder_pointer(disk, volume, [entry])  # round r1204, item 7
-    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, "entry": _writer_first(entry), **udf})
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, **_deleted_types([entry]),
+                      "entry": _writer_first(entry), **udf})
 
 
 # cdexp adoptions (2026-11-13), backlog item 50 (cdexp 3476402, feature source-waiting-all-routes): before it, cdexp
@@ -7351,6 +7366,7 @@ async def cdexp_find(
     result.update(stop)
     result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
+    result.update(_deleted_types(rows[offset:offset + len(page)]))
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
     if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))

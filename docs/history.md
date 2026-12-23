@@ -5813,8 +5813,12 @@ export roots) brought up to date.
     clusters_in_use, and the summary counts deleted_reused and deleted_unknown. cdexp's session measured it: of 400 deleted
     files with a size on a Windows 10 image, 314 had every cluster in use again; on a Windows 7 image, 28 of 887.
   - And for a type (2026-12-23; 3 mutants, all killed): cdexp_file_types gives `recovery` on a path item, since a later file's
-    bytes under a deleted file's name read as a disguised file. Not done: find's and ls's type_mismatch on a deleted row
-    (cdexp's column; their rows carry ntfs_recovery only where cdexp gives it).
+    bytes under a deleted file's name read as a disguised file.
+  - And for a listing (2026-12-23): cdexp's find, ls and stat give a deleted file's file_type and type_mismatch without saying
+    whether its clusters are used again, so a page with such rows carries deleted_typed_rows and DELETED_TYPES_NOTE, which sends
+    the reader to cdexp_file_types for `recovery`. 8 mutants, 7 killed; the eighth (counting the shaped page, not cdexp's rows)
+    is equivalent, since _shape keeps `deleted` whatever the fields. Not done: the count per row (cdexp would have to look up
+    each file's clusters), and the same on recovery jobs' rows, whose own columns say what is reallocated.
 - **cdexp's sqlite named the wrong table (fixed in b63cdeb0; checked here 2026-12-23):** a row went to the first table whose
   columns it fitted, in every earlier cdexp. Of 5,364 analysis calls in the kept transcripts 13 ran sqlite. Five calls' results were
   looked at: four gave no rows, and the fifth's 4 rows (two tables asked for, r1218-2 case 4) are the same with ff8e8eb4 and
