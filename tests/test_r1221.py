@@ -3455,3 +3455,37 @@ def test_a_page_holds_more_entries_with_the_writer_offsets_folded(monkeypatch):
     folded = len(srv._fit_entries(rows, True))
     monkeypatch.setattr(srv, "OFFSET_FIELDS", ("utc_offsets",))
     assert folded == 200 > len(srv._fit_entries(rows, True))
+
+
+# -- cdexp 33f115b2: path_before_delete and path_now -----------------------------------------------------------------
+
+async def test_a_traced_deletion_is_never_among_the_rows_to_leave_out(monkeypatch):
+    await _gen(monkeypatch)
+    name = json.dumps(["/$Extend/$Deleted/0002000000036A4F37DA9901"])
+    n = srv.NTFS_DELETED_MIN
+    for before in ("/Users/a/plan.docx", None):  # traced, or this cdexp says that it is not: both are its answer
+        rows = [{"file": f"{i}-2", "names": name, "path_before_delete": before} for i in range(n)]
+        out = await srv._row_counts(f"1-9{int(before is None)}", "journal", rows, n)
+        assert not any(k.startswith("ntfs_deleted_only") for k in out or {})
+    assert srv._ntfs_deleted_only({"names": name})
+
+
+async def test_a_journals_path_brings_where_the_file_was(call, monkeypatch):
+    from test_r1110 import _job
+    row = {"path": "/$Extend/$Deleted/0002", "names": "[]", "reasons": "FILE_DELETE", "path_before_delete": "/a\u202eb",
+           "path_now": "/c\u200bd"}
+    _job(monkeypatch, [row], "journal", [])
+    for column in ("path", "names"):
+        page = await call("cdexp_job_results", job_id="1-1", columns=[column])
+        assert page["columns_added"] == ["path_before_delete"] and "not the one of digits" in page["columns_added_note"]
+    page = await call("cdexp_job_results", job_id="1-1", columns=["path_before_delete", "path_now"])
+    shown = page["rows"][0]
+    assert shown["path_before_delete"] == "/a\u202eb"  # exact, with what it hides shown beside it
+    assert shown["_display"] == {"path_before_delete": "/a\\u202eb", "path_now": "/c\\u200bd"}
+    _job(monkeypatch, [{"path": "/x"}], "journal", [])  # an older cdexp has no such column
+    assert "columns_added" not in await call("cdexp_job_results", job_id="1-1", columns=["path"])
+
+
+def test_the_journals_help_says_what_an_older_cdexp_leaves_out():
+    for words in ("path_before_delete", "journal-path-now", "leaves these deletions out of a run with under"):
+        assert words in srv.ANALYSIS_HELP["journal"]

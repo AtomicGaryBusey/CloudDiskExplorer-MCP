@@ -740,7 +740,8 @@ def _flagged_jumps_once(result: Any) -> Any:
 # column. Only name fields (NAME_KEYS, or a key ending _path or _name) are read; other text is not a name.
 NAME_KEYS = frozenset({"path", "name", "target", "link", "file", "lnk", "program", "short_name", "long_name",
                        "renamed_from", "file_now", "parent_dir", "names", "paths", "files", "folder", "folders",
-                       "filename", "stream", "earlier_names", "under", "link_target", "held_now_by"})
+                       "filename", "stream", "earlier_names", "under", "link_target", "held_now_by",
+                       "path_before_delete", "path_now"})  # the last two: cdexp 33f115b2, journal
 NAME_ENDS = ("_path", "_name", "_paths", "_names", "_files", "_folder")
 # Security review of e27cace: the server's own key, which no field cdexp gives or evidence sets is named (cdexp's keys
 # never start with "_"); it is always the server's, written over whatever was there, never skipped.
@@ -16497,6 +16498,13 @@ _help_more("journal", (  # cdexp 04446e5b (round r1224's ask)
     "followed after it leaves it (its later names, the Recycle Bin, its deletion), and path, its last, can lie outside; "
     "records from before it came are not listed. deleted_as is also \"recycled with its folder: ...\", an inference "
     "(deleted null; it may still be on the volume)."))
+_help_more("journal", (  # cdexp 33f115b2 (round r1225's asks)
+    "Windows 10 and later delete a file by renaming it into /$Extend/$Deleted first, under a name of digits. With "
+    "journal-path-before-delete (cdexp 33f115b2+) path_before_delete is where the file was (null where the journal no "
+    "longer has that rename), and summary.deleted_folder_rows counts such rows and those traced. A cdexp before it leaves "
+    "these deletions out of a run with under (records, not lifecycles): a count of deletions under a folder is then too "
+    "low; keep_unresolved, or no under, lists them. path_now (journal-path-now): the path of a file still on the "
+    "volume, null for one deleted."))
 _help_more("journal", (  # cdexp e7f5b055 (round r1224's asks)
     "names_outside_bin (cdexp e7f5b055+, feature journal-names-outside-bin): for a file one of whose names (hard links) "
     "was recycled, a JSON list of {path, last_seen}, at most 16, of the names it kept outside the bin meanwhile: it "
@@ -20079,7 +20087,9 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # Round r1205, item 4 (a): a lifecycle's deleted_as "replaced" was read without the file that took its name.
     # cdexp e7f5b055 (feature journal-names-outside-bin): deleted_as only counts a recycled file's names outside the bin
     # now, and the column lists them.
-    "journal": {"deleted_as": ("name_taken_by", "names_outside_bin")},
+    # cdexp 33f115b2 (journal-path-before-delete): a path in /$Extend/$Deleted comes with where the file was before.
+    "journal": {"deleted_as": ("name_taken_by", "names_outside_bin"), "path": ("path_before_delete",),
+                "names": ("path_before_delete",)},
     # cdexp 45b2b8fc: a removal known from the folder above is an inference, which only removal's sentence says.
     "udf-history": {"removed": ("removal",)},
 }
@@ -20127,7 +20137,9 @@ COLUMNS_ADDED_NOTES = {
     "journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                 "name_taken_by names the file that took this one's name, where deleted_as says it was replaced; "
                 "names_outside_bin lists the names a recycled file kept outside the bin (hard links), each with when it "
-                "was last seen: such a file was not wholly recycled"),
+                "was last seen: such a file was not wholly recycled; "
+                "path_before_delete is where a file was before Windows 10 or later renamed it into /$Extend/$Deleted to "
+                "delete it: report that path, not the one of digits (null: not such a file, or not traced)"),
     "udf-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "removal says in words what removed rests on (a file that went with its folder is inferred from "
                     "that folder's own removal)"),
@@ -23518,6 +23530,8 @@ def _renamed_lifecycle(row: Any) -> bool:
 # digits (seen: 223823-2 is 0002000000036A4F...). A lifecycle with such a name alone says no name of the file's own.
 # Security review of 17573e8: only NTFS's own form, 24 hex digits, is counted and left out. A file someone put in that
 # folder under another name, or in a folder there, is evidence and stays.
+# cdexp 33f115b2 (feature journal-path-before-delete) says where such a file was: rows that carry the column are the
+# deletions wanted, so nothing is counted or left out then (cdexp's own note counts them, traced and not).
 NTFS_DELETED_NAMES = re.compile(r'^\["/\$Extend/\$Deleted/[0-9A-Fa-f]{24}"\]$')  # names' text, as cdexp writes the list
 NTFS_DELETED_MIN = 20
 NTFS_DELETED_WHERE = {"names": {"not_regex": NTFS_DELETED_NAMES.pattern}}  # one name: a second one is kept
@@ -23530,7 +23544,7 @@ NTFS_DELETED_NOTE = ("ntfs_deleted_only counts this job's lifecycles whose only 
 
 def _ntfs_deleted_only(row: Any) -> bool:
     names = row.get("names") if isinstance(row, dict) else None
-    return isinstance(names, str) and NTFS_DELETED_NAMES.search(names) is not None
+    return isinstance(names, str) and "path_before_delete" not in row and NTFS_DELETED_NAMES.search(names) is not None
 
 
 # Round r1222, item 3 (DL PC r3 missed design_concept to a .mp4 among 176 renames): the lifecycles whose names' last

@@ -476,6 +476,7 @@ It was last checked against cdexp `8302027`.
 | browser-history `url_accounts` (the accounts URLs name), counted on the job and in cdexp_flagged | `c53a3361` (feature `browser-url-accounts`) |
 | ext-deleted's `deleted_again` (the paths deleted, usually replaced, more than once), counted on the job and in cdexp_flagged | `bf2b83fb` (feature `ext-deleted-again`) |
 | `journal`: `wipe_renames` on `lifecycles` rows, counted first on the job and in `cdexp_flagged` | `6de6f90c` (feature `journal-wipe-renames`; older builds: no such column) |
+| `journal`: `path_before_delete` (where a file was before Windows 10 renamed it into `/$Extend/$Deleted`) and `path_now`; `under` no longer leaves those deletions out | `33f115b2` (features `journal-path-before-delete`, `journal-path-now`) |
 
 ## Changes that break older callers
 

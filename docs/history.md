@@ -5727,3 +5727,10 @@ export roots) brought up to date.
   - Item 12, decided: a whole-disk text search of 4.0 GB took 253 s with no estimate given first. The limit (4 GiB) was set so
     that this very disk is searched in one call (rounds 19 and 20), and the search found 20 matches that were used, so a refusal
     would add a call and save nothing. The length parameter's text gives the measured time instead.
+- **cdexp 33f115b2 adopted: journal-path-before-delete and journal-path-now (two r1225 asks, 2026-12-23)** (`tests/test_r1221.py`;
+  6 mutants, all killed). cdexp now gives where a file was before Windows 10 renamed it into /$Extend/$Deleted to delete it.
+  Item 10's count and its where (17573e8, 1fe9de5) would then have left out exactly the deletions an examiner wants, by names
+  alone: a row that carries the column is no longer counted, so the where is not offered. A page that asks for path or names
+  brings the column; both new columns are names, so hidden characters get their `_display` form. The help says that an older
+  cdexp leaves such deletions out of a run with under. Of the kept runs, 13 of the Windows 10 case used under without
+  lifecycles; r1225's three reports list single deletions, not a count under a folder, and no score was changed.

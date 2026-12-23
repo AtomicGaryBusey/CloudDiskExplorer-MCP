@@ -1142,7 +1142,7 @@ def test_clock_corrected_is_translated():
 
 def test_journal_deleted_as_brings_name_taken_by():
     # round r1205, item 4 (a)
-    assert srv.COLUMNS_WITH["journal"] == {"deleted_as": ("name_taken_by", "names_outside_bin")}
+    assert srv.COLUMNS_WITH["journal"]["deleted_as"] == ("name_taken_by", "names_outside_bin")
     assert all(c in srv.COLUMNS_ADDED_NOTES["journal"] for c in srv.COLUMNS_WITH["journal"]["deleted_as"])
     text = conftest.cdexp_ops_text()
     assert '"deleted_as"' in text and '"name_taken_by"' in text
