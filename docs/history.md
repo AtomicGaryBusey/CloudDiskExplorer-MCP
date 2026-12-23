@@ -5665,3 +5665,9 @@ export roots) brought up to date.
   value that is one text is shown as written. `messages_call` counts its repeats so, and passes it.
   Not built as asked: folding a page's rows by digits (`collapse` at read time, or by default). Two addresses or accounts that
   differ in a digit would become one row; here the number of texts is always said, and the rows stay as they are.
+- **Round r1225, item 10 (2026-12-22): lifecycles that only NTFS named, counted apart** (`tests/test_r1221.py`; 9 mutants, all
+  killed). W10 r1 and r3 ran journal with lifecycles, keep_unresolved and FILE_DELETE, and about 580 of the 592 rows were files
+  under `/$Extend/$Deleted`, named in hex (Windows 10 moves a file there when it is deleted while open), around the 13 wanted. A
+  finished journal job with 20 or more lifecycles whose only name is such a one says `ntfs_deleted_only`, with a where that
+  leaves them out. The where is an exact expression for one name: a prefix, tried first, also dropped a file moved back
+  under a name of its own (its test caught it). Nothing is left out unless the agent asks.

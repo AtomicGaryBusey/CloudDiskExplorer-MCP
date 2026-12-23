@@ -3005,3 +3005,25 @@ async def test_numbers_alike_needs_distinct(call, monkeypatch):
     assert left["ignored"] == ["numbers_alike"]
     with pytest.raises(Exception, match="numbers_alike is for distinct"):
         await call("cdexp_job_results", job_id="1-1", numbers_alike=True)
+
+
+# -- round r1225, item 10: lifecycles named only by NTFS's own name for a file deleted while open, counted apart --------
+
+async def test_lifecycles_with_only_ntfss_deleted_name_are_counted_and_left_out_by_the_where(monkeypatch):
+    await _gen(monkeypatch)
+    inside = "/$Extend/$Deleted/0002000000036A4F37DA99"
+    rows = [{"file": f"{i}-2", "names": json.dumps([f"{inside}{i:02X}"])} for i in range(srv.NTFS_DELETED_MIN)]
+    kept = [{"file": "900-2", "names": json.dumps(["/Users/a/plan.docx", inside + "FF"])},  # its own name first
+            {"file": "901-2", "names": json.dumps(["/Users/a/b.txt"])},
+            {"file": "902-2", "names": json.dumps([inside + "FE", "/Users/a/back.txt"])},   # two names: not only NTFS's
+            {"file": "903-2", "names": inside}, {"file": "904-2", "names": None}, "x"]
+    out = await srv._row_counts("1-81", "journal", rows + kept, len(rows + kept))
+    assert out["ntfs_deleted_only"] == srv.NTFS_DELETED_MIN and out["ntfs_deleted_only_note"] == srv.NTFS_DELETED_NOTE
+    assert json.dumps(srv.NTFS_DELETED_WHERE) in srv.NTFS_DELETED_NOTE
+    tests = srv._where_tests(srv.NTFS_DELETED_WHERE)
+    found = srv._Matched(0, 100, srv.time.monotonic() + 30, tests)
+    found.feed(rows + kept[:3], tests)
+    assert [r["file"] for r in found.kept] == ["900-2", "901-2", "902-2"]
+    few = await srv._row_counts("1-82", "journal", rows[1:] + kept, len(rows[1:] + kept))
+    assert few and not any(k.startswith("ntfs_deleted_only") for k in few)  # under NTFS_DELETED_MIN: not said
+    assert {"ntfs_deleted_only", "ntfs_deleted_only_at_least", "ntfs_deleted_only_note"} <= set(srv.ROW_COUNTS_TOP)

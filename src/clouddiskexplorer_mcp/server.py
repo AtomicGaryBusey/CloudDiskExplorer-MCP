@@ -23117,6 +23117,7 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "renamed_type_changed", "renamed_type_changed_at_least", "renamed_type_where",
                   "renamed_type_changed_note",
                   "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note",
+                  "ntfs_deleted_only", "ntfs_deleted_only_at_least", "ntfs_deleted_only_note",
                   "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
@@ -23254,6 +23255,7 @@ ROW_COUNTERS = {
     "packages": lambda rows: {"typed_installs": {_typed_install(r) for r in rows if _typed_install(r) is not None}},
     "google-drive": lambda rows: {"drive_files_with_checksum": len(_drive_checked_files(rows))},
     "journal": lambda rows: {"renamed_lifecycles": sum(map(_renamed_lifecycle, rows)),
+                             "ntfs_deleted_only": sum(map(_ntfs_deleted_only, rows)),
                              "renamed_type_changed": {f for f in map(_type_changed, rows) if f is not None}},
     **{kind: (lambda rows, kind=kind: {"type_mismatches": sum(map(_mismatch_row, rows)),
                                        **({"unread_bytes_rows": sum(map(_unread_row, rows))}
@@ -23318,6 +23320,24 @@ def _ext_shares(rows: list[Any]) -> dict[str, Any]:
 def _renamed_lifecycle(row: Any) -> bool:
     names = row.get("names") if isinstance(row, dict) else None
     return _names_list(names) and len(json.loads(names)) > 1
+
+
+# Round r1225, item 10 (W10 r1 and r3: about 580 of 592 deleted lifecycles were these, around the 13 wanted): Windows 10
+# moves a file deleted while it is open to /$Extend/$Deleted, under its MFT sequence and segment in hex and 8 more hex
+# digits (seen: 223823-2 is 0002000000036A4F...). A lifecycle with such a name alone says no name of the file's own.
+NTFS_DELETED_NAME = '["/$Extend/$Deleted/'  # names' text, as cdexp writes the list
+NTFS_DELETED_MIN = 20
+NTFS_DELETED_WHERE = {"names": {"not_regex": r'^\["/\$Extend/\$Deleted/[^"]*"\]$'}}  # one name: a second one is kept
+NTFS_DELETED_NOTE = ("ntfs_deleted_only counts this job's lifecycles whose only name is one NTFS gave: a file deleted while "
+                     "open is moved to /$Extend/$Deleted under a name in hex, and these rows hold no name of its own (the "
+                     "journal's records shown here begin after the move, or the job's options left the earlier ones out). "
+                     "cdexp_job_results with where " + json.dumps(NTFS_DELETED_WHERE) + " leaves them out and keeps every "
+                     "lifecycle with another name too")
+
+
+def _ntfs_deleted_only(row: Any) -> bool:
+    names = row.get("names") if isinstance(row, dict) else None
+    return _names_list(names) and names.startswith(NTFS_DELETED_NAME) and len(json.loads(names)) == 1
 
 
 # Round r1222, item 3 (DL PC r3 missed design_concept to a .mp4 among 176 renames): the lifecycles whose names' last
@@ -23534,6 +23554,8 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
         left = len(_typed_groups(raw["typed_installs"], scrub)) - TYPED_INSTALLS_SHOWN
         if left > 0:
             extra_mostly = {**extra_mostly, "typed_installs_left_out": left}
+    if counts.get("ntfs_deleted_only", 0) < NTFS_DELETED_MIN:  # a few bury nothing
+        counts = {name: n for name, n in counts.items() if name != "ntfs_deleted_only"}
     if _summary_unread(analysis, summary) is not None:
         counts = {name: n for name, n in counts.items() if name != "unread_bytes_rows"}
     if analysis == "pcap" and isinstance(summary, dict) and isinstance(summary.get("rows_by_kind"), dict):
@@ -23658,7 +23680,8 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
-ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
+ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE,
+                   "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
