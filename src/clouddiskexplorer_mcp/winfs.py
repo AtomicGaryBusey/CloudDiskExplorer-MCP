@@ -464,9 +464,16 @@ def check_private(root: os.PathLike[str] | str, below: list[str]) -> None:
         path = root
         for part in PureWindowsPath(rel).parts:
             path = path / part
-            if not os.path.lexists(extended(path)):
+            if _missing(str(path)):
                 break
             _private_component(str(path), inside=True, me=me, error=NotPrivate)
+
+
+def _missing(path: str) -> bool:
+    """Whether nothing is at `path`, by Windows' own answer (no such file, folder or name). os.path.lexists answers False
+    too where it may not look: such a component is not missing, and _private_component refuses it."""
+    _declare_security()
+    return _k32.GetFileAttributesW(extended(path)) == 0xFFFFFFFF and ctypes.get_last_error() in (2, 3, 123)
 
 
 def _persistent_acls(root: Any, error: type) -> None:

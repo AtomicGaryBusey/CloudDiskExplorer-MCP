@@ -6359,3 +6359,8 @@ export roots) brought up to date.
   (cdexp's winpath rule) and every call by path takes it; what is shown and recorded stays the ordinary path. An export
   root of such a length now works too; it was said not to exist.
   17 mutants: 14 killed, 2 after a case was added, and one that showed a needless change, taken out.
+- **Windows: a component that cannot be examined is refused (2026-12-23).** `check_private` asked os.path.lexists whether a
+  component below the root is there; it answers False too where this account may not look, so such a component (one others
+  could change among them) passed unchecked, against the rule that what cannot be established is refused. `_missing` takes
+  only Windows' own "no such file, folder or name" as missing.
+  4 mutants, all killed after one got a case.

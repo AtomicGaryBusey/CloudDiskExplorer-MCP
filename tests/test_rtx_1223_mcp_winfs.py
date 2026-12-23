@@ -117,3 +117,24 @@ def test_a_root_of_a_long_path(tmp_path, monkeypatch):
     _icacls(_long(root), "/grant", f"{EVERYONE}:(F)")
     with pytest.raises(export.ExportError, match="another principal"):
         export.root()
+
+
+# -- what cannot be examined is refused, never taken as missing -------------------------------------------------------
+
+@windows
+def test_a_component_that_cannot_be_examined_is_refused(tmp_path):
+    parent, child = tmp_path / "p", tmp_path / "p" / "c"
+    child.mkdir(parents=True)
+    me = f"*{winfs.user_sid()}"
+    _icacls(child, "/grant", f"{EVERYONE}:(F)")
+    _icacls(child, "/deny", f"{me}:(RA)")
+    _icacls(parent, "/deny", f"{me}:(RD)")  # else its listing gives the child's attributes
+    try:
+        assert not os.path.lexists(child)
+        with pytest.raises(privateroot.NotPrivate, match="cannot be examined"):
+            privateroot.check(tmp_path, ["p/c"])
+    finally:
+        _icacls(parent, "/remove:d", me)
+        _icacls(child, "/remove:d", me)
+    (tmp_path / "f").write_bytes(b"")
+    privateroot.check(tmp_path, ["p/none", "none/c", "p/a?b", "f/c"])  # nothing of these names: no component to examine
