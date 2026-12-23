@@ -6377,3 +6377,7 @@ export roots) brought up to date.
   `provenance_error` with its later files not logged. The append is tried again for up to 2 seconds (`_once_shared`,
   `SHARE_WAIT`) on a sharing violation only; one that lasts fails as before.
   3 mutants, all killed.
+- **Windows: the cloud warning sees a synced folder by any of its names (2026-12-23).** `cloud_synced` compared the resolved
+  root with OneDrive's variable as written, so a variable that names the folder through a junction or by its short name, or
+  a root given in the extended form, lost the warning. Each place is compared resolved too.
+  2 mutants, both killed.

@@ -235,3 +235,31 @@ def test_an_append_waits_for_a_reader_that_does_not_share(tmp_path, monkeypatch,
             close()
     finally:
         export.close_dir(folder)
+
+
+# -- the cloud warning, whatever names the synced folder -------------------------------------------------------------
+
+@windows
+@pytest.mark.parametrize("extended_root", [False, True])
+@pytest.mark.parametrize("named", ["itself", "junction", "short"])
+def test_a_synced_folder_named_another_way_is_still_seen(tmp_path, monkeypatch, named, extended_root):
+    import _winapi
+    import ctypes
+    synced = tmp_path / "OneDrive - Example"
+    (synced / "exports").mkdir(parents=True)
+    place = synced
+    if named == "junction":
+        place = tmp_path / "link"
+        _winapi.CreateJunction(str(synced), str(place))
+    elif named == "short":
+        text = ctypes.create_unicode_buffer(600)
+        ctypes.windll.kernel32.GetShortPathNameW(str(synced), text, 600)
+        place = Path(text.value)
+        if place.name == synced.name:
+            pytest.skip("this volume makes no short (8.3) names")
+    for name in ("OneDriveCommercial", "OneDriveConsumer"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OneDrive", str(place))
+    for folder, service in ((synced / "exports", "OneDrive"), (tmp_path, None)):
+        monkeypatch.setenv(export.ROOT_ENV, _long(folder) if extended_root else str(folder))
+        assert export.cloud_synced(export.root()) == service

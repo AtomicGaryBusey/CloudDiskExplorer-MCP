@@ -124,8 +124,9 @@ def cloud_synced(root: Path) -> str | None:
     refused; RTX found Documents redirected to OneDrive passing the private check). OneDrive's folders from its own
     environment variables (Windows); on macOS, a File Provider folder under ~/Library/CloudStorage (OneDrive, Dropbox,
     Google Drive and others) and iCloud Drive (~/Library/Mobile Documents). By path only: a sync client configured
-    elsewhere is not seen."""
-    root = Path(os.path.normcase(str(root)))
+    elsewhere is not seen. The root is resolved, so each place is compared resolved too: OneDrive's variable can name
+    its folder through a junction, or by a short (8.3) name."""
+    root = Path(os.path.normcase(_plain(root)))
     places: list[tuple[str, str]] = [(os.environ[v], "OneDrive") for v in
                                      ("OneDrive", "OneDriveCommercial", "OneDriveConsumer") if os.environ.get(v)]
     home = Path.home()
@@ -136,9 +137,10 @@ def cloud_synced(root: Path) -> str | None:
     except OSError:
         pass
     for place, service in places:
-        base = Path(os.path.normcase(place))
-        if root == base or base in root.parents:
-            return service
+        for named in (Path(place), *((_resolved(Path(place)),) if Path(place).is_absolute() else ())):
+            base = Path(os.path.normcase(_plain(named)))
+            if root == base or base in root.parents:
+                return service
     return None
 
 
