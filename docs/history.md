@@ -6529,3 +6529,9 @@ export roots) brought up to date.
 - **Three tests failed on a loaded machine only (2026-12-23).** The loopback client's cost was timed (5 ms) and is now
   watched: no certificate is loaded. The where-regex deadline was bounded by the whole call's time (4.3 to 17 s against
   3.0) and is now bounded by the deadline its child is given. The files probe had 0.2 s to read its first file.
+- **Three more tests with room for a loaded machine (2026-12-23).** They failed in a whole Windows run beside other work
+  (no traceback: it died at 92%) and passed in a quiet one. Each was reproduced by one delay put in by hand and passes
+  with it now: hash_range's stall test had 0.4 s for two chunks and a poll (a chunk 0.45 s late) and has 2 s;
+  file_types' least-time test had the 1 s floor (a read 1.2 s late) and raises it to 20 s; search_files' max_seconds test
+  set time.monotonic for the whole process, so another reader's calls moved its deadline and hung the event loop, and
+  now stands in for the server's own `time` only. Test-only; 3 mutants, all killed.

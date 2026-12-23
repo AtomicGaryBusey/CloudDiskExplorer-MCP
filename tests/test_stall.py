@@ -252,14 +252,15 @@ async def test_hash_range_times_out_during_a_stall_and_says_the_source_waits(mon
     _stalling(monkeypatch, DISK, 16, {2: LONG})
     _route(monkeypatch)
     began = time.monotonic()
+    # 2 s, not 0.4: the first chunks and a poll must come before it, and a chunk 0.45 s late left no wait to say
     with pytest.raises(srv.ToolError, match="stopped after max_seconds") as caught:
-        await srv.cdexp_hash_range(disk="d", offset="0", length=len(DISK), max_seconds=0.4)
-    assert time.monotonic() - began < 2
+        await srv.cdexp_hash_range(disk="d", offset="0", length=len(DISK), max_seconds=2)
+    assert time.monotonic() - began < 20  # not the stall itself (LONG)
     assert f"(source_waiting: true: {WAITING}; {srv.STALL_WAITING_NOTE})" in str(caught.value)
     _stalling(monkeypatch, DISK, 16, {2: LONG})
     _route(monkeypatch, waiting=None)
     with pytest.raises(srv.ToolError, match="stopped after max_seconds") as caught:
-        await srv.cdexp_hash_range(disk="d", offset="0", length=len(DISK), max_seconds=0.4)
+        await srv.cdexp_hash_range(disk="d", offset="0", length=len(DISK), max_seconds=2)
     assert "source_waiting" not in str(caught.value)
 
 

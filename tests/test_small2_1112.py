@@ -536,6 +536,8 @@ async def test_file_types_a_raw_item_begun_just_in_time_gets_the_least_time(monk
             yield chunk
 
     monkeypatch.setattr(srv, "_raw_chunks", slow)
+    # The least time is the floor: raised from 1 s, which a loaded machine can pass before a read is taken up
+    monkeypatch.setattr(srv, "PRE_STREAM_MIN_SECONDS", 20.0)
     monkeypatch.setattr(srv, "time", _Clock(0.999))  # every reading after the first: 1 ms before the deadline
     out = await srv.cdexp_file_types(disk="d", volume="1", items=[srv.TypeItem(offset="0")], max_seconds=1)
     assert out["items"][0]["type"] == "pdf" and started == [0]

@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pydantic_core
 import pytest
@@ -1317,8 +1318,10 @@ async def test_search_files_stops_when_cdexp_itself_fails(call, monkeypatch):
 
 async def test_search_files_starts_no_file_after_max_seconds(call, monkeypatch):
     _selection(monkeypatch, [{"path": f"/f{i}", "ref": i, "size": 10} for i in range(5)])
+    # The server's own clock only: time.monotonic is also the event loop's, and any other reader's, so patched in the
+    # module every read of theirs moved this call's deadline, and the loop hung once the readings ran out
     clock = iter(range(0, 1000, 2))
-    monkeypatch.setattr(srv.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(srv, "time", SimpleNamespace(**{**vars(time), "monotonic": lambda: next(clock)}))
 
     async def slow(*args, **_kw):
         return 10, True, None, [], {"utf16": False}
