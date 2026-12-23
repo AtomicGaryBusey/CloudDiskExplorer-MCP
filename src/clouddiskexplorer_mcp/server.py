@@ -12385,7 +12385,11 @@ async def cdexp_decode_time(
     for value in values:
         try:
             if format == "local":
-                item = {"value": value, "local": datetime.fromisoformat(value).replace(tzinfo=None).isoformat()}
+                when = datetime.fromisoformat(value)
+                if when.tzinfo is not None:  # hunt 2, item 2: its own zone was dropped, and utc_offset applied
+                    raise ValueError("it carries its own zone (Z or an offset), so it is not a local time for utc_offset "
+                                     "to shift: Z is UTC already, and UTC is the time less any other offset written in it")
+                item = {"value": value, "local": when.isoformat()}
             else:
                 item = {"value": value, **timeconv.convert(timeconv.parse(value, byte_order), format)}
             if shift is not None and "local" in item:

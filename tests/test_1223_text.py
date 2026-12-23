@@ -395,3 +395,12 @@ async def test_a_jobs_json_is_cut_between_characters(call, monkeypatch):
     data = "né".encode()[:-1]  # the result's own end inside a character: nothing to read on for
     last = await call("cdexp_job_result_text", job_id="1-1", format="json")
     assert last["trailing_bytes"] == {"count": 1, "hex": "c3"} and last["next_offset"] is None and last["bytes"] == 2
+
+
+# -- cdexp_decode_time ----------------------------------------------------------------------------
+async def test_a_local_time_with_its_own_zone_is_an_error_of_its_own(call):
+    out = await call("cdexp_decode_time", format="local", utc_offset="-05:00", values=[
+        "2019-03-14T09:30:00Z", "2019-03-14T09:30:00+02:00", "2019-03-14T09:30:00+00:00", "2019-03-14T09:30:00"])
+    for item in out["items"][:3]:
+        assert "carries its own zone" in item["error"] and set(item) == {"value", "error"}
+    assert out["items"][3]["local"] == "2019-03-14T09:30:00" and out["items"][3]["utc"] == "2019-03-14T14:30:00Z"
