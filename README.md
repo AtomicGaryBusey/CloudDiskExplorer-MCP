@@ -474,6 +474,7 @@ It was last checked against cdexp `8302027`.
 | cdexp_find `mode` (setuid, setgid, sticky, world-writable or octal bits; ext and XFS), entries' `unix_owner` and `writer_utc_offsets`, persistence's Linux setuid rows and text-logs' IRC chat logs in the help | `0161e57b`, `d7f55df1`, `bfaef56f`, `4c0134b7` (features `find-mode`, `unix-owner`, `writer-utc-offsets`) |
 | text-logs `address` (one address's events from every log and the login records, in time order) | `587a3326` (feature `text-logs-address`; refused without it) |
 | browser-history `url_accounts` (the accounts URLs name), counted on the job and in cdexp_flagged | `c53a3361` (feature `browser-url-accounts`) |
+| browser-history `url_kind` (web, file, file share, mail and others) | `7620a9b7` (feature `browser-url-kind`) |
 | ext-deleted's `deleted_again` (the paths deleted, usually replaced, more than once), counted on the job and in cdexp_flagged | `bf2b83fb` (feature `ext-deleted-again`) |
 | `journal`: `wipe_renames` on `lifecycles` rows, counted first on the job and in `cdexp_flagged` | `6de6f90c` (feature `journal-wipe-renames`; older builds: no such column) |
 | `journal`: `path_before_delete` (where a file was before Windows 10 renamed it into `/$Extend/$Deleted`) and `path_now`; `under` no longer leaves those deletions out | `33f115b2` (features `journal-path-before-delete`, `journal-path-now`) |

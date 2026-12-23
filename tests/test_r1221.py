@@ -3711,3 +3711,15 @@ async def test_a_page_with_estimated_times_says_they_are_estimates(call, monkeyp
 def test_the_help_calls_the_estimated_time_an_estimate():
     for kind in ("prefetch", "browser-history", "lnk", "journal"):
         assert "never report it as the corrected time" in srv.ANALYSIS_HELP[kind]
+
+
+# -- cdexp 7620a9b7: what a history row's URL points at ----------------------------------------------------------------
+
+async def test_the_url_kind_column_is_named_and_kept_apart_by_where(call, monkeypatch):
+    from test_r1216 import _job
+    assert "With browser-url-kind" in srv.ANALYSIS_HELP["browser-history"]
+    rows = [{"kind": "visit", "url": "https://a.example/", "host": "a.example", "url_kind": "web"},
+            {"kind": "visit", "url": "file://srv/x/y.doc", "host": "srv", "url_kind": "file share"}]
+    _job(monkeypatch, rows, "browser-history", ["browser-history"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"url_kind": {"eq": "web"}})
+    assert [r["host"] for r in out["rows"]] == ["a.example"]

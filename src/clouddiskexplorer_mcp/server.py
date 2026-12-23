@@ -16699,6 +16699,11 @@ _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "uninstall_entry is the program's Uninstall entry (summary.ran_not_installed names programs that ran with none), and uninstall_match how "
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
     "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference."))
+_help_more("browser-history", (  # cdexp 7620a9b7 (round r1225's ask)
+    "With browser-url-kind (cdexp 7620a9b7+) url_kind says what a row's URL points at: web, ftp, file (on this computer), "
+    "file share (another computer's, named in host), mail (an Outlook item), program (a browser's own page), host record "
+    "(a name alone: a site, or a computer whose files were opened) or other; summary.url_kinds counts them. To list the "
+    "sites visited, keep url_kind web with where; the file and file share rows are files opened, evidence of their own."))
 _help_more("browser-history", (  # cdexp c53a3361, feature browser-url-accounts (round r1224's XP asks)
     "With browser-url-accounts, url_accounts gives the accounts a row's URL names, PARAMETER=VALUE joined by \" | \" (a "
     "value's own | as %7C): a parameter named for an account, a value that is an email address, or the URL's own user "

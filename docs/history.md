@@ -5796,3 +5796,6 @@ export roots) brought up to date.
   killed). With clock_corrected, the estimate that was only words in clock_note is a column too. A bare time in its own column
   is easily reported as the time, so a page showing one gives time_estimated_note, and four kinds' help says it (evtx's help is
   held under 1,300 characters and is full; its pages say it). clock-changes' estimate_seconds is passed through in its summary.
+- **cdexp 7620a9b7 adopted: browser-history's url_kind (feature browser-url-kind, round r1225's ask, 2026-12-23)**
+  (`tests/test_r1221.py`; help and README only, the column is passed through). Decided with it: search_once is not set for callers
+  by default. A search made again would be left out of a list nobody asked to shorten; the page offers search_once_call instead.
