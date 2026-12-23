@@ -2768,3 +2768,39 @@ def test_the_url_accounts_column_is_cdexps():
         pytest.skip("a cdexp before c53a3361")
     text = "".join(p.read_text(encoding="utf-8") for p in (conftest.CDEXP_SRC / "cdexp").rglob("*.py"))
     assert 'summary["url_accounts"]' in text and '"account": got[0]' in text
+
+
+# -- round r1224, item 9: a text-logs page of repeats offers the job's distinct messages, with no new run ---------------
+
+async def test_repeated_messages_offer_the_jobs_distinct_messages(call, monkeypatch):
+    from test_r1110 import _job
+    rows = [{**r, "time": f"2024-01-01T00:00:{i:02d}Z"} for i, r in enumerate(_block_rows(6))]
+    _job(monkeypatch, rows, "text-logs", ["text-logs"])  # any job, started elsewhere too: no run is remembered
+    where = {"program": "sshd"}
+    out = await call("cdexp_job_results", job_id="1-1", where=where, columns=["time"])
+    assert out["messages_call"] == {"tool": "cdexp_job_results", "arguments": {
+        "job_id": "1-1", "where": where, "distinct": "message"}}
+    assert out["messages_note"] == srv.MESSAGES_NOTE.format(n=10)  # two of a block's four lines have no port
+    read = await call("cdexp_job_results", **out["messages_call"]["arguments"])
+    top = read["distinct"]["values"][0]
+    assert top["count"] == 6 and top["first_time"] == rows[1]["time"] and top["last_time"] == rows[21]["time"]
+    whole = await call("cdexp_job_results", job_id="1-1")
+    assert whole["messages_call"]["arguments"] == {"job_id": "1-1", "distinct": "message"}
+    assert "messages_call" not in await call("cdexp_job_results", job_id="1-1", limit=20)  # 5 blocks: 8 repeats
+    _job(monkeypatch, rows, "logins", ["logins"])
+    assert "messages_call" not in await call("cdexp_job_results", job_id="1-1")
+
+
+def test_messages_that_are_no_text_are_no_repeats():
+    assert srv._messages_call("1-1", {}, [{"message": None}, {"message": ""}, {"message": ["a"]}, "x"] * 20) == {}
+
+
+async def test_messages_call_comes_before_the_rows_of_a_page_stopped_at_the_budget(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, [{"message": "m" * 900, "file": f"/{i}"} for i in range(200)], "text-logs", ["text-logs"])
+    keys = list(await call("cdexp_job_results", job_id="1-1", limit=200))
+    assert keys.index("messages_call") < keys.index("rows") and keys.index("messages_note") < keys.index("rows")
+
+
+def test_text_logs_help_names_the_nicks_as_likely():
+    assert "nicks_in_logs" in srv.ANALYSIS_HELP["text-logs"] and "likely ones, not proof" in srv.ANALYSIS_HELP["text-logs"]

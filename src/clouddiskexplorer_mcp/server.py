@@ -14734,6 +14734,24 @@ GROUP_NOTE = ("{n} row(s) shown repeat a message seen earlier on this page (the 
               "message once, with collapsed (how many lines), last_time and the processes that wrote it")
 
 
+# Round r1224, item 9 (group_call 0 of 3 taken; two of three Linux runs asked for the grouping at read time, and used
+# distinct on other columns): the same job's distinct over message, with the caller's own where, needs no new run.
+MESSAGES_NOTE = ("{n} row(s) shown give a message word for word as an earlier row here: messages_call reads this job's "
+                 "distinct messages (those this where matches, where one was given), each once with how many rows have it "
+                 "and its first_time and last_time, with no new run. Messages that differ in a port or a number stay "
+                 "apart there")
+
+
+def _messages_call(job_id: Any, asked: dict[str, Any], shown: list[Any]) -> dict[str, Any]:
+    texts = [r["message"] for r in shown if isinstance(r, dict) and isinstance(r.get("message"), str) and r["message"]]
+    repeats = len(texts) - len(set(texts))
+    if repeats < COLLAPSE_REPEATS_MIN:
+        return {}
+    return {"messages_call": {"tool": "cdexp_job_results", "arguments": {
+                "job_id": job_id, **({"where": asked["where"]} if asked.get("where") else {}), "distinct": "message"}},
+            "messages_note": MESSAGES_NOTE.format(n=repeats)}
+
+
 async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     """collapse_call and its note for a text-logs page whose rows repeat the row before; {} otherwise."""
     run = _runs.get(str(job_id))
@@ -25344,6 +25362,7 @@ async def cdexp_job_results(
         extra.update(_window_counts(job_id, asked, extra.get("matched"), shown, rows_from))
     if page.get("analysis") == "text-logs":  # round r1212, item 11: the whole rows (columns may leave keys out)
         extra.update(await _collapse_call(job_id, whole[:len(shown)]))
+        extra.update(_messages_call(job_id, asked, shown))
     if page.get("analysis") == "ext-deleted" and offset == 0 and where is None:  # round r1216, item 4
         extra.update(await _earlier_files_call(job_id, whole[:len(shown)]))
     # Round r1205, item 13: two runs asked for a "from this account" flag; mail's from_owner (cdexp's inference per
@@ -25526,10 +25545,10 @@ async def cdexp_job_results(
         # Round r1205, item 12: three runs met cdexp's CLI words in the summary's notes before this, which came after
         # the rows and the summary. It now comes before the rows (and so before the summary they are followed by).
         out = _put_before(out, "rows", "notes_here", here)
-    if out.get("stopped") == "page_budget" and ("collapse_call" in out or "group_call" in out):
+    if out.get("stopped") == "page_budget" and ("collapse_call" in out or "group_call" in out or "messages_call" in out):
         # Round r1217, item 12: two runs paged repeats to the budget and read the call only after; on such a page it
         # comes before the rows.
-        for key in ("collapse_call", "collapse_note", "group_call", "group_note"):
+        for key in ("collapse_call", "collapse_note", "group_call", "group_note", "messages_call", "messages_note"):
             if key in out:
                 out = _put_before(out, "rows", key, out[key])
     if page.get("analysis") == "diff" and isinstance(total, int) and total >= DIFF_NARROW_ROWS:
@@ -27636,6 +27655,10 @@ _help_more("text-logs", (  # cdexp 126445a5 (round r1212, item 6b)
     "With text-logs-chat-identities (cdexp 126445a5+), where text-logs reads a chat client's logs its "
     "summary.chat_identities lists each settings file's identities: client, file, nick, alternate_nick, full_name, "
     "email, server, network, ident_userid and log_folder (the user's own words, settable)."))
+_help_more("text-logs", (  # cdexp e9726f68, fixed in 01ee9e8c and 4dbfdde8 (round r1224's XP asks)
+    "With text-logs-chat-nicks, each entry of summary.chat_identities also has nicks_in_logs: the nicks this user likely "
+    "spoke as (nick, lines, logs, and why), at most 10. The logs never say which nick is their user's, so these are "
+    "likely ones, not proof: why gives the rule, and says where a nick can be another person's."))
 _help_more("mail", (  # cdexp 7de4037f (round r1212, item 6a)
     "With mail-owner-oe-accounts (cdexp 7de4037f+), an Outlook Express store's from_owner comes from the user's own "
     "accounts (each SMTP and NNTP Email Address under Software\\Microsoft\\Internet Account Manager\\Accounts in their "

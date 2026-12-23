@@ -5203,6 +5203,12 @@ before relying on it. When it was created, it matched an independent `ast` count
     `_writer_first` puts writer_offsets and writers before them, and MAC_OFFSET_NOTE and find's utc_offset help name them.
     Not done: bringing writer_offsets with fields ["utc_offsets"] (its basis texts on every entry would overfill a page). 6
     mutants, all killed, after two dead checks were removed.
+  - (9, text-logs group at read time) A text-logs page (any job) with COLLAPSE_REPEATS_MIN rows or more whose message repeats
+    an earlier row's word for word gives `messages_call`: the same job's `distinct` over message with the caller's own where
+    (count, first_time, last_time; no new run), beside group_call, which no run took. Ports are not folded there. Not built,
+    decided: grouping rows in cdexp_job_results itself (it would change how pages count rows). With it, text-logs' help names
+    chat_identities' nicks_in_logs (cdexp e9726f68, feature text-logs-chat-nicks; **the next pair needs 4dbfdde8 or later**,
+    which with 01ee9e8c fixes three ways a crafted disk could hide or misplace a nick). 8 mutants, all killed.
   - (7) cdexp_search_bytes with count_only gives `first_offsets` (where the first COUNT_OFFSETS (20) matches it counted
     start, the lowest of every encoding; Searcher.counted_at) and FIRST_OFFSETS_NOTE: cdexp_owner names the file at each,
     or a recovery job's with its recovered, with no second read (DL r3 read one whole disk twice, 180.9 and 137.2 s). Held
