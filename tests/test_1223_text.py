@@ -404,3 +404,15 @@ async def test_a_local_time_with_its_own_zone_is_an_error_of_its_own(call):
     for item in out["items"][:3]:
         assert "carries its own zone" in item["error"] and set(item) == {"value", "error"}
     assert out["items"][3]["local"] == "2019-03-14T09:30:00" and out["items"][3]["utc"] == "2019-03-14T14:30:00Z"
+
+
+async def test_dos_takes_no_more_than_32_bits(call):
+    for order, bad, good in (("number", ["0x14E6E4BC0", "0x100000000", "-0x1FFB3B440"], "0x4E6E4BC0"),
+                             ("le", ["c04b6e4e01000000"], "c04b6e4e"), ("be", ["000000014e6e4bc0"], "4e6e4bc0")):
+        out = await call("cdexp_decode_time", format="dos", byte_order=order, values=[*bad, good])
+        assert all("one 32-bit value" in item["error"] and "local" not in item for item in out["items"][:-1])
+        assert out["items"][-1]["local"] == "2019-03-14T09:30:00"
+    last = await call("cdexp_decode_time", format="dos", values=["0xFF9FBF7D"])  # the last one FAT can hold
+    assert last["items"][0]["local"] == "2107-12-31T23:59:58"
+    full = await call("cdexp_decode_time", format="dos", values=["0xFFFFFFFF"])  # 32 bits, but no date
+    assert "one 32-bit value" not in full["items"][0]["error"]

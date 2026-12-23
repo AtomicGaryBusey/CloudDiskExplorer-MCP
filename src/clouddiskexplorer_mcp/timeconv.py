@@ -75,6 +75,8 @@ def convert(value: int | Decimal | float, fmt: TimeFormat) -> dict:
 def _dos(value: int) -> dict:
     """FAT's packed date and time: date in the high 16 bits, time in the low 16 (as a directory entry's
     time and date words read as one little-endian 32-bit value). Two-second resolution, no time zone."""
+    if not 0 <= value <= 0xFFFFFFFF:  # hunt 2, item 5: eight bytes copied where four were meant gave a year past 2107
+        raise ValueError("a FAT date and time is one 32-bit value (4 bytes)")
     date, time = value >> 16, value & 0xFFFF
     when = datetime(1980 + (date >> 9), (date >> 5) & 0xF, date & 0x1F, time >> 11, (time >> 5) & 0x3F,
                     (time & 0x1F) * 2)
