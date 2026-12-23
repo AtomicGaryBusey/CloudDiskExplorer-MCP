@@ -25523,14 +25523,25 @@ def _equal(cell: Any, value: Any, fold: bool = True) -> bool:
     return _cell_text(cell, fold) == _cell_text(value, fold)
 
 
-def _ordered(cell: Any, bound: Any) -> int | None:
-    """-1, 0 or 1 for cell against a range bound: as numbers when both are, as text (exactly, so ISO 8601 times
-    in one form order as times) when both are text; None (no match) otherwise."""
+def _instant(text: str) -> str:
+    """A full UTC time (_DISTINCT_TIME) as text that orders as its instant: as written, "." sorts before "Z", so
+    10:15:33.5Z came before 10:15:33Z."""
+    return text[:19] + text[20:-1].ljust(9, "0")
+
+
+def _ordered(cell: Any, bound: Any, whole_second: bool = False) -> int | None:
+    """-1, 0 or 1 for cell against a range bound: as numbers when both are, as instants when both are full UTC times
+    (whole_second, for lte: a bound with no fraction equals every instant of its second, so that a time copied to the
+    second keeps its event), as text (exactly) when both are text; None (no match) otherwise."""
     a, b = _number(cell), _number(bound)
     if a is None or b is None:
         if not (isinstance(cell, str) and isinstance(bound, str)):
             return None
         a, b = cell, bound
+        if _DISTINCT_TIME.fullmatch(cell) and _DISTINCT_TIME.fullmatch(bound):
+            a, b = _instant(cell), _instant(bound)
+            if whole_second and "." not in bound:
+                a, b = a[:19], b[:19]
     return (a > b) - (a < b)
 
 
@@ -25585,9 +25596,11 @@ def _passes(cell: Any, test: str | WhereTest) -> bool:
         return False
     if test.not_in is not None and any(_equal(cell, v, fold) for v in test.not_in):
         return False
-    for bound, holds in ((test.gte, (0, 1)), (test.gt, (1,)), (test.lte, (-1, 0)), (test.lt, (-1,))):
+    for bound, holds in ((test.gte, (0, 1)), (test.gt, (1,)), (test.lt, (-1,))):
         if bound is not None and _ordered(cell, bound) not in holds:
             return False
+    if test.lte is not None and _ordered(cell, test.lte, whole_second=True) not in (-1, 0):
+        return False
     if test.regex is not None or test.not_regex is not None:  # round r1203, item 12: the text as written
         raw = _cell_text(cell, False)[:WHERE_REGEX_TEXT_MAX]
         if test.regex is not None and not _regex_found(test.regex, fold, raw):
@@ -25762,8 +25775,8 @@ async def cdexp_job_results(
             "case (a list or object column as its JSON text), for example {\"url\": \"bing.com\"}. Or an object, "
             "every test in it holding: {\"eq\": V} equal (numbers as numbers, so 1102 and \"1102\" alike; text "
             "ignoring case); {\"in\": [V, ...]} equal to one (at most 100), {\"not_in\": [V, ...]} to none; {\"gte\"|\"gt\"|\"lte\"|\"lt\": V} "
-            "numbers as numbers, text as text, so ISO 8601 times compare as times only when both are in one form "
-            "(UTC with Z: {\"time\": {\"gte\": \"2008-05-01T00:00:00Z\", \"lt\": \"2008-05-02T00:00:00Z\"}}); a "
+            "numbers as numbers, text as text; ISO 8601 times compare as times only when both are full UTC times "
+            "with Z, and lte a time without a fraction takes in that whole second ({\"time\": {\"gte\": \"2008-05-01T00:00:00Z\", \"lt\": \"2008-05-02T00:00:00Z\"}}); a "
             "{\"not\": \"text\"} does not contain it ({\"not\": [\"A\", \"B\"]}: contains none of them); "
             "{\"prefix\": \"/windows/\"} starts with it (a list: with one of them), {\"not_prefix\": \"/windows/\"} "
             "(or a list) with none (ignoring case); {\"contains\": V}: on a list column (journal reasons) an element equal to V, on a text "
@@ -27697,7 +27710,7 @@ WHERE_DATE_NOTE = ("where_date_bounds: these columns' range bounds are a date al
                    "no range test")
 WHERE_RANGE_SEEN_NOTE = ("where_range_seen: for each column tested with gte, gt, lte or lt, the least and most of its "
                          "cells read that compare with the bound (numbers with a number, text with text: ISO 8601 times "
-                         "order as text only in one form, such as both ending in Z): evidence, under _untrusted. A "
+                         "order as times only where both are full UTC times ending in Z): evidence, under _untrusted. A "
                          "bound outside them matches nothing; a time written in another form compares as text")
 WHERE_FILLED_NOTE = ("no row read matched: for each column tested, how many of the rows read had a value there (not "
                      "null). 0 means that column is empty in every row read, so no test on its values could match; "
@@ -27902,7 +27915,7 @@ class _Matched:
         else:
             key = json.dumps(cell, sort_keys=True, ensure_ascii=False, default=str)
         # Round r1212, item 8: three W10 runs wanted each search's first time, not only its count. A row's time (a UTC
-        # ISO 8601 text, cdexp's form, which orders as text) gives each value's earliest and latest.
+        # ISO 8601 text, cdexp's form, ordered by _instant) gives each value's earliest and latest.
         when = row.get("time")
         when = when if isinstance(when, str) and _DISTINCT_TIME.fullmatch(when) else None
         seen = self.values.get(key)
@@ -27911,8 +27924,8 @@ class _Matched:
         else:
             seen[1] += 1
             if when is not None:
-                seen[3] = when if seen[3] is None or when < seen[3] else seen[3]
-                seen[4] = when if seen[4] is None or when > seen[4] else seen[4]
+                seen[3] = when if seen[3] is None or _instant(when) < _instant(seen[3]) else seen[3]
+                seen[4] = when if seen[4] is None or _instant(when) > _instant(seen[4]) else seen[4]
 
     def feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         """Match rows in order; the number of rows looked at (fewer than given once the deadline has passed)."""
