@@ -5628,7 +5628,8 @@ export roots) brought up to date.
   - Indexes and hashes (idx.py, hashes.py): in the 33 USB runs from r1214 to r1224, each index of the two images and of
     the image inside each holds the same rows in damaged and undamaged runs (only one nested image, indexed in two
     damaged runs alone, has no undamaged index to compare). Of 63 file hashes in the results, 48 were made in both kinds
-    of run and all agree; 15 were made in damaged runs only and were not checked. File text and job rows were not compared.
+    of run and all agree; the 15 made in damaged runs only are
+    of five files, whose SHA-256 cdexp ff8e8eb4 gave again on a new cache. File text and job rows were not compared.
   - cdexp's session opened copies of r1222-3's two stores with 5e6647b0: all 219 blanked pages were read again and right.
   - The caches are kept unchanged. The list of pages is `zero-pages-20261222.json` in the evaluation data folder, the
     scripts (zeros.py, compare.py, compare1.py) in its `scripts/`. NIST's server refuses Python's urllib (403), not curl.
