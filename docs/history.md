@@ -6003,7 +6003,7 @@ export roots) brought up to date.
     let in the first second of the next day. Two full UTC times (`_DISTINCT_TIME`) now order by instant (`_instant`), however long
     their fractions are; distinct's first_time and last_time and where_range_seen too. A bound without a fraction: gte and gt start
     at that instant, lt ends at it, and lte takes in the whole second, so that a time copied to the second keeps its event (the
-    help says so). Any other form, a date alone and an offset included, still compares as text. 15 mutants, all killed, one after
+    help says so). Any other form, a date alone and an offset included, still compares as text. 14 mutants, all killed, one after
     its test. Not done: eq of a time to the second against one with a fraction is still a whole-value test.
   - (2) An 8-digit hash such as 52E41234 was read as a number with an exponent: infinity, and equal to every other such hash; 0E...
     were all 0, and version 1.10 equalled 1.1. No exponent is read from a text now (`_NUMBER`), and two texts are equal only as
@@ -6020,14 +6020,14 @@ export roots) brought up to date.
     a plain text on data without such a character 0.10 s before and 0.15 s now, a path on it 0.09 s and 0.43 s, any on lists of 30
     files 0.86 s and 2.9 s. column_forms names a JSON object, and tells a JSON list tested as one text from one read by item
     (`JSON_LIST_CELLS`), which its note had confused; deep nesting no longer fails columns_only. 31 mutants, all killed, two after
-    a test; one more, left out, was equivalent.
+    a test; two more were left out: one equivalent, one that only costs time.
   - (8) A name HFS+ stores with its accent apart matched nothing typed as one character. Both sides are composed (NFC) where case is
     ignored, regex patterns too; case_sensitive stays exact; ASCII skips it. So "jose" no longer finds the name stored as jose plus
-    an accent, as it never found the composed one. distinct still counts the two forms apart. 7 mutants, all killed.
+    an accent, as it never found the composed one. distinct still counts the two forms apart. 7 mutants, all killed, one after a test.
   - (11) mail's store numbers were read in eq and in, not in not_in (it left nothing out, with no word), and eq replaced in. Each
     of the three is read by itself, and all hold. 6 mutants, all killed.
   - (r1225, item 3) prefix and not_prefix on launched's joined `paths` (or browser-history's url_accounts) read the first value
-    only: `where_joined_note` says so (JOINED_PREFIX_NOTE), where they left no row out too. 8 mutants, all killed.
+    only: `where_joined_note` says so (JOINED_PREFIX_NOTE), where they left no row out too. 8 mutants, all killed, one after a test.
 - **Runs, offers and unread jobs (hunt 4, 2026-12-23; seven findings, six changes; tests/test_1223_jobs.py;
   89 mutants, all killed: four after one more case each, and a fifth showed a line that did nothing, taken out):**
   - **No job was ever superseded with a real cdexp, and a narrow run would have hidden a whole one (items 1 and 2, one change).** cdexp's job
@@ -6121,3 +6121,36 @@ export roots) brought up to date.
 - **execution's bam and recentfilecache and browser-history's host, named (2026-12-23):** accepted and not said.
 - **Six columns that change how a row reads, explained (2026-12-23):** ext-deleted, hashset, mail, nonzero-map,
   recycle-bin, prefetch. fsevents' page_written was covered already (the page files' times).
+- **Text read page after page keeps every byte and its encoding (2026-12-23; hunt 2, item 1):** `_fit_bytes` cut a page at any byte, so
+  next_offset could fall inside a character: the character was lost, and auto read the next page in another encoding with no warning
+  (4 of 9 pages of a Cyrillic UTF-8 file were utf-16le nonsense; tail did the same for two of three sizes). Now
+  `textutil.boundary` ends a page where a character of the encoding it was read in starts (UTF-8; UTF-16 pairs and surrogate
+  pairs), never at 0, so a page always goes forward. The end of a read that is known to go on (max_bytes, max_bytes_each, the 64 KiB
+  cut) is a cut too: `returned` can be a few bytes less than `bytes`, end_note says so, and next_offset is now given on every such
+  read. tail starts at a character, and offset and bytes say where (a file's UTF-16 taken as having its characters at even
+  offsets).
+  An offset inside a UTF-8 character: at most 3 continuation bytes with valid UTF-8 after them are left out of data and given
+  as leading_bytes (count, hex); the second half of a surrogate pair too. Never at offset 0. A character cut by the end of the
+  bytes was dropped silently (UTF-8) or shown as U+FFFD: it is trailing_bytes now. An odd offset whose bytes read as UTF-16 gets
+  utf16_note, not a guess. cdexp_job_result_text's json, cut with no regard to lines, had the same fault and the same fix.
+  **Strings:** a string open at a cut is left whole for the next page (however short its part so far), and only one that fills
+  the page is cut (string_note). Found on the way: a list of strings over the page was cut by `_fit` with `returned` still the
+  whole read and no next_offset, so the strings left out were nowhere named; next_offset is now the first one left out.
+  Tests (`tests/test_1223_text.py`): pages joined equal the file, for 2, 3 and 4 byte UTF-8, UTF-16LE and BE with surrogate pairs,
+  binary, and runs of odd bytes, over many cut points, by the functions and through the tools. 70 mutants: 69 killed, one
+  equivalent (tail's check of the encoding, which only saves decoding base64, hex and strings twice). Survivors found four
+  missing tests and four redundant checks, which went.
+  **Not done:** a file in a one-byte code page read from an offset whose first byte is 0x80 to 0xBF, with only ASCII after it, is
+  labelled utf-8 with that byte as leading_bytes: the bytes do not tell the two apart, and the hex keeps it. An odd offset into
+  UTF-16 that auto shows as base64 has no note. A slack read's own start (offset 0) is not looked at for half a character.
+- **cdexp_decode_time refuses what it read wrong (2026-12-23; hunt 2, items 2 and 5):** format local dropped a zone written in the value
+  and applied utc_offset instead (09:30Z at -05:00 gave 14:30Z, "as given"): such a value is now its own error, which says how to
+  read it (no format here takes one). Format dos took more than 32 bits, and a negative number, and gave years FAT cannot hold (2147,
+  1724): refused, in both byte orders. The check is on the number, so eight bytes whose extra four are zero still decode as the
+  four do. Two tests. 4 mutants, all killed.
+- **cdexp's batches 1 and 2 joined with the day's fixes (2026-12-23; ZGX's zgx/adopt-batch1 and zgx/adopt-batch2):** COVERING_EXTRAS has
+  systemd-journal's fields and check-image's resume; not its seed (another seed reads other chunks, so a read sample does not stand for an
+  unread one with another seed), sample, or evtx's ranges. The table's test now takes in the whole-disk kinds too (DISK_ANALYSES), which it left
+  out. Batch 2's mutation check (ZGX): 15 mutants on _at_volume_there, _unplaced_row, _journal_files_cut and _owner_shared, all killed, one after a
+  test was added (any error had passed for a locked place, and the dialog would have been shown).
+  The Mac compared cdexp 25b6c6ab with 29c45212 (one case from 5d8a47a9) on the six disks of round r1225: no row lost.

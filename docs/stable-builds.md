@@ -15,6 +15,10 @@ The same as cdexp's:
 | 1 | macOS (this session's Mac), Windows 11 x64 | Both must pass before a build is named |
 | 2 | Windows 11 ARM64, Linux ARM64 | Run each named build and report; a failure there blocks the next name, not this one |
 
+**Pairs that must not be made (2026-12-23):** a server without commit "Damaged and incomplete images are told as such" with a cdexp
+that has 54913c5c, in blind examinations (`CDEXP_MCP_HIDE_SOURCES`): that cdexp names an incomplete split set's part files in the image
+line, and only that commit hides them.
+
 ## The steps
 
 1. **Every commit.** Its tests, a mutation check where source changes, and the full suite on the Mac, before it is

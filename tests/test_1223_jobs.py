@@ -40,6 +40,8 @@ def _superseded(kind, j_options, k_options, first=1, second=2) -> bool:
 
 # -- 1 and 2: which run covers another; job IDs are text ----------------------------------------------------------------
 
+OPTIONS = {**srv.ANALYSIS_OPTIONS, **srv.DISK_ANALYSES}  # a volume's kinds and the whole disk's
+
 # Every option not in srv.COVERING_EXTRAS, reviewed against cdexp's gui/analysis.py and ops: each selects, changes what a
 # row says, or reads another thing. A new option fails the test below until it is put here or there.
 NOT_COVERING = {
@@ -54,7 +56,7 @@ NOT_COVERING = {
     "udf-history": {"hash"}, "owner": {"offsets", "disk_offset", "cluster"}, "recycle-bin": {"path"},
     "evtx": {"path", "ids", "providers", "after", "before", "events", "ranges"},
     # another seed reads other chunks, so its findings do not stand for theirs
-    "check-image": {"sample", "seed"},
+    "check-image": {"sample", "seed"}, "check-disk": set(), "pageranges": set(),
     "browser-history": {"path", "kinds", "after", "before"}, "lnk": {"path", "all"}, "jumplists": {"path"},
     "shellbags": {"path"}, "exif": {"path"}, "prefetch": {"path", "name", "list", "run_counts", "files_matching"},
     "execution": {"sources"}, "logins": {"path", "remote"}, "zipscan": {"path", "offset", "length", "disk_offset"},
@@ -85,10 +87,10 @@ NOT_COVERING = {
 def test_every_option_is_classified_once():
     covering = {(kind, option) for option, kinds in srv.COVERING_EXTRAS.items() for kind in kinds}
     not_covering = {(kind, option) for kind, options in NOT_COVERING.items() for option in options}
-    offered = {(kind, option) for kind, options in srv.ANALYSIS_OPTIONS.items() for option in options}
+    offered = {(kind, option) for kind, options in OPTIONS.items() for option in options}
     assert not covering & not_covering
     assert covering | not_covering == offered
-    assert set(NOT_COVERING) == set(srv.ANALYSIS_OPTIONS)
+    assert set(NOT_COVERING) == set(OPTIONS)
     assert srv.DEFAULT_TRUE <= offered
 
 
@@ -762,7 +764,7 @@ def test_every_boolean_option_is_checked():
         | set(re.findall(r'body\.get\("(\w+)"(?:, (?:True|False))?\) is (?:True|False)', source)) \
         | set(re.findall(r'isinstance\(body\.get\("(\w+)", (?:True|False)\), bool\)', source))
     assert {"summary", "all", "old_pages", "streams", "hash", "ignore_case"} <= read
-    offered = {(kind, option) for kind, options in srv.ANALYSIS_OPTIONS.items() for option in options}
+    offered = {(kind, option) for kind, options in OPTIONS.items() for option in options}
     checked = {(kind, option) for kind, options in srv.BOOLEAN_OPTIONS.items() for option in options}
     assert {(kind, option) for kind, option in offered if option in read} - NOT_BOOLEAN <= checked
     assert checked <= offered and not checked & NOT_BOOLEAN and srv.DEFAULT_TRUE <= checked
