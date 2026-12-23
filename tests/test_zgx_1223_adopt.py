@@ -159,3 +159,7 @@ def test_every_accepted_source_and_kind_of_these_two_is_named():
     ("prefetch", "executable_on_this_volume")])
 def test_a_column_that_changes_how_a_row_reads_is_explained(kind, column):
     assert f"{column}:" in srv.ANALYSIS_HELP[kind]
+
+
+def test_ranges_is_not_offered_as_a_way_to_narrow_a_capped_evtx_where():
+    assert "ranges" not in srv._capped_note("evtx") and "providers" in srv._capped_note("evtx")

@@ -28257,7 +28257,8 @@ def _capped_note(kind: Any) -> str:
             "then counts the matching rows from there). ")
     if kind == "journal":
         return read + CAPPED_JOURNAL
-    options = sorted(ANALYSIS_OPTIONS.get(kind, frozenset()) - NOT_NARROWING) if isinstance(kind, str) else []
+    # evtx ranges narrows nothing a where would match: it gives other rows (one per log)
+    options = sorted(ANALYSIS_OPTIONS.get(kind, frozenset()) - NOT_NARROWING - {"ranges"}) if isinstance(kind, str) else []
     if options:
         return (read + f"Run the {kind} job again narrowed by its own options ({', '.join(options)}: "
                 "cdexp_analysis_help gives each), then match where on its fewer rows")
