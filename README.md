@@ -473,6 +473,7 @@ It was last checked against cdexp `8302027`.
 | mail `message` (one message's whole body by its identifier, no other message's text), and `read_bodies` on a mail page whose bodies were left out | `53a88fd0` (feature `mail-message`) |
 | cdexp_find `mode` (setuid, setgid, sticky, world-writable or octal bits; ext and XFS), entries' `unix_owner` and `writer_utc_offsets`, persistence's Linux setuid rows and text-logs' IRC chat logs in the help | `0161e57b`, `d7f55df1`, `bfaef56f`, `4c0134b7` (features `find-mode`, `unix-owner`, `writer-utc-offsets`) |
 | text-logs `address` (one address's events from every log and the login records, in time order) | `587a3326` (feature `text-logs-address`; refused without it) |
+| browser-history `url_accounts` (the accounts URLs name), counted on the job and in cdexp_flagged | `c53a3361` (feature `browser-url-accounts`) |
 
 ## Changes that break older callers
 

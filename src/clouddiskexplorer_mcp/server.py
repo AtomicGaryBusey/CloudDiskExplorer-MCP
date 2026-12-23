@@ -3265,7 +3265,7 @@ NOTES_LEFT_OUT_NOTE = ("notes_left_out counts this page's rows whose note column
 SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     "pcap": ("http", "request", "status"), "mail": ("body_preview", "body"), "sticky-notes": ("text",), "search-index": ("text_preview",),
     # r1216 (DL PC r2: two copies of one visit read as duplicates, the page's columns leaving same_as out)
-    "browser-history": ("same_as",),
+    "browser-history": ("same_as", "url_accounts"),  # url_accounts: cdexp c53a3361
     "explorer": ("text",),  # round r1112, item 5: value is a list's value name ("0"); text is what was typed or opened
     # Round r1203, item 3 (the shadow copy's Drive checksum, half a row three rounds running): a page that left these out
     # of a google-drive job's cloud entries said nothing of it. Counted on cloud-entry rows only (SUBSTANCE_ROWS).
@@ -16501,6 +16501,12 @@ _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "uninstall_entry is the program's Uninstall entry (summary.ran_not_installed names programs that ran with none), and uninstall_match how "
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
     "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference."))
+_help_more("browser-history", (  # cdexp c53a3361, feature browser-url-accounts (round r1224's XP asks)
+    "With browser-url-accounts, url_accounts gives the accounts a row's URL names, PARAMETER=VALUE joined by \" | \" (a "
+    "value's own | as %7C): a parameter named for an account, a value that is an email address, or the URL's own user "
+    "name as (user); its password is left out there, not from url. summary.url_accounts lists each once per host and "
+    "parameter, not from search rows or same_as copies. It is what the page's address says, not proof of a sign-in or "
+    "of an account; a URL nested in a parameter is not read."))
 _help_more("journal", (  # cdexp 697d40ec, 09ddcada, 7d4cb336
     "With ref, summary.ref_records counts own, own_in_journal, children and renames: \"every one is listed\" holds "
     "only where own equals own_in_journal."))
@@ -21926,7 +21932,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
            **_mail_rows_lost(analysis, page.get("summary")), **_clock_windows(analysis, page.get("summary")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
-           **_sticky_found(analysis, rows, page.get("total")),
+           **_sticky_found(analysis, rows, page.get("total")), **_url_accounts_named(analysis, page.get("summary")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
            **out}  # round 36, items 1-2
@@ -22584,6 +22590,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
                  **({"drive_events": events} if _count(events) else {}),
                  **({"events_without_staging": loose} if isinstance(loose, int) and not isinstance(loose, bool)
                     and loose >= 0 else {})}]
+    if named := _url_accounts_named(analysis, summary):  # cdexp c53a3361: a count only, never an account
+        return [{"flag": "url_accounts", "count": named["url_accounts_named"]}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -23035,7 +23043,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "renamed_lifecycles", "renamed_lifecycles_at_least", "renamed_lifecycles_note",
                   "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
-                  "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note")
+                  "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
+                  "url_accounts_named", "url_accounts_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -25405,6 +25414,9 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("by_folder"), list):
         summary, by_folder = _by_folder_cut(summary, offset)  # cdexp 5fbcffc
         extra.update(by_folder)
+    if named := _url_accounts_named(page.get("analysis"), summary):  # cdexp c53a3361
+        summary = _url_accounts_cut(summary, offset)
+        extra.update(named)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -25720,6 +25732,35 @@ def _by_folder_cut(summary: dict[str, Any], offset: int) -> tuple[dict[str, Any]
     return {**rest, "by_folder": shown}, extra
 
 
+# cdexp c53a3361 (feature browser-url-accounts; round r1224's XP asks): summary.url_accounts, up to 1,000 accounts that
+# the visits' and downloads' URLs name, most rows first, each {account, parameter, host, rows, first, last}: evidence.
+# Cut as by_folder is: its first URL_ACCOUNTS_SHOWN on the page at offset 0, none after, always with the count.
+URL_ACCOUNTS_SHOWN = 20
+URL_ACCOUNTS_COLUMN = {"where": {"url_accounts": {"exists": True}}, "distinct": "url_accounts"}
+URL_ACCOUNTS_NOTE = ("url_accounts_named counts the accounts that this job's URLs name (cdexp's summary.url_accounts, once per "
+                     "host and parameter, at most 1,000): a parameter named for one, a value that is an email address, or "
+                     "the URL's own user name. It is what a page's address says, not proof that anyone signed in or that "
+                     "the account was made; an address in a link or a search can be another person's. The first results "
+                     f"page (offset 0) lists {URL_ACCOUNTS_SHOWN} of them, most rows first, with host, rows and times; "
+                     "cdexp_job_results with " + json.dumps(URL_ACCOUNTS_COLUMN)[1:-1] + " lists them all")
+FLAG_NOTES.update(url_accounts=URL_ACCOUNTS_NOTE)
+
+
+def _url_accounts_named(analysis: Any, summary: Any) -> dict[str, Any]:
+    named = summary.get("url_accounts") if analysis == "browser-history" and isinstance(summary, dict) else None
+    return {"url_accounts_named": len(named), "url_accounts_note": URL_ACCOUNTS_NOTE} \
+        if isinstance(named, list) and named else {}
+
+
+def _url_accounts_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:
+    rest = {k: v for k, v in summary.items() if k != "url_accounts"}
+    if offset:
+        return rest
+    return {**rest, "url_accounts": [
+        {k: _cut_middle(v, UNREAD_KEY_CHARS) if isinstance(v, str) else v for k, v in named.items()}
+        if isinstance(named, dict) else named for named in summary["url_accounts"][:URL_ACCOUNTS_SHOWN]]}
+
+
 # Round r1109, item 7: four reports read a diff's added as new files when a (the disk argument) was the later side: a
 # newer image, or the live volume against its own shadow copy. Which side is the later one, where this server can tell:
 # a shadow copy (LABEL@vssN) of the other side's volume on the same disk is the earlier; else both images' acquired
@@ -25845,7 +25886,8 @@ ITEMS_NOTE = ("items_left_out: per column, the list items this page's rows left 
 # or from there and elsewhere (the whole cell is tested). items keeps the rows. cdexp joins these
 # columns' values with " | " and gives no list beside them; items splits them there, and a where that leaves rows out by
 # such a cell says so. | is no character of a Windows file name, though NTFS itself allows it.
-JOINED_ITEMS = {"launched": frozenset({"paths"})}
+# browser-history's url_accounts (cdexp c53a3361) writes a value's own | as %7C.
+JOINED_ITEMS = {"launched": frozenset({"paths"}), "browser-history": frozenset({"url_accounts"})}
 JOINED_WHERE_NOTE = ("this where tests {columns} as one text, every value of a row together: a row with one value that "
                      "matches is left out even where its others do not (a program that ran from a system folder and from "
                      "a user's), and so is a program whose only path matches, such as a tool someone put in a system "
@@ -25979,6 +26021,7 @@ CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "ea
                              # Round r1220, item 6 (HC r1, W10 r1: cut by max_cell_chars, the finding with it): evtx's
                              # decoded text and exif's signs of an edited position
                              "decoded", "gps_edit_signs",
+                             "url_accounts",  # cdexp c53a3361: the accounts a URL names, at most 16 of 128 characters
                              # Round r1221, item 9 (W10 r1 item 7): lnk's pairing of a target with a USB volume
                              "usb_volume",
                              # cdexp after 1872f0db: how that pairing was made (by serial, or by label only: likely)

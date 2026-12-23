@@ -5221,6 +5221,11 @@ before relying on it. When it was created, it matched an independent `ast` count
   Windows 10 since; no scoring key or script here reads it. 7 mutants, all killed.
   **The next pair needs cdexp e72249f8 or later:** in c79320b4 an UninstallString or DisplayIcon with a drive letter that only
   folds to an ASCII one ends launched with an error (crafted evidence could stop the run). c79320b4 is in no named build.
+- **browser-history `url_accounts` (cdexp c53a3361, feature browser-url-accounts; after stable-20261222c; r1224's XP asks).** The
+  accounts that URLs name. summary.url_accounts (up to 1,000) is cut to its first URL_ACCOUNTS_SHOWN (20) at offset 0 and left
+  out after (`_url_accounts_cut`); `url_accounts_named` (a count) leads the status and pages, and is a cdexp_flagged flag, with
+  URL_ACCOUNTS_NOTE (what an address says, not proof of a sign-in or an account). The column is named when columns leave it out,
+  never cut, and read as a list by `items`. login_names stays. 13 mutants, all killed.
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the

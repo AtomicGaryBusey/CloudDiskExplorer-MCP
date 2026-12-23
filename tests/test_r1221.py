@@ -2711,3 +2711,60 @@ async def test_the_commands_give_way_after_the_offers_too(call, monkeypatch):
 
 def test_launcheds_help_says_an_uninstallers_folder_is_an_inference():
     assert "uninstall_match calls an inference" in srv.ANALYSIS_HELP["launched"]
+
+
+# -- browser-history url_accounts (cdexp c53a3361, feature browser-url-accounts; round r1224's XP asks) -------------------
+
+def _accounts(n):
+    return [{"account": f"person{i}@example.org", "parameter": "login", "host": "h" * 900 if i == 0 else "mail.example.org",
+             "rows": n - i, "first": None, "last": None} for i in range(n)]
+
+
+@pytest.mark.parametrize("n", [3, 1000])
+async def test_url_accounts_are_cut_on_the_first_page_and_counted_on_all(call, monkeypatch, n):
+    from test_r1104 import _generation, _job
+    rows = [{"url": f"https://example.org/{i}", "url_accounts": "login=a | user=b" if i == 0 else None} for i in range(5)]
+    _job(monkeypatch, rows, "browser-history", ["browser-url-accounts"],
+         summary={"notes": ["n"], "url_accounts": _accounts(n)})
+    _generation(monkeypatch)
+    first = await call("cdexp_job_results", job_id="1-1", limit=2)
+    shown = first["summary"]["url_accounts"]
+    assert len(shown) == min(n, 20) and first["url_accounts_named"] == n and first["summary"]["notes"] == ["n"]
+    assert first["url_accounts_note"] == srv.URL_ACCOUNTS_NOTE and len(shown[0]["host"]) <= srv.UNREAD_KEY_CHARS
+    assert shown[1] == _accounts(n)[1]
+    later = await call("cdexp_job_results", job_id="1-1", offset=2)
+    assert "url_accounts" not in later["summary"] and later["url_accounts_named"] == n
+    asked = await call("cdexp_job_results", job_id="1-1", columns=["url"], max_cell_chars=16)
+    assert "url_accounts" in str(asked["substance_left_out"])
+    whole = await call("cdexp_job_results", job_id="1-1", **srv.URL_ACCOUNTS_COLUMN)  # the call the note gives
+    assert [v["value"] for v in whole["distinct"]["values"]] == ["login=a | user=b"]
+    items = await call("cdexp_job_results", job_id="1-1", items={"url_accounts": {"prefix": "user="}})
+    assert items["rows"][0]["url_accounts"] == "user=b"
+
+
+async def test_the_status_leads_with_the_accounts_urls_name_and_flags_a_count_only(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job as job26
+    summary = {"notes": [], "url_accounts": _accounts(4)}
+    job26(monkeypatch, [{"url": "x"}], "browser-history", ["browser-history"], summary=summary)
+    out = await srv._finished(_done("browser-history"))
+    assert out["url_accounts_named"] == 4 and list(out).index("url_accounts_named") < list(out).index("id")
+    assert {"url_accounts_named", "url_accounts_note"} <= set(srv.ROW_COUNTS_TOP)
+    assert srv._summary_flags("browser-history", summary) == [{"flag": "url_accounts", "count": 4}]
+    assert srv.FLAG_NOTES["url_accounts"] == srv.URL_ACCOUNTS_NOTE and "not proof" in srv.URL_ACCOUNTS_NOTE
+    for analysis, other in (("mail", summary), ("browser-history", {"url_accounts": []}),
+                            ("browser-history", {"url_accounts": 3}), ("browser-history", None)):
+        assert srv._url_accounts_named(analysis, other) == {}
+
+
+def test_url_accounts_cells_are_never_cut():
+    assert "url_accounts" in srv.CELL_NOTE_NAMES
+    assert "not proof of a sign-in" in srv.ANALYSIS_HELP["browser-history"]
+
+
+def test_the_url_accounts_column_is_cdexps():
+    import conftest
+    if "browser-url-accounts" not in (conftest.CDEXP_SRC / "cdexp/gui/server.py").read_text(encoding="utf-8"):
+        pytest.skip("a cdexp before c53a3361")
+    text = "".join(p.read_text(encoding="utf-8") for p in (conftest.CDEXP_SRC / "cdexp").rglob("*.py"))
+    assert 'summary["url_accounts"]' in text and '"account": got[0]' in text
