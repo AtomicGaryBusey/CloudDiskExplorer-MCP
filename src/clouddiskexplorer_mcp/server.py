@@ -390,7 +390,10 @@ BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 Disk = Annotated[str, Field(description="Saved disk name, from cdexp_list_disks")]
 Volume = Annotated[str, Field(description='Volume label from cdexp_disk_info, for example "0", "1@vss2", "1:apfs0", '
                                           'or "at:OFFSET" / "at:OFFSET:SIZE" (bytes, decimal) for a file system at a '
-                                          'byte offset the partition table does not list (cdexp 415b92b+)')]
+                                          'byte offset the partition table does not list (cdexp 415b92b+). An APFS '
+                                          'container or ZFS pool there holds volumes of its own: "at:OFFSET:apfs0", '
+                                          '"at:OFFSET:zfs68" (volume-at-containers, cdexp 9cc24047+), which '
+                                          'cdexp_volume_info on "at:OFFSET" lists as volumes')]
 Ref = Annotated[int | str | None, Field(description="The entry's ref, exactly as received; selects one of several "
                                                     "entries sharing a path (a deleted file and its replacement)")]
 
@@ -12660,6 +12663,11 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
     (then a deleted contiguous exFAT file is read with no free check)."""
     await _require("volume-metadata", "558571e")
     data, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+    held = data.get("volumes")
+    if isinstance(held, list) and len(held) > AT_VOLUMES_SHOWN:  # at:OFFSET of a pool or container
+        data = {**data, "volumes": held[:AT_VOLUMES_SHOWN], "volumes_total": len(held),
+                "volumes_note": f"volumes is cut to its first {AT_VOLUMES_SHOWN} of volumes_total; one left out opens "
+                                "by its label all the same"}
     return {"_untrusted": UNTRUSTED, **data}
 
 
@@ -14379,6 +14387,40 @@ async def cdexp_open_secret_disk(
     return {**opened, "transient": True, "note": "held in memory only; cdexp_close_inner forgets it"}
 
 
+# cdexp 9cc24047 (feature volume-at-containers): an APFS container or a ZFS pool the partition table does not list opens
+# with its volumes, at:OFFSET[:SIZE]:apfsN (or apfsN+apfsM) and at:OFFSET[:SIZE]:zfsID, which the metadata of
+# at:OFFSET[:SIZE] lists. Before it cdexp_unlock refused every at: volume: the disk's own list never has one.
+AT_CONTAINERS_FEATURE = "volume-at-containers"
+AT_CONTAINERS_SINCE = "9cc24047"
+_AT_VOLUME = re.compile(r"(at:(?:0|[1-9][0-9]{0,18})(?::[1-9][0-9]{0,18})?)"
+                        r"(:(?:apfs[0-9]{1,9}(?:\+apfs[0-9]{1,9})?|zfs[0-9]{1,20}))?")
+AT_VOLUMES_SHOWN = 200  # cdexp_volume_info's volumes: a pool can hold thousands of datasets and snapshots
+
+
+async def _at_volume_there(disk: str, volume: str) -> None:
+    """Refuse an at: label that names nothing to unlock, before any dialog names it: at:OFFSET must
+    be locked itself, and a volume in the container or pool there must be one cdexp lists."""
+    named = _AT_VOLUME.fullmatch(volume)
+    if not named:
+        raise ToolError("an encrypted volume at an offset is named at:OFFSET, at:OFFSET:SIZE, or one of those with "
+                        ":apfsN or :zfsID after it (a snapshot is unlocked with its volume)")
+    await _require(AT_CONTAINERS_FEATURE, AT_CONTAINERS_SINCE)
+    place, inside = named[1], named[2]
+    try:
+        data, _ = await client.get("disks", disk, "volumes", place, "metadata")
+    except CdexpApiError as exc:
+        if exc.code != "locked":
+            raise
+        if inside:
+            raise ToolError(f"{place} is itself encrypted and locked: unlock {place} first") from None
+        return
+    if not inside:
+        raise ToolError(f"{place} is not locked. Where it is an APFS container or a ZFS pool, cdexp_volume_info on it "
+                        "lists its volumes, each unlocked by its own label")
+    if not any(isinstance(v, dict) and v.get("label") == volume for v in data.get("volumes") or []):
+        raise ToolError(f"there is no volume {volume!r}: cdexp_volume_info on {place} lists what is there")
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                                       open_world_hint=True))
 @cdexp_errors
@@ -14392,8 +14434,10 @@ async def cdexp_unlock(
         "encrypted zip, 7z or RAR archive), bek (a BitLocker .BEK file) or keyfile (a LUKS key file, or a ZFS "
         "dataset's raw or hex key file), both stored base64, image_password (an encrypted Apple disk image, a "
         "LUKS-encrypted qcow2 image, or an encrypted AFF4 container's password), or image_keyfile (the "
-        "certificate's private key such an image is encrypted to, stored base64). A volume found at an offset "
-        "(at:OFFSET) unlocks as BitLocker or LUKS only: an encrypted APFS or ZFS volume there is not opened as one"))],
+        "certificate's private key such an image is encrypted to, stored base64). At an offset, at:OFFSET itself "
+        "unlocks as BitLocker or LUKS only; an encrypted volume of the APFS container or ZFS pool there by its own "
+        "label (at:OFFSET:apfsN, at:OFFSET:zfsID), which cdexp_volume_info on at:OFFSET lists. A key given for one "
+        "label opens that one only, not the same place given with a SIZE"))],
     purpose: Purpose,
     secret_ref: SecretRef = "",
     secret_refs: SecretRefs = None,
@@ -14423,7 +14467,9 @@ async def cdexp_unlock(
         info, _ = await client.get("disks", disk)
         if _layout_skipped(info):
             raise ToolError(_disk_waiting_error(disk, info))
-        if not any(v.get("label") == volume for v in info.get("volumes", [])):
+        if volume.startswith("at:"):
+            await _at_volume_there(disk, volume)
+        elif not any(v.get("label") == volume for v in info.get("volumes", [])):
             raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     what = f"the disk image \"{disk}\"" if image else f"volume {volume} of disk \"{disk}\""
     if secret_refs:  # owner decision 2026-12-03: several passwords, approved together, sent as cdexp's passwords

@@ -8,6 +8,7 @@ import tarfile
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp import vault
 from conftest import CDEXP, CDEXP_PYTHON, FIXTURES
 from test_round26 import _features, _post
 
@@ -139,3 +140,123 @@ def test_systemd_journals_help_claims_no_more_than_cdexp():
                   "not the newest", "untrusted"):
         assert words in help_, words
     assert "systemd-journal" in srv.cdexp_run_analysis.__doc__ and "systemd-journal" not in srv.BASE_KINDS
+# -- APFS containers and ZFS pools at an offset (cdexp 9cc24047, feature volume-at-containers) --------------------------
+
+MIB = 1 << 20
+MAKE_PLACES = """
+import lzma, sys, tarfile
+from pathlib import Path
+from cdexp import cli
+from cdexp.disk import volumes
+fixtures, out = Path(sys.argv[1]), Path(sys.argv[2])
+(out / "tank2.img").write_bytes(lzma.open(fixtures / "zfs" / "tank2.img.xz").read())
+with lzma.open(fixtures / "apfs-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+    tar.extractall(out, filter="data")
+with open(out / "places.img", "wb") as image:
+    for name in ("tank2.img", "apfs-encrypted.sparseimage"):
+        disk = cli.open_any(str(out / name))
+        part = next(v for v in volumes(disk, detect=False) if v.holds)
+        at = (image.seek(0, 2) + (1 << 20)) >> 20 << 20
+        part.fh.seek(0)
+        image.truncate(at)
+        while chunk := part.fh.read(1 << 20):
+            image.seek(at) if not chunk.strip(b"\\0") else (image.seek(at), image.write(chunk))
+            at += len(chunk)
+        image.truncate(at)
+        print((at - part.size) if part.size else 0)
+        disk.close()
+"""
+
+
+@pytest.fixture(scope="module")
+def places(cdexp_env, tmp_path_factory) -> tuple[str, str]:
+    """A disk with no partition table: at:OFFSET of a ZFS pool, and of an encrypted Mac's APFS container."""
+    work = tmp_path_factory.mktemp("places")
+    made = subprocess.run([str(CDEXP_PYTHON), "-I", "-c", MAKE_PLACES, str(FIXTURES), str(work)], check=True,
+                          capture_output=True, text=True)
+    subprocess.run([str(CDEXP), "add", "places", str(work / "places.img")], env=cdexp_env, check=True,
+                   capture_output=True)
+    pool, mac = made.stdout.split()
+    return f"at:{pool}", f"at:{mac}"
+
+
+@pytest.fixture
+def asked(monkeypatch) -> list[str]:
+    secrets = {"op://Vault/cdexp-zfs/password": "cdexp-zfs-test",
+               "op://Vault/cdexp-mac/password": json.loads((FIXTURES / "apfs-encrypted.json").read_text())["password"]}
+    out: list[str] = []
+    monkeypatch.setenv(vault.PREFIX_ENV, "op://Vault/cdexp-")
+    monkeypatch.setattr(vault, "approve", lambda operation, ref, purpose: out.append(operation) or True)
+    monkeypatch.setattr(vault, "read", lambda ref: secrets[ref].encode())
+    return out
+
+
+async def test_volumes_at_an_offset_are_listed_unlocked_and_read_by_their_labels(call, places, asked):
+    pool, mac = places
+    for place, inside, secret in ((pool, ":zfs68", "zfs"), (mac, ":apfs1", "mac")):
+        rows = {v["label"]: v for v in (await call("cdexp_volume_info", disk="places", volume=place))["volumes"]}
+        assert rows[place + inside]["locked"] and not rows[place + inside]["indexed"]
+        with pytest.raises(Exception, match="cdexp_unlock"):
+            await call("cdexp_ls", disk="places", volume=place + inside)
+        done = await call("cdexp_unlock", disk="places", volume=place + inside, method="passphrase",
+                          secret_ref=f"op://Vault/cdexp-{secret}/password", purpose="read it")
+        assert done["unlocked"] and done["saved"] is False
+        await call("cdexp_index_volume", disk="places", volume=place + inside, wait_seconds=60)
+        listed = await call("cdexp_ls", disk="places", volume=place + inside)
+        assert "hello.txt" in {e["name"] for e in listed["entries"]}
+    assert len(asked) == 2 and all("volume at:" in operation for operation in asked)
+
+
+async def test_an_offset_label_that_names_nothing_to_unlock_shows_no_dialog(call, places, asked, monkeypatch):
+    pool, mac = places
+    for label, words in ((pool, "is not locked"), (pool + ":zfs9999", "there is no volume"),
+                         (mac + ":zfs68", "there is no volume"), (mac + ":apfs1@snap1", "unlocked with its volume"),
+                         ("at:5 (your Mac's FileVault)", "is named at:OFFSET")):
+        with pytest.raises(Exception, match=words):
+            await call("cdexp_unlock", disk="places", volume=label, method="passphrase",
+                       secret_ref="op://Vault/cdexp-zfs/password", purpose="test")
+    _features(monkeypatch, ["unlock-unsaved", "volume-metadata"])
+    with pytest.raises(Exception, match="volume-at-containers"):
+        await call("cdexp_unlock", disk="places", volume=pool + ":zfs68", method="passphrase",
+                   secret_ref="op://Vault/cdexp-zfs/password", purpose="test")
+    assert asked == []
+
+
+async def test_a_locked_place_is_unlocked_by_its_own_label_first(call, asked, monkeypatch):
+    posted = []
+
+    async def get(*segments, **_):
+        if segments[-1] == "metadata":
+            raise srv.CdexpApiError(423, "locked", "volume at:4096 is LUKS-encrypted")
+        return ([{"name": "d"}] if segments == ("disks",) else {"volumes": []}), None
+
+    async def post(*segments, **kwargs):
+        posted.append(segments)
+        return {"unlocked": True}
+    _features(monkeypatch, ["unlock-unsaved", "volume-metadata", "volume-at-containers"])
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    ask = {"disk": "d", "method": "passphrase", "secret_ref": "op://Vault/cdexp-zfs/password", "purpose": "test"}
+    with pytest.raises(Exception, match="unlock at:4096 first"):
+        await call("cdexp_unlock", volume="at:4096:apfs0", **ask)
+    assert asked == posted == []
+    await call("cdexp_unlock", volume="at:4096", **ask)
+    assert len(asked) == 1 and posted == [("disks", "d", "volumes", "at:4096", "unlock")]
+
+
+async def test_a_long_list_of_volumes_at_an_offset_is_cut_with_its_count(call, monkeypatch):
+    held = [{"label": f"at:0:zfs{n}"} for n in range(srv.AT_VOLUMES_SHOWN + 1)]
+
+    async def get(*segments, **_):
+        return {"volume": "at:0", "volumes": list(held)}, None
+    _features(monkeypatch, ["volume-metadata"])
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_volume_info", disk="d", volume="at:0")
+    assert (len(out["volumes"]), out["volumes_total"]) == (srv.AT_VOLUMES_SHOWN, len(held)) and out["volumes_note"]
+    held.pop()
+    assert "volumes_total" not in await call("cdexp_volume_info", disk="d", volume="at:0")
+
+
+async def test_the_volume_parameter_names_the_volumes_at_an_offset():
+    tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_ls")
+    assert '"at:OFFSET:apfs0"' in tool.input_schema["properties"]["volume"]["description"]

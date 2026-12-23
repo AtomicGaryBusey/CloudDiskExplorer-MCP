@@ -6070,3 +6070,8 @@ export roots) brought up to date.
   20 on the first page. listed false is told as cdexp tells it: why is not known. It is not a flag for that reason. A cost
   note where the disk is remote and there is no limit. Tests: tests/test_zgx_1223_batch2.py, one on a real job over a journal
   file cdexp's own maker writes.
+- **APFS and ZFS volumes at an offset (cdexp 9cc24047, feature volume-at-containers; ZGX, 2026-12-23):** the Volume parameter
+  names at:OFFSET:apfsN and at:OFFSET:zfsID, and cdexp_volume_info on at:OFFSET lists them (volumes, cut to 200 with
+  volumes_total). cdexp_unlock takes them, and at:OFFSET itself: it had refused every at: label, because it looked for the
+  label in the disk's own list, though its method text said at:OFFSET unlocks. A label is checked against what cdexp lists
+  there before any dialog. Tests: tests/test_zgx_1223_batch2.py, on cdexp's own encrypted ZFS and APFS fixtures.

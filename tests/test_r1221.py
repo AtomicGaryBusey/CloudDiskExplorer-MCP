@@ -974,7 +974,7 @@ async def test_unlocks_method_says_an_at_volume_is_bitlocker_or_luks_only():
     # engineering review D-817 (cdexp ddc132de): an at:OFFSET volume has no file-system tree, so no APFS or ZFS unlock
     tools = {t.name: t for t in await srv.mcp.list_tools()}
     method = tools["cdexp_unlock"].input_schema["properties"]["method"]["description"]
-    assert "at:OFFSET) unlocks as BitLocker or LUKS only" in method
+    assert "at:OFFSET itself unlocks as BitLocker or LUKS only" in method
 
 
 async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monkeypatch):
