@@ -240,6 +240,21 @@ async def test_an_offset_label_that_names_nothing_to_unlock_shows_no_dialog(call
     assert asked == []
 
 
+async def test_a_place_that_cannot_be_read_is_not_called_locked(call, asked, monkeypatch):
+    """Only cdexp's "locked" says a place is locked: another error is given as it is, and no dialog is shown."""
+    async def get(*segments, **_):
+        if segments[-1] == "metadata":
+            raise srv.CdexpApiError(502, "source_error", "the source did not answer")
+        return ([{"name": "d"}] if segments == ("disks",) else {"volumes": []}), None
+    _features(monkeypatch, ["unlock-unsaved", "volume-metadata", "volume-at-containers"])
+    monkeypatch.setattr(srv.client, "get", get)
+    for label in ("at:4096", "at:4096:apfs0"):
+        with pytest.raises(Exception, match="the source did not answer"):
+            await call("cdexp_unlock", disk="d", volume=label, method="passphrase",
+                       secret_ref="op://Vault/cdexp-zfs/password", purpose="test")
+    assert asked == []
+
+
 async def test_a_locked_place_is_unlocked_by_its_own_label_first(call, asked, monkeypatch):
     posted = []
 
