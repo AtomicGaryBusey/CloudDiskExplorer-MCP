@@ -28241,8 +28241,9 @@ _help_more("sqlite", (  # cdexp 22147afd
     "they are not); one may still be missed. SQLite writes over the types of such a row's first value or two, so it is "
     "read by the size of its freed space, and its note says so: a null there can mean that more than one reading fits, "
     "not NULL (the note gives them), and values are wrong where a later row took part of that space. Do not rest a "
-    "finding on one such row alone. A row on a page nothing uses now has its table told by its columns only, and may be "
-    "an index's entry. columns with values brings note."))
+    "finding on one such row alone. A row on a page that no table has now has its table told by its columns only: it may be "
+    "an index's entry, another table's row or part of a long value. From cdexp 5d8a47a9 the notes say which tables' "
+    "rows were not looked for, and how many partly overwritten rows are not listed. columns with values brings note."))
 _help_more("mail", (  # cdexp 66a77d68 (round r1225's ask)
     "With mail-mime-parts (cdexp 66a77d68+) mime_parts (mbox and .dbx; null for .pst and .ost, for rows only in "
     "Windows Search's index, and for a message whose text is not in the file, such as a newsgroup header never "

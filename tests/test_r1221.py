@@ -3955,5 +3955,5 @@ async def test_a_sqlite_pages_values_bring_the_note_that_says_what_is_uncertain(
 def test_sqlite_help_says_how_a_without_rowid_row_is_read():
     text = srv.ANALYSIS_HELP["sqlite"]
     for words in ("WITHOUT ROWID", "22147afd", "more than one reading fits, not NULL", "on one such row alone",
-                  "an index's entry"):
+                  "an index's entry, another table's row or part of a long value", "were not looked for", "not listed"):
         assert words in text, words

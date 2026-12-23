@@ -5860,3 +5860,5 @@ export roots) brought up to date.
   one reading fits, and only its note says so: a sqlite page asked for values now brings note (COLUMNS_WITH), and the help says how
   to read these rows. There is no feature name, so the help names the commit. Two tests. Not checked on real evidence: the
   databases cdexp's session looked at hold no such table.
+- **cdexp 5d8a47a9 adopted (2026-12-23):** sqlite's help says what a row on a page no table has now may be (an index's entry, another
+  table's row, part of a long value), and that the notes count what was not looked for or not listed. Text only.
