@@ -113,6 +113,11 @@ missing, 0 warnings; server restarted; server_info cdexp 07931d30 (dirty false) 
 commit cf67206, dirty false}, carving off, export root set; an export of an ext4 fixture's /etc, 2 of 2 files verified, SHA-384
 in the provenance equal to a fresh hash.
 
+Deployed: Windows 11 ARM64 (RTX, reported by its session, after its tier 2 and cdexp's own there): both tags good, both
+checkouts clean at them; doctor 20 ok, 2 missing (aws, OpenZFS), 0 warnings; server_info cdexp 07931d30 (dirty false) and
+mcp_server {tag mcp-stable-20261222d, commit cf67206, dirty false}, export root set, carving off; an export of a fixture's
+/$AttrDef, 1 of 1 file verified. All four machines run this pair.
+
 ### mcp-stable-20261222c: fe18a73 (named 2026-12-22, tag object 5aab380c)
 
 cdexp: `stable-20261222b` (22463b8ba5af829aa5267a102d6dc2b57d49f917, tag object 6144b772). Mind the names: this pair is
