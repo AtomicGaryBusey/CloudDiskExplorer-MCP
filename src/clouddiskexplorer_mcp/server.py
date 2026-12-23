@@ -29509,6 +29509,21 @@ _help_more("execution", (
     "sources also takes bam and recentfilecache (both read by default)."))
 _help_more("browser-history", (
     "kinds also takes host: Internet Explorer's day records of the sites visited, which are not visits."))
+_help_more("ext-deleted", (
+    "inode_in_use: the inode bitmap has the number taken now. extents_zeroed: the inode as it is now maps no block and "
+    "holds no inline data (ext3 and ext4 clear the map at deletion), so any data_runs come from the journal's copy."))
+_help_more("hashset", (
+    "clusters_in_use: of a deleted file's clusters, how many are in use again now, so the hash may be of a later file's "
+    "bytes (empty where that cannot be told)."))
+_help_more("mail", (
+    "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))
+_help_more("nonzero-map", (
+    "not_live_first_bytes: with live, what the first 16 not-live ranges of a run begin with, where known."))
+_help_more("recycle-bin", (
+    "record_file_deleted: the $I or INFO2 file the row was read from is itself deleted."))
+_help_more("prefetch", (
+    "executable_on_this_volume: false means the program ran from another volume (empty: not known), so no file here at "
+    "that path is it."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 

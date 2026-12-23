@@ -151,3 +151,11 @@ def test_every_accepted_source_and_kind_of_these_two_is_named():
         assert [v for v in values if v not in srv.ANALYSIS_HELP[kind].replace('":Host:"', "").split("kind are")[0]] == []
     assert "sources also takes bam and recentfilecache" in srv.ANALYSIS_HELP["execution"]
     assert "kinds also takes host" in srv.ANALYSIS_HELP["browser-history"]
+
+
+@pytest.mark.parametrize("kind, column", [
+    ("ext-deleted", "inode_in_use"), ("ext-deleted", "extents_zeroed"), ("hashset", "clusters_in_use"),
+    ("mail", "filled_from_index"), ("nonzero-map", "not_live_first_bytes"), ("recycle-bin", "record_file_deleted"),
+    ("prefetch", "executable_on_this_volume")])
+def test_a_column_that_changes_how_a_row_reads_is_explained(kind, column):
+    assert f"{column}:" in srv.ANALYSIS_HELP[kind]
