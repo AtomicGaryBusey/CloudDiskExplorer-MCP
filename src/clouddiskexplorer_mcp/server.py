@@ -6969,6 +6969,8 @@ async def _listed_join(job: dict[str, Any]) -> dict[str, Any]:
     if not names or job.get("status") != "done":
         return {}
     job_id = str(job.get("id"))
+    if kind == "ext-deleted" and job_id in _runs and not _ext_whole(_runs[job_id][3]):
+        return {}  # hunt 4, item 3: it can have left these inodes out; the names wait for a whole run
     if kind == "ext-deleted":
         out, at = await _ext_slack_joined(job_id, [{"ext_recovery": {"inode": n}} for n in names]), "ext_deleted_rows"
     else:
@@ -7116,12 +7118,29 @@ EXT_SLACK_RUN_WHY = ("deleted names shown here have their inode's size, times an
                      "parent_dir this folder")
 
 
+# Hunt 4, item 3 (2026-12-23): both pointers below took the newest ext-deleted job whatever its options, so a job
+# filtered to other names or times was given as the place to look, and its 0 rows read as "no such deleted file".
+EXT_WHOLE_BUT = frozenset({"hash", "journal_volume"})  # ext-deleted's options that leave no inode and no name out
+
+
+def _ext_whole(options: dict[str, Any] | None) -> bool:
+    """Whether an ext-deleted run of this server with these options lists every inode, with each name it knows for it:
+    every option but EXT_WHOLE_BUT at its default. Options not known: no."""
+    return options is not None and all(k in EXT_WHOLE_BUT or _at_default("ext-deleted", k, v)
+                                       for k, v in options.items())
+
+
+def _ext_whole_ran(disk: Any, volume: Any) -> bool:
+    """Whether this server started such a run on this disk and volume, from its memory alone (no request)."""
+    return any(run[:3] == (disk, volume, "ext-deleted") and _ext_whole(run[3]) for run in _runs.values())
+
+
 async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
     if not any(_ext_slack_other(r) for r in rows):
         return {}
     inodes = _ext_inodes(rows)
-    if not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
-        # this server's memory first: no request unless one ran here; none did, so the run itself
+    if not _ext_whole_ran(disk, volume):
+        # this server's memory first: no request unless a whole one ran here; none did, so the run itself
         _remember_listed(disk, volume, "ext-deleted", inodes)
         return {"ext_deleted_call": {"tool": "cdexp_run_analysis", "arguments": {
             "disk": disk, "volume": volume, "kind": "ext-deleted", "options": {}}, "why": EXT_SLACK_RUN_WHY}}
@@ -7129,7 +7148,7 @@ async def _ext_slack_pointer(disk: str, volume: str, path: str, rows: list[Any])
         runs = await _runs_known()
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
-    mine = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted")]
+    mine = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted") and _ext_whole(r[4])]
     done = [r for r in mine if r[5] == "done"] or [r for r in mine if r[5] == "running"]
     if not done:
         return {}
@@ -7192,13 +7211,13 @@ async def _ext_deleted_names(disk: str, volume: str, pattern: str) -> dict[str, 
         return {}
     # This server's own memory first, with no request: a find that parses nothing reads no job list and no metadata
     # (backlog item 56). ext-deleted runs only on ext, so a run of it says what the file system is.
-    if not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
+    if not _ext_whole_ran(disk, volume):
         return {}
     try:
         runs = await _runs_known()
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
-    done = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted") and r[5] == "done"]
+    done = [r for r in runs if r[1:4] == (disk, volume, "ext-deleted") and r[5] == "done" and _ext_whole(r[4])]
     if not done:
         return {}
     job_id = done[-1][0]
@@ -7382,9 +7401,8 @@ async def cdexp_find(
                                   else NO_DELETED_ZFS_NOTE if fs_type == "zfs" and ZFS_TXG_FEATURE in features
                                   else NO_DELETED_NOTE)
         # Round r1216, item 14 (Linux r3: the note named ext-deleted, which the run then had to build): where no
-        # ext-deleted run of this server is on this volume, the call itself (a run's rows are read below instead).
-        if fs_type == "ext" and "ext-deleted" in features and \
-                not any(run[:3] == (disk, volume, "ext-deleted") for run in _runs.values()):
+        # whole ext-deleted run of this server is on this volume, the call itself (a run's rows are read below instead).
+        if fs_type == "ext" and "ext-deleted" in features and not _ext_whole_ran(disk, volume):
             result["ext_deleted_call"] = {"tool": "cdexp_run_analysis", "arguments": {
                 "disk": disk, "volume": volume, "kind": "ext-deleted", "options": {}}, "why": EXT_FIND_RUN_WHY}
     elif not rows and deleted == "only" and await _fs_type(disk, volume) == "ntfs":

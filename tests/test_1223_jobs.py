@@ -178,3 +178,77 @@ async def test_clear_jobs_keeps_an_unread_run_a_narrow_one_did_not_cover(call, k
     if kept:
         with pytest.raises(Exception, match="unread|not read|nothing has read"):
             await call("cdexp_clear_jobs")
+
+
+# -- 3: only a whole ext-deleted job is pointed at ----------------------------------------------------------------------
+
+SHARED = {"path": "/tmp/a.s", "deleted": True, "ref": 7,
+          "ext_recovery": {"inode": 7, "inode_names": 2, "inode_fields": {"size": 0}}}
+FILTERS = [{"name": ["*.jpg"]}, {"exclude": ["/x*"]}, {"after": "2030-01-01T00:00:00Z"}, {"before": "2001-01-01T00:00:00Z"},
+           {"uid": [0]}, {"uid": 0}, {"earlier_files": False}]
+WHOLE = [{}, {"hash": False}, {"journal_volume": "3"}, {"name": [], "earlier_files": True}]
+
+
+def _ext_runs(monkeypatch, *runs):
+    for n, (options, _) in enumerate(runs, 1):
+        srv._remember_run(f"1-{n}", "ntfs", "0", "ext-deleted", options)
+
+    async def known():
+        return [(f"1-{n}", "ntfs", "0", "ext-deleted", options, status) for n, (options, status) in enumerate(runs, 1)]
+
+    async def rows(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(srv, "_runs_known", known)
+    monkeypatch.setattr(srv, "_joined_rows", rows)
+
+
+async def _find_deleted(call, monkeypatch):
+    async def select(*_a, **_k):
+        return [], False, True
+
+    async def fs_type(*_a, **_k):
+        return "ext"
+
+    async def unread(*_a, **_k):
+        return False
+
+    async def features():
+        return ["ext-deleted"]
+
+    for name, fn in [("_select", select), ("_fs_type", fs_type), ("_not_read", unread), ("_features", features)]:
+        monkeypatch.setattr(srv, name, fn)
+    return await call("cdexp_find", disk="ntfs", volume="0", pattern="secret*.doc", deleted="only")
+
+
+@pytest.mark.parametrize("options", FILTERS)
+async def test_a_filtered_ext_deleted_job_is_no_place_to_look(call, monkeypatch, options):
+    _ext_runs(monkeypatch, (options, "done"))
+    ls = await srv._ext_slack_pointer("ntfs", "0", "/tmp", [SHARED])
+    assert "read_instead" not in ls and ls["ext_deleted_call"]["arguments"]["options"] == {}
+    find = await _find_deleted(call, monkeypatch)
+    assert "read_instead" not in find and find["ext_deleted_call"]["arguments"]["options"] == {}
+
+
+@pytest.mark.parametrize("options", WHOLE)
+async def test_a_whole_ext_deleted_job_is_pointed_at_past_a_later_filtered_one(call, monkeypatch, options):
+    _ext_runs(monkeypatch, (options, "done"), ({"name": ["*.jpg"]}, "done"))
+    ls = await srv._ext_slack_pointer("ntfs", "0", "/tmp", [SHARED])
+    assert ls["read_instead"]["arguments"]["job_id"] == "1-1" and "ext_deleted_call" not in ls
+    find = await _find_deleted(call, monkeypatch)
+    assert find["read_instead"]["arguments"]["job_id"] == "1-1" and "ext_deleted_call" not in find
+
+
+async def test_the_names_listed_before_wait_for_a_whole_job(monkeypatch):
+    kept = {(srv.client.server.generation, "ntfs", "0", "ext-deleted"): [7]}
+    monkeypatch.setattr(srv, "_listed_deleted", kept)
+
+    async def joined(job_id, _rows):
+        return {"ext_deleted_rows": {"7": [{}]}, "ext_deleted_rows_note": "n"}
+
+    monkeypatch.setattr(srv, "_ext_slack_joined", joined)
+    srv._remember_run("1-1", "ntfs", "0", "ext-deleted", {"name": ["*.jpg"]})
+    srv._remember_run("1-2", "ntfs", "0", "ext-deleted", {})
+    job = {"analysis": "ext-deleted", "status": "done", "disk": "ntfs", "volume": "0"}
+    assert await srv._listed_join({**job, "id": "1-1"}) == {} and kept
+    assert "ext_deleted_rows" in await srv._listed_join({**job, "id": "1-2"}) and not kept
