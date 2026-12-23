@@ -101,6 +101,9 @@ def _columns(kind: str) -> set[str]:
     own = {"zipscan": ["zipscan.COLUMNS"], "crypto-inventory": ["cryptoinv.COLUMNS"],
            "check-volume": ["ops.FINDING_COLUMNS"], "check-times": ["ops.FINDING_COLUMNS"],
            "check-archive": ["ops.ARCHIVE_COLUMNS"]}
+    if kind == "check-disk":  # no table: its rows' keys are written in the function that makes them
+        return next(_strings(n) for n in _tree("cdexp/analyses/checks.py").body
+                    if isinstance(n, ast.FunctionDef) and n.name == "run_check_disk")
     if kind in NO_TABLE:
         return set()
     names = own.get(kind) or [f"ops.{t}_COLUMNS" for t in TABLES.get(kind, [kind.upper().replace("-", "_")])]

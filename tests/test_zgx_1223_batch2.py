@@ -17,6 +17,19 @@ from clouddiskexplorer_mcp import vault
 from conftest import CDEXP, CDEXP_PYTHON, FIXTURES, ZIP_BYTES
 from test_round26 import _features, _post
 
+
+@pytest.fixture(scope="module", autouse=True)
+def _forget_added_disks(cdexp_env):
+    """The names saved here are removed at the end: other files' tests list the disks of the shared test config."""
+    yield
+    for name in MADE:  # one a deselected test never added is simply not there
+        subprocess.run([str(CDEXP), "remove", name], env=cdexp_env, capture_output=True)
+
+
+MADE = ("journal", "places", "nozip", "withzip", "gptwhole", "gptdamaged", "orphans", "fills", "disc", "qcowok", "qcowbad",
+        "split", "vhdwhole", "vhdcut")
+
+
 # -- kind systemd-journal (cdexp 01190ed1, feature systemd-journal from 663d85e5) --------------------------------------
 
 JOURNAL = "/var/log/journal/" + "22" * 16 + "/system.journal"

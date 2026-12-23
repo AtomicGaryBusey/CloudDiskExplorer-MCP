@@ -8718,7 +8718,8 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                      room: int) -> dict[str, int]:
     """Put `recovered` (and recovered_more) on each match, in offset order, until one does not fit `room`; the rest
     are counted in `left`. Run in a thread: up to 50,000 rows of up to 4096 runs each."""
-    extents, counts = [], {"unplaced": 0, "no_geometry": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0, "partial": 0,
+    extents, counts = [], {"unplaced": 0, "no_geometry": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0,
+                           "partial": 0,
                            "left": 0, "unread": 0}
     whole: set[int] = set()  # rows whose place in the file is known: a data_map, or runs that are the whole file
     by_row: dict[int, int] = place.setdefault("by_row", {})  # row index -> matches its data covers (every match)
@@ -9144,7 +9145,7 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         out["rows_without_runs"], out["rows_without_runs_note"] = placed["unplaced"], RECOVERED_NO_RUNS_NOTE
     elif placed["unplaced"]:
         out["rows_without_data"] = placed["unplaced"]  # no data_runs, nor data_offset and size: a file with no data
-    if placed["no_geometry"]:
+    if placed.get("no_geometry"):
         out["rows_of_no_known_geometry"], out["no_known_geometry_note"] = placed["no_geometry"], RECOVERED_NO_GEOMETRY_NOTE
     if placed["directories"]:
         out["directories_not_placed"], out["directories_note"] = placed["directories"], RECOVERED_DIRS_NOTE
@@ -29354,5 +29355,5 @@ _help_more("check-disk", (
 _help_more("owner", (
     "From cdexp 58fd313b, a long sentence that three or more rows' notes share is whole in the first of them, followed by "
     "its number [N], and later rows say \"(same as [N] above: ...)\": summary.notes on the job's first "
-    "page has each [N] whole too. A note's \"shared: this byte is in the data of more than one live entry\" names them: names of one file (hard links), clones "
-    "that share blocks, or cross-linked files, and it does not say which."))
+    "page has each [N] whole too. A note's \"shared: this byte is in the data of more than one live entry\" names "
+    "them: names of one file (hard links), clones that share blocks, or cross-linked files, and it does not say which."))
