@@ -2,6 +2,7 @@
 a find points at, a diff's sides, its hash estimate, runs of a disk that was closed, and options that are true or false."""
 from __future__ import annotations
 
+import re
 import struct
 import subprocess
 import uuid
@@ -366,3 +367,105 @@ async def test_sides_not_known_yet_name_no_a_or_b(dated, call, monkeypatch):
                      options={"other_disk": "eold", "other_volume": "0", "older_first": "likely"})
     assert out["sides"] == {"meaning": srv.SIDES_UNDECIDED.format(first="enew / 0", second="eold / 0")}
     assert list(out["index_warning"]) == ["enew / 0"]
+
+
+# -- 5: a hashed diff's estimate is an upper bound -----------------------------------------------------------------------
+
+GIB = 1 << 30
+HASHED = {"hash": True, "other_disk": "b", "other_volume": "1"}
+
+
+def _gate(monkeypatch, whole, total, largest, off=0, root="/", short=False, images=None):
+    async def size(_d, _v):
+        return whole
+
+    async def compared_from(_d, _v, _g=None):
+        return root
+
+    async def declared(feature):
+        return feature in (srv.DIFF_ROOT_BYTES, srv.DIFF_HASH_MAX_FEATURE) \
+            or (images is not None and feature == srv.DIFF_ROOT_IMAGES)
+
+    async def answer(_d, _v, _g, _r):
+        return {"root": root, "bytes": total, "largest": [{"path": p, "size": n} for p, n in largest]}
+
+    async def is_short(_a):
+        return short
+
+    async def place(_d):
+        return "remote"
+
+    async def excluded(*_a, **_k):
+        return off
+
+    async def sized(*_a, **_k):
+        return (1, images, 0)
+
+    for name, fn in [("_volume_size", size), ("_tm_root", compared_from), ("_declared", declared),
+                     ("_root_answer", answer), ("_root_short", is_short), ("_disk_place", place),
+                     ("_excluded_bytes", excluded), ("_images_sized", sized), ("_pace", lambda *_a: None)]:
+        monkeypatch.setattr(srv, name, fn)
+
+
+def _come_to(text):
+    a, b = re.search(r"come to (\d+) and (\d+) bytes", text).groups()
+    assert a == b
+    return int(a)
+
+
+@pytest.mark.parametrize("path, exclude, root", [("/VMs/a.vmdk", "/vms/*", "/"), ("/B/VMs/a.vmdk", "/VMs/*", "/B"),
+                                                 ("/B/VMs/a.vmdk", "/VMs/*", "/B/")])
+async def test_an_excluded_file_over_the_cap_is_taken_off_once(monkeypatch, path, exclude, root):
+    _gate(monkeypatch, 40 * GIB, 20 * GIB, [(path, 8 * GIB)], off=8 * GIB, root=root)
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "exclude": [exclude], "hash_max_size": GIB})
+    assert _come_to(text) == 12 * GIB
+    assert '"path"' not in text  # and it is not named again as a file to leave out
+    assert '"path"' not in await srv._diff_hash_refusal("a", "1", {**HASHED, "exclude": [exclude]})
+    # a file the excludes do not match is still taken off for its size
+    _gate(monkeypatch, 40 * GIB, 20 * GIB, [(path, 8 * GIB)], root=root)
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "exclude": ["/other/*"], "hash_max_size": GIB})
+    assert _come_to(text) == 12 * GIB
+
+
+async def test_one_file_under_many_names_comes_off_the_sum_of_names(monkeypatch):
+    # 30 GiB volume: a 5 GiB file under 5 names and 20 GiB of small files; by name 45 GiB, cut to the volume's 30.
+    links = [(f"/snap/{i}/db", 5 * GIB) for i in range(5)]
+    _gate(monkeypatch, 30 * GIB, 45 * GIB, links)
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "hash_max_size": GIB})
+    assert _come_to(text) == 20 * GIB
+    assert "is more than the volume holds" not in text and '"path"' not in text
+    _gate(monkeypatch, 30 * GIB, 65 * GIB, links)  # 40 GiB of other names: still more than the volume holds
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "hash_max_size": GIB})
+    assert _come_to(text) == 30 * GIB and "is more than the volume holds" in text
+
+
+async def test_a_side_sized_by_its_volume_has_nothing_taken_off(monkeypatch):
+    _gate(monkeypatch, 30 * GIB, 45 * GIB, [("/db", 25 * GIB)], short=True)
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "hash_max_size": GIB})
+    assert _come_to(text) == 30 * GIB
+    text = await srv._diff_hash_refusal("a", "1", HASHED)
+    assert text.count("come to about 60.0 GiB") == 1 and "): about 60.0 GiB" in text  # the words for exclude and the cap
+
+
+async def test_the_words_for_the_largest_files_use_the_sum_of_names(monkeypatch):
+    links = [(f"/snap/{i}/db", 7 * GIB) for i in range(5)]
+    _gate(monkeypatch, 30 * GIB, 55 * GIB, links)
+    text = await srv._diff_hash_refusal("a", "1", HASHED)
+    assert _come_to(text) == 30 * GIB
+    assert "come to about 40.0 GiB" in text and "): about 40.0 GiB" in text  # 55 - 35 a side, not 30 - 30
+
+
+async def test_the_words_for_the_files_under_the_cap_start_from_what_it_left(monkeypatch):
+    _gate(monkeypatch, 60 * GIB, 40 * GIB, [("/big", 12 * GIB), ("/less", 8 * GIB)])
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "hash_max_size": 10 * GIB})
+    assert _come_to(text) == 28 * GIB and "come to about 40.0 GiB" in text  # 40 - 12 - 8 a side
+    assert '"/less"' in text and '"/big"' not in text
+
+
+async def test_images_contents_stay_counted_beside_the_cap(monkeypatch):
+    _gate(monkeypatch, 40 * GIB, 20 * GIB, [("/vm.vhd", 8 * GIB), ("/x", 6 * GIB)], images=30 * GIB)
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "into_images": True, "hash_max_size": 7 * GIB})
+    assert _come_to(text) == 42 * GIB
+    _gate(monkeypatch, 40 * GIB, 20 * GIB, [("/vm.vhd", 11 * GIB)], images=30 * GIB)
+    text = await srv._diff_hash_refusal("a", "1", {**HASHED, "into_images": True})
+    assert "come to about 78.0 GiB" in text

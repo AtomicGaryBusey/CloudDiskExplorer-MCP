@@ -18173,13 +18173,22 @@ def _largest_files(answer: Any) -> list[dict[str, Any]]:
     return out[:5]
 
 
+def _side_less(size: float, total: float | None, off: float) -> float:
+    """A side's estimate less `off`, the bytes of files that are not read. Hunt 4, item 5 (2026-12-23): off comes from
+    `total`, the sum of the sizes that those files are part of, never from a size cut to what the volume holds (total
+    can count one file under many names, and off then counts it as often); with no such sum, nothing is taken off."""
+    return size if total is None else min(size, max(0, total - off))
+
+
 def _largest_words(largest: list[list[dict[str, Any]]], sizes: list[float], rates: list[float],
-                   roots: list[str | None], cap_offered: bool = False) -> str:
+                   roots: list[str | None], cap_offered: bool = False,
+                   totals: list[float | None] | None = None) -> str:
     """DIFF_LARGEST_WORDS for the files that are DIFF_LARGE_SHARE or more of their side; "" where none is. Security
     review of ff981f7: each gives `exclude`, its path as diff matches it (below its side's root), and a file whose path
     holds * or ? (wildcards to cdexp's exclude, which would leave out other files too) or lies outside the root is
-    left out, its bytes still counted."""
-    files, left = [], list(sizes)
+    left out, its bytes still counted. totals: _side_less's, where a side's size is not the sum its files are part of."""
+    totals = list(sizes) if totals is None else totals
+    files, off = [], [0] * len(sizes)
     for i, side in enumerate(largest[:2]):
         root = roots[i] if i < len(roots) else None
         for item in side:
@@ -18192,9 +18201,10 @@ def _largest_words(largest: list[list[dict[str, Any]]], sizes: list[float], rate
             if sizes[i] and item["size"] >= DIFF_LARGE_SHARE * sizes[i]:
                 files.append({"side": "AB"[i], "path": _visible(path), "exclude": _visible(exclude),
                               "size": item["size"]})
-                left[i] = max(0, left[i] - item["size"])
+                off[i] += item["size"]
     if not files:
         return ""
+    left = [_side_less(*side) for side in zip(sizes, totals, off)]
     seconds = sum(size / rate for size, rate in zip(left, rates))
     words = DIFF_LARGEST_WORDS.format(files=json.dumps(files, ensure_ascii=True), gib=sum(left) / (1 << 30),
                                       when=_minutes(seconds / 60))
@@ -18202,11 +18212,8 @@ def _largest_words(largest: list[list[dict[str, Any]]], sizes: list[float], rate
         big = [(i, item["size"]) for i, side in enumerate(largest[:2]) for item in side
                if sizes[i] and item["size"] >= DIFF_LARGE_SHARE * sizes[i]]
         cap = min(size for _, size in big) - 1
-        under = list(sizes)
-        for i, side in enumerate(largest[:2]):
-            for item in side:
-                if item["size"] > cap:
-                    under[i] = max(0, under[i] - item["size"])
+        over = [sum(item["size"] for item in side if item["size"] > cap) for side in largest]
+        under = [_side_less(*side) for side in zip(sizes, totals, over)]
         if cap >= 1:
             words += DIFF_CAP_WORDS.format(cap=cap, gib=sum(under) / (1 << 30),
                                            when=_minutes(sum(s / r for s, r in zip(under, rates)) / 60))
@@ -18327,8 +18334,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     gones: list[int | None] = []
     shorts: list[bool] = []
     capped: list[bool] = []
+    totals: list[int | None] = []  # cdexp's sum of a side's files' sizes, less those excluded, where that sizes it
     for (d, v), root, g, whole in zip(sides, roots, given, sizes):
-        off, gone, short, cap, big = 0, None, False, False, []
+        off, gone, short, cap, big, total = 0, None, False, False, [], None
         if root is None or (root == "/" and not by_route):
             folder = None
         elif by_route:
@@ -18336,7 +18344,10 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             # diff-root's total for root "/", passed as such (with no root, a Time Machine volume answers for its
             # backup folder), as a folder is; short or not given, by the volume's size, as before.
             answer = await _root_answer(d, v, "/" if root == "/" else g, root)
-            big = _largest_files(answer)
+            # Hunt 4, item 5: a file the excludes leave out is off the side already: never taken off again for its size.
+            tests = [_exclude_test(x) for x in excludes]
+            head = len(root.rstrip("/"))
+            big = [f for f in _largest_files(answer) if not any(leaves_out(f["path"][head:]) for leaves_out in tests)]
             short = answer is not None and await _root_short(answer)  # backlog item 49: the whole volume, not short
             if root == "/" and answer is not None and _taken_off(answer.get("bytes")) is None:
                 short = False  # no total at all for the whole volume: its size, as an older cdexp's, said nothing of
@@ -18347,6 +18358,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             if folder is not None and with_deleted:
                 gone = _taken_off(answer.get("deleted_bytes"))
                 folder += gone or 0
+            total = folder
             if root == "/" and folder is not None and folder > whole:
                 # Backlog item 58: cdexp's total counts a hard-linked file once per name, so it can be more than the
                 # volume holds; a whole volume is read once at most (the volume's size, as without the total).
@@ -18359,6 +18371,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
         gones.append(gone)
         shorts.append(short)
         capped.append(cap)
+        totals.append(total)
     no_tables: list[list[bool]] = [[], []]  # backlog item 81 (b): the sides whose finds met extents_not_built
     fat_doubts: list[list[bool]] = [[], []]  # backlog item 88: the sides whose metadata says a stale FAT is read
     left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")), no_table=met,
@@ -18371,8 +18384,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     if isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1:
         # cdexp 49af5d50: files over the cap are not read. The listed largest files over it come off their side; the
         # files over it that are not listed stay counted, so the estimate is still an upper bound.
-        sizes = [max(0, size - sum(item["size"] for item in side if item["size"] > cap))
-                 for size, side in zip(sizes, largest)]
+        over = [sum(item["size"] for item in side if item["size"] > cap) for side in largest]
+        wholes, sizes = sizes, [_side_less(*side) for side in zip(sizes, totals, over)]
+        totals = [None if total is None else max(0, total - off) for total, off in zip(totals, over)]
+        capped = [was and size == whole for was, size, whole in zip(capped, sizes, wholes)]  # (what _side_sized says)
+        largest = [[item for item in side if item["size"] <= cap] for side in largest]
     image_words, blind = "", False
     if into:  # round r1212, item 17: each side's images' contents, which into_images hashes too
         for i, ((d, v), root, g) in enumerate(zip(sides, roots, given)):
@@ -18383,6 +18399,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
                 continue
             count, logical, unsized = sized
             sizes[i] += logical
+            totals[i] = None if totals[i] is None else totals[i] + logical
             if logical:
                 image_words += DIFF_IMAGES_WORDS.format(side=side, count=count, logical=logical)
             if unsized:
@@ -18421,7 +18438,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + folders
             + image_words + DIFF_HASH_SUGGEST
-            + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE)) + ". To hash them anyway")
+            + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
 # Backlog 2026-11-12, item 7 (cdexp 98b38d4, lnk all): every .lnk on the volume, live and deleted, each read alone (at
