@@ -46,7 +46,7 @@ def _two_files(monkeypatch, slow_second=True):
     async def post(*segments, body=None):
         return {"ticket": "t"}
 
-    async def chunks(_segments, _ticket):
+    async def chunks(_segments, _ticket, **_):
         if chunks.n == 0:  # file 0: small and quick
             chunks.n += 1
             await asyncio.sleep(0.05)
@@ -311,7 +311,7 @@ async def test_the_files_probe_skips_a_known_bad_file(monkeypatch, code, measure
             raise CdexpApiError(409, code, "refused")
         return {"ticket": "t"}
 
-    async def chunks(_segments, _ticket):
+    async def chunks(_segments, _ticket, **_):
         yield b"x" * 1000
 
     monkeypatch.setattr(srv.client, "post", post)

@@ -253,7 +253,7 @@ def _files_route(monkeypatch, fail):
             raise fail
         return {"ticket": "t"}
 
-    async def chunks(_segments, _ticket):
+    async def chunks(_segments, _ticket, **_):
         await asyncio.sleep(30)
         yield b""  # pragma: no cover
 
@@ -290,7 +290,7 @@ async def test_a_files_probe_with_a_file_read_whole_keeps_its_pace_while_the_sou
     async def post(*segments, body=None):
         return {"ticket": "t"}
 
-    async def chunks(_segments, _ticket):
+    async def chunks(_segments, _ticket, **_):
         sent.append(1)
         if len(sent) > 1:
             await asyncio.sleep(30)

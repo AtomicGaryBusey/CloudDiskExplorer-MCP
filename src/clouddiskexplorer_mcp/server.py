@@ -7574,7 +7574,7 @@ LINK_CUT_SAID = "link_cut: cdexp says the target is longer than the 4,000 charac
 RECOVERY_FEATURE = "deleted-clusters-in-use"
 RECOVERY_VALUE = re.compile(r"([0-9]{1,15}) ([0-9]{1,15})")
 RECOVERY_NOTE = ("recovery: this is a deleted file, read from the clusters it had. in_use_now counts those that another file "
-                 "uses now: what is read there, and any hash over it, is that file's, never this one's. 0: all are free now, so "
+                 "uses now: what is read there, with any hash over it or match in it, is that file's, never this one's. 0: all are free now, so "
                  "the contents are most likely still its own, not proven: a cluster can have been used again and freed. null: "
                  "not known. Say so with anything you report from its contents")
 
@@ -9570,8 +9570,8 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
                          max_matches: int, scan_max_bytes: int, count_only: bool = False, distinct: bool = False,
                          groups: bool = False, watch: _Watch | None = None,
                          deadline: float | None = None, retry_by: float | None = None,
-                         raise_codes: frozenset[str] = frozenset(), flow_by: float | None = None
-                         ) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
+                         raise_codes: frozenset[str] = frozenset(), flow_by: float | None = None,
+                         told: dict[str, str] | None = None) -> tuple[int, bool, str | None, list[dict[str, Any]], dict[str, Any]]:
     """Search one file's download (body: the download-ticket request) as a stream: bytes scanned, whether the end
     was reached, why the search stopped early (max_matches, scan_max_bytes, or None), the matches, and more:
     `utf16` (the file's start looks like UTF-16LE text), and with count_only the Searcher (its counts, and with
@@ -9593,7 +9593,10 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
     more["read_end_unknown"], never the file's end.
 
     Backlog item 48: `flow_by` (cdexp_search_files' deadline) ends a scan that keeps flowing past it, between chunks,
-    as max_seconds does (stopped "max_seconds", only what was decided before it)."""
+    as max_seconds does (stopped "max_seconds", only what was decided before it).
+
+    `told` is filled with the download's headers (a deleted file's recovery)."""
+    heard: dict[str, Any] = {"headers": told} if told is not None else {}
     post = client.post("disks", disk, "volumes", volume, "download-ticket", body=body)
     if deadline is None:
         ticket = _ticket(await post)
@@ -9633,15 +9636,16 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
         watch.deadline, watch.moved = deadline, lambda: fed > 0
     cuts: dict[str, Any] = {}
     if deadline is None and retry_by is None:
-        chunks = client.chunks(("disks", disk, "volumes", volume, "download"), ticket)
+        chunks = client.chunks(("disks", disk, "volumes", volume, "download"), ticket, **heard)
     else:
         async def resumable() -> bool:  # asked only once a download is cut
             return not body.get("variant") and await _declared(DOWNLOAD_RANGE_FEATURE)
 
-        chunks = (_download_resumed(disk, volume, body, ticket, deadline, cuts, resumable) if deadline is not None
+        chunks = (_download_resumed(disk, volume, body, ticket, deadline, cuts, resumable, **heard)
+                  if deadline is not None
                   else _download_resumed(disk, volume, body, ticket, retry_by, cuts, resumable,
                                          codes=("read_failed",), raise_cut="unresumable",
-                                         final=raise_codes))
+                                         final=raise_codes, **heard))
     try:
         scanned, reached_end, why = await _scan(chunks if watch is None else _watched(chunks, watch), work,
                                                 scan_max_bytes, stop, on_cancel=lambda: _close_matcher(searcher))
@@ -9766,13 +9770,16 @@ async def cdexp_search_file(
         body["deleted"] = True
     # Backlog item 19: bounded by max_seconds from here, the ticket's POST and each wait for a chunk too (_watched).
     watch = _Watch(disk)
+    told: dict[str, str] = {}
     scanned, reached_end, stopped, matches, more = await _search_stream(
         disk, volume, body, patterns, context, max_matches, scan_max_bytes, count_only, distinct, groups,
-        watch=watch, deadline=time.monotonic() + max_seconds)
+        watch=watch, deadline=time.monotonic() + max_seconds, **({"told": told} if await _declared(RECOVERY_FEATURE) else {}))
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": path, "encodings": encodings,
                               "scanned_bytes": scanned, "reached_end": reached_end, "stopped": stopped,
                               **await _text_logs_note([path]), **_latin1_note(pattern, encodings),
                               **_escape_pattern_note(pattern, regex)}
+    if recovery := _recovery(told):
+        result.update(recovery, recovery_note=RECOVERY_NOTE)
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
         result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
     if more.get("read_retries"):
@@ -11002,6 +11009,7 @@ async def cdexp_search_files(
     # Backlog (2026-11-12), stalls: a file whose read waits STALL_SECONDS or more for one chunk once max_seconds has
     # passed stops the run there; that file is not counted, and is read again from next_offset.
     watch = _Watch(disk, deadline)
+    recovers = await _declared(RECOVERY_FEATURE)
 
     def result(stop: str | None) -> dict[str, Any]:
         """The result so far, with its notes as they would read if the run stopped for `stop`."""
@@ -11029,6 +11037,8 @@ async def cdexp_search_files(
                          "or lower context")
         if utf16_unmatched:
             notes.append(REGEX_UTF16_FILES_NOTE)
+        if any("recovery" in f for f in files):
+            notes.append(RECOVERY_NOTE)
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
@@ -11089,12 +11099,14 @@ async def cdexp_search_files(
             if row.get("ref") is not None:
                 body["ref"] = row["ref"]  # the entry find listed, not another that shares its path
             cap, room = min(scan_max_bytes, left), min(max_matches, max_total_matches - total_matches)
+            told: dict[str, str] = {}  # asked for a deleted file only: a live one has no recovery
             try:
                 # Backlog item 42: a file cut off after bytes is read on from the cut until the run's own time is up
                 # (retry_by); cdexp itself gone or waiting still stops the run, as before.
                 read, reached_end, why, matches, more = await _search_stream(
                     disk, volume, body, patterns, context, room, cap, watch=watch, retry_by=deadline,
-                    raise_codes=FATAL | {SOURCE_WAITING}, flow_by=deadline)
+                    raise_codes=FATAL | {SOURCE_WAITING}, flow_by=deadline,
+                    **({"told": told} if recovers and row.get("deleted") else {}))
             except _StallStop:
                 stopped, next_offset = "max_seconds", index
                 break
@@ -11129,7 +11141,7 @@ async def cdexp_search_files(
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 if matches or why:
                     item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
-                                  "matches": matches}, files
+                                  **_recovery(told), "matches": matches}, files
                     if why == "read_error":  # cdexp's code only: its message can name the source
                         item["read_error"] = (more["read_error"] if re.fullmatch(r"[a-z_]{1,32}",
                                                                                  str(more.get("read_error")))
@@ -18893,6 +18905,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
         "bytes": int(row["size"]) if (row.get("size") or "").isdigit() else row.get("size"),
         "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))},
         "check": await asyncio.to_thread(export.verify, row, target),
+        **_row_recovery(row),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
         **await _entry_for(disk, volume, row),
@@ -18907,6 +18920,28 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
 NOT_EXPORTED_MARK = "NOT EXPORTED"
 NOT_EXPORTED_NOTE = ("not_exported lists files cdexp could not copy (each with cdexp's reason; the provenance logs record "
                      "them as not_exported): they are not in the export folder")
+
+
+# cdexp 62fd5d5b (asked for here; no feature, the manifest's header says it): a deleted file's copy has clusters and
+# clusters_in_use in its row, "unknown" in both where they cannot be worked out, both empty for a live or resident file.
+EXPORT_RECOVERY_NOTE = ("deleted_reused: this many deleted files were copied from clusters that another file uses now, in whole or "
+                        "in part, so what was read there, and the hashes, are not that file's own; deleted_unknown: whether it "
+                        "is so is not known. verified says only that the copy is what was read. Each file's recovery "
+                        "(clusters, in_use_now) is in exported and in the provenance log")
+
+
+def _row_recovery(row: dict[str, str]) -> dict[str, Any]:
+    """{"recovery": ...} from a manifest row, as _recovery reads a download's header; {} for a row with neither."""
+    clusters, used = row.get("clusters") or "", row.get("clusters_in_use") or ""
+    return _recovery({"X-Cdexp-Recovery": f"{clusters} {used}"}) if clusters or used else {}
+
+
+def _reused(files: list[dict[str, Any]]) -> dict[str, Any]:
+    """An export summary's counts of the deleted files whose clusters are in use again, or not known to be."""
+    used = [f["recovery"]["in_use_now"] for f in files if "recovery" in f]
+    reused, unknown = sum(1 for n in used if n), used.count(None)
+    return {**({"deleted_reused": reused} if reused else {}), **({"deleted_unknown": unknown} if unknown else {}),
+            **({"deleted_reused_note": EXPORT_RECOVERY_NOTE} if reused or unknown else {})}
 
 
 def _not_exported(row: dict[str, str]) -> bool:
@@ -18965,7 +19000,8 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                        else await _file_record(disk, volume, job_id, row, target) for row in rows]
             await asyncio.to_thread(export.append, logs, records)
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
-                       "verified": r["check"]["verified"]} for r in records if r["record"] == "file"]
+                       "verified": r["check"]["verified"], **({"recovery": r["recovery"]} if "recovery" in r else {})}
+                      for r in records if r["record"] == "file"]
             failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
                        for r in records if r["record"] == "not_exported"]  # as cdexp's other error text
             if identity is not None and await asyncio.to_thread(_folder_identity, target) != identity:
@@ -19005,7 +19041,7 @@ def _export_summary(status: str, message: str, errors: list, files: list[dict[st
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
-            **gone, "files": len(files), "verified": len(files) - len(unverified),
+            **gone, **_reused(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
             **({"exported_total_note": f"first {EXPORT_SUMMARY_FILES} of {len(files)}; every file is in the "

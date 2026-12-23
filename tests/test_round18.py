@@ -181,7 +181,7 @@ async def test_file_searches_take_latin1_and_point_to_it(call, monkeypatch):
     async def post(*segments, body=None):
         return {"ticket": body["path"]}
 
-    async def chunks(segments, ticket):
+    async def chunks(segments, ticket, **_):
         yield files[ticket]
 
     async def select(disk, volume, pattern, *args, **kwargs):

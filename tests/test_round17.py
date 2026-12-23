@@ -276,7 +276,7 @@ async def test_file_types_agree_is_null_when_our_subtype_is_undetermined(call, m
     async def post(*segments, body=None):
         return {"ticket": "t"}
 
-    async def chunks(segments, ticket):
+    async def chunks(segments, ticket, **_):
         yield b""
 
     async def sniff(stream):

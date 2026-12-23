@@ -172,7 +172,7 @@ def _readable(monkeypatch, fail=False):
         read.append(body["ref"])
         return {"ticket": "t"}
 
-    async def chunks(_segments, _ticket):
+    async def chunks(_segments, _ticket, **_):
         yield b"x" * 1_100_000
 
     monkeypatch.setattr(srv.client, "post", post)

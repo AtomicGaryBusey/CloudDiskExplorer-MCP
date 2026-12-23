@@ -3797,3 +3797,81 @@ async def test_real_deleted_files_give_their_clusters(call):
     hashed = await call("cdexp_hash_files", disk="fat", volume="0", paths=[path])
     assert read["recovery"]["clusters"] > 0 and read["recovery"]["in_use_now"] == 0
     assert hashed["items"][0]["recovery"] == read["recovery"] and hashed["recovery_note"] == srv.RECOVERY_NOTE
+    one = await call("cdexp_search_file", disk="fat", volume="0", path=path, pattern="[^\\x00]", regex=True, max_matches=1)
+    many = await call("cdexp_search_files", disk="fat", volume="0", pattern="[^\\x00]", regex=True, deleted="only",
+                      max_matches=1)
+    assert one["recovery"] == read["recovery"] and srv.RECOVERY_NOTE in many["notes"]
+    assert many["files"] and all(f["deleted"] and f["recovery"]["in_use_now"] == 0 for f in many["files"])
+
+
+@pytest.mark.parametrize("more", [{}, {"count_only": True}, {"distinct": True}])
+async def test_a_match_in_a_deleted_file_comes_with_the_recovery(call, monkeypatch, more):
+    asked = _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"})
+    ask = {"disk": "pc", "volume": "1", "path": "/a", "pattern": "ell", **more}
+    out = await call("cdexp_search_file", **ask)
+    assert asked == [True] and out["recovery"] == CLUSTERS_USED and out["recovery_note"] == srv.RECOVERY_NOTE
+    _recovering(monkeypatch, {})
+    assert "recovery" not in await call("cdexp_search_file", **ask)
+    asked = _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"}, features=())
+    assert "recovery" not in await call("cdexp_search_file", **ask) and asked == [False]
+
+
+@pytest.mark.parametrize("features", [("deleted-clusters-in-use",), ()])
+async def test_a_deleted_file_among_those_searched_says_it_and_a_live_one_is_not_asked(call, monkeypatch, features):
+    asked = _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"}, features=features)
+
+    async def found(*_a, **_k):
+        return ([{"path": "/live", "ref": 1, "size": 5, "deleted": False, "kind": "file"},
+                 {"path": "/gone", "ref": 2, "size": 5, "deleted": True, "kind": "file"}], False, True)
+
+    monkeypatch.setattr(srv, "_select", found)
+    out = await call("cdexp_search_files", disk="pc", volume="1", pattern="ell", name="*")
+    files = {f["path"]: f.get("recovery") for f in out["files"]}
+    assert files == {"/live": None, "/gone": CLUSTERS_USED if features else None}
+    assert asked == [False, bool(features)] and (srv.RECOVERY_NOTE in out.get("notes", [])) is bool(features)
+
+
+# -- cdexp 62fd5d5b: an export's deleted files, by whether their clusters are in use again -----------------------------
+
+async def _exported(monkeypatch, tmp_path, cells):
+    import test_overnight_c0 as c0
+    monkeypatch.setattr(c0, "COLUMNS", [*c0.COLUMNS, "clusters", "clusters_in_use"])
+
+    def row(i, clusters, used):
+        return lambda folder: {**c0._copied(folder, f"{i}.txt", b"x"), "deleted": "1", "clusters": clusters,
+                               "clusters_in_use": used}
+
+    return await c0._follow(monkeypatch, tmp_path, [row(i, *c) for i, c in enumerate(cells)],
+                            f"Exported {len(cells)} of {len(cells)} file(s) to /x")
+
+
+async def test_an_export_counts_the_deleted_files_whose_clusters_are_used_again(monkeypatch, tmp_path):
+    out, records = await _exported(monkeypatch, tmp_path, [("3", "2"), ("3", "0"), ("unknown", "unknown"), ("", ""), ("1", "1")])
+    assert out["deleted_reused"] == 2 and out["deleted_unknown"] == 1 and out["deleted_reused_note"] == srv.EXPORT_RECOVERY_NOTE
+    said = [CLUSTERS_USED, {"clusters": 3, "in_use_now": 0}, CLUSTERS_NOT_KNOWN, None, {"clusters": 1, "in_use_now": 1}]
+    assert [f.get("recovery") for f in out["exported"]] == said
+    assert [r.get("recovery") for r in records if r["record"] == "file"] == said
+
+
+@pytest.mark.parametrize("cells,said", [([("3", "0"), ("", "")], set()), ([("3", "1")], {"deleted_reused"}),
+                                        ([("unknown", "unknown")], {"deleted_unknown"}), ([("3", "")], {"deleted_unknown"}), ([("", "2")], {"deleted_unknown"})])
+async def test_an_exports_deleted_file_counts_are_given_only_where_there_are_any(monkeypatch, tmp_path, cells, said):
+    out, _ = await _exported(monkeypatch, tmp_path, cells)
+    assert {k for k in out if k.startswith("deleted_")} == (said | {"deleted_reused_note"} if said else set())
+
+
+async def test_a_real_export_of_a_deleted_file_carries_its_clusters(call, tmp_path, monkeypatch):
+    from conftest import CDEXP_SRC
+    from test_export import _finished
+    root = tmp_path / "exports"
+    root.mkdir(mode=0o700)
+    monkeypatch.setenv("CDEXP_MCP_EXPORT_ROOT", str(root))
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=60)
+    found = await call("cdexp_find", disk="fat", volume="0", deleted="only", limit=20)
+    path = next(f"@{e['ref']}" for e in found["entries"] if e.get("size"))
+    if '"clusters_in_use"' not in (CDEXP_SRC / "cdexp" / "files.py").read_text():
+        pytest.skip("this cdexp's manifest has no clusters columns")
+    await _finished(call, await call("cdexp_export", disk="fat", volume="0", paths=[path], purpose="test"))
+    logs = [p for p in root.rglob("cdexp-mcp-provenance.jsonl") if ".cdexp-mcp" not in p.parts]
+    record = next(r for r in map(json.loads, logs[0].read_text().splitlines()) if r["record"] == "file")
+    assert record["recovery"]["clusters"] > 0 and record["recovery"]["in_use_now"] == 0

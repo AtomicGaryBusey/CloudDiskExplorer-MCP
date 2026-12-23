@@ -399,7 +399,7 @@ async def test_file_types_gives_cdexps_verdict_when_ours_is_undetermined(call, m
     async def post(*segments, body=None):
         return {"ticket": "t"}
 
-    async def chunks(segments, ticket):
+    async def chunks(segments, ticket, **_):
         yield b""
 
     async def sniff(stream):

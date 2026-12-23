@@ -2398,7 +2398,7 @@ def _files_in_memory(monkeypatch, files: dict[str, bytes], chunk: int):
         assert segments[-1] == "download-ticket"
         return {"ticket": body["path"]}
 
-    async def chunks(segments, ticket):
+    async def chunks(segments, ticket, **_):
         data = files[ticket]
         for i in range(0, len(data), chunk):
             yield data[i:i + chunk]
@@ -2892,7 +2892,7 @@ async def test_file_types_reads_an_indexed_file_through_its_download(call, monke
     await call("cdexp_index_volume", disk="hidden", volume="at:1048576", wait_seconds=30)
     routes = []
 
-    async def chunks(segments, ticket):
+    async def chunks(segments, ticket, **_):
         routes.append(segments[-1])
         yield SAMPLES["xls"]
 

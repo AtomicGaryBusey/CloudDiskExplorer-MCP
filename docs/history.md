@@ -5806,4 +5806,9 @@ export roots) brought up to date.
   cdexp_read_files and cdexp_hash_files give `recovery` (clusters, in_use_now) and RECOVERY_NOTE, once for a batch. A header of
   another form reads as not known (null), never as no header, which means a live file or one with no clusters. No request is added.
   FAT and exFAT always give 0, since cdexp refuses to read such a file once a cluster is used again; ext and XFS are unknown for now.
-  Not done: cdexp_search_file and cdexp_search_files, whose matches in a deleted file can also be a later file's, and exports.
+  - The same for a match (2026-12-23; 9 mutants, all killed): cdexp_search_file gives `recovery` and its note, and
+    cdexp_search_files gives it on each deleted file listed, with the note once. A live file's download is not asked for it.
+  - And for a copy (cdexp 62fd5d5b, asked for here; no feature, the manifest's header says it; 11 mutants, all killed after one
+    got a case): each file record of an export, and its item in the summary, carries `recovery` from the manifest's clusters and
+    clusters_in_use, and the summary counts deleted_reused and deleted_unknown. cdexp's session measured it: of 400 deleted
+    files with a size on a Windows 10 image, 314 had every cluster in use again; on a Windows 7 image, 28 of 887.
