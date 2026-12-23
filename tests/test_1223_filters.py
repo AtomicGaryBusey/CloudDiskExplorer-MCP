@@ -174,6 +174,10 @@ def test_an_accented_name_matches_in_either_unicode_form(name):
     assert _kept([[APART], [ONE]], {"contains": whole}) == [0, 1]
 
 
+def test_only_the_same_character_in_another_form_matches():
+    assert _kept(["x\u00b2", "x2"], "x\u00b2") == [0]  # a superscript is no digit
+
+
 def test_case_sensitive_keeps_the_forms_apart():
     for test in ({"any": "jos\u00e9"}, {"regex": "jos\u00e9"}, {"eq": ONE}, {"prefix": ONE}):
         assert _kept([APART.lower(), ONE], {**test, "case_sensitive": True}) == [1], test
@@ -208,6 +212,7 @@ async def test_store_numbers_are_read_in_eq_in_and_not_in(call, monkeypatch, tes
     ({"prefix": "C:\\"}, ["a.exe", "b.exe"], ["JOINED_PREFIX_NOTE"]),  # it left no row out
     ({"not_prefix": "D:\\", "not_any": "\\users\\"}, [], ["JOINED_WHERE_NOTE", "JOINED_PREFIX_NOTE"]),
     ({"not_any": "zzz"}, ["a.exe", "b.exe"], []), ({"any": "\\users\\"}, ["a.exe", "b.exe"], []),
+    ("\\users\\", ["a.exe", "b.exe"], []),  # plain text
 ])
 async def test_a_prefix_on_joined_paths_says_it_tests_the_first(call, monkeypatch, test, matched, notes):
     from test_r1110 import _job
