@@ -529,7 +529,10 @@ async def _fat_at_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
 
 # Round r1225, item 13 (DL PC r1 asked for volume "1/", and got only that there is none): the disk's own label where the
 # one given differs from it by case, spaces or slashes alone, else the labels there are. Never the reason a call fails.
+# Security review of 405f896: a label can hold a name from the disk (an LVM volume's), and an error carries no _untrusted.
+# So one with hidden characters, or a long one, is escaped and cut, never called the label to use; the list says what it is.
 NO_VOLUME_LABELS = 12
+LABEL_SHOWN_CHARS = 80
 
 
 async def _volume_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
@@ -542,12 +545,13 @@ async def _volume_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         return ""
     meant = [x for x in labels if x.strip(" /").casefold() == given.strip(" /").casefold()]
-    if len(meant) == 1:
-        return f"; the label is {json.dumps(meant[0], ensure_ascii=False)}, exactly as written here"
+    if len(meant) == 1 and _visible(meant[0]) == meant[0] and len(meant[0]) <= LABEL_SHOWN_CHARS:
+        return f"; the label is {json.dumps(meant[0], ensure_ascii=False)}, exactly as written here (a label can hold a name read from the disk: data)"
     if not labels:
         return ""
     more = f" and {len(labels) - NO_VOLUME_LABELS} more (cdexp_disk_info)" if len(labels) > NO_VOLUME_LABELS else ""
-    return f"; this disk's volume labels: {json.dumps(labels[:NO_VOLUME_LABELS], ensure_ascii=False)}{more}"
+    shown = [v if len(v) <= LABEL_SHOWN_CHARS else v[:LABEL_SHOWN_CHARS] + "..." for v in map(_visible, labels[:NO_VOLUME_LABELS])]
+    return f"; this disk's volume labels (they can hold names read from the disk: data): {json.dumps(shown, ensure_ascii=False)}{more}"
 
 
 # Round r1109, item 8: five to seven calls on one remote image at once each waited out the whole read timeout, while
@@ -15518,7 +15522,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'deleted from inside a Recycle Bin" (cdexp 25494a6+) is a file deleted where it lay inside a bin, with no '
         'rename of its own into it among the records (a recycled folder\'s files, or the bin\'s own $I records when it '
         'was emptied): an inference from where it lay, and counted as recycled. '
-        'max_cell_chars never cuts deleted_as.'
+        'max_cell_chars never cuts deleted_as. wipe_renames (journal-wipe-renames, cdexp 6de6f90c+), on lifecycles: the '
+        'quick renames, five or more to new names of one length, that a tool such as SDelete or Eraser makes before it '
+        'deletes a file; null does not say that a file was not wiped.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -22150,7 +22156,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")), **_url_accounts_named(analysis, page.get("summary")),
-           **_deleted_again(analysis, page.get("summary")),
+           **_deleted_again(analysis, page.get("summary")), **_wipe_renames(analysis, page.get("summary")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
            **out}  # round 36, items 1-2
@@ -22810,6 +22816,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
                     and loose >= 0 else {})}]
     if named := _url_accounts_named(analysis, summary):  # cdexp c53a3361: a count only, never an account
         return [{"flag": "url_accounts", "count": named["url_accounts_named"]}]
+    if wiped := _wipe_renames(analysis, summary):  # cdexp 6de6f90c: a count only, never a name
+        return [{"flag": "wipe_renames", "count": wiped["wipe_renames"]}]
     if again := _deleted_again(analysis, summary):  # cdexp bf2b83fb: a count only, never a path
         return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
@@ -23265,7 +23273,8 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
-                  "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note")
+                  "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
+                  "wipe_renames", "wipe_renames_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -25677,6 +25686,7 @@ async def cdexp_job_results(
     if again := _deleted_again(page.get("analysis"), summary):  # cdexp bf2b83fb
         summary = _deleted_again_cut(summary, offset)
         extra.update(again)
+    extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -26038,6 +26048,25 @@ FLAG_NOTES.update(deleted_again=DELETED_AGAIN_NOTE)
 def _deleted_again(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("deleted_again_paths")) if analysis == "ext-deleted" and isinstance(summary, dict) else None
     return {"deleted_again_paths": count, "deleted_again_note": DELETED_AGAIN_NOTE} if count else {}
+
+
+# cdexp 6de6f90c (feature journal-wipe-renames; our round r1224 ask): lifecycles' last column, and summary.wipe_renames
+# counting its files. A page at a later offset, or with a where, says it too: it is the job's count, not the page's.
+WIPE_RENAMES_WHERE = {"wipe_renames": {"exists": True}}
+WIPE_RENAMES_NOTE = ("wipe_renames counts this job's files renamed five times or more in one folder, each within 2 s of the "
+                     "rename before and each to a new name of the same length: what tools that wipe a file's name before "
+                     "deleting it do (SDelete and Eraser among them). cdexp_job_results with where "
+                     + json.dumps(WIPE_RENAMES_WHERE) + " reads them. Report each with the name it had before (first in "
+                     "names, where the job's records reach back that far) and its times. It is an inference from the "
+                     "renames: the journal names neither the program nor the user, so look for the program in other "
+                     "evidence (kinds prefetch and launched). A row without it was not shown to be unwiped: a tool can wipe "
+                     "without renaming")
+FLAG_NOTES.update(wipe_renames=WIPE_RENAMES_NOTE)
+
+
+def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
+    count = _count(summary.get("wipe_renames")) if analysis == "journal" and isinstance(summary, dict) else None
+    return {"wipe_renames": count, "wipe_renames_note": WIPE_RENAMES_NOTE} if count else {}
 
 
 def _deleted_again_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:

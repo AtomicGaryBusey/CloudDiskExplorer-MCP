@@ -5702,3 +5702,13 @@ export roots) brought up to date.
   (`_volume_note`, scrubbed); it guesses no nearer label, since "1" and "2" are as near as any. cdexp_file_types says
   (`length_note`) that a raw item typed unknown with no length was read on past a short file's end, which hid a 129-byte text
   file's type. Not done: the item's six others.
+- **cdexp 6de6f90c adopted: journal-wipe-renames (our round r1224 ask, 2026-12-22)** (`tests/test_r1221.py`; 16 mutants, all
+  killed; the suite run against cdexp 6de6f90c). A lifecycles job that has them leads with `wipe_renames`, cdexp's count of
+  files renamed as a wiping tool renames them, on the status, every results page and cdexp_flagged, with a where that reads
+  them. The note says that it is an inference, that the journal names no program and no user, and that a row without it was not
+  shown to be unwiped. An older cdexp gives no such column, and nothing is said. The same message's other changes need nothing
+  here: this server writes none of cdexp's settings files, and nothing here uses Pillow (dropped there for an advisory).
+  In no named pair yet: that needs a cdexp stable with it.
+  With it, the security review of 405f896 (medium, right): the volume labels a no_volume error lists can hold a name from
+  the disk, and an error carries no `_untrusted`. Hidden characters are escaped and a label past 80 characters is cut, such a one
+  is never given as the label to use, and the text says that labels can be the disk's data.

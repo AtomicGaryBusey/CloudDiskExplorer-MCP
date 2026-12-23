@@ -3272,7 +3272,7 @@ async def test_system_says_what_its_packages_job_could_not_read(monkeypatch, gap
 # -- round r1225, item 13: an unknown volume names the label meant; a raw item with no length says what that can hide ---
 
 @pytest.mark.parametrize("volume,says", [("0/", 'the label is "0", exactly'), (" 0", 'the label is "0", exactly'),
-                                         ("7", 'volume labels: ["0"]')])
+                                         ("7", 'data): ["0"]')])
 async def test_an_unknown_volume_names_the_disks_labels(call, volume, says):
     with pytest.raises(Exception, match="no_volume") as failed:
         await call("cdexp_ls", disk="floppy", volume=volume, path="/")
@@ -3281,8 +3281,11 @@ async def test_an_unknown_volume_names_the_disks_labels(call, volume, says):
 
 @pytest.mark.parametrize("info,given,code,note", [
     ({"volumes": [{"label": "lvm:Vg/root"}, {"label": "0"}]}, "LVM:vg/root/", "no_volume",
-     '; the label is "lvm:Vg/root", exactly as written here'),
-    ({"volumes": [{"label": "a"}, {"label": "A"}]}, "a/", "no_volume", '; this disk\'s volume labels: ["a", "A"]'),
+     '; the label is "lvm:Vg/root", exactly as written here (a label can hold a name read from the disk: data)'),
+    ({"volumes": [{"label": "lvm:a\u202eb"}]}, "lvm:a\u202eb/", "no_volume", ' data): ["lvm:a\\\\u202eb"]'),
+    ({"volumes": [{"label": "L" * 81}]}, "l" * 81, "no_volume", ' data): ["' + "L" * 80 + '..."]'),
+    ({"volumes": [{"label": "L" * 80}]}, "l" * 80, "no_volume", " read from the disk: data)"),
+    ({"volumes": [{"label": "a"}, {"label": "A"}]}, "a/", "no_volume", '; this disk\'s volume labels (they can hold names read from the disk: data): ["a", "A"]'),
     ({"volumes": [{"label": str(i)} for i in range(14)]}, "x", "no_volume", " and 2 more (cdexp_disk_info)"),
     ({"volumes": []}, "x", "no_volume", ""), ({}, "x", "no_volume", ""), ({"volumes": [{"label": "0"}]}, "0/", "busy", ""),
     ({"volumes": [{"label": "0"}]}, None, "no_volume", "")])
@@ -3321,3 +3324,43 @@ async def test_an_unknown_raw_type_without_a_length_says_so(call, monkeypatch, i
     monkeypatch.setattr(srv, "_features", features)
     out = await call("cdexp_file_types", disk="floppy", volume="0", items=[item])
     assert out["items"][0]["type"] == found and (out.get("length_note") == srv.TYPES_LENGTH_NOTE) is noted
+
+
+# -- journal lifecycles' wipe_renames (cdexp 6de6f90c, feature journal-wipe-renames; round r1224's ask) ----------------
+
+WIPED = "27 renames in 0 s, each to a new name of the same length (evidence-name.doc to ZZZZ.ZZZ): as SDelete does"
+
+
+def _lives():
+    return [{"file": "9-1", "path": "/a", "names": '["/a"]', "wipe_renames": None},
+            {"file": "9-2", "path": "/ZZZZ.ZZZ", "names": '["/evidence-name.doc", "/ZZZZ.ZZZ"]', "wipe_renames": WIPED}]
+
+
+async def test_a_journals_wipe_renames_lead_its_status_and_every_page(call, monkeypatch):
+    from test_r1104 import _generation, _job
+    from test_round25 import _done
+    _job(monkeypatch, _lives(), "journal", [], summary={"notes": ["n"], "wipe_renames": 1})
+    _generation(monkeypatch)
+    out = await srv._finished(_done("journal"))
+    assert out["wipe_renames"] == 1 and list(out).index("wipe_renames") < list(out).index("id")
+    assert {"wipe_renames", "wipe_renames_note"} <= set(srv.ROW_COUNTS_TOP)
+    assert out["wipe_renames_note"] == srv.WIPE_RENAMES_NOTE and "evidence-name" not in srv.WIPE_RENAMES_NOTE
+    assert {"flag": "wipe_renames", "count": 1} in srv._flags_of(out, {"wipe_renames": 1})
+    assert srv.FLAG_NOTES["wipe_renames"] == srv.WIPE_RENAMES_NOTE
+    page = await call("cdexp_job_results", job_id="1-1", where=srv.WIPE_RENAMES_WHERE)
+    assert [r["file"] for r in page["rows"]] == ["9-2"] and page["wipe_renames"] == 1  # the ready where reads exactly them
+    later = await call("cdexp_job_results", job_id="1-1", offset=1)
+    assert later["wipe_renames"] == 1
+
+
+@pytest.mark.parametrize("analysis,summary", [
+    ("mail", {"wipe_renames": 2}), ("journal", {"wipe_renames": 0}), ("journal", {"wipe_renames": True}),
+    ("journal", {"wipe_renames": "2"}), ("journal", {}), ("journal", None)])
+def test_no_wipe_renames_where_none_is_counted(analysis, summary):
+    assert srv._wipe_renames(analysis, summary) == {} and srv._summary_flags(analysis, summary) == []
+
+
+def test_wipe_renames_says_what_it_is_not():
+    assert "names neither the program nor the user" in srv.WIPE_RENAMES_NOTE
+    assert "a tool can wipe without renaming" in srv.WIPE_RENAMES_NOTE
+    assert "null does not say that a file was not wiped" in srv.ANALYSIS_HELP["journal"]
