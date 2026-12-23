@@ -6291,3 +6291,9 @@ export roots) brought up to date.
   rows_read. Left out: failed and cancelled jobs, index builds and exports seen done (their index and files stay), and what was
   run again since with the same options. An export's lost ID also says where its files and provenance log stay. Not done: the calls
   in between (cdexp_find, say) do not mention the restart.
+- **Job IDs differ between servers too (2026-12-23, `tests/test_rtx_1223_mcp-process.py`):** the generation in a job ID counted from
+  1 in each MCP server, and a client that starts the server again (a reconnect, a crash) keeps the conversation and its IDs.
+  Reproduced: 1-1 was one disk's timeline (661 rows), and on the next server cdexp_job_results 1-1 answered with another disk's lnk
+  job, 0 rows and no word of it. main() now starts the count at a random number from 1000 to 999999 (IDs look like 48213-3), so an
+  old ID is refused as an earlier cdexp gui's. What was run before a server's restart is not known to the next one: lost_jobs names
+  only jobs of this server's own.

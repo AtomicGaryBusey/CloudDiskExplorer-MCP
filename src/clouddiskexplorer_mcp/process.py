@@ -56,7 +56,8 @@ class CdexpServer:
     """One `cdexp gui` process, started on first use and restarted if it has exited.
 
     `generation` counts the starts. Job IDs restart at 1 in each process, so callers tag them with it
-    to tell a job of this process from a same-numbered one of an earlier process.
+    to tell a job of this process from a same-numbered one of an earlier process. main() starts the count at a
+    random number, so that a job ID kept from an earlier server names no job of this one.
     """
 
     def __init__(self, executable: str | None = None, env: dict[str, str] | None = None,

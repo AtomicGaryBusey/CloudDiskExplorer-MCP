@@ -13,6 +13,9 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import CDEXP, _gunzip
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+from test_lifecycle import SCRIPT
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import process
@@ -211,3 +214,24 @@ async def test_a_long_list_of_lost_jobs_is_cut_with_its_count(own_cdexp, monkeyp
                                                for n in range(1, many + 1)})
     listed = await srv.cdexp_list_jobs()
     assert len(listed["lost_jobs"]) == srv.LOST_JOBS_LISTED and listed["lost_jobs_left_out"] == 3
+
+
+# -- a server that was itself started again ---------------------------------------------------------------------------
+
+async def test_a_job_id_of_an_earlier_server_names_no_job_of_the_next(tmp_path):
+    """A client that starts the server again keeps the conversation, with its job IDs: 1-1 was one disk's job before
+    and another's after."""
+    env = {**os.environ, "CDEXP_CONFIG": str(tmp_path / "config"), "CDEXP_CACHE": str(tmp_path / "cache"),
+           "CDEXP_MCP_CDEXP": str(CDEXP)}
+    image = _gunzip("ntfs-slack.img.gz", tmp_path)
+    ids = []
+    for disk in ("one", "two"):
+        subprocess.run([str(CDEXP), "add", disk, str(image)], env=env, check=True, capture_output=True)
+        async with Client(StdioServerParameters(command=str(SCRIPT), env=env)) as client:
+            started = await client.call_tool("cdexp_index_volume", {"disk": disk, "volume": "0", "rebuild": True,
+                                                                       "wait_seconds": 60})
+            ids.append(started.structured_content["job"]["id"])
+            if disk == "two":
+                old = await client.call_tool("cdexp_job_status", {"job_id": ids[0]})
+                assert old.is_error and "earlier cdexp gui" in old.content[0].text
+    assert ids[0] != ids[1]

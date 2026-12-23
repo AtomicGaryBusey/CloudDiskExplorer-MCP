@@ -271,8 +271,8 @@ secrets in the vault. This needs macOS with someone logged in.
   person's to remove.
 - **Lifecycle.** The server stops its cdexp gui when stdin closes, and on SIGTERM, SIGHUP or SIGINT. With
   cdexp ff519d1 or later it also stops when the server is killed outright, because cdexp watches a pipe
-  only the server holds. Job IDs (`1-3`) name the cdexp process that ran them, so an ID from before a
-  restart is refused instead of naming a different job. If cdexp itself exits, the next call starts it again:
+  only the server holds. Job IDs (`48213-3`) name the cdexp process that ran them, so an ID from before a
+  restart, of cdexp or of this server, is refused instead of naming a different job. If cdexp itself exits, the next call starts it again:
   its jobs' results are gone, and `cdexp_list_jobs` and `cdexp_flagged` name them under `lost_jobs`.
 
 ## cdexp versions

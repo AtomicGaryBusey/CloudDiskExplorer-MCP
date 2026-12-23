@@ -33,6 +33,7 @@ import os
 import stat
 import sys
 import platform
+import random
 import re
 import signal
 import threading
@@ -402,7 +403,7 @@ WaitSeconds = Annotated[float, Field(ge=0, le=WAIT_MAX, description=(
     "Wait up to this long (at most 300 s) for the job to finish before answering. While waiting, progress is "
     "sent every 5 s, which keeps a client that resets its timeout on progress waiting (Claude Code waits); a "
     "client that stops every call at 60 s whatever the progress needs 50 or less, then cdexp_job_status"))]
-JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "1-3"')]
+JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "48213-3"')]
 
 server_process = CdexpServer()
 client = CdexpClient(server_process)
@@ -1683,7 +1684,7 @@ async def _follow_index(job_id: str) -> None:
 async def _job_in(job_id: str) -> str:
     generation, sep, number = str(job_id).strip().partition("-")
     if not sep or not generation.isdigit() or not number:
-        raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 1-3)")
+        raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 48213-3)")
     if int(generation) != await client.generation():
         raise _job_lost(job_id)
     return JobNumber(number, int(generation))
@@ -30223,6 +30224,7 @@ def main() -> None:
         raise SystemExit(vault.store_main(sys.argv[2:]))
     for signum in _stop_signals():
         signal.signal(signum, _stop_and_exit)
+    server_process.generation = random.randrange(1000, 1000000)  # job IDs of an earlier server name none of this one's
     mcp.run("stdio")
 
 
