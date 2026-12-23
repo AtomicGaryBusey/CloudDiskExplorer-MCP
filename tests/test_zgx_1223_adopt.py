@@ -1,0 +1,86 @@
+"""cdexp's batch 1 adopted (ZGX, 2026-12-23): what is sent, what is refused, and what the help says."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import ToolFailed
+
+import clouddiskexplorer_mcp.server as srv
+
+
+# -- check-image's sample (cdexp a994f1fc) ----------------------------------------------------------------------------
+
+@pytest.fixture
+def sent(monkeypatch):
+    """What cdexp is asked to start, with every feature declared except those in `lacking`."""
+    posts, lacking = [], set()
+
+    async def post(*segments, body=None, **_kw):
+        posts.append((segments, body))
+        return {"job": {"id": "7", "kind": "analysis", "status": "running", "analysis": segments[-1]}}
+
+    class _All(list):
+        def __contains__(self, feature):
+            return feature not in lacking
+
+    async def features():
+        return _All()
+
+    async def saved(*_a, **_kw):
+        return None
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv, "_disk_place", saved)
+    monkeypatch.setattr(srv, "_parse_unsafe", saved)
+    monkeypatch.setattr(srv, "_concurrent_refusal", saved)
+    return posts, lacking
+
+
+async def test_a_sample_is_sent_as_given(call, sent):
+    posts, _ = sent
+    await call("cdexp_run_analysis", disk="pc", kind="check-image",
+               options={"sample": 5, "seed": 12345, "resume": True})
+    assert posts == [(("disks", "pc", "analysis", "check-image"), {"sample": 5, "seed": 12345, "resume": True})]
+
+
+async def test_a_sample_is_refused_without_its_feature(call, sent):
+    posts, lacking = sent
+    lacking.add("check-image-sample")
+    with pytest.raises(ToolFailed, match="check-image-sample"):
+        await call("cdexp_run_analysis", disk="pc", kind="check-image", options={"sample": "5%"})
+    assert posts == []
+
+
+@pytest.mark.parametrize("options, words", [
+    ({"seed": 1}, "go with sample"), ({"resume": True}, "go with sample"), ({"sample": 0}, "above 0"),
+    ({"sample": 101}, "above 0"), ({"sample": True}, "above 0"), ({"sample": "all"}, "above 0"),
+    ({"sample": 5, "seed": -1}, "whole number"), ({"sample": 5, "resume": "yes"}, "true or false")])
+async def test_a_bad_sample_is_refused_and_not_sent(call, sent, options, words):
+    posts, _ = sent
+    with pytest.raises(ToolFailed, match=words):
+        await call("cdexp_run_analysis", disk="pc", kind="check-image", options=options)
+    assert posts == []
+
+
+def test_a_samples_verdict_is_never_a_verification():
+    out = srv._image_verified("check-image", {"verified": False, "sample": "5% of the chunks"})
+    assert out["image_verified"] is False and out["image_verified_note"].startswith("a sample, not a verification")
+    assert "was damaged, a table" not in out["image_verified_note"]
+    whole = srv._image_verified("check-image", {"verified": False})
+    assert whole["image_verified_note"] == srv.IMAGE_VERIFIED_NOTE[False]
+
+
+async def test_a_sample_of_a_large_remote_image_is_gated_by_its_share(monkeypatch):
+    async def place(_disk):
+        return "remote"
+
+    async def get(*_segments, **_kw):
+        return {"size": 100 << 30, "info": "EnCase image (E01)"}, {}
+    monkeypatch.setattr(srv, "_disk_place", place)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_checked_image", lambda _info: True)
+    whole = await srv._too_costly("pc", None, "check-image", {})
+    assert "verifies the whole image" in whole
+    assert await srv._too_costly("pc", None, "check-image", {"sample": "0.5"}) is None
+    large = await srv._too_costly("pc", None, "check-image", {"sample": 50})
+    assert "sample of 50%" in large and "verifies the whole image" not in large

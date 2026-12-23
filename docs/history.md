@@ -6101,3 +6101,7 @@ export roots) brought up to date.
   have yet (it descends from its HEAD) skips and names the commit: each pinned left-out option, mime_parts and
   mail-mime-parts (66a77d68), diff-categories-windows (63080341), and each commit the help names, a case apiece. A commit git does not know or one off that line,
   and an unpinned option of cdexp's, still fail.
+- **check-image's sample offered (2026-12-23, cdexp a994f1fc):** sample, seed and resume, refused without
+  check-image-sample (an older cdexp ignores them and hashes the whole image). A sample's job says it is no verification:
+  cdexp's verified false had carried the whole check's note, "a chunk was damaged, a table was repaired, ...". Over a
+  network the cost gate counts the share, six times over for cdexp's page reads (its own measure: 1% fetched 5.6 times).

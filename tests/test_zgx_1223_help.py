@@ -27,12 +27,13 @@ EXTRA = {"diff": {"other_disk", "other_volume", "root_a", "root_b"}, "mail-diff"
 NOT_OFFERED = {"format", "output", "json", "csv", "extract", "extract_bad", "extract_slack", "extract_unowned",
                "extract_all", "set_files", "rules_text"}
 # Not offered as options of cdexp_run_analysis, each with the cdexp commit that brought it (None: not tracked).
-# check-image's three (check-image-sample) are newer than the adopted set: not decided yet.
-LEFT_OUT = {("evtx", "ranges"): None, ("check-image", "sample"): "a994f1fc", ("check-image", "seed"): "a994f1fc",
-            ("check-image", "resume"): "a994f1fc"}
+LEFT_OUT = {("evtx", "ranges"): None}
+# Offered options only a cdexp with this commit reads.
+OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "resume")}
 # Names and features a kind's help gives that only a cdexp with this commit has.
 NEWER_NAMES = {("mail", "mime_parts"): "66a77d68"}
-NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-categories-windows"): "63080341"}
+NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-categories-windows"): "63080341",
+                  ("check-image", "check-image-sample"): "b41819e0"}
 # Offered and not named by its kind's help: evtx's help is held under 1,300 characters.
 UNNAMED = {"evtx": {"clock_corrected", "events"}}
 # Hyphenated words in parentheses that are not features.
@@ -152,7 +153,8 @@ def test_options_match_cdexps_both_ways():
         if kind == "carve":
             continue
         readable = _readable(kind, theirs)
-        assert _options(kind) - readable == set(), (kind, "offered, not cdexp's")
+        later = {o for (k, o), commit in OFFERED_SINCE.items() if k == kind and _newer(commit)}  # its own case
+        assert _options(kind) - readable - later == set(), (kind, "offered, not cdexp's")
         unpinned = {o for o in readable - _options(kind) if (kind, o) not in LEFT_OUT}
         assert unpinned == set(), (kind, "cdexp's, not offered")
 
@@ -161,6 +163,12 @@ def test_options_match_cdexps_both_ways():
 def test_an_option_pinned_as_left_out_is_cdexps_and_not_offered(kind, option):
     _skip_if_newer(LEFT_OUT[kind, option])
     assert option in _readable(kind, _cdexp_options()[kind]) - _options(kind)
+
+
+@pytest.mark.parametrize("kind, option", OFFERED_SINCE)
+def test_a_newer_offered_option_is_cdexps(kind, option):
+    _skip_if_newer(OFFERED_SINCE[kind, option])
+    assert option in _readable(kind, _cdexp_options()[kind]) & _options(kind)
 
 
 @pytest.mark.parametrize("kind", KINDS)

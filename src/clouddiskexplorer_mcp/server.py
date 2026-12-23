@@ -372,7 +372,7 @@ BASE_KINDS: frozenset[str] = frozenset()
 DISK_ANALYSES: dict[str, frozenset[str]] = {
     "pageranges": frozenset(),
     "check-disk": frozenset(),
-    "check-image": frozenset(),
+    "check-image": frozenset({"sample", "seed", "resume"}),  # cdexp a994f1fc
 }
 AnalysisKind = Literal[
     "check-volume", "check-times", "journal", "logfile", "dedup", "mlog", "index-slack", "timeline",
@@ -15784,7 +15784,9 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("prefetch", "clock_corrected"): (CLOCK_CORRECTED_EP_FEATURE, "832936f7"),
                  # cdexp a6da1186 (round r1225's ask)
                  ("journal", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
-                 ("lnk", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186")}
+                 ("lnk", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
+                 # an older cdexp ignores them and reads and hashes the whole image
+                 **{("check-image", k): ("check-image-sample", "b41819e0") for k in ("sample", "seed", "resume")}}
 CHECK_TIMES_MAX = 50  # cdexp takes 200; the answers (a note each) lead one page here
 MAIL_MESSAGES_MAX = 1000  # cdexp 53a88fd0: identifiers in one mail --message run
 MAIL_MESSAGE_CHARS = 64
@@ -15931,6 +15933,30 @@ def _check_booleans(kind: str, options: dict[str, Any]) -> None:
             raise _option_error(f"{kind} {key}: true or false{BOOLEAN_MORE.get((kind, key), '')}", options[key])
 
 
+def _sample_share(value: Any) -> float | None:
+    """check-image's sample as cdexp's parse_share reads it: a percentage above 0 and at most 100, or None."""
+    try:
+        share = float(str(value).strip().removesuffix("%").strip())
+    except ValueError:
+        return None
+    return share if not isinstance(value, bool) and 0 < share <= 100 else None
+
+
+def _check_sample(options: dict[str, Any]) -> None:
+    if options.get("sample") in (None, ""):
+        if options.get("seed") not in (None, "") or options.get("resume") not in (None, False):
+            raise ToolError("check-image: seed and resume go with sample (the whole-image check cannot continue "
+                            "where it stopped)")
+        return
+    if _sample_share(options["sample"]) is None:
+        raise _option_error("check-image sample: a percentage above 0 and at most 100", options["sample"])
+    seed = options.get("seed")
+    if seed not in (None, "") and not (not isinstance(seed, bool) and re.fullmatch(r"[0-9]{1,18}", str(seed))):
+        raise _option_error("check-image seed: a whole number, as a sample's summary gives it", seed)
+    if not isinstance(options.get("resume", False), bool):
+        raise _option_error("check-image resume: true or false", options["resume"])
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     _check_booleans(kind, options)
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
@@ -15947,6 +15973,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if options["by_content"] and not options.get("path"):
             raise ToolError("doc-meta by_content reads the first bytes of every file under the folders named: give "
                             "path a folder (or a list of them)")
+    if kind == "check-image" and options:
+        _check_sample(options)
     if kind == "hashset":
         _check_hashset(options)
     if kind == "check-archive" and "path" in options and not (isinstance(options["path"], str)
@@ -18879,7 +18907,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
     if kind == "evtx" and options.get("free") is True and volume:
         return await _evtx_free_refusal(disk, volume)
     if kind == "check-image":
-        return await _check_image_refusal(disk)
+        return await _check_image_refusal(disk, options.get("sample"))
     if kind == "diff" and options.get("hash") is True and volume:
         return await _diff_hash_refusal(disk, volume, options)
     if kind == "lnk" and options.get("all") is True and volume:
@@ -19093,7 +19121,10 @@ CHECK_IMAGE_NOT_OPEN = ("not started: check-image verifies the whole image, read
                        "that does not answer will not answer check-image either. To start it anyway")
 
 
-async def _check_image_refusal(disk: str) -> str | None:
+SAMPLE_FETCH_FACTOR = 6
+
+
+async def _check_image_refusal(disk: str, sample: Any = None) -> str | None:
     """The refusal of check-image on an E01 or AFF image (_checked_image) read over a network (_disk_place) larger than
     COST_LARGE, with its size and a time at the pace measured on this disk (or SEARCH_NETWORK_RATE); None otherwise,
     or when any of that is not known."""
@@ -19117,6 +19148,16 @@ async def _check_image_refusal(disk: str) -> str | None:
     size = _number(info.get("size")) if isinstance(info, dict) else None
     if size is None or size <= COST_LARGE or not _checked_image(info):
         return None
+    share = None if sample in (None, "") else _sample_share(sample)
+    if share is not None:
+        # cdexp fetches a remote source in pages larger than a chunk (its own measure: 1% fetched 5.6 times that)
+        fetched = size * min(1.0, share * SAMPLE_FETCH_FACTOR / 100)
+        if fetched <= COST_LARGE:
+            return None
+        rate = _disk_pace(disk) or SEARCH_NETWORK_RATE
+        return (f"not started: a check-image sample of {share:g}% still fetches up to about {int(fetched)} bytes of a "
+                f"disk of {int(size)} over a network: about {_minutes(fetched / rate / 60)} at {rate / 1e6:.2f} MB/s. "
+                "A smaller sample is quicker. To run this one anyway")
     measured = _disk_pace(disk)
     rate = measured or SEARCH_NETWORK_RATE
     pace = (f"at {rate / 1e6:.2f} MB/s, the pace measured on this disk by an earlier raw search here" if measured else
@@ -22109,11 +22150,18 @@ async def _diff_rerun(job_id: str, analysis: Any, summary: Any) -> dict[str, Any
         "disk": disk, "volume": volume, "kind": "diff", "options": {**options, "older_first": value}}}}
 
 
+IMAGE_SAMPLE_NOTE = ("a sample, not a verification: only the chosen chunks' own checksums were read and no hash of the "
+                     "whole image was computed, so it is never verified, whatever it found. The summary's result, "
+                     "damaged chunks and damage found say what the sample read; run check-image without sample to "
+                     "verify")
+
+
 def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
     verified = summary.get("verified") if analysis == "check-image" and isinstance(summary, dict) else None
     if not isinstance(verified, bool):
         return {}
-    return {"image_verified": verified, "image_verified_note": IMAGE_VERIFIED_NOTE[verified]}
+    return {"image_verified": verified, "image_verified_note": IMAGE_SAMPLE_NOTE if summary.get("sample")
+            else IMAGE_VERIFIED_NOTE[verified]}
 
 
 def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
@@ -29406,6 +29454,12 @@ _help_more("prefetch", (
     "With clock-corrected-evtx-prefetch (cdexp 832936f7+), clock_corrected (NTFS; not with list) gives time_corrected "
     "and clock_note beside each run time written on a clock a later large clock change set right; a stretch the clock "
     "ran twice is left as written."))
+_help_more("check-image", (  # cdexp a994f1fc
+    "Options (feature check-image-sample, cdexp b41819e0+, refused without it): sample, a percentage (above 0, at most "
+    "100): only that share of the chunks' own checksums is read, spread over the image (E01, Ex01, AFF4 with block "
+    "hashes; not AFF). A sample is never verified: no whole-image hash is computed, even at 100, and image_verified is "
+    "false. seed: the number a sample's summary gives, to read the same chunks again. resume: true continues an "
+    "interrupted sample of the same share on the unchanged image. seed and resume go with sample."), drop="No options.")
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 
