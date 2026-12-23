@@ -154,3 +154,27 @@ def test_column_forms_tell_json_lists_apart():
     rows = [{"names": '["/a/bcd.txt"]', "names_json": '[{"name": "a"}]', "data": '{"k": 1}', "text": "{a}"}]
     assert srv._column_forms(rows)["column_forms"] == {
         "names": "JSON list", "names_json": "JSON list read by item", "data": "JSON object", "text": "text"}
+
+
+# -- item 8: an accented letter in either Unicode form ----------------------------------------------------------------------
+
+APART, ONE = "/Users/JOSE\u0301/a", "/users/jos\u00e9/a"
+
+
+@pytest.mark.parametrize("name", ["jos\u00e9", "jose\u0301"])
+def test_an_accented_name_matches_in_either_unicode_form(name):
+    cells = [APART, ONE, "/users/jan/a", json.dumps({"p": ONE})]
+    whole = f"/users/{name}/a"
+    for test in (name, {"any": name}, {"contains": name}, {"regex": name + "/"}):
+        assert _kept(cells, test) == [0, 1, 3], test
+    for test in ({"not": name}, {"not_any": name}, {"not_contains": name}, {"not_regex": name + "/"}):
+        assert _kept(cells, test) == [2], test
+    assert _kept(cells, {"eq": whole}) == _kept(cells, {"in": [whole]}) == _kept(cells, {"prefix": whole}) == [0, 1]
+    assert _kept(cells, {"not_in": [whole]}) == _kept(cells, {"not_prefix": whole}) == [2, 3]
+    assert _kept([[APART], [ONE]], {"contains": whole}) == [0, 1]
+
+
+def test_case_sensitive_keeps_the_forms_apart():
+    for test in ({"any": "jos\u00e9"}, {"regex": "jos\u00e9"}, {"eq": ONE}, {"prefix": ONE}):
+        assert _kept([APART.lower(), ONE], {**test, "case_sensitive": True}) == [1], test
+    assert _kept([APART.lower(), ONE], {"regex": "jose\u0301", "case_sensitive": True}) == [0]

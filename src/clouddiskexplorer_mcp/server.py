@@ -25593,11 +25593,12 @@ def _finder(cell: Any, fold: bool, scrub: Callable[[str], str] | None = None) ->
     return found
 
 
-def _regex_texts(cell: Any, scrub: Callable[[str], str] | None = None) -> list[str]:
+def _regex_texts(cell: Any, fold: bool, scrub: Callable[[str], str] | None = None) -> list[str]:
     """The texts a regex test searches in a cell, each to WHERE_REGEX_TEXT_MAX: its text, and its JSON text as it reads
-    where that differs (a pattern's own backslashes say nothing of the characters it matches)."""
-    read = _unescaped(cell, scrub)
-    return [t[:WHERE_REGEX_TEXT_MAX] for t in (_cell_text(cell, False), read) if t is not None]
+    where that differs (a pattern's own backslashes say nothing of the characters it matches); composed as the pattern
+    is (_where_regex) unless case_sensitive."""
+    texts = [t for t in (_cell_text(cell, False), _unescaped(cell, scrub)) if t is not None]
+    return [(_nfc(t) if fold else t)[:WHERE_REGEX_TEXT_MAX] for t in texts]
 
 
 def _passes(cell: Any, test: str | WhereTest, scrub: Callable[[str], str] | None = None) -> bool:
@@ -25653,7 +25654,7 @@ def _passes(cell: Any, test: str | WhereTest, scrub: Callable[[str], str] | None
     if test.lte is not None and _ordered(cell, test.lte, whole_second=True) not in (-1, 0):
         return False
     if test.regex is not None or test.not_regex is not None:  # round r1203, item 12: the text as written
-        texts = _regex_texts(cell, scrub)
+        texts = _regex_texts(cell, fold, scrub)
         if test.regex is not None and not any(_regex_found(test.regex, fold, t) for t in texts):
             return False
         if test.not_regex is not None and any(_regex_found(test.not_regex, fold, t) for t in texts):
@@ -25684,6 +25685,7 @@ def _where_regex_tests(where: dict[str, Any]) -> list[tuple[str, str, bool]]:
 
 @functools.lru_cache(maxsize=64)
 def _where_regex(pattern: str, fold: bool) -> re.Pattern[str]:
+    pattern = _nfc(pattern) if fold else pattern
     compiled = re.compile(pattern, re.IGNORECASE if fold else 0)  # what is wrong with it first (the guard fails closed)
     if _regex_risky(pattern):
         raise re.error(WHERE_REGEX_RISKY)
@@ -28000,7 +28002,7 @@ class _Matched:
             for key, pattern, fold in tests:
                 cells = [(i, cell) for i, row in enumerate(rows) if (cell := self._get(row, key)) is not None]
                 long.update((i, key) for i, cell in cells if len(_cell_text(cell, False)) > WHERE_REGEX_TEXT_MAX)
-                texts = list(dict.fromkeys(text for _, cell in cells for text in _regex_texts(cell, self.scrub)))
+                texts = list(dict.fromkeys(text for _, cell in cells for text in _regex_texts(cell, fold, self.scrub)))
                 answers = self.matcher.search(self.patterns.index((pattern, fold)), texts) if texts else []
                 by.setdefault((pattern, fold), {}).update(zip(texts, answers))
         except textutil.MatchTimeout:
@@ -28251,11 +28253,17 @@ def _keys_there(row: Any, key: str) -> Iterable[str]:
 
 def _cell_text(value: Any, fold: bool = True) -> str:
     """A row's value as `where` matches it: text as it is, a list or object as its JSON, nothing as empty; folded
-    (fold False, a test's case_sensitive: as written)."""
+    (fold False, a test's case_sensitive: as written), and in one Unicode form (_nfc)."""
     if value is None:
         return ""
     text = json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (list, dict)) else str(value)
-    return text.casefold() if fold else text
+    return _nfc(text.casefold()) if fold else text
+
+
+def _nfc(text: str) -> str:
+    """Text with its accents composed: HFS+ stores a name's accented letter as a letter and an accent apart, which looks
+    the same as the one character an agent types and matched nothing."""
+    return text if text.isascii() else unicodedata.normalize("NFC", text)
 
 
 DIFF_NARROW_ROWS = 1000  # a diff this long is mostly an OS's own churn: worth narrowing before reading it
