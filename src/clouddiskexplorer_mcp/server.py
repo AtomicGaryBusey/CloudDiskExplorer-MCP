@@ -27431,7 +27431,7 @@ ITEMS_REGEX_REFUSED = ("items {column}: regex and not_regex are not taken in ite
                        "not_contains, prefix or not_prefix there, or a regex in where to choose rows")
 
 
-def _joined_where(analysis: Any, where: dict[str, Any] | None, left_out: bool) -> dict[str, Any]:
+def _joined_where(analysis: Any, where: dict[str, Any] | None, left_out: bool = True) -> dict[str, Any]:
     """The notes of a where on a joined column (JOINED_ITEMS): JOINED_WHERE_NOTE where it left rows out by text inside
     one, JOINED_PREFIX_NOTE for a test of its start (left out or kept, the other values were not read)."""
     joined = {k: t for k, t in sorted((where or {}).items()) if k in JOINED_ITEMS.get(analysis, ())
