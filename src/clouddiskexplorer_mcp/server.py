@@ -20233,6 +20233,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
                 "names": ("path_before_delete",)},
     # cdexp 45b2b8fc: a removal known from the folder above is an inference, which only removal's sentence says.
     "udf-history": {"removed": ("removal",)},
+    # cdexp 22147afd: a deleted row's null can mean that more than one reading fits, which only its note says.
+    "sqlite": {"values": ("note",)},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -20281,6 +20283,9 @@ COLUMNS_ADDED_NOTES = {
                 "was last seen: such a file was not wholly recycled; "
                 "path_before_delete is where a file was before Windows 10 or later renamed it into /$Extend/$Deleted to "
                 "delete it: report that path, not the one of digits (null: not such a file, or not traced)"),
+    "sqlite": ("columns_added: columns not asked for, added because a column asked for is read with them: note says "
+               "what of a row's values is not certain (a deleted row whose table or first values are a guess, a null "
+               "that stands for more than one possible value, a value cut where its page ends)"),
     "udf-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "removal says in words what removed rests on (a file that went with its folder is inferred from "
                     "that folder's own removal)"),
@@ -28231,6 +28236,13 @@ _help_more("mail", (  # cdexp 197bbb2b, c467d36e (round r1217's mail asks)
     "folder lists it, no index record points to it, in the file's unused space): one state with its reason, not two. "
     "attachments_removed (mbox and .dbx) counts Thunderbird's marks of attachments it removed (detached or deleted): 0 "
     "means none were removed by Thunderbird, null that the store keeps no such marks."))
+_help_more("sqlite", (  # cdexp 22147afd
+    "Deleted rows of WITHOUT ROWID tables, dropped ones too, are looked for from cdexp 22147afd (before it, a note says "
+    "they are not); one may still be missed. SQLite writes over the types of such a row's first value or two, so it is "
+    "read by the size of its freed space, and its note says so: a null there can mean that more than one reading fits, "
+    "not NULL (the note gives them), and values are wrong where a later row took part of that space. Do not rest a "
+    "finding on one such row alone. A row on a page nothing uses now has its table told by its columns only, and may be "
+    "an index's entry. columns with values brings note."))
 _help_more("mail", (  # cdexp 66a77d68 (round r1225's ask)
     "With mail-mime-parts (cdexp 66a77d68+) mime_parts (mbox and .dbx; null for .pst and .ost, for rows only in "
     "Windows Search's index, and for a message whose text is not in the file, such as a newsgroup header never "

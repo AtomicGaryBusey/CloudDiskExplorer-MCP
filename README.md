@@ -475,6 +475,7 @@ It was last checked against cdexp `8302027`.
 | text-logs `address` (one address's events from every log and the login records, in time order) | `587a3326` (feature `text-logs-address`; refused without it) |
 | browser-history `url_accounts` (the accounts URLs name), counted on the job and in cdexp_flagged | `c53a3361` (feature `browser-url-accounts`) |
 | browser-history `url_kind` (web, file, file share, mail and others) | `7620a9b7` (feature `browser-url-kind`) |
+| `sqlite`'s deleted rows of `WITHOUT ROWID` tables | `22147afd` (no feature name) |
 | `mail`'s `mime_parts`: the types of the parts a message's copy has | `66a77d68` (feature `mail-mime-parts`) |
 | `diff`'s `category` for what Windows writes itself (browser history, event logs, registry, NTFS metadata, Windows upkeep) | `63080341` (feature `diff-categories-windows`) |
 | `recovery` on read_file, read_files, hash_files, file_types, search_file and search_files: whether a deleted file's clusters are in use again | `e5003e47` (feature `deleted-clusters-in-use`) |

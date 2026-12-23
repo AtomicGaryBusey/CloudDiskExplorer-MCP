@@ -3939,3 +3939,21 @@ def test_mail_help_names_mime_parts_and_what_they_do_not_show():
     for words in ("mime_parts", "66a77d68", "text/x-moz-deleted", "It shows this copy, not what was sent",
                   "a message whose text is not in the file"):
         assert words in text, words
+
+
+async def test_a_sqlite_pages_values_bring_the_note_that_says_what_is_uncertain(call, monkeypatch):
+    from test_r1110 import _job
+    said = "SQLite wrote over the types of its first value or two; it may have been 'a'; or 'b'"
+    _job(monkeypatch, [{"file": "/a.db", "state": "deleted", "values": '{"k": null}', "note": said}], "sqlite", [])
+    page = await call("cdexp_job_results", job_id="1-1", columns=["values"])
+    assert page["columns_added"] == ["note"] and "more than one possible value" in page["columns_added_note"]
+    assert page["rows"] == [{"values": '{"k": null}', "note": said}]
+    assert "columns_added" not in await call("cdexp_job_results", job_id="1-1", columns=["state"])
+    assert "columns_added" not in await call("cdexp_job_results", job_id="1-1", columns=["values", "note"])
+
+
+def test_sqlite_help_says_how_a_without_rowid_row_is_read():
+    text = srv.ANALYSIS_HELP["sqlite"]
+    for words in ("WITHOUT ROWID", "22147afd", "more than one reading fits, not NULL", "on one such row alone",
+                  "an index's entry"):
+        assert words in text, words

@@ -5856,3 +5856,7 @@ export roots) brought up to date.
 - **A test's folder that no one could delete (2026-12-23):** test_a_mac_acl_grant_to_others left "everyone deny delete" on its
   folder, so a second run with the same --basetemp failed in every fixture (a clean run of c002e50: 2,853 errors, none of the
   product's; with a new basetemp 8,357 passed, 39 skipped). The test takes the entry off again in finally.
+- **cdexp 22147afd adopted (2026-12-23; sqlite's deleted rows of WITHOUT ROWID tables):** such a row's null can mean that more than
+  one reading fits, and only its note says so: a sqlite page asked for values now brings note (COLUMNS_WITH), and the help says how
+  to read these rows. There is no feature name, so the help names the commit. Two tests. Not checked on real evidence: the
+  databases cdexp's session looked at hold no such table.
