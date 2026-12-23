@@ -2,7 +2,13 @@
 a find points at, a diff's sides, its hash estimate, runs of a disk that was closed, and options that are true or false."""
 from __future__ import annotations
 
+import struct
+import subprocess
+import uuid
+import zlib
+
 import pytest
+from conftest import CDEXP, _gunzip
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -252,3 +258,111 @@ async def test_the_names_listed_before_wait_for_a_whole_job(monkeypatch):
     job = {"analysis": "ext-deleted", "status": "done", "disk": "ntfs", "volume": "0"}
     assert await srv._listed_join({**job, "id": "1-1"}) == {} and kept
     assert "ext_deleted_rows" in await srv._listed_join({**job, "id": "1-2"}) and not kept
+
+
+# -- 4: a diff's sides follow its rows ----------------------------------------------------------------------------------
+
+def _e01(path, data, when):
+    """data as an uncompressed E01 whose header says it was acquired at `when` (Unix seconds)."""
+    def adler(b):
+        return struct.pack("<I", zlib.adler32(b))
+
+    chunk = 32768
+    data += bytes(-len(data) % 512)
+    count = -(-len(data) // chunk)
+    out = bytearray(b"EVF\x09\x0d\x0a\xff\x00" + struct.pack("<BHH", 1, 1, 0))
+
+    def section(kind, body, last=False):
+        at, size = len(out), 76 + len(body)
+        head = kind.encode().ljust(16, b"\0") + struct.pack("<QQ", at if last else at + size, 0 if last else size) + bytes(40)
+        out.extend(head + adler(head) + body)
+
+    text = f"1\r\nmain\r\nc\tn\ta\te\tt\tm\tu\tp\r\n1\t1\tx\ty\tz\t{when}\t{when}\t0\r\n\r\n"
+    section("header2", zlib.compress(b"\xff\xfe" + text.encode("utf-16-le")))
+    volume = bytearray(1048)
+    volume[0] = volume[36] = 1
+    struct.pack_into("<IIIQ", volume, 4, count, 64, 512, len(data) // 512)
+    volume[64:80] = uuid.uuid4().bytes
+    section("volume", bytes(volume) + adler(bytes(volume)))
+    offsets, body, base = [], bytearray(), len(out) + 76
+    for i in range(count):
+        part = data[i * chunk:(i + 1) * chunk].ljust(chunk, b"\0")
+        offsets.append(base + len(body))
+        body += part + adler(part)
+    section("sectors", bytes(body))
+    head = struct.pack("<IIQI", count, 0, 0, 0)
+    table = b"".join(struct.pack("<I", o) for o in offsets)
+    for kind in ("table", "table2"):
+        section(kind, head + adler(head) + table + adler(table))
+    section("done", b"", True)
+    path.write_bytes(out)
+
+
+@pytest.fixture(scope="module")
+def dated(cdexp_env, tmp_path_factory):
+    """enew, acquired later, has README.TXT; eold, acquired earlier, has it deleted."""
+    work = tmp_path_factory.mktemp("dated")
+    data = _gunzip("floppy-1440.img.gz", work).read_bytes()
+    gone = bytearray(data)
+    gone[data.index(b"README  TXT")] = 0xE5
+    _e01(work / "enew.E01", data, 1700000000)
+    _e01(work / "eold.E01", bytes(gone), 1500000000)
+    for name in ("enew", "eold"):
+        subprocess.run([str(CDEXP), "add", name, str(work / f"{name}.E01")], env=cdexp_env, check=True)
+    yield
+    for name in ("enew", "eold"):  # other files' tests count the saved disks
+        subprocess.run([str(CDEXP), "remove", name], env=cdexp_env, check=True)
+
+
+@pytest.mark.parametrize("disk, other, older_first, a, swapped", [
+    ("enew", "eold", True, "eold", True), ("eold", "enew", True, "eold", False), ("enew", "eold", False, "enew", False)])
+async def test_a_diffs_sides_are_its_rows_sides(dated, call, monkeypatch, disk, other, older_first, a, swapped):
+    for name in ("enew", "eold"):
+        await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=60)
+    monkeypatch.setitem(srv._incomplete, ("enew", "0"), {"index_job": "1-1", "unreadable_dirs": 3, "paths": []})
+    out = await call("cdexp_run_analysis", disk=disk, volume="0", kind="diff", wait_seconds=60,
+                     options={"other_disk": other, "other_volume": "0", "older_first": older_first})
+    b = "enew" if a == "eold" else "eold"
+    page = await call("cdexp_job_results", job_id=out["job"]["id"])
+    assert page["summary"]["sides_order"]["swapped"] is swapped
+    assert [(r["change"], r["path"]) for r in page["rows"]] == [("added" if a == "eold" else "removed", "/README.TXT")]
+    sides = out["sides"]  # README.TXT is in enew, not in eold
+    assert (sides["a"], sides["b"]) == (f"{a} / 0", f"{b} / 0")
+    assert f"added (+): in {b} / 0 but not in {a} / 0; removed (-): in {a} / 0 but not in {b} / 0" in sides["meaning"]
+    assert ("older_first swapped them" in sides["meaning"]) is swapped
+    assert ("the disk argument" in sides["meaning"]) is not swapped
+    assert list(out["index_warning"]) == ["a" if a == "enew" else "b"]
+
+
+@pytest.mark.parametrize("job, page, swapped", [
+    ({"id": "1-1", "status": "running"}, {"summary": {"sides_order": {"swapped": True}}}, None),
+    ({"id": "1-1", "status": "done"}, {"summary": {"sides_order": {"swapped": True}}}, True),
+    ({"id": "1-1", "status": "done"}, {"summary": {"sides_order": {"swapped": False}}}, False),
+    ({"id": "1-1", "status": "done"}, {"summary": {"sides_order": {"swapped": "yes"}}}, None),
+    ({"id": "1-1", "status": "done"}, {"summary": {}}, None), ({"id": "1-1", "status": "done"}, None, None),
+    (None, {}, None)])
+async def test_whether_the_sides_were_swapped(monkeypatch, job, page, swapped):
+    async def get(*_segments, params=None):
+        return page, {}
+
+    async def number(_job_id):
+        return "1"
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_job_in", number)
+    assert await srv._diff_swapped(job) is swapped
+
+
+async def test_sides_not_known_yet_name_no_a_or_b(dated, call, monkeypatch):
+    for name in ("enew", "eold"):
+        await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=60)
+    monkeypatch.setitem(srv._incomplete, ("enew", "0"), {"index_job": "1-1", "unreadable_dirs": 3, "paths": []})
+
+    async def unknown(_job):
+        return None
+
+    monkeypatch.setattr(srv, "_diff_swapped", unknown)
+    out = await call("cdexp_run_analysis", disk="enew", volume="0", kind="diff", wait_seconds=60,
+                     options={"other_disk": "eold", "other_volume": "0", "older_first": "likely"})
+    assert out["sides"] == {"meaning": srv.SIDES_UNDECIDED.format(first="enew / 0", second="eold / 0")}
+    assert list(out["index_warning"]) == ["enew / 0"]

@@ -19196,15 +19196,20 @@ async def cdexp_run_analysis(
     if kind == "diff" and isinstance(started, dict) and not options.get("into_images"):
         started = {**started, **await _into_images_offer(disk, volume, options)}  # r1221 4b item 5 (USB r3 item 3)
     if kind == "diff" and isinstance(started, dict):
-        a, b = f"{disk} / {volume}", f"{options['other_disk']} / {options['other_volume']}"
-        started = {**started, "sides": {
+        places = [(disk, volume), (options["other_disk"], options["other_volume"])]
+        swapped = await _diff_swapped(started.get("job")) if options.get("older_first") else False
+        if swapped:
+            places.reverse()
+        a, b = (" / ".join(place) for place in places)
+        started = {**started, "sides": {"meaning": SIDES_UNDECIDED.format(first=a, second=b)} if swapped is None else {
             "a": a, "b": b,
             "meaning": (f"added (+): in {b} but not in {a}; removed (-): in {a} but not in {b}; modified (M): in "
                         "both with a different kind, size, modified time, record or streams; moved: the same entry at a new path "
                         "(from is the old one; detail says how it was matched); deleted (with deleted): live in a "
-                        "and deleted in b, or made and deleted between them. So to read it as history, make the "
-                        "older image a (the disk argument) and the newer one b (other_disk). Contents are compared "
-                        "only with hash; deleted entries only with deleted")}}
+                        "and deleted in b, or made and deleted between them. "
+                        + ("older_first swapped them: a is the older. " if swapped else
+                           "So to read it as history, make the older image a (the disk argument) and the newer one b "
+                           "(other_disk). ") + "Contents are compared only with hash; deleted entries only with deleted")}}
         rows = ((started.get("job") or {}).get("result") or {}).get("rows")
         if isinstance(rows, int) and rows >= DIFF_NARROW_ROWS:
             # Backlog item 36: the job's roots, where _finished showed them; shown none, both sides were whole volumes
@@ -19214,8 +19219,8 @@ async def cdexp_run_analysis(
                 {"roots": shown} if isinstance(shown, dict) else
                 {"roots": {"a": "/", "b": "/"}} if DIFF_SUMMARY_ROOTS in (_features_seen or ()) else {}, options)
         # Round 24: a folder an index could not read would diff as every file in it removed (or added).
-        warned = {side: _index_warning(d, v) for side, d, v in (("a", disk, volume),
-                                                                ("b", options["other_disk"], options["other_volume"]))}
+        names = ("a", "b") if swapped is not None else (a, b)  # by its place where the side is not known
+        warned = {name: _index_warning(*place) for name, place in zip(names, places)}
         if any(warned.values()):
             started["index_warning"] = {side: w for side, w in warned.items() if w}
     if kind in ("diff", "mail-diff") and isinstance(started, dict) \
@@ -26944,6 +26949,26 @@ async def _acquired(disk: Any) -> str | None | bool:
     times = [m[0].replace(" ", "T") for e in evidence or [] if isinstance(e, dict) and e.get("key") == "acquired"
              and isinstance(e.get("value"), str) and (m := _ACQUIRED_TIME.match(e["value"]))]
     return times[0] if len(times) == 1 else None
+
+
+# Hunt 4, item 4 (2026-12-23): a diff's sides were stated from the call's arguments, but older_first can make cdexp put the
+# other volume first, and its rows then follow that order: what was added read as removed.
+SIDES_UNDECIDED = ("older_first can swap the sides: the job's summary.sides_order.swapped says whether it did (false: "
+                   "side A is {first} and side B is {second}; true: the other way round). Rows follow the sides as they "
+                   "then are: added (+) is in B but not in A, removed (-) in A but not in B")
+
+
+async def _diff_swapped(job: Any) -> bool | None:
+    """Whether a finished diff's sides were swapped, from its summary's sides_order; None where that is not known (the
+    job still runs, or its summary cannot be read)."""
+    try:
+        if job.get("status") != "done":
+            return None
+        page, _ = await client.get("jobs", await _job_in(str(job.get("id"))), "result", params={"offset": 0, "limit": 1})
+        swapped = page["summary"]["sides_order"]["swapped"]
+    except Exception:  # noqa: BLE001 - not known, which the sides then say
+        return None
+    return swapped if isinstance(swapped, bool) else None
 
 
 async def _sides_order(disk: Any, volume: Any, other_disk: Any, other_volume: Any) -> dict[str, Any]:
