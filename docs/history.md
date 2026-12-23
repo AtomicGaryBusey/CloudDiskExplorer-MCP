@@ -5905,3 +5905,33 @@ export roots) brought up to date.
   kinds and options both ways, accepted values, column and feature names, commits as ancestors of its HEAD. It pins what is
   left out (evtx ranges; check-image's sample, seed and resume, cdexp a994f1fc, not decided; evtx's help not naming clock_corrected and events). Not checked: what a sentence says a
   thing does, and columns, summary fields or values a help leaves out.
+- **Counts that say what they count, and silence that is not an answer (2026-12-23; a hunt over cdexp_job_results and
+  cdexp_flagged, and two items of the rounds' backlog; `tests/test_1223_counts.py`; 70 mutants, all killed, 5 of them after three test cases were added or sharpened):**
+  - A page's counts are of the rows on it. known_bad_rows (with shared_inode_rows, live_namesake_rows and mac_offset_rows),
+    items_left_out, cells_cut and sqlite's values_cut were counted over the rows asked for, before the page budget cut the page:
+    300 rows asked for gave items_left_out 300 on a page of 82, and the next page counted the same rows again. They are
+    counted per row and added up in `shown_notes`, so the late refit counts them again too. The offers whose notes say "N row(s) shown"
+    (search_terms, search_once, visits_once, collapse, group, messages, earlier_files, window_counts) are made again after a
+    late refit as well (`shown_calls`), and those placed before the rows on a budget-stopped page now are on a page that only the refit
+    stopped. A job's status shows no page: its notes say "among this job's first 200 rows".
+  - cdexp_flagged gives `not_finished`: the analyses this server started that ended in an error, or were cancelled with no row
+    kept, with job ID, kind and status only (never cdexp's message), and NOT_FINISHED_NOTE. Left out: one that a later finished run
+    covers, read or not (`_superseding` with read False: the same or wider options, as for unread); a running job (jobs_running
+    names it); a cancelled job with rows (its partial_result flag names it). Cut to the page with its count, never to none.
+  - items: an unknown column is refused as where refuses one, with the nearest names (it gave items_left_out 0); lnk's and
+    jumplists' other names are read as where reads them, and two names of one column are refused. A column that shows no list in any
+    row read for the page is named first (items_no_list). items beside count_only, distinct or columns_only is in ignored; beside
+    distinct, columns and max_cell_chars are too, which were also left aside in silence.
+  - regex and not_regex search 65,536 characters of a cell (the owner's cap, kept): where_regex_cells_cut counts the longer cells,
+    each once, before the rows, on a count, a distinct and columns_only's where_count too.
+  - A COLUMN.KEY that no row read has is named in where_keys_absent with the nearest keys seen (evidence, under _untrusted), and
+    is left out of where_columns_filled, whose note called the column empty. Rows are decoded once more only while the key has not been seen.
+  - A regex that takes all the time before one row is read gets no next_rows_from and no next_page (they repeated the same call):
+    PATTERN_TOO_SLOW_NOTE says to simplify the pattern. With no regex in the where, a call that read nothing still says to
+    call again: the delay was then not the test's.
+  - launched's `paths` is never cut by max_cell_chars, as the help says of paths (round r1225, HC r3).
+  - A text-logs count_only with no where, at offset 0, gives the job's summary, scrubbed, where it fits (round r1223, HC r2).
+  - **Not done:** nulling pcap's marked mac_known_as cells: a null there already means that the MAC is not known, so the
+    fold would make the common value read as absent. A summary on other kinds' counts, or on a where's count: only text-logs was asked,
+    and a where's count is called again and again. The reach of a regex past the cap, and its feeding in smaller pieces so that a slow
+    pattern reads some rows.
