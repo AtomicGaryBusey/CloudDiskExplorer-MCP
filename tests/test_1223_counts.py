@@ -94,3 +94,73 @@ def test_each_rows_cells_cut_are_counted_apart():
     each: list[int] = []
     rows, cut = srv._cut_cells(["not a row", {"a": "z" * 50, "b": "y" * 50}, {"a": "z"}, {"a": "x" * 50}], 20, each=each)
     assert each == [0, 2, 0, 1] and cut == 3 and len(rows) == 4
+
+
+# -- hunt 1, item 5: the analyses that did not finish -------------------------------------------------------------------
+
+def _listed(monkeypatch, jobs):
+    from test_round28 import _generation, _jobs_listed
+    _generation(monkeypatch)
+    _jobs_listed(monkeypatch, jobs)
+
+
+def _ended(n, status, kind="mail", volume="2", **extra):
+    return {"id": n, "kind": "analysis", "analysis": kind, "status": status, "disk": "pc", "volume": volume,
+            "message": "EVIDENCE.pst could not be read", "result": None, **extra}
+
+
+def _ran(n, kind="mail", volume="2", **options):
+    srv._remember_run(f"1-{n}", "pc", volume, kind, options)
+
+
+async def test_flagged_names_the_analyses_that_did_not_finish(call, monkeypatch):
+    _listed(monkeypatch, [_ended(1, "error"), _ended(2, "cancelled", "evtx"), _ended(3, "running", "lnk"),
+                          _ended(4, "cancelled", "journal", partial_rows=0, result={"rows": 0}),
+                          _ended(5, "lost", "usb"), _ended(6, "error", "prefetch"), {**_ended(7, "error"), "kind": "index"}])
+    for n, kind in ((1, "mail"), (2, "evtx"), (3, "lnk"), (4, "journal"), (5, "usb"), (7, "mail")):  # 6: not run here
+        _ran(n, kind)
+    out = await call("cdexp_flagged")
+    assert out["not_finished"] == [{"job_id": "1-1", "kind": "mail", "status": "error"},
+                                   {"job_id": "1-2", "kind": "evtx", "status": "cancelled"},
+                                   {"job_id": "1-4", "kind": "journal", "status": "cancelled"},
+                                   {"job_id": "1-5", "kind": "usb", "status": "unknown"}]
+    assert out["not_finished_note"] == srv.NOT_FINISHED_NOTE and "not known" in srv.NOT_FINISHED_NOTE
+    assert out["jobs_running"] == [{"job_id": "1-3", "kind": "lnk"}] and "EVIDENCE" not in json.dumps(out)
+
+
+async def test_flagged_says_nothing_of_unfinished_jobs_where_there_are_none(call, monkeypatch):
+    _listed(monkeypatch, [])
+    assert not [k for k in await call("cdexp_flagged") if k.startswith("not_finished")]
+
+
+@pytest.mark.parametrize("later, options, named", [
+    (_ended(2, "done", result={"rows": 0}), {}, False),  # finished, read or not
+    (_ended(2, "done", result={"rows": 9}), {"path": "/b"}, True),  # other options
+    (_ended(2, "done", volume="3", result={"rows": 0}), {}, True), (_ended(2, "done", "lnk", result={"rows": 0}), {}, True),
+    (_ended(2, "running"), {}, True), (_ended(2, "error"), {}, True)])
+def test_a_later_finished_run_of_the_same_call_covers_one_that_did_not(later, options, named):
+    _ran(1)
+    _ran(2, later["analysis"], later["volume"], **options)
+    assert ("1-1" in [j["job_id"] for j in srv._not_finished([_ended(1, "error"), later], 1)]) is named
+
+
+def test_an_earlier_finished_run_does_not_cover_a_later_failure():
+    _ran(1)
+    _ran(2)
+    assert [j["job_id"] for j in srv._not_finished([_ended(1, "done", result={"rows": 0}), _ended(2, "error")], 1)] == ["1-2"]
+
+
+def test_a_cancelled_job_with_rows_kept_is_flagged_partial_and_not_named_again():
+    _ran(1)
+    assert srv._not_finished([_ended(1, "cancelled", partial_rows=4, result={"rows": 4})], 1) == []
+    assert srv._not_finished(None, 1) == []
+
+
+def test_the_unfinished_jobs_are_cut_to_the_page_with_their_count_and_never_to_none():
+    ended = [{"job_id": f"1-{i}", "kind": "mail", "status": "error"} for i in range(3000)]
+    out = srv._flagged_fitted({"flagged": [], "notes": {}, "not_finished": ended})
+    assert 0 < len(out["not_finished"]) == 3000 - out["not_finished_left_out"]
+    assert "not_finished_left_out" in out["left_out_note"] and srv._sent_bytes(out) <= srv.PAGE_BUDGET
+    flag = next(iter(srv.FLAG_NOTES))
+    flags = [{"flag": flag, "count": 1, "pad": "x" * 60} for _ in range(3000)]
+    assert len(srv._flagged_fitted({"flagged": flags, "notes": {}, "not_finished": ended})["not_finished"]) == 1

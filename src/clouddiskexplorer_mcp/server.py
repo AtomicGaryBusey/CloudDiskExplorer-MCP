@@ -24468,9 +24468,9 @@ def _job_number(job: dict[str, Any]) -> int | None:
     return number if type(number) is int else None  # cdexp's job IDs are integers; never a boolean
 
 
-def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: Any) -> str | None:
+def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: Any, read: bool = True) -> str | None:
     """The tagged ID of the first read job that supersedes `job` (one of _unread_split's, so this server started it),
-    or None.
+    or None; with read False, of the first finished one that covers it, read or not (_not_finished).
 
     A chain (K superseded by a read L supersedes J through L) needs no walk: covering is transitive. K covers J when
     K's options are J's own less some that where reads (_wider_run) plus some that select nothing away, and L covers K
@@ -24486,12 +24486,33 @@ def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: 
         number = _job_number(other)
         other_id = f"{generation}-{other.get('id')}"
         if number is None or number <= start or other.get("status") != "done" or other_id not in _runs \
-                or not _results_read.get(other_id):
+                or read and not _results_read.get(other_id):
             continue
         run = _runs[other_id]
         if _covered(offer, [run]) or _wider_run(offer, [(other_id, *run, "done")]) is not None:
             return other_id
     return None
+
+
+# Hunt of 2026-12-23: a mail job that ended in an error and an evtx job cancelled with no rows were in no list of
+# cdexp_flagged's, so an agent told to call it before its report read "no flags" where nothing had been looked at. A
+# cancelled job that kept rows has the partial_result flag, and a running one is in jobs_running.
+NOT_FINISHED_NOTE = ("not_finished: analyses this server started here that ended in an error, or were cancelled before they "
+                     "kept any row, and that no later finished run here covers (the same analysis on the same disk and "
+                     "volume, with the same or wider options). What they would have found is not known: do not report "
+                     "it as absent. cdexp_job_status gives each one's message; run it again, or say in the report that "
+                     "it was not done")
+
+
+def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
+    """The analyses this server started that ended without a result and that no later finished run covers: job ID, kind
+    and status only (a status cdexp's own list does not have reads as unknown), never cdexp's message."""
+    listed = [job for job in (jobs if isinstance(jobs, list) else [])
+              if isinstance(job, dict) and job.get("kind") == "analysis"]
+    return [{"job_id": f"{generation}-{job.get('id')}", "kind": job.get("analysis"),
+             "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown"}
+            for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
+            and f"{generation}-{job.get('id')}" in _runs and _superseding(job, listed, generation, read=False) is None]
 
 
 # Round 37, item 2: the unread list came only with cdexp_flagged, at the end. A count of the other unread jobs rides on
@@ -24574,8 +24595,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     Recycle Bin items purged at once, and a cancelled analysis's kept rows (its flags then marked partial);
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read
-    (superseded those a later, wider run read in their place), offered_not_run
-    the analyses next_calls offered that no run covers. Fixed words and counts only, no evidence text; each flag's words are
+    (superseded those a later, wider run read in their place), not_finished those that failed or were cancelled with
+    no rows, offered_not_run the analyses next_calls offered that no run covers. Fixed words and counts only, no evidence text; each flag's words are
     in notes. A finished job not checked yet is checked here (its first rows read, as cdexp_job_status does)."""
     generation = await client.generation()
     jobs, _ = await client.get("jobs")
@@ -24652,6 +24673,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             out["being_read_note"] = BEING_READ_NOTE
     if superseded:  # owner decision (2026-11-13): never dropped silently
         out.update(superseded=superseded, superseded_note=SUPERSEDED_NOTE)
+    if ended := _not_finished(jobs, generation):
+        out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE)
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE)
@@ -24691,7 +24714,7 @@ FLAGGED_PAGING_NOTE = ("while not_checked lists jobs, their flags are not in fla
 
 
 FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out, "
-                         "superseded_left_out, offered_not_run_left_out, not_checked_left_out and "
+                         "superseded_left_out, not_finished_left_out, offered_not_run_left_out, not_checked_left_out and "
                          "unreadable_left_out count those left out from the end of each "
                          "list. Flags stay listed: call again with offset: next_offset for the flags after these. "
                          "Unread jobs leave their list once read, offers once run, and checked jobs leave "
@@ -24711,7 +24734,7 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
     if _sent_bytes(out) <= budget:
         return out
     out = {**out, "left_out_note": FLAGGED_LEFT_OUT_NOTE}
-    for key in ("superseded", "unreadable", "not_checked", "offered_not_run", "unread", "flagged"):
+    for key in ("superseded", "unreadable", "not_checked", "not_finished", "offered_not_run", "unread", "flagged"):
         items = out.get(key)
         if not items:
             continue
@@ -24725,8 +24748,8 @@ def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
             return _sent_bytes(trial) <= budget
 
         # Review of 349f274 (D3): not_checked is never cut to nothing, or the page would read as every job checked;
-        # nor is unreadable (review of c035a91, D3).
-        low, high = (1 if key in ("not_checked", "unreadable") else 0), len(items)
+        # nor is unreadable (review of c035a91, D3), nor not_finished.
+        low, high = (1 if key in ("not_checked", "unreadable", "not_finished") else 0), len(items)
         while low < high:
             mid = (low + high + 1) // 2
             if fits(mid):
