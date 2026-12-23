@@ -12780,7 +12780,8 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
                 _merge_calls(data, await _offer_on(disk, volume, why))
         if any(isinstance(f, dict) and f.get("system") == "linux" and not f.get("error")
                for f in data.get("found") or []):
-            for why in LINUX_SYSTEM_WHYS:  # round r1216, item 14
+            data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **await _system_installs(disk, volume), **data}
+            for why in LINUX_SYSTEM_WHYS:  # round r1216, item 14; packages where the line above did not run it
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
         await _system_against(disk, volume, data)
@@ -12806,6 +12807,51 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
         if linux:
             data["linux_note"] = LINUX_SYSTEM_NOTE
     return data
+
+
+# Round r1225, item 2 (Linux r1: packages offered four times and never run, and an installed bot missed; one run of r1222
+# lost it the same way): every run calls cdexp_system on a Linux root, so it runs packages itself (about 2 s there), once
+# a volume, and gives the commands typed. A refusal (its cost, other work under way) or an error leaves the offers as
+# they were; one still running after SYSTEM_INSTALLS_WAIT is named.
+SYSTEM_INSTALLS_WAIT = 10
+SYSTEM_INSTALLS_ROOM = 8000
+SYSTEM_INSTALLS_CUT = {"commandline": 300, "packages": 120}
+SYSTEM_INSTALLS_NOTE = ("typed_installs: the package commands run outside the installer (by hand or by a script), in time "
+                        "order, from the packages job this call ran (installs_job); long command lines and package lists "
+                        "are cut, and typed_installs_left_out counts commands left out from the middle. The whole list: "
+                        "cdexp_job_status with that job. Report each with its time and command line")
+SYSTEM_INSTALLS_NONE = ("installs_job is the packages job this call ran: it marked no install as typed by hand or by a "
+                        "script, which its logs may not reach back to show; its rows list what is installed")
+SYSTEM_INSTALLS_RUNNING = ("installs_job is the packages job this call started, not finished yet: cdexp_job_status with it "
+                           "gives typed_installs, the package commands run by hand or by a script")
+
+
+async def _system_installs(disk: str, volume: str) -> dict[str, Any]:
+    try:
+        if "packages" not in (await _features() or []) or await _volume_check(disk, volume, "linux-packages") is not True \
+                or any(run[1:4] == (disk, volume, "packages") for run in await _runs_known()):
+            return {}
+        started = await cdexp_run_analysis(disk=disk, kind="packages", volume=volume, options={},
+                                           wait_seconds=SYSTEM_INSTALLS_WAIT)
+        job = started["job"]
+        out = {"installs_job": job["id"]}
+        if job.get("status") == "running":
+            return {**out, "installs_note": SYSTEM_INSTALLS_RUNNING}
+        if job.get("status") != "done":
+            return {}
+        listed = started.get("typed_installs") or started.get("typed_installs_at_least")
+        if not listed:
+            return {**out, "installs_note": SYSTEM_INSTALLS_NONE}
+    except Exception:  # noqa: BLE001 - never the reason cdexp_system fails
+        return {}
+    shown = [{k: _cut_middle(v, SYSTEM_INSTALLS_CUT[k]) if k in SYSTEM_INSTALLS_CUT and isinstance(v, str) else v
+              for k, v in entry.items()} for entry in listed]
+    left = started.get("typed_installs_left_out") or 0
+    while _size(shown) > SYSTEM_INSTALLS_ROOM:  # the first and the last commands stay
+        del shown[len(shown) // 2]
+        left += 1
+    return {"typed_installs": shown, **({"typed_installs_left_out": left} if left else {}), **out,
+            "installs_note": SYSTEM_INSTALLS_NOTE}
 
 
 async def _many_prefetch(disk: str, volume: str, found: list[Any]) -> bool:
@@ -23325,11 +23371,13 @@ def _renamed_lifecycle(row: Any) -> bool:
 # Round r1225, item 10 (W10 r1 and r3: about 580 of 592 deleted lifecycles were these, around the 13 wanted): Windows 10
 # moves a file deleted while it is open to /$Extend/$Deleted, under its MFT sequence and segment in hex and 8 more hex
 # digits (seen: 223823-2 is 0002000000036A4F...). A lifecycle with such a name alone says no name of the file's own.
-NTFS_DELETED_NAME = '["/$Extend/$Deleted/'  # names' text, as cdexp writes the list
+# Security review of 17573e8: only NTFS's own form, 24 hex digits, is counted and left out. A file someone put in that
+# folder under another name, or in a folder there, is evidence and stays.
+NTFS_DELETED_NAMES = re.compile(r'^\["/\$Extend/\$Deleted/[0-9A-Fa-f]{24}"\]$')  # names' text, as cdexp writes the list
 NTFS_DELETED_MIN = 20
-NTFS_DELETED_WHERE = {"names": {"not_regex": r'^\["/\$Extend/\$Deleted/[^"]*"\]$'}}  # one name: a second one is kept
+NTFS_DELETED_WHERE = {"names": {"not_regex": NTFS_DELETED_NAMES.pattern}}  # one name: a second one is kept
 NTFS_DELETED_NOTE = ("ntfs_deleted_only counts this job's lifecycles whose only name is one NTFS gave: a file deleted while "
-                     "open is moved to /$Extend/$Deleted under a name in hex, and these rows hold no name of its own (the "
+                     "open is moved to /$Extend/$Deleted under a name of 24 hex digits, and these rows hold no name of its own (the "
                      "journal's records shown here begin after the move, or the job's options left the earlier ones out). "
                      "cdexp_job_results with where " + json.dumps(NTFS_DELETED_WHERE) + " leaves them out and keeps every "
                      "lifecycle with another name too")
@@ -23337,7 +23385,7 @@ NTFS_DELETED_NOTE = ("ntfs_deleted_only counts this job's lifecycles whose only 
 
 def _ntfs_deleted_only(row: Any) -> bool:
     names = row.get("names") if isinstance(row, dict) else None
-    return _names_list(names) and names.startswith(NTFS_DELETED_NAME) and len(json.loads(names)) == 1
+    return isinstance(names, str) and NTFS_DELETED_NAMES.search(names) is not None
 
 
 # Round r1222, item 3 (DL PC r3 missed design_concept to a .mp4 among 176 renames): the lifecycles whose names' last

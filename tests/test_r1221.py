@@ -3011,19 +3011,139 @@ async def test_numbers_alike_needs_distinct(call, monkeypatch):
 
 async def test_lifecycles_with_only_ntfss_deleted_name_are_counted_and_left_out_by_the_where(monkeypatch):
     await _gen(monkeypatch)
-    inside = "/$Extend/$Deleted/0002000000036A4F37DA99"
+    inside = "/$Extend/$Deleted/0002000000036A4F37DA99"  # and two more digits: 24
     rows = [{"file": f"{i}-2", "names": json.dumps([f"{inside}{i:02X}"])} for i in range(srv.NTFS_DELETED_MIN)]
     kept = [{"file": "900-2", "names": json.dumps(["/Users/a/plan.docx", inside + "FF"])},  # its own name first
             {"file": "901-2", "names": json.dumps(["/Users/a/b.txt"])},
             {"file": "902-2", "names": json.dumps([inside + "FE", "/Users/a/back.txt"])},   # two names: not only NTFS's
+            {"file": "905-2", "names": json.dumps(["/$Extend/$Deleted/plan.docx"])},        # not NTFS's form: evidence
+            {"file": "906-2", "names": json.dumps(["/$Extend/$Deleted/a/" + "0" * 24])},
+            {"file": "907-2", "names": json.dumps([inside + "FFF"])},
+            {"file": "908-2", "names": json.dumps([inside + "F"])},
             {"file": "903-2", "names": inside}, {"file": "904-2", "names": None}, "x"]
     out = await srv._row_counts("1-81", "journal", rows + kept, len(rows + kept))
     assert out["ntfs_deleted_only"] == srv.NTFS_DELETED_MIN and out["ntfs_deleted_only_note"] == srv.NTFS_DELETED_NOTE
     assert json.dumps(srv.NTFS_DELETED_WHERE) in srv.NTFS_DELETED_NOTE
     tests = srv._where_tests(srv.NTFS_DELETED_WHERE)
     found = srv._Matched(0, 100, srv.time.monotonic() + 30, tests)
-    found.feed(rows + kept[:3], tests)
-    assert [r["file"] for r in found.kept] == ["900-2", "901-2", "902-2"]
+    found.feed(rows + kept[:7], tests)
+    assert [r["file"] for r in found.kept] == ["900-2", "901-2", "902-2", "905-2", "906-2", "907-2", "908-2"]
     few = await srv._row_counts("1-82", "journal", rows[1:] + kept, len(rows[1:] + kept))
     assert few and not any(k.startswith("ntfs_deleted_only") for k in few)  # under NTFS_DELETED_MIN: not said
     assert {"ntfs_deleted_only", "ntfs_deleted_only_at_least", "ntfs_deleted_only_note"} <= set(srv.ROW_COUNTS_TOP)
+
+
+# -- round r1225, item 2: cdexp_system on a Linux root runs packages and gives the typed commands ----------------------
+
+def _installs(monkeypatch, started, has=True, runs=(), features=("packages",)):
+    calls = []
+
+    async def features_():
+        return list(features)
+
+    async def check(disk, volume, need):
+        return has if need == "linux-packages" else None
+
+    async def known():
+        return list(runs)
+
+    async def run(**arguments):
+        calls.append(arguments)
+        if isinstance(started, Exception):
+            raise started
+        return started
+
+    monkeypatch.setattr(srv, "_features", features_)
+    monkeypatch.setattr(srv, "_volume_check", check)
+    monkeypatch.setattr(srv, "_runs_known", known)
+    monkeypatch.setattr(srv, "cdexp_run_analysis", run)
+    return calls
+
+
+def _typed(n, chars=20):
+    return [{"time": f"2016-05-04T12:00:{i:02d}Z", "action": "install", "commandline": f"apt-get install p{i}",
+             "packages": "p" * chars} for i in range(n)]
+
+
+async def test_system_gives_the_typed_installs(monkeypatch):
+    calls = _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs": _typed(3, 500),
+                                    "typed_installs_left_out": 2})
+    out = await srv._system_installs("lx", "0")
+    assert calls == [{"disk": "lx", "kind": "packages", "volume": "0", "options": {},
+                      "wait_seconds": srv.SYSTEM_INSTALLS_WAIT}]
+    assert [e["commandline"] for e in out["typed_installs"]] == ["apt-get install p0", "apt-get install p1", "apt-get install p2"]
+    assert all(len(e["packages"]) == 120 and "[...cut]" in e["packages"] for e in out["typed_installs"])
+    assert out["typed_installs_left_out"] == 2 and out["installs_job"] == "1-4"
+    assert out["installs_note"] == srv.SYSTEM_INSTALLS_NOTE
+
+
+async def test_systems_typed_installs_keep_the_first_and_the_last_within_their_room(monkeypatch):
+    listed = _typed(50, 200)
+    _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs_at_least": listed})
+    out = await srv._system_installs("lx", "0")
+    shown = [e["commandline"] for e in out["typed_installs"]]
+    assert srv._size(out["typed_installs"]) <= srv.SYSTEM_INSTALLS_ROOM and 2 < len(shown) < 50
+    assert shown[0] == "apt-get install p0" and shown[-1] == "apt-get install p49"
+    assert out["typed_installs_left_out"] == 50 - len(shown)
+
+
+@pytest.mark.parametrize("started,expected", [
+    ({"job": {"id": "1-4", "status": "done"}}, {"installs_job": "1-4", "installs_note": srv.SYSTEM_INSTALLS_NONE}),
+    ({"job": {"id": "1-4", "status": "running"}}, {"installs_job": "1-4", "installs_note": srv.SYSTEM_INSTALLS_RUNNING}),
+    ({"job": {"id": "1-4", "status": "error"}}, {}), ({}, {}), (ValueError("no"), {})])
+async def test_system_says_what_its_packages_job_came_to(monkeypatch, started, expected):
+    _installs(monkeypatch, started)
+    assert await srv._system_installs("lx", "0") == expected
+
+
+@pytest.mark.parametrize("given", [
+    {"has": False}, {"has": None}, {"features": ()}, {"runs": [("1-2", "lx", "0", "packages", {}, "done")]}])
+async def test_system_runs_packages_only_where_it_reads_and_only_once(monkeypatch, given):
+    calls = _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs": _typed(1)}, **given)
+    assert await srv._system_installs("lx", "0") == {} and calls == []
+
+
+async def test_another_volumes_packages_job_stops_nothing(monkeypatch):
+    calls = _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, "typed_installs": _typed(1)},
+                      runs=[("1-2", "lx", "1", "packages", {}, "done"), ("1-3", "lx", "0", "logins", {}, "done")])
+    assert (await srv._system_installs("lx", "0"))["installs_job"] == "1-4" and len(calls) == 1
+
+
+async def test_cdexp_system_leads_with_the_installs_and_offers_no_packages_run_again(call, monkeypatch):
+    from test_backlog_macos_offers import _cdexp, _offered
+    runs = []
+    _cdexp(monkeypatch, [{"system": "linux", "release": "x", "hostname": "h"}], ["persistence", "packages"], runs)
+
+    async def check(_d, _v, need):
+        return True if need == "linux-packages" else None
+
+    async def run(**arguments):
+        runs.append({"id": 9, "kind": "analysis", "status": "done", "disk": "d", "volume": "1", "analysis": "packages"})
+        srv._remember_run(f"{await srv.client.generation()}-9", "d", "1", "packages", {})
+        return {"job": {"id": "1-9", "status": "done"}, "typed_installs": _typed(2)}
+
+    monkeypatch.setattr(srv, "_volume_check", check)
+    monkeypatch.setattr(srv, "cdexp_run_analysis", run)
+    monkeypatch.setattr(srv, "_runs", {})
+    out = await call("cdexp_system", disk="d", volume="1")
+    assert list(out)[:2] == ["_untrusted", "typed_installs"] and len(out["typed_installs"]) == 2
+    assert out["installs_job"] == "1-9" and out["found"] and _offered(out) == ["persistence"]
+    again = await call("cdexp_system", disk="d", volume="1")
+    assert "installs_job" not in again and len(runs) == 1  # once a volume
+
+
+async def test_a_windows_finding_runs_no_packages(call, monkeypatch):
+    from test_backlog_macos_offers import _cdexp
+    _cdexp(monkeypatch, [{"product": "Windows 10 Pro", "programs": []}], ["packages"])
+    calls = []
+
+    async def run(**arguments):
+        calls.append(arguments)
+
+    async def check(_d, _v, need):
+        return True
+
+    monkeypatch.setattr(srv, "_volume_check", check)
+    monkeypatch.setattr(srv, "cdexp_run_analysis", run)
+    await call("cdexp_system", disk="d", volume="1")
+    assert calls == []

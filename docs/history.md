@@ -5671,3 +5671,16 @@ export roots) brought up to date.
   finished journal job with 20 or more lifecycles whose only name is such a one says `ntfs_deleted_only`, with a where that
   leaves them out. The where is an exact expression for one name: a prefix, tried first, also dropped a file moved back
   under a name of its own (its test caught it). Nothing is left out unless the agent asks.
+- **Round r1225, item 2, and a security review of 17573e8 (2026-12-22)** (`tests/test_r1221.py`; 19 mutants, all killed).
+  - Item 2: Linux r1 was offered packages four times, never ran it, and missed an installed bot (a run of r1222 lost the same
+    row). All three runs called `cdexp_system` on the Linux root first, so it now runs packages itself, once a volume, where cdexp
+    declares it and the volume has a package database (`_system_installs`): it waits at most 10 s, and leads with
+    `typed_installs` (command lines cut to 300 characters, package lists to 120, 8,000 bytes in all, the first and last
+    commands kept) and `installs_job`. A refusal or an error leaves the offer as it was; a job still running is named; none
+    typed is said as what the logs marked, not as none. Read on a copy of that run's cache: 2.4 s, 24 commands, the bot's
+    among them, and no second offer. It starts a job nobody asked for, as cdexp_search_bytes's owners do: it reads only
+    package records and logs.
+  - The review (medium, right): item 10's where left out any lone name under `/$Extend/$Deleted`, so a file put there under a
+    name of its own would have been hidden, and counted as NTFS's. The count and the where now share one expression, NTFS's own
+    form (24 hex digits); a nested path, another name or another length stays. All 232 such names in the rounds' kept
+    transcripts fit it. Left: a file someone names with 24 hex digits there still reads as NTFS's.
