@@ -5616,3 +5616,14 @@ export roots) brought up to date.
   - formats (VMDK split/flat extents and snapshot chains, qcow2, VDI, AFF, F2FS, Ex01, AFF4 logical and encrypted
     AFF4 have landed; cdexp still refuses qcow v1, VDI differencing, ESXi -delta/-sesparse VMDKs, and encrypted, BZip2
     or Lx01 EWF2): L01, AD1, unlocking an encrypted volume at an offset.
+- **Blanked cache pages in kept evaluation runs (2026-12-22; no source change).** cdexp before ea38e1d4 could turn cached
+  pages of a remote disk into zeros still marked as held, on macOS also within one cdexp gui that reads an inner image
+  and its outer disk. Checked: every held page of every kept evaluation cache (1,536 stores, 710,588 held pages); each
+  distinct page of zeros was compared with the same 64 KiB at the source. 2,225 pages are zeros. The Hacking Case's 1,542
+  are zeros at the source too. The other 683 (267 distinct) are damage, all in the USB case, in 11 runs: r1214-1, r1215-3,
+  r1216-1, r1216-2, r1217-1, r1219-1, r1219-2, r1219-3, r1220-2, r1222-2 and r1222-3. Every USB run opened an inner image,
+  the undamaged ones too.
+  - Effect: the USB case's three scored items are 3/3 in every round from r1214 to r1224, and a search of the 11
+    transcripts for checksum and decompression errors found none. That does not show that no agent read a blanked page.
+  - The caches are kept unchanged. The list of pages is `zero-pages-20261222.json` in the evaluation data folder, the
+    scripts (zeros.py, compare.py, compare1.py) in its `scripts/`. NIST's server refuses Python's urllib (403), not curl.

@@ -118,8 +118,8 @@ Each has its story in `docs/history.md`.
 with one cache folder could leave zeros in cached pages (every system, since 2026-10-30), and Windows could damage a cache's
 last page with a single process (since 2026-10-12); results made so may rest on them. One
 process was enough on macOS where an image inside a remote disk (`inner:`, cdexp_open_inner) was read beside that disk. Each
-evaluation case has a cache of its own and one cdexp gui, so only cases that opened such an image were exposed (the check of
-their kept caches is in `docs/history.md`). Until the pair is deployed, keep two processes off one remote
+evaluation case has a cache of its own and one cdexp gui, so only the USB case, which opens such images, was exposed: 11 of
+its kept runs hold blanked pages, with no scored answer changed (`docs/history.md`, at its end). Until the pair is deployed, keep two processes off one remote
 disk, read no inner image beside its remote outer disk, and keep suspect caches as they are.
 
 ## CodeGraph
