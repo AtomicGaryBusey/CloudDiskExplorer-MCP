@@ -19116,7 +19116,7 @@ def _parents_private(base: Path, folder: str) -> None:
     parent was refused only after the export's folder and log were made inside it). Parts not there yet are made here,
     private, and checked again by _new_folder."""
     if folder:
-        export._private(base, [folder])
+        export._private(base, [folder.replace("\\", "/")])  # its parts as export._parts splits them
 
 
 def _new_folder(base: Path, folder: str, disk: str, volume: str,

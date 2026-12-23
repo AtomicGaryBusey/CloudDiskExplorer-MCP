@@ -18,7 +18,8 @@ POSIX, every component:
   ownership right (above the root: delete, delete-child, permission and ownership rights only), and not on a volume
   mounted with ownership ignored; apfs or hfs only;
 - Linux: the filesystem one of LINUX_FILESYSTEMS (local, enforcing POSIX permissions); a named ACL entry is bounded
-  by the mask the group bits show, so the mode rule covers it.
+  by the mask the group bits show, so the mode rule covers it;
+- the filesystem rules hold for the root and for each existing component below it, each opened inside the one before.
 Windows: winfs.check_private (owner SID, DACL rights, reparse points, a filesystem with persistent ACLs).
 """
 from __future__ import annotations
@@ -69,14 +70,42 @@ def check(root: Path, below: list[str] | None = None) -> None:
         _component(path, st, uid, inside=mine, previous=previous)
         previous = (path, st)
     for rel in below or []:
-        path = root
-        for part in Path(rel).parts:
+        _below(root, Path(rel).parts, uid)
+
+
+# A component is held while it is examined: by O_PATH where there is one (Linux), which asks no right on it.
+_HOLD = getattr(os, "O_PATH", os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def _hold(name: str | Path, path: Path, inside: int | None = None) -> int:
+    try:
+        return os.open(name, _HOLD, dir_fd=inside)
+    except OSError as exc:
+        raise NotPrivate(f"{path}: cannot be examined ({exc.strerror or exc})") from None
+
+
+def _below(root: Path, parts: tuple[str, ...], uid: int) -> None:
+    """Each existing component of parts, from the root down: opened inside the one before it, never through a link, and
+    examined by its descriptor (macOS's ACL by its path)."""
+    path, fd = root, _hold(root, root)
+    try:
+        check_filesystem(fd, root)
+        for part in parts:
             path = path / part
             try:
-                st = os.lstat(path)
+                st = os.stat(part, dir_fd=fd, follow_symlinks=False)
             except FileNotFoundError:
                 break
             _component(path, st, uid, inside=True, previous=None)
+            inner = _hold(part, path, fd)
+            os.close(fd)
+            fd = inner
+            held = os.fstat(fd)
+            if (held.st_dev, held.st_ino) != (st.st_dev, st.st_ino):
+                raise NotPrivate(f"{path}: replaced while it was examined")
+            check_filesystem(fd, path)
+    finally:
+        os.close(fd)
 
 
 def _lstat(path: Path) -> os.stat_result:
@@ -192,10 +221,17 @@ _MNT_IGNORE_OWNERSHIP = 0x00200000
 
 
 def _filesystem(root: Path) -> None:
-    """Refuse a root on a filesystem whose permissions this check cannot rely on."""
+    check_filesystem(root, root)
+
+
+def check_filesystem(where: Path | int, root: Path) -> None:
+    """Refuse a root, or a component below it, on a filesystem whose permissions this check cannot rely on: `where` is
+    its path or an open descriptor of it, `root` the path named in the error."""
     if sys.platform == "darwin":
         fs = _StatFs()
-        if _mac_libc().statfs(os.fsencode(root), ctypes.byref(fs)) != 0:
+        libc = _mac_libc()
+        if (libc.fstatfs(where, ctypes.byref(fs)) if isinstance(where, int)
+                else libc.statfs(os.fsencode(where), ctypes.byref(fs))) != 0:
             raise NotPrivate(f"{root}: its volume cannot be examined")
         kind = fs.f_fstypename.decode("ascii", "replace")
         if kind not in MAC_FILESYSTEMS:
@@ -203,7 +239,7 @@ def _filesystem(root: Path) -> None:
         if fs.f_flags & _MNT_IGNORE_OWNERSHIP:
             raise NotPrivate(f"{root}: on a volume that ignores ownership")
     elif sys.platform.startswith("linux"):
-        kind = _linux_fs(root)
+        kind = _linux_fs(where)
         if kind not in LINUX_FILESYSTEMS:
             raise NotPrivate(f"{root}: on a {kind or 'unknown'} filesystem, whose permissions are not relied on "
                              f"({', '.join(sorted(LINUX_FILESYSTEMS))} only)")
@@ -211,8 +247,8 @@ def _filesystem(root: Path) -> None:
         raise NotPrivate(f"{root}: private roots are not established on this platform")
 
 
-def _linux_fs(root: Path) -> str | None:
-    """The type of the mount holding root: the /proc/self/mountinfo line whose major:minor is root's own device (the
+def _linux_fs(root: Path | int) -> str | None:
+    """The type of the mount holding root (a path, or an open descriptor): the /proc/self/mountinfo line whose major:minor is root's own device (the
     automated review of cba05ab: matching mount points as strings could pick another mount). None where no line, or
     more than one type, matches: refused."""
     try:

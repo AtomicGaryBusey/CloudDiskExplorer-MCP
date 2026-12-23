@@ -5889,3 +5889,4 @@ export roots) brought up to date.
   are the same: a test compares them with a look for each, over every form, pairs of forms, and forms cut at either end. 4
   mutants, all killed. Measured and sound without a change: a real timeline job of 1,001,003 rows (any page 0.01 s, a where call
   0.5 to 0.8 s, the whole job by next_rows_from 21 calls and 9.8 s, server peak 146 MB).
+- **Each folder below the export root gets the root's file-system check (ZGX, 2026-12-23)**, by descriptor; tests/test_zgx_1223_folders.py.

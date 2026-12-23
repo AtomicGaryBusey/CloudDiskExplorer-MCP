@@ -83,8 +83,23 @@ def _private(root: Path, below: list[str] | None = None) -> None:
     try:
         check(root, below)
     except NotPrivate as exc:
-        raise ExportError(f"the export root is not private to this account, so exports are refused: {exc}. Use a "
-                          "folder only this account can change (shared roots are not supported)") from None
+        raise _not_private(exc) from None
+
+
+def _not_private(exc: Exception) -> ExportError:
+    return ExportError(f"the export root is not private to this account, so exports are refused: {exc}. Use a "
+                       "folder only this account can change (shared roots are not supported)")
+
+
+def _held_filesystem(fd: Any, path: Path) -> None:
+    """privateroot's filesystem check of an open folder, before anything is made in it (Windows' is winfs.check_private)."""
+    if _win is not None:
+        return
+    from .privateroot import NotPrivate, check_filesystem
+    try:
+        check_filesystem(fd, path)
+    except NotPrivate as exc:
+        raise _not_private(exc) from None
 
 
 CLOUD_SYNCED_NOTE = ("the export root is inside a folder a cloud service syncs ({}): what is exported there is "
@@ -208,6 +223,7 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
         raise ExportError(f"folder resolves outside the export root: {name!r}")
     fd = _open_dir(base)
     try:
+        _held_filesystem(fd, base)
         for n, part in enumerate(parts, 1):
             try:
                 _mkdir_at(fd, part)
@@ -220,6 +236,7 @@ def open_folder(base: Path, name: str) -> tuple[Path, int]:
                 raise ExportError(f"folder passes through a symbolic link or a file: {name!r}") from None
             close_dir(fd)
             fd = inner
+            _held_filesystem(fd, base.joinpath(*parts[:n]))
             if n < len(parts) and (_exists(fd, LOG_NAME) or _exists(fd, MANIFEST_NAME)):
                 raise ExportError(f"folder is inside an earlier export's folder ({part}): choose a new folder")
         target = base.joinpath(*parts)
