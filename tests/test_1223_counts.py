@@ -351,3 +351,11 @@ async def test_a_pattern_that_ran_out_after_some_rows_still_says_where_to_go_on(
     out = await _page(call, where={"body": {"regex": "y"}})
     assert out["timed_out"] is True and out["next_rows_from"] == out["rows_read"] == srv.RESULT_MAX
     assert "rows_from: next_rows_from" in out["capped_note"] and out["next_page"]["rows_from"] == srv.RESULT_MAX
+
+
+# -- evaluation backlog, items 8 and 11 ----------------------------------------------------------------------------------
+
+def test_launcheds_paths_are_kept_whole_as_the_help_says_of_paths():
+    paths = " | ".join("C:\\Program Files\\Some Vendor\\tool.exe" for _ in range(4))
+    assert srv._cut_cells([{"paths": paths, "folders": paths}], 40) == (
+        [{"paths": paths, "folders": paths[:40] + srv.CELL_CUT_MARK}], 1)

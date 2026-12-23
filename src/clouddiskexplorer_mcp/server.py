@@ -26659,7 +26659,7 @@ def _out_of_time_order(rows: list[Any]) -> bool:
 
 # Values agents pass back to other tools, never cut (review of round 22): refs and offsets (decimal strings above
 # 2^53), data runs, hashes, paths. By column name, and by value: a decimal number, or hex digits only (a hash).
-CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "data_runs", "runs", "md5", "sha1", "sha256", "sha384", "sha512",
+CELL_KEEP_NAMES = frozenset({"ref", "file", "path", "paths", "data_runs", "runs", "md5", "sha1", "sha256", "sha384", "sha512",
                              "crc32",
                              "crc", "hash", "id", "record", "usn",
                              "not_live",  # backlog item 58: nonzero-map's not-live ranges, OFFSET+LENGTH;...
