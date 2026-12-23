@@ -1,0 +1,217 @@
+"""Backlog of 2026-12-23: a registry value read in parts, links in the file tools, find's folder note, and a time search
+that matches nothing in a log."""
+import json
+import random
+import subprocess
+
+import pytest
+
+import clouddiskexplorer_mcp.server as srv
+from conftest import CDEXP, CDEXP_PYTHON, FIXTURES, ToolFailed, _archive
+from test_adopt1109 import _features
+
+# -- hunt 2 item 3: a registry value of any size, in parts ---------------------------------------------------------
+
+BLOB = bytes(range(256)) * 48  # 12,288 bytes: twice that in hex is more than the values' half of a page
+# Under 16 KB as stored (the hive writer's limit), over the values' room as sent. An ASCII letter first: cdexp's reader
+# (dissect.regf) takes a text whose first character is past U+00FF for Latin-1, and cuts it at a NUL byte.
+TEXT = "a" + ("漢" * 7 + "\U0001f600") * 880
+LIST = ["C:\\Program Files\\" + "x" * 90 + str(i) for i in range(70)]
+HIVE = """
+import json, sys
+sys.path.insert(0, sys.argv[2])
+import hivewriter as hw
+want = json.load(sys.stdin)
+root = hw.Key("ROOT")
+key = root.key("Big")
+key.value("Blob", hw.REG_BINARY, bytes.fromhex(want["blob"]))
+key.value("small", hw.REG_SZ, "x")
+root.key("One").value("Text", hw.REG_SZ, want["text"])
+root.key("Two").value("List", 7, "".join(s + chr(0) for s in want["list"] + [""]).encode("utf-16-le"))
+open(sys.argv[1], "wb").write(hw.hive(root))
+"""
+
+
+@pytest.fixture(scope="session")
+def regdisk(cdexp_env, tmp_path_factory):
+    work = tmp_path_factory.mktemp("bigreg")
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", HIVE, str(work / "HIVE"), str(FIXTURES.parent)], check=True, text=True,
+                   input=json.dumps({"blob": BLOB.hex(), "text": TEXT, "list": LIST}))
+    image = _archive(work / "bigreg.tar", {"HIVE": ((work / "HIVE").read_bytes(), 1339009491)})
+    subprocess.run([str(CDEXP), "add", "bigreg", str(image)], env=cdexp_env, check=True, capture_output=True)
+    return "bigreg"
+
+
+async def _joined(call, arguments):
+    """Every part's data joined by the read_calls, and the parts themselves."""
+    parts = []
+    while arguments:
+        out = await call("cdexp_registry", **arguments)
+        assert srv._size(out) <= srv.PAGE_BUDGET and "cdexp_stat" not in json.dumps(out)
+        part, = out["values"]
+        assert part["data_offset"] == (parts[-1]["next_data_offset"] if parts else 0)
+        parts.append(part)
+        assert (part["next_data_offset"] is None) == ("read_call" not in part)
+        arguments = part.get("read_call", {}).get("arguments")
+        assert len(parts) < 100
+    assert sum(p["data_bytes_shown"] for p in parts) == parts[0]["data_bytes"]
+    return "".join(p["data"] for p in parts), parts
+
+
+async def test_a_large_registry_values_parts_joined_are_the_value(call, regdisk):
+    await call("cdexp_index_volume", disk=regdisk, volume="0", wait_seconds=60)
+    where = {"disk": regdisk, "volume": "0", "hive": "/HIVE"}
+    page = await call("cdexp_registry", **where, key="Big")
+    cut = page["values"][0]
+    assert cut["data_cut"] == ["data"] and cut["data_bytes"] == len(BLOB) and page["values"][1]["data"] == "x"
+    data, parts = await _joined(call, cut["read_call"]["arguments"])
+    assert bytes.fromhex(data) == BLOB and len(parts) == 2
+    assert parts[0]["name"] == "Blob" and {p["type"] for p in parts} == {"REG_BINARY"}
+    assert "Blob" not in json.dumps(parts[0]["read_call"])  # its place, never the evidence's name
+    assert "NUL" not in parts[0]["data_part_note"] and srv.REG_PART_HOW["last"] in parts[1]["data_part_note"]
+    data, parts = await _joined(call, {**where, "key": "One"})
+    assert data == TEXT and len(parts) > 1 and parts[0]["data_bytes"] == len(TEXT.encode("utf-16-le"))
+    assert parts[0]["data_part_note"].endswith(srv.REG_PART_TEXT)
+    data, parts = await _joined(call, {**where, "key": "Two", "value_data_offset": 0})
+    assert data.split("\0") == LIST
+    named = await call("cdexp_registry", **where, key="Big", value_names=["blob"])
+    assert named["values"][0]["read_call"]["arguments"]["value_names"] == ["blob"]
+    assert (await _joined(call, {**where, "key": "Big", "value_names": ["blob"]}))[0] == BLOB.hex()
+
+
+def _key(monkeypatch, values, subkeys=None):
+    async def get(*segments, params=None):
+        key = "\\".join(json.loads(params["segments"])) if "segments" in params else params.get("key", "")
+        if subkeys is not None and key == "K":
+            return {"path": key, "written": None, "values": [],
+                    "subkeys": [{"name": n, "written": None} for n in subkeys],
+                    "replay": {"out_of_sequence": True}}, {}
+        return {"path": key, "written": None, "subkeys": [], "values": values,
+                "replay": {"out_of_sequence": True}}, {}
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["registry", "registry-segments", srv.REG_UNORDERED_FEATURE])
+
+
+KEY = {"disk": "pc", "volume": "1", "hive": "/h", "key": "K"}
+
+
+async def test_every_kind_of_text_comes_back_exact(call, monkeypatch):
+    pick = random.Random(3)
+    text = "".join(pick.choice("a\"\\\n\x01é漢\U0001f600\U00010000") for _ in range(60_000))
+    blob = pick.randbytes(300_000).hex()
+    _key(monkeypatch, [{"name": "t", "type": "REG_EXPAND_SZ", "data": text}])
+    assert (await _joined(call, KEY))[0] == text
+    _key(monkeypatch, [{"name": "abcd" * 20_000, "type": "REG_SZ", "data": "beef" * 20_000}])
+    data, parts = await _joined(call, {**KEY, "out_of_sequence": True})
+    assert data == "beef" * 20_000 and parts[0]["data_bytes"] == 160_000  # text, though it reads as hex
+    assert parts[0]["name"].endswith(srv.CELL_CUT_MARK) and parts[0]["data_cut"] == ["name"]
+    assert parts[0]["read_call"]["arguments"]["out_of_sequence"] is True
+    _key(monkeypatch, [{"name": "b", "type": "REG_BINARY", "data": blob}])
+    data, parts = await _joined(call, KEY)
+    assert data == blob and parts[1]["data_bytes_shown"] > 14_000  # a part read on fills its page
+
+
+async def test_what_a_value_starts_with_comes_with_its_first_part_only(call, monkeypatch):
+    blob = ("password" * 4000).encode("utf-16-le")
+    _key(monkeypatch, [{"name": "POP3 Password2", "type": "REG_BINARY", "data": blob.hex()}])
+    data, (first, second, *_) = await _joined(call, KEY)
+    assert data == blob.hex() and first["data_cut"] == ["utf16_text"] and first["protected_note"]
+    assert not {"utf16_text", "protected_note", "data_cut"} & set(second)
+
+
+async def test_an_offset_is_answered_from_a_characters_start_and_past_the_end_refused(call, monkeypatch):
+    _key(monkeypatch, [{"name": "t", "type": "REG_SZ", "data": "a\U0001f600b"}, {"name": "n", "type": "REG_DWORD", "data": 7}])
+    for offset, at, data in ((0, 0, "a\U0001f600b"), (1, 0, "a\U0001f600b"), (2, 2, "\U0001f600b"), (4, 2, "\U0001f600b"),
+                             (6, 6, "b"), (8, 8, "")):
+        out = await call("cdexp_registry", **KEY, value_data_offset=offset)
+        value, = out["values"]
+        assert (value["data_offset"], value["data"], value["next_data_offset"]) == (at, data, None), offset
+        assert "subkeys" not in out and out["subkeys_note"] == srv.REG_SUBKEYS_UNLISTED
+    with pytest.raises(ToolFailed, match="past the end of this value's data .8 bytes"):
+        await call("cdexp_registry", **KEY, value_data_offset=9)
+    with pytest.raises(ToolFailed, match="no value at value_offset 2"):
+        await call("cdexp_registry", **KEY, value_data_offset=0, value_offset=2)
+    with pytest.raises(ToolFailed, match="for a subkey's value"):
+        await call("cdexp_registry", **KEY, value_data_offset=0, subkey_values=True)
+    number = (await call("cdexp_registry", **KEY, value_data_offset=0, value_offset=1))["values"]
+    assert number == [{"name": "n", "type": "REG_DWORD", "data": 7}]
+
+
+async def test_a_large_value_leaves_room_for_the_others(call, monkeypatch):
+    big = ["s" * 100] * 400  # a list: not cut as a long text is
+    _key(monkeypatch, [{"name": "l", "type": "REG_MULTI_SZ", "data": big}, {"name": "x", "type": "REG_SZ", "data": "x"}])
+    out = await call("cdexp_registry", **KEY)
+    first, second = out["values"]
+    assert 0 < len(first["data"]) <= srv.REG_VALUE_CHARS and second["data"] == "x" and out["next_value_offset"] is None
+    assert first["read_call"]["arguments"]["value_offset"] == 0
+    assert "\0".join(big).startswith(first["data"])
+
+
+@pytest.mark.parametrize("subkeys", [["A"], ["A", "B"]])
+async def test_a_subkeys_large_value_gives_its_first_part_and_its_place(call, monkeypatch, subkeys):
+    blob = "CD" * 30_000
+    _key(monkeypatch, [{"name": "s", "type": "REG_SZ", "data": "x"}, {"name": "Blob", "type": "REG_BINARY", "data": blob}],
+         subkeys)
+    out = await call("cdexp_registry", **KEY, subkey_values=True, value_names=["blob"], out_of_sequence=True)
+    entry = out["subkeys"][-1]
+    value, = entry["values"]
+    assert "oversized" not in json.dumps(out) and srv._size(out) <= srv.PAGE_BUDGET
+    assert value["type"] == "REG_BINARY" and value["data_bytes"] == 30_000 and blob.startswith(value["data"])
+    assert value["read_on"] == {"value_offset": 1, "limit": 1, "value_data_offset": value["next_data_offset"],
+                                "out_of_sequence": True}
+    assert "subkey's own key" in out["subkeys"][0]["values"][0]["data_part_note"]
+    assert out["subkeys"][0]["values_note"] == srv.REG_SUBKEY_NOTES["cut"] and entry["values_note"]
+    assert (len(value["data"]) <= srv.REG_VALUE_CHARS) == (len(subkeys) > 1)
+    assert ("read_call" in entry) == (len(subkeys) > 1)
+    rest = (await call("cdexp_registry", **{**KEY, "key": "K\\A"}, **value["read_on"]))["values"][0]
+    assert rest["data_offset"] == value["next_data_offset"]
+
+
+async def test_a_subkey_too_large_for_a_page_is_not_sent_to_stat(call, monkeypatch):
+    _key(monkeypatch, [], ["n" * 60_000])
+    out = await call("cdexp_registry", **KEY)
+    entry, = out["subkeys"]
+    assert entry["name"].startswith("nnn") and len(entry["name"]) < 1100
+    assert entry["oversized"] == srv.REG_SUBKEY_OVERSIZED and "cdexp_stat" not in json.dumps(out)
+
+
+def test_no_text_promises_a_whole_value():
+    assert "alone, whole" not in srv.REG_VALUE_CUT_NOTE and "how to read on" in srv.REG_VALUE_CUT_NOTE
+
+
+def test_a_cut_text_beside_a_number_has_no_data_size():
+    cut = srv._cut_registry_value({"name": "n", "type": "REG_DWORD", "data": 1, "text": "t" * 3000}, {})
+    assert cut["data_cut"] == ["text"] and "data_bytes" not in cut
+
+
+@pytest.mark.parametrize("value", [{"name": "b", "type": "REG_BINARY", "data": "ab" * 30_000},
+                                   {"name": "t", "type": "REG_SZ", "data": "é\n" * 30_000}])
+def test_a_part_keeps_to_its_room_and_always_reads_on(value):
+    part = srv._registry_part(value, 0, 6000, KEY, 0)
+    assert 5000 < srv._size(part) <= 6000
+    crowded = srv._registry_part(value, 0, 10, KEY, 0)
+    assert 0 < crowded["data_bytes_shown"] == crowded["next_data_offset"] <= srv.REG_PART_MIN
+
+
+async def test_values_end_the_page_where_they_no_longer_fit(call, monkeypatch):
+    _key(monkeypatch, [{"name": f"v{i}", "type": "REG_SZ", "data": "x" * 1000} for i in range(60)])
+    out = await call("cdexp_registry", **KEY)
+    assert 10 < len(out["values"]) < 30 and out["next_value_offset"] == len(out["values"])
+    assert srv._size(out) <= srv.PAGE_BUDGET
+
+
+async def test_a_large_list_is_read_by_its_place_in_the_key(call, monkeypatch):
+    many = {"name": "l", "type": "REG_MULTI_SZ", "data": ["s" * 100] * 400}
+    small = {"name": "x", "type": "REG_SZ", "data": "x"}
+    _key(monkeypatch, [small, many, small])
+    first, second = (await call("cdexp_registry", **KEY, value_offset=1))["values"]
+    assert first["read_call"]["arguments"]["value_offset"] == 1 and second["data"] == "x"
+    own = await call("cdexp_registry", **KEY, subkey_values=True, value_names=["l"])  # which chooses the subkeys' values
+    assert "value_names" not in own["values"][1]["read_call"]["arguments"]
+    _key(monkeypatch, [many, small], ["A"])
+    subkey, = (await call("cdexp_registry", **KEY, subkey_values=True))["subkeys"]
+    assert len(subkey["values"]) == 2 and subkey["values"][1]["data"] == "x"  # alone, but not one value alone
+
+
+def test_data_that_is_not_hex_is_read_as_text():
+    assert srv._registry_data({"type": "REG_LINK", "data": "zz"}) == ("text", "zz", 4)

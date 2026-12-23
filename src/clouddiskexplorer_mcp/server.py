@@ -13352,7 +13352,8 @@ def _protected(name: Any, key_parts: list[str] | None) -> bool:
 
 REG_VALUE_CHARS = 2048  # characters of a value's data or decoded text shown where other values share the page
 REG_VALUE_CUT_NOTE = ("this value's long data or text was cut where other values share the page (data_cut names which); "
-                      "read_call reads this value alone, whole")
+                      "data_bytes is the data's size, and read_call reads it with more room: whole where it fits "
+                      "there, else its first part and how to read on")
 
 
 def _cut_registry_value(value: Any, arguments: dict[str, Any]) -> Any:
@@ -13361,8 +13362,132 @@ def _cut_registry_value(value: Any, arguments: dict[str, Any]) -> Any:
     cut = [k for k in ("data", "utf16_text", "text") if isinstance(value.get(k), str) and len(value[k]) > REG_VALUE_CHARS]
     if not cut:
         return value
-    return {**value, **{k: value[k][:REG_VALUE_CHARS] + CELL_CUT_MARK for k in cut}, "data_cut": cut,
+    size = {"data_bytes": _registry_data(value)[2]} if "data" in cut else {}
+    return {**value, **{k: value[k][:REG_VALUE_CHARS] + CELL_CUT_MARK for k in cut}, **size, "data_cut": cut,
             "data_cut_note": REG_VALUE_CUT_NOTE, "read_call": {"tool": "cdexp_registry", "arguments": arguments}}
+
+
+# Backlog of 2026-12-23, hunt 2 item 3: a value too large for a page alone (12 KB of REG_BINARY) lost its data and its
+# type, with a pointer to cdexp_stat, which reads files. It comes in parts now: value_data_offset reads on, and the
+# parts joined are the data cdexp gave. cdexp (registry.value_json) gives a value's data whole, but its reader ends a
+# text at the first NUL and a list at the first empty string, which REG_PART_TEXT says.
+REG_TEXT_TYPES = ("REG_SZ", "REG_EXPAND_SZ")
+REG_NAME_ROOM = 1024  # bytes of a value's name shown with a part (a crafted name can fill a page)
+REG_PART_MIN = 256  # bytes of room a part's data always has, so that every call reads on
+REG_PART_ROOM = PAGE_BUDGET * 3 // 4  # a part read with value_data_offset, which lists no subkeys
+REG_PART_NOTE = ("data is one part of this value's data: data_bytes_shown bytes from data_offset, of data_bytes in all. "
+                 "{how}. All parts joined in order are the data as cdexp gives it. A field data_cut names is only its start")
+REG_PART_HOW = {"call": "read_call reads the next part",
+                "subkey": "read_on's arguments, with this subkey's own key (key or segments), read the next part",
+                "last": "It is the last part"}
+REG_PART_TEXT = (". Offsets count the text as UTF-16LE bytes (a list's strings joined by one NUL each). cdexp gives a text "
+                 "up to its first NUL, and a list up to its first empty string: anything stored after that is not here, "
+                 "nor counted in data_bytes")
+REG_SUBKEYS_UNLISTED = "subkeys are not listed with value_data_offset: read the key without it"
+REG_SUBKEY_OVERSIZED = "this subkey is too large for a page, and its name can be cut here"
+
+
+def _registry_data(value: dict[str, Any]) -> tuple[str, str, int] | None:
+    """A value's data as ("hex" or "text", the string itself, its size in bytes); None for a number or no data."""
+    data = value.get("data")
+    if isinstance(data, list):  # REG_MULTI_SZ, a list of texts
+        data = "\0".join(data)
+    elif not isinstance(data, str):
+        return None
+    elif value.get("type") not in REG_TEXT_TYPES:
+        try:
+            return "hex", data, len(bytes.fromhex(data))
+        except ValueError:
+            pass
+    return "text", data, len(data.encode("utf-16-le", "surrogatepass"))
+
+
+def _text_room(text: str, room: int) -> str:
+    """The longest start of a text that takes at most `room` bytes in the page."""
+    low, high = 0, min(len(text), room)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(pydantic_core.to_json(text[:middle])) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low]
+
+
+def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str, Any] | None, place: int,
+                   short: bool = False, unordered: bool = False) -> dict[str, Any]:
+    """The part of a value's data from byte `offset` that fits `room`, with how to read on: call, the arguments that
+    read this value alone, or None for a subkey's value, whose key is evidence (read_on then: its place). short: the
+    value shares the page, so at most REG_VALUE_CHARS of it. What is read from the data's start (utf16_text, a time)
+    comes with the first part only."""
+    out = {k: v for k, v in value.items() if k != "data" and (not offset or k in ("name", "type", "java_name",
+                                                                                  "case_duplicate"))}
+    cut = []
+    for key, text in out.items():
+        if isinstance(text, str):
+            kept = _text_room(text, REG_NAME_ROOM if key in ("name", "java_name") else
+                              REG_VALUE_CHARS - len(CELL_CUT_MARK))
+            if kept != text:
+                out[key] = kept + CELL_CUT_MARK
+                cut.append(key)
+    if cut:
+        out["data_cut"] = cut
+    found = _registry_data(value)
+    if found is None:  # a number: only its name can be long
+        return {**out, **({"data": value["data"]} if "data" in value else {})}
+    form, body, total = found
+    if offset > total:
+        raise ToolError(f"value_data_offset {offset} is past the end of this value's data ({total} bytes)")
+    on = {"value_data_offset": total, **({"out_of_sequence": True} if unordered else {})}
+    out.update(data="", data_offset=offset, data_bytes=total, data_bytes_shown=total, next_data_offset=total,
+               **({"read_call": {"tool": "cdexp_registry", "arguments": {**call, **on}}} if call is not None else
+                  {"read_on": {"value_offset": place, "limit": 1, **on}}),
+               data_part_note=REG_PART_NOTE + REG_PART_HOW["subkey"] + (REG_PART_TEXT if form == "text" else ""))
+    left = max(REG_PART_MIN, room - _size(_with_display(out)))
+    if short:
+        left = min(left, REG_VALUE_CHARS)
+    if form == "hex":
+        out["data"] = body[2 * offset:2 * (offset + left // 2)]
+        shown = len(out["data"]) // 2
+    else:
+        raw = body.encode("utf-16-le", "surrogatepass")
+
+        def unit(at: int) -> int:
+            return int.from_bytes(raw[at:at + 2], "little")
+        offset -= offset % 2
+        if 0xDC00 <= unit(offset) < 0xE000:
+            offset -= 2  # inside a character: from its start
+        # At least a byte in the page for each two here, and the quotes: a character cut in two at the end never fits.
+        out["data"] = _text_room(raw[offset:offset + 2 * left].decode("utf-16-le", "surrogatepass"), left)
+        out["data_offset"], shown = offset, len(out["data"].encode("utf-16-le", "surrogatepass"))
+    on["value_data_offset"] = offset + shown
+    more = offset + shown < total
+    if more:
+        (out["read_on"] if call is None else out["read_call"]["arguments"]).update(on)
+    else:
+        out.pop("read_on" if call is None else "read_call")
+    out.update(data_bytes_shown=shown, next_data_offset=offset + shown if more else None, data_part_note=(
+        REG_PART_NOTE.format(how=REG_PART_HOW["last" if not more else "subkey" if call is None else "call"])
+        + (REG_PART_TEXT if form == "text" else "")))
+    return out
+
+
+def _fit_values(shown: list[Any], values: list[Any], room: int, places: list[int],
+                call: Callable[[int], dict[str, Any]] | None, short: bool, unordered: bool = False) -> list[Any]:
+    """The leading values that fit the page (shown: as cut for it; values: whole), one too large for it alone as its
+    first part. places: each value's place in its key; call: _registry_part's for the value there."""
+    out: list[Any] = []
+    used = 0
+    for value, whole, place in zip(_with_display(shown), values, places):
+        size = _size(value)
+        if size > room and isinstance(whole, dict):
+            value = _with_display(_registry_part(whole, 0, room, call(place) if call else None, place, short, unordered))
+            size = _size(value)
+        if out and used + size > room:
+            break
+        out.append(value)
+        used += size
+    return out
 
 
 def _registry_value(value: dict[str, Any], key_parts: list[str] | None = None) -> dict[str, Any]:
@@ -13480,8 +13605,9 @@ REG_SEGMENTS_FEATURE, REG_SEGMENTS_MAX = "registry-segments", 512  # cdexp's MAX
 REG_SUBKEY_VALUES_MAX = 50  # subkeys whose values one call reads: one request each (cdexp keeps the hive parsed)
 REG_SUBKEY_VALUES_SECONDS = 60
 REG_SUBKEY_NOTES = {
-    "cut": ("only the values that fit were kept: read_call reads this subkey alone (by its place, limit 1), with "
-            "the page's room for it"),
+    "cut": ("only the values, or the part of a value, that fit were kept: read_call reads this subkey alone (by its "
+            "place, limit 1), with the page's room for it; where there is no read_call, read the subkey's own key, "
+            "with value_offset for the values after these"),
     "max_seconds": ("stopped reading subkeys' values after 60 seconds: the page ends at the last subkey read; call "
                     "again with subkey_offset=next_subkey_offset"),
     "source_waiting": ("stopped reading subkeys' values: the disk's source is waiting out an outage "
@@ -13513,11 +13639,12 @@ REG_CASE_FEATURE = "registry-case-duplicates"  # cdexp a826212: exact names firs
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str],
                          base: list[str] | None = None, unordered: bool = False,
-                         exact: bool = False, share: int = PAGE_BUDGET // 8) -> dict[str, Any]:
+                         exact: bool = False, share: int = PAGE_BUDGET // 8, alone: bool = False) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
     `folded` counts the key's subkey names in each of their case foldings (_name_folds). `base`: the key's names
-    from the root, with cdexp declaring registry-segments, so that a subkey is named exactly, / or \\ in it too."""
+    from the root, with cdexp declaring registry-segments, so that a subkey is named exactly, / or \\ in it too.
+    alone: no other subkey shares the page."""
     name = str(subkey.get("name", ""))
     if base is None and ("/" in name or "\\" in name):
         return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
@@ -13535,11 +13662,12 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
             raise
         return {**subkey, "values_error": _describe(exc)}
     parts = [p.casefold() for p in ([*base, name] if base is not None else re.split(r"[\\/]", path)) if p]
-    values = [_registry_value(v, parts) for v in data.get("values", [])
+    placed = [(i, _registry_value(v, parts)) for i, v in enumerate(data.get("values", []))
               if names is None or str(v.get("name", "")).casefold() in names]
-    shown = _fit(values, share)
+    values = [v for _, v in placed]
+    shown = _fit_values(values, values, share, [i for i, _ in placed], None, not alone or len(values) > 1, unordered)
     out = {**subkey, "values_total": len(values), "values": shown}
-    if len(shown) < len(values) or any("oversized" in v for v in shown):
+    if len(shown) < len(values) or any(v.get("next_data_offset") is not None for v in shown):
         out["values_note"] = REG_SUBKEY_NOTES["cut"]
     return out
 
@@ -13562,6 +13690,9 @@ async def cdexp_registry(
             "(registry-segments)"))] = None,
     subkey_offset: Annotated[int, Field(ge=0)] = 0,
     value_offset: Annotated[int, Field(ge=0)] = 0,
+    value_data_offset: Annotated[int | None, Field(ge=0, description=(
+        "Read one value, the one at value_offset, from this byte of its data: a value too large for a page comes in "
+        "parts, each with data_bytes (its size) and a read_call for the next"))] = None,
     limit: Annotated[int, Field(ge=1, le=REG_LIMIT, description="Subkeys and values per page, each")] = 200,
     subkey_values: Annotated[bool, Field(description=(
         "Also read each listed subkey's values (an Uninstall key's programs in one call): at most 50 subkeys a page, "
@@ -13578,7 +13709,7 @@ async def cdexp_registry(
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
     REG_DWORD and REG_QWORD values above 2^31 (2^63) also show `signed`, their two's-complement reading:
     right for biases and offsets (TimeZoneInformation), wrong for flags and counts, so `data` keeps the
-    unsigned value. Binary data comes as hex. Values Windows writes as times (InstallDate as a REG_DWORD,
+    unsigned value. Binary data comes as hex; text as cdexp reads it, up to its first NUL. Values Windows writes as times (InstallDate as a REG_DWORD,
     InstallTime, ShutdownTime) also show time_utc and time_format. Pages subkeys and values separately within
     about 40 KB. subkey_values reads every listed subkey's values too, shown the same way. Explorer's lists under
     a user's NTUSER.DAT Software\\Microsoft\\Windows\\CurrentVersion\\Explorer (WordWheelQuery: words searched for;
@@ -13589,6 +13720,9 @@ async def cdexp_registry(
     await _require("registry")
     if segments is not None and key.strip("\\/"):
         raise ToolError("key and segments both name the key: pass one of them")
+    if value_data_offset is not None and subkey_values:
+        raise ToolError("value_data_offset reads one of the key's own values: for a subkey's value, give the subkey's "
+                        "own key, without subkey_values")
     named = REG_SEGMENTS_FEATURE in (await _features() or [])
     if segments is not None and not named:
         await _require(REG_SEGMENTS_FEATURE, "ca96bd0")  # an older cdexp ignores segments and reads the root
@@ -13614,6 +13748,14 @@ async def cdexp_registry(
     if value_names is not None and not subkey_values:  # round r1112: the key's own values filtered (it was refused)
         wanted = {n.casefold() for n in value_names}
         values = [v for v in values if isinstance(v, dict) and str(v.get("name", "")).casefold() in wanted]
+    if value_data_offset is not None and value_offset >= len(values):
+        raise ToolError(f"no value at value_offset {value_offset}: there are {len(values)} values here")
+
+    def value_call(at: int) -> dict[str, Any]:  # the arguments that read a value alone: its place, never its name
+        return {"disk": disk, "volume": volume, "hive": hive,
+                **({"segments": list(segments)} if segments is not None else {"key": key}),
+                **({"value_names": list(value_names)} if value_names is not None and not subkey_values else {}),
+                "value_offset": at, "limit": 1, **({"out_of_sequence": True} if out_of_sequence else {})}
     stopped = None
     listed = subkeys[subkey_offset:subkey_offset + limit]
     if subkey_values:
@@ -13632,7 +13774,7 @@ async def cdexp_registry(
                 break
             try:
                 read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base,
-                                                 out_of_sequence, exact, share))
+                                                 out_of_sequence, exact, share, len(listed) == 1))
             except CdexpApiError as exc:
                 if exc.code != SOURCE_WAITING or not read:  # none read: the call's error, with its note
                     raise
@@ -13657,20 +13799,27 @@ async def cdexp_registry(
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
-    shown_values = values[value_offset:value_offset + limit]
+    if page_subkeys and "oversized" in page_subkeys[0]:  # _fit's words are a file entry's
+        page_subkeys = _with_display([{"name": _text_room(str(listed[0].get("name", "")), REG_NAME_ROOM) + CELL_CUT_MARK,
+                                       "written_utc": listed[0].get("written_utc"), "oversized": REG_SUBKEY_OVERSIZED}])
+    whole_values = shown_values = values[value_offset:value_offset + limit]
     if len(shown_values) > 1:
         # Round r1218, item 12 (W10 r3: a certificate blob given raw and decoded filled the page): a value's long text
         # is cut where others share the page, with a ready call reading it alone (its place, never its name).
-        shown_values = [_cut_registry_value(v, {"disk": disk, "volume": volume, "hive": hive,
-                                                **({"segments": list(segments)} if segments is not None else {"key": key}),
-                                                "value_offset": value_offset + at, "limit": 1,
-                                                **({"out_of_sequence": True} if out_of_sequence else {})})
+        shown_values = [_cut_registry_value(v, value_call(value_offset + at))
                         for at, v in enumerate(shown_values)] if value_names is None else shown_values
-    page_values = _fit(shown_values, PAGE_BUDGET // 6 if subkey_values else PAGE_BUDGET // 2)
+    if value_data_offset is not None:
+        page_values = _with_display([_registry_part(whole_values[0], value_data_offset, REG_PART_ROOM,
+                                                    value_call(value_offset), value_offset)])
+    else:
+        page_values = _fit_values(shown_values, whole_values, PAGE_BUDGET // 6 if subkey_values else PAGE_BUDGET // 2,
+                                  list(range(value_offset, value_offset + len(whole_values))), value_call,
+                                  len(whole_values) > 1)
     end_s, end_v = subkey_offset + len(page_subkeys), value_offset + len(page_values)
     out = {"_untrusted": UNTRUSTED, **{k: v for k, v in data.items() if k not in ("subkeys", "values")},
-           "subkeys_total": len(subkeys), "subkeys": page_subkeys,
-           "next_subkey_offset": end_s if end_s < len(subkeys) else None,
+           "subkeys_total": len(subkeys),
+           **({"subkeys": page_subkeys, "next_subkey_offset": end_s if end_s < len(subkeys) else None}
+              if value_data_offset is None else {"subkeys_note": REG_SUBKEYS_UNLISTED}),
            "values_total": len(values), "values": page_values,
            "next_value_offset": end_v if end_v < len(values) else None,
            **({"values_in_key": in_key} if value_names is not None and not subkey_values else {}),
