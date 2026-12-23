@@ -6264,3 +6264,7 @@ export roots) brought up to date.
 - **A name given to another image retires the first one's runs too (2026-12-23):** `_know_disk` had left the record of runs and offers alone;
   it now calls `_retire_runs`, as a close does, keeping the runs of a newer cdexp gui generation (they are the new image's). One test, 5
   mutants, all killed. Not done: a job of the first image that this server did not start is not known here to be its.
+- **A cdexp the system cannot run is named (2026-12-23, `tests/test_rtx_1223_mcp-process.py`):** with CDEXP_MCP_CDEXP on a file
+  that is no program (a text file, a damaged .exe), every tool answered "Error executing tool" and nothing more: os.access calls
+  every file executable on Windows, so `find_cdexp` let it pass and Popen's OSError (WinError 193) was no CdexpStartError. It is
+  one now: "cannot start cdexp gui: the system cannot run PATH: ...". A POSIX file with the x bit and no program in it was the same.
