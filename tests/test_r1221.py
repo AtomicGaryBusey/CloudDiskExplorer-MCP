@@ -3681,3 +3681,7 @@ async def test_a_real_link_among_paths_is_named_and_its_target_reads(call):
     assert out["paths_not_read_note"] == srv.PATHS_LINKED_NOTE and "paths_not_read" not in out["job"]
     out = await call("cdexp_run_analysis", **ask, options={"path": ["/data", "/data/docs"]})
     assert out["job"]["result"]["rows"] == 1 and "paths_not_read" not in out
+
+
+def test_the_ext_deleted_help_says_what_names_one_file():
+    assert "inode and generation together name one file" in srv.ANALYSIS_HELP["ext-deleted"]

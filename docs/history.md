@@ -4869,7 +4869,7 @@ export roots) brought up to date.
     launched job), and a packages job whose whole typed_installs list was shown (`_typed_given`; not a cut or partial
     list, nor cdexp_flagged's own check). They are not read: cdexp_flagged's unread still lists each with why
     (`typed_installs_given`), and cdexp_clear_jobs still counts them. 14 mutants, all killed. Checked: unread_jobs
-    already rides on job tools only. Not done: flagged_since after a job that ended past the last cdexp_flagged call.
+    already rides on job tools only. (flagged_since, for a job that ended past the last cdexp_flagged call: built in round r1218, item 1.)
   - (9, part) An entry with a flagged time (time_flags, or a flag inside times) keeps its own utc_offsets when a page
     folds them (`_time_flagged`; USB r2: the fold hid that macOS wrote the flagged atime; in the round's pages at most 5
     of 147 entries are flagged, so it costs little). A regex that does not compile, in the three search tools, says it is a
@@ -4895,7 +4895,7 @@ export roots) brought up to date.
     and the others): a plain not_found of a path with a link before its last part adds PATH_LINK_NOTE (`_path_link_note`,
     `_link_above`), naming the part as the caller wrote it and never the target, since an error carries no _untrusted. 9
     mutants, all killed; a tenth showed a dead check, removed. Not done: the items of the tools that take several paths (cdexp_read_files, cdexp_hash_files,
-    cdexp_file_types: done since, below), and an analysis' own under or path.
+    cdexp_file_types: done since, below); an analysis' own path is done too (round r1224, item 9, and 2026-12-23).
   - **Automated security review of 510af42 (MEDIUM, fixed):** a wildcard pattern (find's name and exclude on an older
     cdexp, a diff's or journal's exclude) was compiled with ".*" for each *, which took about five times as long with every
     * more (1.4 s at seven, on a 50-character path), on the event loop. `_glob_source` makes each piece between two *s
@@ -5718,7 +5718,7 @@ export roots) brought up to date.
   `signature_search` (`_signature_search`): one count_only cdexp_search_bytes over that piece (at most 4 GiB) for 12 common
   signatures at sector starts, whose first_offsets point at each. The note names each pattern_index, and says that 0 leaves out
   other formats and files that begin inside a sector. A test of the signatures showed that cdexp_file_types, for a raw offset,
-  did not know Windows Media or Matroska (cdexp does): `asf` and `matroska` are types now, with their extensions. Not done: MP4 (its signature is 4 bytes in, so not at a sector's start).
+  did not know Windows Media or Matroska (cdexp does): `asf` and `matroska` are types now, with their extensions. (MP4, whose signature is 4 bytes in: done in c43167e, below.)
 - **Round r1225, items 11 (in part) and 12 (2026-12-23)** (`tests/test_r1221.py`; 12 mutants, all killed).
   - Item 11: 63 of 68 entries of a find page repeated the same writer_offsets, 48% of its bytes, and it stopped at 68 of 114.
     They are folded as utc_offsets are since r1219 (`_fold_offsets` over `OFFSET_FIELDS`): the page's commonest value once
@@ -5787,3 +5787,8 @@ export roots) brought up to date.
 - **Two checks on real images (2026-12-23, tests only):** a tar with links (`linked`, in conftest) shows paths_not_read naming a
   linked folder, and one behind a link, beside a real doc-meta job's row; and journal's clock_corrected runs on the timecheck
   image, which has a change journal (it had been seen only to reach cdexp).
+- **cdexp to 311a1bb2 checked (2026-12-23):** ext-deleted's new `generation` column is passed through and named in its help
+  (inode and generation together name one file); persistence's web scripts now come newest first over all the web roots, and
+  nothing here relied on the old order. 8a42564e reads times to 100 ns: this server passes times through as text, and its own
+  arithmetic is for sorting and for differences of seconds. Its `reg --clock-corrected` is on the command line only: for a
+  registry time, clock-changes' check_times stays the way.

@@ -28157,7 +28157,8 @@ _help_more("ext-deleted", (  # cdexp 715dbc2a (round r1212, item 2)
     "exclude (cdexp 715dbc2a+, feature ext-deleted-exclude, refused without it): a glob or a list, any case, matched "
     "on an inode's parent_dir and likely path; such inodes are left out with their earlier files before any data is "
     "read (summary.excluded counts them), e.g. a database's churning folder. earlier_files: false leaves the earlier-"
-    "file rows out; every inode row has earlier_files_count."))
+    "file rows out; every inode row has earlier_files_count. generation (cdexp 311a1bb2+): inode and generation together "
+    "name one file; the inode number alone is used again for another."))
 _help_more("recycle-bin", (  # cdexp b3f0a4d4 (round r1205's item 11): the journal's other names of an item's file
     "other_names (cdexp b3f0a4d4+): where the change journal shows the item's file had another name outside the bin "
     "while it lay there (a hard link), a list of {path, last_seen}, the folders' paths as they were then, with a "
