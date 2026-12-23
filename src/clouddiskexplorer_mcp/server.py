@@ -225,7 +225,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "mail": frozenset({"path", "bodies", "message"}),
     "ext-deleted": frozenset({"hash", "after", "before", "journal_volume", "name", "exclude", "earlier_files", "uid"}),
     "ext-journal": frozenset({"journal_volume"}),
-    "text-logs": frozenset({"path", "grep", "after", "before", "collapse", "group", "no_kernel"}),
+    "text-logs": frozenset({"path", "grep", "after", "before", "collapse", "group", "no_kernel", "address"}),
     "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
     "search-index": frozenset({"path", "stores", "grep", "text"}),
     "explorer": frozenset({"path"}),
@@ -6317,7 +6317,7 @@ NARROWED_BY = {
     "under": "to one folder", "path": "to the files or folders it was given", "name": "to some names",
     "since": "to a time window", "until": "to a time window", "after": "to a time window",
     "before": "to a time window", "ref": "to one entry's records", "reason": "to some kinds of change",
-    "no_kernel": "leaving the kernel's own lines out",
+    "no_kernel": "leaving the kernel's own lines out", "address": "to one address's events",
     "exclude": "by leaving some paths out", "summary": "to a summary of each file",
     "closes_only": "to the records that close a change", "rules": "to some rules", "ids": "to some event IDs",
     "providers": "to some providers", "stores": "to some stores", "grep": "to rows matching a text",
@@ -14713,7 +14713,7 @@ async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
     """collapse_call and its note for a text-logs page whose rows repeat the row before; {} otherwise."""
     run = _runs.get(str(job_id))
     if run is None or run[2] != "text-logs" or not isinstance(run[3], dict) or run[3].get("collapse") is True \
-            or run[3].get("group") is True:
+            or run[3].get("group") is True or run[3].get("address"):  # cdexp refuses address with either
         return {}
     # Round r1218, item 8 (three Linux reports asked to fold sshd's lines; collapse_call never fired): cdexp's collapse
     # also folds messages that differ only in a connection's port, so the repeats are counted as cdexp would fold them.
@@ -14820,10 +14820,13 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 # (PROVIDER:ID pairs, the ID after the last colon), prefetch run_counts (with list), doc-meta preview (characters of
 # text_preview, 1 to 65,536), ext-deleted name (a glob, or a list, against likely_name, names and names_now).
 CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
+TEXT_LOGS_ADDRESS_FEATURE = "text-logs-address"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
                  ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
                  ("text-logs", "group"): ("text-logs-group", "7bb51b40"),
                  ("text-logs", "no_kernel"): ("text-logs-no-kernel", "ed816680"),  # round r1224's 4b
+                 # round r1224 (Linux r2 item 9: one attacker's events took three jobs and a merge by hand)
+                 ("text-logs", "address"): (TEXT_LOGS_ADDRESS_FEATURE, "587a3326"),
                  ("evtx", "events"): ("evtx-event-pairs", "094149b4"),
                  ("prefetch", "run_counts"): ("prefetch-list-run-counts", "2f88cfa7"),
                  ("doc-meta", "preview"): ("doc-meta-preview", "f7f254e6"),
@@ -14891,6 +14894,12 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
             raise ToolError("journal lifecycle_reason keeps whole lifecycles: give lifecycles: true too")
     if kind == "text-logs" and "no_kernel" in options and not isinstance(options["no_kernel"], bool):  # ed816680
         raise _option_error("text-logs no_kernel: true or false", options["no_kernel"])
+    if kind == "text-logs" and options.get("address") not in (None, ""):  # cdexp 587a3326: textlogs.address_matcher
+        address = options["address"]
+        if not isinstance(address, str) or len(address) > 255 or len(address.split()) != 1:
+            raise _option_error("text-logs address: one IP address or host name, as text", address)
+        if options.get("collapse") is True or options.get("group") is True:
+            raise ToolError("text-logs address gives every line in time order: not with collapse or group")
     if kind == "text-logs" and "group" in options and not isinstance(options["group"], bool):  # cdexp 7bb51b40
         raise _option_error("text-logs group: true or false", options["group"])
     if kind == "text-logs" and options.get("group") is True and options.get("collapse") is True:
@@ -21645,6 +21654,19 @@ def _no_kernel_counts(summary: Any) -> dict[str, Any]:
     return {**counts, "no_kernel_note": NO_KERNEL_NOTE} if any(counts.values()) else {}
 
 
+ADDRESS_NOTE = ("one address's events from every log: cdexp_run_analysis kind text-logs with address (a value of these "
+                "rows' host or address) lists its lines in the text logs (auth.log, access.log and the others) and its "
+                "login records, in one list in time order")
+
+
+async def _address_pointer(summary: Any) -> dict[str, Any]:
+    """Round r1224 (Linux r2 item 9): a logins job with failed logins names text-logs' address, where declared."""
+    if not isinstance(summary, dict) or not summary.get("failed_logins") \
+            or not await _declared(TEXT_LOGS_ADDRESS_FEATURE):
+        return {}
+    return {"address_note": ADDRESS_NOTE}
+
+
 def _cut_mail_message(message: str) -> dict[str, Any]:
     """message cut at the last note's end ("; ") before MAIL_MESSAGE_KEEP, with message_cut and its note."""
     at = message.rfind("; ", 0, MAIL_MESSAGE_KEEP)
@@ -21778,6 +21800,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
             out.update(_cut_mail_message(out["message"]))  # round r1216, item 6
     if analysis == "text-logs":  # round r1224's 4b (cdexp a5ac2353): what no_kernel left out and kept, with its caveat
         out.update(_no_kernel_counts(page.get("summary")))
+    if analysis == "logins":
+        out.update(await _address_pointer(page.get("summary")))
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
     if analysis == "mail" and _outlook_rows(rows):
@@ -27528,6 +27552,14 @@ _help_more("text-logs", (  # cdexp a5ac2353, feature text-logs-no-kernel (ed8166
     "flagged in its note and counted in summary.kernel_tagged_kept. The tag and the stamp are text any program can "
     "write, so a forged line in that shape is left out too: read the whole log without no_kernel for anything that "
     "matters."))
+_help_more("text-logs", (  # cdexp 587a3326, e67054ef (feature text-logs-address; round r1224's Linux r2 item 9)
+    "With text-logs-address, address: one IP address or host name: only its events, in time order across every log read, "
+    "and (with no path) its login records too (wtmp, btmp and the like: kind login-record, line the record's number). Not "
+    "with collapse or group. summary.address: rows, first, last, by_file (each file's rows, events, first, last), users, "
+    "text_only, and past_cap where rows past the first 200,000 are not in order. The files overlap (sshd's failed login "
+    "is a line of auth.log and a record of btmp): never add their counts together. A row whose note says it only names "
+    "the address in its text does not show that the address connected. Logout records name no address, so none is "
+    "listed."))
 _help_more("text-logs", (  # cdexp 126445a5 (round r1212, item 6b)
     "With text-logs-chat-identities (cdexp 126445a5+), where text-logs reads a chat client's logs its "
     "summary.chat_identities lists each settings file's identities: client, file, nick, alternate_nick, full_name, "

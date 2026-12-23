@@ -4,6 +4,7 @@ import typing
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
+from conftest import ToolFailed
 
 FWD = {"logged": "2021-04-29T19:00:00Z", "from": "a", "to": "b", "seconds": 18002.0, "direction": "forward"}
 BACK = {"logged": "2021-04-25T10:00:01Z", "from": "c", "to": "d", "seconds": -7200.0, "direction": "back"}
@@ -2592,3 +2593,55 @@ def test_the_offset_texts_name_the_writers_own():
     assert "writer_offsets" in srv.MAC_OFFSET_NOTE and "writers" in srv.MAC_OFFSET_NOTE
     hints = typing.get_type_hints(srv.cdexp_find, include_extras=True)
     assert "writer_offsets" in hints["utc_offset"].__metadata__[0].description
+
+
+# -- text-logs address (cdexp 587a3326, feature text-logs-address; round r1224's Linux r2 item 9) -------------------------
+
+def test_address_is_checked_as_cdexp_checks_it():
+    assert srv.R1203_OPTIONS[("text-logs", "address")] == ("text-logs-address", "587a3326")
+    assert "address" in srv.ANALYSIS_OPTIONS["text-logs"] and "address" not in srv.NOT_NARROWING
+    for good in ("10.0.0.5", " 2001:db8::1 ", "host.example", "a" * 255):
+        srv._check_r1203_options("text-logs", {"address": good, "collapse": False, "group": False})
+    srv._check_r1203_options("text-logs", {"address": "", "group": True})  # cdexp reads "" as none
+    for bad in (" ", "a b", "10.0.0.5\n10.0.0.6", "a" * 256, 5, True, ["10.0.0.5"]):
+        with pytest.raises(srv.ToolError, match="one IP address or host name"):
+            srv._check_r1203_options("text-logs", {"address": bad})
+    for fold in ("collapse", "group"):
+        with pytest.raises(srv.ToolError, match="not with collapse or group"):
+            srv._check_r1203_options("text-logs", {"address": "10.0.0.5", fold: True})
+    text = srv.ANALYSIS_HELP["text-logs"]
+    assert "never add their counts together" in text and "login-record" in text
+
+
+async def test_an_address_job_offers_no_folding(call, monkeypatch):
+    from test_r1110 import _job
+    _job(monkeypatch, _block_rows(5), "text-logs", ["text-logs", "text-logs-collapse", "text-logs-group"])
+    srv._remember_run("1-1", "pc", "2", "text-logs", {"address": "10.0.0.5"})
+    assert "group_call" not in await call("cdexp_job_results", job_id="1-1")
+    srv._remember_run("1-1", "pc", "2", "text-logs", {})
+    assert "group_call" in await call("cdexp_job_results", job_id="1-1")
+
+
+@pytest.mark.parametrize("features,failed,given", [(["text-logs-address"], [{"user": "root", "attempts": 3}], True),
+                                                   ([], [{"user": "root", "attempts": 3}], False),
+                                                   (["text-logs-address"], [], False)])
+async def test_a_logins_job_with_failures_names_text_logs_address(monkeypatch, features, failed, given):
+    from test_round25 import _done
+    from test_round26 import _job as job26
+    job26(monkeypatch, [{"event": "failed login"}], "logins", ["logins", *features],
+          summary={"notes": [], "failed_logins": failed})
+    out = await srv._finished(_done("logins"))
+    assert (out.get("address_note") == srv.ADDRESS_NOTE) is given and ("address_note" in out) is given
+
+
+async def test_address_reaches_cdexp(call, indexed_ntfs):
+    features = await srv._features() or []
+    args = {"disk": indexed_ntfs, "volume": "0", "kind": "text-logs", "wait_seconds": 60,
+            "options": {"address": "::ffff:10.0.0.5"}}
+    if "text-logs-address" not in features:
+        with pytest.raises(ToolFailed, match="text-logs-address"):
+            await call("cdexp_run_analysis", **args)
+        return
+    out = await call("cdexp_run_analysis", **args)
+    page = await call("cdexp_job_results", job_id=out["job"]["id"])
+    assert page["total"] == 0 and page["summary"]["address"]["address"] == "10.0.0.5"  # cdexp's own usual form

@@ -5209,6 +5209,11 @@ before relying on it. When it was created, it matched an independent `ast` count
     to re.finditer by the seeded count chains. owners stays left aside in `ignored`, and recovered refused, as decided. 9
     mutants, all killed. cdexp_search_file's count_only gives them too (FILE_OFFSETS_NOTE: cdexp_read_file's offset), not
     with distinct, whose texts each have their first_offset. 3 mutants, all killed.
+- **text-logs `address` (cdexp 587a3326 with e67054ef, feature text-logs-address; after stable-20261222c; round r1224's Linux
+  r2 item 9: one attacker's events took three jobs and a merge by hand).** One IP address or host name, refused without the
+  feature, checked as cdexp checks it, not with collapse or group (nor are those two offered on such a job's pages); it
+  narrows. The help says that the files overlap, so counts are never added. A finished logins job with failed logins names it
+  (`address_note`, fixed words). 13 mutants, all killed.
 - **clock-changes `check_times` (cdexp 3b549474, feature clock-changes-check-times; round r1224's item 6, asked for here; after
   stable-20261222b).** A list of 1 to 50 ISO times (cdexp takes 200; the answers lead one page here), refused without the
   feature; each is judged by cdexp's own rules, none copied here. `checked_times` leads the status, the started result and the
