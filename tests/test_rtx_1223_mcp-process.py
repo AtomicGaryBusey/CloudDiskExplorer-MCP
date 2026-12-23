@@ -4,9 +4,11 @@ real process: cdexp itself, or a small stand-in where cdexp must misbehave on co
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -117,6 +119,70 @@ def test_a_start_given_up_leaves_no_cdexp_behind(tmp_path, monkeypatch):
         server.connection()
     assert _comes(tmp_path / "args.txt")
     assert _comes(tmp_path / "ended")
+
+
+# -- stopped for good -------------------------------------------------------------------------------------------------
+
+async def test_a_poll_during_the_stop_does_not_start_cdexp_again(tmp_path, monkeypatch):
+    """The follower of a running export asks for a connection every second: it waited for the stop's lock, and then
+    started a second cdexp gui while the server shut down (3 of 3 times on Windows; test_zgx_1223_linux has it whole)."""
+    (tmp_path / "slow-end").write_text("")
+    server = process.CdexpServer(executable=_stand_in(tmp_path), watch_parent=True)
+    server.connection()
+    monkeypatch.setattr(srv.client, "server", server)
+    monkeypatch.setattr(srv, "server_process", server)
+
+    async def shut_down():
+        async with srv.lifespan(srv.mcp):
+            pass
+
+    starts = []
+    monkeypatch.setattr(server, "_start", lambda: starts.append(1))
+    log = tmp_path / "log.jsonl"
+    log.touch()
+    try:
+        stopping = asyncio.create_task(shut_down())
+        await asyncio.sleep(0.3)
+        assert not stopping.done()
+        out = await srv._follow_export("1-1", "d", "0", tmp_path, [log], {"record": "export"})
+        await stopping
+        assert not starts and server.generation == 1 and not server.running
+    finally:
+        server.stop()
+    end = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert out["status"] == end["status"] == "interrupted" and end["message"] == srv.EXPORT_INTERRUPTED
+
+
+@pytest.mark.parametrize("fault", ["slow-help", "silent"])
+def test_the_stop_does_not_wait_out_a_start_under_way(tmp_path, fault):
+    """stop() takes the lock that a start holds, up to STARTUP_SECONDS for each of its two waits: a client that went
+    away meanwhile left the server and the starting cdexp for up to a minute."""
+    (tmp_path / fault).write_text("")
+    server = process.CdexpServer(executable=_stand_in(tmp_path), watch_parent=None if fault == "slow-help" else True)
+    said: list[str] = []
+
+    def start():
+        try:
+            server.connection()
+        except process.CdexpStartError as exc:
+            said.append(str(exc))
+
+    starting = threading.Thread(target=start)
+    starting.start()
+    try:
+        assert _comes(tmp_path / "args.txt")  # the stand-in is running, and does not answer
+        began = time.monotonic()
+        server.closing = True
+        server.stop()
+        assert time.monotonic() - began < 5
+        starting.join(5)
+        assert said == [process.STOPPING] and not server.running
+    finally:
+        (tmp_path / fault).unlink()
+        starting.join(30)
+        server.stop()
+    if fault == "silent":
+        assert _comes(tmp_path / "ended")
 
 
 # -- a cdexp that dies, and the one started after it ------------------------------------------------------------------

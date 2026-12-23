@@ -6302,3 +6302,8 @@ export roots) brought up to date.
   still kept as "no --exit-on-stdin-eof" for the session. And on Windows the time limit did not hold behind a .cmd wrapper:
   subprocess.run ends the wrapper alone and then reads the pipe to its end, which the program behind it holds, with the start's lock
   taken. The answer goes to a temporary file now, and each such case is a CdexpStartError that the next call tries again.
+- **The stop does not wait out a start under way (2026-12-23, review, `tests/test_rtx_1223_mcp-process.py`):** stop() takes the lock
+  that a start holds, for up to STARTUP_SECONDS each in `gui --help` and in the wait for the session URL: a client that went away then
+  left the server and the starting cdexp for up to a minute. Both waits look at `CdexpServer.closing`
+  (ZGX's, above) every 0.1 s and give the start up. ZGX's fault was seen here too, on Windows (an export's follower started a
+  second cdexp gui in 3 of 3 stops); its flag mends it, and a test of it that runs on Windows is added.

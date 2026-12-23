@@ -17,8 +17,11 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 STARTUP_SECONDS = 30.0
+ENDING_POLL = 0.1  # seconds between looks at whether this server ends, while a start is under way
+STOPPING = "the MCP server is stopping: cdexp gui is not started again"
 _URL_LINE = re.compile(r"running at (http://127\.0\.0\.1:(\d+))/#token=([A-Za-z0-9_-]+)")
 
 
@@ -40,9 +43,10 @@ def find_cdexp() -> str:
     return found
 
 
-def exits_on_stdin_eof(executable: str) -> bool:
+def exits_on_stdin_eof(executable: str, ending: Callable[[], bool] = lambda: False) -> bool:
     """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later). CdexpStartError where it gave no
-    whole answer, which says nothing of it: taken for an older cdexp, the gui would outlive this process."""
+    whole answer, which says nothing of it: taken for an older cdexp, the gui would outlive this process. Given up once
+    `ending` says that this server ends."""
     # Into a file, not a pipe: behind a wrapper script the timeout ends the wrapper alone, and reading a pipe to its
     # end then waits, without a limit, for the program behind it (subprocess.run does so on Windows).
     with tempfile.TemporaryFile() as answer:
@@ -51,13 +55,18 @@ def exits_on_stdin_eof(executable: str) -> bool:
                                     stderr=subprocess.DEVNULL)
         except OSError as exc:
             raise _cannot_run(executable, exc) from None
-        try:
-            code = proc.wait(timeout=STARTUP_SECONDS)
-        except subprocess.TimeoutExpired:
+        deadline = time.monotonic() + STARTUP_SECONDS
+        while True:
+            try:
+                code = proc.wait(timeout=ENDING_POLL)
+                break
+            except subprocess.TimeoutExpired:
+                if not ending() and time.monotonic() < deadline:
+                    continue
             proc.kill()
             proc.wait()
-            raise CdexpStartError(f"cdexp gui --help did not answer within {STARTUP_SECONDS:.0f} s; the next call "
-                                  "tries again") from None
+            raise CdexpStartError(STOPPING if ending() else f"cdexp gui --help did not answer within "
+                                  f"{STARTUP_SECONDS:.0f} s; the next call tries again")
         if code:
             raise CdexpStartError(f"cdexp gui --help exited with status {code}; the next call tries again")
         answer.seek(0)
@@ -108,14 +117,14 @@ class CdexpServer:
         with self._lock:
             if not self.running:
                 if self.closing:
-                    raise CdexpStartError("the MCP server is stopping: cdexp gui is not started again")
+                    raise CdexpStartError(STOPPING)
                 self._start()
             return self._base_url, self._token, self.generation
 
     def _start(self) -> None:
         executable = self._executable or find_cdexp()
         if self._watches_parent is None:
-            self._watches_parent = exits_on_stdin_eof(executable)
+            self._watches_parent = exits_on_stdin_eof(executable, lambda: self.closing)
         # With --exit-on-stdin-eof, cdexp's stdin is a pipe whose write end only this process holds and never
         # writes to: when this process ends, however it ends (SIGKILL included), the pipe closes and cdexp
         # stops and cleans up. Older cdexp has no such option; signals and the lifespan then stop it.
@@ -154,7 +163,7 @@ class CdexpServer:
         deadline = time.monotonic() + STARTUP_SECONDS
         while True:
             try:
-                line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+                line = lines.get(timeout=min(ENDING_POLL, max(0.0, deadline - time.monotonic())))
             except queue.Empty:
                 line = ""
             if line is None:
@@ -163,11 +172,12 @@ class CdexpServer:
             match = _URL_LINE.search(line)
             if match:
                 break
-            if time.monotonic() >= deadline:
+            if self.closing or time.monotonic() >= deadline:  # stop() waits for this start's lock
                 _close_stdin(proc)  # behind a wrapper script, kill ends the wrapper alone: cdexp stops by its stdin
                 proc.kill()
                 proc.wait()
-                raise CdexpStartError(f"cdexp gui printed no session URL within {STARTUP_SECONDS:.0f} s")
+                raise CdexpStartError(STOPPING if self.closing else
+                                      f"cdexp gui printed no session URL within {STARTUP_SECONDS:.0f} s")
         started.set()
         self._proc = proc
         self._base_url, self._token = match.group(1), match.group(3)
