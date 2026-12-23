@@ -107,6 +107,12 @@ mcp_server {tag mcp-stable-20261223, commit c002e50, dirty false}, carving off. 
 (by pid). Six servers of other sessions keep the older server code until each reconnects. Rollback: mcp-stable-20261222e with
 stable-20261222d.
 
+Deployed: Windows 11 x64 (the laptop, reported by its session): both tags good (objects 9614c91f and a2431845); cdexp's
+dependencies reinstalled from its lock with hashes; doctor exit 0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings); `claude mcp get`
+Connected, 49 tools; server_info cdexp e5db1399 (dirty false) and mcp_server {tag mcp-stable-20261223, commit c002e50, dirty
+false}; an export of an ext4 fixture's /etc/passwd, 1 verified, 0 errors, its SHA-256 as in earlier deploys. Rollback:
+mcp-stable-20261222e with stable-20261222d.
+
 Rows compared before pairing (one kept round, r1225-1, ff8e8eb4 against e5db1399): 49 analyses replayed as
 they were called, 41 identical, and 13 more command lines (journal, evtx, diff, launched). No row was lost. The differences are cdexp's
 own changes: url_kind, res:// hosts, times to 100 ns, ext-deleted's generation, web scripts in a new order, and 981 deletions more
