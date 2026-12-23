@@ -948,11 +948,19 @@ def _describe(exc: CdexpApiError) -> str:
         text += "; " + EXTENTS_NOT_BUILT_NOTE
     elif exc.code == KNOWN_BAD:  # overnight item b (cdexp known-bad-confirm)
         text += "; " + KNOWN_BAD_NOTE
+    elif IMAGE_DAMAGED.search(exc.message):  # cdexp 36cd81c1, cbc21e1e, 04896bc6, 3c108659
+        text += "; " + IMAGE_DAMAGED_NOTE
     elif exc.code == "is_directory":  # round r1203, item 10: cdexp's "use export" named no way to see what it holds
         text += "; " + IS_DIRECTORY_NOTE
     return text
 
 
+# cdexp's own words for a disk image (VHDX, qcow2, VDI, DMG) whose tables contradict themselves: matched, never echoed.
+IMAGE_DAMAGED = re.compile(r"not at a whole cluster: the image is damaged|: the block table is damaged|so the header is "
+                           r"damaged|\bchunk table [0-9]+ \(.{0,300}\) is damaged: ", re.DOTALL)
+IMAGE_DAMAGED_NOTE = ("the disk image file is damaged there, so what the disk held is not known: this is not an empty "
+                      "place. cdexp before 2026-12-23 (36cd81c1, cbc21e1e, 04896bc6, 3c108659) read such places as zeros "
+                      "or as other bytes without a word, so an answer it gave on this image may rest on them")
 IS_DIRECTORY_NOTE = ("it is a folder: cdexp_ls lists what it holds (cdexp_find with under searches below it); "
                      "cdexp_export copies it into the export folder, where one is configured")
 
@@ -2312,6 +2320,7 @@ async def _learn_sources(force: bool = False) -> None:
 EVIDENCE_LABELS = frozenset({"description", "case", "case number", "evidence number", "examiner", "notes", "command"})
 HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
 _IMAGE_PARTS = re.compile(r"(split into [0-9]+ parts) \(.*? \.\.\.\)")
+_IMAGE_INCOMPLETE = re.compile(r"\bINCOMPLETE: part .*? is missing and .*? is here, so only the (?=[0-9]+ parts? before it )")
 _IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command|description) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 # cdexp 2ea72b4: a VMDK snapshot's image line names its parent ("a snapshot of 'base.vmdk' (VMDK, ...)"), and faab46c
 # a qcow2's its backing file ("backing file 'base.qcow2' (...)"), nested once per level of the chain: each name hidden,
@@ -2377,6 +2386,7 @@ def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
     _learn_parents(text)
     text = _IMAGE_PARTS.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
+    text = _IMAGE_INCOMPLETE.sub(f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the ", text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
     text = _IMAGE_SNAPSHOTS.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
@@ -2430,6 +2440,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
     if "description" in data:
         data["description"] = _source(disk, data["description"])
+    image = data.get("image") if isinstance(data.get("image"), str) else ""  # as cdexp gives it, no name hidden yet
     data = _blind_info(data)
     if data.get("source_waiting"):  # cdexp 722dce2
         _saw_waiting(disk)  # backlog item 50
@@ -2449,6 +2460,10 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["erofs_note"] = EROFS_NOTE
     if any(isinstance(v, dict) and v.get("label") == ZIP_BESIDE for v in data.get("volumes") or []):
         data["zip_beside_note"] = ZIP_BESIDE_NOTE
+    if _IMAGE_INCOMPLETE.search(image):
+        data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
+    if VHD_BY_COPY in image:
+        data["image_cut_note"] = VHD_BY_COPY_NOTE
     table = data.get("partition_table")
     if isinstance(table, dict) and any(isinstance(e, dict) and e.get("in") == GPT_BACKUP
                                        for e in table.get("entries") or []):
@@ -2515,6 +2530,17 @@ EROFS_NOTE = ("an EROFS volume (a read-only image, as Android's system, vendor a
 CONTAINER_AFF_NOTE = ("these bytes are an AFF image (container_type), which cdexp opened as a raw disk: cdexp before "
                       "a3a9583 does not read AFF, so its volumes and contents here are the image file's own bytes, not "
                       "the disk inside. Update cdexp, then restart this server's cdexp (restart the MCP server)")
+
+
+# cdexp 54913c5c: a local split set with a part missing in the middle is read up to the gap, and the image line says so.
+IMAGE_INCOMPLETE_NOTE = ("this image is a split set with a part missing, and only the parts before it are read: the disk "
+                         "here ends where they do, and size is theirs, not the whole disk's. What is not found here is "
+                         "not shown to be absent from the disk. Say so in a report, and ask for the missing part")
+# cdexp 87906f26 and 7a159da9: a dynamic VHD whose end is cut off or damaged opens by the footer's copy at its start.
+VHD_BY_COPY = "opened as a VHD by the copy at byte 0"
+VHD_BY_COPY_NOTE = ("the end of this VHD file is cut off or damaged, so cdexp opened it by the copy of its footer at the "
+                    "start: a block past the file's end is an error, not zeros, and what it held is not known. raw:PATH, "
+                    "which the image line names, is a source a person adds with `cdexp add`: this server does not open one")
 
 
 # cdexp 9255b980 and 1082c871 (feature gpt-backup): a GPT whose first copy is damaged or gone is read from its second. The

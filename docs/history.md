@@ -6093,3 +6093,7 @@ export roots) brought up to date.
 - **owner's shared notes (cdexp 58fd313b; ZGX, 2026-12-23):** shared_notes_note where a row shown has "(same as [N] above: ...)":
   the row above can be on another page, filtered out, or not among cdexp_search_bytes' matches. The help names the
   "shared:" note of a byte more than one live entry holds.
+- **Damaged and incomplete images (cdexp 87906f26 to 7a159da9; ZGX, 2026-12-23):** an error that names damage in the image
+  file says it is not an empty place, and that an earlier cdexp gave zeros or other bytes there. cdexp_disk_info adds
+  image_incomplete_note for a split set with a part missing, whose part names a blind examination hides as it does the
+  others', and image_cut_note for a VHD opened by its footer's copy. raw:PATH is not offered: a person adds a source.

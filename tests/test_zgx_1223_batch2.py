@@ -3,6 +3,7 @@
 import copy
 import gzip
 import json
+import lzma
 import struct
 import subprocess
 import tarfile
@@ -448,3 +449,55 @@ async def test_a_shortened_owner_note_says_where_it_is_whole(call, cdexp_env, tm
     assert "shared_notes_note" not in await srv._owners_of(disk, volume, volume, [{"offset": offsets[0]}], 10 ** 6)
     told = (await call("cdexp_analysis_help", kind="owner"))["help"]
     assert "(same as [N] above" in told and "it does not say which" in told
+
+# -- damaged and incomplete images (cdexp 36cd81c1, cbc21e1e, 54913c5c, 7a159da9) ---------------------------------------
+
+def _qcow2(second: int) -> bytes:
+    """A 1.5 GiB qcow2 (64 KiB clusters) with an MBR; `second` is where the tables of its second 512 MiB are."""
+    c = 65536
+    raw = bytearray(4 * c)
+    raw[:72] = struct.pack(">4sIQIIQIIQQIIQ", b"QFI\xfb", 2, 0, 0, 16, 3 << 29, 0, 3, c, 0, 0, 0, 0)
+    raw[c:c + 24] = struct.pack(">QQQ", 1 << 63 | 2 * c, second and 1 << 63 | second, 0)
+    raw[2 * c:2 * c + 8] = struct.pack(">Q", 1 << 63 | 3 * c)
+    raw[3 * c + 446:3 * c + 462] = struct.pack("<B3xB3xII", 0, 0x83, 2048, 20480)
+    raw[3 * c + 510:3 * c + 512] = b"\x55\xaa"
+    return bytes(raw)
+
+
+async def test_a_read_where_the_image_is_damaged_is_no_empty_place(call, cdexp_env, tmp_path):
+    empty = _add(cdexp_env, tmp_path, "qcowok", _qcow2(0), "ok.qcow2")
+    assert (await call("cdexp_read_bytes", disk=empty, offset=1 << 29, length=16))
+    bad = _add(cdexp_env, tmp_path, "qcowbad", _qcow2(2 * 65536 + 512), "bad.qcow2")
+    with pytest.raises(Exception, match="the image is damaged") as info:
+        await call("cdexp_read_bytes", disk=bad, offset=1 << 29, length=16)
+    assert srv.IMAGE_DAMAGED_NOTE in str(info.value) and "not an empty place" in srv.IMAGE_DAMAGED_NOTE
+
+
+@pytest.mark.parametrize("message, damaged", [
+    ("block 3 has payload state 5, which the format does not define: the block table is damaged", True),
+    ("the block map at byte 5 and the data at byte 7: not both at a whole sector, so the header is damaged", True),
+    ("chunk table 2 (no name) is damaged: 4 bytes, starting b'mish', for 0 chunks", True),
+    ("no file /the image is damaged.txt", False)])
+def test_cdexps_words_for_a_damaged_image(message, damaged):
+    text = srv._describe(srv.CdexpApiError(500, "read_failed", message))
+    assert (srv.IMAGE_DAMAGED_NOTE in text) == damaged
+
+
+async def test_a_split_set_with_a_part_missing_is_said_to_be_part_of_a_disk(call, cdexp_env, tmp_path, monkeypatch):
+    for part in ("002", "004"):
+        (tmp_path / f"smithcase.{part}").write_bytes(bytes(MIB))
+    disk = _add(cdexp_env, tmp_path, "split", bytes(MIB), "smithcase.001")
+    info = await call("cdexp_disk_info", disk=disk)
+    assert info["size"] == 2 * MIB and "part smithcase.003 is missing" in info["image"]
+    assert info["image_incomplete_note"] == srv.IMAGE_INCOMPLETE_NOTE and "not shown to be absent" in srv.IMAGE_INCOMPLETE_NOTE
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    blind = await call("cdexp_disk_info", disk=disk)
+    assert "smithcase" not in json.dumps(blind) and "only the 2 parts before it are read" in blind["image"]
+    assert blind["image_incomplete_note"] == srv.IMAGE_INCOMPLETE_NOTE
+
+
+async def test_a_vhd_opened_by_its_footers_copy_is_said_to_be_cut(call, cdexp_env, tmp_path):
+    whole = lzma.decompress((FIXTURES / "vhd-dynamic.vhd.xz").read_bytes())
+    kept = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "vhdwhole", whole, "whole.vhd"))
+    cut = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "vhdcut", whole[:-512], "cut.vhd"))
+    assert "image_cut_note" not in kept and cut["image_cut_note"] == srv.VHD_BY_COPY_NOTE and cut["volumes"]
