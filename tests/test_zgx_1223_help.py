@@ -27,7 +27,7 @@ EXTRA = {"diff": {"other_disk", "other_volume", "root_a", "root_b"}, "mail-diff"
 NOT_OFFERED = {"format", "output", "json", "csv", "extract", "extract_bad", "extract_slack", "extract_unowned",
                "extract_all", "set_files", "rules_text"}
 # Not offered as options of cdexp_run_analysis, each with the cdexp commit that brought it (None: not tracked).
-LEFT_OUT = {("evtx", "ranges"): None}
+LEFT_OUT: dict[tuple[str, str], str | None] = {}
 # Offered options only a cdexp with this commit reads.
 OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "resume")}
 # Names and features a kind's help gives that only a cdexp with this commit has.
@@ -57,6 +57,10 @@ NO_TABLE = {"timeline", "collect", "diff", "pageranges", "check-disk", "check-im
 KINDS = [k for k in typing.get_args(srv.AnalysisKind)]
 COMMIT = re.compile(r"\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,8}\b")
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _help(kind: str) -> str:
+    return f"{srv.ANALYSIS_HELP[kind]} {srv.HELP_MORE.get(kind, '')}"
 
 
 def _git(*args: str) -> bool:
@@ -161,10 +165,11 @@ def test_options_match_cdexps_both_ways():
         assert unpinned == set(), (kind, "cdexp's, not offered")
 
 
-@pytest.mark.parametrize("kind, option", LEFT_OUT)
-def test_an_option_pinned_as_left_out_is_cdexps_and_not_offered(kind, option):
-    _skip_if_newer(LEFT_OUT[kind, option])
-    assert option in _readable(kind, _cdexp_options()[kind]) - _options(kind)
+if LEFT_OUT:  # an empty table would be a skip
+    @pytest.mark.parametrize("kind, option", LEFT_OUT)
+    def test_an_option_pinned_as_left_out_is_cdexps_and_not_offered(kind, option):
+        _skip_if_newer(LEFT_OUT[kind, option])
+        assert option in _readable(kind, _cdexp_options()[kind]) - _options(kind)
 
 
 @pytest.mark.parametrize("kind, option", OFFERED_SINCE)
@@ -175,7 +180,7 @@ def test_a_newer_offered_option_is_cdexps(kind, option):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_help_names_its_kinds_options(kind):
-    text = srv.ANALYSIS_HELP[kind]
+    text = _help(kind)
     unnamed = {o for o in _options(kind) if not re.search(rf"(?<![\w.]){o}(?![\w-])", text)}
     assert unnamed == UNNAMED.get(kind, set())
     if _options(kind):
@@ -234,7 +239,7 @@ def test_this_servers_column_tables_name_only_cdexps_columns():
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_names_in_the_help_exist(kind, cdexp_words):
-    text = srv.ANALYSIS_HELP[kind]
+    text = _help(kind)
     known = cdexp_words | _server_names() | _columns(kind) | _options(kind)
     known |= {name for (k, name), commit in NEWER_NAMES.items() if k == kind and _newer(commit)}  # its own case
     assert [w for w in re.findall(r"(?<![\w./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)
@@ -262,7 +267,7 @@ def test_a_newer_feature_is_declared(kind, feature):
 
 def test_features_named_in_the_help_are_declared():
     declared = _features()
-    for kind, text in srv.ANALYSIS_HELP.items():
+    for kind, text in ((k, _help(k)) for k in srv.ANALYSIS_HELP):
         hyphened = r"([a-z0-9]+(?:-[a-z0-9]+)+)"
         named = set()
         for pattern in (rf"\bfeatures? {hyphened}", rf"{hyphened},? \(?cdexp [0-9a-f]{{7}}", rf"\({hyphened}[),:;]"):
@@ -271,7 +276,7 @@ def test_features_named_in_the_help_are_declared():
         assert named - declared - NOT_FEATURES - later == set(), kind
 
 
-TEXTS = [*srv.ANALYSIS_HELP.values(), *srv.NEWER_KINDS.values()]
+TEXTS = [*srv.ANALYSIS_HELP.values(), *srv.HELP_MORE.values(), *srv.NEWER_KINDS.values()]
 
 
 def test_the_help_names_no_commit_as_after_another():

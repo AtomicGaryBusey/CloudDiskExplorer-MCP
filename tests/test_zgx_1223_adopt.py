@@ -101,3 +101,35 @@ def test_usbs_description_names_windows_xps_log_and_its_limits():
 def test_logins_help_names_the_64_bit_arm_records():
     text = srv.ANALYSIS_HELP["logins"]
     assert "logins-arm64" in text and "64-bit ARM" in text and "read them again" in text
+
+
+# -- evtx ranges -------------------------------------------------------------------------------------------------------
+
+async def test_evtx_ranges_is_sent(call, sent, monkeypatch):
+    posts, _ = sent
+
+    async def cheap(*_a):
+        return None
+    monkeypatch.setattr(srv, "_too_costly", cheap)
+    monkeypatch.setattr(srv, "_cost_note", cheap)
+    await call("cdexp_run_analysis", disk="pc", volume="0", kind="evtx", options={"ranges": True})
+    assert posts == [(("disks", "pc", "volumes", "0", "analysis", "evtx"), {"ranges": True})]
+    assert "ranges: true" in srv.HELP_MORE["evtx"]
+    assert (await call("cdexp_analysis_help", kind="evtx"))["more"] == srv.HELP_MORE["evtx"]
+
+
+async def test_evtx_ranges_is_refused_without_its_feature(call, sent):
+    posts, lacking = sent
+    lacking.add("evtx-ranges")
+    with pytest.raises(ToolFailed, match="evtx-ranges"):
+        await call("cdexp_run_analysis", disk="pc", volume="0", kind="evtx", options={"ranges": True})
+    assert posts == []
+
+
+@pytest.mark.parametrize("more", [{"ids": [1]}, {"free": True}, {"sort": "time"}, {"after": "2020-01-01"},
+                                  {"clock_corrected": True}, {"ranges": "yes"}])
+async def test_evtx_ranges_takes_no_filter(call, sent, more):
+    posts, _ = sent
+    with pytest.raises(ToolFailed, match="evtx ranges"):
+        await call("cdexp_run_analysis", disk="pc", volume="0", kind="evtx", options={"ranges": True, **more})
+    assert posts == []

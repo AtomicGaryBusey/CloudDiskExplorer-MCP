@@ -214,7 +214,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "udf-history": frozenset({"hash"}),  # its `extract` writes files outside the export root: not offered
     "owner": frozenset({"offsets", "disk_offset", "cluster"}),
     "recycle-bin": frozenset({"path", "contents_info"}),
-    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected"}),
+    "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected",
+                       "ranges"}),
     "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once"}),
     "lnk": frozenset({"path", "all", "clock_corrected"}),
     "jumplists": frozenset({"path"}),
@@ -15787,6 +15788,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  # cdexp a6da1186 (round r1225's ask)
                  ("journal", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
                  ("lnk", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
+                 ("evtx", "ranges"): ("evtx-ranges", "34c8bc8"),
                  # an older cdexp ignores them and reads and hashes the whole image
                  **{("check-image", k): ("check-image-sample", "b41819e0") for k in ("sample", "seed", "resume")}}
 CHECK_TIMES_MAX = 50  # cdexp takes 200; the answers (a note each) lead one page here
@@ -15935,6 +15937,15 @@ def _check_booleans(kind: str, options: dict[str, Any]) -> None:
             raise _option_error(f"{kind} {key}: true or false{BOOLEAN_MORE.get((kind, key), '')}", options[key])
 
 
+def _check_evtx_ranges(options: dict[str, Any]) -> None:
+    if not isinstance(options["ranges"], bool):
+        raise _option_error("evtx ranges: true or false", options["ranges"])
+    others = [k for k in ("ids", "providers", "events", "after", "before", "free", "clock_corrected", "sort")
+              if options.get(k) not in (None, False, [], "") and not (k == "sort" and options[k] == "record")]
+    if options["ranges"] and others:
+        raise ToolError(f"evtx ranges gives one row per log, from its headers: it takes no {', '.join(others)}")
+
+
 def _sample_share(value: Any) -> float | None:
     """check-image's sample as cdexp's parse_share reads it: a percentage above 0 and at most 100, or None."""
     try:
@@ -15975,6 +15986,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if options["by_content"] and not options.get("path"):
             raise ToolError("doc-meta by_content reads the first bytes of every file under the folders named: give "
                             "path a folder (or a list of them)")
+    if kind == "evtx" and "ranges" in options:
+        _check_evtx_ranges(options)
     if kind == "check-image" and options:
         _check_sample(options)
     if kind == "hashset":
@@ -17109,6 +17122,14 @@ ANALYSIS_HELP: dict[str, str] = {
 
 # cdexp's answers to the complete-lists runs, adopted 2026-11-09: each sentence names its feature, and the options among
 # them are refused without it (_check_options, cdexp_run_analysis).
+# What a kind's help has no room for: cdexp_analysis_help gives it as `more` (evtx's help is held under 1,300).
+HELP_MORE = {
+    "evtx": ("ranges: true (feature evtx-ranges, cdexp 34c8bc8+, refused without it): one row per log instead of its "
+             "records: the oldest and newest record's number and written time, from the headers (.evt logs are read "
+             "whole), to see whether two copies of a log overlap before reading either. Only path goes with it."),
+}
+
+
 def _help_more(kind: str, more: str, drop: str = "") -> None:
     text = ANALYSIS_HELP[kind]
     if drop:
@@ -17558,6 +17579,8 @@ async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
     defaults), and the formats cdexp_job_result_text can save its results in."""
     out = {"kind": kind, "help": ANALYSIS_HELP[kind], "options": sorted(DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(
         kind, frozenset()))), "disk_level": kind in DISK_ANALYSES, "formats": RESULT_FORMATS.get(kind, [])}
+    if kind in HELP_MORE:
+        out["more"] = HELP_MORE[kind]
     if kind == "hashset" and HASHSETS_LIST_FEATURE in (await _features() or []):
         # cdexp 5c385bd: the sets registered now, read on each use. The names are the owner's, as cdexp lists them.
         out["registered_sets"] = await _hashsets_listed()
@@ -23077,7 +23100,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_cdrom_type_note(rows))
         out.update(await _clock_note())
         _merge_calls(out, await _offer_on(job.get("disk"), job.get("volume"), "clock-changes"))  # round 31, item 5
-        if _job_options.get(str(job.get("id")), {}).get("sort") != "time":
+        if _job_options.get(str(job.get("id")), {}).get("sort") != "time" \
+                and not (page.get("summary") or {}).get("ranges"):  # ranges rows are one per log, in no record order
             out["evtx_sort_note"] = EVTX_SORT_NOTE
         out.update(await _xp_read_with(job))  # round 36, item 3
     elif analysis == "journal":
