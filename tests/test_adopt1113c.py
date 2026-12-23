@@ -323,10 +323,10 @@ def _harness(tmp_path, python: str):
     import subprocess
     fake = tmp_path / "bin" / "cdexp"
     fake.parent.mkdir()
-    fake.write_text("#!/usr/bin/python3\nimport sys; sys.exit(3)\n")  # fails at once past the check
+    fake.write_text("#!/bin/sh\nexit 3\n", newline="\n")  # fails at once past the check
     fake.chmod(0o755)
     beside = tmp_path / "bin" / "python"
-    beside.write_text(python)
+    beside.write_text(python, newline="\n")
     beside.chmod(0o755)
     posix_shell_only()
     return subprocess.run(["sh", str(ROOT / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,

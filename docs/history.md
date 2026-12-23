@@ -6510,3 +6510,13 @@ export roots) brought up to date.
   cdexp_match_hashes marks such a row (`data_is` overwritten or only_zeros) and leaves its group out of groups_across_jobs and the
   hashes_across_jobs flag, as it does for unread bytes (`OTHER_DATA_HASH_NOTE`). Not done: a zeros hash in a row of another kind, with no
   such row in its group, is not known for one.
+- **39 tests that skipped on Windows ARM64 run there (2026-12-23).** The last whole run on that machine
+  (mcp-stable-20261222e) skipped 84; for 39 of them the reason was not true there. A skip is now a probe where one can be
+  made (`sh` on PATH; whether a symbolic link can be made). The eval harness runs under Git's sh: with the skip lifted,
+  stubs failed because write_text gave their `#!` lines a carriage return. vault's `op` stubs have a .cmd beside them. The
+  flush test watches os.close, since Windows' write handle cannot be asked by fstat. The swap runner's BASE, handshake,
+  launch-set, attack-record and rehearsal-gate tests run their Windows paths as one account. One assertion could not fail:
+  store-secret's "nothing of the value on the command line" looked for base64 that the value never gives; it now looks for
+  the whole value. Test-only. 25 mutants of the code those tests cover: 22 killed at once, 2 written with the wrong line
+  ending and killed when rewritten, and 1 (the flush's wait) survived until its test recorded the range file's descriptor
+  and not the folder log's.

@@ -369,11 +369,11 @@ def expected() -> dict:
 
 
 def posix_shell_only() -> None:
-    """Skip on Windows a test that runs a POSIX shell script (the eval harness, a #! stub): there is no sh on PATH there,
-    and #! scripts do not run (Cloud Disk Explorer (Windows x86)'s full run, 2026-12-03). The harness and the vault's
-    approval (osascript) are macOS and Linux tools."""
-    if sys.platform == "win32":
-        pytest.skip("runs a POSIX shell script (sh, #!): macOS and Linux only")
+    """Skip a test that runs a POSIX shell script (the eval harness, a stub) where there is no `sh` on PATH. A probe, not a
+    platform test: Windows with Git's sh runs them. A script written for one needs newline="\n", or its #! line ends
+    in a carriage return there."""
+    if not shutil.which("sh"):
+        pytest.skip("runs a POSIX shell script: no sh on PATH")
 
 @pytest.fixture(scope="session")
 def expected_meta() -> dict:

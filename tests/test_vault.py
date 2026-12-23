@@ -4,6 +4,7 @@ from conftest import posix_shell_only
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -93,8 +94,11 @@ def test_anything_else_is_a_denial_and_cools_down(prefix, monkeypatch, stdout, c
 def _stub_op(tmp_path: Path, monkeypatch, body: str) -> Path:
     stub = tmp_path / "op-stub"
     posix_shell_only()
-    stub.write_text("#!/bin/sh\n" + body)
+    stub.write_text("#!/bin/sh\n" + body, newline="\n")
     stub.chmod(0o700)
+    if sys.platform == "win32":  # CreateProcess runs no #! script: a .cmd beside it hands the script to sh
+        script, stub = stub, tmp_path / "op-stub.cmd"
+        stub.write_text(f'@sh "%~dp0{script.name}" %*\n')
     monkeypatch.setenv(vault.OP_ENV, str(stub))
     return stub
 
@@ -115,9 +119,10 @@ def test_store_secret_passes_the_value_on_stdin_only(tmp_path, monkeypatch, caps
     key.write_bytes(b"\x00BEK-KEY-BYTES\xff")
     assert vault.store_main(["cdexp-disk1-bek", "--vault", "Vault", "--file", str(key)]) == 0
     assert "item create --vault Vault" in (tmp_path / "seen.argv").read_text()
-    assert "QkVL" not in (tmp_path / "seen.argv").read_text()  # nothing of the value on the command line
-    template = json.loads((tmp_path / "seen.stdin").read_text())
     import base64
+    # Nothing of the value on the command line: the text stored is the file's bytes in base64, whole.
+    assert base64.b64encode(key.read_bytes()).decode() not in (tmp_path / "seen.argv").read_text()
+    template = json.loads((tmp_path / "seen.stdin").read_text())
     assert base64.b64decode(template["fields"][0]["value"]) == key.read_bytes()
     assert "op://Vault/cdexp-disk1-bek/password" in capsys.readouterr().out
     answers = iter(["sas-one", "sas-two"])

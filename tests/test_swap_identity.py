@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,9 @@ from test_export import _finished, export_root  # noqa: F401  (the fixture)
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import export
+
+sys.path.insert(0, str(Path(__file__).parent / "manual"))
+import swap_step0  # noqa: E402  (make_writable and the refusal's words, per platform)
 
 
 def test_a_folder_identity_is_its_device_and_inode_and_none_for_a_file_or_nothing(tmp_path):
@@ -156,16 +160,15 @@ def test_a_held_folders_relative_output_is_read_inside_the_export_folder(tmp_pat
     assert srv.export.verify(escaping, target)["verified"] is False  # still read only inside the folder
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 @pytest.mark.parametrize("tool", ["cdexp_export", "cdexp_export_range"])
 async def test_a_writable_parent_is_refused_before_anything_is_made(call, indexed_ntfs, export_root, tool):
     # ZGX's step 0 (2026-12-05): a private root holding a group- and other-writable child named as the export's parent
     # was refused only after the root's log folder, the export's folder and its log were made inside it.
     (export_root / "case").mkdir()
-    os.chmod(export_root / "case", 0o777)
+    swap_step0.make_writable(export_root / "case")  # POSIX 0777; Windows Everyone Modify
     before = sorted(str(p.relative_to(export_root)) for p in export_root.rglob("*"))
     args = {"disk": indexed_ntfs, "volume": "0", "purpose": "the step 0 test", "folder": "case/b"}
     args |= {"paths": ["/big/renamed-201.txt"]} if tool == "cdexp_export" else {"offset": "0", "length": 16}
-    with pytest.raises(ToolFailed, match="writable by its group or by others"):
+    with pytest.raises(ToolFailed, match=swap_step0.REASON):
         await call(tool, **args)
     assert sorted(str(p.relative_to(export_root)) for p in export_root.rglob("*")) == before == ["case"]

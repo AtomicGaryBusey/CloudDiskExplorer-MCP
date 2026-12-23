@@ -4,6 +4,7 @@ cdexp_search_files); a second call stays responsive meanwhile; literal searches 
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 
@@ -467,14 +468,26 @@ def test_a_child_growing_while_it_matches_is_ended_by_the_watch(monkeypatch):
         m.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="stops the child with SIGSTOP")
-def test_a_write_the_child_does_not_read_ends_at_the_hard_deadline():
-    import os
-    import signal
+def _suspend(proc):
+    """Stop a child of ours where it stands, as SIGSTOP does (Windows: NtSuspendProcess; a kill still ends it)."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtSuspendProcess.argtypes = [wintypes.HANDLE]
+        assert ntdll.NtSuspendProcess(int(proc._handle)) == 0
+    else:
+        import signal
+        os.kill(proc.pid, signal.SIGSTOP)
+
+
+def test_a_write_the_child_does_not_read_ends_at_the_hard_deadline(monkeypatch):
+    # Windows: a venv's python.exe only starts the real interpreter and waits for it, so the child to stop is that one.
+    monkeypatch.setattr(sys, "executable", getattr(sys, "_base_executable", sys.executable))
     m = _slow_matcher(1)
     try:
         list(m.finditer(0, b"aa", 0))
-        os.kill(m.proc.pid, signal.SIGSTOP)  # reads nothing more: a large write blocks on the full pipe
+        _suspend(m.proc)  # reads nothing more: a large write blocks on the full pipe
         began = time.perf_counter()
         with pytest.raises(textutil.MatchTimeout):
             list(m.finditer(0, b"a" * (8 << 20), 0))

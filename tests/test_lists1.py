@@ -474,7 +474,7 @@ def test_the_harness_refuses_a_cdexp_without_its_optional_readers(tmp_path):
     import pathlib, subprocess
     root = pathlib.Path(__file__).parent.parent
     fake = tmp_path / "cdexp"
-    fake.write_text("#!/usr/bin/python3\nimport sys; sys.exit(3)\n")  # fails at once past the check
+    fake.write_text("#!/usr/bin/python3\nimport sys; sys.exit(3)\n", newline="\n")  # fails at once past the check
     fake.chmod(0o755)
     posix_shell_only()
     run = subprocess.run(["sh", str(root / "evals/realworld/run.sh"), str(tmp_path / "out")], capture_output=True,

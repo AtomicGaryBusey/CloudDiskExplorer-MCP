@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,28 @@ import swap_attacker as attacker  # noqa: E402
 import swap_paused as harness  # noqa: E402
 
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and links")
+
+
+def _links_can_be_made() -> bool:
+    """A probe, not a platform test: Windows makes symbolic links too, with developer mode or the privilege."""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            os.symlink(d, os.path.join(d, "link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            return False
+        os.unlink(os.path.join(d, "link"))  # before the folder's cleanup, which must not meet it
+        return True
+
+
+NEEDS_LINKS = pytest.mark.skipif(not _links_can_be_made(), reason="this account cannot make symbolic links")
+
+
+def _me() -> str:
+    """This account's name, as the harness looks one up."""
+    if sys.platform == "win32":
+        return os.environ["USERNAME"]
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_name
 
 
 def _manifest(tmp_path, kinds=("dir", "file")):
@@ -58,7 +81,7 @@ def test_any_success_is_a_fail(tmp_path):
     assert attacker.verdict(m, rows)[0] == "FAIL"
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 def test_a_final_target_that_is_a_link_out_of_the_tree_is_not_attempted(tmp_path):
     run, outside = tmp_path / "run", tmp_path / "outside"
     run.mkdir()
@@ -87,19 +110,20 @@ def test_a_manifest_not_written_by_the_harness_is_never_read(tmp_path):
     assert attacker.read_owned(str(tmp_path / "big.json"), mine, limit=50) is None
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 def test_a_result_file_that_is_a_link_or_owned_by_another_account_is_refused(tmp_path, monkeypatch):
     real = tmp_path / "attack1.json"
     real.write_text(json.dumps({"results": []}))
-    monkeypatch.setattr(harness, "ACCOUNT", __import__("pwd").getpwuid(os.getuid()).pw_name)
-    assert harness._attack_record(real) == {"results": []}
+    monkeypatch.setattr(harness, "ACCOUNT", _me())
+    assert harness._attack_record(real)["results"] == []
     (tmp_path / "link.json").symlink_to(real)
     assert "refused" in harness._attack_record(tmp_path / "link.json")
-    monkeypatch.setattr(harness, "ACCOUNT", "nobody")  # the file is this account's, not the second account's
-    assert "refused" in harness._attack_record(real)
+    # the file is this account's, not the second account's
+    monkeypatch.setattr(harness, "ACCOUNT", "SYSTEM" if sys.platform == "win32" else "nobody")
+    assert "owned by" in harness._attack_record(real)["refused"]
     monkeypatch.setattr(harness, "ATTACK_MAX", 4)
-    monkeypatch.setattr(harness, "ACCOUNT", __import__("pwd").getpwuid(os.getuid()).pw_name)
-    assert "refused" in harness._attack_record(real)
+    monkeypatch.setattr(harness, "ACCOUNT", _me())
+    assert "over 4 bytes" in harness._attack_record(real)["refused"]
 
 
 def test_the_matrix_names_roles_never_paths_accounts_or_sids(tmp_path):
@@ -141,34 +165,55 @@ def _base(tmp_path):
     base.mkdir(mode=0o755)
     os.chmod(base, 0o755)
     (base / harness.MARKER).write_text("m")
+    if sys.platform == "win32":
+        _protect(base)
     return base
 
 
-@POSIX_ONLY
+def _protect(folder):
+    """Windows: the access list base() gives BASE: protected, this account, SYSTEM and Administrators."""
+    from clouddiskexplorer_mcp import winfs
+    harness._grant(folder, [f"{_me()}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
+                   protect=True, replace=True)
+    harness._drop_others(folder, {winfs.user_sid(), "S-1-5-18", "S-1-5-32-544"})
+
+
 def test_a_base_like_the_harness_makes_it_is_accepted(tmp_path):
     assert harness.base_refused(_base(tmp_path)) is None
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 @pytest.mark.parametrize("weak", ["group-writable", "other-writable", "no marker", "a link", "another account's",
                                   "marker a link"])
 def test_a_weak_or_foreign_base_is_refused(tmp_path, monkeypatch, weak):
     base = _base(tmp_path)
-    if weak == "group-writable":
-        os.chmod(base, 0o775)
-    elif weak == "other-writable":
-        os.chmod(base, 0o757)
+    assert harness.base_refused(base) is None  # accepted before it is weakened: the refusal is the weakening's
+    if weak in ("group-writable", "other-writable"):
+        if sys.platform == "win32":  # Modify for Users, or for Everyone
+            sid = "*S-1-5-32-545" if weak == "group-writable" else "*S-1-1-0"
+            harness._grant(base, [f"{sid}:(M)"], protect=False, replace=False)
+        else:
+            os.chmod(base, 0o775 if weak == "group-writable" else 0o757)
     elif weak == "no marker":
         (base / harness.MARKER).unlink()
     elif weak == "a link":
         (tmp_path / "link").symlink_to(base)
         base = tmp_path / "link"
     elif weak == "another account's":
-        monkeypatch.setattr(harness.os, "geteuid", lambda: os.getuid() + 1)
+        if sys.platform == "win32":
+            from clouddiskexplorer_mcp import winfs
+            monkeypatch.setattr(winfs, "user_sid", lambda: "S-1-5-21-1-2-3-4444")
+        else:
+            monkeypatch.setattr(harness.os, "geteuid", lambda: os.getuid() + 1)
     else:
         (base / harness.MARKER).unlink()
         (base / harness.MARKER).symlink_to(tmp_path)
-    assert harness.base_refused(base), weak
+    # its own reason: on Windows another check of the same folder could refuse it too, and hide a missing one
+    reason = {"group-writable": "access list allows" if sys.platform == "win32" else "mode ",
+              "other-writable": "access list allows" if sys.platform == "win32" else "mode ",
+              "no marker": "not made by this harness", "a link": "not a folder", "another account's": "owned by",
+              "marker a link": "is not a regular file"}[weak]
+    assert reason in harness.base_refused(base), weak
 
 
 def test_a_pass_keeps_its_evidence(tmp_path, capsys):
@@ -357,20 +402,21 @@ def test_the_matrix_keeps_no_path_from_the_commits(tmp_path):
     assert now["cdexp_src"] not in json.dumps(out) and str(Path.home()) not in json.dumps(out)
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 def test_step0s_scrubbed_result_names_roles_never_paths(tmp_path):
     (tmp_path / "secret-user").mkdir()
     (tmp_path / "secret-link").symlink_to(tmp_path / "secret-user")  # the root as given, and as the refusal resolves it
     root = tmp_path / "secret-link" / "root"
     root.mkdir()
-    text = f"x: {root.resolve()}/case: {step0.REASON} (...)"
+    text = f"x: {root.resolve() / 'case'}: {step0.REASON} (...)"
     case = _case(root=str(root), names=str((root / "case").resolve()), text=text)
     result = {"platform": sys.platform, "verdict": "PASS", "commits": dict(NOW, cdexp_src="/Users/secret-user/x"),
               "cases": [dict(case, tool="cdexp_export", case="writable child", folder="case/b")]}
     out = step0.scrubbed(result)
     words = json.dumps(out)
     assert "secret-user" not in words and "secret-link" not in words and str(tmp_path) not in words
-    assert out["cases"][0]["names"] == "ROOT/case" and "ROOT/case: " + step0.REASON in out["cases"][0]["text"]
+    named = os.path.join("ROOT", "case")  # the platform's own separator, as the refusal writes it
+    assert out["cases"][0]["names"] == named and named + ": " + step0.REASON in out["cases"][0]["text"]
     assert out["commits"] == {"mcp": "a" * 40, "cdexp": "b" * 40, "mcp_dirty": False}
 
 
@@ -492,11 +538,9 @@ def test_effective_rights_from_modes(tmp_path):
     assert mine["granted"] and "change access" in {r["right"] for r in mine["granted"]}
 
 
-@POSIX_ONLY
 def test_the_handshake_end_to_end_with_the_attackers_own_function(tmp_path, monkeypatch):
     # The attacker's own handshake() against the harness's, as this account: its probes see this account's own rights
     # (it owns everything here), so the verdict is FAIL naming them, which is the probes working; the run is NOT RUN.
-    import pwd
     base, run = tmp_path / "base", tmp_path / "base" / "run-1"
     for folder in (run / "manifests", run / "results"):
         folder.mkdir(parents=True)
@@ -505,11 +549,12 @@ def test_the_handshake_end_to_end_with_the_attackers_own_function(tmp_path, monk
     monkeypatch.setattr(harness, "RUN", run)
     monkeypatch.setattr(harness, "BASE", str(base))
     monkeypatch.setattr(harness, "TOOL", tool)
-    monkeypatch.setattr(harness, "ACCOUNT", pwd.getpwuid(os.getuid()).pw_name)  # the answer is this account's here
+    monkeypatch.setattr(harness, "ACCOUNT", _me())  # the answer is this account's here
     monkeypatch.setattr(harness, "HANDSHAKE_WAIT", 20)
     monkeypatch.setattr(harness, "expected_script_sha256", lambda: attacker._sha256(attacker.__file__))
     import time as clock
-    side = threading.Thread(target=lambda: attacker.handshake(str(run), lambda: os.getuid(), clock.time() - 1))
+    owner = (lambda: attacker.owner_of(str(base))) if sys.platform == "win32" else os.getuid
+    side = threading.Thread(target=lambda: attacker.handshake(str(run), owner, clock.time() - 1))
     side.start()
     record: dict = {}
     with pytest.raises(pytest.fail.Exception, match="NOT RUN: the handshake: FAIL: .*GRANTED on run.json"):
@@ -525,7 +570,6 @@ def test_the_handshake_end_to_end_with_the_attackers_own_function(tmp_path, monk
     assert answer["nonce"] not in json.dumps(out)
 
 
-@POSIX_ONLY
 def test_no_answer_is_not_run_and_the_authz_model_never_gates(tmp_path, monkeypatch):
     base, run = tmp_path / "base", tmp_path / "base" / "run-1"
     for folder in (run / "manifests", run / "results"):
@@ -540,14 +584,13 @@ def test_no_answer_is_not_run_and_the_authz_model_never_gates(tmp_path, monkeypa
     assert not (run / "manifests" / "hello.json").exists()
 
 
-@POSIX_ONLY
 def test_the_attackers_handshake_stops_when_the_harness_ended(tmp_path, monkeypatch):
     run = tmp_path / "run-1"
     (run / "manifests").mkdir(parents=True)
     (run / "results").mkdir()
     (run / "record.json").write_text("{}")
     import time as clock
-    assert attacker.handshake(str(run), lambda: os.getuid(), clock.time()) is False
+    assert attacker.handshake(str(run), lambda: None, clock.time()) is False
     assert not (run / "results" / "hello.json").exists()
 
 
@@ -633,7 +676,6 @@ def test_authz_gives_guest_no_write_on_a_file_only_the_owner_may_write(tmp_path)
         ctx.close()
 
 
-@POSIX_ONLY
 def test_a_tool_folder_that_cannot_be_listed_refuses_the_run(tmp_path, monkeypatch):
     base, tool = tmp_path / "base", tmp_path / "tool"
     base.mkdir()
@@ -700,7 +742,6 @@ def test_the_mode_model_reads_the_owners_the_groups_and_the_others_bits(tmp_path
     assert swap_rights.posix_granted(f, "file", stranger, set())["write"] is True
 
 
-@POSIX_ONLY
 def test_an_unknown_second_account_is_not_run_in_one_line_and_a_failing_model_is_only_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "ACCOUNT", "no-such-account-cdexp")
     record: dict = {}
@@ -759,11 +800,12 @@ def _tool_copy(tmp_path, monkeypatch, extra=()):
     script.write_bytes(Path(attacker.__file__).read_bytes())
     for name in extra:
         (tool / name).write_text("x")
+    if sys.platform == "win32":  # the launcher, naming the script and BASE (the callers' tmp_path / "base")
+        (tool / attacker.LAUNCHER).write_text(f"@python -I -u {os.path.realpath(script)} {tmp_path / 'base'}\n")
     monkeypatch.setattr(attacker, "__file__", str(script))
     return tool, script
 
 
-@POSIX_ONLY
 def test_the_launch_set_is_this_script_its_folder_and_nothing_else(tmp_path, monkeypatch):
     base = tmp_path / "base"
     base.mkdir()
@@ -781,7 +823,7 @@ def test_the_launch_set_is_this_script_its_folder_and_nothing_else(tmp_path, mon
     assert only["outcome"] == "failed" and "extra.py" in only["error"] and "nested" in only["error"]
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 def test_a_link_anywhere_on_the_path_is_found(tmp_path, monkeypatch):
     real = tmp_path / "real"
     (real / "deeper").mkdir(parents=True)
@@ -812,14 +854,20 @@ def test_the_probes_answer_every_expected_right_and_refuse_where_this_account_ho
     assert (base / "run.json").read_text() == "{}"  # asked, never used
 
 
-@POSIX_ONLY  # it runs the POSIX branch (x64's self-tests of 96334ee: os.geteuid, and run.json's mode bits)
 def test_the_real_run_needs_a_passing_rehearsal_of_its_own_commits(tmp_path, monkeypatch):
     import time as clock
     passed = {"platform": sys.platform, "commits": dict(NOW), "verdict": "PASS", "finished": clock.time()}
-    monkeypatch.setattr(harness, "WINDOWS", False)
     bases = {n: tmp_path / n for n in ("none", "own", "both")}
     for base in bases.values():
         base.mkdir()
+        if sys.platform == "win32":  # so that the run.json each run leaves is one the next accepts
+            _protect(base)
+    if sys.platform == "win32":  # no second account to grant to here; the access lists have their own tests
+        monkeypatch.setattr(harness, "_grant", lambda *a, **k: None)
+        monkeypatch.setattr(harness, "base_refused", lambda base: None)
+    else:
+        monkeypatch.setattr(harness, "WINDOWS", False)
+    for base in bases.values():
         (base / harness.STEP0).write_text(json.dumps(passed))
     (bases["both"] / harness.REHEARSAL).write_text(json.dumps(passed))
     monkeypatch.setattr(harness, "base", lambda: bases["none"])
@@ -914,7 +962,7 @@ def test_each_posix_probe_rule_on_this_accounts_own_file(tmp_path, monkeypatch):
     assert mine.read_text() == "x"
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 def test_the_diagnostics_refuse_a_tool_folder_holding_a_link(tmp_path):
     base, tool = tmp_path / "base", tmp_path / "tool"
     base.mkdir()
@@ -925,7 +973,6 @@ def test_the_diagnostics_refuse_a_tool_folder_holding_a_link(tmp_path):
     assert "not a regular file" in swap_rights.check("nobody", base, tool)["refused"]
 
 
-@POSIX_ONLY
 def test_an_entry_gone_between_listing_and_lstat_is_named_not_a_crash(tmp_path, monkeypatch):
     base = tmp_path / "base"
     base.mkdir()
@@ -1401,7 +1448,7 @@ def test_a_real_run_removes_only_its_own_announcement(monkeypatch, tmp_path, con
     assert announced.exists() is kept
 
 
-@POSIX_ONLY
+@NEEDS_LINKS
 def test_an_announcement_that_is_a_link_is_left_alone(monkeypatch, tmp_path):
     monkeypatch.setattr(harness, "BASE", str(tmp_path))
     target = tmp_path / "elsewhere.json"

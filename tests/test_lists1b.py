@@ -177,11 +177,12 @@ ROOT = pathlib.Path(__file__).parent.parent
 def _harness(tmp_path, beside: bool):
     fake = tmp_path / "bin" / "cdexp"
     fake.parent.mkdir()
-    fake.write_text("#!/usr/bin/python3\nimport sys; sys.exit(3)\n")  # fails at once past the check
+    # fails at once past the check; without a python beside it, its shebang names one that has no readers
+    fake.write_text("#!/bin/sh\nexit 3\n" if beside else "#!/usr/bin/python3\nimport sys; sys.exit(3)\n", newline="\n")
     fake.chmod(0o755)
     if beside:  # a python beside cdexp, as a venv has, that holds every reader
         python = tmp_path / "bin" / "python"
-        python.write_text("#!/bin/sh\nexit 0\n")
+        python.write_text("#!/bin/sh\nexit 0\n", newline="\n")
         python.chmod(0o755)
     began = time.monotonic()
     posix_shell_only()

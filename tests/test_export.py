@@ -689,26 +689,33 @@ async def test_a_file_made_as_the_export_is_cancelled_is_named_and_closed(call, 
         pass
 
 
-@pytest.mark.skipif(WINDOWS, reason="tells the range's file from a log by fcntl's O_APPEND flag (POSIX only); the "
-                                     "wait for the flush is the shared _to_end, tested here on POSIX")
 async def test_the_file_is_not_closed_under_its_flush(call, export_root, monkeypatch):
-    import fcntl
     import os
     import threading
     import time
-    real, entered, seen = os.fsync, threading.Event(), []
+    real, real_close, real_create = os.fsync, os.close, export.create_file_at
+    entered, made, closed, seen = threading.Event(), [], [], []
+
+    def create(folder, name):
+        fd = real_create(folder, name)
+        if name.endswith(".bin"):  # the range's file: the folder's log is made by this too
+            made.append(fd)
+        return fd
 
     def slow_fsync(fd):
-        if not fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_APPEND:  # the range's file, not a log
-            inode = os.fstat(fd).st_ino
+        if fd in made and not entered.is_set():
             entered.set()
             time.sleep(1)
-            try:
-                seen.append(os.fstat(fd).st_ino == inode)
-            except OSError:
-                seen.append(False)
+            seen.append(fd not in closed)  # by os.close, not fstat: Windows' write handle cannot be asked
         return real(fd)
+
+    def close(fd):
+        if entered.is_set() and not seen:  # while the flush is under way no other file can have its number
+            closed.append(fd)
+        real_close(fd)
+    monkeypatch.setattr(export, "create_file_at", create)
     monkeypatch.setattr(os, "fsync", slow_fsync)
+    monkeypatch.setattr(os, "close", close)
     await _cancel_when(_range_task("flush", 16), entered.is_set)
     assert seen == [True]
     assert _records(export_root / "flush" / export.LOG_NAME)[-1]["status"] == "interrupted"
