@@ -5227,6 +5227,12 @@ before relying on it. When it was created, it matched an independent `ast` count
   Windows 10 since; no scoring key or script here reads it. 7 mutants, all killed.
   **The next pair needs cdexp e72249f8 or later:** in c79320b4 an UninstallString or DisplayIcon with a drive letter that only
   folds to an ASCII one ends launched with an error (crafted evidence could stop the run). c79320b4 is in no named build.
+- **ext-deleted `deleted_again` (cdexp bf2b83fb, feature ext-deleted-again; after stable-20261222c; r1224's Linux ask).** The
+  paths more than one deleted file had: usually replacements by a rename. As url_accounts: the count leads (status, pages, a
+  cdexp_flagged flag) with DELETED_AGAIN_NOTE, and the summary's list is cut on the page at offset 0 to 20 paths with their
+  newest 5 files (`_deleted_again_cut`), none after. 13 mutants, all killed.
+  **The next pair needs cdexp 1a8d0221 or later**, which also limits by size what deleted_again holds (a crafted disk could
+  use too much memory), and holds the earlier minimums (e72249f8, 4dbfdde8). None of the faulty commits is in a named build.
 - **browser-history `url_accounts` (cdexp c53a3361, feature browser-url-accounts; after stable-20261222c; r1224's XP asks).** The
   accounts that URLs name. summary.url_accounts (up to 1,000) is cut to its first URL_ACCOUNTS_SHOWN (20) at offset 0 and left
   out after (`_url_accounts_cut`); `url_accounts_named` (a count) leads the status and pages, and is a cdexp_flagged flag, with

@@ -21951,6 +21951,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
            **_unread_note(analysis, page.get("summary"), job, forte),
            **_sticky_found(analysis, rows, page.get("total")), **_url_accounts_named(analysis, page.get("summary")),
+           **_deleted_again(analysis, page.get("summary")),
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
            **out}  # round 36, items 1-2
@@ -22610,6 +22611,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
                     and loose >= 0 else {})}]
     if named := _url_accounts_named(analysis, summary):  # cdexp c53a3361: a count only, never an account
         return [{"flag": "url_accounts", "count": named["url_accounts_named"]}]
+    if again := _deleted_again(analysis, summary):  # cdexp bf2b83fb: a count only, never a path
+        return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -23062,7 +23065,7 @@ ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "drive_files_with_checksum", "drive_files_with_checksum_at_least", "drive_files_with_checksum_note",
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
-                  "url_accounts_named", "url_accounts_note")
+                  "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -25436,6 +25439,9 @@ async def cdexp_job_results(
     if named := _url_accounts_named(page.get("analysis"), summary):  # cdexp c53a3361
         summary = _url_accounts_cut(summary, offset)
         extra.update(named)
+    if again := _deleted_again(page.get("analysis"), summary):  # cdexp bf2b83fb
+        summary = _deleted_again_cut(summary, offset)
+        extra.update(again)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -25778,6 +25784,38 @@ def _url_accounts_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:
     return {**rest, "url_accounts": [
         {k: _cut_middle(v, UNREAD_KEY_CHARS) if isinstance(v, str) else v for k, v in named.items()}
         if isinstance(named, dict) else named for named in summary["url_accounts"][:URL_ACCOUNTS_SHOWN]]}
+
+
+# cdexp bf2b83fb (feature ext-deleted-again; round r1224's Linux ask): summary.deleted_again, the paths more than one deleted
+# file had, most files first, up to 200 with the newest 20 files of each (over 300 KB at worst): cut to the first
+# DELETED_AGAIN_SHOWN paths with their newest DELETED_AGAIN_FILES on the page at offset 0, none after.
+DELETED_AGAIN_SHOWN, DELETED_AGAIN_FILES = 20, 5
+DELETED_AGAIN_NOTE = ("deleted_again_paths counts the paths that more than one deleted file had (summary.deleted_again). A "
+                      "program that saves by writing a new file and renaming it over the old one deletes the old one each "
+                      "time, so these are usually replacements, each dated by its deletion: when a file such as an account "
+                      "or settings file was changed. Only whole paths are compared, so a file whose name or folder is lost "
+                      "is not counted. The first results page (offset 0) gives the first "
+                      f"{DELETED_AGAIN_SHOWN} paths, most files first, each with its newest {DELETED_AGAIN_FILES} files; "
+                      "a where on parent_dir and likely_name reads every row of one path")
+FLAG_NOTES.update(deleted_again=DELETED_AGAIN_NOTE)
+
+
+def _deleted_again(analysis: Any, summary: Any) -> dict[str, Any]:
+    count = _count(summary.get("deleted_again_paths")) if analysis == "ext-deleted" and isinstance(summary, dict) else None
+    return {"deleted_again_paths": count, "deleted_again_note": DELETED_AGAIN_NOTE} if count else {}
+
+
+def _deleted_again_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:
+    paths = summary.get("deleted_again")
+    if not isinstance(paths, list):
+        return summary
+    rest = {k: v for k, v in summary.items() if k != "deleted_again"}
+    if offset:
+        return rest
+    return {**rest, "deleted_again": [
+        {**p, "path": _cut_middle(str(p.get("path")), UNREAD_KEY_CHARS),
+         **({"listed": p["listed"][-DELETED_AGAIN_FILES:]} if isinstance(p.get("listed"), list) else {})}
+        if isinstance(p, dict) else p for p in paths[:DELETED_AGAIN_SHOWN]]}
 
 
 # Round r1109, item 7: four reports read a diff's added as new files when a (the disk argument) was the later side: a
@@ -27700,6 +27738,12 @@ _help_more("clock-changes", (  # cdexp 1b7f1faa and 80e908ff (round r1212, item 
     "(from: its new time; until: the next large change's old time, null for the last; clock_moved_seconds; "
     "change_logged; its record): a time recorded inside a window was written on the clock that change set, and "
     "whether that clock was right is wrong_since, already_past_old and stamped_early's call."))
+_help_more("ext-deleted", (  # cdexp bf2b83fb (round r1224's Linux ask)
+    "With ext-deleted-again, summary.deleted_again lists the paths that more than one deleted file had, most files first: "
+    "path, files, uids and listed (the newest: inode, created, deleted, and data: whether data_runs gives its contents); "
+    "summary.deleted_again_paths counts them. They are usually replacements (a program that saves by renaming a new file "
+    "over the old one deletes the old one), each dated by its deletion. Only whole paths are compared; with "
+    "earlier_files: false or name, only the rows given."))
 _help_more("ext-deleted", (  # cdexp 7d1c2d2d (round r1224 4b item 2)
     " held_now_by (cdexp 7d1c2d2d+, feature ext-deleted-holder): the live file or folder that holds the first of a "
     "deleted file's blocks in use now, so what is read there is that file's data; null where no block is in use, the "

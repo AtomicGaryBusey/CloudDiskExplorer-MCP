@@ -2804,3 +2804,47 @@ async def test_messages_call_comes_before_the_rows_of_a_page_stopped_at_the_budg
 
 def test_text_logs_help_names_the_nicks_as_likely():
     assert "nicks_in_logs" in srv.ANALYSIS_HELP["text-logs"] and "likely ones, not proof" in srv.ANALYSIS_HELP["text-logs"]
+
+
+# -- ext-deleted deleted_again (cdexp bf2b83fb, feature ext-deleted-again; round r1224's Linux ask) -----------------------
+
+def _again(n, files=8):
+    return {"notes": ["n"], "deleted_again_paths": n, "deleted_again": [
+        {"path": "/etc/" + ("x" * 900 if i == 0 else f"f{i}"), "files": files, "uids": [0], "listed": [
+            {"inode": j, "created": None, "deleted": None, "data": False} for j in range(files)]} for i in range(n)]}
+
+
+@pytest.mark.parametrize("n", [3, 200])
+async def test_deleted_again_is_cut_on_the_first_page_and_counted_on_all(call, monkeypatch, n):
+    from test_r1104 import _generation, _job
+    _job(monkeypatch, _deleted(5), "ext-deleted", ["ext-deleted"], summary=_again(n))
+    _generation(monkeypatch)
+    first = await call("cdexp_job_results", job_id="1-1", limit=2)
+    shown = first["summary"]["deleted_again"]
+    assert len(shown) == min(n, 20) and first["deleted_again_paths"] == n and first["summary"]["notes"] == ["n"]
+    assert [f["inode"] for f in shown[1]["listed"]] == [3, 4, 5, 6, 7] and shown[1]["files"] == 8  # the newest
+    assert len(shown[0]["path"]) <= srv.UNREAD_KEY_CHARS and shown[1]["path"] == "/etc/f1"
+    assert first["deleted_again_note"] == srv.DELETED_AGAIN_NOTE
+    later = await call("cdexp_job_results", job_id="1-1", offset=2)
+    assert "deleted_again" not in later["summary"] and later["deleted_again_paths"] == n
+
+
+async def test_the_status_leads_with_the_paths_deleted_again(monkeypatch):
+    from test_round25 import _done
+    from test_round26 import _job as job26
+    from test_round27 import FsVolume
+    job26(monkeypatch, _deleted(3), "ext-deleted", ["ext-deleted"], FsVolume("ext4"), summary=_again(4))
+    out = await srv._finished(_done("ext-deleted"))
+    assert out["deleted_again_paths"] == 4 and list(out).index("deleted_again_paths") < list(out).index("id")
+    assert {"deleted_again_paths", "deleted_again_note"} <= set(srv.ROW_COUNTS_TOP)
+    assert srv._summary_flags("ext-deleted", _again(4)) == [{"flag": "deleted_again", "count": 4}]
+    assert srv.FLAG_NOTES["deleted_again"] == srv.DELETED_AGAIN_NOTE and "usually replacements" in srv.DELETED_AGAIN_NOTE
+    for analysis, summary in (("mail", _again(4)), ("ext-deleted", {"deleted_again_paths": 0}), ("ext-deleted", None),
+                              ("ext-deleted", {"deleted_again_paths": True})):
+        assert srv._deleted_again(analysis, summary) == {}
+
+
+def test_deleted_again_cut_takes_odd_shapes_as_they_are():
+    assert srv._deleted_again_cut({"a": 1}, 0) == {"a": 1}
+    assert srv._deleted_again_cut({"deleted_again": ["x", {"path": "/p"}]}, 0) == {"deleted_again": ["x", {"path": "/p"}]}
+    assert "earlier_files: false or name, only the rows given" in srv.ANALYSIS_HELP["ext-deleted"]
