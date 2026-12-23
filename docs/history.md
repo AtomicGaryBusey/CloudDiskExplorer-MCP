@@ -6268,3 +6268,10 @@ export roots) brought up to date.
   that is no program (a text file, a damaged .exe), every tool answered "Error executing tool" and nothing more: os.access calls
   every file executable on Windows, so `find_cdexp` let it pass and Popen's OSError (WinError 193) was no CdexpStartError. It is
   one now: "cannot start cdexp gui: the system cannot run PATH: ...". A POSIX file with the x bit and no program in it was the same.
+- **A slow start leaves no cdexp behind (2026-12-23, `tests/test_rtx_1223_mcp-process.py`):** two ways it did, both reproduced on
+  Windows 11 ARM64. (1) One `gui --help` past 10 s (a cold start under load; the start itself is given 30 s) was kept as "this
+  cdexp has no --exit-on-stdin-eof" for the whole session, so every cdexp gui ran without it, and killing the server's
+  interpreter left cdexp.exe and its two Pythons running (still there 15 s later, when the check ended them). No answer is now no
+  answer: the call fails with that reason, the next one asks again, and the limit is STARTUP_SECONDS. (2) A start given up after
+  30 s killed only the process it had started. Behind a .cmd or shell wrapper that is the wrapper, and cdexp ran on until the
+  server ended, its stdin still held open here. Its stdin is closed first now. cdexp.exe itself ended with its launcher before.

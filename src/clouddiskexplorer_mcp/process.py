@@ -39,10 +39,14 @@ def find_cdexp() -> str:
     return found
 
 
-def exits_on_stdin_eof(executable: str) -> bool:
-    """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later)."""
+def exits_on_stdin_eof(executable: str) -> bool | None:
+    """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later); None where it gave no answer in
+    time, which says nothing of it."""
     try:
-        usage = subprocess.run([executable, "gui", "--help"], capture_output=True, text=True, timeout=10).stdout
+        usage = subprocess.run([executable, "gui", "--help"], capture_output=True, text=True,
+                               timeout=STARTUP_SECONDS).stdout
+    except subprocess.TimeoutExpired:
+        return None
     except (OSError, subprocess.SubprocessError):
         return False
     return "--exit-on-stdin-eof" in usage
@@ -94,6 +98,9 @@ class CdexpServer:
         executable = self._executable or find_cdexp()
         if self._watches_parent is None:
             self._watches_parent = exits_on_stdin_eof(executable)
+            if self._watches_parent is None:  # never taken for an older cdexp: that one would outlive this process
+                raise CdexpStartError(f"cdexp gui --help did not answer within {STARTUP_SECONDS:.0f} s; the next call "
+                                      "tries again")
         # With --exit-on-stdin-eof, cdexp's stdin is a pipe whose write end only this process holds and never
         # writes to: when this process ends, however it ends (SIGKILL included), the pipe closes and cdexp
         # stops and cleans up. Older cdexp has no such option; signals and the lifespan then stop it.
@@ -143,6 +150,7 @@ class CdexpServer:
             if match:
                 break
             if time.monotonic() >= deadline:
+                _close_stdin(proc)  # behind a wrapper script, kill ends the wrapper alone: cdexp stops by its stdin
                 proc.kill()
                 proc.wait()
                 raise CdexpStartError(f"cdexp gui printed no session URL within {STARTUP_SECONDS:.0f} s")
