@@ -3723,3 +3723,77 @@ async def test_the_url_kind_column_is_named_and_kept_apart_by_where(call, monkey
     _job(monkeypatch, rows, "browser-history", ["browser-history"])
     out = await call("cdexp_job_results", job_id="1-1", where={"url_kind": {"eq": "web"}})
     assert [r["host"] for r in out["rows"]] == ["a.example"]
+
+
+# -- cdexp e5003e47: a deleted file's bytes and hash say whether its clusters are in use again --------------------------
+
+CLUSTERS_USED = {"clusters": 3, "in_use_now": 2}
+CLUSTERS_NOT_KNOWN = {"clusters": None, "in_use_now": None}
+
+
+@pytest.mark.parametrize("value,said", [
+    ("3 2", CLUSTERS_USED), ("3 0", {"clusters": 3, "in_use_now": 0}), ("3 3", {"clusters": 3, "in_use_now": 3}), ("unknown", CLUSTERS_NOT_KNOWN),
+    ("2 3", CLUSTERS_NOT_KNOWN), ("", CLUSTERS_NOT_KNOWN), ("3 2 1", CLUSTERS_NOT_KNOWN), ("-1 0", CLUSTERS_NOT_KNOWN), (None, None)])
+def test_the_recovery_header_is_read_strictly_and_never_dropped(value, said):
+    assert srv._recovery({} if value is None else {"X-Cdexp-RECOVERY": value}) == ({"recovery": said} if said else {})
+
+
+def _recovering(monkeypatch, headers, features=("deleted-clusters-in-use",)):
+    from test_adopt1113b import _download
+    asked = _download(monkeypatch, headers, features=features, data=b"hello")
+
+    async def get(*segments, params=None):
+        return {"size": 5}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+RECOVERY_READS = [("cdexp_read_file", {"path": "/a"}), ("cdexp_read_files", {"paths": ["/a", "/b"]}),
+         ("cdexp_hash_files", {"paths": ["/a", "/b"]})]
+
+
+@pytest.mark.parametrize("tool,args", RECOVERY_READS)
+async def test_the_bytes_and_the_hash_of_a_deleted_file_say_it(call, monkeypatch, tool, args):
+    asked = _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"})
+    out = await call(tool, disk="pc", volume="1", **args)
+    assert set(asked) == {True} and out["recovery_note"] == srv.RECOVERY_NOTE
+    assert [i["recovery"] for i in out.get("items", [out])] == [CLUSTERS_USED] * len(args.get("paths", [1]))
+    _recovering(monkeypatch, {})  # a live file
+    out = await call(tool, disk="pc", volume="1", **args)
+    assert "recovery_note" not in out and "'recovery'" not in str(out)
+    assert set(_recovering(monkeypatch, {}, features=())) == set()
+
+
+@pytest.mark.parametrize("tool,args", RECOVERY_READS)
+async def test_an_older_cdexp_is_not_asked_for_headers(call, monkeypatch, tool, args):
+    asked = _recovering(monkeypatch, {"X-Cdexp-Recovery": "3 2"}, features=())
+    await call(tool, disk="pc", volume="1", **args)
+    assert set(asked) == {False}
+
+
+async def test_a_page_of_hashes_leaves_room_for_the_recovery(call, monkeypatch):
+    _recovering(monkeypatch, {"X-Cdexp-Recovery": "999999999 999999999"})
+    hashed = []
+    real = srv._download_resumed
+    monkeypatch.setattr(srv, "_download_resumed", lambda *a, **k: hashed.append(1) or real(*a, **k))
+    full = set()
+    for length in range(1, 600, 3):  # some of these end right at the page's edge
+        hashed.clear()
+        paths = ["/" + "x" * length + f"{i:02}" for i in range(50)]
+        out = await srv.cdexp_hash_files("pc", "1", paths)
+        assert len(hashed) == len(out["items"]), length  # none hashed and then given back
+        full.add(len(out["items"]) == 50)
+    assert full == {True, False}
+
+
+async def test_real_deleted_files_give_their_clusters(call):
+    if srv.RECOVERY_FEATURE not in (await srv._features() or []):
+        pytest.skip("this cdexp sends no X-Cdexp-Recovery")
+    await call("cdexp_index_volume", disk="fat", volume="0", wait_seconds=60)
+    found = await call("cdexp_find", disk="fat", volume="0", deleted="only", limit=20)
+    path = next(f"@{e['ref']}" for e in found["entries"] if e.get("size"))
+    read = await call("cdexp_read_file", disk="fat", volume="0", path=path, max_bytes=16)
+    hashed = await call("cdexp_hash_files", disk="fat", volume="0", paths=[path])
+    assert read["recovery"]["clusters"] > 0 and read["recovery"]["in_use_now"] == 0
+    assert hashed["items"][0]["recovery"] == read["recovery"] and hashed["recovery_note"] == srv.RECOVERY_NOTE

@@ -5799,3 +5799,11 @@ export roots) brought up to date.
 - **cdexp 7620a9b7 adopted: browser-history's url_kind (feature browser-url-kind, round r1225's ask, 2026-12-23)**
   (`tests/test_r1221.py`; help and README only, the column is passed through). Decided with it: search_once is not set for callers
   by default. A search made again would be left out of a list nobody asked to shorten; the page offers search_once_call instead.
+- **A deleted file's bytes and hash say whether its clusters are in use again (cdexp e5003e47, feature deleted-clusters-in-use,
+  asked for here from round r1218's W10 r1 item 5; 2026-12-23)** (`tests/test_r1221.py`; 12 mutants, all killed after one got a
+  case, and a thirteenth showed dead code, removed; README row). ls and find gave ntfs_recovery, but the bytes, and the sha256, of a deleted file came with no word that they
+  can be a later file's. cdexp's download now says it (X-Cdexp-Recovery: "CLUSTERS IN_USE" or unknown): cdexp_read_file,
+  cdexp_read_files and cdexp_hash_files give `recovery` (clusters, in_use_now) and RECOVERY_NOTE, once for a batch. A header of
+  another form reads as not known (null), never as no header, which means a live file or one with no clusters. No request is added.
+  FAT and exFAT always give 0, since cdexp refuses to read such a file once a cluster is used again; ext and XFS are unknown for now.
+  Not done: cdexp_search_file and cdexp_search_files, whose matches in a deleted file can also be a later file's, and exports.

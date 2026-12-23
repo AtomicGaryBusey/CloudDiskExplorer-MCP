@@ -7478,6 +7478,7 @@ async def cdexp_read_file(
     layout = variant == "slack" and "slack-layout" in (await _features() or [])
     kinds = await _declared(DOWNLOAD_KIND_FEATURE)  # backlog item 53: X-Cdexp-Kind, X-Cdexp-Link
     link_cut = kinds and await _declared(LINK_CUT_FEATURE)  # backlog item 58
+    recovers = await _declared(RECOVERY_FEATURE)
     kept = bytearray()  # the window's bytes as they come (backlog item 46)
     timed_out: str | None = None
     # Backlog item 41: the entry, the ticket and the download are bounded together by max_seconds, as _bytes_within
@@ -7498,7 +7499,7 @@ async def cdexp_read_file(
                 disk, volume, body, ticket, time.monotonic() + max_seconds, cut, _resumable_for(body),
                 # one byte past max_bytes says whether the file goes on
                 params={"offset": offset, "length": max_bytes + 1} if ranged else None,
-                start=offset if ranged else 0, headers=told if layout or kinds else None)
+                start=offset if ranged else 0, headers=told if layout or kinds or recovers else None)
             data, more = await _take(chunks, 0 if ranged else offset, max_bytes, kept)
     except TimeoutError:
         watch = _Watch(disk)
@@ -7528,6 +7529,8 @@ async def cdexp_read_file(
             out["tail_note"] = TAIL_PAST_SIZE_NOTE
     if kinds:
         out.update(_download_kind(told, link_cut=link_cut))
+    if recovery := _recovery(told):
+        out.update(recovery, recovery_note=RECOVERY_NOTE)
     if variant == "slack":
         layout = _slack_layout(next((v for k, v in told.items() if k.casefold() == "x-cdexp-slack"), None))
         if layout:
@@ -7562,6 +7565,30 @@ LINK_CUT_NOTE = "link_may_be_cut: cdexp sends at most 4,000 characters of a targ
 # 4,000 characters sent, else 0, replaces the guess by length; a header missing or of another value keeps the guess.
 LINK_CUT_FEATURE = "download-link-cut"
 LINK_CUT_SAID = "link_cut: cdexp says the target is longer than the 4,000 characters it sends, so link is its start"
+
+
+# cdexp e5003e47 (feature deleted-clusters-in-use; asked for here, from round r1218's W10 r1 item 5): a deleted file's
+# download says in X-Cdexp-Recovery how many of its clusters are in use again ("CLUSTERS IN_USE"), or unknown. ls and find
+# said it; the bytes and the hash of such a file came with no word that they can be a later file's. Read strictly; a header
+# of another form is unknown, never left out: only cdexp's sending none means a live file, or one with no clusters.
+RECOVERY_FEATURE = "deleted-clusters-in-use"
+RECOVERY_VALUE = re.compile(r"([0-9]{1,15}) ([0-9]{1,15})")
+RECOVERY_NOTE = ("recovery: this is a deleted file, read from the clusters it had. in_use_now counts those that another file "
+                 "uses now: what is read there, and any hash over it, is that file's, never this one's. 0: all are free now, so "
+                 "the contents are most likely still its own, not proven: a cluster can have been used again and freed. null: "
+                 "not known. Say so with anything you report from its contents")
+
+
+def _recovery(told: dict[str, str]) -> dict[str, Any]:
+    """{"recovery": {clusters, in_use_now}} from a deleted file's download headers; {} where cdexp sent none."""
+    value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-recovery")
+    if value is None:
+        return {}
+    match = RECOVERY_VALUE.fullmatch(value) if isinstance(value, str) else None
+    clusters, used = (int(match[1]), int(match[2])) if match else (None, None)
+    if match and used > clusters:
+        clusters = used = None
+    return {"recovery": {"clusters": clusters, "in_use_now": used}}
 
 
 def _download_kind(told: dict[str, str], short: bool = False, link_cut: bool = False) -> dict[str, Any]:
@@ -8881,6 +8908,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
         rest = paths[len(items):]
         result: dict[str, Any] = {"_untrusted": UNTRUSTED, "items": items, "next_index": len(items) if rest else None,
                                   left_key: rest}
+        if any("recovery" in item for item in items):
+            result["recovery_note"] = RECOVERY_NOTE  # once, for every item with one
         if timed_out is not None:
             result["stopped"] = "max_seconds"
             if rest:
@@ -8944,6 +8973,7 @@ async def cdexp_read_files(
     share = min(PAGE_BUDGET // 2, max(READ_FILES_SHARE_MIN, (PAGE_BUDGET - 2000) // len(paths)))
     kinds = await _declared(DOWNLOAD_KIND_FEATURE)  # backlog item 53: each item's kind, and a link's target
     link_cut = kinds and await _declared(LINK_CUT_FEATURE)  # backlog item 58
+    recovers = await _declared(RECOVERY_FEATURE)
     # Backlog item 48: max_seconds bounds the whole call (each file's own READ_FILE_SECONDS had no call-level bound).
     deadline = time.monotonic() + max_seconds
     timed_out = False
@@ -8966,7 +8996,7 @@ async def cdexp_read_files(
                                                        body=body))
                     data, more = await _take(_download_resumed(disk, volume, body, ticket, deadline, cut,
                                                                _resumable_for(body),
-                                                               headers=told if kinds else None),
+                                                               headers=told if kinds or recovers else None),
                                              0, max_bytes_each, kept)
             except TimeoutError:
                 timed_out = True
@@ -8986,6 +9016,7 @@ async def cdexp_read_files(
                 item["truncated_by"] = "max_bytes_each"
             if kinds:
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
+            item.update(_recovery(told))
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             # Cut to its share rather than left out: the start is what a batch is for.
             item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True))
@@ -11384,12 +11415,14 @@ async def cdexp_hash_files(
     # HASH_RESUME_SECONDS from each file's start, with no bound on the call).
     deadline = time.monotonic() + max_seconds
     timed_out = False
+    recovers = await _declared(RECOVERY_FEATURE)
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
         placeholder = {"path": path, "bytes": 0, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64,
                        **({"crc32": "0" * 8} if crc32 else {})}
         if items and _size({"_untrusted": UNTRUSTED, "items": [*items, placeholder], "next_index": 0,
-                            "not_hashed": paths[len(items) + 1:], "note": "x" * 200, "stopped": "max_seconds"}) \
+                            "not_hashed": paths[len(items) + 1:], "note": "x" * 200, "stopped": "max_seconds",
+                            **({"recovery_note": RECOVERY_NOTE} if recovers else {})}) \
                 > PAGE_BUDGET:
             break
         left = deadline - time.monotonic()
@@ -11397,6 +11430,7 @@ async def cdexp_hash_files(
             timed_out = True
             break
         try:
+            told: dict[str, str] = {}
             digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
             size = crc = 0
             cut: dict[str, Any] = {}
@@ -11412,7 +11446,8 @@ async def cdexp_hash_files(
                     # Backlog item 45: a download cut off after bytes is read on from the first byte not received
                     # (download-range), the digests carried over, until the call's max_seconds; still cut, or a range
                     # whose end is not known (an older cdexp), it is not hashed: never a hash of part.
-                    stream_iter = _download_resumed(disk, volume, body, ticket, deadline, cut, _resumable_for(body))
+                    stream_iter = _download_resumed(disk, volume, body, ticket, deadline, cut, _resumable_for(body),
+                                                    headers=told if recovers else None)
                     try:
                         async for chunk in stream_iter:
                             size += len(chunk)
@@ -11430,7 +11465,7 @@ async def cdexp_hash_files(
             if cut.get("error") is not None:
                 raise cut["error"]
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
-                                    "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest()}
+                                    "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(), **_recovery(told)}
             if crc32:
                 item["crc32"] = f"{crc:08x}"
             if cut.get("retries"):
