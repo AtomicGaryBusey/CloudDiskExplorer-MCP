@@ -5935,3 +5935,131 @@ export roots) brought up to date.
     fold would make the common value read as absent. A summary on other kinds' counts, or on a where's count: only text-logs was asked,
     and a where's count is called again and again. The reach of a regex past the cap, and its feeding in smaller pieces so that a slow
     pattern reads some rows.
+- **A registry value of any size, in parts (2026-12-23; hunt 2, item 3):** a value too large for a page alone (12 KB of REG_BINARY
+  is 24 KB of hex) gave no data and no type, only a pointer to cdexp_stat, which reads files, though the read_call that led there
+  promised it "whole". Such a value now comes as its first part (`_registry_part`): name, type, data_bytes (its size), data_offset,
+  data_bytes_shown, next_data_offset and a read_call for the next part, by its place and never its name. value_data_offset (new)
+  reads one value from that byte, listing no subkeys, with three quarters of the page. The parts joined are exactly the data cdexp
+  gave: checked on a real hive (binary, text with characters outside the BMP, a list), and with 300,000 random bytes and 60,000
+  characters that JSON escapes. A text is counted as UTF-16LE, a list's strings joined by one NUL each. A value cut beside others
+  gives data_bytes, and REG_VALUE_CUT_NOTE no longer says "whole". A subkey's large value gives its first part and read_on (its
+  value_offset and the next offset, to use with the subkey's own key: a key's name is evidence, so there is no ready call). A subkey
+  too large for a page no longer points at cdexp_stat either.
+  cdexp's route does not cut binary data. Its reader (dissect.regf) ends a text at its first NUL and a list at its first empty
+  string: REG_PART_TEXT and the help say so.
+  Seen, not fixed here (a cdexp ask): the same reader takes a REG_SZ whose first character is past U+00FF (Chinese, Cyrillic) and
+  that ends in a NUL for Latin-1, and gives a few wrong characters in place of the text.
+  Not done: java_data and utf16_text over 2 KB are cut with the first part (data_cut), and are not paged: data has it all.
+  15 test cases; 46 mutants, 41 killed, 5 of dead code since removed.
+- **A link says so in the hash, type and search tools (2026-12-23; hunt 2, item 4):** on a tar volume a symbolic link was hashed as
+  an empty file, typed "empty" and searched with no match, with nothing to say that it was a link. cdexp_hash_files and
+  cdexp_file_types (with file-types) read kind and link from the entry they already ask for, cdexp_search_file from the download's
+  headers (download-kind-header): each gives kind, link (scrubbed, then cut at 4,000 characters) and link_note. The note is
+  LINK_OWN_NOTE, not read_files' LINK_SHORT: that one says that the bytes are the target as text, which is not so where there are
+  none (tar) or for an Interix link, and it does not say whose hash it is. A plain file's result is as before.
+  Not done: cdexp_file_types on a cdexp before a21ac27, and cdexp_search_file on one before 3570b56, still say nothing.
+  5 test cases; 14 mutants, all killed.
+- **find says that it matched names only (2026-12-23; round r1225):** a find for a folder's name listed the folder and a shortcut, and
+  the folder read as if it held only that. folder_match_note, where at most 20 entries match, a live folder is among them, and the
+  pattern is not only wildcards. Not with kind (folders were asked for) or by_folder.
+  2 test cases; 8 mutants, all killed.
+- **A time that matches nothing in a log (2026-12-23; round r1225):** log_time_note says that such logs are often in local time and
+  points at cdexp_timezone, and at kind text-logs where cdexp has it and the file is one it reads. Where cdexp_search_file finds
+  nothing, the pattern holds a time of day or a date (a regex's classes too; not a MAC address, an address with a port or uid=0:0),
+  and the file is a Linux text log or named .log. Not for a packed log or a link. It gives no converted time.
+  Not done: cdexp_search_files, which searches many files at once.
+  26 test cases; 15 mutants, all killed.
+- **cdexp_network gives the addresses a finished evtx job names (2026-12-23, evaluation backlog item 2; in round r1225 all three
+  runs put them together by hand from the evtx rows):** where an adapter is listed and a finished evtx job on the same disk and volume holds rows
+  address_rows counts (`_address_row`: Dhcp 1007, W32Time 35, decoded), `address_events` leads the result: each address with its MAC
+  (Dhcp 1007 only), provider, event ID, log_path, how many events, and their first and last time; address_events_job is the job.
+  Grouped, since one card can log the same event thousands of times; at most ADDRESS_GROUPS_SHOWN 10 (address_events_left_out). Read
+  from the event's own strings, in the forms cdexp decodes only: another form, or 0.0.0.0, is counted (address_events_unread) and
+  not shown. The note says they are events at a time and not an adapter's configuration. Whole jobs come first (`_covered`); a job
+  run with options, started elsewhere or not read to its end gets address_events_partial. Not looked for where the volume has
+  Vista-or-later logs (these two events are Windows 2000's and XP's, and such a job can be large), nor in a job already counted with
+  none; at most ADDRESS_JOBS_READ 4 jobs. The registry lists are trimmed again to leave room. Any error leaves the offer as it was;
+  the offer and read_instead are unchanged. 22 test cases, 46 mutants, all killed (three survived a first pass and got cases).
+  **Not done:** starting the evtx job from cdexp_network (the lead's decision). On a kept Windows XP case the whole job took
+  about 2 s of CPU time on the command line, the disk's opening included, and limited to the two events the same: every record is
+  read either way, so a limit saves rows, not time. On a kept Windows 7 case 4 to 5 s, whole or limited.
+  Dhcp-Client's events of Vista and later are not read: cdexp decodes none of them.
+- **Windows Search's index is offered whole, from cdexp_system, and its job leads with what it holds (2026-12-23, evaluation backlog
+  item 1):** every offer came from a mail page, with stores ["mapi15"] and a mail reason, so an agent that had read the mail store
+  passed it by, and one that took it got no files. cdexp_system, which every Windows run calls first, now offers it with no options
+  (why `search-index-system`, NEEDS search-db) with the plain reason: it can still hold names, times and text of files, mail and
+  browser history deleted since. The mail pages' offers are unchanged; a whole run covers them, a mail-only run does not cover this
+  one. SEARCH_INDEX_COST says "usually seconds, where it is some tens of MB". Measured on the one kept case whose index could be read:
+  2 to 3 s of CPU time on the command line, the disk's opening included, whole or its mail alone; the size at a network's pace
+  (`_cost_words`) stays beside it as the upper bound. The finished job and its first results page (FIRST_PAGE_COUNTS, which had left
+  search-index out because an index can be large: the counts are made once a job, within ROW_COUNTS_SECONDS) give index_items, the
+  rows by store (cdexp's store names, any other as "other"), and beside index_files_gone the ready call that reads those files
+  (index_gone_call; not on a page that has a where). 11 test cases,
+  no existing test changed; 16 mutants, all killed (one by test_round31's own case).
+  **Not done:** starting the job from cdexp_system. The search-db check looks for Windows.edb only, so Windows 11's Windows.db
+  (search-index-windows-db), which cdexp's default reads too, still gives no offer. No kept index of a second Windows version could be read here.
+- **How where's tests match (2026-12-23, a hunt's items 1, 2, 3, 8, 11 and 12, and r1225's item 3; `tests/test_1223_filters.py`):**
+  - (1) `_ordered` compared times as text, where "." sorts before "Z": gte 10:15:33Z left out 10:15:33.1234567Z, and lt midnight
+    let in the first second of the next day. Two full UTC times (`_DISTINCT_TIME`) now order by instant (`_instant`), however long
+    their fractions are; distinct's first_time and last_time and where_range_seen too. A bound without a fraction: gte and gt start
+    at that instant, lt ends at it, and lte takes in the whole second, so that a time copied to the second keeps its event (the
+    help says so). Any other form, a date alone and an offset included, still compares as text. 15 mutants, all killed, one after
+    its test. Not done: eq of a time to the second against one with a fraction is still a whole-value test.
+  - (2) An 8-digit hash such as 52E41234 was read as a number with an exponent: infinity, and equal to every other such hash; 0E...
+    were all 0, and version 1.10 equalled 1.1. No exponent is read from a text now (`_NUMBER`), and two texts are equal only as
+    text (`_equal`). A number and a decimal text still compare as numbers. Range tests still order two decimal texts as numbers
+    (10 after 9), so versions do not order as versions. distinct's keys were right already. 4 mutants, all killed, two after a
+    test. `test_tools` asserted "3e0" equal to 3; it tests "3" now.
+  - (3, 12) JSON writes a backslash twice and a quote with a backslash, so a path was found in no evtx data cell and no prefetch
+    files list, and a not of it kept every row. A plain text, contains, any, regex and their negatives now also look in the cell's
+    JSON text as it reads (`_unescaped`); so a negative is its positive's exact complement. The whole text is read so, not each
+    string apart: ^ and $ keep meaning the cell's ends, whether or not a backslash is in it (a test of one key: COLUMN.KEY). The
+    text as JSON writes it still matches. prefix, eq and in still test the whole cell. A cell is decoded once, and only where the
+    test's text holds a character JSON escapes; for a regex, where the cell holds a backslash, in the same killable child. Decoded
+    text is scrubbed again (`_scrub_decoded`'s reason). The where_absent note reads the same text. On 50,000 made rows (CPU time):
+    a plain text on data without such a character 0.10 s before and 0.15 s now, a path on it 0.09 s and 0.43 s, any on lists of 30
+    files 0.86 s and 2.9 s. column_forms names a JSON object, and tells a JSON list tested as one text from one read by item
+    (`JSON_LIST_CELLS`), which its note had confused; deep nesting no longer fails columns_only. 31 mutants, all killed, two after
+    a test; one more, left out, was equivalent.
+  - (8) A name HFS+ stores with its accent apart matched nothing typed as one character. Both sides are composed (NFC) where case is
+    ignored, regex patterns too; case_sensitive stays exact; ASCII skips it. So "jose" no longer finds the name stored as jose plus
+    an accent, as it never found the composed one. distinct still counts the two forms apart. 7 mutants, all killed.
+  - (11) mail's store numbers were read in eq and in, not in not_in (it left nothing out, with no word), and eq replaced in. Each
+    of the three is read by itself, and all hold. 6 mutants, all killed.
+  - (r1225, item 3) prefix and not_prefix on launched's joined `paths` (or browser-history's url_accounts) read the first value
+    only: `where_joined_note` says so (JOINED_PREFIX_NOTE), where they left no row out too. 8 mutants, all killed.
+- **Runs, offers and unread jobs (hunt 4, 2026-12-23; seven findings, six changes; tests/test_1223_jobs.py;
+  89 mutants, all killed: four after one more case each, and a fifth showed a line that did nothing, taken out):**
+  - **No job was ever superseded with a real cdexp, and a narrow run would have hidden a whole one (items 1 and 2, one change).** cdexp's job
+    IDs are text ("7"); _job_number took integers only, and the tests' fakes gave integers, so the owner's decision of 2026-11-13 had
+    never worked outside them. With that alone put right, a timeline read with deleted: false would have taken an unread whole
+    timeline off the unread list, and cdexp_clear_jobs would have deleted it. So coverage was made strict in the same change:
+    COVERING_EXTRAS now lists each option with the kinds in which cdexp's source shows that it leaves nothing out, and what is not
+    listed does not cover. A test holds every (kind, option) in one of two lists, and fails for a new one until it is read
+    and put in one. DEFAULT_TRUE names the options cdexp reads as true when they are not given: false is then a limit, not nothing
+    (and an unread job run with it false is covered by a whole one). A number is never "left at nothing": logfile record 0 and journal ref 0
+    counted as no selection. No longer covering, each an extra line in a list at worst: timeline's clock_corrected (it replaces the times),
+    diff's hash (a removed and an added row become one moved row), check-times' history, index-slack's old_pages, biome's streams,
+    installs' files, and any option of a kind it was not reviewed for. _job_order orders tagged IDs by number ("1-9" before "1-10"),
+    in the lists that sorted them as text (recovery_jobs, a match_hashes flag's job_ids). The shared fakes of test_superseded and
+    test_round28 give cdexp's form. Not done: the other test files' own fakes still give integers.
+  - **ls and find sent the reader to a filtered ext-deleted job as if it were whole (item 3).** Only a run with every option at its default but
+    hash and journal_volume is pointed at now, whatever ran after it; with none, ext_deleted_call stays. The names an ls listed before
+    also wait for a whole job. Not done: a job filtered to the very name looked for is not used either.
+  - **A diff's `sides` was the wrong way round where older_first swapped them (item 4).** They follow summary.sides_order.swapped, read from the finished
+    job (one local request, only with older_first), and so does index_warning. Where the job still runs or that cannot be read, no a or b is
+    named: the text says what swapped decides, and index_warning goes by place. Tested on two dated E01s, both ways round.
+  - **A hashed diff's estimate could be far too low with hash_max_size (item 5).** A file that exclude had left out was taken off again for its size, and a
+    file with many names came off a total already cut to the volume's size. What is not read now comes off cdexp's sum of names, before that
+    cut (_side_less), an excluded file is never taken off twice, and nothing comes off a side sized by its volume. The words that name the
+    largest files use the same sums, and no longer name a file already left out.
+  - **A reused disk name had the closed disk's runs (item 6).** At cdexp_close_inner, _retire_runs gives that disk's runs (and those
+    against it: a diff's other_disk, check-times' also) a name no disk can have, one for each opening, drops its offers, and keeps the IDs in
+    _closed_jobs: jobs that this server did not start are then no known run, and a closed disk's job gives no call on the
+    name. Its rows can still be read. An inner image's name is a hash of its source, so its runs stand. The runs are retired before the DELETE,
+    whose answer can be lost; if the close then fails, offers come back for work already run. Not done: the same image opened
+    again under the same name counts as another disk; a saved disk that a person removes and adds again under one name is not seen here.
+  - **"false" as text turned an option on (item 7).** cdexp reads some options with bool(). BOOLEAN_OPTIONS lists every true-or-false option by kind, checked in one
+    place (_check_booleans) in place of the checks spread over the file; new are journal's summary, index-slack's all and old_pages, collect's
+    deleted and streams, and hash of fat-orphans and udf-history. A test reads cdexp's gui/analysis.py for the options it reads so. diff's
+    older_first ("likely") and collect's dry_run (only true is offered) keep their own checks.
