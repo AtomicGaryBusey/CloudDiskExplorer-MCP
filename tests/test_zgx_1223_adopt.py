@@ -96,3 +96,8 @@ def test_usbs_description_names_windows_xps_log_and_its_limits():
     text = " ".join(srv.cdexp_usb.__doc__.split())
     assert "on Windows XP, setupapi.log" in text and "setupapi_unfinished_local" in text and "notes give its limits" in text
     assert len(srv.cdexp_usb.__doc__) < 1848
+
+
+def test_logins_help_names_the_64_bit_arm_records():
+    text = srv.ANALYSIS_HELP["logins"]
+    assert "logins-arm64" in text and "64-bit ARM" in text and "read them again" in text

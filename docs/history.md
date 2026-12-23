@@ -6107,3 +6107,4 @@ export roots) brought up to date.
   network the cost gate counts the share, six times over for cdexp's page reads (its own measure: 1% fetched 5.6 times).
 - **packages' states per architecture and dpkg's unfinished updates, said (2026-12-23, cdexp 7821d9de, 0db0aab6):**\n  help only; both are cdexp's own rows and notes.
 - **usb's description names Windows XP's setupapi.log (2026-12-23, cdexp 0556ad4c, usb-xp-setupapi):** the fields pass\n  through, and cdexp's own note on the answer gives the log's limits.
+- **logins' 64-bit ARM records, said (2026-12-23, cdexp 40022fd3):** an older cdexp read them at x86's size without a word.

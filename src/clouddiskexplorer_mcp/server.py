@@ -29467,6 +29467,10 @@ _help_more("packages", (  # cdexp 7821d9de, 0db0aab6
     "for a name, the last read), and a package with triggers still to run is installed. With packages-dpkg-updates "
     "(cdexp 25b6c6ab+) the changes an interrupted dpkg left in /var/lib/dpkg/updates are read over status, as dpkg "
     "does: such a row's source names the file and its note what status says."))
+_help_more("logins", (  # cdexp 40022fd3
+    "With logins-arm64 (cdexp 25b6c6ab+) the records of 64-bit ARM Linux (400-byte utmp, wtmp and btmp, 296-byte "
+    "lastlog; RISC-V and LoongArch are taken to be the same, not checked) are read at their own size, and a note says "
+    "so. An older cdexp misread them with no warning: read them again with a newer one."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 
