@@ -22,3 +22,8 @@ def test_ext_journals_block_types_are_spelled_as_cdexp_writes_them():
     text = srv.ANALYSIS_HELP["ext-journal"]
     assert "group descriptors, block bitmap, inode bitmap" in text and "rows of block_type revoked" in text
     assert "GDT" not in text and "bitmaps" not in text
+
+
+@pytest.mark.parametrize("kind, commit", [("zipscan", "a6b8952e"), ("launched", "221bf915")])
+def test_the_help_names_the_commit_that_brought_it(kind, commit):
+    assert commit in srv.ANALYSIS_HELP[kind] and "cdexp after" not in srv.ANALYSIS_HELP[kind]

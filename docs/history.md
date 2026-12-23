@@ -5899,3 +5899,5 @@ export roots) brought up to date.
   as if a column; cdexp writes "block bitmap", "inode bitmap", "group descriptors" and "other (data, indirect block or
   unrecognised)", and a revoked block is a row of block_type revoked. A where on the old names matched nothing. Text only;
   one test.
+- **zipscan's offset alone and launched's folders named no commit (2026-12-23):** "cdexp after f5510c3e" is now the commit
+  that brought each (a6b8952e, 221bf915): a cdexp one past f5510c3e lacks both. Text only; one test.
