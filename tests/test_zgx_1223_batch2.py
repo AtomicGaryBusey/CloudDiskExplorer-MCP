@@ -318,3 +318,61 @@ async def test_a_gpt_read_from_its_second_copy_is_noted(call, cdexp_env, tmp_pat
     named = [r["what"] for r in (await call("cdexp_job_results", job_id=job["id"]))["rows"]]
     said = "unexplained: data in a GPT's unused entries"
     assert any(what.startswith(said) for what in named) and said in told, named
+
+# -- fat-orphans' end_check and unplaced@BYTE rows (cdexp 3bd61328 and f719cc7f) ----------------------------------------
+
+UNPLACED_DIR = 40  # clusters of the FAT16 volume made here
+MISPLACED = 60
+
+
+def _slot(name: bytes, cluster: int, attributes: int = 0x10, size: int = 0) -> bytes:
+    raw = bytearray(32)
+    raw[0:11], raw[11] = name, attributes
+    raw[14:16] = raw[22:24] = struct.pack("<H", 0x6000)
+    raw[16:20] = struct.pack("<HH", 0x5A21, 0x5A21)
+    raw[24:32] = struct.pack("<HHI", 0x5A21, cluster, size)
+    return bytes(raw)
+
+
+@pytest.fixture(scope="module")
+def orphans(cdexp_env, tmp_path_factory) -> tuple[str, int]:
+    """A FAT16 volume (16 MiB, 2 KiB clusters) whose free clusters hold an orphaned folder with a whole PNG and a cut
+    one, and a folder of another geometry with a REPORT.DOC whose recorded cluster is here some other data."""
+    image = bytearray(16 * MIB)
+    image[:62] = struct.pack("<3s8sHBHBHHBHHHIIBBBI11s8s", b"\xeb\x3c\x90", b"MSDOS5.0", 512, 4, 4, 2, 512, 32768, 0xF8,
+                             32, 63, 255, 0, 0, 0x80, 0, 0x29, 1, b"NO NAME    ", b"FAT16   ")
+    image[510:512] = b"\x55\xaa"
+    for fat in (4, 36):
+        image[fat * 512:fat * 512 + 4] = b"\xf8\xff\xff\xff"
+    data = (4 + 2 * 32 + 32) * 512
+
+    def put(cluster: int, content: bytes) -> int:
+        at = data + (cluster - 2) * 2048
+        image[at:at + len(content)] = content
+        return at
+    png = b"\x89PNG\r\n\x1a\n" + bytes(range(1, 200)) + bytes(4) + b"IEND\xaeB`\x82"
+    put(20, _slot(b".          ", 20) + _slot(b"..         ", 0) + _slot(b"WHOLE   PNG", 21, 0x20, len(png))
+        + _slot(b"CUT     PNG", 22, 0x20, len(png)))
+    put(21, png)
+    put(22, png[:-12] + b"another file")
+    at = put(UNPLACED_DIR, _slot(b".          ", 11492) + _slot(b"..         ", 7)
+             + _slot(b"REPORT  DOC", MISPLACED, 0x20, 100))
+    put(MISPLACED, b"NOT ITS CONTENTS " * 10)
+    return _add(cdexp_env, tmp_path_factory.mktemp("orphans"), "orphans", bytes(image)), at
+
+
+@pytest.fixture
+async def orphan_job(call, orphans) -> str:
+    await call("cdexp_index_volume", disk="orphans", volume="0", wait_seconds=60)
+    done = await call("cdexp_run_analysis", disk="orphans", volume="0", kind="fat-orphans", wait_seconds=60)
+    assert done["job"]["status"] == "done", done
+    return done["job"]["id"]
+
+
+async def test_end_check_comes_with_contents_and_is_told(call, orphan_job):
+    page = await call("cdexp_job_results", job_id=orphan_job, columns=["name", "contents"])
+    ends = {r["name"]: r["end_check"] for r in page["rows"] if r["name"].endswith("PNG")}
+    assert ends["WHOLE.PNG"].startswith("ends as a PNG should") and ends["CUT.PNG"].startswith("does not end as a PNG")
+    assert page["columns_added"] == ["end_check"] and "not thereby whole" in page["columns_added_note"]
+    told = (await call("cdexp_analysis_help", kind="fat-orphans"))["help"]
+    assert "files_not_ending_as_their_type" in told and page["summary"]["files_not_ending_as_their_type"] == 1

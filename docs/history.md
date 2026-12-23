@@ -6081,3 +6081,5 @@ export roots) brought up to date.
 - **A GPT read from its backup (cdexp 9255b980 and 1082c871, feature gpt-backup; ZGX, 2026-12-23):** cdexp_disk_info adds
   gpt_backup_note where partition_table has an entry of the second copy: both copies are listed, so a partition can be there
   twice, and the reason for the damage is not known. check-disk's help names the two new regions (36516c16).
+- **fat-orphans' end_check (cdexp 3bd61328, feature fat-orphans-end-check; ZGX, 2026-12-23):** the help says what it shows and
+  what it does not; columns with contents or file_type bring it.

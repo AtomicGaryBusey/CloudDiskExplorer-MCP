@@ -20820,6 +20820,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "udf-history": {"removed": ("removal",)},
     # cdexp 22147afd: a deleted row's null can mean that more than one reading fits, which only its note says.
     "sqlite": {"values": ("note",)},
+    # cdexp 3bd61328: whether a recovered file ends as its type does tests what contents assumes (one contiguous run)
+    "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",)},
     # cdexp 01190ed1: listed false marks an entry journalctl does not show, and only note says what was not read
     "systemd-journal": {"message": ("listed", "note")},
 }
@@ -20831,6 +20833,10 @@ USB_PAIRING_ADDED = ("columns_added: columns not asked for, added because a colu
                      "usb_pairing says how cdexp paired the target's volume with usb_volume: by serial (with or without "
                      "a device), by label only (likely, not proven), or this volume's own serial")
 COLUMNS_ADDED_NOTES = {
+    "fat-orphans": ("columns_added: columns not asked for, added because a column asked for is read with them: "
+                    "end_check says whether a file's bytes, read as one contiguous run, end as its type does (JPEG, PNG, "
+                    "GIF, PDF, ZIP): one that does not may be fragmented, partly overwritten, or have bytes its writer put "
+                    "after the end; one that does is not thereby whole in the middle"),
     "ext-deleted": COLUMNS_ADDED_NOTE + ("; kind and link_target say what a row's data is: for kind symlink the bytes "
                                          "are the link's target, not a file's contents; held_now_by names the live "
                                          "file that holds the first of the blocks in use now: what is read there is "
@@ -29259,3 +29265,9 @@ _help_more("check-disk", (
     "With gpt-backup (cdexp 36516c16+), \"unexplained: data in a GPT's unused entries\" and \"unexplained: data after the "
     "end of a GPT header\" are bytes no GPT keeps there, whatever its checksums say: a deleted entry's remains, or data "
     "put there. A copy of the GPT that fails its checks is named as damaged, with the reason."))
+_help_more("fat-orphans", (
+    "With fat-orphans-end-check (cdexp 3bd61328+), end_check says whether a file's bytes, read as one contiguous run of its "
+    "recorded size, end as their type does (JPEG, PNG, GIF by one byte, so weak, PDF, ZIP and the formats made of it); "
+    "other types and files not read say \"not checked\". One that does not may be fragmented, so wrong from some point "
+    "on, partly overwritten, or have bytes its writer put after the end; one that does is not thereby whole in the "
+    "middle. summary.files_not_ending_as_their_type counts the first."))

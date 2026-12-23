@@ -491,6 +491,7 @@ It was last checked against cdexp `8302027`.
 | the volumes of an APFS container or a ZFS pool at an offset (`at:OFFSET:apfs0`, `at:OFFSET:zfs68`), listed by `cdexp_volume_info` on `at:OFFSET` and unlocked by their labels | `9cc24047`, `e59a312f` (feature `volume-at-containers`) |
 | volume `0:zip`: a ZIP near the end of a disk with no partition table, beside the volume the disk starts with (before, only the ZIP was listed) | `600807b4`, `cf635218` (feature `zip-beside-volume`) |
 | a damaged or wiped GPT read from its second copy: `partition_table` entries `in` `GPT backup`, and `check-disk`'s regions for what no GPT keeps | `9255b980`, `36516c16` (feature `gpt-backup`) |
+| `fat-orphans`' `end_check`: whether a recovered file ends as its type does | `3bd61328` (feature `fat-orphans-end-check`) |
 
 ## Changes that break older callers
 
