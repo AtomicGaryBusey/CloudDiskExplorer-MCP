@@ -6097,3 +6097,7 @@ export roots) brought up to date.
   file says it is not an empty place, and that an earlier cdexp gave zeros or other bytes there. cdexp_disk_info adds
   image_incomplete_note for a split set with a part missing, whose part names a blind examination hides as it does the
   others', and image_cut_note for a VHD opened by its footer's copy. raw:PATH is not offered: a person adds a source.
+- **The help check passes against an older named cdexp (2026-12-23):** an item that rests on a commit CDEXP_SRC does not
+  have yet (it descends from its HEAD) skips and names the commit: each pinned left-out option, mime_parts and
+  mail-mime-parts (66a77d68), diff-categories-windows (63080341), and each commit the help names, a case apiece. A commit git does not know or one off that line,
+  and an unpinned option of cdexp's, still fail.

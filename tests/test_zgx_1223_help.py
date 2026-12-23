@@ -1,7 +1,10 @@
 """The analysis help against cdexp's source (CDEXP_SRC), read by ast: kinds, options, values, column names, feature
 names and commits. A name that fails here does not exist in that cdexp, or cdexp offers an option this server neither
 offers nor lists here as left out. Not checked: what a sentence says a thing does, a name cdexp has elsewhere given
-for the wrong place, and columns, summary fields or values the help leaves out."""
+for the wrong place, and columns, summary fields or values the help leaves out.
+
+Against an older cdexp: an item listed here with the commit that brought it, and a commit the help names, skip when
+that commit descends from CDEXP_SRC's HEAD. A commit git does not know, or one off that line, fails as before."""
 
 import ast
 import json
@@ -23,9 +26,13 @@ EXTRA = {"diff": {"other_disk", "other_volume", "root_a", "root_b"}, "mail-diff"
 # Not offered: they write files, name a file on the examiner's computer, or only shape the CLI's output.
 NOT_OFFERED = {"format", "output", "json", "csv", "extract", "extract_bad", "extract_slack", "extract_unowned",
                "extract_all", "set_files", "rules_text"}
-# Not offered as options of cdexp_run_analysis. check-image's are cdexp a994f1fc's (check-image-sample), newer than the
-# adopted set: not decided yet.
-LEFT_OUT = {"evtx": {"ranges"}, "check-image": {"sample", "seed", "resume"}}
+# Not offered as options of cdexp_run_analysis, each with the cdexp commit that brought it (None: not tracked).
+# check-image's three (check-image-sample) are newer than the adopted set: not decided yet.
+LEFT_OUT = {("evtx", "ranges"): None, ("check-image", "sample"): "a994f1fc", ("check-image", "seed"): "a994f1fc",
+            ("check-image", "resume"): "a994f1fc"}
+# Names and features a kind's help gives that only a cdexp with this commit has.
+NEWER_NAMES = {("mail", "mime_parts"): "66a77d68"}
+NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-categories-windows"): "63080341"}
 # Offered and not named by its kind's help: evtx's help is held under 1,300 characters.
 UNNAMED = {"evtx": {"clock_corrected", "events"}}
 # Hyphenated words in parentheses that are not features.
@@ -47,6 +54,22 @@ NO_TABLE = {"timeline", "collect", "diff", "pageranges", "check-disk", "check-im
 KINDS = [k for k in typing.get_args(srv.AnalysisKind)]
 COMMIT = re.compile(r"\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,8}\b")
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _git(*args: str) -> bool:
+    return subprocess.run(["git", "-C", str(CDEXP_SRC), *args], capture_output=True).returncode == 0
+
+
+def _newer(commit: str | None) -> bool:
+    """Whether commit is one CDEXP_SRC does not have yet: it descends from its HEAD. False where git cannot say."""
+    if commit is None or not (CDEXP_SRC / ".git").exists() or _git("merge-base", "--is-ancestor", commit, "HEAD"):
+        return False
+    return _git("merge-base", "--is-ancestor", "HEAD", commit)
+
+
+def _skip_if_newer(commit: str | None) -> None:
+    if _newer(commit):
+        pytest.skip(f"rests on cdexp {commit}, which CDEXP_SRC does not have")
 
 
 def _tree(path: str) -> ast.Module:
@@ -118,14 +141,26 @@ def test_every_kind_is_cdexps_and_every_kind_of_cdexps_is_offered():
     assert set(srv.ANALYSIS_HELP) == set(KINDS)
 
 
+def _readable(kind: str, theirs: set[str]) -> set[str]:
+    """What cdexp reads for a kind, under this server's names, without what is never offered."""
+    keep = {"no_hash"} if kind.startswith("xfs-") else set()
+    return {o if o in keep else RENAMED.get(o, o) for o in theirs - NOT_OFFERED} | EXTRA.get(kind, set())
+
+
 def test_options_match_cdexps_both_ways():
     for kind, theirs in _cdexp_options().items():
         if kind == "carve":
             continue
-        keep = {"no_hash"} if kind.startswith("xfs-") else set()
-        readable = {o if o in keep else RENAMED.get(o, o) for o in theirs - NOT_OFFERED} | EXTRA.get(kind, set())
+        readable = _readable(kind, theirs)
         assert _options(kind) - readable == set(), (kind, "offered, not cdexp's")
-        assert readable - _options(kind) == LEFT_OUT.get(kind, set()), (kind, "cdexp's, not offered")
+        unpinned = {o for o in readable - _options(kind) if (kind, o) not in LEFT_OUT}
+        assert unpinned == set(), (kind, "cdexp's, not offered")
+
+
+@pytest.mark.parametrize("kind, option", LEFT_OUT)
+def test_an_option_pinned_as_left_out_is_cdexps_and_not_offered(kind, option):
+    _skip_if_newer(LEFT_OUT[kind, option])
+    assert option in _readable(kind, _cdexp_options()[kind]) - _options(kind)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -191,31 +226,55 @@ def test_this_servers_column_tables_name_only_cdexps_columns():
 def test_names_in_the_help_exist(kind, cdexp_words):
     text = srv.ANALYSIS_HELP[kind]
     known = cdexp_words | _server_names() | _columns(kind) | _options(kind)
+    known |= {name for (k, name), commit in NEWER_NAMES.items() if k == kind and _newer(commit)}  # its own case
     assert [w for w in re.findall(r"(?<![\w./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)
             if w not in known and not hasattr(srv, w)] == []
     assert [w for w in re.findall(r"\bsummary\.([a-z_0-9]+)", text) if w not in cdexp_words] == []
 
 
+def _features() -> set[str]:
+    return _strings(_assigned("cdexp/gui/server.py", "FEATURES"))
+
+
+@pytest.mark.parametrize("kind, name", NEWER_NAMES)
+def test_a_newer_name_is_cdexps(kind, name, cdexp_words):
+    assert NEWER_NAMES[kind, name] in srv.ANALYSIS_HELP[kind] and name in srv.ANALYSIS_HELP[kind]
+    _skip_if_newer(NEWER_NAMES[kind, name])
+    assert name in cdexp_words
+
+
+@pytest.mark.parametrize("kind, feature", NEWER_FEATURES)
+def test_a_newer_feature_is_declared(kind, feature):
+    assert NEWER_FEATURES[kind, feature] in srv.ANALYSIS_HELP[kind] and feature in srv.ANALYSIS_HELP[kind]
+    _skip_if_newer(NEWER_FEATURES[kind, feature])
+    assert feature in _features()
+
+
 def test_features_named_in_the_help_are_declared():
-    declared = _strings(_assigned("cdexp/gui/server.py", "FEATURES"))
+    declared = _features()
     for kind, text in srv.ANALYSIS_HELP.items():
         hyphened = r"([a-z0-9]+(?:-[a-z0-9]+)+)"
         named = set()
         for pattern in (rf"\bfeatures? {hyphened}", rf"{hyphened},? \(?cdexp [0-9a-f]{{7}}", rf"\({hyphened}[),:;]"):
             named.update(re.findall(pattern, text))
-        assert named - declared - NOT_FEATURES == set(), kind
+        later = {f for (k, f), commit in NEWER_FEATURES.items() if k == kind and _newer(commit)}  # its own case
+        assert named - declared - NOT_FEATURES - later == set(), kind
 
 
-def test_commits_named_are_in_cdexps_history():
+TEXTS = [*srv.ANALYSIS_HELP.values(), *srv.NEWER_KINDS.values()]
+
+
+def test_the_help_names_no_commit_as_after_another():
+    # "after X" names no commit: a cdexp one past X can lack what the sentence describes
+    assert [m for text in TEXTS for m in re.findall(r"cdexp after [0-9a-f]{7,8}", text)] == []
+
+
+@pytest.mark.parametrize("commit", sorted({c for text in TEXTS for c in COMMIT.findall(text)}))
+def test_a_commit_named_is_in_cdexps_history(commit):
     if not (CDEXP_SRC / ".git").exists():
         pytest.skip("CDEXP_SRC is not a git checkout")
-    texts = [*srv.ANALYSIS_HELP.values(), *srv.NEWER_KINDS.values()]
-    # "after X" names no commit: a cdexp one past X can lack what the sentence describes
-    assert [m for t in texts for m in re.findall(r"cdexp after [0-9a-f]{7,8}", t)] == []
-    for commit in sorted({c for t in texts for c in COMMIT.findall(t)}):
-        done = subprocess.run(["git", "-C", str(CDEXP_SRC), "merge-base", "--is-ancestor", commit, "HEAD"],
-                              capture_output=True)
-        assert done.returncode == 0, commit
+    _skip_if_newer(commit)
+    assert _git("merge-base", "--is-ancestor", commit, "HEAD"), commit
 
 
 def test_a_document_with_no_preview_says_why_in_its_note():
