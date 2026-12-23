@@ -128,6 +128,16 @@ verified, the provenance's SHA-384 equal to a fresh hash, folders 0700 and files
 exited on SIGTERM, and no cdexp gui of the old build is left. Rollback: mcp-stable-20261222d with stable-20261222c. With
 this, the pair is on all four machines.
 
+**Known gaps of this pair's cdexp (ff8e8eb4), found after it was named; no pair has the fixes yet:**
+- The examiner's zone can be passed over, on Windows only (reported by cdexp's session from its code; possible, never
+  observed): when another cdexp process saves zones.json in the instant a zone is looked up, the zone falls back to the
+  volume's own system's, else another volume's, else none, with no warning. Check the zone's basis: "set by the examiner" is
+  sound; on a disk with a zone set, a basis naming the system, or a local time with no utc, is the sign. Times stored in UTC
+  are not affected. Fixed after 33f115b2.
+- On Windows 10 and later, journal with `under` and without `lifecycles` leaves out files deleted by way of
+  /$Extend/$Deleted, so a count of deletions under a folder can be too low (every system). With `lifecycles`, or without
+  `under`, they are listed. Fixed in 33f115b2.
+
 ### mcp-stable-20261222d: cf67206 (named 2026-12-22, tag object 5f546142)
 
 cdexp: `stable-20261222c` (07931d30e651e2f58b8e93fe5676d8669631e59d, tag object 13c97ab9). Mind the names: this pair is

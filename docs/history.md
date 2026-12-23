@@ -5734,3 +5734,28 @@ export roots) brought up to date.
   brings the column; both new columns are names, so hidden characters get their `_display` form. The help says that an older
   cdexp leaves such deletions out of a run with under. Of the kept runs, 13 of the Windows 10 case used under without
   lifecycles; r1225's three reports list single deletions, not a count under a folder, and no score was changed.
+- **Round r1225, item 6: not built, and a bug found on the way (2026-12-23)** (`tests/test_r1221.py`; 2 mutants, both killed).
+  - Item 6 asked for a ready call on ext-deleted's status that leaves out the owner of the newest deletions. In all three runs
+    the status named uid 33 with 32 of the newest 71 and no newest_top, so uid 107, the noise in the window, was not known there:
+    it is known only once a time range is asked for, where window_counts already gives it. And a ready not_in would drop the
+    rows whose owner is null, which can be the finding.
+  - The bug: a negative test drops null cells, and dropped_null counts them, for every one but not_any, the test the agents
+    use for lists of log noise. It counts them now, and the note names not_any and not_regex too.
+- **Round r1225, item 13, zipscan and doc-meta's help; a scan by volume offset scanned on (2026-12-23)** (`tests/test_r1221.py`;
+  11 mutants, all killed).
+  - A run started zipscan with no range and was refused. The kinds' list now says that it needs path, offset or disk_offset;
+    its help, which never named offset alone (the volume's bytes, taken since r1220), does; and the signature search's note
+    names zipscan for the ZIPs it finds. doc-meta's help says that it takes no deleted, and why.
+  - Found on the way: a scan by offset alone that stops at 256 MiB gives next_offset as the disk's offset, while the option is
+    the volume's. The note did not cover that case, so an agent giving next_offset back as offset would have skipped the
+    volume's start on the disk in bytes, unread and unsaid. scan_on is now built for it in the volume's offsets, from the
+    bytes read less cdexp's overlap (a test compares the overlap with cdexp's own); where that cannot be told, the note says
+    to give it as disk_offset.
+  - Not built: doc-meta's preview as a default (it has one, 300 characters, since cdexp 822d6ef), and zipscan offered from a
+    nonzero-map run on its own (the signature search says where the ZIPs begin; a run's start seldom is one).
+- **Round r1225, item 11's rest: a page a few rows short of the end says so first (2026-12-23)** (`tests/test_r1221.py`; 9
+  mutants, all killed). Five pages of that round were stopped by the budget with 1 to 9 rows left, and three were never gone on
+  from: a find of 146 of 147 entries was one, the entry left out a deleted file that mattered. Where a page of 20 or more
+  holds all but 10 or fewer of those asked for, its stopped_note begins with how many are left and says to read them before
+  counting; on a job's page the note then comes before the rows. Not built: dropping fields to fit the last rows (the page
+  would then differ from what was asked for).

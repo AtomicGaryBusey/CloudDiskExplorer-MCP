@@ -3489,3 +3489,99 @@ async def test_a_journals_path_brings_where_the_file_was(call, monkeypatch):
 def test_the_journals_help_says_what_an_older_cdexp_leaves_out():
     for words in ("path_before_delete", "journal-path-now", "leaves these deletions out of a run with under"):
         assert words in srv.ANALYSIS_HELP["journal"]
+
+
+# -- round r1225, item 6's look: a null cell dropped by not_any was not counted -----------------------------------------
+
+@pytest.mark.parametrize("test", [{"not": "107"}, {"not_in": ["107"]}, {"not_regex": "^107$"}, {"not_contains": "107"},
+                                  {"not_any": ["107"]}, {"not_prefix": "107"}])
+async def test_every_negative_test_says_how_many_null_cells_it_dropped(call, monkeypatch, test):
+    from test_round26 import _job
+    _job(monkeypatch, [{"n": 1, "uid": None}, {"n": 2, "uid": "33"}, {"n": 3, "uid": "107"}], "ext-deleted", [])
+    page = await call("cdexp_job_results", job_id="1-1", where={"uid": test})
+    assert [r["n"] for r in page["rows"]] == [2] and page["dropped_null"] == {"uid": 1}
+    assert next(iter(test)) in page["dropped_null_note"].partition("only")[0]
+    assert "dropped_null" not in await call("cdexp_job_results", job_id="1-1", where={"uid": {**test, "gte": "3"}})
+
+
+# -- round r1225, item 13: zipscan's range said where the kinds are listed; a scan by volume offset scanned on -----------
+
+def _cut_scan(options, **summary):
+    srv._job_options["1-93"] = options
+    try:
+        return srv._zipscan_on({"id": "1-93", "disk": "d", "volume": "2"}, summary)
+    finally:
+        del srv._job_options["1-93"]
+
+
+@pytest.mark.parametrize("length", [None, 300 << 20])
+def test_a_cut_scan_by_volume_offset_goes_on_in_the_volumes_offsets(length):
+    cap, start = 256 << 20, 1 << 20  # the volume begins at disk byte 65,536, so next_offset, the disk's, is not offset's
+    asked = {"offset": hex(start), **({} if length is None else {"length": length})}
+    out = _cut_scan(asked, bytes=cap, next_offset=65536 + start + cap - srv.ZIPSCAN_OVERLAP)
+    went = cap - srv.ZIPSCAN_OVERLAP
+    assert out["scan_on"]["arguments"]["options"] == {
+        "offset": start + went, **({} if length is None else {"length": length - went})}
+    assert out["scan_on_note"] == srv.ZIPSCAN_ON_NOTE
+
+
+@pytest.mark.parametrize("summary", [{}, {"bytes": True}, {"bytes": srv.ZIPSCAN_OVERLAP}, {"bytes": 1 << 40}, {"bytes": "9"}])
+def test_a_volume_scan_whose_place_is_not_known_is_told_which_option_to_use(summary):
+    out = _cut_scan({"offset": 5}, next_offset=1 << 30, **summary)
+    assert out == {"scan_on_note": srv.ZIPSCAN_ON_UNKNOWN}
+    assert "give it as disk_offset, never as offset" in srv.ZIPSCAN_ON_UNKNOWN
+
+
+def test_a_scan_with_a_length_alone_is_not_taken_for_a_volume_scan():
+    assert _cut_scan({"length": 9}, next_offset=1 << 30, bytes=256 << 20) == {"scan_on_note": srv.ZIPSCAN_ON_UNKNOWN}
+
+
+def test_zipscans_overlap_is_cdexps():
+    import re as _re
+
+    from conftest import CDEXP_SRC
+    said = [m[1] for p in (CDEXP_SRC / "cdexp").rglob("*.py")
+            for m in _re.finditer(r"^ZIPSCAN_OVERLAP = ([0-9 *<+()]+)", p.read_text(encoding="utf-8"), _re.M)]
+    assert len(said) == 1 and eval(said[0], {}) == srv.ZIPSCAN_OVERLAP  # noqa: S307 - digits and operators only
+
+
+async def test_zipscan_by_volume_offset_is_in_the_help_and_true(call):
+    from test_tools import _album_rows
+    help_ = srv.ANALYSIS_HELP["zipscan"]
+    assert "offset alone (and length): the volume's bytes" in help_ and "must be given" in help_
+    disk = await _album_rows(call, {"disk_offset": 0, "length": "0x10000"})
+    volume = await _album_rows(call, {"offset": 0, "length": "0x10000"})
+    assert volume and [r["offset"] for r in volume] == [r["offset"] for r in disk][:len(volume)]  # both the disk's
+    assert "kind zipscan" in srv.SIGNATURE_SEARCH_NOTE and "takes no deleted" in srv.ANALYSIS_HELP["doc-meta"]
+    tools = {t.name: t.description for t in await srv.mcp.list_tools()}
+    assert "needs path, offset or disk_offset" in tools["cdexp_run_analysis"]
+
+
+# -- round r1225, item 11's rest: a page that stops a few rows before the end says so first -------------------------------
+
+@pytest.mark.parametrize("shown, asked, said", [(146, 147, "Only 1 of the entries asked for is not on this page: read it "),
+                                                (87, 90, "Only 3 of the entries asked for are not on this page: read them "),
+                                                (20, 30, "Only 10 "), (20, 31, ""), (19, 20, ""), (90, 90, "")])
+def test_a_page_a_few_entries_short_says_how_many_are_left(shown, asked, said):
+    assert srv._few_left(shown, asked, "entries").startswith(said) and bool(srv._few_left(shown, asked, "x")) == bool(said)
+    stop = srv._budget_stop(shown, asked)
+    assert stop == {} if shown == asked else stop["stopped_note"].startswith(said or "stopped at the page budget")
+
+
+@pytest.mark.parametrize("table", ["objects", "table"])
+async def test_a_job_page_a_few_rows_short_says_so_before_its_rows(call, monkeypatch, table):
+    from test_round26 import _job
+    rows = [{"n": i, "text": "x" * 900} for i in range(200)]
+    _job(monkeypatch, rows, "text-logs", [])
+    shown = len((await call("cdexp_job_results", job_id="1-1", limit=200, rows_as=table))["rows"])
+    assert srv.FEW_LEFT_SHOWN <= shown < 200 - srv.FEW_LEFT
+    _job(monkeypatch, rows[:shown + 2], "text-logs", [])
+    page = await call("cdexp_job_results", job_id="1-1", limit=200, rows_as=table)
+    left = shown + 2 - len(page["rows"])
+    keys = list(page)
+    assert 0 < left <= 4 and page["stopped_note"].startswith(f"Only {left} of the rows asked for")
+    assert keys.index("stopped_note") < keys.index("rows") and srv._sent_bytes(page) <= srv.PAGE_BUDGET
+    rest = await call("cdexp_job_results", **page["next_page"])
+    assert [r["n"] if table == "objects" else r[0] for r in rest["rows"]] == list(range(shown + 2 - left, shown + 2))
+    many = await call("cdexp_job_results", job_id="1-1", limit=200, rows_as=table, offset=1)
+    assert many["next_offset"] is None or many["stopped_note"].startswith("Only")

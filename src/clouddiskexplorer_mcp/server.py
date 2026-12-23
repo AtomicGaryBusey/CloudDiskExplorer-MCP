@@ -2801,12 +2801,28 @@ FIND_BY_FOLDER_SENTENCE = ("; the same find with by_folder: true counts the matc
                            "below under first, in one short page, to choose which folder to list")
 
 
+# Round r1225, item 11 (5 pages stopped by the budget with 1 to 9 rows left; 3 of the 5 were never gone on from, one short
+# of a deleted file that mattered): the note begins with how few are left. A page of a few rows is one asked to be so.
+FEW_LEFT = 10
+FEW_LEFT_SHOWN = 2 * FEW_LEFT
+
+
+def _few_left(shown: int, asked: int, what: str) -> str:
+    left = asked - shown
+    if not (0 < left <= FEW_LEFT and shown >= FEW_LEFT_SHOWN):
+        return ""
+    return (f"Only {left} of the {what} asked for {'is' if left == 1 else 'are'} not on this page: read "
+            f"{'it' if left == 1 else 'them'} (this call again with offset next_offset) before you count, or say what is "
+            "not here. ")
+
+
 def _budget_stop(shown: int, asked: int, table: bool = False, page: list[Any] | None = None) -> dict[str, Any]:
     """stopped and its note where a page of entries holds fewer than were asked for and available; {} otherwise."""
     if shown >= asked:
         return {}
     heavy = _heaviest_field(page) if table else None
-    return {"stopped": "page_budget", "stopped_note": ENTRIES_BUDGET_STOP_NOTE.format(shown=shown, asked=asked)
+    return {"stopped": "page_budget", "stopped_note": _few_left(shown, asked, "entries")
+            + ENTRIES_BUDGET_STOP_NOTE.format(shown=shown, asked=asked)
             + ("" if table else ENTRIES_TABLE_SENTENCE)
             + (ENTRIES_FIELD_SENTENCE.format(field=heavy[0], share=heavy[1], fit=min(heavy[2], asked))
                if heavy else "")}
@@ -15966,11 +15982,11 @@ ANALYSIS_HELP: dict[str, str] = {
         '(eocd, zip64-eocd, zip64-locator): offset, name, method, flags, encrypted, crc, compressed_size, '
         'uncompressed_size, dos_time (as written: local, no zone), mtime, atime, ctime (extra fields, UTC), '
         'data_offset, central_offset, external_attributes, comment, mismatch (where the local header and the central '
-        'entry disagree), note. It does not decompress or check a CRC: crc is as recorded. path: one file, with offset '
-        'and length into it; or instead disk_offset (and length) for bytes of the disk (disk offsets, not the '
-        'volume\'s); numbers or decimal/0x strings; at most 256 MiB scanned. Offsets in the rows are the file\'s '
-        '(read a member\'s data with cdexp_read_file at data_offset) or the disk\'s (cdexp_export_range with volume '
-        'empty). name and comment are evidence: untrusted text.'
+        'entry disagree), note. It does not decompress or check a CRC: crc is as recorded. One of three must be given: path (one file), with '
+        'offset and length into it; offset alone (and length): the volume\'s bytes (cdexp after f5510c3e); or disk_offset '
+        '(and length): the disk\'s; numbers or decimal/0x strings; at most 256 MiB scanned. Offsets in the rows are the file\'s '
+        '(read a member\'s data with cdexp_read_file at data_offset) or, for both others, the disk\'s (cdexp_export_range with volume '
+        'empty; the job\'s note gives the volume\'s start). name and comment are evidence: untrusted text.'
     ),
     "mail": (
         'mail (any file system, cdexp fe31f69+): one row per message in Outlook .pst and .ost, Thunderbird mbox and '
@@ -16346,6 +16362,7 @@ _help_more("prefetch", (
     "run_counts: true with list (feature prefetch-list-run-counts, cdexp 2f88cfa7+): each listed .pf file's run count, "
     "read from its header only."))
 _help_more("doc-meta", (
+    "It takes no deleted option: deleted documents the index lists are read anyway, and recovered is for the rest. "
     "preview: N (feature doc-meta-preview, cdexp f7f254e6+): text_preview's length, 1 to 65,536 characters (default "
     "300); text_note says why a document gives none."))
 _help_more("ext-deleted", (
@@ -18458,7 +18475,7 @@ async def cdexp_run_analysis(
     cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS, FAT, UDF), check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
-    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; srum, tasks (Windows);
     tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS); xfs-deleted,
     xfs-log (XFS); yara (your rules' text over files); nonzero-map (non-zero ranges of any volume, no index); diff (two volumes, required
@@ -22206,8 +22223,12 @@ ZIPSCAN_ON_NOTE = ("this scan stopped at its 256 MiB limit (summary.next_offset)
                    "rest of the range asked for. It starts 136 KiB before the cut, so a record lying across the cut is "
                    "whole in it: the records in that overlap come in both jobs, so drop the repeats by offset (and "
                    "record) when joining the two jobs' rows")
+# Round r1225, item 13: a scan by offset alone (the volume's bytes) gives next_offset as the disk's, so the volume's own is
+# told from the bytes read, less this overlap (cdexp's ops.ZIPSCAN_OVERLAP; a test compares the two).
+ZIPSCAN_OVERLAP = 136 << 10
 ZIPSCAN_ON_UNKNOWN = ("this scan stopped at its 256 MiB limit: summary.next_offset is where to go on (the file's offset "
-                      "with path, the disk's with disk_offset), with the same options otherwise. The next scan starts "
+                      "with path; else the disk's, also where offset alone was asked for: give it as disk_offset, never as "
+                      "offset), with the same options otherwise. The next scan starts "
                       "136 KiB before the cut, so drop repeated records by offset (and record) when joining the rows")
 
 
@@ -22227,17 +22248,23 @@ def _zipscan_on(job: dict[str, Any], summary: Any) -> dict[str, Any]:
     if not (isinstance(next_offset, int) and not isinstance(next_offset, bool) and next_offset >= 0):
         return {}
     options = _job_options.get(str(job.get("id")))
-    if not isinstance(options, dict) or ("path" in options) == ("disk_offset" in options) \
+    by_volume = isinstance(options, dict) and "offset" in options and not {"path", "disk_offset"} & set(options)
+    if not isinstance(options, dict) or (("path" in options) == ("disk_offset" in options) and not by_volume) \
             or not isinstance(job.get("disk"), str) or not isinstance(job.get("volume"), str):
         return {"scan_on_note": ZIPSCAN_ON_UNKNOWN}
-    start = _scan_number(options.get("offset" if "path" in options else "disk_offset", 0))
+    start = _scan_number(options.get("offset" if "path" in options or by_volume else "disk_offset", 0))
     length = _scan_number(options["length"]) if "length" in options else None
     if start is None or ("length" in options and length is None):
         return {"scan_on_note": ZIPSCAN_ON_UNKNOWN}
+    if by_volume:
+        went = _taken_off(summary.get("bytes"))
+        if went is None or went <= ZIPSCAN_OVERLAP or next_offset < start + went - ZIPSCAN_OVERLAP:
+            return {"scan_on_note": ZIPSCAN_ON_UNKNOWN}
+        next_offset = start + went - ZIPSCAN_OVERLAP
     if length is not None and next_offset >= start + length:
         return {}  # nothing of the range left (cdexp says next_offset only for a cut range)
     on: dict[str, Any] = {"path": options["path"], "offset": next_offset} if "path" in options \
-        else {"disk_offset": next_offset}
+        else {"offset" if by_volume else "disk_offset": next_offset}
     if length is not None:
         on["length"] = start + length - next_offset
     return {"scan_on": {"tool": "cdexp_run_analysis",
@@ -22469,7 +22496,8 @@ SIGNATURE_SEARCH_NOTE = ("signature_search: the largest piece of not_recovered (
                          "signature can still hold whole files further in. This call counts, in its {n} bytes, the sectors "
                          "that begin with a common file signature: counts_by_pattern's pattern_index is, in order, "
                          + ", ".join(f"{i} {name}" for i, (name, _) in enumerate(SIGNATURES))
-                         + "; first_offsets gives where the first ones are, to type with cdexp_file_types. A count of 0 "
+                         + "; first_offsets gives where the first ones are, to type with cdexp_file_types; for ZIP, "
+                         "cdexp_run_analysis kind zipscan with offset (one of them) and length lists the members. A count of 0 "
                          "leaves out other formats (MP4, text) and files that begin inside a sector")
 
 
@@ -25611,7 +25639,8 @@ async def cdexp_job_results(
         extra["rows_as_note"] = ROWS_AS_OBJECTS_NOTE  # one row alone too large for a table page
     if len(rows) < asked_rows:  # complete-lists runs (2026-11-04), item 7: 79 of a limit of 104 came with no word why
         extra["stopped"] = "page_budget"
-        extra["stopped_note"] = PAGE_BUDGET_STOP_NOTE.format(shown=len(rows), asked=asked_rows)
+        extra["stopped_note"] = _few_left(len(rows), asked_rows, "rows") + PAGE_BUDGET_STOP_NOTE.format(
+            shown=len(rows), asked=asked_rows)
     shown = whole[:len(rows)]  # _fit keeps a prefix: review of 6695436 (400 notes counted, 38 rows shown)
     # Round r1203, item 16: a page asked a mail job run without bodies for its body column, which is then empty.
     if page.get("analysis") == "mail" and columns and "body" in columns \
@@ -25883,13 +25912,17 @@ async def cdexp_job_results(
             out = {k: v for k, v in out.items() if k not in said_of_shown and k not in ("next_page", "next_page_note")}
             out["rows"] = rows[:keep]
             out["next_offset"] = offset + keep if offset + keep < count else None
-            out.update(stopped="page_budget", stopped_note=PAGE_BUDGET_STOP_NOTE.format(shown=keep, asked=asked_rows))
+            out.update(stopped="page_budget", stopped_note=_few_left(keep, asked_rows, "rows")
+                       + PAGE_BUDGET_STOP_NOTE.format(shown=keep, asked=asked_rows))
             said_of_shown = shown_notes(keep)
             out.update(said_of_shown)
             out.update(_next_page(job_id, asked, out["next_offset"], extra.get("next_rows_from") if scan else None,
                                   rows_from, limit, max_cell_chars))
         rows = out["rows"]
         end = offset + len(rows)
+    if out.get("stopped") == "page_budget" and _few_left(len(rows), asked_rows, "rows"):  # round r1225, item 11
+        for key in ("stopped", "stopped_note"):
+            out = _put_before(out, "rows", key, out[key])
     if read_as_from is not None and end < count:  # review of the r1110 change (2): where this page goes on from
         _read_as_next.setdefault(_where_page_key(tagged, where, 0)[:2], {})[end] = read_as_from
         while len(_read_as_next) > WHERE_PAGES_MAX:
@@ -27042,8 +27075,8 @@ WHERE_LIST_NOTE = ("the cells of where_list_columns are lists, and a text test (
                    "element containing it, but text written as \"A | B\" or \"A, B\" matches nothing. Test elements "
                    "with {\"contains\": V} (an element equal to V, ignoring case; a list of values: each one) or "
                    "{\"not_contains\": V} (no element equal to V; a list: none of them)")
-DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tested with not, not_prefix, not_in or "
-                     "not_contains, "
+DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tested with not, not_prefix, not_in, "
+                     "not_contains, not_any or not_regex, "
                      "only "
                      "because that column was null there (a null cell passes no test but exists: false); every other "
                      "test held in them. To see them, test that column with {\"exists\": false} instead")
@@ -27129,7 +27162,8 @@ class _Matched:
         self.null_dropped = {k: 0 for k, t in where.items()
                              if isinstance(t, WhereTest)
                              and (t.not_ is not None or t.not_prefix is not None or t.not_in is not None
-                                  or t.not_contains is not None or t.not_regex is not None)  # review D-906
+                                  or t.not_contains is not None or t.not_regex is not None  # review D-906
+                                  or t.not_any is not None)  # round r1225: it dropped them with no word
                              and t.exists is None and all(v is None for v in (t.eq, t.in_, t.gte, t.gt, t.lte,
                                                                               t.lt, t.prefix, t.contains, t.any_,
                                                                               t.regex))}
