@@ -14760,19 +14760,22 @@ GROUP_NOTE = ("{n} row(s) shown repeat a message seen earlier on this page (the 
 
 # Round r1224, item 9 (group_call 0 of 3 taken; two of three Linux runs asked for the grouping at read time, and used
 # distinct on other columns): the same job's distinct over message, with the caller's own where, needs no new run.
-MESSAGES_NOTE = ("{n} row(s) shown give a message word for word as an earlier row here: messages_call reads this job's "
-                 "distinct messages (those this where matches, where one was given), each once with how many rows have it "
-                 "and its first_time and last_time, with no new run. Messages that differ in a port or a number stay "
-                 "apart there")
+# Round r1225, item 5 (messages_call 0 of 5 taken; the pages were full of lines alike but for a port or an address): the
+# repeats are counted, and the call made, with numbers_alike.
+MESSAGES_NOTE = ("{n} row(s) shown give an earlier row's message again, alike but for its numbers at most: messages_call "
+                 "reads this job's kinds of message (those this where matches, where one was given), each once with how "
+                 "many rows have it, how many different texts it stands for, and its first_time and last_time, with no "
+                 "new run. A rare one is at the end of that list")
 
 
 def _messages_call(job_id: Any, asked: dict[str, Any], shown: list[Any]) -> dict[str, Any]:
-    texts = [r["message"] for r in shown if isinstance(r, dict) and isinstance(r.get("message"), str) and r["message"]]
+    texts = [DIGITS.sub("#", r["message"]) for r in shown if isinstance(r, dict) and isinstance(r.get("message"), str) and r["message"]]
     repeats = len(texts) - len(set(texts))
     if repeats < COLLAPSE_REPEATS_MIN:
         return {}
     return {"messages_call": {"tool": "cdexp_job_results", "arguments": {
-                "job_id": job_id, **({"where": asked["where"]} if asked.get("where") else {}), "distinct": "message"}},
+                "job_id": job_id, **({"where": asked["where"]} if asked.get("where") else {}), "distinct": "message",
+                "numbers_alike": True}},
             "messages_note": MESSAGES_NOTE.format(n=repeats)}
 
 
@@ -24944,6 +24947,9 @@ async def cdexp_job_results(
         "count and first offset, most frequent first; offset and limit then page the values, and the values "
         "not listed are counted as other: for example \"term\" for every search term, or \"address\" for "
         "logins per address"))] = None,
+    numbers_alike: Annotated[bool, Field(description=(
+        "With distinct: texts that differ only in their digits (ports, process ids, addresses) count as one value, each "
+        "number shown as #, with different_texts (how many texts it stands for): a noisy log's kinds of message"))] = False,
     rows_from: Annotated[int, Field(ge=0, description=(
         "With where or distinct: read the job's rows from this row on (a capped or timed_out call's "
         "next_rows_from, with the same where), to match the rows after those read"))] = 0,
@@ -24988,7 +24994,8 @@ async def cdexp_job_results(
         # Round 38, item 5: a columns_only sent with where was refused, and the call made again without it. What
         # shapes or selects rows is left aside and named, as offset and limit are: the answer is the same.
         given = [n for n, v in (("columns", columns), ("where", where), ("distinct", distinct),
-                                ("count_only", count_only), ("rows_from", rows_from)) if v]
+                                ("count_only", count_only), ("rows_from", rows_from),
+                                ("numbers_alike", numbers_alike)) if v]
         try:
             page, _ = await client.get("jobs", await _job_in(job_id), "result",
                                        params={"offset": 0, "limit": COLUMN_FORMS_ROWS})
@@ -25028,6 +25035,8 @@ async def cdexp_job_results(
     if isinstance(max_cell_chars, dict) and not 0 < len(max_cell_chars) <= CELL_CHARS_COLUMNS_MAX:
         raise ToolError(f"max_cell_chars as an object names 1 to {CELL_CHARS_COLUMNS_MAX} columns (\"*\" for the "
                         "others)")
+    if numbers_alike and distinct is None:
+        raise ToolError("numbers_alike is for distinct: give the column whose texts to count (distinct: \"message\")")
     where = _where_tests(where) if where else None
     number = await _job_in(job_id)
     scan = where is not None or distinct is not None
@@ -25160,7 +25169,7 @@ async def cdexp_job_results(
                          time.monotonic() + JOB_WHERE_SECONDS, where, distinct,
                          burn=bool(where) and page.get("analysis") == "journal")
         read = 0
-        found.scrub = _cell_scrubber()
+        found.scrub, found.alike = _cell_scrubber(), numbers_alike
         # Round 27: the rows read from the start for where are the ones next_calls reads (_job_wanted_of): what they
         # call for is taken here, so that they are not read twice.
         scan_analysis, scan_summary, scan_wanted = page.get("analysis"), page.get("summary"), None
@@ -25242,7 +25251,8 @@ async def cdexp_job_results(
                    # second scrub could scrub inside a placeholder).
                    "distinct": await asyncio.to_thread(found.distinct_values, offset, limit,
                                                        rows_from if where is None else 0),
-                   "distinct_note": DISTINCT_NOTE}
+                   "distinct_note": DISTINCT_NOTE,
+                   **({"numbers_alike_note": NUMBERS_ALIKE_NOTE} if numbers_alike else {})}
             # Repeated runs (2026-11-03), item 1: a browser-history job read through distinct (its urls' values, the
             # rows' substance) was listed unread by cdexp_flagged. A distinct page that gave values is a read; a
             # count_only (a number, no row's text) is not, nor a distinct that listed none.
@@ -26796,6 +26806,16 @@ DISTINCT_NOTE = ("distinct lists each value of its column among the rows read (m
                  "other_values and other_rows count the values not listed and their rows")
 
 
+# Round r1225, item 5 (three Linux runs left sshd's lines out with lists of up to 13 not_any texts, and pages still filled
+# with lines that differ in a port or an address): the kinds of message, counted. Not a fold of the page's rows: two
+# addresses must not become one row unseen, so what a value stands for is counted, and one text is shown as written.
+NUMBERS_ALIKE_NOTE = ("numbers_alike: a value with different_texts stands for that many different texts, alike but for their "
+                      "digits, each number shown as # (an address is #.#.#.#): they can name different addresses, accounts "
+                      "or files. To see them, read the rows with a where on the value's words, or distinct on address or "
+                      "user. A value without different_texts is one text, as written")
+DIGITS = re.compile("[0-9]+")
+
+
 REPEATED_NOTE = ("repeated_lines of the matching rows are syslog \"message repeated N times\" lines (their repeated "
                  "column), which together stand for repeated_events more of the messages inside them, written once "
                  "with no time of their own: matched and distinct count lines. To count events, count each such line "
@@ -26874,6 +26894,8 @@ class _Matched:
         # distinct: each value of that column among the matching rows, its count and first (matching) offset.
         self.distinct = distinct
         self.values: dict[str, list[Any]] = {}  # key -> [value, count, first offset]
+        self.alike = False  # numbers_alike: texts that differ in their digits are one value
+        self.texts: dict[str, set[str]] = {}  # with alike: key -> the texts it stands for
         # Automated review of bb90371: the rows are scrubbed as text, and a COLUMN.KEY or JSON list value is decoded
         # from that text afterwards, so a form spelled with other escapes would come back in it. Decoded values are
         # scrubbed again (placeholders are kept as they are). Set by cdexp_job_results where anything is hidden.
@@ -26929,7 +26951,11 @@ class _Matched:
 
     def _tally(self, row: dict[str, Any]) -> None:
         cell = self._get(row, self.distinct)  # type: ignore[arg-type]
-        key = json.dumps(cell, sort_keys=True, ensure_ascii=False, default=str)
+        if self.alike and isinstance(cell, str):
+            key = json.dumps(DIGITS.sub("#", cell), ensure_ascii=False)
+            self.texts.setdefault(key, set()).add(cell)
+        else:
+            key = json.dumps(cell, sort_keys=True, ensure_ascii=False, default=str)
         # Round r1212, item 8: three W10 runs wanted each search's first time, not only its count. A row's time (a UTC
         # ISO 8601 text, cdexp's form, which orders as text) gives each value's earliest and latest.
         when = row.get("time")
@@ -27083,10 +27109,14 @@ class _Matched:
         """The distinct values counted, most frequent first (then first seen): limit of them from offset, as many as
         fit a page, each value's text cut to DISTINCT_VALUE_MAX characters; the values not listed counted as other.
         A page of about 40 KB holds some 400 short values (about 90 bytes each as the SDK sends them)."""
-        ordered = sorted(self.values.values(), key=lambda v: (-v[1], v[2]))
+        ordered = sorted(self.values.items(), key=lambda v: (-v[1][1], v[1][2]))
         listed = []
-        for value, count, first, earliest, latest in ordered[offset:offset + limit]:
+        for key, (value, count, first, earliest, latest) in ordered[offset:offset + limit]:
+            texts = len(self.texts.get(key, ()))
+            if texts > 1:
+                value = json.loads(key)
             item: dict[str, Any] = {"value": value, "count": count, "first_offset": base + first,
+                                    **({"different_texts": texts} if texts > 1 else {}),
                                     **({"first_time": earliest, "last_time": latest} if earliest else {})}
             if isinstance(value, str) and len(value) > DISTINCT_VALUE_MAX:
                 item["value"], item["value_cut"] = value[:DISTINCT_VALUE_MAX], len(value)

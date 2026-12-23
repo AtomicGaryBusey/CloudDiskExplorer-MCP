@@ -5657,3 +5657,11 @@ export roots) brought up to date.
   have no logon_type and pass no test. Other values in the list stay whole-cell texts. A number beside the agent's own regex
   (or not_regex) is refused with what to write instead. Not changed: `any` and plain text still look inside the cell, so
   "2" there also finds type 12.
+- **Round r1225, item 5 (2026-12-22): distinct with numbers_alike** (`tests/test_r1221.py`; 15 mutants, all killed, one after its
+  test called without the option first: a job's long note is given once, which hid the mutant). All three Linux runs left out
+  sshd's lines with lists of up to 13 `not_any` texts, and `messages_call` was taken 0 of 5 times: lines that differ in a port or
+  an address were each their own value. `cdexp_job_results` with `distinct` now takes `numbers_alike: true`: texts that differ
+  only in their digits are one value, each number shown as #, with its count, first and last time, and `different_texts`. A
+  value that is one text is shown as written. `messages_call` counts its repeats so, and passes it.
+  Not built as asked: folding a page's rows by digits (`collapse` at read time, or by default). Two addresses or accounts that
+  differ in a digit would become one row; here the number of texts is always said, and the rows stay as they are.

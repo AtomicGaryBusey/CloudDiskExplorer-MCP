@@ -2842,14 +2842,16 @@ async def test_repeated_messages_offer_the_jobs_distinct_messages(call, monkeypa
     where = {"program": "sshd"}
     out = await call("cdexp_job_results", job_id="1-1", where=where, columns=["time"])
     assert out["messages_call"] == {"tool": "cdexp_job_results", "arguments": {
-        "job_id": "1-1", "where": where, "distinct": "message"}}
-    assert out["messages_note"] == srv.MESSAGES_NOTE.format(n=10)  # two of a block's four lines have no port
+        "job_id": "1-1", "where": where, "distinct": "message", "numbers_alike": True}}
+    assert out["messages_note"] == srv.MESSAGES_NOTE.format(n=20)  # a block's four lines, alike but for their ports (r1225)
     read = await call("cdexp_job_results", **out["messages_call"]["arguments"])
     top = read["distinct"]["values"][0]
-    assert top["count"] == 6 and top["first_time"] == rows[1]["time"] and top["last_time"] == rows[21]["time"]
+    assert top["count"] == 6 and top["first_time"] == rows[0]["time"] and top["last_time"] == rows[20]["time"]
+    assert top["different_texts"] == 6 and "#" in top["value"]  # six ports, said
+    assert len(read["distinct"]["values"]) == 4
     whole = await call("cdexp_job_results", job_id="1-1")
-    assert whole["messages_call"]["arguments"] == {"job_id": "1-1", "distinct": "message"}
-    assert "messages_call" not in await call("cdexp_job_results", job_id="1-1", limit=20)  # 5 blocks: 8 repeats
+    assert whole["messages_call"]["arguments"] == {"job_id": "1-1", "distinct": "message", "numbers_alike": True}
+    assert "messages_call" not in await call("cdexp_job_results", job_id="1-1", limit=12)  # 3 blocks: 8 repeats
     _job(monkeypatch, rows, "logins", ["logins"])
     assert "messages_call" not in await call("cdexp_job_results", job_id="1-1")
 
@@ -2953,3 +2955,53 @@ def test_cdexp_still_writes_logon_types_so():
     from conftest import CDEXP_SRC
     assert 'f"logon type {number}, {LOGON_TYPES[number]}"' in (CDEXP_SRC / "cdexp" / "evtx.py").read_text(encoding="utf-8")
     assert "not_in" in srv.LOGON_TYPE_NOTE and "takes the type's number" in srv.EVTX_LOGONS_SENTENCE
+
+
+# -- round r1225, item 5: distinct with a text's numbers read as alike ------------------------------------------------
+
+NUMBER_ROWS = [
+    {"n": 0, "time": "2019-10-05T10:00:00Z", "message": "Failed password for root from 10.0.0.7 port 4101 ssh2"},
+    {"n": 1, "time": "2019-10-05T10:00:05Z", "message": "Failed password for root from 10.0.0.9 port 4102 ssh2"},
+    {"n": 2, "time": "2019-10-05T09:59:00Z", "message": "Failed password for root from 10.0.0.7 port 4101 ssh2"},
+    {"n": 3, "time": "2019-10-05T10:01:00Z", "message": "Accepted password for mail2 port 9"},
+    {"n": 4, "time": "2019-10-05T10:02:00Z", "message": "job 7 done"},
+    {"n": 5, "time": "2019-10-05T10:03:00Z", "message": "job 7 done"},
+    {"n": 6, "time": "2019-10-05T10:04:00Z", "message": None}]
+
+
+async def test_distinct_reads_numbers_as_alike(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, NUMBER_ROWS, "text-logs", [])
+    plain = await call("cdexp_job_results", job_id="1-1", distinct="message")  # first: a job's long note is given once
+    assert plain["distinct"]["distinct_values"] == 5 and "numbers_alike_note" not in plain
+    assert not any("different_texts" in v for v in plain["distinct"]["values"])
+    out = await call("cdexp_job_results", job_id="1-1", distinct="message", numbers_alike=True)
+    found = out["distinct"]
+    assert found["distinct_values"] == 4 and found["values"] == [
+        {"value": "Failed password for root from #.#.#.# port # ssh#", "count": 3, "first_offset": 0, "different_texts": 2,
+         "first_time": "2019-10-05T09:59:00Z", "last_time": "2019-10-05T10:01:00Z".replace("10:01:00", "10:00:05")},
+        {"value": "job 7 done", "count": 2, "first_offset": 4,        # one text: as written, no number hidden
+         "first_time": "2019-10-05T10:02:00Z", "last_time": "2019-10-05T10:03:00Z"},
+        {"value": "Accepted password for mail2 port 9", "count": 1, "first_offset": 3,
+         "first_time": "2019-10-05T10:01:00Z", "last_time": "2019-10-05T10:01:00Z"},
+        {"value": None, "count": 1, "first_offset": 6,
+         "first_time": "2019-10-05T10:04:00Z", "last_time": "2019-10-05T10:04:00Z"}]
+    assert out["numbers_alike_note"] == srv.NUMBERS_ALIKE_NOTE
+
+
+async def test_numbers_alike_leaves_numbers_and_lists_as_they_are(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, [{"id": 1, "l": ["a1"]}, {"id": 2, "l": ["a2"]}], "text-logs", [])
+    for column in ("id", "l"):
+        out = await call("cdexp_job_results", job_id="1-1", distinct=column, numbers_alike=True)
+        assert out["distinct"]["distinct_values"] == 2
+        assert not any("different_texts" in v for v in out["distinct"]["values"])
+
+
+async def test_numbers_alike_needs_distinct(call, monkeypatch):
+    from test_round26 import _job
+    _job(monkeypatch, NUMBER_ROWS, "text-logs", [])
+    left = await call("cdexp_job_results", job_id="1-1", columns_only=True, numbers_alike=True)
+    assert left["ignored"] == ["numbers_alike"]
+    with pytest.raises(Exception, match="numbers_alike is for distinct"):
+        await call("cdexp_job_results", job_id="1-1", numbers_alike=True)
