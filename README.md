@@ -164,7 +164,8 @@ Every page of entries or rows is capped at about 40 KB of text as it is sent, as
 - the job stops before the examiner's disk fills.
 
 The agent names only a relative folder inside the root, and each export gets a **new** folder of its own:
-- a folder that exists is refused, also when it differs only in case;
+- a folder that exists is refused, also when it differs only in case where the file system folds case (macOS and
+  Windows by default; on Linux `Case1` and `case1` are two folders, each with its own log);
 - so is one inside an earlier export's folder;
 - absolute paths, `..`, names starting with a dot, symbolic links (and on Windows junctions), names Windows reserves
   (`CON`, `NUL.txt`, `COM1`, ...) and names ending in a dot or a space are refused too;
