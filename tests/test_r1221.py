@@ -3637,8 +3637,8 @@ async def test_the_journal_and_shortcuts_are_run_again_only_where_the_option_fit
 
 @pytest.mark.parametrize("kind", ["journal", "lnk"])
 async def test_the_journals_and_shortcuts_correction_is_checked_and_run(call, monkeypatch, kind):
-    await call("cdexp_index_volume", disk="meta", volume="0", wait_seconds=60)
-    ask = {"disk": "meta", "volume": "0", "kind": kind, "wait_seconds": 60}
+    await call("cdexp_index_volume", disk="timecheck", volume="0", wait_seconds=60)  # an NTFS volume with a journal
+    ask = {"disk": "timecheck", "volume": "0", "kind": kind, "wait_seconds": 60}
     with pytest.raises(Exception, match=f"{kind} clock_corrected: true or false"):
         await call("cdexp_run_analysis", **ask, options={"clock_corrected": "yes"})
     if kind == "journal":
@@ -3647,9 +3647,6 @@ async def test_the_journals_and_shortcuts_correction_is_checked_and_run(call, mo
                 await call("cdexp_run_analysis", **ask, options={"clock_corrected": True, other: True})
     if srv.CLOCK_CORRECTED_JL_FEATURE in await srv._features():
         out = await call("cdexp_run_analysis", **ask, options={"clock_corrected": True})
-        if kind == "journal":  # this image has no change journal: cdexp took the option and says only that
-            assert out["job"]["status"] == "error" and "no change journal" in out["job"]["message"]
-            return
         assert out["job"]["status"] == "done" and {"time_corrected", "clock_note"} <= set(out["job"]["columns"])
 
     async def features():
@@ -3672,3 +3669,15 @@ def test_the_help_says_what_the_correction_leaves_alone():
     assert "not with summary or lifecycles" in srv.ANALYSIS_HELP["journal"] and "usn" in srv.ANALYSIS_HELP["journal"]
     assert "target_ times are left alone" in srv.ANALYSIS_HELP["lnk"]
     assert srv.CLOCK_CORRECTED_JL_FEATURE in srv.CLOCK_WINDOWS_NOTE
+
+
+async def test_a_real_link_among_paths_is_named_and_its_target_reads(call):
+    await call("cdexp_index_volume", disk="linked", volume="0", wait_seconds=30)
+    ask = {"disk": "linked", "volume": "0", "kind": "doc-meta", "wait_seconds": 60}
+    out = await call("cdexp_run_analysis", **ask, options={"path": ["/data", "/docs", "/short/docs"]})
+    assert out["job"]["status"] == "done" and out["job"]["result"]["rows"] == 1
+    assert [(p["path"], p["link"]) for p in out["paths_not_read"]] == [
+        ("/docs", {"path": "/docs", "target": "data/docs"}), ("/short/docs", {"path": "/short", "target": "data"})]
+    assert out["paths_not_read_note"] == srv.PATHS_LINKED_NOTE and "paths_not_read" not in out["job"]
+    out = await call("cdexp_run_analysis", **ask, options={"path": ["/data", "/data/docs"]})
+    assert out["job"]["result"]["rows"] == 1 and "paths_not_read" not in out

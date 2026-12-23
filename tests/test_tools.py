@@ -65,7 +65,7 @@ async def test_only_the_expected_tools_are_offered():
 async def test_disks_and_layout(call):
     disks = await call("cdexp_list_disks")
     saved = {d["name"] for d in disks["disks"] if not d.get("transient")}
-    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "repart", "artifacts", "linux", "timecheck"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
+    assert saved - {"winreg", "winsys", "hostile", "fat", "exfat", "android", "ios", "hidden", "disguised", "linked", "repart", "artifacts", "linux", "timecheck"} == {"case", "chain", "floppy", "http", "meta", "ntfs"}
     info = await call("cdexp_disk_info", disk="ntfs")
     assert [(v["label"], v["fs_type"]) for v in info["volumes"]] == [("0", "ntfs")]
     assert "untrusted" in info["_untrusted"]

@@ -5780,3 +5780,10 @@ export roots) brought up to date.
   to six calls. Not in stable-20261223. Open at cdexp: registry times, and an estimated time as its own field.
 - **The zipscan fix of d2697e7 changed no past run (checked 2026-12-23):** one kept evaluation run scanned by volume offset
   (r1225-3's DL case), 157,622,143 bytes, under the 256 MiB limit.
+- **cdexp b118a098 names a path it passes by (2026-12-23; found here, see "A path that is a link" above):** 19 analyses that take
+  path now note "not read: PATH is a symbolic link to ..., which is not followed". Decided: paths_not_read stays beside it. It
+  leads the result, gives the link and its target as fields, and is needed with every older cdexp, stable-20261223 included;
+  matching cdexp's note text to leave ours out would save one line and hang on its wording.
+- **Two checks on real images (2026-12-23, tests only):** a tar with links (`linked`, in conftest) shows paths_not_read naming a
+  linked folder, and one behind a link, beside a real doc-meta job's row; and journal's clock_corrected runs on the timecheck
+  image, which has a change journal (it had been seen only to reach cdexp).

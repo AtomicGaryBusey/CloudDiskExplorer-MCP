@@ -318,6 +318,11 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
         "photos/holiday.jpg": (b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj << /Type /Catalog >> endobj\n" + b" " * 600, 1339009491),
         "photos/notes.txt": (b"plain notes, nothing hidden\n" * 30, 1339009491),
         "photos/album.zip": (ZIP_BYTES, 1339009491)})
+    # A document in a folder, and links to the folder and to a folder above it: paths an analysis passes by.
+    images["linked"] = _archive(work / "linked.tar", {
+        "data/docs/plan.pdf": (b"%PDF-1.4\n1 0 obj << /Title (Plan) /Author (A) >> endobj\n"
+                               b"trailer << /Info 1 0 R >>\n%%EOF\n", 1339009491),
+        "docs": ("data/docs", 1339009491), "short": ("data", 1339009491)})
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
     return env
