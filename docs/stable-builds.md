@@ -77,6 +77,71 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261223: c002e50 (named 2026-12-23, tag object 9614c91f)
+
+cdexp: `stable-20261223b` (e5db1399, tag object a2431845). It closes all three known gaps of the pair below: the examiner's zone passed over on
+Windows, journal `under` leaving out files deleted by way of /$Extend/$Deleted, and sqlite rows under the wrong table. No
+pair was named for cdexp's stable-20261223 (98790e39): it still had the sqlite fault, and Windows x64 had not run it.
+Since mcp-stable-20261222e also, from evaluation round r1225: launched offered from cdexp_system on Windows
+(021d438); logon_type by number (8993294); distinct with numbers_alike (8fc590a); packages run on a Linux root (1fe9de5);
+clock_corrected calls (54aa48c), on journal and lnk too (eb00490); volume labels in errors (405f896); a journal's wipe_renames
+counted first and flagged (c24f0c1); a signature search for the largest unidentified piece (242ea21), MP4 and HEIC counted
+(c43167e); path_before_delete beside a journal's path (160d9d7); a page a few rows short says so first (d2697e7).
+From cdexp's own changes: a linked path among several named (eb00490); time_estimated (820d170); browser-history's url_kind
+(95a1d39). And **a deleted file's contents can be another file's**: `recovery` says how many of its clusters are in use now, on reads
+and hashes (33b0b3e), matches and exports (63ff3c9) and types (49743c3); find, ls and stat say it of a type (c002e50).
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at c002e50, cdexp pinned at e5db1399, its own `--basetemp`) | 1 | 8,357 passed, 0 failed, 39 skipped (exit 0) | 8 min 3 s |
+| Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user; both porcelains clean before and after; a new basetemp; both commits in the report header) | 1 | 8,309 passed, 0 failed, 87 skipped (all Windows by design), exit 0 | 11 min 25 s |
+| Windows 11 ARM64 | 2 | (pending) | |
+| Linux ARM64 | 2 | (pending) | |
+
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against
+this repository's release/allowed_signers; cdexp-stable at e5db1399 (`pip install --no-deps -e .`, `pip check` clean; its
+pyproject.toml dropped one test dependency, no runtime one); mcp-stable at c002e50 (`uv sync --frozen`), both checkouts clean;
+`cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected; server_info cdexp e5db1399 (dirty false) and
+mcp_server {tag mcp-stable-20261223, commit c002e50, dirty false}, carving off. Only this session's own server was stopped
+(by pid). Six servers of other sessions keep the older server code until each reconnects. Rollback: mcp-stable-20261222e with
+stable-20261222d.
+
+Rows compared before pairing (one kept round, r1225-1, ff8e8eb4 against e5db1399): 49 analyses replayed as
+they were called, 41 identical, and 13 more command lines (journal, evtx, diff, launched). No row was lost. The differences are cdexp's
+own changes: url_kind, res:// hosts, times to 100 ns, ext-deleted's generation, web scripts in a new order, and 981 deletions more
+under one Windows 10 profile. Whole-volume listings (find, live and deleted)
+of nine volumes, one of them a shadow copy, are identical line for line (271,452 lines on the largest), and hashset over chosen folders,
+deleted files included and files over 1 MiB left out, gave 9,556 rows with the same hashes; only its note on some deleted files is reworded.
+
+**Known gaps of this pair's cdexp (e5db1399):**
+- `sqlite` misses most deleted rows written before a column was added to their table: few or no deleted rows there do not show that
+  there are none (reported by cdexp's session; fixed after it, in f8629521).
+- `journal` with `exclude` does not look at path_before_delete, while `under` does: files deleted by way of /$Extend/$Deleted stay in
+  whatever folder is excluded (981 of 994 rows in one such call). Read the job's rows twice:
+  `where` path_before_delete exists false (the ordinary rows), then not_contains the folder (the others). not_contains
+  alone drops every row with no path_before_delete, the ordinary ones (dropped_null counts them). Fixed after it, in 5049fb09.
+- An image with no partition table that ends in a ZIP, DOCX, XLSX or JAR (within its last 64 KiB) shows no file system: open the
+  volume as `at:0`. `logins` misreads wtmp, btmp and lastlog of 64-bit ARM Linux, with no warning. Both are old faults, found on
+  2026-12-23 (cdexp's record).
+
+**Known faults of this pair's server (c002e50), found by reviews on 2026-12-23 and older than this pair; not in any pair yet:**
+- `where` compares times as text: a bound without a fraction leaves out events later in its own second (gte), and lets in up to a second
+  too many (lt). Give the bound a fraction, or start a second early.
+- `where` reads some 8-digit hex values as numbers (digits with one E in them, such as a prefetch hash), so eq and in can match a different one:
+  compare the values in the rows given. Versions such as 1.1 and 1.10 count as equal too.
+- A path with single backslashes matches nothing in evtx's `data` or another object or list column. Test `data.KEY`, or a part without a backslash.
+- An accented name matches only in the Unicode form typed.
+- `cdexp_read_file` past the first page of non-English text, or with tail, can return a page in a wrong encoding (utf-16 for UTF-8): give
+  encoding, and read on from an offset at a character's start.
+- `cdexp_decode_time` with format local ignores a Z or an offset written in the value.
+- `cdexp_registry` does not return a value over about 10 KB.
+- A symbolic link hashed, typed or searched looks like an empty file (seen on tar volumes).
+- Where a Windows folder could not be read when the volume was indexed, accounts, system, network, usb and timezone say none.
+- `cdexp_system` can drop its installation's facts when a shadow copy differs by many programs; Linux boots shown can be from the middle.
+- A re-run analysis does not replace the earlier unread one in cdexp_flagged. A narrowed ext-deleted run can be offered as if it were whole.
+- `diff` with older_first can name its sides the wrong way round when it swaps them: the rows are right, the words `sides` gives are not.
+
 ### mcp-stable-20261222e: a009571 (named 2026-12-22, tag object 0ff0e18d)
 
 cdexp: `stable-20261222d` (ff8e8eb41415a353b9c74f4bc98d7b082d236907, tag object bd1bfaeb). **Needed for its page cache fixes:** in every earlier pair, two cdexp
@@ -128,7 +193,7 @@ verified, the provenance's SHA-384 equal to a fresh hash, folders 0700 and files
 exited on SIGTERM, and no cdexp gui of the old build is left. Rollback: mcp-stable-20261222d with stable-20261222c. With
 this, the pair is on all four machines.
 
-**Known gaps of this pair's cdexp (ff8e8eb4), found after it was named; no pair has the fixes yet:**
+**Known gaps of this pair's cdexp (ff8e8eb4), found after it was named; mcp-stable-20261223 has the fixes:**
 - The examiner's zone can be passed over, on Windows only (reported by cdexp's session from its code; possible, never
   observed): when another cdexp process saves zones.json in the instant a zone is looked up, the zone falls back to the
   volume's own system's, else another volume's, else none, with no warning. Check the zone's basis: "set by the examiner" is
