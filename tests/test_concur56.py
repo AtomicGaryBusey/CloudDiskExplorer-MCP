@@ -25,6 +25,13 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(srv, "_ranges_jobs", set())
     monkeypatch.setattr(srv, "PARSE_POLL_SECONDS", 0.01)
     monkeypatch.setattr(srv, "RANGES_POLL_SECONDS", 0.01)
+    # An index job answered as running gets a follower, a task that outlives the test by INDEX_FOLLOW_POLL; left in the
+    # server's table, it makes a later cdexp_clear_jobs refuse (test_adopt1113.py's, run right after this file)
+    followers: dict = {}
+    monkeypatch.setattr(srv, "_index_followers", followers)
+    yield
+    for task in followers.values():
+        task.cancel()
 
 
 def _job(number, started, finished, kind="analysis", status=None, analysis="evtx", **more):

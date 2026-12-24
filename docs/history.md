@@ -6549,3 +6549,8 @@ export roots) brought up to date.
 - **The stopped-child test keeps the venv's python off Windows (2026-12-23).** It runs the match child on the base
   interpreter so that the process stopped is the one that reads; only Windows' venv launcher needs that, and elsewhere
   the test now runs the child as the server does. Test-only.
+- **test_adopt1113's clear-jobs test failed when files ran largest first (2026-12-23).** test_concur56.py answers an index
+  job as running, which starts a follower that stays in the server's table for INDEX_FOLLOW_POLL (0.5 s); run soon after,
+  cdexp_clear_jobs refused to clear. concur56 now gives each test its own table and cancels what is left. Reproduced
+  with three tests (one that starts the session's client, concur56's token test, the clear-jobs test): fails without,
+  passes with. Test-only.
