@@ -5967,7 +5967,7 @@ export roots) brought up to date.
   points at cdexp_timezone, and at kind text-logs where cdexp has it and the file is one it reads. Where cdexp_search_file finds
   nothing, the pattern holds a time of day or a date (a regex's classes too; not a MAC address, an address with a port or uid=0:0),
   and the file is a Linux text log or named .log. Not for a packed log or a link. It gives no converted time.
-  Not done: cdexp_search_files, which searches many files at once.
+  cdexp_search_files: below (2026-12-24).
   26 test cases; 15 mutants, all killed.
 - **cdexp_network gives the addresses a finished evtx job names (2026-12-23, evaluation backlog item 2; in round r1225 all three
   runs put them together by hand from the evtx rows):** where an adapter is listed and a finished evtx job on the same disk and volume holds rows
@@ -6690,3 +6690,6 @@ export roots) brought up to date.
 - **cdexp_hash_ranges says which of its items are only zeros (2026-12-24).** only_zeros_items lists their indexes once for the page, with one note, inside the page's
   budget: where that needs the room, the page ends an item earlier, as for any long item. 5 mutants, all caught after one got a case (an item hashed and
   then taken off a full page).
+- **cdexp_search_files says it too, once, when a time matches in no file (2026-12-24).** The same log_time_note, where at least one file searched was a text log or
+  named .log, and nothing matched anywhere; the words that name text-logs where one of them is a log it reads. A match that did not fit the page still counts
+  as found. Tests: tests/test_1223_files.py; 6 mutants, all caught, after three got cases or went with the check that did nothing.

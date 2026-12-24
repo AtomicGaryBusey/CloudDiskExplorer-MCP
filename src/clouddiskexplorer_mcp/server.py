@@ -12180,6 +12180,8 @@ async def cdexp_search_files(
     skipped: list[dict[str, Any]] = []
     scanned_files = scanned_bytes = total_matches = 0
     utf16_unmatched = 0  # files a regex found nothing in whose start looks like UTF-16LE
+    log_time: dict[str, str] = {}  # the note for a time searched for, from a text log searched
+    found = False  # whether any file matched: total_matches counts only the matches that fit the page
     stopped: str | None = None
     next_offset: int | None = None
     fatal: str | None = None
@@ -12231,6 +12233,8 @@ async def cdexp_search_files(
         if name_note:
             out["pattern_note"] = name_note
         out.update(logs_note)
+        if not found:
+            out.update(log_time)
         out.update(_latin1_note(pattern, encodings))
         if fatal:
             out["error"] = fatal
@@ -12313,6 +12317,9 @@ async def cdexp_search_files(
                 total_matches += len(matches)
                 if regex and not matches and more["utf16"]:
                     utf16_unmatched += 1
+                found = found or bool(matches)
+                if LOG_TIME_KIND not in log_time.get("log_time_note", ""):  # the fuller note, once
+                    log_time.update(await _log_time_note(str(row.get("path")), pattern))
                 if why == "max_matches" and room < max_matches:
                     why = cut_run = "max_total_matches"
                 elif why == "scan_max_bytes" and cap < scan_max_bytes:

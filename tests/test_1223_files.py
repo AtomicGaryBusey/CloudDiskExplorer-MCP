@@ -312,6 +312,7 @@ def logdisk(cdexp_env, tmp_path_factory):
     line = (b"Mar 16 08:15:01 host sshd[1]: session opened\n", 1339009491)
     image = _archive(tmp_path_factory.mktemp("logs") / "logs.tar", {
         "var/log/auth.log": line, "srv/app.log": line, "srv/app.log.1": line, "srv/notes": line, "srv/app.login": line,
+        "srv/old.log": (line[0].replace(b"08:15", b"09:30"), line[1]), "var/zz.log": line,
         "var/log/syslog.2.gz": line, "srv/link.log": ("app.log", 1339009491)})
     subprocess.run([str(CDEXP), "add", "logs", str(image)], env=cdexp_env, check=True, capture_output=True)
     yield "logs"
@@ -332,6 +333,25 @@ async def test_a_time_not_found_in_a_log_says_which_clock_logs_use(call, logdisk
     assert await note("/srv/app.log", "nobody") is None
     for path in ("/var/log/syslog.2.gz", "/srv/notes", "/srv/app.login", "/srv/link.log"):  # compressed, no log by its name, a link
         assert await note(path, "12:15:01") is None, path
+
+
+async def test_a_time_not_found_in_many_files_says_so_once(call, logdisk, monkeypatch):
+    where = {"disk": logdisk, "volume": "0"}
+    await call("cdexp_index_volume", **where, wait_seconds=60)
+
+    async def note(pattern, name, **more):
+        return (await call("cdexp_search_files", **where, pattern=pattern, name=name, **more)).get("log_time_note")
+    assert await note("12:15:01", "*") == srv.LOG_TIME_NOTE + srv.LOG_TIME_KIND  # app.log is read first, auth.log after it
+    assert await note("12:15:01", "*", under="/srv") == srv.LOG_TIME_NOTE
+    assert await note("12:15:01", "*.log*") == srv.LOG_TIME_NOTE + srv.LOG_TIME_KIND
+    assert await note("08:15:01", "*") is None  # found, though not in old.log
+    assert await note("09:30:01", "*") is None  # found in old.log, and in no file after it
+    assert await note(["12:15:01", "opened"], "*") is None  # one of the two was found
+    assert await note("nobody", "*") is None and await note("12:15:01", "notes") is None
+    assert await note("12:15:01", "*", scan_max_bytes=1) is None  # no file was searched
+    monkeypatch.setattr(srv, "PAGE_BUDGET", 100)  # found, and no match fits the page
+    out = await call("cdexp_search_files", **where, pattern="08:15:01", name="app.log")
+    assert out["matches"] == 0 and out["files"][0]["matches_left_out"] == 1 and "log_time_note" not in out
 
 
 async def test_the_time_note_names_text_logs_only_where_cdexp_has_it(call, monkeypatch):
