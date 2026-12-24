@@ -6738,3 +6738,8 @@ export roots) brought up to date.
   the job no longer answers (30 looks in a row); interrupted, where this server stopped. Fixed words and counts, never cdexp's text. It never starts cdexp again, and the folder's own log
   gets the record only while the folder is the one made here (else the root's, with folder_changed). cdexp_clear_jobs waits for it. Tests: tests/test_1224_carve_end.py, and the live carve; 18 mutants, all caught (3 by never ending).
   Not done: the carved files hashed again against cdexp's manifest (custody_note says they are not).
+- **A FAT file read through the second FAT says so (2026-12-24; cdexp e6049205, second-fat-said, ahead of its main).** Where the first FAT is damaged at a live file's cluster chain, the
+  file's bytes rest on the second FAT's copy, and nothing here said it. cdexp_read_file, cdexp_read_files, cdexp_hash_files, cdexp_file_types, cdexp_search_file and cdexp_search_files give
+  `second_fat` {links_from_second, links} from X-Cdexp-Second-Fat, with second_fat_note once a page. The header is read strictly: one that is not as documented gives nulls, never nothing. The
+  note says that a file without it is no proof that the first FAT is right. An export's record has it already, in cdexp's own words (`notes`). Tests: tests/test_1224_second_fat.py, one on a
+  real FAT32 image with a zeroed FAT sector (skipped on a cdexp without the feature); 15 mutants, all caught, one after a page with both notes was tested.

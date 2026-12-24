@@ -8513,6 +8513,8 @@ async def cdexp_read_file(
         out.update(_download_kind(told, link_cut=link_cut))
     if recovery := _recovery(told):
         out.update(recovery, recovery_note=RECOVERY_NOTE)
+    if second := _second_fat(told):
+        out.update(second, second_fat_note=SECOND_FAT_NOTE)
     if variant == "slack":
         layout = _slack_layout(next((v for k, v in told.items() if k.casefold() == "x-cdexp-slack"), None))
         if layout:
@@ -8571,6 +8573,27 @@ def _recovery(told: dict[str, str]) -> dict[str, Any]:
     if match and used > clusters:
         clusters = used = None
     return {"recovery": {"clusters": clusters, "in_use_now": used}}
+
+
+# cdexp e6049205 (second-fat-said): a live FAT file whose cluster chain could not be followed in the first FAT alone comes
+# with X-Cdexp-Second-Fat, "FROM_SECOND LINKS". Its bytes, hash and matches rest on the second FAT's copy of the chain.
+SECOND_FAT_FEATURE = "second-fat-said"
+SECOND_FAT_NOTE = ("second_fat: the first FAT is damaged where this file's cluster chain is, and links_from_second of its links were "
+                   "read from the second FAT. Which clusters are the file's, and so its contents with any hash, match or type taken "
+                   "from them, rests on that copy: say so with what you report from it. null: not known how many. A file without "
+                   "second_fat is no proof that the first FAT is right (cdexp_run_analysis kind check-volume compares the two)")
+
+
+def _second_fat(told: dict[str, str]) -> dict[str, Any]:
+    """{"second_fat": {links_from_second, links}} from a FAT file's download headers; {} where cdexp sent none."""
+    value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-second-fat")
+    if value is None:
+        return {}
+    match = RECOVERY_VALUE.fullmatch(value) if isinstance(value, str) else None
+    used, links = (int(match[1]), int(match[2])) if match else (None, None)
+    if match and not 0 < used <= links:
+        used = links = None
+    return {"second_fat": {"links_from_second": used, "links": links}}
 
 
 def _download_kind(told: dict[str, str], short: bool = False, link_cut: bool = False) -> dict[str, Any]:
@@ -10058,6 +10081,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
                                   left_key: rest}
         if any("recovery" in item for item in items):
             result["recovery_note"] = RECOVERY_NOTE  # once, for every item with one
+        if any("second_fat" in item for item in items):
+            result["second_fat_note"] = SECOND_FAT_NOTE
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
         if timed_out is not None:
@@ -10166,7 +10191,7 @@ async def cdexp_read_files(
                 item["truncated_by"] = "max_bytes_each"
             if kinds:
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
-            item.update(_recovery(told))
+            item.update({**_recovery(told), **_second_fat(told)})
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             item.update(_cut_fields(cut, note=False))
             # Cut to its share rather than left out: the start is what a batch is for.
@@ -10350,7 +10375,7 @@ async def cdexp_file_types(
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
             entry.update(linked)
             entry.update(_cut_fields(cut, note=False))
-            entry.update(_recovery(told))  # a deleted file's type can be a later file's, as its bytes can
+            entry.update({**_recovery(told), **_second_fat(told)})  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
         except ToolError as exc:
@@ -10975,6 +11000,8 @@ async def cdexp_search_file(
         result.update(linked, link_note=LINK_OWN_NOTE.format(what=LINK_OWN_WHAT["search"]))
     if recovery := _recovery(told):
         result.update(recovery, recovery_note=RECOVERY_NOTE)
+    if second := _second_fat(told):
+        result.update(second, second_fat_note=SECOND_FAT_NOTE)
     result.update(_cut_fields(more, note=stopped != CUT_SHORT))
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
         result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
@@ -12241,6 +12268,7 @@ async def cdexp_search_files(
     # passed stops the run there; that file is not counted, and is read again from next_offset.
     watch = _Watch(disk, deadline)
     recovers = await _declared(RECOVERY_FEATURE)
+    seconds = await _declared(SECOND_FAT_FEATURE)
 
     def result(stop: str | None) -> dict[str, Any]:
         """The result so far, with its notes as they would read if the run stopped for `stop`."""
@@ -12274,6 +12302,8 @@ async def cdexp_search_files(
             notes.append(SEARCHED_ZEROS_FILES_NOTE)
         if any("recovery" in f for f in files):
             notes.append(RECOVERY_NOTE)
+        if any("second_fat" in f for f in files):
+            notes.append(SECOND_FAT_NOTE)
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
@@ -12338,14 +12368,14 @@ async def cdexp_search_files(
             if row.get("ref") is not None:
                 body["ref"] = row["ref"]  # the entry find listed, not another that shares its path
             cap, room = min(scan_max_bytes, left), min(max_matches, max_total_matches - total_matches)
-            told: dict[str, str] = {}  # asked for a deleted file only: a live one has no recovery
+            told: dict[str, str] = {}  # a deleted file's recovery, or that a live one was read through the second FAT
             try:
                 # Backlog item 42: a file cut off after bytes is read on from the cut until the run's own time is up
                 # (retry_by); cdexp itself gone or waiting still stops the run, as before.
                 read, reached_end, why, matches, more = await _search_stream(
                     disk, volume, body, patterns, context, room, cap, watch=watch, retry_by=deadline,
                     raise_codes=FATAL | {SOURCE_WAITING}, flow_by=deadline,
-                    **({"told": told} if recovers and row.get("deleted") else {}))
+                    **({"told": told} if (recovers if row.get("deleted") else seconds) else {}))
             except _StallStop:
                 stopped, next_offset = "max_seconds", index
                 break
@@ -12385,7 +12415,7 @@ async def cdexp_search_files(
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 if matches or why:
                     item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
-                                  **_recovery(told), **_cut_fields(more, note=False), "matches": matches}, files
+                                  **_recovery(told), **_second_fat(told), **_cut_fields(more, note=False), "matches": matches}, files
                     if why == "read_error":  # cdexp's code only: its message can name the source
                         item["read_error"] = (more["read_error"] if re.fullmatch(r"[a-z_]{1,32}",
                                                                                  str(more.get("read_error")))
@@ -12674,13 +12704,15 @@ async def cdexp_hash_files(
     deadline = time.monotonic() + max_seconds
     timed_out = False
     recovers = await _declared(RECOVERY_FEATURE)
+    seconds = await _declared(SECOND_FAT_FEATURE)
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
         placeholder = {"path": path, "bytes": 0, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64,
                        **({"crc32": "0" * 8} if crc32 else {})}
         if items and _size({"_untrusted": UNTRUSTED, "items": [*items, placeholder], "next_index": 0,
                             "not_hashed": paths[len(items) + 1:], "note": "x" * 200, "stopped": "max_seconds",
-                            **({"recovery_note": RECOVERY_NOTE} if recovers else {})}) \
+                            **({"recovery_note": RECOVERY_NOTE} if recovers else {}),
+                            **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {})}) \
                 > PAGE_BUDGET:
             break
         left = deadline - time.monotonic()
@@ -12728,7 +12760,7 @@ async def cdexp_hash_files(
                 raise cut["error"]
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
-                                    **_link_fields(entry, "hash"), **_recovery(told),
+                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told),
                                     **({"data_is": "only_zeros" if size else "empty"} if zeros else {})}
             if crc32:
                 item["crc32"] = f"{crc:08x}"
