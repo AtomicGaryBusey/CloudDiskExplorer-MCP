@@ -6470,3 +6470,8 @@ export roots) brought up to date.
   instead ("recoverable", over another file's content). Matched by first words only. Tests:
   tests/test_zgx_1223_adopt3.py, one over cdexp's own rows from its kernel-ext4-reused image; all fail without the
   change.
+- **What check-disk could not read is said first (cdexp 96954937 and aeb3928c, feature check-disk-not-readable; ZGX,
+  2026-12-23):** `disk_not_read` ({regions, bytes, in_a_volume, incomplete}: numbers and true only, from the summary's keys) leads
+  the finished job and its pages, and is a flag in cdexp_flagged. "unexplained: 0" had stood alone in the summary's middle.
+  A summary text of another form gives regions null, not nothing. Tested on a real cdexp 7b51b379 with a qcow2 whose table
+  entry for one cluster is damaged.

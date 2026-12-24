@@ -4677,6 +4677,32 @@ VIDEOS_NOT_READ_NOTE = ("videos_not_read counts video files in formats exif does
                         "cdexp's first note names them (deleted ones marked); cdexp_file_types and cdexp_read_bytes "
                         "read their headers")
 VIDEOS_TOP = ("videos_not_read", "videos_not_read_note")
+# cdexp 96954937 and aeb3928c (feature check-disk-not-readable): what check-disk could not read, by its summary's keys.
+DISK_NOT_READ_NOTE = ("disk_not_read: check-disk could not read all of this disk, so what it does not list there is not known to "
+                      "be absent, and \"unexplained: 0\" is no answer for it. regions and bytes: places outside the partitions, "
+                      "each a row whose what starts \"not readable\" (nonzero null: not counted, never zero; a where on "
+                      "nonzero leaves these rows out). in_a_volume: a place at the start of the disk or of a volume was not "
+                      "read, so a partition table, or that volume's backup boot sector, may go unnamed. incomplete: a part of "
+                      "the image is missing, so the disk is longer than what was looked at. The summary gives cdexp's words "
+                      "for each. Say so in a report that rests on this")
+DISK_NOT_READ_TOP = ("disk_not_read", "disk_not_read_note")
+_DISK_NOT_READ = re.compile(r"([0-9]{1,15}) region\(s\), ([0-9]{1,20}) bytes")
+
+
+def _disk_not_read(summary: Any) -> dict[str, Any]:
+    """{regions, bytes, in_a_volume, incomplete} of a finished check-disk's summary, numbers and true only; {} where all
+    was read. A "not readable" in another form is regions null: said, with the numbers not known."""
+    if not isinstance(summary, dict):
+        return {}
+    out: dict[str, Any] = {}
+    if text := summary.get("not readable"):
+        found = _DISK_NOT_READ.match(text) if isinstance(text, str) else None
+        out.update(regions=int(found[1]) if found else None, bytes=int(found[2]) if found else None)
+    if summary.get("not readable in a volume"):
+        out["in_a_volume"] = True
+    if summary.get("incomplete"):
+        out["incomplete"] = True
+    return out
 # Backlog item 65 (cdexp f84b8b8, feature udf-history-unread-bytes): a udf-history row's unread_bytes counts the bytes of
 # its runs in sectors the disk image says its acquisition could not read (EWF's error2, AFF, AFF4). The image holds
 # zeros there, so such a row's contents and sha256 are of those zeros, whatever runs_complete says: never the file's.
@@ -4822,6 +4848,8 @@ def _unread_other(analysis: Any, summary: Any, job: Any = None, forte_read: bool
         return {**_stores_note(analysis, summary, job), **clients}
     if analysis == "exif" and isinstance(summary, dict) and _count(summary.get("videos_not_read")):
         return {"videos_not_read": summary["videos_not_read"], "videos_not_read_note": VIDEOS_NOT_READ_NOTE}
+    if analysis == "check-disk" and (unread := _disk_not_read(summary)):
+        return {"disk_not_read": unread, "disk_not_read_note": DISK_NOT_READ_NOTE}
     if _count(_summary_unread(analysis, summary)):
         return {"unread_bytes_rows": summary["rows_with_unread_bytes"], "unread_bytes_note": UNREAD_BYTES_NOTE}
     return {}
@@ -20258,7 +20286,7 @@ async def cdexp_run_analysis(
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP
                + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
-               + CLIENTS_TOP + VIDEOS_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
+               + CLIENTS_TOP + VIDEOS_TOP + DISK_NOT_READ_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if top and isinstance(job, dict):  # round r1217, item 1: once, at the top, never again inside the job
             job = {k: v for k, v in job.items() if k not in top}
@@ -20364,7 +20392,7 @@ async def cdexp_run_analysis(
         # had come after options_read_as).
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
                                         *PATHS_MISSING_TOP, *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
-                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
+                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *DISK_NOT_READ_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
@@ -24762,6 +24790,7 @@ FLAG_NOTES = {
     "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
+    "disk_not_read": DISK_NOT_READ_NOTE,
     "unread_bytes_rows": UNREAD_BYTES_NOTE,  # backlog item 65
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
     "concurrent_jobs": CONCURRENT_NOTE,  # backlog item 52
@@ -24847,6 +24876,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       **({"by": out["clients_not_read_by"]} if out.get("clients_not_read_by") else {})})
     if _count(out.get("videos_not_read")):  # cdexp adoptions (2026-11-04), item 5
         flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
+    if isinstance(out.get("disk_not_read"), dict):
+        flags.append({"flag": "disk_not_read", **out["disk_not_read"]})
     if _count(out.get("unread_bytes_rows")):  # backlog item 65 (cdexp f84b8b8)
         flags.append({"flag": "unread_bytes_rows", "count": out["unread_bytes_rows"]})
     elif _count(out.get("unread_bytes_rows_at_least")):  # backlog item 73: counted over the rows read
@@ -30720,3 +30751,11 @@ _help_more("owner", (
     "its number [N], and later rows say \"(same as [N] above: ...)\": summary.notes on the job's first "
     "page has each [N] whole too. A note's \"shared: this byte is in the data of more than one live entry\" names "
     "them: names of one file (hard links), clones that share blocks, or cross-linked files, and it does not say which."))
+
+# -- cdexp's batch of 2026-12-23 (to 7b51b379): damaged images and cut archives, ZGX -----------------------------------
+_help_more("check-disk", (
+    "With check-disk-not-readable (cdexp 7b51b379+), a place that cannot be read (a damaged or missing part of the image) is a "
+    "row of its own: what starts \"not readable: \" with the reason, finding true, nonzero null (not counted; never zero), and "
+    "the rest of the disk is checked. summary[\"not readable\"] counts those places, \"not readable in a volume\" says that a "
+    "volume's first sector or sector 0 was not read, and \"incomplete\" that a part of a split image is missing. An older "
+    "cdexp stopped with an error at the first such place, so its error said nothing of the rest of the disk."))
