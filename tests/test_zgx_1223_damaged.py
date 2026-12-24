@@ -139,7 +139,8 @@ async def test_a_read_says_that_the_file_is_cut_short(call, cut_tar):
         all_ = await call("cdexp_read_file", path="/log.txt", offset=offset, max_bytes=100000, **cut_tar)
         assert all_["bytes"] == HERE - offset and all_["cut_at"] == HERE and all_["truncated"] is None
         assert (all_["partial"], all_["read_error"], all_["partial_note"]) == (True, "cut_short", srv.CUT_SHORT_PARTIAL)
-        assert "read_retries" not in all_ and "read_error_message" not in all_
+        # One read again at most: the reset that ends such a download can discard bytes not read yet (2026-12-24)
+        assert all_.get("read_retries", 1) == 1 and "read_error_message" not in all_
     whole = await call("cdexp_read_file", path="/a.txt", **cut_tar)
     assert whole["truncated"] is False and "cut_short" not in whole
 

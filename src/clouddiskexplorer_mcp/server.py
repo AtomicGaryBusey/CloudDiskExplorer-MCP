@@ -4141,7 +4141,8 @@ XFS_SLACK_RECOVERY_NOTE = ("xfs_slack_rows counts the deleted entries on this pa
                            "high ones) and offset_in_directory its place in the folder's directory data; carved says "
                            "what is known. ref and size are null: cdexp opens no free XFS inode as a file, and the "
                            "path is in no index, so cdexp_stat or cdexp_read_file of one answers not found, which does "
-                           "not mean the name was never there. Their times, where given, are the free inode's, as the "
+                           "not mean the name was never there. Their times, where given (in "
+                           "xfs_recovery's inode_fields, or on the entry with an older cdexp), are the free inode's, as the "
                            "last file to hold its number left them, so they may be another file's. cdexp_run_analysis "
                            "kind xfs-deleted lists the free inodes that keep their extents, with names, and reads such "
                            "an inode's old blocks while they are free: look for the row's inode there")

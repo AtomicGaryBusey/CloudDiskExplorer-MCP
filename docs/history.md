@@ -6662,3 +6662,8 @@ export roots) brought up to date.
   from there, for that volume's own label and by cdexp's whole sentence alone. Tests: tests/test_1224_replayed.py; 6 mutants, all caught. Not done:
   cdexp_volume_info of such a view gives cdexp's internal error (4c15fc47 and 43e68b59; reported to its session). README: the options that read on a cut list
   (section, group_offset, runs_offset, text_offset and the registry's) are named under Tools.
+- **cdexp f92685b1 (2026-12-24): nothing here had to change but one note.** XFS deleted names give their inode's times in xfs_recovery.inode_fields
+  (slack-inode-fields), and the note on such rows says so; ext's were handled already. A LUKS2 volume opened by its second header, and the boot sector copy's
+  note first among a volume's problems, come through as cdexp gives them. 18 test files that touch these: 2,822 passed. One full run on the commit
+  before failed in tests/test_zgx_1223_damaged.py: the reset that ends a cut-short download took a part of its bytes, they were read again, and read_retries
+  said so, rightly; the test allowed no read again. It allows one now; the bytes, cut_at and the words are still compared exactly.

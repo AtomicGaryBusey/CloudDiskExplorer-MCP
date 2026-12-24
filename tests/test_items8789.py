@@ -516,6 +516,11 @@ async def test_xfs_slack_rows_and_their_404_through_cdexp(call, added, tmp_path)
     path = "/leaf/leaf-entry-number-17.txt"
     inode = gone[path]["xfs_recovery"]["inode"]
     assert isinstance(inode, int) and inode > 0 and gone[path]["ref"] is None
+    # Where the note says that the inode's times are: apart from the name with slack-inode-fields (cdexp f92685b1)
+    apart = "slack-inode-fields" in (await srv._features() or [])
+    dated = [e for e in gone.values() if (e["xfs_recovery"].get("inode_fields") if apart else e).get("modified" if apart else "mtime")]
+    assert dated and "inode_fields" in srv.XFS_SLACK_RECOVERY_NOTE
+    assert not apart or not any(e.get("mtime") for e in gone.values())
     with pytest.raises(ToolFailed) as failed:
         await call("cdexp_stat", disk="xfsslack", volume="0", path=path)
     assert srv.SLACK_404_NOTE + srv.SLACK_404_INODE.format(inode=inode) in str(failed.value)
