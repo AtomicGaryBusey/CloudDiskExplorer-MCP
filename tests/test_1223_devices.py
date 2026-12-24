@@ -1,0 +1,103 @@
+"""cdexp's batch of 2026-12-23 (29c45212 to a0f3432f): USB devices tied to their mounts, what a user opened, browsers."""
+from __future__ import annotations
+
+import json
+import subprocess
+import tarfile
+
+import pytest
+
+import clouddiskexplorer_mcp.server as srv
+from conftest import CDEXP, CDEXP_PYTHON, FIXTURES
+from test_r1216 import NEW, _runs, _usb
+from test_round26 import _job
+from test_tools import ToolFailed
+
+FILEZILLA = "Users/x/AppData/Roaming/FileZilla"
+TOR = "Users/x/Desktop/Tor Browser/Browser/TorBrowser/Data/Browser/profile.default"
+# Built by cdexp's own test helpers, with its Python: this project never imports cdexp.
+MAKE = """
+import pathlib, sqlite3, struct, sys
+sys.path[:0] = [sys.argv[2], sys.argv[2] + "/.."]
+import hivewriter as hw, test_browsers as tb, test_explorermru as te, test_filezilla as tf
+top = pathlib.Path(sys.argv[1])
+def put(path, data=b""):
+    where = top / path
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.write_bytes(data)
+    return where
+put("Users/x/NTUSER.DAT", te._docs_hive(te.LISTS))
+put("FILEZILLA/filezilla.xml", tf.SETTINGS)
+put("FILEZILLA/queue.sqlite3", tf._queue(top, "plans.zip").read_bytes())
+(top / "q.sqlite3").unlink()
+put("TOR/prefs.js")
+tb.make_firefox(put("TOR/places.sqlite"))
+chrome = put("Users/x/AppData/Local/Google/Chrome/User Data/Default/History")
+chrome.unlink()
+tb.make_chrome(chrome)
+con = sqlite3.connect(chrome)
+con.execute("INSERT INTO urls VALUES (9,'https://ad.doubleclick.net/x','',1,0,?,0)", (tb.WEBKIT,))
+con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (9,9,?,0,1)", (tb.WEBKIT,))
+con.commit(); con.close()
+system = hw.Key("SYSTEM")
+system.key("Select").value("Current", hw.REG_DWORD, 1)
+stor = system.key("ControlSet001").key("Enum").key("USBSTOR")
+for model in ("A", "B"):
+    stor.key(f"Disk&Ven_V&Prod_{model}&Rev_1").key("SAME123&0")
+device = "_??_USBSTOR#Disk&Ven_V&Prod_%s&Rev_1#SAME123&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+mounted = system.key("MountedDevices")
+mounted.value("\\\\DosDevices\\\\E:", hw.REG_BINARY, (device % "B").encode("utf-16-le"))
+mounted.value("\\\\DosDevices\\\\F:", hw.REG_BINARY, (device % "C").encode("utf-16-le"))
+put("Windows/System32/config/SYSTEM", hw.hive(system))
+""".replace("FILEZILLA", FILEZILLA).replace("TOR/", TOR + "/")
+
+
+@pytest.fixture(scope="module")
+def disk(cdexp_env, tmp_path_factory) -> str:
+    work = tmp_path_factory.mktemp("devices")
+    (work / "tree").mkdir()
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", MAKE, str(work / "tree"), str(FIXTURES.parent)], check=True,
+                   capture_output=True)
+    with tarfile.open(work / "devices.tar", "w") as tar:
+        for top in sorted((work / "tree").iterdir()):
+            tar.add(top, arcname=top.name)
+    subprocess.run([str(CDEXP), "add", "devices", str(work / "devices.tar")], env=cdexp_env, check=True,
+                   capture_output=True)
+    yield "devices"
+    subprocess.run([str(CDEXP), "remove", "devices"], env=cdexp_env, capture_output=True)
+
+
+async def _ready(call, disk: str) -> str:
+    """The disk's one volume, indexed; skipped on a cdexp from before this batch."""
+    if "explorer-used-estimate" not in (await srv._features() or []):
+        pytest.skip("this cdexp is from before 3093ff64")
+    volume = (await call("cdexp_disk_info", disk=disk))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk=disk, volume=volume, wait_seconds=60)
+    return volume
+
+
+async def _rows(call, disk: str, kind: str, options: dict | None = None, **page) -> dict:
+    volume = await _ready(call, disk)
+    job = await call("cdexp_run_analysis", disk=disk, volume=volume, kind=kind, options=options or {}, wait_seconds=60)
+    return await call("cdexp_job_results", job_id=job["job"]["id"], **page)
+
+
+# -- cdexp_usb ---------------------------------------------------------------------------------------------------------
+
+async def test_the_examined_disks_own_volume_is_no_unpaired_usb_volume(call, monkeypatch):
+    own = {"label": "SYS", "volume_serial": "1", "unpaired": "volume 0 of the disk examined has this serial"}
+    _usb(monkeypatch, [{**own, "this_disk_volume": "0"}], [])
+    out = await call("cdexp_usb", disk="ntfs", volume="0")
+    assert not {"unpaired_volumes", "unpaired_note"} & set(out) and not srv._unpaired_seen
+    _usb(monkeypatch, [{**own, "this_disk_volume": "0"}, {**own, "this_disk_volume": None}, own], [])
+    assert (await call("cdexp_usb", disk="ntfs", volume="0"))["unpaired_volumes"] == 2  # null, or an older cdexp
+
+
+async def test_two_devices_of_one_serial_are_told_apart(call, disk):
+    volume = await _ready(call, disk)
+    (found,) = (await call("cdexp_usb", disk=disk, volume=volume))["found"]
+    by = {m["drive_letter"]: m for m in found["mounted"]}
+    assert by["E:"]["device_key"].endswith("Prod_B&Rev_1\\SAME123&0") and by["E:"]["tied_by"].startswith("recorded")
+    assert by["F:"]["device_key"] is None and len(by["F:"]["device_candidates"]) == 2
+    for name in ("tied_by", "this_disk_volume", "device_key", "device_candidates"):
+        assert name in srv.cdexp_usb.__doc__ and name in by["F:"]

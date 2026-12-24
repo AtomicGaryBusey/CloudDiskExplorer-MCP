@@ -14008,7 +14008,10 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     portable_devices (959f94f+: MTP phones and cameras, which have no USBSTOR key, and volumes' shown names) and
     mount_points (which user's Explorer mounted which volume or share); with usb-mount-paired-by a volume's
     mount_paired_by says how it was paired with a device, a label pairing not proven. Windows 7 records no
-    last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. Times are ns
+    last arrival or removal. A volume serial or a disk signature ties a stick to an image of it. With usb-tied-by
+    (cdexp 3093ff64+) tied_by says how a mounted value was tied to its device, recorded or not proven;
+    this_disk_volume marks a value or volume as the examined disk's own, not a USB device's. With usb-shared-serial
+    device_key names the device: null with device_candidates means several share the serial. Times are ns
     since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index.
     With cdexp 4f9ee45a+, on Windows XP, setupapi.log is read where there is no setupapi.dev.log (setupapi_log
     names it; setupapi_unfinished_local: an install not shown to have finished); the notes give its limits."""
@@ -14016,8 +14019,9 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
 
     def before_trim(whole: dict[str, Any]) -> None:  # hunt 3, item 4: of the whole answer, not of the page
         nonlocal unpaired
+        # cdexp 3c9c1f82 (usb-tied-by): a volume of the examined disk itself (this_disk_volume) has no USB device to find.
         unpaired = sum(1 for f in whole.get("found", []) if isinstance(f, dict) for v in f.get("volume_names") or []
-                       if isinstance(v, dict) and v.get("unpaired"))
+                       if isinstance(v, dict) and v.get("unpaired") and v.get("this_disk_volume") is None)
         if _size(whole) > PAGE_BUDGET - 2000:
             _newest_first(whole)
 
