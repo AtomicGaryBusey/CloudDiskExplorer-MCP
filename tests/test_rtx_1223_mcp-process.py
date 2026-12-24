@@ -121,6 +121,18 @@ def test_a_start_given_up_leaves_no_cdexp_behind(tmp_path, monkeypatch):
     assert _comes(tmp_path / "ended")
 
 
+@pytest.mark.parametrize("first", ["running", "gone"])
+def test_the_stop_reaches_a_cdexp_behind_a_wrapper(tmp_path, first):
+    """The signals ended the wrapper, and cdexp stayed until this process did: so too where the wrapper had gone before."""
+    server = process.CdexpServer(executable=_stand_in(tmp_path), watch_parent=True)
+    server.connection()
+    if first == "gone":
+        server._proc.kill()
+        server._proc.wait()
+    server.stop()
+    assert _comes(tmp_path / "ended")
+
+
 # -- stopped for good -------------------------------------------------------------------------------------------------
 
 async def test_a_poll_during_the_stop_does_not_start_cdexp_again(tmp_path, monkeypatch):

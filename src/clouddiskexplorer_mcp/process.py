@@ -196,8 +196,20 @@ class CdexpServer:
 
 
 def _end(proc: subprocess.Popen[str] | None) -> None:
-    if proc is None or proc.poll() is not None:
+    if proc is None:
         return
+    try:
+        _signalled(proc)
+    finally:
+        # Behind a wrapper script the signals end the wrapper alone, and cdexp waited on for its stdin to close: until this
+        # process ended (seen on macOS, 2026-12-23). After them, so that a cdexp started directly has one stop, not two.
+        try:
+            _close_stdin(proc)
+        except (ValueError, OSError):
+            pass
+
+
+def _signalled(proc: subprocess.Popen[str]) -> None:
     # SIGINT first: cdexp catches KeyboardInterrupt, and its finally block closes the disks, ends the
     # analyses and removes their result files. SIGTERM would skip that. Windows has no SIGINT for a child
     # (Popen.send_signal takes only SIGTERM and the console events, and raises ValueError otherwise), so

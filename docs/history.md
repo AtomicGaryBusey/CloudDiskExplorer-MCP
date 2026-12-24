@@ -6331,3 +6331,7 @@ export roots) brought up to date.
   first, so its identity is known by then (seen on a real cdexp with an analysis). RTX's open point too: the nine places that tagged a job's number with
   the generation asked for again use `_tagged`, the generation in the number itself, so a mark cannot land on a job of the next
   cdexp gui. Two tests, 10 mutants, all killed.
+- **`stop()` reaches a cdexp behind a wrapper script on macOS and Linux (2026-12-23; found by RTX's tests on their first run here):** the
+  signals ended the wrapper alone, and cdexp, waiting on its stdin (--exit-on-stdin-eof), stayed until the MCP server's own process
+  ended. Windows closed the pipe already. `_end` now closes it on every system, after the signals, also where the wrapper had gone
+  before. Mutation: without the close a test fails; the look at whether the process had gone was dead code, and was removed.
