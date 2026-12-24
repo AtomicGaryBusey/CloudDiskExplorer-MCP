@@ -108,6 +108,8 @@ Rows compared before pairing (4c15fc47 against 2108a855, command lines on two ca
 Deployed on this Mac (10:06 PST): both tags good; both lock files unchanged; this session's own server stopped, others on this Mac still ran the old pair and
 change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp 2108a855 (dirty false) and
 mcp_server {tag mcp-stable-20261224b, commit 7018831, dirty false}, carving off, no export root. To go back: mcp-stable-20261224 with stable-20261224.
+Windows 11 x64 (the laptop, same day): both tags good; both lock files unchanged; its session's server, the only one, stopped first; both trees clean;
+doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, dirty false; an export of an ext4 fixture's /etc/passwd verified, 1 of 1.
 
 ### mcp-stable-20261224: aad2d21 (named 2026-12-24, tag object 3513c331)
 
