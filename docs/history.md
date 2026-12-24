@@ -6585,3 +6585,12 @@ export roots) brought up to date.
   ext4) and on clean ones. 24 mutants, all caught, one after it got a case. Not done: a session that goes straight to cdexp_ls or cdexp_find on a volume
   indexed before gets no warning until one of the first four was called; cdexp_flagged has no line of it; cdexp gives an index's first 20 problems
   with the journal's last, so cdexp_disk_info alone can miss it on a volume with 20 others (cdexp_index_volume and cdexp_triage do not).
+- **browser-history on cdexp ccaf5a1c: one search is one row (feature browser-searches, cdexp 322ec93b; 2026-12-23).** The suite against that cdexp
+  had 4 failures, each from a change of cdexp's. (1, 2) A search's visits (same terms, engine and profile, each within 30 minutes of the one before)
+  are one row now, with times_seen, search_url_count and search_copies. search_urls lists each visit as before: offered, refused without the feature
+  and with search_once, and it covers a run without it, not the other way. A page that asks for search_terms gets times_seen and last_time
+  (COLUMNS_WITH), so that a search row is not counted as one visit; search_once_call leaves search_urls out, which cdexp refuses beside it. Row
+  counts of an older cdexp's runs do not compare with these. (3) ext-deleted gives no sha256 for a file whose blocks another file had since: it was
+  the other file's hash; only a test expected it. (4) A test of misread registry text now declares its features: this cdexp reads the text right. 7
+  mutants, all caught, one after a test got an assertion. The commit named in help is the merge that descends from the stable cdexp, as the help's
+  own test needs. Not done: sqlite's note is not yet brought with its row's cells.

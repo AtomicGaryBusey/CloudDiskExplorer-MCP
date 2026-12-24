@@ -1,6 +1,7 @@
 """cdexp's batch of 2026-12-23 (29c45212 to a0f3432f): USB devices tied to their mounts, what a user opened, browsers."""
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import tarfile
@@ -138,6 +139,34 @@ async def test_no_ad_hosts_is_sent_where_declared_and_refused_without(call, monk
         await call("cdexp_run_analysis", **run, options={"no_ad_hosts": "yes"})
 
 
+async def test_search_urls_is_sent_where_declared_and_refused_without_or_with_search_once(call, monkeypatch):
+    run = {"disk": "meta", "volume": "0", "kind": "browser-history"}
+    declared = [*NEW, "browser-history", "browser-searches", srv.SEARCH_ONCE_FEATURE]
+    started = _runs(monkeypatch, 1 << 30, declared)
+    await call("cdexp_run_analysis", **run, options={"search_urls": True})
+    assert started == [{"search_urls": True}]
+    with pytest.raises(ToolFailed, match="give one"):
+        await call("cdexp_run_analysis", **run, options={"search_urls": True, "search_once": True})
+    with pytest.raises(ToolFailed, match="search_urls: true or false"):
+        await call("cdexp_run_analysis", **run, options={"search_urls": "yes"})
+    assert len(started) == 1
+    _runs(monkeypatch, 1 << 30, [*NEW, "browser-history"])
+    with pytest.raises(ToolFailed, match="browser-searches"):
+        await call("cdexp_run_analysis", **run, options={"search_urls": True})
+
+
+async def test_a_run_of_every_visit_covers_one_of_searches_not_the_other_way(monkeypatch):
+    plain = {"disk": "pc", "volume": "2", "kind": "browser-history"}
+    assert srv._covered(plain, [("pc", "2", "browser-history", {"search_urls": True})])
+    assert not srv._covered({**plain, "options": {"search_urls": True}}, [("pc", "2", "browser-history", {})])
+    assert "search_urls" not in srv._capped_note("browser-history")  # it leaves nothing out
+    monkeypatch.setattr(srv, "_declared", lambda feature: asyncio.sleep(0, True))
+    srv._remember_run("1-1", "pc", "2", "browser-history", {"search_urls": True, "path": "/Users"})
+    rows = [{"search_terms": "qzxv"}, {"search_terms": "QZXV"}]
+    out = await srv._search_once_call("1-1", rows, {"search_terms"})
+    assert out["search_once_call"]["arguments"]["options"] == {"path": "/Users", "search_once": True}  # cdexp takes not both
+
+
 def test_a_run_without_ad_hosts_says_what_it_left_out():
     offer = {"disk": "pc", "volume": "2", "kind": "browser-history"}
     ran = ("pc", "2", "browser-history", {"no_ad_hosts": True})
@@ -162,6 +191,7 @@ async def test_ad_hosts_left_out_are_counted_and_tor_is_named(call, disk):
     ("explorer", "used_estimate", ["used_basis"]), ("explorer", "used_not_before", ["used_basis"]),
     ("explorer", "used_not_after", ["used_basis"]),
     ("explorer", "key_written", ["position", "used_estimate", "used_basis"]),
+    ("browser-history", "search_terms", ["times_seen", "last_time"]),
     ("exif", "copied", ["copied_basis"]), ("launched", "prefetch_first", ["note"]),
 ])
 async def test_a_derived_column_brings_what_it_rests_on(call, monkeypatch, kind, asked, added):

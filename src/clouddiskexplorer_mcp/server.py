@@ -221,7 +221,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected",
                        "ranges"}),
     "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once",
-                                  "no_ad_hosts"}),
+                                  "no_ad_hosts", "search_urls"}),
     "lnk": frozenset({"path", "all", "clock_corrected"}),
     "jumplists": frozenset({"path", "clock_corrected"}),
     "shellbags": frozenset({"path", "clock_corrected"}),
@@ -6777,6 +6777,8 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     "check_times": frozenset({"clock-changes"}),  # answers beside the same rows
     # cdexp f144a2aa: visits_once leaves out only same_as copies, each of a row it keeps
     "visits_once": frozenset({"browser-history"}),
+    # cdexp 322ec93b: every visit of a search listed, where a run without it gives them as one row
+    "search_urls": frozenset({"browser-history"}),
     # Round r1214, item 5 (USB r2: diff 1-3 not superseded by 1-4, the same sides with older_first): a diff's
     # older_first swaps its sides and the labels name them, the same rows either way.
     "older_first": frozenset({"diff"}), "label_a": frozenset({"diff"}), "label_b": frozenset({"diff"}),
@@ -16717,7 +16719,8 @@ async def _search_once_call(job_id: Any, shown: list[Any], known: set[Any]) -> d
     if run is not None and run[2] == "browser-history" and await _declared(SEARCH_ONCE_FEATURE):
         out.update(search_once_call={"tool": "cdexp_run_analysis", "arguments": {
                        "disk": run[0], "volume": run[1], "kind": "browser-history",
-                       "options": {**options, "search_once": True}}},
+                       "options": {**{k: v for k, v in options.items() if k != "search_urls"},  # cdexp takes not both
+                                   "search_once": True}}},
                    search_once_note=SEARCH_ONCE_NOTE.format(n=repeats))
     return out
 
@@ -16755,6 +16758,8 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
                  # cdexp 540c4863, declared in 3093ff64
                  ("browser-history", "no_ad_hosts"): ("browser-no-ad-hosts", "3093ff64"),
+                 # cdexp 322ec93b: a search's visits are one row unless asked for; before it, one each always
+                 ("browser-history", "search_urls"): ("browser-searches", "322ec93b"),
                  ("diff", "atime"): ("diff-atime", "98ff64ab"),
                  ("diff", "hash_estimate"): (DIFF_ESTIMATE_FEATURE, "164023eb"),  # an older cdexp compares, unhashed
                  ("clock-changes", "check_times"): ("clock-changes-check-times", "3b549474"),
@@ -16862,6 +16867,9 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         if not isinstance(listed, list) or not 1 <= len(listed) <= 1000 or not all(
                 isinstance(u, int) and not isinstance(u, bool) and 0 <= u < 2 ** 32 for u in listed):
             raise _option_error("ext-deleted uid: a user ID (0 to 4294967295) or a list of 1 to 1000", uids)
+    if kind == "browser-history" and options.get("search_urls") is True and options.get("search_once") is True:
+        raise ToolError("browser-history search_urls lists every visit of a search, and search_once gives one row for the "
+                        "terms: give one")
     if kind == "journal" and options.get("clock_corrected") is True and (options.get("summary") or options.get("lifecycles")):
         raise ToolError("journal clock_corrected corrects each record's time: not with summary or lifecycles. Run it on the "
                         "records, with the same name, ref or under")
@@ -16894,7 +16902,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "check-archive": frozenset({"all"}), "fat-orphans": frozenset({"hash"}), "udf-history": frozenset({"hash"}),
     "owner": frozenset({"disk_offset", "cluster"}), "recycle-bin": frozenset({"contents_info"}),
     "evtx": frozenset({"free", "clock_corrected", "ranges"}), "check-image": frozenset({"resume"}),
-    "browser-history": frozenset({"search_once", "visits_once", "clock_corrected", "no_ad_hosts"}),
+    "browser-history": frozenset({"search_once", "visits_once", "clock_corrected", "no_ad_hosts", "search_urls"}),
     "lnk": frozenset({"all", "clock_corrected"}),
     "prefetch": frozenset({"files", "list", "run_counts", "clock_corrected"}), "logins": frozenset({"remote"}),
     "mail": frozenset({"bodies"}), "ext-deleted": frozenset({"hash", "earlier_files"}),
@@ -22131,7 +22139,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
                  "used_not_after": ("used_basis",), "key_written": ("position", "used_estimate", "used_basis")},
     # Backlog item 54 (cdexp 13cc012): a search row whose URL keeps the search run in its fragment says so in state,
     # naming both searches; a URL shown without state (or cut) read as a wrong pairing.
-    "browser-history": {"url": ("state",)},
+    # cdexp 322ec93b (browser-searches): a search row stands for times_seen visits, so a page without it miscounts
+    "browser-history": {"url": ("state",), "search_terms": ("times_seen", "last_time")},
     # Round r1205, item 16: two runs never saw gps_edit_signs (signs that a GPS position was edited) beside the position.
     "exif": {"latitude": ("gps_edit_signs",), "longitude": ("gps_edit_signs",),
              "copied": ("copied_basis",)},  # cdexp 98a3f066: that a file is a copy is told by its times, not recorded
@@ -22201,7 +22210,8 @@ COLUMNS_ADDED_NOTES = {
     "browser-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "state says how to read a row's URL and time: a search kept in the URL's fragment (#q=, the "
                         "search actually run) after an earlier one in its query string, a search row whose URL row is "
-                        "gone or another search's, a freed history record, local time with no zone"),
+                        "gone or another search's, a freed history record, local time with no zone. A search row can stand for "
+                        "more than one visit: times_seen says how many (empty: not merged), last_time the last"),
     "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
                  "words searched for, the document or command named; user and key say whose hive and which list "
@@ -29621,6 +29631,8 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "contents_info", "search_once",
                            # cdexp f144a2aa: copies of rows it keeps, counted in its note
                            "visits_once",
+                           # cdexp 322ec93b: more rows, one for each visit of a search
+                           "search_urls",
                            # cdexp f5510c3e: diff's atime lists more rows (accessed-only changes), never fewer
                            "atime",
                            # systemd-journal: a column more
@@ -31103,3 +31115,9 @@ for _kind, _state in (("xfs-log", "\"committed; in the active log: replayed on t
         f"For a volume with journal_warning (not unmounted cleanly): rows whose state has {_state} are changes Linux would "
         "make at its next mount, which the listing lacks. A file only they name existed; none of them naming a file is no "
         "proof that it did not."))
+_help_more("browser-history", (  # cdexp 322ec93b
+    "With browser-searches (cdexp 322ec93b+) one search is one row without any option: the same terms (any case), engine "
+    "and browser profile, each visit within 30 minutes of the one before. The row has its first time; times_seen counts "
+    "its visits, search_url_count its URLs, search_copies Internet Explorer's copies of them, last_time is the last. So "
+    "count searches by rows, page loads by times_seen, and do not compare row counts with a run of an older cdexp. "
+    "search_urls: bool (refused without that feature; not with search_once): one row per visit of a search's URL, as before."))

@@ -80,7 +80,8 @@ def test_cdexps_own_rows_are_told(tmp_path, cdexp_env):
                           capture_output=True, timeout=300, check=True)
     rows = list(csv.DictReader(io.StringIO(done.stdout[done.stdout.index("inode,"):])))
     other = [r for r in rows if srv._other_data(r) == "overwritten"]
-    assert other and any(r["sha256"] for r in other) and any(r["data_runs"] for r in other)
+    assert other and any(r["data_runs"] for r in other)
+    # cdexp a5077c8c gave a hash with such rows, of another file's data; since 767c7023 it gives none
 
 
 async def test_a_match_on_other_data_or_zeros_is_not_the_same_file(call, monkeypatch):

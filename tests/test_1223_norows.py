@@ -312,6 +312,7 @@ async def test_only_jobs_that_read_the_registry_are_looked_at(call, monkeypatch,
 
 
 async def test_a_started_jobs_kind_decides(call, monkeypatch):
+    _declares(monkeypatch)  # a cdexp with registry-text-utf16 reads such text right
     for kind, noted in (("execution", True), ("sqlite", False)):
         out = await srv._registry_text_checked({"job": {"analysis": kind, "x": [GARBLED]}})
         assert ("registry_text_garbled" in out) is noted

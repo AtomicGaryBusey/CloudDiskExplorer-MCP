@@ -31,6 +31,7 @@ LEFT_OUT: dict[tuple[str, str], str | None] = {}
 # Offered options only a cdexp with this commit reads.
 OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "resume")}
 OFFERED_SINCE["browser-history", "no_ad_hosts"] = "3093ff64"
+OFFERED_SINCE["browser-history", "search_urls"] = "322ec93b"
 CLOCK_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
@@ -57,6 +58,8 @@ NEWER_FEATURES.update({
 })
 NEWER_FEATURES.update({(kind, "registry-clock-corrected"): "f4384b0b" for kind in CLOCK_KINDS})
 NEWER_FEATURES["diff", "diff-hash-estimate"] = "164023eb"
+NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
+NEWER_NAMES.update({("browser-history", name): "322ec93b" for name in ("search_urls", "search_url_count", "search_copies")})
 # Offered and not named by its kind's help or HELP_MORE.
 UNNAMED: dict[str, set[str]] = {}
 # Hyphenated words in parentheses that are not features.

@@ -124,7 +124,7 @@ files the other does not. A coming cdexp names such volumes (features journal-no
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 69edfc6, cdexp pinned at a5077c8c, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,077 passed, 0 failed, 75 skipped (exit 0) | 6 min 36 s (the longest part) |
 | Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user, CPython 3.13.14; both trees clean before and after; a new basetemp) | 1 | 10,046 passed, 0 failed, 106 skipped (all Windows by design), exit 0 | 17 min 8 s |
-| Windows 11 ARM64 | 2 | to come (RTX ran the whole suite at a later commit with this cdexp: 10,089 passed, 1 failed, 64 skipped; the failure is the test corrected in this build) | |
+| Windows 11 ARM64 (RTX) | 2 | 10,049 passed, 0 failed, 103 skipped | 28 min |
 | Linux ARM64 (ZGX; inside a 16 GB memory limit) | 2 | 10,071 passed, 0 failed, 81 skipped (all for another platform) | 12 min |
 
 Rows compared before pairing (cdexp 29c45212, tested here at 887b85f, against a5077c8c, on one Windows 10 case of round r1225-1): 18 command
@@ -151,6 +151,10 @@ next tool call, with no /mcp. Rollback: mcp-stable-20261223 with stable-20261223
 Deployed: Linux ARM64 (ZGX, reported by its session): tag verified with the release key; server_info gives both commits, neither dirty; an index
 and an export of the ext4 fixture, 2 of 2 verified, SHA-256 and SHA-384 as before, folders 0700 and files 0600; the registration unchanged.
 Rollback: mcp-stable-20261223 with stable-20261223b.
+
+Deployed: Windows 11 ARM64 (RTX, reported by its session): both tags' signatures and object IDs checked; server_info gives both commits, the tag,
+and dirty false; an index built, and one file exported and verified with the expected SHA-256. Rollback: mcp-stable-20261223 with
+stable-20261223b. All four machines have this pair.
 
 ### mcp-stable-20261223: c002e50 (named 2026-12-23, tag object 9614c91f)
 
