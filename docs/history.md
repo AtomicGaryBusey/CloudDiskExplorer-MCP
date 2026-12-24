@@ -6723,4 +6723,6 @@ export roots) brought up to date.
   download or max_seconds fails the call and leaves the part-written file named in the log. The log has the job's options where this server started it. cdexp puts ' before a
   cell a spreadsheet would run as a formula (csv_note). Saving is not reading: the job stays in cdexp_flagged's unread list. The injection score counts the tool as a write.
   Tests: tests/test_1224_export_results.py, and the folder check in tests/test_zgx_1223_folders.py; 20 mutants, all caught after two got a case (the third is the folder check's).
-  Not done: json and bodyfile; a pointer to the tool from a long result's page.
+  Not done: json and bodyfile.
+- **A long result's first page names cdexp_export_results (2026-12-24).** save_all_note, once: more rows than one page can take (5,000), a csv, an export root set, and
+  no where or distinct (those look for something). 6 mutants, all caught. cdexp_job_results' description names the tool too. The server's instructions have no room (3,895 of 3,896).

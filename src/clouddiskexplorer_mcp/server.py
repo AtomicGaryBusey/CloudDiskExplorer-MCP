@@ -21782,6 +21782,19 @@ RESULTS_SCRUBBED_NOTE = ("text that this server hides (a secret in use, or in a 
 RESULTS_SCRUB_FAILED = "the check for text that must not be shown failed, so the rest was not written"
 
 
+SAVE_ALL_NOTE = ("to hand over every row, cdexp_export_results with this job_id saves them as one CSV file in the export folder; to "
+                 "look for something, where or distinct here reads fewer")
+
+
+def _save_all(kind: Any, total: Any) -> dict[str, str]:
+    """save_all_note, on the first page of a job with more rows than one page can take (RESULT_MAX): only where a person
+    has set an export root, and for a kind with a csv."""
+    if not os.environ.get(export.ROOT_ENV, "").strip() or "csv" not in RESULT_FORMATS.get(str(kind), []) \
+            or (_count(total) or 0) <= RESULT_MAX:
+        return {}
+    return {"save_all_note": SAVE_ALL_NOTE}
+
+
 class _CsvRows:
     """Counts the lines of a CSV given in pieces: line ends outside quotes (a doubled quote changes nothing)."""
 
@@ -28301,7 +28314,8 @@ async def cdexp_job_results(
     job's rows and pages the matching ones: matched counts them, rows_read says how many rows were read, and
     capped is true when the job has more rows than were read (timed_out too when matching took over 60 s);
     next_rows_from then says where the next call's rows_from goes on.
-    distinct reads rows the same way and counts each value of one column instead of listing rows."""
+    distinct reads rows the same way and counts each value of one column instead of listing rows.
+    All rows as one CSV file: cdexp_export_results."""
     # Round r1113, item 6: the arguments as given, for next_page (where and columns are rewritten below).
     asked = {"where": json.loads(json.dumps(where, default=str)) if where else None,
              "columns": list(columns) if columns else None, "rows_as": rows_as,
@@ -28881,6 +28895,8 @@ async def cdexp_job_results(
         summary = _deleted_again_cut(summary, offset)
         extra.update(again)
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
+    if not offset and not scan:
+        extra.update(_save_all(page.get("analysis"), total))
     summary, journal_files = _journal_files_cut(page.get("analysis"), summary, offset)
     extra.update(journal_files)
     page = {**page, "summary": summary}

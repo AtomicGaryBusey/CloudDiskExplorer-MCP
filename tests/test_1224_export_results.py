@@ -230,3 +230,24 @@ def test_the_rows_are_counted_however_they_come(rows, end, size):
         counter.feed(data[i:i + size])
     assert counter.rows() == len(rows)
     assert srv._CsvRows().rows() == 0
+
+
+async def test_a_long_results_first_page_names_the_tool_where_export_is_on(call, indexed_ntfs, root, monkeypatch):
+    job = (await _job(call, indexed_ntfs))["id"]
+    page = await call("cdexp_job_results", job_id=job)
+    total = page["total"]
+    assert total > 1 and "save_all_note" not in page
+    monkeypatch.setattr(srv, "RESULT_MAX", total)
+    assert "save_all_note" not in await call("cdexp_job_results", job_id=job, limit=1)  # one page can take them all
+    monkeypatch.setattr(srv, "RESULT_MAX", total - 1)
+    assert (await call("cdexp_job_results", job_id=job, limit=1))["save_all_note"] == srv.SAVE_ALL_NOTE
+    for other in ({"offset": 1}, {"where": {"path": {"exists": True}}}, {"count_only": True}):
+        page = await call("cdexp_job_results", job_id=job, limit=1, **other)
+        assert "save_all_note" not in page and "save_all_note" not in page.get("notes_given_on_job", []), other
+    monkeypatch.delenv(export.ROOT_ENV)
+    assert "save_all_note" not in await call("cdexp_job_results", job_id=job, limit=1)
+
+
+def test_a_kind_with_no_csv_is_not_offered_it(root):
+    assert srv._save_all("journal", srv.RESULT_MAX + 1) and not srv._save_all("check-volume", srv.RESULT_MAX + 1)
+    assert not srv._save_all("journal", None) and not srv._save_all(None, srv.RESULT_MAX + 1)
