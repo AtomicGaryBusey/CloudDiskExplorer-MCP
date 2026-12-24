@@ -26,7 +26,7 @@ def test_a_row_says_whether_its_copy_is_whole(notes, cut):
 def test_whole_copies_give_no_count():
     assert srv._cut_copies([{"path": "/a"}]) == {}
     assert srv._cut_copies([{"path": "/a"}, {"path": "/b", "cut_short": True}]) == {
-        "cut_short": 1, "cut_short_note": srv.CUT_SHORT_NOTE}
+        "cut_short": 1, "cut_short_note": srv.EXPORT_CUT_NOTE}
 
 
 async def test_an_export_says_which_copies_are_not_whole(call, cdexp_env, tmp_path, monkeypatch):
@@ -50,7 +50,7 @@ async def test_an_export_says_which_copies_are_not_whole(call, cdexp_env, tmp_pa
                      wait_seconds=60)
     result = (out if "export" in out else await call("cdexp_job_status", job_id=out["job"]["id"], wait_seconds=60))["export"]
     assert result["files"] == 2 and result["verified"] == 2, result
-    assert result["cut_short"] == 1 and result["cut_short_note"] == srv.CUT_SHORT_NOTE
+    assert result["cut_short"] == 1 and result["cut_short_note"] == srv.EXPORT_CUT_NOTE
     assert {f["path"]: f.get("cut_short") for f in result["exported"]} == {"/whole.txt": None, "/last.txt": True}
     log = [json.loads(line) for line in open(result["provenance_logs"][0], encoding="utf-8")]
     files = {r["source"]["path"]: r for r in log if r["record"] == "file"}

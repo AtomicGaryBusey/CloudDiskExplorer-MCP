@@ -165,9 +165,176 @@ async def test_a_default_page_shows_the_corrected_times_asked_for(call, monkeypa
     assert ("other" in out["rows"][0]) is (kind not in srv.COLUMNS_DEFAULT)
 
 
-def test_the_clock_jobs_note_names_every_kind():
-    for word in (*srv.CLOCK_KINDS, "registry-clock-corrected"):
+def test_the_clock_jobs_note_names_every_kind_and_tool():
+    for word in (*srv.CLOCK_KINDS, *srv.CLOCK_TOOLS.values(), "registry-clock-corrected"):
         assert word in srv.CLOCK_WINDOWS_NOTE
+
+
+# -- registry-clock-corrected: usb, accounts, network and system ------------------------------------------------------
+
+TOOLS = {"cdexp_usb": "usb", "cdexp_accounts": "accounts", "cdexp_network": "network", "cdexp_system": "system"}
+
+
+def _routes(monkeypatch, found, lacking=(), affected=()):
+    """The four routes answering `found`, and the parameters each was asked with."""
+    asked = []
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] in TOOLS.values():
+            asked.append((segments[-1], params))
+            return {"volume": "2", "found": [dict(f) for f in found]}, {}
+        return await real(*segments, params=params)
+
+    class _All(list):
+        def __contains__(self, feature):
+            return feature not in lacking
+
+    async def features():
+        return _All(["any"])
+
+    async def generation():
+        return 1
+
+    async def nothing(*_a, **_kw):
+        return {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv, "_offer_on", nothing)
+    monkeypatch.setattr(srv, "_clock_affected", dict.fromkeys(affected))
+    return asked
+
+
+def _time(verdict, note="a note", **more):
+    return {"time": T, "fields": ["written"], "verdict": verdict, "corrected": None, "estimated": None, "note": note, **more}
+
+
+def _finding(*times, **more):
+    return {"location": "system", "clock_times": list(times), "clock_notes": ["said of all"], **more}
+
+
+@pytest.mark.parametrize("tool, route", TOOLS.items())
+async def test_each_tool_asks_for_its_times_judged_only_when_told_to(call, monkeypatch, tool, route):
+    asked = _routes(monkeypatch, [_finding(_time("corrected", corrected=E))])
+    out = await call(tool, disk="pc", volume="2", clock_corrected=True)
+    assert asked[0] == (route, {"clock_corrected": "1"})
+    assert out["found"][0]["clock_times"] == [
+        {"time": T, "fields": ["written"], "verdict": "corrected", "corrected": E, "note": "a note"}]
+    assert out["clock_notes"] == ["said of all"] and out["clock_times_note"] == srv.CLOCK_TIMES_NOTE
+    asked = _routes(monkeypatch, [{"location": "system"}])
+    out = await call(tool, disk="pc", volume="2")
+    assert asked[0] == (route, None) and "clock_times_note" not in out and "clock_times_call" not in out
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+async def test_an_older_cdexp_is_not_asked_and_the_call_refused(call, monkeypatch, tool):
+    asked = _routes(monkeypatch, [], lacking=("registry-clock-corrected",))
+    with pytest.raises(ToolFailed, match="registry-clock-corrected"):
+        await call(tool, disk="pc", volume="2", clock_corrected=True)
+    assert asked == []
+
+
+async def test_cdexp_takes_the_parameter_on_the_four_routes(call, indexed_ntfs):
+    for tool in TOOLS:
+        out = await call(tool, disk=indexed_ntfs, volume="0", clock_corrected=True)
+        assert out["clock_times_note"] == srv.CLOCK_TIMES_NOTE
+
+
+async def test_the_judged_times_are_read_strictly_and_the_surest_come_first(call, monkeypatch):
+    many = [f"users[{i}].last_logon" for i in range(6)]
+    _routes(monkeypatch, [_finding(
+        _time("not_known", note="b"), _time("made_up", note="c", estimated=E), "text", _time("estimated", estimated=E),
+        _time("after_correction", estimated=E, corrected=E), _time("corrected", corrected=E, estimated=E, fields=many))])
+    times = (await call("cdexp_usb", disk="pc", volume="2", clock_corrected=True))["found"][0]["clock_times"]
+    assert [t["verdict"] for t in times] == ["corrected", "estimated", "not_known", "not_checked", "not_checked",
+                                             "after_correction"]
+    assert times[0]["fields"] == many[:4] and times[0]["fields_more"] == 2 and "estimated" not in times[0]
+    assert times[1]["estimated"] == E and "corrected" not in times[1] and "fields_more" not in times[1]
+    assert all("corrected" not in t and "estimated" not in t for t in times[2:])
+
+
+async def test_the_judged_times_come_in_one_order(call, monkeypatch):
+    order = ["corrected", "ambiguous", "slow", "inferred", "measured", "estimated", "not_known", "not_checked",
+             "after_correction"]
+    _routes(monkeypatch, [_finding(*[_time(verdict) for verdict in sorted(order)])])
+    out = await call("cdexp_usb", disk="pc", volume="2", clock_corrected=True)
+    assert [t["verdict"] for t in out["found"][0]["clock_times"]] == order
+
+
+async def test_a_note_is_given_once_and_the_others_name_its_place(call, monkeypatch):
+    _routes(monkeypatch, [_finding(*[_time("not_known", note=n) for n in ("x", "y", "x")], _time("not_known", note=None),
+                                   _time("not_known", note=None)),
+                          _finding(_time("not_known", note="x"))])
+    out = await call("cdexp_usb", disk="pc", volume="2", clock_corrected=True)
+    first = out["found"][0]["clock_times"]
+    assert [(t.get("note"), t.get("note_of")) for t in first] == [("x", None), ("y", None), (None, 0), (None, None), (None, None)]
+    assert out["found"][1]["clock_times"][0]["note"] == "x" and out["clock_notes"] == ["said of all"]
+
+
+def test_a_finding_with_no_judged_times_is_given_as_it_is():
+    data = {"found": [{"error": "unread", "clock_notes": "x"}, "text"]}
+    srv._clock_times(data)
+    srv._clock_notes_once(data)
+    assert data == {"found": [{"error": "unread"}, "text"], "clock_times_note": srv.CLOCK_TIMES_NOTE}
+
+
+async def test_the_judged_times_give_way_to_what_a_tool_adds_after_them(call, monkeypatch):
+    async def more(*_a):
+        return {"added": "x" * 9000}
+
+    times = [_time("not_known", note=f"{i} " + "n" * 500) for i in range(400)]
+    monkeypatch.setattr(srv, "_system_shadows", more)
+    monkeypatch.setattr(srv, "_address_events", more)
+    for tool in ("cdexp_system", "cdexp_network"):
+        _routes(monkeypatch, [_finding(*times, adapters=[{"addresses": ["10.0.0.5"]}])])
+        out = await call(tool, disk="pc", volume="2", clock_corrected=True)
+        assert srv._size(out) <= srv.PAGE_BUDGET and len(out["added"]) == 9000
+        assert out["found"][0]["clock_times_total"] == 400 and len(out["found"][0]["clock_times"]) > 10
+
+
+async def test_cdexps_words_on_a_time_are_scrubbed(call, monkeypatch):
+    real = srv._scrub
+    monkeypatch.setattr(srv, "_scrub", lambda text: real(text).replace("secret", "[hidden]"))
+    _routes(monkeypatch, [{**_finding(_time("corrected", note="secret", corrected="secret", fields=["secret"])),
+                           "clock_notes": ["secret"]}])
+    out = await call("cdexp_usb", disk="pc", volume="2", clock_corrected=True)
+    assert "secret" not in str(out) and str(out).count("[hidden]") == 4
+
+
+async def test_a_long_list_of_judged_times_is_cut_to_the_page_with_its_count(call, monkeypatch):
+    times = [_time("not_known", note=f"{i} " + "n" * 500, fields=[f"devices[{i}].installed"]) for i in range(400)]
+    for tool in TOOLS:
+        _routes(monkeypatch, [_finding(*times)])
+        out = await call(tool, disk="pc", volume="2", clock_corrected=True)
+        assert srv._size(out) <= srv.PAGE_BUDGET and "oversized" not in out["found"][0]
+        assert out["found"][0]["clock_times_total"] == 400 and 10 < len(out["found"][0]["clock_times"]) < 400
+
+
+async def test_accounts_reads_on_the_judged_times_a_page_cut(call, monkeypatch):
+    times = [_time("not_known", note=f"{i} " + "n" * 500) for i in range(200)]
+    asked = _routes(monkeypatch, [_finding(*times, users=[{"name": "u"}])])
+    out = await call("cdexp_accounts", disk="pc", volume="2", clock_corrected=True)
+    shown = len(out["found"][0]["clock_times"])
+    assert out["rest_calls"] == [{"tool": "cdexp_accounts", "arguments": {
+        "disk": "pc", "volume": "2", "section": "clock_times", "offset": shown}}]
+    rest = await call("cdexp_accounts", **out["rest_calls"][0]["arguments"])
+    assert asked[-1] == ("accounts", {"clock_corrected": "1"}) and "users" not in rest["found"][0]
+    assert rest["found"][0]["clock_times"][0]["note"].startswith(f"{shown} ")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+async def test_a_volume_whose_clock_was_changed_is_given_the_same_call_with_it(call, monkeypatch, tool):
+    _routes(monkeypatch, [{"location": "system"}], affected=[(1, "pc", "2")])
+    out = await call(tool, disk="pc", volume="2")
+    assert out["clock_times_call"] == {"tool": tool, "arguments": {"disk": "pc", "volume": "2", "clock_corrected": True}}
+    _routes(monkeypatch, [{"location": "system"}], affected=[(1, "pc", "3")])
+    assert "clock_times_call" not in await call(tool, disk="pc", volume="2")
+    _routes(monkeypatch, [], affected=[(1, "pc", "2")])
+    assert "clock_times_call" not in await call(tool, disk="pc", volume="2")
+    _routes(monkeypatch, [{"location": "system"}], affected=[(1, "pc", "2")], lacking=("registry-clock-corrected",))
+    assert "clock_times_call" not in await call(tool, disk="pc", volume="2")
 
 
 # -- diff-hash-estimate -----------------------------------------------------------------------------------------------
@@ -359,3 +526,25 @@ def test_the_diffs_help_names_the_estimates_columns():
     for word in ("diff-hash-estimate", "where", "max_size", "files_a", "bytes_a", "files_b", "bytes_b", "possible_files",
                  "possible_bytes"):
         assert word in text and (f'"{word}"' in conftest.cdexp_ops_text() or "-" in word)
+
+
+async def test_usb_judged_times_keep_naming_their_entries_when_the_lists_are_put_newest_first(call, monkeypatch):
+    base = 1_700_000_000_000_000_000
+    devices = [{"serial": f"S{i}", "key_written": str(base + i), "pad": "x" * 600} for i in range(100)]
+    times = [_time("corrected", corrected=E, note=f"of S{i}", fields=[f"devices[{i}].key_written", "devices[x].key_written"])
+             for i in (0, 98, 99)]
+    _routes(monkeypatch, [_finding(*times, devices=devices)])
+    out = await call("cdexp_usb", disk="pc", volume="2", clock_corrected=True)
+    found = out["found"][0]
+    assert out["order_note"] == srv.USB_ORDER_NOTE and found["devices"][0]["serial"] == "S99"
+    named = {t["note"]: t["fields"] for t in found["clock_times"]}
+    assert named == {"of S0": ["devices[99].key_written", "devices[x].key_written"],
+                     "of S98": ["devices[1].key_written", "devices[x].key_written"],
+                     "of S99": ["devices[0].key_written", "devices[x].key_written"]}
+
+
+async def test_system_judges_the_whole_answer_and_never_one_section(call, monkeypatch):
+    asked = _routes(monkeypatch, [_finding(_time("corrected", corrected=E))])
+    with pytest.raises(ToolFailed, match="leave section out"):
+        await call("cdexp_system", disk="pc", volume="2", section="programs", clock_corrected=True)
+    assert asked == []

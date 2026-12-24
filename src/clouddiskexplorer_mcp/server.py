@@ -4771,7 +4771,8 @@ EXT_OTHER_DATA_NOTE = ("overwritten_rows counts this job's rows whose recovery s
                        "file_type are of what is there now, in whole or in part another file's: never report that "
                        "content, hash or type as the deleted file's, and an export or a hash of those runs is not of it")
 EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows whose recovery says only zeros: all of the data reads as "
-                  "zeros (discarded by TRIM, never written, or really zeros). The content was not recovered: the sha256 "
+                  "zeros (discarded by TRIM, never written, filled with zeros when used again, or the file held zeros). "
+                  "The content was not recovered: the sha256 "
                   "is that of zeros of that size, the same for every such file, and matches nothing by itself")
 EXT_OTHER_SHOWN_NOTE = ("overwritten_shown lists the rows on this page (their places on it, from 0) whose data_runs, "
                         "sha256 and file_type are of other data written since, not the deleted file's")
@@ -10382,7 +10383,7 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
                 if not again and (not got or exc.code not in codes):
                     raise
                 last = exc
-                if again and not since and cut.get("said") and CUT_SHORT_MARK.search(exc.message):
+                if cut.get("said") and CUT_SHORT_MARK.search(exc.message):  # only a read again is answered so
                     # Not a read that failed: the file's bytes end here, and the one read again only showed it.
                     cut["retries"] -= 1
                     cut["error"] = CdexpApiError(0, CUT_SHORT, cut["said"])
@@ -13653,13 +13654,92 @@ def _lighter_programs(data: dict[str, Any], budget: int) -> None:
         data["program_commands_note"] = PROGRAM_COMMANDS_NOTE
 
 
+# cdexp f4384b0b (registry-clock-corrected): usb, accounts, network and system judge each time of a finding by the rules of
+# clock-changes' check_times. Each finding's clock_times is a list beside the recorded times, which stay as they are. Its notes
+# are long and mostly the same: each is given once, on the first entry that has it.
+ClockCorrected = Annotated[bool, Field(description=(
+    "Windows on NTFS (cdexp f4384b0b+, refused without it): each finding also gets clock_times, its times judged against the "
+    "clock changes Windows logged, with the corrected or estimated time. The first such call on a volume reads its event "
+    "logs, which can take a minute or more"))]
+CLOCK_TIMES_FIELDS = 4  # places of one time named; fields_more counts the others
+CLOCK_TIMES_ORDER = ("corrected", "ambiguous", "slow", "inferred", "measured", "estimated", "not_known", "not_checked",
+                     "after_correction")  # a list cut to fit a page keeps its start
+CLOCK_TIMES_NOTE = ("clock_times: each finding's recorded times that the clock changes Windows logged say something of, once "
+                    "each, with fields (where it is; a list's places count from its first item, 0). The recorded times stay as "
+                    "written. Only verdict corrected gives a corrected time to report, beside the recorded one; estimated is "
+                    "an estimate, never a corrected time; after_correction needs no correction, if the change before it "
+                    "set the clock right; the other verdicts leave a time in doubt, as their note says. note_of: the "
+                    "place in this list, from 0, of the entry whose note is this one's too. A time not listed has no wrong "
+                    "clock shown, which is not proof that its clock was right, or was not judged (one kept as text or in "
+                    "local time). Where the list was cut (clock_times_total), clock-changes with check_times judges any "
+                    "other time")
+CLOCK_TOOLS = {"usb": "cdexp_usb", "accounts": "cdexp_accounts", "network": "cdexp_network", "system": "cdexp_system"}
+CLOCK_TIMES_CALL_NOTE = ("clock_times_call: this Windows' clock was changed by a large step (its clock-changes job): this call "
+                         "again, with the times here judged by it (clock_times). Run it before you report times from here")
+
+
+def _clock_times(data: dict[str, Any]) -> None:
+    """Each finding's clock_times read strictly, in CLOCK_TIMES_ORDER, and cdexp's clock_notes (the same on
+    every finding) once."""
+    notes: dict[str, None] = {}
+    for finding in data.get("found") or []:
+        if not isinstance(finding, dict):
+            continue
+        for note in told if isinstance(told := finding.pop("clock_notes", None), list) else []:
+            if isinstance(note, str):
+                notes[_scrub_all(note)[:CLOCK_VERDICT_CHARS]] = None
+        rows = finding.pop("clock_times", None)
+        if not isinstance(rows, list):
+            continue
+        out = []
+        for row in rows:
+            row = row if isinstance(row, dict) else {}
+            verdict = row.get("verdict") if row.get("verdict") in CLOCK_TIMES_ORDER else "not_checked"
+            text = {k: _scrub_all(row[k])[:CLOCK_VERDICT_CHARS] if isinstance(row.get(k), str) else None
+                    for k in ("time", "corrected", "estimated", "note")}
+            fields = [_scrub_all(f) for f in row["fields"] if isinstance(f, str)] if isinstance(row.get("fields"), list) else []
+            out.append({"time": text["time"], "fields": fields[:CLOCK_TIMES_FIELDS],
+                        **({"fields_more": len(fields) - CLOCK_TIMES_FIELDS} if len(fields) > CLOCK_TIMES_FIELDS else {}),
+                        "verdict": verdict,
+                        **({"corrected": text["corrected"]} if verdict == "corrected" else {}),
+                        **({"estimated": text["estimated"]} if verdict in OFFERED_VERDICTS else {}), "note": text["note"]})
+        finding["clock_times"] = sorted(out, key=lambda e: CLOCK_TIMES_ORDER.index(e["verdict"]))  # cdexp's by time
+    data["clock_times_note"] = CLOCK_TIMES_NOTE
+    if notes:
+        data["clock_notes"] = list(notes)
+
+
+def _clock_notes_once(data: dict[str, Any]) -> None:
+    """Each note of a finding's clock_times on the first entry that has it, the others naming its place."""
+    for finding in data.get("found") or []:
+        first: dict[str, int] = {}
+        for at, entry in enumerate(finding.get("clock_times") or [] if isinstance(finding, dict) else []):
+            if entry["note"] is not None and first.setdefault(entry["note"], at) != at:
+                entry["note_of"] = first[entry.pop("note")]
+
+
+async def _clock_times_call(disk: str, volume: str, route: str) -> dict[str, Any]:
+    """The same call with clock_corrected, where a clock-changes job of this server found a large change on the volume."""
+    try:
+        if (await client.generation(), disk, volume) not in _clock_affected or not await _declared(CLOCK_CORRECTED_REG_FEATURE):
+            return {}
+    except Exception:  # noqa: BLE001 - a pointer only
+        return {}
+    return {"clock_times_call": {"tool": CLOCK_TOOLS[route], "arguments": {"disk": disk, "volume": volume,
+                                                                           "clock_corrected": True}},
+            "clock_times_call_note": CLOCK_TIMES_CALL_NOTE}
+
+
 async def _windows_findings(disk: str, volume: str, route: str, times: frozenset[str],
                             lists: tuple[str, ...], since: str = "2f45384",
                             within: dict[str, frozenset[str]] | None = None,
                             oversized: dict[str, str] | None = None,
                             before_trim: Callable[[dict[str, Any]], None] | None = None,
-                            params: dict[str, Any] | None = None) -> dict[str, Any]:
+                            params: dict[str, Any] | None = None, clock: bool = False) -> dict[str, Any]:
     await _require(route, since)
+    if clock:
+        await _require(CLOCK_CORRECTED_REG_FEATURE, "f4384b0b")  # an older cdexp ignores it: times as recorded, nothing said
+        params = {**(params or {}), "clock_corrected": "1"}
     data, _ = await client.get("disks", disk, "volumes", volume, route, params=params)
     found = data.get("found", [])
     scrub = _cell_scrubber(cells=False)  # automated review of 9bf245f (2): these are cdexp's own errors
@@ -13673,8 +13753,15 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
             _utc_times(finding, MACOS_TIMES.get(route, frozenset()))
     if any(f.get("location") in ("older installation", "elsewhere") for f in found):
         data["caution"] = LOCATION_CAUTION
+    if clock:
+        _clock_times(data)
+        lists = (*lists, "clock_times")
+    elif found:
+        data.update(await _clock_times_call(disk, volume, route))
     if before_trim is not None:  # review of the 2026-11-12 backlog work: counts of the whole answer, not of a page
         before_trim(data)
+    if clock:
+        _clock_notes_once(data)
     # Room for _untrusted, and cdexp_network's where_else. In a thread: each halving serialises the whole result.
     doubt = await _unread_doubt(disk, volume, route, found)
     await asyncio.to_thread(_trim_lists, data, lists, PAGE_BUDGET - 2000 - (_size(doubt) if doubt else 0), oversized)
@@ -13683,7 +13770,8 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
 
 # Round r1224, item 9 (Linux r1, r2 item 6: groups cut to 29 of 58, with no way to the rest): a list cut to fit the page
 # is read on with section and offset. deleted_records is macOS's; sudoers_times cdexp d3a9561b's: each sudoers file read.
-AccountsSection = Literal["users", "groups", "notes", "sudoers", "deleted_records", "sudoers_times"]
+# clock_times: the times judged with clock_corrected, which that section implies.
+AccountsSection = Literal["users", "groups", "notes", "sudoers", "deleted_records", "sudoers_times", "clock_times"]
 ACCOUNTS_REST_NOTE = ("rest_calls: this call again for the items each cut list left out (section names the list, offset "
                       "is counted in it; with several findings it is the first not shown in any, so another's items can "
                       "repeat). A page read with section gives that list only, not the finding's others")
@@ -13727,6 +13815,7 @@ async def cdexp_accounts(
                                                                  "list cut to fit a page (rest_calls gives the call)"
                                                      )] = None,
     offset: Annotated[int, Field(ge=0, description="With section: the first item of that list to give")] = 0,
+    clock_corrected: ClockCorrected = False,
 ) -> dict[str, Any]:
     """The local Windows accounts and groups in each SAM hive on this volume (transaction logs replayed),
     the system's own hive first: per user its RID and SID, name, full name, last logon, logon and failed
@@ -13757,7 +13846,8 @@ async def cdexp_accounts(
             _one_section(data, section, offset)
 
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, get_args(AccountsSection),
-                                  oversized={"linux": LINUX_OVERSIZED_NOTE}, before_trim=before_trim)
+                                  oversized={"linux": LINUX_OVERSIZED_NOTE}, before_trim=before_trim,
+                                  clock=clock_corrected or section == "clock_times")
     if rest := _accounts_rest(out, disk, volume, offset):
         out |= {"rest_calls": rest, "rest_calls_note": ACCOUNTS_REST_NOTE}
     found = out.get("found") or []
@@ -13827,6 +13917,7 @@ async def cdexp_system(
                                                                "cut to fit a page (rest_calls gives the call); "
                                                                "programs_* are programs_against's lists")] = None,
     offset: Annotated[int, Field(ge=0, description="With section: the first item of that list to give")] = 0,
+    clock_corrected: ClockCorrected = False,
 ) -> dict[str, Any]:
     """Each Windows installation on this volume, from its SOFTWARE hive and the SYSTEM hive beside it (cdexp
     e1d0b27+): product name, version and build, service pack or display version, edition, registered owner and
@@ -13847,6 +13938,8 @@ async def cdexp_system(
     (logged: syslog's local time, no year) and install_clues (files' own times, which can be set)."""
     if offset and section is None:
         raise ToolError("offset needs section: the list it counts in (programs, profiles, ...)")
+    if clock_corrected and section is not None:
+        raise ToolError("clock_corrected judges the times of the whole answer, not of one section: leave section out")
     if section is not None:
         return await _system_section(disk, volume, section, offset)
 
@@ -13856,7 +13949,7 @@ async def cdexp_system(
 
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
                                    within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED},
-                                   before_trim=before_trim)
+                                   before_trim=before_trim, clock=clock_corrected)
     if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
         # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
         sticky = await _sticky_present(disk, volume)
@@ -13882,7 +13975,7 @@ async def cdexp_system(
         data |= _system_rest(data, disk, volume)
         if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
             _lighter_programs(data, PAGE_BUDGET)
-            await asyncio.to_thread(_trim_lists, data, SYSTEM_TRIMMED, PAGE_BUDGET - SYSTEM_REST_ROOM,
+            await asyncio.to_thread(_trim_lists, data, (*SYSTEM_TRIMMED, "clock_times"), PAGE_BUDGET - SYSTEM_REST_ROOM,
                                     {"linux": SYSTEM_LINUX_OVERSIZED})
             data |= _system_rest(data, disk, volume)
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
@@ -14126,6 +14219,13 @@ USB_ORDER_NOTE = ("order_note: this answer is too long for a page, so each list 
                   "entry's latest time, newest first, and what a cut list (*_total) leaves out is its oldest")
 
 
+def _moved_places(clock_times: Any, name: str, now: dict[str, str | int]) -> None:
+    """clock_times names a time by its place in a list ("devices[3].installed"): the same entry's place once moved."""
+    for judged in clock_times or []:
+        judged["fields"] = [re.sub(rf"^{re.escape(name)}\[([0-9]+)\]", lambda m: f"{name}[{now.get(m[1], m[1])}]", field)
+                            for field in judged["fields"]]
+
+
 def _newest_first(data: dict[str, Any]) -> None:
     """Each finding's timed lists (USB_TIMES), newest first, before a page's cut keeps their start; entries with no time
     last. The sort is stable: cdexp's order where times are equal."""
@@ -14137,7 +14237,10 @@ def _newest_first(data: dict[str, Any]) -> None:
     for finding in data.get("found") or []:
         for name, keys in USB_TIMES.items():
             if isinstance(finding, dict) and isinstance(finding.get(name), list):
-                finding[name].sort(key=lambda entry: -latest(entry, keys))
+                items = finding[name]
+                order = sorted(range(len(items)), key=lambda at: -latest(items[at], keys))
+                finding[name] = [items[at] for at in order]
+                _moved_places(finding.get("clock_times"), name, {str(was): at for at, was in enumerate(order)})
     data["order_note"] = USB_ORDER_NOTE
 
 
@@ -14170,7 +14273,7 @@ UNPAIRED_RUN = ("run cdexp_run_analysis kind lnk (and jumplists) on this volume,
 
 @mcp.tool(annotations=READ)
 @cdexp_errors
-async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
+async def cdexp_usb(disk: Disk, volume: Volume, clock_corrected: ClockCorrected = False) -> dict[str, Any]:
     """The USB storage devices of each Windows installation on this volume (cdexp 40edaca+), from USBSTOR,
     MountedDevices, EMDMgmt, each user's MountPoints2 and setupapi.dev.log: devices (vendor, product, revision,
     serial, friendly name, VID and PID, key_written, installed, first_installed, last_arrival, last_removal;
@@ -14200,7 +14303,7 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
             _newest_first(whole)
 
     data = await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
-                                   within=USB_TIMES, before_trim=before_trim)
+                                   within=USB_TIMES, before_trim=before_trim, clock=clock_corrected)
     # Round r1216, item 11: two runs met a volume with no device paired (unpaired) and no next step. Where a lnk or
     # jumplists job of any options is done on this disk and volume, its rows that cdexp paired with a USB volume
     # (usb_volume, which names the stick by its serial) are one read away; the where names no evidence.
@@ -14224,7 +14327,7 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
 
 @mcp.tool(annotations=READ)
 @cdexp_errors
-async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
+async def cdexp_network(disk: Disk, volume: Volume, clock_corrected: ClockCorrected = False) -> dict[str, Any]:
     """The computer name, domain, network adapters and remembered networks of each Windows installation on
     this volume, from its SYSTEM hive and the SOFTWARE hive beside it. Adapters: connection name,
     description, DHCP or static addresses, gateways, DNS servers, DHCP server, lease times (*_utc), and
@@ -14243,13 +14346,13 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     gives system "macos" (macos-system): names, services, interfaces, leases (start, end) and Wi-Fi networks, times
     also as *_utc. A FileZilla profile gives system "file-transfer": servers, tabs and queue (transfers still waiting); a password only as stored."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
-                                   oversized={"linux": NETWORK_LINUX_OVERSIZED})
+                                   oversized={"linux": NETWORK_LINUX_OVERSIZED}, clock=clock_corrected)
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
     if adapters:
         events = await _address_events(disk, volume)  # before found: agents act on what leads
         if events:
             data = {"_untrusted": data.pop("_untrusted", UNTRUSTED), **events, **data}
-            await asyncio.to_thread(_trim_lists, data, NETWORK_LISTS, PAGE_BUDGET - 2000,
+            await asyncio.to_thread(_trim_lists, data, (*NETWORK_LISTS, "clock_times"), PAGE_BUDGET - 2000,
                                     {"linux": NETWORK_LINUX_OVERSIZED})
     if adapters and not any(a.get("addresses") for a in adapters):
         # Generic on purpose: product names here were one evaluation case's answer route (round 21 review).
@@ -16516,7 +16619,7 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 # text_preview, 1 to 65,536), ext-deleted name (a glob, or a list, against likely_name, names and names_now).
 CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
 CLOCK_CORRECTED_JL_FEATURE = "clock-corrected-journal-lnk"
-CLOCK_CORRECTED_REG_FEATURE = "registry-clock-corrected"  # cdexp f4384b0b
+CLOCK_CORRECTED_REG_FEATURE = "registry-clock-corrected"  # cdexp f4384b0b: these kinds, and the tools of CLOCK_TOOLS
 CLOCK_REGISTRY_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 TEXT_LOGS_ADDRESS_FEATURE = "text-logs-address"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
@@ -20601,20 +20704,20 @@ def _row_recovery(row: dict[str, str]) -> dict[str, Any]:
 
 # cdexp 3dcd0d00 (feature export-cut-short): a member whose archive ends inside it is copied as far as it goes, and its row's
 # notes say so. Read from the row, so that a cdexp that wrote the note before the job counted them is covered too.
-CUT_SHORT_MARK = "CUT SHORT, not the whole file"
-CUT_SHORT_NOTE = ("cut_short: this many copies are not whole files, since the archive that holds them ends inside them: "
+EXPORT_CUT_MARK = "CUT SHORT, not the whole file"
+EXPORT_CUT_NOTE = ("cut_short: this many copies are not whole files, since the archive that holds them ends inside them: "
                   "their size and hashes are of the bytes that are there, so they match no list of the whole files' hashes, and "
                   "verified says only that the copy is what was read. Marked cut_short in exported and in the provenance log")
 
 
 def _row_cut_short(row: dict[str, str]) -> dict[str, bool]:
     """{"cut_short": True} for a manifest row whose copy is not the whole file; {} for the others."""
-    return {"cut_short": True} if any(part.startswith(CUT_SHORT_MARK) for part in (row.get("notes") or "").split("; ")) else {}
+    return {"cut_short": True} if any(part.startswith(EXPORT_CUT_MARK) for part in (row.get("notes") or "").split("; ")) else {}
 
 
 def _cut_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
     cut = sum(1 for f in files if f.get("cut_short"))
-    return {"cut_short": cut, "cut_short_note": CUT_SHORT_NOTE} if cut else {}
+    return {"cut_short": cut, "cut_short_note": EXPORT_CUT_NOTE} if cut else {}
 
 
 def _reused(files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -22881,7 +22984,8 @@ CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per
                       "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, its "
                       "registry-clock-corrected execution, explorer, jumplists, launched, shellbags and tasks, and its "
                       "clock-corrected-journal-lnk journal and lnk, take "
-                      "options clock_corrected: true for each affected time corrected beside it (time_corrected). For any other time "
+                      "options clock_corrected: true for each affected time corrected beside it (time_corrected); so do "
+                      "cdexp_usb, cdexp_accounts, cdexp_network and cdexp_system, as their own argument (clock_times). For any other time "
                       "this Windows wrote that you report (a registry key's, a file's), clock-changes with check_times: "
                       "[times] says whether its clock was wrong (cdexp 3b549474+)")
 
@@ -30679,7 +30783,7 @@ _help_more("ext-deleted", (  # cdexp c95c9273, 17070b73
     "With ext-deleted-overwritten (cdexp c95c9273+), by recovery's first words: \"overwritten:\" no block is in use now, "
     "but some held other data since, so data_runs, sha256 and file_type are of that data, never report them as this "
     "file's; \"an older state of the file:\" the last list of blocks is lost and an earlier version is given (the words "
-    "after \"the older one is\" say what became of its blocks); \"only zeros\": TRIM, never written, or really zeros, "
+    "after \"the older one is\" say what became of its blocks); \"only zeros\": discarded (TRIM), never written, zero-filled when used again, or the file held zeros, "
     "so nothing was recovered (not said with hash: false); \"partly reallocated\" may add that more blocks held other "
     "data since. \"recoverable\" is still not proof: a file made and deleted between two journal commits leaves no "
     "trace of having used a block. Without the feature none of the first three is said, and a \"recoverable\" row's "

@@ -6487,3 +6487,24 @@ export roots) brought up to date.
   with no target has link null instead of no link key. `_link_unread` decides by the kind and the missing target, not by the note's words:
   cdexp gives an empty target and no note where the target's extent lies past the end of the disk (tried on a changed
   copy of its kernel-ext4 fixture). Reading or hashing such a link was an error already.
+- **clock_corrected on cdexp_usb, cdexp_accounts, cdexp_network and cdexp_system (cdexp f4384b0b; same file; 34 mutants, all killed,
+  7 of them after test cases were added or sharpened, and a second sort key that did nothing was removed):**
+  - A parameter of each tool, refused without the feature before anything is asked (an older cdexp ignores it: times as recorded, and
+    nothing said). Each finding gets clock_times beside its recorded times, which stay as they are: the time, where it is (4 places,
+    fields_more counting the others), the verdict read strictly, corrected or estimated only with a verdict that gives one, and the note.
+    A note is given once in a finding, the other entries naming its place (note_of).
+  - The surest come first, as a page keeps a list's start; clock_times_total counts a cut list. cdexp_accounts reads on with section
+    clock_times, which implies the option; the other three point to check_times.
+  - clock_times_call: the same call with it, where a clock-changes job here found a large change on the volume and cdexp has the feature.
+  - Existing answers that may be wrong with a cdexp before b9cc069f: "about N s fast" for a session with no logged correction
+    (clock-changes' sessions, clock_note, time_estimated, check_times' estimated); check_times' not_known for a time after a correction;
+    timeline's names saying a time is most likely right, or nothing, where only an estimate covered it; and a zone of record set while
+    cdexp's gui ran, ignored until it was restarted.
+  - Joined with the day's other work: cdexp_usb puts a long answer's lists newest first, and a judged time names its entry by its place, so
+    those places move with the entries (`_moved_places`); cdexp_system refuses it with section, whose other lists it would not judge.
+- **What cdexp could not read, from the Linux ARM64 session (its two branches, written there and tested here, on macOS alone):** the
+  entries above on ext-deleted's rows, check-disk, cut archives and unread link targets. Joining them showed that two branches had each
+  brought a CUT_SHORT_NOTE and a CUT_SHORT_MARK: the later one silently replaced the other in every result, and tests that compare with the
+  constant still passed. The export's are EXPORT_CUT_* now, and `tests/test_1223_names.py` refuses a top-level name given twice in any
+  module. "only zeros" is said with all its causes, TRIM no longer the leading one (measured on Windows by the x64 session). Not done:
+  match_hashes does not say that a match is on the hash of zeros.
