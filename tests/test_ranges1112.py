@@ -251,3 +251,44 @@ async def test_the_jobs_started_are_remembered_as_this_servers_own(monkeypatch):
 ])
 def test_still_holds(copy, live, holds):
     assert srv._still_holds(copy, live) is holds
+
+
+@pytest.mark.parametrize("dies_before", ["the start", "the wait", "the rows", None])
+async def test_a_job_of_the_next_cdexp_gui_is_never_read_as_this_ones(monkeypatch, dies_before):
+    """RTX, 2026-12-23: cdexp dies between two of the requests, and the next one's job of that number was read."""
+    place = Place(monkeypatch, {"1": COPY})
+    asked, now, get, post = [], {"generation": 1}, srv.client.get, srv.client.post
+
+    async def generation():
+        return now["generation"]
+
+    async def getting(*segments, params=None):
+        what = "the wait" if segments == ("jobs",) else "the rows"
+        if dies_before == what:
+            now["generation"] = 2
+        asked.append(segments)
+        srv.answered_by.set(now["generation"])
+        return await get(*segments, params=params)
+
+    async def posting(*segments, body=None):
+        if dies_before == "the start":
+            now["generation"] = 2
+        srv.answered_by.set(now["generation"])
+        return await post(*segments, body=body)
+
+    async def safe():
+        return False
+
+    monkeypatch.setattr(srv.client, "generation", generation)
+    monkeypatch.setattr(srv.client, "get", getting)
+    monkeypatch.setattr(srv.client, "post", posting)
+    monkeypatch.setattr(srv, "_parse_unsafe", safe)
+    found = await srv._log_ranges("pc", "1")
+    assert len(place.posts) == 1
+    if dies_before in ("the start", "the wait"):
+        assert found is None and not any(s[-1] == "result" for s in asked)
+        assert srv._ranges_jobs == {"2-7" if dies_before == "the start" else "1-7"}
+        if dies_before == "the start":  # nothing waits for it, and nothing is kept under the gone gui's key
+            assert not srv._ranges and not srv._ranges_running
+    else:  # the real client refuses a number of another gui (test_a_job_number_is_never_asked_of_another_cdexp)
+        assert asked[-1][1].generation == 1 and set(found) == {SYSTEM.casefold(), SECURITY.casefold()}

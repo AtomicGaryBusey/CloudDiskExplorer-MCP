@@ -6408,6 +6408,9 @@ export roots) brought up to date.
   chunk's records from the failing one on were not read: cdexp now reads the others, and the note says which cdexp does what (RTX
   asked). evtx's help says that an older cdexp moved a time kept inside an event's data by the examining computer's zone;
   time_created was right. Tested on a real cut tar with a real cdexp; 8 mutants, all killed. Windows 10's event logs, compared
-  (29c45212, 7b51b379): 47,778 distinct records in both; the older gave 96 of them twice. **Not done:** `_start_ranges` can still read a
-  job's number just as cdexp dies (RTX's note; narrow). evtx's notes "its header counts records ..." and "no whole record in bytes ..."
+  (29c45212, 7b51b379): 47,778 distinct records in both; the older gave 96 of them twice. **Not done:** evtx's notes "its header counts records ..." and "no whole record in bytes ..."
   are not counted as a field: cdexp gives them as notes only.
+- **The server's own evtx ranges job is never another cdexp gui's (2026-12-23; the race RTX left open):** a cdexp that died between the
+  start, the look at the job list and the rows had the next one's job of that number read as the logs' ranges, which decide whether a
+  shadow copy's offer is held back. `_start_ranges` and `_log_ranges` now compare the generation that answered, and ask for the rows with
+  the number's own generation. 4 mutants, all killed (one after a case was added).

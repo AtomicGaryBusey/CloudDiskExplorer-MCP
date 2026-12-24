@@ -6177,9 +6177,11 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
     number, deadline = held[1], held[2]
     while True:
         try:
-            jobs, _ = await client.get("jobs")
+            jobs, answering = await _job_list()
         except (CdexpApiError, CdexpStartError):
             return None  # the job may still be read next time
+        if str(answering) != generation:  # cdexp died: a job of that number is another one
+            return None
         job = next((j for j in jobs if isinstance(j, dict) and str(j.get("id")) == number), None) \
             if isinstance(jobs, list) else None
         status = job.get("status") if job else None
@@ -6199,7 +6201,7 @@ async def _log_ranges(disk: Any, volume: Any) -> dict[str, Any] | None:
         _ranges.pop(key, None)
         return None
     try:
-        page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": RESULT_MAX})
+        page, _ = await client.get("jobs", JobNumber(number, int(generation)), "result", params={"offset": 0, "limit": RESULT_MAX})
     except CdexpApiError as exc:
         if exc.code not in RANGES_AGAIN_CODES:
             _keep_ranges(key, None)
@@ -6232,8 +6234,8 @@ async def _start_ranges(generation: str, key: tuple[str, Any, Any], disk: Any, v
         if _parses_active():  # backlog item 56: nor beside another call's route read that parses
             return False
     try:
-        started = await client.post("disks", disk, "volumes", volume, "analysis", "evtx",
-                                    body={"ranges": True, "path": list(RANGES_LOG_PATHS)})
+        started = await _post("disks", disk, "volumes", volume, "analysis", "evtx",
+                              body={"ranges": True, "path": list(RANGES_LOG_PATHS)})
     except CdexpApiError as exc:
         if exc.code not in RANGES_AGAIN_CODES:  # review of the 2026-11-12 work: a retryable answer is asked again
             _keep_ranges(key, None)
@@ -6245,7 +6247,10 @@ async def _start_ranges(generation: str, key: tuple[str, Any, Any], disk: Any, v
     if number is None:
         _keep_ranges(key, None)
         return False
-    _ranges_jobs.add(f"{generation}-{number}")
+    answering = await _answering()
+    _ranges_jobs.add(f"{answering}-{number}")
+    if str(answering) != generation:  # cdexp died since the caller asked: the job is the next one's, asked for by it again
+        return False
     _ranges_running.add(f"{generation}-{number}")  # backlog item 56: route parses wait for it
     # Review of the 2026-11-12 backlog work: RANGES_WAIT_SECONDS is the wait for one job, shared by every decision
     # (a cdexp_flagged call makes one per offer), never each decision's own.
