@@ -528,9 +528,10 @@ _MEMORY_POLL = 0.05  # macOS: seconds between reads of the child's memory (no ke
 
 
 def _footprint(pid: int) -> int:
-    """macOS: a process's phys_footprint (proc_pid_rusage, RUSAGE_INFO_V4; libproc's public API), in bytes. Apple
+    """macOS: the most a process's phys_footprint has been, or is (proc_pid_rusage, RUSAGE_INFO_V4; libproc's public API), in bytes. Apple
     gives an unprivileged process no hard memory cap on its child (RLIMIT_AS and RLIMIT_DATA are refused or not
-    enforced; jetsam limits are private), so this is read and the child killed past MATCH_MEMORY_MAX. Raises OSError."""
+    enforced; jetsam limits are private), so this is read and the child killed past MATCH_MEMORY_MAX. The most it has been, because memory taken
+    and freed between two reads was not seen (2026-12-24: a loaded machine, one run of the tests). Raises OSError."""
     import ctypes
     global _libproc
     if _libproc is None:
@@ -539,7 +540,8 @@ def _footprint(pid: int) -> int:
     buffer = ctypes.create_string_buffer(512)
     if _libproc.proc_pid_rusage(pid, 4, buffer) != 0:
         raise OSError(ctypes.get_errno(), "proc_pid_rusage failed")
-    return struct.unpack_from("<Q", buffer, 72)[0]  # after ri_uuid[16] and seven 64-bit fields
+    # ri_phys_footprint, after ri_uuid[16] and 7 64-bit fields; ri_lifetime_max_phys_footprint, after 28
+    return max(struct.unpack_from("<Q", buffer, at)[0] for at in (72, 240))
 
 
 _libproc: Any = None

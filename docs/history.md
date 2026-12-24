@@ -6693,3 +6693,8 @@ export roots) brought up to date.
 - **cdexp_search_files says it too, once, when a time matches in no file (2026-12-24).** The same log_time_note, where at least one file searched was a text log or
   named .log, and nothing matched anywhere; the words that name text-logs where one of them is a log it reads. A match that did not fit the page still counts
   as found. Tests: tests/test_1223_files.py; 6 mutants, all caught, after three got cases or went with the check that did nothing.
+- **macOS: memory a match process takes and frees between two looks counts too (2026-12-24).** The watch, and the look at each answer, read the child's footprint at
+  that moment. On a loaded machine a child took 40 MiB against a 32 MiB cap and let it go before either looked: test_a_child_growing_past_the_cap_is_ended failed
+  once in a whole run, and not in 40 tries alone. `_footprint` now gives the larger of the footprint now and the most it has been (ri_lifetime_max_phys_footprint,
+  the same call). A child does not take over its parent's peak (looked at with a parent of 1.5 GB). The cap itself is unchanged, and a burst is ended after it
+  happened, not prevented: macOS offers no hard cap. Tests: tests/test_v1_regex_deadline.py (two new); 4 mutants, all caught.

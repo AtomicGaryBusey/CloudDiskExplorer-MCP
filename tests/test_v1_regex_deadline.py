@@ -384,6 +384,43 @@ def test_the_footprint_is_read_where_the_watch_reads_it():
             p.wait()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint watch is macOS's")
+def test_memory_taken_and_freed_before_a_look_is_seen():
+    import subprocess
+    code = ("import mmap,sys,time; h=mmap.mmap(-1,int(sys.argv[1])); h.write(b'x'*len(h)); h.close(); print(1,flush=True); "
+            "time.sleep(30)")
+    procs = [subprocess.Popen([sys.executable, "-I", "-c", code, str(n)], stdout=subprocess.PIPE) for n in (4096, 64 << 20)]
+    try:
+        for p in procs:
+            p.stdout.readline()
+        little, much = (textutil._footprint(p.pid) for p in procs)
+        assert 48 << 20 < much - little < 256 << 20
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the footprint watch is macOS's")
+def test_a_burst_that_no_poll_saw_ends_the_child(monkeypatch):
+    monkeypatch.setattr(textutil, "MATCH_MEMORY_MAX", 32 << 20)
+    monkeypatch.setattr(textutil, "MATCH_MESSAGE_MAX", 128 << 20)
+    monkeypatch.setattr(textutil, "_MEMORY_POLL", 60)
+    real = textutil.MatchProcess._answer
+    m = textutil.MatchProcess([n.pattern for n in textutil.needles("b", ["utf-8"], True, True)], time.monotonic() + 20)
+    try:
+        list(m.finditer(0, b"", 0))
+
+        def late(self):
+            time.sleep(1.0)  # the child is done, and has let the buffer go, long before the look at its answer
+            return real(self)
+        monkeypatch.setattr(textutil.MatchProcess, "_answer", late)
+        with pytest.raises(textutil.MatchFailed, match="memory limit"):
+            list(m.finditer(0, b"a" * (40 << 20), 0))
+    finally:
+        m.close()
+
+
 def test_a_child_growing_past_the_cap_is_ended(monkeypatch):
     # A real allocation past the cap, not one too small to start: a 40 MiB buffer against a 32 MiB cap.
     monkeypatch.setattr(textutil, "MATCH_MEMORY_MAX", 32 << 20)
