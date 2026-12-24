@@ -4875,9 +4875,9 @@ async def test_job_results_where_is_matched_in_a_thread_within_a_time_bound(call
     threads = []
     real = srv._passes
 
-    def passes(cell, test):
+    def passes(cell, test, *scrub):
         threads.append(threading.current_thread() is threading.main_thread())
-        return real(cell, test)
+        return real(cell, test, *scrub)
 
     monkeypatch.setattr(srv, "_passes", passes)
     out = await call("cdexp_job_results", job_id="1-1", where={"kind": "search"}, limit=3)
