@@ -147,8 +147,10 @@ def test_launched_and_jumplists_aliases():
 async def test_a_linux_finding_keeps_its_first_and_last_boots(call, monkeypatch):
     boots = [{"logged": f"Jan  {i} 00:00:00", "kernel": "5.4"} for i in range(76)]
 
-    async def findings(*_a, **_k):
-        return {"_untrusted": srv.UNTRUSTED, "found": [{"system": "linux", "release": "x", "boots": list(boots)}]}
+    async def findings(*_a, before_trim, **_k):  # hunt 3, item 3: cut before the page is
+        data = {"found": [{"system": "linux", "release": "x", "boots": list(boots)}]}
+        before_trim(data)
+        return {"_untrusted": srv.UNTRUSTED, **data}
 
     async def nothing(*_a, **_k):
         return {}

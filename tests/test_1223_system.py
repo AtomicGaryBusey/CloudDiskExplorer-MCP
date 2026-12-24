@@ -439,3 +439,56 @@ async def test_the_calls_for_the_rest_have_room_on_every_full_page(call, monkeyp
         cut += "rest_calls" in out
         assert srv._size(out) <= srv.PAGE_BUDGET, fill
     assert cut
+
+
+# -- item 3: the last boots are the last of all --------------------------------------------------------------------------
+
+@pytest.fixture
+def add(call, cdexp_env):
+    added = []
+
+    async def go(name, path):
+        _add(cdexp_env, name, path)
+        added.append(name)
+        await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=60)
+
+    yield go
+    for name in added:
+        _remove(cdexp_env, name)
+
+
+async def test_the_last_boots_are_the_last_of_all(call, add, tmp_path):
+    from datetime import datetime, timedelta
+    times = [datetime(2020, 1, 1) + timedelta(hours=8 * i) for i in range(300)]
+    log = "".join(f"{t:%b} {t.day:2d} {t:%H:%M:%S} web kernel: [    0.000000] Linux version 4.15.0-{i}-generic (b@l) #1\n"
+                  for i, t in enumerate(times))
+    await add("manyboots", _archive(tmp_path / "l.tar", {
+        "etc/os-release": (b'ID=debian\nPRETTY_NAME="Debian"\n', 1.6e9), "etc/passwd": (b"root:x:0:0:r:/root:/bin/sh\n", 1.6e9),
+        "var/log/kern.log": (log.encode(), datetime(2020, 12, 30).timestamp())}))
+    out = await call("cdexp_system", disk="manyboots", volume="0")
+    finding = next(f for f in out["found"] if f.get("system") == "linux")
+    shown = [b["kernel"] for b in finding["boots"]]
+    assert shown == [f"4.15.0-{i}-generic" for i in (*range(5), *range(285, 300))] and finding["boots_total"] == 300
+    assert "the last 15 of 300" in finding["boots_note"]
+    rest = next(c["arguments"] for c in out["rest_calls"] if c["arguments"]["section"] == "boots")
+    page = await call("cdexp_system", **rest)
+    boots = next(f for f in page["found"] if f.get("system") == "linux")
+    assert boots["boots"][0]["kernel"] == "4.15.0-5-generic" and boots["boots_total"] == 300
+    assert page["rest_calls"][0]["arguments"]["offset"] == 5 + len(boots["boots"])
+
+
+async def test_the_edge_boots_are_never_halved(call, monkeypatch):
+    _compared(monkeypatch, 0, copies=())
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        data, headers = await real(*segments, params=params)
+        if segments[-1] == "system":
+            data["found"] = [{"system": "linux", "boots": [{"logged": str(i), "kernel": "k" * 1500} for i in range(20)],
+                              "kernels": [{"version": "v" * 900} for _ in range(12)]}]
+        return data, headers
+
+    monkeypatch.setattr(srv.client, "get", get)
+    found = (await call("cdexp_system", disk="web", volume="0"))["found"][0]
+    assert [b["logged"] for b in found["boots"]] == [str(i) for i in range(20)] and "boots_note" not in found
+    assert found["kernels_total"] == 12

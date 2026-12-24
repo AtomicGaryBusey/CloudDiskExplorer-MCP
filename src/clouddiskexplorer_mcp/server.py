@@ -13377,8 +13377,8 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
 # the others' are.
 SYSTEM_LISTS = ("programs", "profiles", "os_installs", "kernels", "boots", "install_clues")
 BOOTS_SHOWN, BOOTS_EDGE = 20, 5
-BOOTS_NOTE = ("boots: the first {first} and the last {last} of {total}, in cdexp's order; the others are in the kernel "
-              "logs (cdexp_read_file of /var/log/kern.log, syslog or messages, or text-logs)")
+BOOTS_NOTE = ("boots: the first {first} and the last {last} of {total}, in cdexp's order; rest_calls reads the others, "
+              "and they are in the kernel logs (cdexp_read_file of /var/log/kern.log, syslog or messages, or text-logs)")
 SYSTEM_LINUX_OVERSIZED = ("too large for a page even with its lists and text cut: read /etc/os-release, /etc/hostname, "
                           "/boot and the kernel logs (/var/log/kern.log, syslog, messages) with cdexp_read_file")
 SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "written",
@@ -13387,6 +13387,21 @@ SYSTEM_TIMES = frozenset({"install_date", "install_time", "shutdown_time", "writ
 PROGRAM_TIMES = {"programs": frozenset({"written"}),
                  # cdexp 6e099f9 (system-profiles): ProfileList's key time, LocalProfileLoadTime and its Unload, ns.
                  "profiles": frozenset({"written", "loaded", "unloaded"})}
+
+
+def _edge_boots(data: dict[str, Any]) -> None:
+    """Round r1220, item 12 (Linux r1: 76 boots, 18 KB of the page): the first and the last of a long boots list. Hunt 3,
+    item 3: made before any cut for the page (a halved list's last boots were from the middle, and the newest gone), and
+    boots is then in no trim's lists (SYSTEM_TRIMMED)."""
+    for finding in data.get("found") or []:
+        boots = finding.get("boots") if isinstance(finding, dict) else None
+        if isinstance(boots, list) and len(boots) > BOOTS_SHOWN:
+            finding["boots_total"] = len(boots)
+            finding["boots"] = boots[:BOOTS_EDGE] + boots[-(BOOTS_SHOWN - BOOTS_EDGE):]
+            finding["boots_note"] = BOOTS_NOTE.format(first=BOOTS_EDGE, last=BOOTS_SHOWN - BOOTS_EDGE, total=len(boots))
+
+
+SYSTEM_TRIMMED = tuple(k for k in SYSTEM_LISTS if k != "boots")
 
 
 # Hunt 3, item 2: a list cut to fit the page is read on with section and offset, as cdexp_accounts' are. programs_* are
@@ -13426,9 +13441,14 @@ async def cdexp_system(
         raise ToolError("offset needs section: the list it counts in (programs, profiles, ...)")
     if section is not None:
         return await _system_section(disk, volume, section, offset)
-    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_LISTS, since="e1d0b27",
+
+    def before_trim(whole: dict[str, Any]) -> None:
+        _edge_boots(whole)
+        _lighter_programs(whole, PAGE_BUDGET - 2000)
+
+    data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
                                    within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED},
-                                   before_trim=lambda d: _lighter_programs(d, PAGE_BUDGET - 2000))
+                                   before_trim=before_trim)
     if any(isinstance(f, dict) and not f.get("error") for f in data.get("found") or []):
         # Round 34, item 1: triage's Sticky Notes line was never shown (triage not called); this result always is.
         sticky = await _sticky_present(disk, volume)
@@ -13451,17 +13471,10 @@ async def cdexp_system(
                 _merge_calls(data, await _offer_on(disk, volume, why))
         data.update(await _system_shadows(disk, volume))
         await _system_against(disk, volume, data)
-        for finding in data.get("found") or []:  # round r1220, item 12 (Linux r1: 76 boots, 18 KB of the page)
-            boots = finding.get("boots") if isinstance(finding, dict) else None
-            if isinstance(boots, list) and len(boots) > BOOTS_SHOWN:
-                finding.setdefault("boots_total", len(boots))
-                finding["boots"] = boots[:BOOTS_EDGE] + boots[-(BOOTS_SHOWN - BOOTS_EDGE):]
-                finding["boots_note"] = BOOTS_NOTE.format(first=BOOTS_EDGE, last=BOOTS_SHOWN - BOOTS_EDGE,
-                                                          total=finding["boots_total"])
         data |= _system_rest(data, disk, volume)
         if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
             _lighter_programs(data, PAGE_BUDGET)
-            await asyncio.to_thread(_trim_lists, data, SYSTEM_LISTS, PAGE_BUDGET - SYSTEM_REST_ROOM,
+            await asyncio.to_thread(_trim_lists, data, SYSTEM_TRIMMED, PAGE_BUDGET - SYSTEM_REST_ROOM,
                                     {"linux": SYSTEM_LINUX_OVERSIZED})
             data |= _system_rest(data, disk, volume)
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
@@ -13652,7 +13665,9 @@ def _trim_against(found: list[Any]) -> None:
 
 def _system_rest(data: dict[str, Any], disk: str, volume: str) -> dict[str, Any]:
     """rest_calls for each list the page cut: the findings' own, and those of the comparison with a shadow copy."""
-    calls = _rest_calls("cdexp_system", SYSTEM_LISTS, data, disk, volume, 0)
+    calls = _rest_calls("cdexp_system", SYSTEM_TRIMMED, data, disk, volume, 0)
+    if any("boots_note" in f for f in data.get("found") or [] if isinstance(f, dict)):  # its first ones, then its last
+        calls.append(_section_call("cdexp_system", disk, volume, "boots", BOOTS_EDGE))
     for key in AGAINST_LISTS:
         left = [len(part[key]) for f in data.get("found") or [] if isinstance(part := f.get("programs_against"), dict)
                 and isinstance(part.get(key), list) and part.get(f"{key}_total", 0) > len(part[key])]
