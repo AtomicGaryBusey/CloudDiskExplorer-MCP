@@ -30,11 +30,19 @@ NOT_OFFERED = {"format", "output", "json", "csv", "extract", "extract_bad", "ext
 LEFT_OUT: dict[tuple[str, str], str | None] = {}
 # Offered options only a cdexp with this commit reads.
 OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "resume")}
+OFFERED_SINCE["browser-history", "no_ad_hosts"] = "3093ff64"
 # Names and features a kind's help gives that only a cdexp with this commit has.
-NEWER_NAMES = {("mail", "mime_parts"): "66a77d68"}
+NEWER_NAMES = {("mail", "mime_parts"): "66a77d68",
+               **{("explorer", name): "3093ff64" for name in ("used_estimate", "used_not_before", "used_not_after",
+                                                              "used_basis")},
+               **{("exif", name): "3093ff64" for name in ("copied", "copied_basis")},
+               **{("browser-history", name): "3093ff64" for name in ("no_ad_hosts", "ad_hosts_left_out", "tor_browsers")}}
 NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-categories-windows"): "63080341",
                   ("packages", "packages-per-arch"): "25b6c6ab", ("packages", "packages-dpkg-updates"): "25b6c6ab",
                   ("logins", "logins-arm64"): "25b6c6ab",
+                  ("explorer", "explorer-used-estimate"): "3093ff64", ("exif", "exif-copied"): "3093ff64",
+                  ("browser-history", "browser-tor"): "3093ff64", ("browser-history", "browser-no-ad-hosts"): "3093ff64",
+                  ("launched", "launched-first-why"): "3093ff64",
                   ("check-image", "check-image-sample"): "b41819e0"}
 # Offered and not named by its kind's help or HELP_MORE.
 UNNAMED: dict[str, set[str]] = {}

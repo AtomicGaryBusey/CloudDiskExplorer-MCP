@@ -124,6 +124,38 @@ def test_a_long_queue_is_cut_and_does_not_cost_the_profile():
     assert data["found"][0]["servers"] == [{"host": "h"}] and data["found"][1] == {"system": "file-transfer", "queue": None}
 
 
+# -- browser-history ---------------------------------------------------------------------------------------------------
+
+async def test_no_ad_hosts_is_sent_where_declared_and_refused_without(call, monkeypatch):
+    run = {"disk": "meta", "volume": "0", "kind": "browser-history"}
+    started = _runs(monkeypatch, 1 << 30, [*NEW, "browser-history", "browser-no-ad-hosts"])
+    await call("cdexp_run_analysis", **run, options={"no_ad_hosts": True})
+    assert started == [{"no_ad_hosts": True}]
+    _runs(monkeypatch, 1 << 30, [*NEW, "browser-history"])
+    with pytest.raises(ToolFailed, match="browser-no-ad-hosts"):
+        await call("cdexp_run_analysis", **run, options={"no_ad_hosts": True})
+    with pytest.raises(ToolFailed, match="no_ad_hosts: true or false"):
+        await call("cdexp_run_analysis", **run, options={"no_ad_hosts": "yes"})
+
+
+def test_a_run_without_ad_hosts_says_what_it_left_out():
+    offer = {"disk": "pc", "volume": "2", "kind": "browser-history"}
+    ran = ("pc", "2", "browser-history", {"no_ad_hosts": True})
+    assert not srv._covered(offer, [ran])
+    assert "by leaving visits to advertising and measuring hosts out" in srv._narrower_note(offer, [ran], "")
+    assert "no_ad_hosts" in srv._capped_note("browser-history")
+    assert srv.NARROWED_BY["address"] == "to one address's events"  # text-logs', on the line this one shared
+
+
+async def test_ad_hosts_left_out_are_counted_and_tor_is_named(call, disk):
+    whole = await _rows(call, disk, "browser-history")
+    out = await _rows(call, disk, "browser-history", {"no_ad_hosts": True})
+    assert whole["total"] == out["total"] + 1 and "doubleclick" in json.dumps(whole["rows"])
+    assert "doubleclick" not in json.dumps(out["rows"]) and out["summary"]["ad_hosts_left_out"] == {"doubleclick.net": 1}
+    assert {r["browser"] for r in out["rows"]} == {"Chrome", "Tor Browser"}
+    assert [t["started"] for t in out["summary"]["tor_browsers"]] == [True]
+
+
 # -- columns that are read with others ---------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kind, asked, added", [
@@ -155,3 +187,25 @@ async def test_recent_docs_estimates_come_with_their_basis(call, disk):
                       where={"list": "RecentDocs", "text": {"eq": "b.jpg"}})
     assert "used_basis" in out["columns_added"]
     assert any(r["used_estimate"] and r["used_basis"].startswith("the .jpg list's last write") for r in out["rows"])
+
+
+# -- help --------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind, words", [
+    ("explorer", ("explorer-used-estimate", "never recorded", "used_basis", "PROJEC~1")),
+    ("exif", ("exif-copied", "copied_basis", "Empty does not mean")),
+    ("browser-history", ("browser-no-ad-hosts", "ad_hosts_left_out", "browser-tor", "no visits is not no use")),
+    ("launched", ("launched-first-why", "prefetch_first")),
+    ("lnk", ("environment variable block", "a92788db", "b87b4f3f", "PROJEC~1")),
+    ("jumplists", ("DestList version 6", "f9daca96", "PROJEC~1")), ("shellbags", ("380ed421", "PROJEC~1")),
+])
+def test_help_says_what_changed(kind, words):
+    assert [w for w in words if w not in srv.ANALYSIS_HELP[kind]] == []
+
+
+async def test_the_features_are_cdexps(call):
+    features = await srv._features() or []
+    if "usb-tied-by" not in features:
+        pytest.skip("this cdexp is from before 3093ff64")
+    assert {"usb-tied-by", "usb-shared-serial", "explorer-used-estimate", "exif-copied", "browser-tor",
+            "browser-no-ad-hosts", "launched-first-why", "filezilla-queue"} <= set(features)

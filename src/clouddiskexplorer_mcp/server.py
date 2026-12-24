@@ -217,7 +217,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "recycle-bin": frozenset({"path", "contents_info"}),
     "evtx": frozenset({"path", "ids", "providers", "after", "before", "sort", "free", "events", "clock_corrected",
                        "ranges"}),
-    "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once"}),
+    "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once",
+                                  "no_ad_hosts"}),
     "lnk": frozenset({"path", "all", "clock_corrected"}),
     "jumplists": frozenset({"path"}),
     "shellbags": frozenset({"path"}),
@@ -6872,7 +6873,9 @@ NARROWED_BY = {
     "under": "to one folder", "path": "to the files or folders it was given", "name": "to some names",
     "since": "to a time window", "until": "to a time window", "after": "to a time window",
     "before": "to a time window", "ref": "to one entry's records", "reason": "to some kinds of change",
-    "no_kernel": "leaving the kernel's own lines out", "address": "to one address's events",
+    "no_kernel": "leaving the kernel's own lines out",
+    "address": "to one address's events",
+    "no_ad_hosts": "by leaving visits to advertising and measuring hosts out",  # browser-history
     "exclude": "by leaving some paths out", "summary": "to a summary of each file",
     "closes_only": "to the records that close a change", "rules": "to some rules", "ids": "to some event IDs",
     "providers": "to some providers", "stores": "to some stores", "grep": "to rows matching a text",
@@ -16360,6 +16363,8 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "clock_corrected"): ("browser-clock-corrected", "22eb63a0"),
                  # cdexp f144a2aa (r1216's 4b, HC r1's "unique visits only"): the same_as copies left out, counted
                  ("browser-history", "visits_once"): ("browser-visits-once", "f144a2aa"),
+                 # cdexp 540c4863, declared in 3093ff64
+                 ("browser-history", "no_ad_hosts"): ("browser-no-ad-hosts", "3093ff64"),
                  ("diff", "atime"): ("diff-atime", "98ff64ab"),
                  ("clock-changes", "check_times"): ("clock-changes-check-times", "3b549474"),
                  ("logins", "remote"): ("logins-remote", "5ac6d251"),
@@ -16497,7 +16502,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "check-archive": frozenset({"all"}), "fat-orphans": frozenset({"hash"}), "udf-history": frozenset({"hash"}),
     "owner": frozenset({"disk_offset", "cluster"}), "recycle-bin": frozenset({"contents_info"}),
     "evtx": frozenset({"free", "clock_corrected", "ranges"}), "check-image": frozenset({"resume"}),
-    "browser-history": frozenset({"search_once", "visits_once", "clock_corrected"}),
+    "browser-history": frozenset({"search_once", "visits_once", "clock_corrected", "no_ad_hosts"}),
     "lnk": frozenset({"all", "clock_corrected"}),
     "prefetch": frozenset({"files", "list", "run_counts", "clock_corrected"}), "logins": frozenset({"remote"}),
     "mail": frozenset({"bodies"}), "ext-deleted": frozenset({"hash", "earlier_files"}),
@@ -30451,6 +30456,39 @@ _help_more("recycle-bin", (
 _help_more("prefetch", (
     "executable_on_this_volume: false means the program ran from another volume (empty: not known), so no file here at "
     "that path is it."))
+# -- cdexp's batch of 2026-12-23 (29c45212 to a0f3432f): devices and what a user opened (flags declared in 3093ff64) -----
+_help_more("explorer", (
+    "With explorer-used-estimate (cdexp 3093ff64+), RecentDocs entries past position 0 are dated too: used_estimate (UTC) is "
+    "worked out, never recorded, with used_not_before (likely only) and used_not_after as its bounds, and used_basis says "
+    "from what (another list's last write, or the shortcut's last modification). Report it as an estimate, with its "
+    "bounds. From cdexp 99ec0538 a value its list's order does not name is a row with no position."))
+_help_more("exif", (
+    "With exif-copied (cdexp 3093ff64+, NTFS), copied is when a file that kept its source's modification time was created "
+    "on this volume, and copied_basis what shows it; summary.copies counts them. Files copied from a phone look so, and "
+    "ones from a camera's card, an archive or a sync program too: the file does not say which. Empty does not mean that "
+    "a file is no copy."))
+_help_more("browser-history", (
+    "no_ad_hosts: true (feature browser-no-ad-hosts, cdexp 3093ff64+, refused without it): leaves out visits to hosts under "
+    "a short list of advertising and measuring domains, each counted in summary.ad_hosts_left_out; searches and downloads "
+    "are always given. A visit to one can still matter: a click on an advertisement, or a time a page was open."))
+_help_more("browser-history", (
+    "With browser-tor (cdexp 3093ff64+), browser is \"Tor Browser\" for its own database (an older cdexp says Firefox), "
+    "and summary.tor_browsers lists each Tor Browser folder, with started: true, false (its profile has none of the files "
+    "written at a start) or null (not known). It keeps no history unless set to, so no visits is not no use."))
+_help_more("launched", (
+    "With launched-first-why (cdexp 3093ff64+), note says why a row's prefetch_first is later than its last_run: Windows' "
+    "delay in writing the file, the clock set in between, a file written elsewhere first, or not known."))
+_help_more("lnk", (
+    "From cdexp a92788db a target kept only in a shortcut's environment variable block is target_path (an older cdexp gave "
+    "none), and note says where that block names another target than the shortcut's other fields: report both. From cdexp "
+    "b87b4f3f note also says what a damaged shortcut lost."))
+_help_more("jumplists", (
+    "From cdexp f9daca96 the lists of Windows 11's DestList version 6 are read whole; an older cdexp can give rows made of "
+    "other data in them, and real entries with no last_access, mru_position or access_count."))
+for _kind in ("lnk", "jumplists", "shellbags", "explorer"):
+    _help_more(_kind, (
+        "From cdexp 380ed421 a folder in the user's profile has its long name in paths; an older cdexp can give the short "
+        "one (PROJEC~1), so the same folder can differ between jobs of two versions."))
 # (cdexp d6131f1e's text-logs-collapse-repeated: not said here. Its folding never fired on real logs, as the review's
 # validation found; cdexp c24ae209 fixes it, after stable-20261215. The sentence returns with a stable that carries it.)
 

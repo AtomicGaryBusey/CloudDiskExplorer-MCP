@@ -57,7 +57,7 @@ NOT_COVERING = {
     "evtx": {"path", "ids", "providers", "after", "before", "events", "ranges"},
     # another seed reads other chunks, so its findings do not stand for theirs
     "check-image": {"sample", "seed"}, "check-disk": set(), "pageranges": set(),
-    "browser-history": {"path", "kinds", "after", "before"}, "lnk": {"path", "all"}, "jumplists": {"path"},
+    "browser-history": {"path", "kinds", "after", "before", "no_ad_hosts"}, "lnk": {"path", "all"}, "jumplists": {"path"},
     "shellbags": {"path"}, "exif": {"path"}, "prefetch": {"path", "name", "list", "run_counts", "files_matching"},
     "execution": {"sources"}, "logins": {"path", "remote"}, "zipscan": {"path", "offset", "length", "disk_offset"},
     "mail": {"path", "message"},
