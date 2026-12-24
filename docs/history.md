@@ -6667,3 +6667,8 @@ export roots) brought up to date.
   note first among a volume's problems, come through as cdexp gives them. 18 test files that touch these: 2,822 passed. One full run on the commit
   before failed in tests/test_zgx_1223_damaged.py: the reset that ends a cut-short download took a part of its bytes, they were read again, and read_retries
   said so, rightly; the test allowed no read again. It allows one now; the bytes, cut_at and the words are still compared exactly.
+- **Entries under a folder whose MFT record is damaged say what their path is (2026-12-24; cdexp 1ffd1ab6, ntfs-damaged-records).** cdexp lists them under
+  "/$Orphan/(MFT record N, sequence M)". The placeholder's own entry_note explained it, but an entry below it, found by cdexp_find or read with cdexp_stat, did
+  not, and /$Orphan reads as "deleted". cdexp_ls, cdexp_find and cdexp_stat give lost_folder_rows and lost_folder_note. Seen on the ntfs-slack image with the
+  record of /big overwritten. Tests: tests/test_1224_lost_folder.py; 8 mutants, all caught. Not done: how many records are damaged or lost is said only in
+  cdexp's build log, not in the API (asked of its session: among the volume's problems, which this server shows as they come).

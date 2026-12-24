@@ -3642,7 +3642,7 @@ async def cdexp_ls(
     await _journal_look(disk, volume)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
-           **_shared_inodes(shown), **_deleted_types(shown), **await _xfs_slack(shown, disk, volume),
+           **_shared_inodes(shown), **_deleted_types(shown), **_lost_folders(shown), **await _xfs_slack(shown, disk, volume),
            **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume), **await _udf_folder_pointer(disk, volume, shown),
            **await _ext_slack_pointer(disk, volume, path, shown), **await _archive_pointer(disk, volume, path, shown),
@@ -4190,6 +4190,22 @@ EXFAT_RELABEL_NOTE = ("exfat_relabel_rows counts the deleted exFAT files here la
                       "before cdexp 4c06bef6, and cdexp reads such a file all the same, with no free check, so its bytes "
                       "may be another file's. Rebuild the index (cdexp_index_volume rebuild: true) for the current label")
 _exfat_bitmap: dict[tuple[Any, str, str], bool] = {}  # (generation, disk, volume) -> metadata's allocation_bitmap
+
+
+# cdexp 1ffd1ab6 (feature ntfs-damaged-records): what names a folder whose own MFT record is lost as its folder is listed
+# under this placeholder. The placeholder's own entry_note says so; an entry below it, found by a search, did not.
+LOST_FOLDER = re.compile(r"/\$Orphan/\(MFT record [0-9]+, sequence [0-9]+\)/")
+LOST_FOLDER_NOTE = ("lost_folder_rows counts the entries here under a folder that cdexp calls \"(MFT record N, sequence M)\", in "
+                    "/$Orphan: that folder's own MFT record is damaged, so its real name and where it was are not known, and "
+                    "the path is cdexp's, not one the volume gives. An entry there is live unless its deleted is true: "
+                    "being under /$Orphan does not mean it was deleted. Other files whose own records are lost may be "
+                    "missing from the index: a file not found on this volume may have been there")
+
+
+def _lost_folders(rows: list[Any]) -> dict[str, Any]:
+    """lost_folder_rows and its note, for entries under a folder whose MFT record is lost; {} without any."""
+    n = sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("path"), str) and LOST_FOLDER.match(r["path"]))
+    return {"lost_folder_rows": n, "lost_folder_note": LOST_FOLDER_NOTE} if n else {}
 
 
 async def _exfat_unchecked(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
@@ -7337,7 +7353,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
     udf = await _udf_folder_pointer(disk, volume, [entry])  # round r1204, item 7
-    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, **_deleted_types([entry]),
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, **_deleted_types([entry]), **_lost_folders([entry]),
                       "entry": _writer_first(entry), **udf})
 
 
@@ -8254,6 +8270,7 @@ async def cdexp_find(
     result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     result.update(_deleted_types(rows[offset:offset + len(page)]))
+    result.update(_lost_folders(rows[offset:offset + len(page)]))
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
     if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
