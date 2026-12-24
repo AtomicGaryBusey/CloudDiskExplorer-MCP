@@ -1616,7 +1616,8 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
 
 
 ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here can be the index's gap, not the "
-                  "volume's. Rebuild the index with cdexp_index_volume rebuild: true, then ask again")
+                  "volume's. Rebuild the index with cdexp_index_volume rebuild: true, then ask again. If this note comes "
+                  "again, do not build it again: report that /etc may not have been read")
 
 
 ETC_UNREAD_WHY = "/etc lies in a folder the build could not read, so it is missing from the index"
@@ -11700,6 +11701,27 @@ async def _source_waiting_now(disk: str) -> bool:
 _URL_MARKS = ("URL in ", "URL on ", HIDDEN_URL)
 _SOURCE_PREFIX = re.compile(r"^(?:(?:parts|optical|inner|spaces|chain|parents):)+")
 _LOCAL_START = re.compile(r"^(?:(?:parts|optical|inner|spaces|parents):)?(?:/|~|[A-Za-z]:[\\/])")
+# D-303: a Windows share, as \\SERVER\SHARE or as a drive letter mapped to one, is read over a network; \\.\ and \\?\C: are no shares.
+_SHARE_START = re.compile(r"^\\\\(?:[^\\/?.]|\?\\UNC\\)", re.IGNORECASE)
+_DRIVE_START = re.compile(r"^([A-Za-z]:)[\\/]")
+DRIVE_REMOTE = 4  # GetDriveTypeW
+
+
+def _drive_type(root: str) -> int:
+    """GetDriveTypeW of a drive's root (a letter, a colon, a backslash); 0 (not known) anywhere but on Windows, and on any error."""
+    try:  # ctypes has no windll elsewhere
+        import ctypes
+        return int(ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root)))
+    except Exception:  # noqa: BLE001 - an estimate's wording never fails the call
+        return 0
+
+
+def _on_share(path: str) -> bool:
+    """Whether a path is on a Windows share, by its own form or by its drive letter."""
+    drive = _DRIVE_START.match(path)
+    return bool(_SHARE_START.match(path)) or drive is not None and _drive_type(drive[1] + "\\") == DRIVE_REMOTE
+
+
 SOURCE_PLACE_NOTE = {
     "remote": "This disk's source is read over a network, as the estimate assumes.",
     "local": ("This disk's source is a local file or device, so expect it to be quicker than an estimate over a "
@@ -11708,14 +11730,15 @@ SOURCE_PLACE_NOTE = {
 
 
 def _place_of(description: Any) -> str | None:
-    """remote for a source cdexp describes with a URL anywhere in it, local for one that is only local paths, None when
-    that is not known (a chain of saved names)."""
+    """remote for a source cdexp describes with a URL or a Windows share anywhere in it, local for one that is only local
+    paths, None when that is not known (a chain of saved names)."""
     if not isinstance(description, str) or not description:
         return None
     # cdexp's composite sources join their parts with + (and inner: its selector with #): each part is a URL, a
     # "URL in FILE" or "URL on HOST", or a path.
     parts = re.split(r"[+#]", _SOURCE_PREFIX.sub("", description))
-    if any("://" in part or _SOURCE_PREFIX.sub("", part).startswith(_URL_MARKS) for part in parts):
+    if any("://" in part or _SOURCE_PREFIX.sub("", part).startswith(_URL_MARKS)
+           or _on_share(_SOURCE_PREFIX.sub("", part)) for part in parts):
         return "remote"
     return "local" if _LOCAL_START.match(description) else None
 

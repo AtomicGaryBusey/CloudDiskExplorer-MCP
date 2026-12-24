@@ -6710,7 +6710,7 @@ export roots) brought up to date.
   did not answer in time, and useless where the volume itself is damaged, which no rebuild mends. Each now ends: if the rebuild leaves the same folders unread,
   do not build it again, and report that they were not read (`REBUILD_AGAIN`). incomplete_note said so already. Tests: tests/test_1224_rebuild_once.py, which
   also fails when a new note says "rebuild: true" and is in neither of its lists. When cdexp's source_failures.index_folders arrives (folders lost to the source
-  alone), the two causes can be told apart. Not done: ETC_DOUBT_NOTE, whose usual cause is a read that failed.
+  alone), the two causes can be told apart. ETC_DOUBT_NOTE has an end of its own since the same evening: if the note comes again, do not build again.
 - **A search that finds nothing in a file of only zeros says so (2026-12-24).** cdexp_search_file gives data_is only_zeros with a note where nothing matched and every byte
   read is zero; cdexp_search_files counts such files (only_zeros_files), once, with one note. "No match" in a deleted file whose blocks were discarded read as
   the text never having been there. Seen in the bytes as they are searched, so for live files and on any cdexp; cdexp's own X-Cdexp-Only-Zeros is for a deleted
@@ -6729,3 +6729,6 @@ export roots) brought up to date.
 - **An exported file of only zeros says so (2026-12-24).** cdexp_export's `file` records and `exported` entries have data_is only_zeros, and the result counts them
   (only_zeros_files) with one note, as cdexp_export_range and cdexp_hash_files do. Seen as the written copy is hashed again (`export._hash`), so on any cdexp and at no
   further read; not said of an empty file, nor of a copy whose hashes do not match (its `found` has it). Tests: tests/test_1224_export_zeros.py; 10 mutants, all caught.
+- **An image on a Windows share is read over a network (2026-12-24, D-303).** A drive letter mapped to a share (GetDriveTypeW, DRIVE_REMOTE) was "local", so a cost refusal
+  said to expect it quicker than the estimate; \\SERVER\SHARE was not known. Both are "remote" now; \\.\ devices and \\?\C: stay not known, and any error leaves "local".
+  Tests: tests/test_1224_shares.py (10 mutants with the note above, all caught), with GetDriveTypeW stood in for; not run yet on a real mapped drive.

@@ -18,6 +18,7 @@ def test_the_advice_to_rebuild_ends():
         assert getattr(srv, name).endswith(srv.REBUILD_AGAIN), name
     assert "do not build it again" in srv.REBUILD_AGAIN and "may be damaged" in srv.REBUILD_AGAIN
     assert "a rebuild changes nothing" in srv.INDEX_INCOMPLETE_NOTE
+    assert srv.ETC_DOUBT_NOTE.endswith("again, do not build it again: report that /etc may not have been read")
 
 
 def test_a_new_note_that_says_rebuild_is_looked_at():
