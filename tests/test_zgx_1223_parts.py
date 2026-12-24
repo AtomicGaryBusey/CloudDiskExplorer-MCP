@@ -165,7 +165,8 @@ async def test_a_vmdk_with_an_extent_missing_is_told_without_its_name(call, cdex
         (tmp_path / "split-s001.vmdk").write_bytes(sets.extractfile("./split-s001.vmdk").read())
     disk = _save(cdexp_env, "extents", tmp_path / "taken.vmdk")
     said = await _all(call, "cdexp_disk_info", disk=disk)
-    assert f"the extent {PARTS}: No such file" in said and "split-s" not in said
+    why = "The system cannot find the file" if os.name == "nt" else "No such file"  # the system's own words
+    assert f"the extent {PARTS}: {why}" in said and "split-s" not in said
 
 
 async def test_a_vhd_sets_current_file_is_told_without_its_name(call, cdexp_env, tmp_path, blind, monkeypatch):
