@@ -292,6 +292,7 @@ It was last checked against cdexp `8302027`.
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_export` `cut_short` (copies of files that their archive ends inside) | `3dcd0d00` (feature `export-cut-short`) |
+| `cdexp_export` `not_whole` (every copy known not to be the whole file, with cdexp's reason) | `7936bf6d` (feature `copies-not-whole`) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `journal_warning` on XFS, and with figures on ext; `problems` of an index | `71a30f1a` (features `journal-not-replayed` and `index-problems`; before it, ext's warning alone, from `cdexp_volume_info`, `cdexp_index_volume` or `cdexp_triage`) |
 | `journal_warning` by cdexp's own verdict for each volume (true, false, or not known, which warns too); without it, by its words | `4c822ad3` (feature `journal-verdict`) |

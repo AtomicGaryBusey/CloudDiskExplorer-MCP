@@ -6,7 +6,7 @@ import subprocess
 import tarfile
 
 import pytest
-from conftest import CDEXP
+from conftest import CDEXP, CDEXP_SRC
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -21,6 +21,17 @@ def _row(notes):
     ("Interix symlink (to 'a CUT SHORT, not the whole file'): its stored bytes", False)])
 def test_a_row_says_whether_its_copy_is_whole(notes, cut):
     assert srv._row_cut_short(_row(notes)) == ({"cut_short": True} if cut else {})
+
+
+def test_the_column_decides_over_notes_that_can_quote_the_evidence():
+    notes = "saved as a; CUT SHORT, not the whole file"
+    assert srv._row_cut_short({"notes": notes, "not_whole": " "}) == {} == srv._row_not_whole({"notes": notes})
+    assert srv._row_cut_short({"notes": notes, "not_whole": "the archive ends"}) == {"cut_short": True}
+    assert srv._row_not_whole({"not_whole": " "}) == {}
+    reused = "deleted: 2 of its 3 cluster(s) are in use again"
+    assert srv._row_not_whole({"not_whole": reused}) == {"not_whole": reused}
+    assert srv._row_not_whole({"not_whole": "'=odd"}) == {"not_whole": "=odd"}  # as cdexp's CSV writer quotes a formula
+    assert srv._part_copies([{"path": "/a"}]) == {}
 
 
 def test_whole_copies_give_no_count():
@@ -56,3 +67,32 @@ async def test_an_export_says_which_copies_are_not_whole(call, cdexp_env, tmp_pa
     files = {r["source"]["path"]: r for r in log if r["record"] == "file"}
     assert files["/last.txt"]["cut_short"] is True and files["/last.txt"]["bytes"] == 1000
     assert "cut_short" not in files["/whole.txt"] and log[-1]["cut_short"] == 1
+    if '"clusters_in_use", "not_whole"' not in (CDEXP_SRC / "cdexp" / "files.py").read_text():
+        assert "not_whole" not in result  # an older cdexp's manifest has no such column
+        return
+    assert result["not_whole"] == log[-1]["not_whole"] == 1 and result["not_whole_note"] == srv.NOT_WHOLE_NOTE
+    assert list(result).index("not_whole") < list(result).index("files")
+    why = {f["path"]: f.get("not_whole") for f in result["exported"]}
+    assert why["/whole.txt"] is None and why["/last.txt"] == files["/last.txt"]["not_whole"] != ""
+    assert "not_whole" not in files["/whole.txt"]
+
+
+async def test_the_reason_is_exact_in_the_log_and_scrubbed_for_the_agent(tmp_path, monkeypatch):
+    why = "ends at sig=SECRET \x1b[2J"
+    manifest = tmp_path / srv.export.MANIFEST_NAME
+    manifest.write_text("path,output,size,md5,sha1,sha256,not_whole,notes,volume,source,ref,deleted,extracted_at,btime,mtime,"
+                        f"ctime,atime\n/a,{tmp_path}/a,1,,,,{why},,,,,,,,,,\n")
+
+    async def job(_id):
+        return {"status": "done", "message": "Exported 1 of 1"}
+
+    async def entry(*_a):
+        return {}
+    monkeypatch.setattr(srv, "_job", job)
+    monkeypatch.setattr(srv, "_entry_for", entry)
+    monkeypatch.setattr(srv, "_scrub", lambda s: s.replace("sig=SECRET", "sig=..."))
+    log = tmp_path / "log.jsonl"
+    log.touch()
+    out = await srv._follow_export("d", "0", "1-1", tmp_path, [log], {"record": "export"})
+    assert out["exported"][0]["not_whole"] == "ends at sig=... \\x1b[2J" and out["not_whole"] == 1, out
+    assert [json.loads(line).get("not_whole") for line in log.read_text().splitlines()] == [None, why, 1]

@@ -6636,3 +6636,9 @@ export roots) brought up to date.
   result of a call whose volume, or other_volume, ends in @replayed: files and bytes read, hashes, exports and jobs. A listing's own longer note stays. 3
   mutants, all caught; a fourth showed a check that did nothing, which was taken out. Not done: cdexp_job_results names no volume, so its pages rest on
   the job's message, where cdexp says it.
+- **An export says which copies are not whole files, whatever the reason (cdexp 7936bf6d, feature copies-not-whole; 2026-12-24).** The manifest's not_whole
+  column gives cdexp's reason: an archive that ends inside the file, a deleted file's clusters in use by a later one, a deleted JFFS2 file's lost nodes.
+  It is in the provenance log as cdexp wrote it, and scrubbed in exported; the summary and the end record count such copies. Where the column is there and
+  empty, cut_short is not read from the notes, which can quote a name from the evidence. cut_short and deleted_reused stay, for an older cdexp too. Tests:
+  tests/test_1223_cut_short.py; 10 mutants, all caught. Not done: the job's own not_whole list is not used (it stops at 100, the log does not); a download
+  (cdexp_read_file) is told by cut_short and recovery, as before.

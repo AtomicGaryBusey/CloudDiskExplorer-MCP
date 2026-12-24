@@ -20920,6 +20920,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
         "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))},
         "check": await asyncio.to_thread(export.verify, row, target),
         **_row_cut_short(row),
+        **_row_not_whole(row),
         **_row_recovery(row),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
@@ -20960,13 +20961,34 @@ EXPORT_CUT_NOTE = ("cut_short: this many copies are not whole files, since the a
 
 
 def _row_cut_short(row: dict[str, str]) -> dict[str, bool]:
-    """{"cut_short": True} for a manifest row whose copy is not the whole file; {} for the others."""
+    """{"cut_short": True} for a manifest row whose copy its archive ends inside; {} for the others. The notes can quote
+    names from the evidence: a row whose not_whole column is empty is of no such copy, whatever its notes say."""
+    if row.get("not_whole") is not None and not row["not_whole"].strip():
+        return {}
     return {"cut_short": True} if any(part.startswith(EXPORT_CUT_MARK) for part in (row.get("notes") or "").split("; ")) else {}
 
 
 def _cut_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
     cut = sum(1 for f in files if f.get("cut_short"))
     return {"cut_short": cut, "cut_short_note": EXPORT_CUT_NOTE} if cut else {}
+
+
+# cdexp 7936bf6d (feature copies-not-whole): the manifest's not_whole column says why a copy is not the whole file, whatever
+# the reason: its archive ends inside it, a later file uses its clusters, or a deleted JFFS2 file's nodes are lost.
+NOT_WHOLE_NOTE = ("not_whole: this many copies are known not to be the whole files they were copied from, each with cdexp's reason "
+                  "in exported and in the provenance log. Their hashes are of what was copied, not of the original files, and "
+                  "verified says only that the copy is what was read")
+
+
+def _row_not_whole(row: dict[str, str]) -> dict[str, str]:
+    """{"not_whole": why} for a manifest row whose copy is known not to be the whole file; {} for the others."""
+    why = _uncell(row.get("not_whole") or "").strip()
+    return {"not_whole": why} if why else {}
+
+
+def _part_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
+    part = sum(1 for f in files if f.get("not_whole"))
+    return {"not_whole": part, "not_whole_note": NOT_WHOLE_NOTE} if part else {}
 
 
 def _reused(files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -21039,6 +21061,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
             await _to_end(export.append, logs, records)
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
                        "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
+                       **({"not_whole": _scrub(_visible(r["not_whole"]))} if "not_whole" in r else {}),
                        **({"recovery": r["recovery"]} if "recovery" in r else {})}
                       for r in records if r["record"] == "file"]
             failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
@@ -21071,6 +21094,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
                 "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed),
                 **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
+                **({"not_whole": n} if (n := _part_copies(files).get("not_whole")) else {}),
                 "ended_at": _utc_now()}]))
         except OSError:
             pass
@@ -21083,7 +21107,7 @@ def _export_summary(status: str, message: str, errors: list, files: list[dict[st
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
-            **gone, **_cut_copies(files), **_reused(files), "files": len(files), "verified": len(files) - len(unverified),
+            **gone, **_part_copies(files), **_cut_copies(files), **_reused(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
             **({"exported_total_note": f"first {EXPORT_SUMMARY_FILES} of {len(files)}; every file is in the "
