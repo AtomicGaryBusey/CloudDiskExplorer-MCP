@@ -6787,5 +6787,6 @@ export roots) brought up to date.
 - **An index build that cdexp did not use (2026-12-24; ahead of cdexp's index-kept-before, not in a stable yet).** Where the disk's source fails in a rebuild, and the new index would lack more than the one made before, cdexp
   keeps the earlier one: the job is done, with `kept_before`. At f5449b37 it had none of that index's own gaps on it, which read as a clean build and would have made this server forget them, so that an empty folder there passed
   for an absence. Asked: the job's incomplete, unreadable_dirs, unreadable_paths and unanswered_dirs are to be those of the index that stays (the ZGX session agreed, the same day). `_index_seen` reads them as any build's, drops
-  what the messages of the build not used had named, and the job says first which index is in use. Tests: tests/test_1224_kept_before.py (4 mutants, all caught; a line that did nothing was taken out). Not done: a run against
-  the cdexp that gives those fields (not pushed yet).
+  what the messages of the build not used had named, and the job says first which index is in use. Tests: tests/test_1224_kept_before.py (4 mutants, all caught; a line that did nothing was taken out). Run live
+  against cdexp b08ba632, which gives those fields, with a wrapper that makes chosen folders of a small FAT16 image fail: a whole index stays with no gaps and no warning on ls; one that lacks a folder stays, and the job and
+  ls give its one gap, not the two of the build not used; a whole build afterwards clears the warning. Not done: that run as a test of the suite (it needs a FAT image with several folders, which was made with hdiutil).
