@@ -6539,3 +6539,7 @@ export roots) brought up to date.
   `floppy`, the disk the "says how to index" test needs unindexed (it now uses `fat`); the default result-text page test
   read 34,816 bytes, not 32,768, after a test that kept a secret widened the reads by the scrub's margin. Left as it
   is: test_token_never_reaches_a_tool_result says it runs last, and fails when run alone or first. Test-only.
+- **Review of the sniffio change (2026-12-23).** With the machine idle: a request to a loopback server made 8 searches
+  for sniffio, 0.53 ms each, and took 6.06 ms as it was against 0.95 ms with the miss remembered (medians of five turns
+  of 200 requests). Added: an installed sniffio is not hidden (a stand-in in a new process), and the first test runs in
+  a loop, which an installed sniffio needs to answer. 2 mutants, both killed. Test-only.
