@@ -8,7 +8,7 @@ import tarfile
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
-from conftest import CDEXP, CDEXP_PYTHON, FIXTURES
+from conftest import CDEXP, CDEXP_PYTHON, CDEXP_SRC, FIXTURES
 from test_r1216 import NEW, _runs, _usb
 from test_round26 import _job
 from test_tools import ToolFailed
@@ -54,6 +54,8 @@ put("Windows/System32/config/SYSTEM", hw.hive(system))
 
 @pytest.fixture(scope="module")
 def disk(cdexp_env, tmp_path_factory) -> str:
+    if '"explorer-used-estimate"' not in (CDEXP_SRC / "cdexp" / "gui" / "server.py").read_text(encoding="utf-8"):
+        pytest.skip("this cdexp is from before 3093ff64")  # its test helpers too
     work = tmp_path_factory.mktemp("devices")
     (work / "tree").mkdir()
     subprocess.run([str(CDEXP_PYTHON), "-I", "-c", MAKE, str(work / "tree"), str(FIXTURES.parent)], check=True,
@@ -68,9 +70,7 @@ def disk(cdexp_env, tmp_path_factory) -> str:
 
 
 async def _ready(call, disk: str) -> str:
-    """The disk's one volume, indexed; skipped on a cdexp from before this batch."""
-    if "explorer-used-estimate" not in (await srv._features() or []):
-        pytest.skip("this cdexp is from before 3093ff64")
+    """The disk's one volume, indexed."""
     volume = (await call("cdexp_disk_info", disk=disk))["volumes"][0]["label"]
     await call("cdexp_index_volume", disk=disk, volume=volume, wait_seconds=60)
     return volume

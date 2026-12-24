@@ -249,10 +249,11 @@ def test_this_servers_column_tables_name_only_cdexps_columns():
 def test_names_in_the_help_exist(kind, cdexp_words):
     text = _help(kind)
     known = cdexp_words | _server_names() | _columns(kind) | _options(kind)
-    known |= {name for (k, name), commit in NEWER_NAMES.items() if k == kind and _newer(commit)}  # its own case
+    later = {name for (k, name), commit in NEWER_NAMES.items() if k == kind and _newer(commit)}  # its own case
+    known |= later
     assert [w for w in re.findall(r"(?<![\w./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)
             if w not in known and not hasattr(srv, w)] == []
-    assert [w for w in re.findall(r"\bsummary\.([a-z_0-9]+)", text) if w not in cdexp_words] == []
+    assert [w for w in re.findall(r"\bsummary\.([a-z_0-9]+)", text) if w not in cdexp_words | later] == []
 
 
 def _features() -> set[str]:
