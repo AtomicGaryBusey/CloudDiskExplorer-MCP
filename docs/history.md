@@ -6653,3 +6653,7 @@ export roots) brought up to date.
   now: at offset 0 it gets zip_start_note; elsewhere, or with no offset given, the note as before. xfs-log's new words for a transaction without its commit
   meet nothing here: the offered filter names the committed one. Tests: tests/test_1224_replayed.py (both file systems), tests/test_zgx_1223_batch2.py;
   7 mutants, all caught.
+- **An analysis that ended in an error says that reads of its source failed first (cdexp 48d04402, feature read-failures-always; 2026-12-24).** The count
+  leads cdexp_job_status with a note of its own: an error that says that something is not there may be for want of those reads. cdexp_flagged's not_finished
+  carries the count on such a job, and says what it means. A cancelled job's kept rows get the same note; the older one said that the job "still says done".
+  Tests: tests/test_1224_reads_ended.py; 10 mutants, all caught. Not done: an export or index job's own failed reads have no such count in cdexp.

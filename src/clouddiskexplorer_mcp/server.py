@@ -23219,6 +23219,11 @@ READ_FAILURES_JOB_NOTE = ("read_failures: cdexp's count of this job's reads from
                           "those reads held may be missing from its results; failed_reads gives each one's byte range "
                           "in the source's files, which names no file of the volume. Run the analysis again, and "
                           "compare, before taking its results as complete")
+# cdexp 48d04402 (feature read-failures-always): a job that ended in an error, or was cancelled, has the count too.
+READ_FAILURES_ENDED_NOTE = ("read_failures: cdexp's count of this job's reads from the disk's source that failed after every retry (a "
+                            "server error, or the connection lost), before the job ended in an error or was cancelled. An error that "
+                            "says that something is not there may be for want of those reads: it is no sign that the disk does not "
+                            "hold it. Run the analysis again before reporting anything as absent")
 # cdexp 2f07dd5 (feature analysis-partial): a cancelled analysis keeps the rows it found before the cancel; the result
 # routes serve them, the job has partial_rows, the summary cancelled: true, and its first note says they are partial
 # and how far the job got. This server serves them as a done job's, with the count and these words first, and
@@ -23551,8 +23556,10 @@ def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
         count = _count(where.get("read_failures")) if isinstance(where, dict) else None
         if count:
             per_job = any(isinstance(w, dict) and "failed_reads" in w for w in (job, summary))
-            return {"read_failures": count, "read_failures_note": READ_FAILURES_JOB_NOTE if per_job
-                    else READ_FAILURES_NOTE, **out}
+            ended = (isinstance(job, dict) and job.get("status") in ("error", "cancelled")
+                     or isinstance(summary, dict) and summary.get("cancelled") is True)
+            return {"read_failures": count, "read_failures_note": READ_FAILURES_ENDED_NOTE if ended
+                    else READ_FAILURES_JOB_NOTE if per_job else READ_FAILURES_NOTE, **out}
     return out
 
 
@@ -24541,6 +24548,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     (cdexp_flagged's), which counts no note given once per job as given (review of 5c4129e, D2)."""
     if not (isinstance(job, dict) and (job.get("status") == "done" or _partial(job)) and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
+        if isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in ("error", "cancelled"):
+            return {**_read_failures(job, None), **job}
         return job
     if str(job.get("id")) in _ranges_jobs:  # review of the 2026-11-12 work: this server's own check, no evtx run's notes
         return job
@@ -26932,13 +26941,18 @@ NOT_FINISHED_NOTE = ("not_finished: analyses this server started here that ended
                      "it was not done")
 
 
+NOT_FINISHED_READS = (". read_failures on one: that many of its reads from the disk's source failed first, so an error that says "
+                      "that something is not there may be for want of them")
+
+
 def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
     """The analyses this server started that ended without a result and that no later finished run covers: job ID, kind
     and status only (a status cdexp's own list does not have reads as unknown), never cdexp's message."""
     listed = [job for job in (jobs if isinstance(jobs, list) else [])
               if isinstance(job, dict) and job.get("kind") == "analysis"]
     return [{"job_id": f"{generation}-{job.get('id')}", "kind": job.get("analysis"),
-             "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown"}
+             "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown",
+             **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {})}
             for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
             and f"{generation}-{job.get('id')}" in _runs and _superseding(job, listed, generation, read=False) is None]
 
@@ -27103,7 +27117,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     if superseded:  # owner decision (2026-11-13): never dropped silently
         out.update(superseded=superseded, superseded_note=SUPERSEDED_NOTE)
     if ended := _not_finished(jobs, generation):
-        out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE)
+        out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE + (
+            NOT_FINISHED_READS if any("read_failures" in job for job in ended) else ""))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE)
