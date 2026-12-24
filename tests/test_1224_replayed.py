@@ -12,11 +12,12 @@ import clouddiskexplorer_mcp.server as srv
 VIEW = {"label": "0@replayed", "fs_type": "ext", "indexed": False, "replayed": {"of": "0", "note": "n"}}
 
 
-@pytest.fixture
-def cut(saved):  # noqa: F811
-    if not (CDEXP_SRC / "cdexp" / "replayed.py").is_file():
-        pytest.skip("this cdexp has no replayed-view")
-    return saved("ext4-cut")
+@pytest.fixture(params=["ext4-cut", "xfs-cut"])
+def cut(saved, request):  # noqa: F811
+    module = "xfsreplay.py" if request.param == "xfs-cut" else "replayed.py"
+    if not (CDEXP_SRC / "cdexp" / module).is_file():
+        pytest.skip(f"this cdexp makes no view of {request.param}")
+    return saved(request.param)
 
 
 async def test_the_view_is_offered_with_the_volume_and_marked_when_read(call, cut, monkeypatch):

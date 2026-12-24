@@ -6647,3 +6647,9 @@ export roots) brought up to date.
   needs no newer cdexp and holds for live files too; cdexp's X-Cdexp-Only-Zeros comes only for a deleted file sent whole, and can speak of its first bytes
   alone. Tests: tests/test_1224_hashed_zeros.py; 7 mutants, all caught. Not done: cdexp_hash_range and cdexp_hash_ranges (a range is not a file, and a full
   page of ranges has no room for it); cdexp_read_file gives nonzero, which says it of what was read.
+- **cdexp 43e68b59: XFS volumes have a replayed view too, and a ZIP over a disk's start is no longer said to be near its end (2026-12-24).** The view's code
+  needed no change for XFS (feature replayed-view-xfs), only its advice, which now names xfs-deleted and xfs-log. cdexp lists a ZIP over the start of a disk
+  with no partition table as 0:zip, and then one near its end as 0:zip-end; zip_beside_note took every 0:zip for the one near the end. Where it lies decides
+  now: at offset 0 it gets zip_start_note; elsewhere, or with no offset given, the note as before. xfs-log's new words for a transaction without its commit
+  meet nothing here: the offered filter names the committed one. Tests: tests/test_1224_replayed.py (both file systems), tests/test_zgx_1223_batch2.py;
+  7 mutants, all caught.

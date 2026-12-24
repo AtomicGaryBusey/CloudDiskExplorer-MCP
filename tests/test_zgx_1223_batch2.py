@@ -14,7 +14,7 @@ import pytest
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import vault
-from conftest import CDEXP, CDEXP_PYTHON, FIXTURES, ZIP_BYTES
+from conftest import CDEXP, CDEXP_PYTHON, CDEXP_SRC, FIXTURES, ZIP_BYTES
 from test_round26 import _features, _post
 
 
@@ -303,6 +303,27 @@ async def test_a_zip_at_the_end_of_a_disk_is_noted_beside_its_volume(call, cdexp
     info = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "withzip", image))
     assert [v["label"] for v in info["volumes"]] == ["0", "0:zip"] and info["volumes"][0]["fs_type"] == "ext"
     assert info["zip_beside_note"] == srv.ZIP_BESIDE_NOTE and "Examine volume 0 first" in srv.ZIP_BESIDE_NOTE
+
+
+async def test_a_zip_over_the_start_is_not_said_to_be_near_the_end(call, cdexp_env, tmp_path):
+    if not (CDEXP_SRC / "cdexp" / "xfsreplay.py").is_file():
+        pytest.skip("this cdexp lists no 0:zip-end")
+    image = _gz("linux-ext4.img.gz")
+    image[:len(ZIP_BYTES)] = ZIP_BYTES
+    one = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "zipstart", image))
+    assert one["zip_start_note"] == srv.ZIP_START_NOTE and "zip_beside_note" not in one
+    image[-8192:-8192 + len(ZIP_BYTES)] = ZIP_BYTES
+    two = await call("cdexp_disk_info", disk=_add(cdexp_env, tmp_path, "zipboth", image))
+    assert [v["label"] for v in two["volumes"]] == ["0", "0:zip", "0:zip-end"]
+    assert two["zip_start_note"] == srv.ZIP_START_NOTE
+    assert two["zip_beside_note"].startswith("volume 0:zip-end is a ZIP archive that ends near the end")
+
+
+def test_where_a_zip_lies_decides_and_an_unknown_place_is_as_before():
+    said = srv._zips_beside
+    assert said([{"label": "0", "offset": 0}, "odd", {"label": ["x"]}]) == {}
+    assert list(said([{"label": "0:zip"}])) == list(said([{"label": "0:zip", "offset": 512}])) == ["zip_beside_note"]
+    assert list(said([{"label": "0:zip", "offset": 0}])) == ["zip_start_note"]
 
 # -- a GPT read from its second copy (cdexp 9255b980, feature gpt-backup) -----------------------------------------------
 

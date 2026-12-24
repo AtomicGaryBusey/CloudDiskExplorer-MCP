@@ -1372,15 +1372,16 @@ JOURNAL_WARNING = ("this volume was not unmounted cleanly, or its journal is on 
 _journal_behind: set[tuple[str, str]] = set()  # volumes whose journal cdexp said was not replayed
 
 
-# cdexp 4c15fc47 (feature replayed-view): where an ext3 or ext4 volume's journal holds what is not in place, a second volume
+# cdexp 4c15fc47 (feature replayed-view): where an ext3 or ext4 volume's journal (since 43e68b59, feature
+# replayed-view-xfs, an XFS version 5 volume's log too) holds what is not in place, a second volume
 # shows it with the journal replayed in memory. Both are evidence: the volume as it lies still lists what the view has not.
 REPLAYED_SUFFIX = "@replayed"
 _replayed_views: dict[tuple[str, str], str] = {}  # a volume with such a view: the view's label
 REPLAYED_OFFERED = ("replayed_volume is this volume with its journal replayed in memory by cdexp: about what Linux would show "
                     "after its next mount (its note, in cdexp_disk_info, says what is left out). Index it with "
                     "cdexp_index_volume and look there too before saying that a file is absent; kind diff of the two shows "
-                    "what differs. Each can list files the other does not. Deleted files (ext-deleted), ext-journal and "
-                    "free space are read on this volume, not on the view")
+                    "what differs. Each can list files the other does not. Deleted files (ext-deleted, xfs-deleted), "
+                    "the journal (ext-journal, xfs-log) and free space are read on this volume, not on the view")
 REPLAYED_LISTED = ("replayed_volumes: each volume whose journal was not replayed, and cdexp's view of it with the journal "
                    "replayed in memory, about what Linux would show after its next mount (replayed.note says what is left "
                    "out). Examine both: each can list files that the other does not. What is read from a view is computed, "
@@ -2890,8 +2891,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                             "reads one)")
     if any(isinstance(v, dict) and v.get("fs_type") == "erofs" for v in data.get("volumes") or []):
         data["erofs_note"] = EROFS_NOTE
-    if any(isinstance(v, dict) and v.get("label") == ZIP_BESIDE for v in data.get("volumes") or []):
-        data["zip_beside_note"] = ZIP_BESIDE_NOTE
+    data.update(_zips_beside(data.get("volumes") or []))
     if _IMAGE_INCOMPLETE.search(image):
         data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
     if VHD_BY_COPY in image:
@@ -2996,6 +2996,27 @@ ZIP_BESIDE_NOTE = ("volume 0:zip is a ZIP archive that ends near the end of this
                    "first; a file found in 0:zip is not a second copy of what volume 0 holds. cdexp before 600807b4 "
                    "listed only the ZIP on such a disk and said nothing of volume 0, so an earlier answer or index of "
                    "this disk may cover the ZIP alone: indexed says whether volume 0 has an index of its own")
+
+
+# cdexp 43e68b59: a ZIP over the start of such a disk is 0:zip, at offset 0 (since 4c15fc47, feature disk-start-beside), and one
+# near its end then 0:zip-end. So where a 0:zip lies, not its label, says which of the two it is.
+ZIP_BESIDE_END = "0:zip-end"
+ZIP_START_NOTE = ("volume 0:zip is a ZIP archive that lies over the start of this disk, which has no partition table: it was "
+                  "written there, over what volume 0 held at that place. Examine volume 0 too: what the ZIP did not cover is "
+                  "still there. What wrote it, and when, is not shown by this")
+
+
+def _zips_beside(volumes: list[Any]) -> dict[str, str]:
+    """What the ZIPs that cdexp lists beside volume 0 are, by where each lies."""
+    at = {v.get("label"): v.get("offset") for v in volumes if isinstance(v, dict) and isinstance(v.get("label"), str)}
+    out = {}
+    if ZIP_BESIDE in at and at[ZIP_BESIDE] == 0:
+        out["zip_start_note"] = ZIP_START_NOTE
+    elif ZIP_BESIDE in at:
+        out["zip_beside_note"] = ZIP_BESIDE_NOTE
+    if ZIP_BESIDE_END in at:
+        out["zip_beside_note"] = ZIP_BESIDE_NOTE.replace(ZIP_BESIDE, ZIP_BESIDE_END)
+    return out
 
 
 def _container_note(container: str) -> str:
