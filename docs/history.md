@@ -6773,3 +6773,9 @@ export roots) brought up to date.
   page as before. Only that column: in most, null means only that there is nothing to say. The help says that null is not false, and that persistence rows of a Mac have `changed` (cdexp 313b7d26). Tests:
   tests/test_1224_hidden_unknown.py (4 mutants, all caught). Not done: the count where no filter is given (each such row's note says it), and `recent`'s hidden, which gets the same count though null there can also be a row
   whose list has no such setting.
+- **Each carved file is hashed again and logged (2026-12-24; the "Not done" of the carve's custody entry).** An export's files had been hashed again since the start; a carve's were left to cdexp's manifest. `_follow_carve` now
+  reads the new folder's manifest as cdexp adds to it (`_check_carved`, with export.Manifest and export.verify, so only a file inside the folder is read and never through a link), writes a `carved_file` record in both logs
+  with the file's hashes and the check, and counts them in the end record. cdexp_carve and cdexp_job_status give `carve_check` once the carve has ended: files checked against files carved, verified, and the first names that
+  are not; a file with no row, a folder replaced meanwhile and a check that stopped all get the note that says not to rely on them. cdexp compares its own copy with its staging hash before; this is the independent look at
+  the folder. Tests: tests/test_1224_carve_check.py (a real PhotoRec run too), 14 mutants, all caught, two after a stronger test. Not done: PhotoRec's own files (photorec.log) are in no record; and a carve whose cdexp exits
+  gets no check of the files added since the last look.

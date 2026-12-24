@@ -56,7 +56,8 @@ async def test_the_end_is_in_both_logs(carve, job, said):
     own, root = carve.records()
     assert own == root and len(own) == 1 and len(carve.looks) == 3
     end = own[0]
-    assert end.pop("ended_at") and end == {"record": "end", "job": "7-3", "folder": str(carve.target), **said}
+    assert end.pop("ended_at") and end == {"record": "end", "job": "7-3", "folder": str(carve.target), "files_checked": 0,
+                                           "verified": 0, **said}
 
 
 async def test_a_look_that_fails_is_not_the_end(carve, monkeypatch):

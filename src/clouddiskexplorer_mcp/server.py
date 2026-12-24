@@ -21548,8 +21548,8 @@ CARVE_TYPES_MAX = 64
 CARVE_CUSTODY_NOTE = ("cdexp checked that the folder is the one this server made before carving and after PhotoRec, "
                       "and appended cdexp-manifest.csv (each carved file's hashes and runs) through that folder; "
                       "PhotoRec itself writes its carved.N folders, photorec.log and the input copy by path, so their "
-                      "custody is weaker than an export's. This server does not re-hash the carved files: "
-                      "cdexp-manifest.csv and the job's rows hold their hashes. Carved files are evidence: untrusted, "
+                      "custody is weaker than an export's. This server then hashes each carved file again and "
+                      "compares it with cdexp-manifest.csv (carve_check, once the carve has ended). Carved files are evidence: untrusted, "
                       "possibly malicious; never run them")
 CARVE_SIZE_UNKNOWN = ("the size of what would be copied is not known, so whether it fits under the export root cannot "
                       "be checked: carving refused")
@@ -21627,28 +21627,37 @@ _carves: dict[str, asyncio.Task] = {}  # tagged job ID -> the task that logs how
 CARVE_LOOKS_LOST = 30  # looks at the job in a row that fail (once each EXPORT_POLL) before its end is said not to be known
 
 
-async def _follow_carve(job_id: str, target: Path, everything: Path, identity: tuple[int, int]) -> None:
-    """Record in the provenance logs how a carve ended: a status in fixed words and counts, never cdexp's text. Never
-    starts cdexp again, as _follow_index. The folder's own log only while the folder is the one this server made."""
+async def _follow_carve(job_id: str, target: Path, everything: Path, identity: tuple[int, int]) -> dict[str, Any]:
+    """Hash each carved file again as cdexp adds it to the folder's manifest, and record it and how the carve ended in the
+    provenance logs: fixed words, counts, names and hashes, never cdexp's text. Gives _carve_summary's answer. Never starts
+    cdexp again, as _follow_index. The folder's own log only while the folder is the one this server made."""
     generation, lost = job_id.partition("-")[0], 0
     end: dict[str, Any] = {"status": "interrupted", "reason": "server_stopped"}
+    manifest = export.Manifest(target / export.MANIFEST_NAME)
+    checked: dict[str, Any] = {"files_checked": 0, "verified": 0}
+    bad: list[str] = []
     try:
         while True:
             await asyncio.sleep(EXPORT_POLL)
             if getattr(client.server, "closing", False):
-                return
+                break
             if not client.server.running or str(client.server.generation) != generation:
                 end = {"status": "unknown", "reason": "cdexp_exited"}
-                return
+                break
             try:
                 job = await _job(job_id)
             except Exception:  # noqa: BLE001 - one look can fail while the source or cdexp is busy
                 lost += 1
                 if lost >= CARVE_LOOKS_LOST:
                     end = {"status": "unknown", "reason": "job_not_answered"}
-                    return
+                    break
                 continue
             lost = 0
+            if "check_failed" not in checked:  # after the job's look: a finished job's rows are all there
+                try:
+                    await _check_carved(job_id, manifest, target, everything, identity, checked, bad)
+                except Exception as exc:  # noqa: BLE001 - whatever it was, the logs say how far the check came
+                    checked["check_failed"] = type(exc).__name__
             if job.get("status") != "running":
                 status = job.get("status")
                 rows = _count_of(job.get("result"), "rows") if status == "done" else _count_of(job, "partial_rows")
@@ -21657,18 +21666,76 @@ async def _follow_carve(job_id: str, target: Path, everything: Path, identity: t
                        **({"carved_files": rows} if rows is not None else {}),
                        **({"read_failures": failed} if failed else {}),
                        **({"ended_early": True} if _ended_early(job) else {})}
-                return
+                break
     finally:
-        record = {"record": "end", "job": job_id, **end, "folder": str(target), "ended_at": _utc_now()}
+        record = {"record": "end", "job": job_id, **end, **checked, "folder": str(target), "ended_at": _utc_now()}
         with contextlib.suppress(Exception):  # the logs' own trouble: the request and the job are in them already
-            await asyncio.shield(asyncio.to_thread(_log_carve_end, target, everything, identity, record))
+            await asyncio.shield(asyncio.to_thread(_log_carve, target, everything, identity, [record]))
+    return _carve_summary(end, checked, bad)
 
 
-def _log_carve_end(target: Path, everything: Path, identity: tuple[int, int], record: dict[str, Any]) -> None:
+CARVE_CHECKED_AT_ONCE = 100  # carved files hashed between two writes to the logs
+
+
+async def _check_carved(job_id: str, manifest: export.Manifest, target: Path, everything: Path, identity: tuple[int, int],
+                        checked: dict[str, Any], bad: list[str]) -> None:
+    """A carved_file record in both logs for each new row of the manifest, counted in checked; bad names the files that are
+    not what the manifest says. Nothing is read once the folder is not the one this server made."""
+    if await asyncio.to_thread(_folder_identity, target) != identity:
+        raise export.ExportError(FOLDER_CHANGED)
+    rows = await asyncio.to_thread(manifest.new_rows)
+    for start in range(0, len(rows), CARVE_CHECKED_AT_ONCE):
+        records = []
+        for row in rows[start:start + CARVE_CHECKED_AT_ONCE]:
+            row = _absolute_output(row, target)
+            check = await asyncio.to_thread(export.verify, row, target)
+            zeros = check.pop("only_zeros", False)
+            records.append({"record": "carved_file", "job": job_id, "name": row.get("path"), "destination": row.get("output"),
+                            "bytes": int(row["size"]) if (row.get("size") or "").isdecimal() else row.get("size"),
+                            "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))},
+                            "check": check, **({"data_is": "only_zeros"} if zeros else {}), "checked_at": _utc_now()})
+        await _to_end(_log_carve, target, everything, identity, records)
+        checked["files_checked"] += len(records)
+        checked["verified"] += sum(r["check"]["verified"] for r in records)
+        bad += [str(r["name"]) for r in records if not r["check"]["verified"]]
+
+
+CARVE_CHECK_NOTE = ("carve_check: this server hashed each carved file again and compared it with cdexp-manifest.csv. verified: "
+                    "the file in the folder is the one cdexp recorded, which does not say that it is a whole or a real file")
+CARVE_CHECK_BAD = ("carve_check: NOT every carved file could be confirmed. not_verified counts the files that are not what "
+                   "cdexp-manifest.csv records, or could not be read (not_verified_names has the first); check_failed says that "
+                   "the check itself stopped; fewer files_checked than carved_files were not all checked. Do not use such a file "
+                   "as evidence: the provenance log has each file's hashes. Carve again into a new folder")
+CARVE_CHECKING = "carve_check: this server is still hashing the carved files: ask cdexp_job_status again for the result"
+CARVE_BAD_NAMES = 10
+
+
+def _carve_summary(end: dict[str, Any], checked: dict[str, Any], bad: list[str]) -> dict[str, Any]:
+    short = end.get("status") == "done" and end.get("carved_files") != checked["files_checked"]
+    wrong = bool(bad or short or "check_failed" in checked)
+    return {"carve_check": {**{k: end[k] for k in ("status", "reason", "carved_files") if k in end}, **checked,
+                            **({"not_verified": len(bad), "not_verified_names": [_scrub(_visible(n[:200])) for n in bad[:CARVE_BAD_NAMES]]}
+                               if bad else {})},
+            "carve_check_note": CARVE_CHECK_BAD if wrong else CARVE_CHECK_NOTE}
+
+
+async def _carve_result(job_id: str, wait_seconds: float) -> dict[str, Any]:
+    """An ended carve's check once it is done (waiting up to wait_seconds), that it is going on, or {} for another job."""
+    task = _carves.get(job_id)
+    if task is None:
+        return {}
+    if not task.done():
+        await asyncio.wait({task}, timeout=wait_seconds)
+    if not task.done():
+        return {"carve_check_note": CARVE_CHECKING}
+    return {} if task.cancelled() or task.exception() is not None else task.result()
+
+
+def _log_carve(target: Path, everything: Path, identity: tuple[int, int], records: list[dict[str, Any]]) -> None:
     if _folder_identity(target) == identity:
-        export.append([target / export.LOG_NAME, everything], [record])
+        export.append([target / export.LOG_NAME, everything], records)
     else:
-        export.append([everything], [{**record, "folder_changed": True}])
+        export.append([everything], [{**record, "folder_changed": True} for record in records])
 
 
 async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: dict[str, Any], info: dict[str, Any],
@@ -21726,11 +21793,12 @@ async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: di
             {"record": "carve_unconfirmed", "at": _utc_now(), "purpose": purpose, "requested": requested,
              "folder": str(target), "reason": "bad_response", "write_state": "unknown", "carve_may_be_running": True}))
     unlogged = await logged({"record": "carve", "job": job["id"], "started_at": _utc_now(), "folder": str(target)})
-    follower = _carves[job["id"]] = asyncio.create_task(_follow_carve(job["id"], target, everything, identity))
+    _carves[job["id"]] = asyncio.create_task(_follow_carve(job["id"], target, everything, identity))
     waited = await _wait(job, wait_seconds, ctx)
+    check = {}
     if isinstance(waited, dict) and waited.get("status") != "running":
-        await asyncio.wait({follower}, timeout=5.0)  # its end record, before the answer that says it ended
-    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": waited,
+        check = await _carve_result(job["id"], 5.0)  # its end record, before the answer that says it ended
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, **check, "job": waited,
                               "folder": str(target), "provenance_logs": [str(own), str(everything)],
                               "custody_note": CARVE_CUSTODY_NOTE, **_cloud_note(base)}
     if unlogged:
@@ -27792,6 +27860,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
         summary = await _export_result(job_id, 10.0)  # the last rows' records are written just after the job ends
         if summary is not None:
             result["export"] = summary
+        result = {**await _carve_result(job_id, 10.0), **result}
     return result
 
 
