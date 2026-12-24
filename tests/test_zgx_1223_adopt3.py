@@ -81,3 +81,30 @@ def test_cdexps_own_rows_are_told(tmp_path, cdexp_env):
     rows = list(csv.DictReader(io.StringIO(done.stdout[done.stdout.index("inode,"):])))
     other = [r for r in rows if srv._other_data(r) == "overwritten"]
     assert other and any(r["sha256"] for r in other) and any(r["data_runs"] for r in other)
+
+
+async def test_a_match_on_other_data_or_zeros_is_not_the_same_file(call, monkeypatch):
+    results = {"1": [{"path": "/a", "sha256": "a" * 64, "recovery": FINE}, {"path": "/b", "sha256": "b" * 64, "recovery": OVER},
+                     {"path": "/z", "sha256": "c" * 64, "recovery": ZEROS}],
+               "2": [{"path": "/2a", "sha256": "a" * 64}, {"path": "/2b", "sha256": "b" * 64}, {"path": "/2z", "sha256": "c" * 64}]}
+
+    async def get(*segments, **_kw):
+        rows = results[segments[1]]
+        return {"analysis": "ext-deleted", "rows": rows, "total": len(rows)}, {}
+
+    async def number(job_id):
+        return job_id
+    noted = []
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_job_in", number)
+    monkeypatch.setattr(srv, "_note_hashes_across", lambda jobs, n: noted.append(n))
+    out = await call("cdexp_match_hashes", job_ids=["1", "2"])
+    groups = {g["sha256"][0]: g for g in out["groups"]}
+    assert out["groups_total"] == 3 and out["groups_across_jobs"] == 1 and noted == [1]
+    assert out["groups_with_other_data"] == 2 and out["other_data_note"] == srv.OTHER_DATA_HASH_NOTE
+    assert [r.get("data_is") for r in groups["b"]["rows"]] == ["overwritten", None] and groups["b"]["other_data_rows"] == 1
+    assert [r.get("data_is") for r in groups["c"]["rows"]] == ["only_zeros", None]
+    assert "other_data_rows" not in groups["a"] and not any("data_is" in r for r in groups["a"]["rows"])
+    results["1"] = results["1"][:1]
+    out = await call("cdexp_match_hashes", job_ids=["1", "2"])
+    assert "groups_with_other_data" not in out and "other_data_note" not in out

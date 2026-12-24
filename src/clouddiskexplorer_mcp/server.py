@@ -30352,6 +30352,8 @@ async def cdexp_match_hashes(
                     unread = _unread_bytes(row.get("unread_bytes"))  # backlog item 65: a hash of the image's zeros
                     if unread:
                         item["unread_bytes"] = unread
+                    if other := _other_data(row):  # an ext-deleted row's hash that is not the deleted file's
+                        item["data_is"] = other
                     times = row.get("times")
                     if isinstance(times, dict):  # cdexp's basis per time, where a row carries one
                         bases = {k: t["basis"] for k, t in times.items() if isinstance(t, dict)
@@ -30380,18 +30382,23 @@ async def cdexp_match_hashes(
         unread = sum(1 for r in group["rows"] if "unread_bytes" in r)
         if unread:  # backlog item 65: such a group is not shown to be one file (UNREAD_HASH_NOTE)
             group["unread_rows"] = unread
+        if other := sum("data_is" in r for r in group["rows"]):
+            group["other_data_rows"] = other
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
     offset_found = _time_offset(groups, [str(j) for j in job_ids])
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "sha256_short_note": HASH_SHORT_NOTE,
                            "hashed_rows": sum(len(v) for v in seen.values()),
                            "groups_total": len(groups), "groups_shown": 0,
-                           "groups_across_jobs": sum(g["jobs"] > 1 and "unread_rows" not in g for g in groups),
+                           "groups_across_jobs": sum(g["jobs"] > 1 and not {"unread_rows", "other_data_rows"} & g.keys()
+                                                      for g in groups),
                            "group_offset": group_offset, "next_group_offset": None, "groups": []}
     with_unread = sum("unread_rows" in g for g in groups)
     if with_unread:  # backlog item 65: kept out of groups_across_jobs (and its flag), and said
         out.update(groups_with_unread_bytes=with_unread,
                    groups_across_jobs_with_unread_bytes=sum(g["jobs"] > 1 and "unread_rows" in g for g in groups),
                    unread_bytes_note=UNREAD_HASH_NOTE)
+    if with_other := sum("other_data_rows" in g for g in groups):
+        out.update(groups_with_other_data=with_other, other_data_note=OTHER_DATA_HASH_NOTE)
     _note_hashes_across(list(job_ids), out["groups_across_jobs"])  # round 37, item 1
     if wanted:
         out["not_found"] = sorted(wanted - set(seen))
@@ -30470,6 +30477,15 @@ UNREAD_HASH_NOTE = ("groups_with_unread_bytes counts the groups holding a row wi
                     "unread sectors are all zeros hash alike): such groups are left out of groups_across_jobs "
                     "(groups_across_jobs_with_unread_bytes counts them). Never report one as the same file on two "
                     "media")
+
+
+# cdexp c95c9273 and 17070b73: ext-deleted keeps the sha256 of a row whose blocks held other data since, or read as zeros.
+OTHER_DATA_HASH_NOTE = ("groups_with_other_data counts the groups holding a deleted file's row whose sha256 is not that "
+                        "file's (other_data_rows in each, and data_is on the row, from ext-deleted's recovery): "
+                        "overwritten: the bytes there now are in whole or in part another file's; only_zeros: all of them "
+                        "are zeros, and every such file of one size has that hash. A match in such a row does not show "
+                        "that the deleted file was the same file, so these groups are left out of groups_across_jobs: "
+                        "read the group's other rows on their own")
 
 
 # Round r1113, item 5: two runs shortened SHA-256 values by hand for a table and got three tails wrong. Each group gives

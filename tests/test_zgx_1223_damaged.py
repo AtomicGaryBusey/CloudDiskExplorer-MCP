@@ -234,6 +234,38 @@ async def test_a_source_that_fails_inside_a_cut_file_is_a_read_error(monkeypatch
     assert cut["error"].code == srv.CUT_SHORT and cut["said"] == said and cut["retries"] == 3
 
 
+async def test_a_download_that_was_not_said_to_be_cut_stays_a_read_error(monkeypatch):
+    """cdexp's words in an error are not enough: without the header, how much is there is not known."""
+    async def pieces(data, error):
+        for chunk in data:
+            yield chunk
+        raise srv.CdexpApiError(0, "read_failed", error)
+
+    async def yes(*_):
+        return True
+
+    monkeypatch.setattr(srv, "_declared", yes)
+    monkeypatch.setattr(srv.client, "chunks", lambda *a, **k: pieces([b"abc"], "the download was cut off"))
+    monkeypatch.setattr(srv, "_ranged_download", lambda *a: pieces([], "cut short after 0 bytes of the range"))
+    cut = {}
+    assert [c async for c in srv._download_resumed("d", "0", {"path": "/x"}, "t", float("inf"), cut, yes)] == [b"abc"]
+    assert cut["error"].code == "read_failed" and srv._cut_fields(cut) == {}
+
+
+@pytest.mark.parametrize("code, found", [(srv.CUT_SHORT, ["/c.pcap"]), ("read_failed", None)])
+async def test_a_capture_its_archive_ends_inside_is_still_a_capture(monkeypatch, code, found):
+    async def post(*_, **__):
+        return {"ticket": "t"}
+
+    async def resumed(disk, volume, body, ticket, deadline, cut, can, **_):
+        yield bytes.fromhex("d4c3b2a10200")
+        cut["error"] = srv.CdexpApiError(0, code, "x")
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_download_resumed", resumed)
+    assert await srv._captures_among("d", "0", ["/c.pcap"]) == found
+
+
 # -- a link whose target could not be read -----------------------------------------------------------------------------
 
 LINK = "/links/700"

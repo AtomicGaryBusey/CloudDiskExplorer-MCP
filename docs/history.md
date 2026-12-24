@@ -6506,5 +6506,7 @@ export roots) brought up to date.
   entries above on ext-deleted's rows, check-disk, cut archives and unread link targets. Joining them showed that two branches had each
   brought a CUT_SHORT_NOTE and a CUT_SHORT_MARK: the later one silently replaced the other in every result, and tests that compare with the
   constant still passed. The export's are EXPORT_CUT_* now, and `tests/test_1223_names.py` refuses a top-level name given twice in any
-  module. "only zeros" is said with all its causes, TRIM no longer the leading one (measured on Windows by the x64 session). Not done:
-  match_hashes does not say that a match is on the hash of zeros.
+  module. "only zeros" is said with all its causes, TRIM no longer the leading one (measured on Windows by the x64 session).
+  cdexp_match_hashes marks such a row (`data_is` overwritten or only_zeros) and leaves its group out of groups_across_jobs and the
+  hashes_across_jobs flag, as it does for unread bytes (`OTHER_DATA_HASH_NOTE`). Not done: a zeros hash in a row of another kind, with no
+  such row in its group, is not known for one.
