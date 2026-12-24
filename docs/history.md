@@ -6726,3 +6726,6 @@ export roots) brought up to date.
   Not done: json and bodyfile.
 - **A long result's first page names cdexp_export_results (2026-12-24).** save_all_note, once: more rows than one page can take (5,000), a csv, an export root set, and
   no where or distinct (those look for something). 6 mutants, all caught. cdexp_job_results' description names the tool too. The server's instructions have no room (3,895 of 3,896).
+- **An exported file of only zeros says so (2026-12-24).** cdexp_export's `file` records and `exported` entries have data_is only_zeros, and the result counts them
+  (only_zeros_files) with one note, as cdexp_export_range and cdexp_hash_files do. Seen as the written copy is hashed again (`export._hash`), so on any cdexp and at no
+  further read; not said of an empty file, nor of a copy whose hashes do not match (its `found` has it). Tests: tests/test_1224_export_zeros.py; 10 mutants, all caught.

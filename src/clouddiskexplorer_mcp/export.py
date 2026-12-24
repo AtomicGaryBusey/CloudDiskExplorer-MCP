@@ -449,15 +449,17 @@ def rehash_at(dir_fd: Any, name: str, deadline: float | None = None,
 
 def _hash(f: Any, deadline: float | None = None, stop: threading.Event | None = None) -> dict[str, Any]:
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()]
-    size = 0
+    size, zeros = 0, True
     while chunk := f.read(1 << 20):
         if (deadline is not None and time.monotonic() > deadline) or (stop is not None and stop.is_set()):
             raise TimeoutError(f"stopped after {size} bytes")
         size += len(chunk)
+        zeros = zeros and chunk.count(0) == len(chunk)
         for digest in digests:
             digest.update(chunk)
     return {"bytes": size, "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
-            "sha256": digests[2].hexdigest(), "sha384": digests[3].hexdigest()}
+            "sha256": digests[2].hexdigest(), "sha384": digests[3].hexdigest(),
+            **({"only_zeros": True} if zeros and size else {})}
 
 
 def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
@@ -477,7 +479,9 @@ def verify(row: dict[str, str], inside: Path) -> dict[str, Any]:
     # its rows keep MD5, SHA-1 and SHA-256 only. (The Codex review of 2aec959..ea914d2, item 3.)
     keys = ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))
     match = all(ours[k] == (row.get(k) or "").lower() for k in keys) and str(ours["bytes"]) == row.get("size")
-    return {"verified": match, **({} if match else {"found": ours})}
+    if not match:
+        return {"verified": False, "found": ours}
+    return {"verified": True, **({"only_zeros": True} if "only_zeros" in ours else {})}
 
 
 class AppendError(OSError):

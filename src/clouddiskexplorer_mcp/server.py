@@ -21033,6 +21033,8 @@ def _absolute_output(row: dict[str, str], target: Path) -> dict[str, str]:
 async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str], target: Path) -> dict[str, Any]:
     row = _absolute_output(row, target)
     source_path = row.get("path", "")
+    check = await asyncio.to_thread(export.verify, row, target)
+    zeros = check.pop("only_zeros", False)
     return {
         "record": "file", "job": job_id, "exported_at": row.get("extracted_at"),
         "file_name": source_path.rsplit("/", 1)[-1],
@@ -21041,7 +21043,8 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
         "destination": row.get("output"),
         "bytes": int(row["size"]) if (row.get("size") or "").isdigit() else row.get("size"),
         "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))},
-        "check": await asyncio.to_thread(export.verify, row, target),
+        "check": check,
+        **({"data_is": "only_zeros"} if zeros else {}),
         **_row_cut_short(row),
         **_row_not_whole(row),
         **_row_recovery(row),
@@ -21107,6 +21110,16 @@ def _row_not_whole(row: dict[str, str]) -> dict[str, str]:
     """{"not_whole": why} for a manifest row whose copy is known not to be the whole file; {} for the others."""
     why = _uncell(row.get("not_whole") or "").strip()
     return {"not_whole": why} if why else {}
+
+
+EXPORT_ZEROS_NOTE = ("only_zeros_files: every byte of this many copies is zero, so their hashes identify nothing: any file of so many "
+                     "zeros has them. For a deleted file, that can be what is left of its clusters, not what it held. Marked data_is in "
+                     "exported and in the provenance log")
+
+
+def _zeros_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
+    count = sum(1 for f in files if f.get("data_is"))
+    return {"only_zeros_files": count, "only_zeros_note": EXPORT_ZEROS_NOTE} if count else {}
 
 
 def _part_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -21184,6 +21197,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
             await _to_end(export.append, logs, records)
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
                        "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
+                       **({"data_is": r["data_is"]} if "data_is" in r else {}),
                        **({"not_whole": _scrub(_visible(r["not_whole"]))} if "not_whole" in r else {}),
                        **({"recovery": r["recovery"]} if "recovery" in r else {})}
                       for r in records if r["record"] == "file"]
@@ -21230,7 +21244,7 @@ def _export_summary(status: str, message: str, errors: list, files: list[dict[st
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
-            **gone, **_part_copies(files), **_cut_copies(files), **_reused(files), "files": len(files), "verified": len(files) - len(unverified),
+            **gone, **_part_copies(files), **_cut_copies(files), **_reused(files), **_zeros_copies(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
             **({"exported_total_note": f"first {EXPORT_SUMMARY_FILES} of {len(files)}; every file is in the "
