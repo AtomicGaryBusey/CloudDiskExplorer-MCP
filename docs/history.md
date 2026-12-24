@@ -6680,3 +6680,6 @@ export roots) brought up to date.
 - **xfs-log and xfs-deleted jobs say how many of their rows are only zeros (2026-12-24; cdexp f37183e2, only-zeros).** only_zeros_rows on the job, as the other
   recovery kinds give; before, only a page of results showed such rows. hashset gives its own count (summary.only_zeros). Tests: tests/test_1224_only_zeros.py,
   with a deleted file's blocks zeroed in cdexp's XFS images; 4 mutants, all caught.
+- **cdexp d3e0cd7e (2026-12-24): nothing here had to change.** Two things asked of its session came: an index build's warnings are among the volume's problems
+  on every file system (index-warnings-kept: how many NTFS records are damaged or lost), and cdexp_volume_info of at:OFFSET@replayed works. Both have a
+  test, run where this cdexp is. cdexp_unlock gives cdexp's header_note (luks2-header-choice) with the rest of its answer; not tried on a damaged volume.

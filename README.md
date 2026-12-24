@@ -503,6 +503,9 @@ It was last checked against cdexp `8302027`.
 | `time_estimated` with `clock_corrected`: an estimate beside the recorded time, labelled as one | `a055c3fa` (feature `clock-time-estimated`) |
 | kind `systemd-journal` (the entries of systemd's journal files; `path`, `unit`, `grep`, `after`, `before`, `limit`, `fields`; `listed` false for an entry no list in its file leads to; a Linux triage line) | `01190ed1`, `663d85e5` (feature `systemd-journal`) |
 | the volumes of an APFS container or a ZFS pool at an offset (`at:OFFSET:apfs0`, `at:OFFSET:zfs68`), listed by `cdexp_volume_info` on `at:OFFSET` and unlocked by their labels | `9cc24047`, `e59a312f` (feature `volume-at-containers`) |
+| `problems`: every warning of an index build (damaged NTFS records among them) | `d3e0cd7e` (feature `index-warnings-kept`) |
+| `cdexp_volume_info` of `at:OFFSET@replayed` | `d3e0cd7e` |
+| `header_note` where one of a LUKS2 volume's two headers is damaged | `d3e0cd7e` (feature `luks2-header-choice`) |
 | `not_read_note` of a FAT or exFAT folder read in part | `cf7d9d60` (feature `fat-damaged-folders`) |
 | `lost_folder_rows`: entries under a folder whose own MFT record is damaged | `1ffd1ab6` (feature `ntfs-damaged-records`) |
 | `cdexp_ls`: the times of a deleted XFS name's inode apart from the name (`xfs_recovery.inode_fields`) | `f92685b1` (feature `slack-inode-fields`) |

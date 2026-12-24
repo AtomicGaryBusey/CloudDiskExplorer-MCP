@@ -117,6 +117,9 @@ async def test_the_view_of_a_file_system_opened_by_its_place_is_offered(call, cd
     for tool, more in (("cdexp_index_volume", {"wait_seconds": 60}), ("cdexp_ls", {}), ("cdexp_triage", {})):
         out = await call(tool, disk="rv-place", volume=view, **more)
         assert out["replayed_note"] and "replayed_volume" not in out, tool
+    if "index-warnings-kept" in (await srv._features() or []):  # the cdexp after the fix: before it, an internal error
+        out = await call("cdexp_volume_info", disk="rv-place", volume=view)
+        assert out["fs_type"] == "ext" and out["replayed_note"] and "replayed_volume" not in out
 
 
 def test_only_cdexps_note_on_this_volumes_own_view_names_one():

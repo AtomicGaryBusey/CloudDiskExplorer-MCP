@@ -38,6 +38,17 @@ async def test_what_lies_under_a_lost_folder_says_so(call, damaged):
     assert found["entries"][0]["path"] == FOLDER + "/file-001.txt" and found["entries"][0]["deleted"] is False
 
 
+async def test_the_volume_says_how_many_records_are_damaged(call, damaged):
+    if "index-warnings-kept" not in (await srv._features() or []):
+        pytest.skip("this cdexp keeps an index build's warnings in its log only")
+    volume = (await call("cdexp_disk_info", disk=damaged["disk"]))["volumes"][0]
+    built = await call("cdexp_index_volume", rebuild=True, wait_seconds=60, **damaged)
+    assert volume["problems"] == built["problems"] and volume["problem_count"] == 3
+    for said, problem in zip(("could not be parsed", "hold nothing that can be read", "1 folder(s) whose MFT record is damaged"),
+                             volume["problems"], strict=True):
+        assert said in problem
+
+
 async def test_the_folder_itself_and_other_entries_do_not(call, damaged):
     orphans = await call("cdexp_ls", path="/$Orphan", **damaged)
     assert "is damaged" in orphans["entries"][0]["entry_note"] and "lost_folder_rows" not in orphans
