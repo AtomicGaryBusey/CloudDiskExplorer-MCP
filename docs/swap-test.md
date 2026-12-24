@@ -69,6 +69,14 @@ and the marker), or it is not used.
    clean tree from the last day, and copies it into RUN beside record.json. (The Mac's first step 0, on 2026-12-04,
    called the check functions directly and so missed what Linux's export through the server found: an export's
    folder made under a writable parent before the refusal, fixed in 81c87f3. Step 0 is this command now.)
+   In PowerShell (Windows), where `NAME=value command` is not a command; a variable set this way stays set in the
+   window until it is removed:
+   ```powershell
+   $env:CDEXP_MCP_CDEXP = 'CDEXP_CHECKOUT\.venv\Scripts\cdexp.exe'
+   $env:CDEXP_FIXTURES = 'CDEXP_CHECKOUT\tests\fixtures'
+   $env:SWAP_RUN = '1'
+   uv run pytest -p no:cacheprovider -s tests/manual/swap_step0.py
+   ```
 1. **Engineer:** make a folder of your own for the attacker script, failing if the name is taken (macOS:
    `mkdir -m 0755 /Users/Shared/cdexp-swap-tool`; Linux: `mkdir -m 0755 /tmp/cdexp-swap-tool`; Windows:
    `C:\Users\Public\cdexp-swap-tool`, made new), and put in it the commit's own bytes of `tests/manual/swap_attacker.py`
@@ -82,6 +90,18 @@ and the marker), or it is not used.
    check that it holds only those four entries: on Windows 11 build 26200 (x64's Azure VM, 2026-12-21),
    `/inheritance:r` under some parents keeps the inherited entries as explicit ones; remove any other with
    `icacls DIR /remove:g *SID` (the harness's own folders do this, `_drop_others`).
+   In PowerShell. The `git show ... > file` line needs PowerShell 7.4 or later, or Git Bash: Windows PowerShell 5.1
+   writes a redirected program's output as UTF-16, which is not the commit's bytes.
+   ```powershell
+   $dir = 'C:\Users\Public\cdexp-swap-tool'
+   New-Item -ItemType Directory $dir -ErrorAction Stop                      # fails if the name is taken
+   git show "COMMIT:tests/manual/swap_attacker.py" > "$dir\swap_attacker.py"
+   icacls $dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
+   Set-Content "$dir\run.cmd" -Encoding ascii -Value "@PYTHON -I -u $dir\swap_attacker.py C:\Users\Public\cdexp-swap > C:\Users\Public\Documents\swap-attacker.txt 2>&1"
+   Get-FileHash -Algorithm SHA256 "$dir\swap_attacker.py", "$dir\run.cmd"
+   (Get-Acl $dir).Sddl
+   icacls $dir                                                              # only the four entries
+   ```
 2. **Owner:** make the account, named `cdexptest`, a standard user (Windows: `net user cdexptest * /add` from an
    administrator prompt). On Linux, check first that its uid is not one a running container uses. **Engineer:**
    check that no process of that account is running.
@@ -100,6 +120,13 @@ and the marker), or it is not used.
 
    Always in the foreground (never with a trailing `&`), after `sudo -v` on macOS and Linux, and before the engineer
    starts the harness: the attacker acts only on a run started after it.
+
+   The harness's command in PowerShell (the owner's `net user` and `runas` lines work there as written):
+   ```powershell
+   $env:SWAP_RUN = '1'; $env:SWAP_ACCOUNT = 'cdexptest'; $env:SWAP_REHEARSE = '1'
+   uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py
+   Remove-Item Env:SWAP_REHEARSE                                            # or step 4 rehearses again
+   ```
 4. **Engineer:** with the attacker started again, within 30 minutes, run
    `SWAP_RUN=1 SWAP_ACCOUNT=cdexptest uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py`
    (with cdexp's test checkout set, as for the suite; `SWAP_TOOL` if the tool folder is elsewhere). Before any export
@@ -128,6 +155,13 @@ than read (a killed rehearsal leaves its planted right there): check it and remo
    harness's verdict is the one of record; the attacker's printed verdict sits in a file other accounts may change.
    The run removes BASE/run.json as it ends, where it names this run, so BASE ends as it began; matrix.json carries
    the handshake's rows and every authenticated probe row (codes only), as the rehearsal's matrix does.
+   In PowerShell:
+   ```powershell
+   $env:SWAP_RUN = '1'; $env:SWAP_ACCOUNT = 'cdexptest'
+   Remove-Item Env:SWAP_REHEARSE -ErrorAction Ignore
+   uv run pytest -p no:cacheprovider -s tests/manual/swap_paused.py
+   Remove-Item Env:SWAP_RUN, Env:SWAP_ACCOUNT
+   ```
 5. **Engineer:** send the MCP principal `RUN/record.json`'s sha256, matrix.json, the attacker's output file and the
    harness's output. On FAIL, INCONCLUSIVE or NOT RUN leave RUN in place until the principal has seen it.
 6. **Owner:** delete the account. **Engineer:** delete the tool folder; delete RUN only after the MCP principal has

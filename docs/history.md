@@ -6543,3 +6543,6 @@ export roots) brought up to date.
   for sniffio, 0.53 ms each, and took 6.06 ms as it was against 0.95 ms with the miss remembered (medians of five turns
   of 200 requests). Added: an installed sniffio is not hidden (a stand-in in a new process), and the first test runs in
   a loop, which an installed sniffio needs to answer. 2 mutants, both killed. Test-only.
+- **docs/swap-test.md gives the PowerShell forms of its commands (2026-12-23).** `NAME=value command` is not PowerShell,
+  and a variable set there stays: SWAP_REHEARSE is removed before the real run, or it would rehearse again. Step 1's
+  `git show ... > file` needs PowerShell 7.4 or later or Git Bash; Windows PowerShell 5.1 writes UTF-16. Not run.
