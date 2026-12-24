@@ -25337,6 +25337,16 @@ def _tool_flags_now(generation: Any) -> list[dict[str, Any]]:
             if all(str(j).split("-", 1)[0] == str(generation) for j in item.get("job_ids", ()))]
 
 
+# First among the flags: it bears on what a report says is absent, in any analysis of the volume. A volume seen between
+# two pages moves the others on by one, so that one is given twice, none left out.
+FLAG_NOTES["journal_not_replayed"] = "journal_not_replayed: " + JOURNAL_WARNING
+
+
+def _journal_flags() -> list[dict[str, Any]]:
+    return [{"flag": "journal_not_replayed", "disk": disk, "volume": volume}
+            for disk, volume in sorted(_journal_behind, key=lambda k: (str(k[0]), str(k[1])))]
+
+
 def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
     """Keep the count of Linux accounts other than root with sudo rules that a cdexp_accounts result gives (none: no
     flag)."""
@@ -26815,6 +26825,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
     recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files,
     Recycle Bin items purged at once, an analysis that could not read its source, and a cancelled analysis's kept rows (its flags then marked partial);
+    first, volumes whose journal was not replayed (files can be missing from their listings);
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read
     (superseded those a later, wider run read in their place), not_finished those that failed or were cancelled with
@@ -26872,7 +26883,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         place = {"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"), "volume": job.get("volume")}
         flagged += [{**place, **flag} for flag in _flag_checked[job_id]]
     flagged = _read_since(flagged, jobs, generation)
-    flagged += _tool_flags_now(generation)  # round 37, item 1
+    flagged = _journal_flags() + flagged + _tool_flags_now(generation)  # round 37, item 1
     total = len(flagged)
     flagged = flagged[offset:]
     out: dict[str, Any] = {**_lost_jobs(generation), "flagged": flagged, "jobs_checked": checked, "flagged_note": FLAGGED_NOTE,

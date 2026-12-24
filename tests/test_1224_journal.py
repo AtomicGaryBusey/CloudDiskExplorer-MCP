@@ -134,3 +134,17 @@ async def test_the_help_of_both_kinds_says_what_it_is_for(call):
     for kind in ("xfs-log", "ext-journal"):
         out = await call("cdexp_analysis_help", kind=kind)
         assert "journal_warning" in out["help"] + out.get("more", ""), kind
+
+
+async def test_such_volumes_lead_the_flags(call, monkeypatch):
+    assert not any(f["flag"] == "journal_not_replayed" for f in (await call("cdexp_flagged"))["flagged"])
+    srv._keep_tool_flag(("accounts", "pc", "0"), {"flag": "sudo_accounts", "disk": "pc", "volume": "0", "count": 1})
+    for disk, volume in (("z", "0"), ("b", "1"), ("b", "0")):
+        srv._journal_metadata(disk, volume, {"fs_type": "xfs", "notes": [XFS]})
+    out = await call("cdexp_flagged")
+    assert out["flagged"][:3] == [{"flag": "journal_not_replayed", "disk": d, "volume": v}
+                                  for d, v in (("b", "0"), ("b", "1"), ("z", "0"))]
+    assert out["flagged"][-1]["flag"] == "sudo_accounts" and srv.JOURNAL_WARNING in out["notes"]["journal_not_replayed"]
+    assert [f["disk"] for f in (await call("cdexp_flagged", offset=2))["flagged"]][0] == "z"
+    srv._forget_disk_facts("b")
+    assert [f["disk"] for f in srv._journal_flags()] == ["z"]

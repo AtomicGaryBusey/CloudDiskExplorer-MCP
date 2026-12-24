@@ -108,7 +108,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 |---|---|
 | `cdexp_server_info` | cdexp version and limits |
 | `cdexp_list_disks` | Saved disks, by name, and the temporary disks opened with `cdexp_open_inner` (`transient`) |
-| `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed, and with cdexp 71a30f1a+ the problems its index noted). `journal_warning` first where an XFS or ext volume was not unmounted cleanly: its listing can lack most of its files. The same warning then leads the volume's index, triage and find answers, and is in every other listing of it |
+| `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed, and with cdexp 71a30f1a+ the problems its index noted). `journal_warning` first where an XFS or ext volume was not unmounted cleanly: its listing can lack most of its files. The same warning then leads the volume's index, triage and find answers, is in every other listing of it, and is the first flag of `cdexp_flagged` |
 | `cdexp_index_volume` | Build a volume's index (a background job) |
 | `cdexp_ls` | List a directory, paged; `deleted`: include, exclude or only |
 | `cdexp_stat` | All metadata for one entry |

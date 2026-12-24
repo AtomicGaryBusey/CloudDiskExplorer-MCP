@@ -6583,7 +6583,7 @@ export roots) brought up to date.
   does not. problems and problem_count of an index: in cdexp_disk_info, cdexp_index_volume and cdexp_triage, scrubbed, the journal's first, 5 a
   volume of 1,500 characters, 12,000 bytes in all. Tests: tests/test_1224_journal.py, on cdexp's images of a Linux cut off while it wrote (XFS and
   ext4) and on clean ones. 24 mutants, all caught, one after it got a case. Not done: a session that goes straight to cdexp_ls or cdexp_find on a volume
-  indexed before gets no warning until one of the first four was called; cdexp_flagged has no line of it; cdexp gives an index's first 20 problems
+  indexed before gets no warning until one of the first four was called; cdexp gives an index's first 20 problems
   with the journal's last, so cdexp_disk_info alone can miss it on a volume with 20 others (cdexp_index_volume and cdexp_triage do not).
 - **browser-history on cdexp ccaf5a1c: one search is one row (feature browser-searches, cdexp 322ec93b; 2026-12-23).** The suite against that cdexp
   had 4 failures, each from a change of cdexp's. (1, 2) A search's visits (same terms, engine and profile, each within 30 minutes of the one before)
@@ -6600,3 +6600,7 @@ export roots) brought up to date.
   groups_across_jobs and its flag, and its times out of time_offset. Tests: tests/test_1224_zeros.py; 12 mutants, all caught. Not done: a larger file
   of zeros, or one whose rows give no size, is not told; cdexp's coming only-zeros feature says it on some rows. The bullet above first said
   that sqlite's note is not brought with its cells; it is, since cdexp 22147afd was adopted (COLUMNS_WITH).
+- **cdexp_flagged leads with the volumes whose journal was not replayed (2026-12-23).** journal_not_replayed, one flag a volume (disk and volume, no
+  count), before the jobs' flags, with JOURNAL_WARNING in notes: it bears on every absence a report states. Only volumes this server has seen it of; a
+  closed disk's go with it. A volume seen between two pages is put in front, so a flag can be given twice, never left out. Tests in
+  tests/test_1224_journal.py; 3 mutants, all caught.
