@@ -16877,7 +16877,9 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "logfile": (
         'logfile (NTFS $LogFile): each logged operation, its MFT record, and the names and times it writes. record: '
-        'int (only operations on this MFT record).'
+        'int (only operations on this MFT record). path: a folder that the log had not named yet at that row is '
+        'named from the file system as it is now, so where the folder\'s MFT record was used again later, the row can '
+        'carry the later folder\'s path.'
     ),
     "index-slack": (
         'index-slack (NTFS, ReFS): deleted, renamed and moved entries recovered from the slack of directory indexes '

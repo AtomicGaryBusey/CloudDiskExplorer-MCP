@@ -371,3 +371,10 @@ async def test_a_real_hives_text_is_found_as_the_note_says(call, cdexp_env, tmp_
         assert read["data"] == "Иван Петров"
     finally:
         subprocess.run([str(CDEXP), "remove", "ruhive"], env=cdexp_env, check=True)
+
+
+# -- 3: logfile's paths ------------------------------------------------------------------------------------------------
+
+async def test_logfiles_help_says_whose_name_a_folder_has(call):
+    text = json.dumps(await call("cdexp_analysis_help", kind="logfile"))
+    assert "named from the file system as it is now" in text and "used again later" in text
