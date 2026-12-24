@@ -6397,3 +6397,6 @@ export roots) brought up to date.
   to all users. What this server makes, and ordinary folders of a user profile, pass: of about 33,300 folders below a
   profile and 460 below C:\ProgramData on Windows 11 ARM64, judged as roots, none is refused that was not already.
   4 mutants, all killed.
+- **Windows: an export root with a part that ends in a space or a dot is refused (2026-12-23)**, in the root's own path and
+  below it, as such a part of the folder an agent names already was. The refusal says to rename the folder or choose another.
+  2 mutants, both killed.

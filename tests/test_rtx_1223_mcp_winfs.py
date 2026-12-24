@@ -352,3 +352,21 @@ def test_another_accounts_right_to_write_attributes_is_refused(tmp_path, monkeyp
     _icacls(root, "/grant", f"{EVERYONE}:(WA,WD)")  # more than attributes: the general reason
     with pytest.raises(privateroot.NotPrivate, match="lets another principal change it$"):
         privateroot.check(root)
+
+
+# -- a root whose path holds a part ending in a space or a dot -------------------------------------------------------
+
+@windows
+@pytest.mark.parametrize("name", ["exports ", "exports."])
+def test_a_root_with_a_part_ending_in_a_space_or_a_dot_is_refused(tmp_path, monkeypatch, name):
+    os.makedirs(_long(tmp_path / name) + "\\in")
+    (tmp_path / "exports").mkdir()
+    for root in (tmp_path / name, tmp_path / name / "in", Path(_long(tmp_path / name)), Path(_long(tmp_path / name / "in"))):
+        with pytest.raises(privateroot.NotPrivate, match="ends in a space or a dot: rename that folder"):
+            privateroot.check(root)
+    with pytest.raises(privateroot.NotPrivate, match="ends in a space or a dot"):
+        privateroot.check(tmp_path, [f"{name}/in"])
+    monkeypatch.setenv(export.ROOT_ENV, _long(tmp_path / name / "in"))
+    with pytest.raises(export.ExportError, match="ends in a space or a dot"):
+        export.root()
+    privateroot.check(tmp_path / "exports", ["a.b c"])

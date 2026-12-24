@@ -481,6 +481,8 @@ def check_private(root: os.PathLike[str] | str, below: list[str]) -> None:
     for part in [*root.parts[1:], *(p for rel in below for p in PureWindowsPath(rel).parts)]:
         if part in (".", ".."):
             raise NotPrivate(f"{root}: a '.' or '..' component")
+        if part.endswith((" ", ".")):  # as export._parts refuses in the folder an agent names
+            raise NotPrivate(f"{root}: {part!r} ends in a space or a dot: rename that folder, or choose another")
     _persistent_acls(root, NotPrivate)
     me = user_sid()
     parts = root.parts
