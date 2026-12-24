@@ -3,8 +3,11 @@ without registry-text-utf16, logfile's paths, and Windows 11's Windows.db."""
 from __future__ import annotations
 
 import json
+import subprocess
+import tarfile
 
 import pytest
+from conftest import CDEXP, CDEXP_PYTHON, CDEXP_SRC
 from test_round26 import Volume, _job
 from test_round28 import _analysis, _generation, _jobs_listed
 
@@ -222,3 +225,149 @@ def test_what_is_kept_of_reasons_is_bounded_and_forgotten(monkeypatch):
     assert srv._no_rows_seen == {"1-2": "empty", "1-3": "empty"}
     srv._forget_jobs({"1-3"})
     assert srv._no_rows_seen == {"1-2": "empty"}
+
+
+# -- 2: registry text read one byte at a time --------------------------------------------------------------------------
+
+def _regf(text: str, tail: bytes = b"\0\0") -> str:
+    """The text as dissect.regf's try_decode_sz gives its UTF-16LE bytes: the branch at fault, and the right one."""
+    data = text.encode("utf-16-le") + tail
+    if (data.isascii() or data.endswith(b"\0")) and data[1:2] != b"\0":
+        return data.split(b"\0")[0].decode("latin-1")
+    return text
+
+
+@pytest.mark.parametrize("text, start", [
+    ("Привет", "Привет"), ("Иван Петров", "Иван "), ("Ελληνικά", "Ελληνικά"), ("שלום", "שלום"), ("مرحبا", "مرحبا"),
+    ("Łódź", "Łó"), ("Šárka", "Šá"), ("Я", "Я"), ("ไทย", "ไทย"), ("Документы — №5", "Документы "),
+    ("Я" * 100, "Я" * 32),
+])
+def test_a_garbled_text_is_read_again(text, start):
+    assert _regf(text) != text and srv._utf16_misread(_regf(text)) == start
+
+
+@pytest.mark.parametrize("text", [
+    "", "A", "Müller", "Hello", "Привет", "a\tb", "a\r\nb", "a\nb", "\x04\x04\x04", "\x01\x03", "A\x00B", "é", "C:\\Users\\Łódź", "A\x01Ł",
+    "\x07\x20", "\x2e\x20\x01",  # U+2007, U+202E: no letter; hides text
+    _regf("Я\u202eabc"), _regf("日本語"), _regf("한국어"), _regf("नमस्ते"),  # not seen, as the note says
+])
+def test_other_text_is_not_taken_for_one(text):
+    assert srv._utf16_misread(text) is None
+
+
+def _declares(monkeypatch, *features):
+    async def declared():
+        return list(features)
+
+    monkeypatch.setattr(srv, "_features", declared)
+
+
+GARBLED = _regf("Иван Петров")
+
+
+async def _registry(call, monkeypatch, values, *features):
+    async def get(*segments, params=None):
+        return {"written": None, "subkeys": [], "values": [
+            {"name": f"v{i}", "type": "REG_SZ", "data": v} for i, v in enumerate(values)], "replay": {}}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _declares(monkeypatch, "registry", *features)
+    return await call("cdexp_registry", disk="pc", volume="2", hive="/SOFTWARE", key="K")
+
+
+async def test_a_garbled_registry_value_leads_the_answer(call, monkeypatch):
+    out = await _registry(call, monkeypatch, [GARBLED, "plain", "Müller"])
+    assert list(out)[:4] == ["_untrusted", "registry_text_garbled", "registry_text_utf16", "registry_text_note"]
+    assert out["registry_text_garbled"] == 1 and out["registry_text_note"] == srv.REGISTRY_TEXT_NOTE
+    assert out["registry_text_utf16"] == [{"shown": GARBLED, "utf16": "Иван "}]
+    assert out["values"][0]["data"] == GARBLED  # shown as cdexp gave it
+
+
+async def test_the_list_is_short_and_counts_all(call, monkeypatch):
+    values = [_regf("Я")] + [_regf("Я" * n) for n in range(1, 9)]
+    out = await _registry(call, monkeypatch, values)
+    assert out["registry_text_garbled"] == 9
+    assert [e["utf16"] for e in out["registry_text_utf16"]] == ["Я" * n for n in range(1, 6)]
+    out = await _registry(call, monkeypatch, [_regf("Я" * 500), _regf("Я")])
+    assert [len(e["shown"]) for e in out["registry_text_utf16"]] == [64, 2]
+
+
+async def test_no_note_for_ordinary_text_or_with_the_feature(call, monkeypatch):
+    for values, features in ((["plain", "Привет"], ()), ([GARBLED], (srv.REGISTRY_TEXT_FEATURE,))):
+        assert not [k for k in await _registry(call, monkeypatch, values, *features) if k.startswith("registry_text")]
+
+
+async def test_the_text_read_again_is_scrubbed_too(call, monkeypatch):
+    monkeypatch.setattr(srv, "_scrub", lambda text: text.replace("Иван", "(hidden)"))
+    out = await _registry(call, monkeypatch, [GARBLED])
+    assert out["registry_text_utf16"][0]["utf16"] == "(hidden) "
+
+
+@pytest.mark.parametrize("kind, noted", [("execution", True), ("tasks", True), ("launched", True), ("explorer", True),
+                                         ("sqlite", False), ("mail", False)])
+async def test_only_jobs_that_read_the_registry_are_looked_at(call, monkeypatch, kind, noted):
+    _zero(monkeypatch, None, kind=kind, rows=[{"publisher": GARBLED}])
+    out = await call("cdexp_job_results", job_id="1-1", columns=["publisher"])
+    assert ("registry_text_garbled" in out) is noted
+
+
+async def test_a_started_jobs_kind_decides(call, monkeypatch):
+    for kind, noted in (("execution", True), ("sqlite", False)):
+        out = await srv._registry_text_checked({"job": {"analysis": kind, "x": [GARBLED]}})
+        assert ("registry_text_garbled" in out) is noted
+    assert await srv._registry_text_checked("text") == "text"
+
+
+async def test_other_tools_are_not_looked_at(call, monkeypatch):
+    async def get(*segments, params=None):
+        return [], {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_unread_jobs", lambda jobs: _value({"x": GARBLED}))
+    _generation(monkeypatch)
+    _declares(monkeypatch)
+    out = await call("cdexp_list_jobs")
+    assert out["x"] == GARBLED and "registry_text_garbled" not in out
+
+
+async def _value(value):
+    return value
+
+
+HIVE = """
+import sys
+sys.path.insert(0, sys.argv[2])
+import hivewriter as hw
+root = hw.Key("R")
+root.key("K").value("Owner", hw.REG_SZ, "Иван Петров").value("Plain", hw.REG_SZ, "Alpha")
+open(sys.argv[1], "wb").write(hw.hive(root))
+"""
+
+
+async def test_a_real_hives_text_is_found_as_the_note_says(call, cdexp_env, tmp_path):
+    """On a real cdexp: the value is garbled and noted (or, with the feature, right and not noted), and the ways the
+    note names give the whole text."""
+    if not (CDEXP_SRC / "tests" / "hivewriter.py").is_file():
+        pytest.skip("cdexp's tests/hivewriter.py is not available")
+    script, hive = HIVE.replace("Иван Петров", ascii("Иван Петров")[1:-1]), tmp_path / "SOFTWARE"
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", script, str(hive), str(CDEXP_SRC / "tests")], check=True,
+                   capture_output=True)
+    with tarfile.open(tmp_path / "ruhive.tar", "w") as tar:
+        tar.add(hive, arcname="SOFTWARE")
+    subprocess.run([str(CDEXP), "add", "ruhive", str(tmp_path / "ruhive.tar")], env=cdexp_env, check=True)
+    try:
+        await call("cdexp_index_volume", disk="ruhive", volume="0", wait_seconds=60)
+        out = await call("cdexp_registry", disk="ruhive", volume="0", hive="/SOFTWARE", key="K")
+        owner = next(v["data"] for v in out["values"] if v["name"] == "Owner")
+        if srv.REGISTRY_TEXT_FEATURE in (await srv._features() or []):
+            assert owner == "Иван Петров" and "registry_text_garbled" not in out
+            return
+        assert owner == GARBLED and out["registry_text_garbled"] == 1
+        start = out["registry_text_utf16"][0]["utf16"]
+        found = await call("cdexp_search_file", disk="ruhive", volume="0", path="/SOFTWARE", pattern=start)
+        match, = found["matches"]
+        read = await call("cdexp_read_file", disk="ruhive", volume="0", path="/SOFTWARE", offset=match["offset"],
+                          max_bytes=22, encoding="utf-16le")
+        assert read["data"] == "Иван Петров"
+    finally:
+        subprocess.run([str(CDEXP), "remove", "ruhive"], env=cdexp_env, check=True)

@@ -473,6 +473,8 @@ def cdexp_errors(fn):
                 result = _flagged_jumps_once(result)
             if fn.__name__ in ("cdexp_find", "cdexp_ls") and outer:
                 result = _entry_offsets(fn, kwargs, result)
+            if outer and fn.__name__ in REGISTRY_TEXT_TOOLS:
+                result = await _registry_text_checked(result)
             return _once(_with_display(result))
         except CdexpApiError as exc:
             if exc.code not in LEARN_SKIPPED:
@@ -14352,6 +14354,66 @@ EXPLORER_KIND_NOTE = ("cdexp_run_analysis kind explorer decodes these lists for 
 
 
 EXPLORER_LISTS = frozenset({"wordwheelquery", "recentdocs", "runmru", "typedpaths"})
+
+
+# 2026-12-23: dissect.regf's try_decode_sz takes a REG_SZ or REG_EXPAND_SZ whose second byte is not 0 for one-byte text
+# (Latin-1) up to its first 0 byte, wherever the data ends in a 0 byte or is all ASCII bytes. In UTF-16LE that byte is the
+# first character's high one, so a text starting past U+00FF came out garbled, and cut before its first space or Latin
+# letter, with no word. cdexp's registry-text-utf16 mends it. Without it, a text is counted here where its second character
+# is a control character, which no such text holds in practice: the high byte of a letter from U+0100 to U+1FFF. Not
+# seen: a high byte of 0x20 or more (Chinese, Japanese, Korean), or 09, 0A or 0D (Devanagari, Gurmukhi, Malayalam), as a
+# tab or a line end can stand there in earnest. REG_MULTI_SZ is read another way, rightly.
+REGISTRY_TEXT_FEATURE = "registry-text-utf16"
+REGISTRY_TEXT_KINDS = frozenset({"execution", "launched", "explorer", "tasks"})  # whose rows hold registry texts
+REGISTRY_TEXT_TOOLS = frozenset({"cdexp_registry", "cdexp_system", "cdexp_network", "cdexp_accounts", "cdexp_usb",
+                                 "cdexp_timezone", "cdexp_run_analysis", "cdexp_job_status", "cdexp_job_results"})
+REGISTRY_TEXT_LISTED, REGISTRY_TEXT_CHARS = 5, 64
+REGISTRY_TEXT_NOTE = (
+    "registry_text_garbled counts the texts here that look like UTF-16 read one byte at a time: this cdexp can read a "
+    "registry text that starts with a letter past U+00FF (Cyrillic, Greek, Hebrew, Arabic, Polish and others) that way, "
+    "and it cuts such a text after its first space, digit or Latin letter. registry_text_utf16 lists the first few, as "
+    "shown here and as utf16, the same bytes read again: its start is right, and the rest may be missing. For the rest, "
+    "search the hive file for the utf16 text (cdexp_search_file looks for UTF-16 too) and read it at the match's offset "
+    "(cdexp_read_file, encoding utf-16le). Chinese, Japanese, Korean and some Indian texts can be garbled with no such "
+    "sign, and are not counted")
+
+
+def _utf16_misread(text: str) -> str | None:
+    """The start of a registry text that was read one byte at a time, read as UTF-16LE; None where it does not look so."""
+    if len(text) < 2 or not "\x01" <= text[1] <= "\x1f" or text[1] in "\t\n\r":
+        return None
+    try:
+        data = text[:REGISTRY_TEXT_CHARS].encode("latin-1")
+        read = (data + b"\0" * (len(data) % 2)).decode("utf-16-le")
+    except UnicodeError:  # a character past U+00FF: it was read as UTF-16
+        return None
+    return read if read[0].isalpha() and read.isprintable() else None
+
+
+async def _registry_text_checked(result: Any) -> Any:
+    """A result that shows registry texts, led by registry_text_garbled where some look misread; else as it is."""
+    if not isinstance(result, dict):
+        return result
+    job = result["job"] if isinstance(result.get("job"), dict) else result
+    if job.get("analysis") is not None and job["analysis"] not in REGISTRY_TEXT_KINDS:
+        return result
+    found: list[dict[str, str]] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            if (read := _utf16_misread(value)) is not None:
+                found.append({"shown": value[:REGISTRY_TEXT_CHARS], "utf16": read})
+        elif isinstance(value, (dict, list)):
+            for v in value.values() if isinstance(value, dict) else value:
+                walk(v)
+
+    walk(result)
+    if not found or await _declared(REGISTRY_TEXT_FEATURE):
+        return result
+    listed = [f for i, f in enumerate(found) if f not in found[:i]][:REGISTRY_TEXT_LISTED]
+    return {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}),
+            "registry_text_garbled": len(found), "registry_text_utf16": _scrub_all(listed),
+            "registry_text_note": REGISTRY_TEXT_NOTE, **result}
 
 
 # cdexp c69779d (feature open-inner-nested): open-inner on a transient disk it opened, at most 4 levels deep (400
