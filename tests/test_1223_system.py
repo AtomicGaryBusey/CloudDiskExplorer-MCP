@@ -308,3 +308,134 @@ async def test_the_doubt_has_room_on_every_full_page(monkeypatch):
         out = await srv._windows_findings("pc", "1", "accounts", frozenset(), ("users",))
         out.pop("_untrusted")
         assert out["not_read"] is True and srv._size(out) <= srv.PAGE_BUDGET - 2000, fill
+
+
+# -- item 2: the comparison with a shadow copy never costs the installation ----------------------------------------------
+
+def _program(i, pad=""):
+    return {"key": "{%08d-1111-2222-3333-444444444444}" % i, "name": f"Program number {i} Redistributable{pad}",
+            "version": f"1.{i}", "publisher": "Some Publisher Corporation", "install_date": None,
+            "install_location": f"C:\\Program Files\\Program number {i}", "written": 1300000000000000000, "wow64": False}
+
+
+def _compared(monkeypatch, each, programs=120, installations=1, pad="", copies=("0@vss1",)):
+    """cdexp's system answers: `programs` programs, and against a shadow copy `each` added and `each` removed."""
+    asked = []
+
+    async def nothing(*_a, **_k):
+        return {}
+
+    async def get(*segments, params=None):
+        asked.append((segments, params))
+        if segments == ("info",):
+            return {"features": ["system", srv.SYSTEM_AGAINST_FEATURE]}, {}
+        if len(segments) == 2:
+            return {"volumes": [{"label": label, "fs_type": "ntfs"} for label in ("0", *copies)]}, {}
+        if segments[-1] == "entry":
+            return {"path": "/"}, {}
+        found = [{"location": "system", "product_name": "Windows 10 Pro", "last_logon": {"user": "alex"},
+                  "programs": [_program(i) for i in range(programs)]} for _ in range(installations)]
+        for finding in found if (params or {}).get("against") else []:
+            finding["programs_against"] = {
+                "volume": params["against"], "added": [_program(i, pad) for i in range(each)],
+                "removed": [_program(1000 + i, pad) for i in range(each)], "changed": [], "duplicates": []}
+        return {"found": found}, {}
+
+    monkeypatch.setattr(srv, "_sticky_present", nothing)
+    monkeypatch.setattr(srv, "_offer_on", nothing)
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+async def _read_on(call, out, section, key):
+    """Every item of a list of the first finding, by rest_calls from the whole answer's own part of it."""
+    items = list(key(out["found"][0]))
+    rest = [c for c in out.get("rest_calls", []) if c["arguments"]["section"] == section]
+    while rest:
+        assert rest[0]["tool"] == "cdexp_system" and rest[0]["arguments"]["offset"] == len(items)
+        page = await call("cdexp_system", **rest[0]["arguments"])
+        assert srv._size(page) <= srv.PAGE_BUDGET
+        items += page["found"][0][section]
+        rest = page.get("rest_calls", [])
+    return items
+
+
+@pytest.mark.parametrize("each", [10, 30, 40, 50, 100])
+async def test_a_long_comparison_keeps_the_installation(call, monkeypatch, each):
+    _compared(monkeypatch, each)
+    out = await call("cdexp_system", disk="pc", volume="0")
+    finding = out["found"][0]
+    assert finding["product_name"] == "Windows 10 Pro" and finding["last_logon"] == {"user": "alex"}
+    assert finding["programs"] and "oversized" not in finding and srv._size(out) <= srv.PAGE_BUDGET
+    against = finding["programs_against"]
+    assert against["added"] and against["removed"] and srv._size(against) <= srv.AGAINST_ROOM
+    for key in ("added", "removed"):
+        assert against.get(f"{key}_total", len(against[key])) == each
+    assert out["rest_calls_note"] == srv.ACCOUNTS_REST_NOTE
+    names = [p["name"] for p in await _read_on(call, out, "programs", lambda f: f["programs"])]
+    assert names == [_program(i)["name"] for i in range(120)]
+    gone = await _read_on(call, out, "programs_removed", lambda f: f["programs_against"]["removed"])
+    assert [p["key"] for p in gone] == [_program(1000 + i)["key"] for i in range(each)]
+
+
+async def test_several_installations_and_long_names_share_the_room(call, monkeypatch):
+    _compared(monkeypatch, 60, programs=3, installations=4, pad="x" * 3000)
+    out = await call("cdexp_system", disk="pc", volume="0")
+    assert srv._size(out) <= srv.PAGE_BUDGET and len(out["found"]) == 4
+    assert all(f["product_name"] == "Windows 10 Pro" and len(f["programs"]) == 3 for f in out["found"])
+    assert sum(srv._size(f["programs_against"]) for f in out["found"]) <= srv.AGAINST_ROOM
+    added = next(c["arguments"] for c in out["rest_calls"] if c["arguments"]["section"] == "programs_added")
+    assert added["offset"] == min(len(f["programs_against"]["added"]) for f in out["found"])
+
+
+async def test_a_short_answer_has_no_rest(call, monkeypatch):
+    _compared(monkeypatch, 2, programs=3)
+    out = await call("cdexp_system", disk="pc", volume="0")
+    assert "rest_calls" not in out and len(out["found"][0]["programs_against"]["added"]) == 2
+
+
+async def test_a_section_reads_one_list(call, monkeypatch):
+    asked = _compared(monkeypatch, 3, programs=4)
+    out = await call("cdexp_system", disk="pc", volume="0", section="programs", offset=3)
+    assert [p["name"] for p in out["found"][0]["programs"]] == [_program(3)["name"]]
+    assert "last_logon" not in out["found"][0] and out["found"][0]["programs_total"] == 4
+    assert "programs_against_note" not in out and "compare_with" not in out
+    assert asked[-1][1] is None or not asked[-1][1].get("against")
+    out = await call("cdexp_system", disk="pc", volume="0", section="programs_added")
+    assert len(out["found"][0]["programs_added"]) == 3 and "programs" not in out["found"][0]
+    assert out["programs_against_note"] == srv.PROGRAMS_AGAINST_NOTE.format(label="0@vss1")
+
+
+async def test_a_section_needs_what_it_reads(call, monkeypatch):
+    _compared(monkeypatch, 3, copies=())
+    with pytest.raises(Exception, match="comparison with a shadow copy"):
+        await call("cdexp_system", disk="pc", volume="0", section="programs_removed")
+    with pytest.raises(Exception, match="offset needs section"):
+        await call("cdexp_system", disk="pc", volume="0", offset=5)
+    _compared(monkeypatch, 3)
+
+    async def undeclared(_feature):
+        return False
+
+    monkeypatch.setattr(srv, "_declared", undeclared)
+    with pytest.raises(Exception, match="comparison with a shadow copy"):
+        await call("cdexp_system", disk="pc", volume="0", section="programs_removed")
+
+
+async def test_the_calls_for_the_rest_have_room_on_every_full_page(call, monkeypatch):
+    _compared(monkeypatch, 10, programs=30)
+    real = srv.client.get
+    fill, cut = 0, 0
+
+    async def get(*segments, params=None):
+        data, headers = await real(*segments, params=params)
+        for finding in data.get("found") or []:
+            finding["owner"] = "x" * fill
+        return data, headers
+
+    monkeypatch.setattr(srv.client, "get", get)
+    for fill in range(20_000, 27_000, 100):  # each leaves another amount of the page over after the cut
+        out = await call("cdexp_system", disk="pc", volume="0")
+        cut += "rest_calls" in out
+        assert srv._size(out) <= srv.PAGE_BUDGET, fill
+    assert cut

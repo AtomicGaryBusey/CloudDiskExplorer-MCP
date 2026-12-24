@@ -13249,9 +13249,10 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
                             lists: tuple[str, ...], since: str = "2f45384",
                             within: dict[str, frozenset[str]] | None = None,
                             oversized: dict[str, str] | None = None,
-                            before_trim: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+                            before_trim: Callable[[dict[str, Any]], None] | None = None,
+                            params: dict[str, Any] | None = None) -> dict[str, Any]:
     await _require(route, since)
-    data, _ = await client.get("disks", disk, "volumes", volume, route)
+    data, _ = await client.get("disks", disk, "volumes", volume, route, params=params)
     found = data.get("found", [])
     scrub = _cell_scrubber(cells=False)  # automated review of 9bf245f (2): these are cdexp's own errors
     for finding in found if scrub is not None else []:  # round r1104, item 1: an unreadable hive's error is cdexp's
@@ -13280,7 +13281,7 @@ ACCOUNTS_REST_NOTE = ("rest_calls: this call again for the items each cut list l
                       "repeat). A page read with section gives that list only, not the finding's others")
 
 
-def _accounts_section(data: dict[str, Any], section: str, offset: int) -> None:
+def _one_section(data: dict[str, Any], section: str, offset: int) -> None:
     """Each finding's own fields (none of its lists or objects) with its section list from offset, and how many it
     holds in all."""
     for i, finding in enumerate(data.get("found") or []):
@@ -13290,15 +13291,23 @@ def _accounts_section(data: dict[str, Any], section: str, offset: int) -> None:
             data["found"][i] |= {section: items[offset:], f"{section}_total": len(items)}
 
 
+def _section_call(tool: str, disk: str, volume: str, section: str, offset: int) -> dict[str, Any]:
+    return {"tool": tool, "arguments": {"disk": disk, "volume": volume, "section": section, "offset": offset}}
+
+
 def _accounts_rest(data: dict[str, Any], disk: str, volume: str, offset: int) -> list[dict[str, Any]]:
+    return _rest_calls("cdexp_accounts", get_args(AccountsSection), data, disk, volume, offset)
+
+
+def _rest_calls(tool: str, sections: tuple[str, ...], data: dict[str, Any], disk: str, volume: str,
+                offset: int) -> list[dict[str, Any]]:
     """A call for each list the page cut, from the first item left out."""
     calls = []
-    for section in get_args(AccountsSection):
+    for section in sections:
         left = [offset + len(f[section]) for f in data.get("found") or [] if isinstance(f.get(section), list)
                 and f.get(f"{section}_total", 0) > offset + len(f[section])]
         if left:
-            calls.append({"tool": "cdexp_accounts", "arguments": {"disk": disk, "volume": volume, "section": section,
-                                                                  "offset": min(left)}})
+            calls.append(_section_call(tool, disk, volume, section, min(left)))
     return calls
 
 
@@ -13337,7 +13346,7 @@ async def cdexp_accounts(
     def before_trim(data: dict[str, Any]) -> None:
         _note_sudo_accounts(disk, volume, data)
         if section is not None:
-            _accounts_section(data, section, offset)
+            _one_section(data, section, offset)
 
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, get_args(AccountsSection),
                                   oversized={"linux": LINUX_OVERSIZED_NOTE}, before_trim=before_trim)
@@ -13380,9 +13389,22 @@ PROGRAM_TIMES = {"programs": frozenset({"written"}),
                  "profiles": frozenset({"written", "loaded", "unloaded"})}
 
 
+# Hunt 3, item 2: a list cut to fit the page is read on with section and offset, as cdexp_accounts' are. programs_* are
+# programs_against's lists.
+SystemSection = Literal["programs", "profiles", "os_installs", "kernels", "boots", "install_clues", "programs_added",
+                        "programs_removed", "programs_changed", "programs_duplicates"]
+SYSTEM_REST_ROOM = 3000  # a rest_calls of every list
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
-async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
+async def cdexp_system(
+    disk: Disk, volume: Volume,
+    section: Annotated[SystemSection | None, Field(description="Only this list of each finding, from offset: for a list "
+                                                               "cut to fit a page (rest_calls gives the call); "
+                                                               "programs_* are programs_against's lists")] = None,
+    offset: Annotated[int, Field(ge=0, description="With section: the first item of that list to give")] = 0,
+) -> dict[str, Any]:
     """Each Windows installation on this volume, from its SOFTWARE hive and the SYSTEM hive beside it (cdexp
     e1d0b27+): product name, version and build, service pack or display version, edition, registered owner and
     organization, system root, install date (InstallDate; InstallTime on Windows 10+), the control set in use and
@@ -13400,6 +13422,10 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
     product, version, build, names, model, setup_done and os_installs, times also as *_utc. A Linux root gives
     system "linux" (linux-system, cdexp 24864031+): release, hostname, zone, kernels, boots from the kernel logs
     (logged: syslog's local time, no year) and install_clues (files' own times, which can be set)."""
+    if offset and section is None:
+        raise ToolError("offset needs section: the list it counts in (programs, profiles, ...)")
+    if section is not None:
+        return await _system_section(disk, volume, section, offset)
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_LISTS, since="e1d0b27",
                                    within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED},
                                    before_trim=lambda d: _lighter_programs(d, PAGE_BUDGET - 2000))
@@ -13432,9 +13458,12 @@ async def cdexp_system(disk: Disk, volume: Volume) -> dict[str, Any]:
                 finding["boots"] = boots[:BOOTS_EDGE] + boots[-(BOOTS_SHOWN - BOOTS_EDGE):]
                 finding["boots_note"] = BOOTS_NOTE.format(first=BOOTS_EDGE, last=BOOTS_SHOWN - BOOTS_EDGE,
                                                           total=finding["boots_total"])
+        data |= _system_rest(data, disk, volume)
         if _size(data) > PAGE_BUDGET:  # engineering review D-911: measured again once the offers and copies are added
             _lighter_programs(data, PAGE_BUDGET)
-            await asyncio.to_thread(_trim_lists, data, SYSTEM_LISTS, PAGE_BUDGET, {"linux": SYSTEM_LINUX_OVERSIZED})
+            await asyncio.to_thread(_trim_lists, data, SYSTEM_LISTS, PAGE_BUDGET - SYSTEM_REST_ROOM,
+                                    {"linux": SYSTEM_LINUX_OVERSIZED})
+            data |= _system_rest(data, disk, volume)
     elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
         try:
             fs_type = str(await _fs_type(disk, volume) or "")
@@ -13569,6 +13598,10 @@ async def _system_shadows(disk: str, volume: str) -> dict[str, Any]:
 # Uninstall key, each list cut to PROGRAMS_AGAINST_SHOWN with its total. Evidence (names), scrubbed as row cells.
 SYSTEM_AGAINST_FEATURE = "system-against"
 PROGRAMS_AGAINST_SHOWN = 50
+# Hunt 3, item 2: the comparison was added to a page already full, and the second trim, which could not cut its lists, put
+# a note in place of the whole installation. Its lists have a quarter of the page, and are cut to it first.
+AGAINST_LISTS = ("added", "removed", "changed", "duplicates")
+AGAINST_ROOM = PAGE_BUDGET // 4
 PROGRAMS_AGAINST_NOTE = ("programs_against compares this installation's programs with the same hive in {label} (a "
                          "shadow copy, oldest first): added are installed since the copy was made, removed were "
                          "uninstalled since (gone from the Uninstall keys), changed lists the fields that differ; "
@@ -13593,7 +13626,7 @@ async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
         if not (isinstance(mine, dict) and isinstance(against, dict)):
             continue
         cut = dict(against)
-        for key in ("added", "removed", "changed", "duplicates"):
+        for key in AGAINST_LISTS:
             items = cut.get(key)
             if isinstance(items, list) and len(items) > PROGRAMS_AGAINST_SHOWN:
                 cut[key], cut[key + "_total"] = items[:PROGRAMS_AGAINST_SHOWN], len(items)
@@ -13601,6 +13634,59 @@ async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
         shown = True
     if shown:
         data["programs_against_note"] = PROGRAMS_AGAINST_NOTE.format(label=copies[0])
+        _trim_against(ours)
+
+
+def _trim_against(found: list[Any]) -> None:
+    """Halve the longest list of the findings' programs_against until they fit AGAINST_ROOM, each one's length in
+    KEY_total."""
+    parts = [f["programs_against"] for f in found if isinstance(f, dict) and isinstance(f.get("programs_against"), dict)]
+    while sum(map(_size, parts)) > AGAINST_ROOM:
+        lists = [(p, k) for p in parts for k in AGAINST_LISTS if isinstance(p.get(k), list) and p[k]]
+        if not lists:
+            break
+        part, key = max(lists, key=lambda pk: len(pk[0][pk[1]]))
+        part.setdefault(f"{key}_total", len(part[key]))
+        part[key] = part[key][:len(part[key]) // 2]
+
+
+def _system_rest(data: dict[str, Any], disk: str, volume: str) -> dict[str, Any]:
+    """rest_calls for each list the page cut: the findings' own, and those of the comparison with a shadow copy."""
+    calls = _rest_calls("cdexp_system", SYSTEM_LISTS, data, disk, volume, 0)
+    for key in AGAINST_LISTS:
+        left = [len(part[key]) for f in data.get("found") or [] if isinstance(part := f.get("programs_against"), dict)
+                and isinstance(part.get(key), list) and part.get(f"{key}_total", 0) > len(part[key])]
+        if left:
+            calls.append(_section_call("cdexp_system", disk, volume, f"programs_{key}", min(left)))
+    return {"rest_calls": calls, "rest_calls_note": ACCOUNTS_REST_NOTE} if calls else {}
+
+
+async def _system_section(disk: str, volume: str, section: str, offset: int) -> dict[str, Any]:
+    """cdexp_system with section: that list alone, from offset; for a programs_* list, cdexp's comparison with the oldest
+    indexed shadow copy, as the whole answer gives it."""
+    key = section.removeprefix("programs_") if section.startswith("programs_") else None
+    copies: list[str] = []
+    if key:
+        copies = (await _system_shadows(disk, volume)).get("_indexed_copies") or []
+        if not copies or not await _declared(SYSTEM_AGAINST_FEATURE):
+            raise ToolError(f"{section} is a list of the comparison with a shadow copy of this volume: it needs one whose "
+                            f"index is built, and a cdexp with {SYSTEM_AGAINST_FEATURE}")
+
+    def before_trim(data: dict[str, Any]) -> None:
+        for finding in data.get("found") or [] if key else []:
+            against = finding.get("programs_against")
+            if isinstance(against, dict):
+                finding[section] = _scrub_cells(against.get(key))
+        _one_section(data, section, offset)
+
+    out = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, (section,), since="e1d0b27", within=PROGRAM_TIMES,
+                                  oversized={"linux": SYSTEM_LINUX_OVERSIZED}, before_trim=before_trim,
+                                  params={"against": copies[0]} if copies else None)
+    if copies:
+        out["programs_against_note"] = PROGRAMS_AGAINST_NOTE.format(label=copies[0])
+    if rest := _rest_calls("cdexp_system", (section,), out, disk, volume, offset):
+        out |= {"rest_calls": rest, "rest_calls_note": ACCOUNTS_REST_NOTE}
+    return out
 
 
 # The ns times of a usb finding, by list (cdexp/usb.py: the device properties' times and each key's last write).
