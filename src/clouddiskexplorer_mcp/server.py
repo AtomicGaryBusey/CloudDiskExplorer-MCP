@@ -208,7 +208,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
                        "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images", "older_first",
-                       "hash_max_size", "atime"}),
+                       "hash_max_size", "atime", "hash_estimate"}),
     "mail-diff": frozenset({"other_disk", "other_volume", "path"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
@@ -328,6 +328,7 @@ BROWSER_KINDS = ("visit", "search", "download", "host")  # review D-901: cdexp t
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam", "recentfilecache")
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
+DIFF_ESTIMATE_FEATURE = "diff-hash-estimate"  # cdexp 164023eb: what a hashed diff would read, before it is run
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
 FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
 DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
@@ -16369,6 +16370,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  # cdexp 540c4863, declared in 3093ff64
                  ("browser-history", "no_ad_hosts"): ("browser-no-ad-hosts", "3093ff64"),
                  ("diff", "atime"): ("diff-atime", "98ff64ab"),
+                 ("diff", "hash_estimate"): (DIFF_ESTIMATE_FEATURE, "164023eb"),  # an older cdexp compares, unhashed
                  ("clock-changes", "check_times"): ("clock-changes-check-times", "3b549474"),
                  ("logins", "remote"): ("logins-remote", "5ac6d251"),
                  ("ext-deleted", "uid"): ("ext-deleted-uid", "4d7a9c4c"),
@@ -16502,7 +16504,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}), "check-times": frozenset({"history"}),
     "journal": frozenset({"keep_unresolved", "summary", "closes_only", "lifecycles", "clock_corrected"}),
     "index-slack": frozenset({"all", "old_pages"}), "timeline": frozenset({"deleted", "fractions", "clock_corrected"}),
-    "collect": frozenset({"deleted", "streams"}), "diff": frozenset({"deleted", "hash", "into_images", "atime"}),
+    "collect": frozenset({"deleted", "streams"}), "diff": frozenset({"deleted", "hash", "into_images", "atime", "hash_estimate"}),
     "check-archive": frozenset({"all"}), "fat-orphans": frozenset({"hash"}), "udf-history": frozenset({"hash"}),
     "owner": frozenset({"disk_offset", "cluster"}), "recycle-bin": frozenset({"contents_info"}),
     "evtx": frozenset({"free", "clock_corrected", "ranges"}), "check-image": frozenset({"resume"}),
@@ -18137,6 +18139,11 @@ _help_more("diff", (  # cdexp 7b6f0d1d (r1220 USB r1 item 3, r1221 4b item 5)
     "From cdexp 7b6f0d1d each row gives created and modified (side B's, side A's for a removed file) and modified_a "
     "(A's modified time where A had the file: modified, moved, or deleted in B; else null); FAT's are local clock with "
     "no zone, as elsewhere."))
+_help_more("diff", (  # cdexp 164023eb
+    "hash_estimate: true (feature diff-hash-estimate, cdexp 164023eb+, refused without it), with the options the hashed run will "
+    "have: reads no file's contents and compares nothing. Its rows, one for each maximum size, give where ((volumes), an image's path, or "
+    "(all)), max_size (null: no limit), files_a, bytes_a, files_b, bytes_b (certainly read), possible_files and possible_bytes "
+    "(the most read beside them, to match moved files), and for a remote source what would be fetched."))
 _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
     "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "
@@ -19228,6 +19235,78 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
         "tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff", "options": wider}}}
 
 
+# cdexp 164023eb (diff-hash-estimate): this gate counts every file of both sides, where a hashed diff reads only the files
+# of one size at one path and those that may have moved. A finished hash_estimate job of the same diff says which, so the gate
+# goes by its figure; nothing here starts one (it is a job over both indexes). Its bytes, those only possibly read included, are
+# a bound on what the run reads, but for: images it looks inside only if their contents differ, an image it could not open,
+# and a source whose reads are not kept (a page fetched again for each file). There the gate's own count stands. So it does for a
+# limit the table lacks, and for a source's whole pages, which many small files take more of than their own bytes, the fetch is
+# counted where it is more, with DIFF_ESTIMATE_FILE for each file whose place cdexp did not know.
+DIFF_ESTIMATE_FILE = 1 << 20  # cdexp's page and read-ahead: at most this beside a file's own bytes
+DIFF_ESTIMATE_LIMITS = 16  # more than the rows cdexp gives for one place, one for each limit
+DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "label_a", "label_b"})
+DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note
+DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents "
+                         "and gives what this diff would read under each hash_max_size, which then decides here.")
+DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff with hash reads up to {size} bytes "
+                  "({gib:.1f} GiB), both sides together, at most about {when} (at {pace}). That job's rows give what each "
+                  "hash_max_size would read.")
+
+
+def _diff_asks(options: dict[str, Any]) -> dict[str, Any]:
+    """A diff's options that decide which files a hashed run reads, without those left at nothing."""
+    return {k: v for k, v in options.items() if k not in DIFF_ESTIMATE_OPTIONS and v not in (None, False, "", [])}
+
+
+def _estimate_read(rows: list[Any], summary: Any, cap: Any, into: bool) -> int | None:
+    """The most bytes a hashed diff reads by a finished hash_estimate job's last rows, under hash_max_size cap (None: no
+    limit); None where the job does not bound it."""
+    if not isinstance(summary, dict) or summary.get("estimate") is not True or not rows or not isinstance(rows[-1], dict):
+        return None
+    inside, notes = summary.get("inside_images"), summary.get("notes")
+    if into and (summary.get("images_if_changed") or any(
+            not isinstance(said, dict) or "error" in said for said in (inside.values() if isinstance(inside, dict) else ()))):
+        return None
+    if any(isinstance(n, str) and n.startswith(DIFF_NOT_KEPT_MARK) for n in (notes if isinstance(notes, list) else ())):
+        return None
+    for row in rows:  # cdexp's order: the limits upwards, null (no limit) last; "(all)", or the volumes alone, last
+        if not isinstance(row, dict) or row.get("where") != rows[-1].get("where"):
+            continue
+        limit = _taken_off(row.get("max_size"))
+        if row.get("max_size") is not None and (limit is None or cap is None or limit < cap):
+            continue
+        counts = [_taken_off(row.get(k)) for k in ("bytes_a", "bytes_b", "possible_bytes")]
+        if any(n is None for n in counts):
+            return None
+        unknown = _taken_off(row.get("fetch_unknown_files")) or 0
+        fetched = (_taken_off(row.get("fetch_both")) or 0) + (_taken_off(row.get("fetch_unknown_bytes")) or 0) \
+            + unknown * DIFF_ESTIMATE_FILE
+        return max(sum(counts), fetched)  # type: ignore[arg-type]
+    return None
+
+
+async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tuple[str, int] | None:
+    """(job, bytes) of the newest finished hash_estimate job of this same diff that bounds what it reads, or None."""
+    try:
+        if not await _declared(DIFF_ESTIMATE_FEATURE):
+            return None
+        asked, cap = _diff_asks(options), options.get("hash_max_size")
+        jobs = [run[0] for run in await _runs_known() if run[1:4] == (disk, volume, "diff") and run[5] == "done"
+                and isinstance(run[4], dict) and run[4].get("hash_estimate") is True and _diff_asks(run[4]) == asked
+                and _open_run(run[0]) is not None]
+        for job_id in sorted(jobs, key=_job_order, reverse=True):
+            number = await _job_in(job_id)
+            page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": 1})
+            last, _ = await client.get("jobs", number, "result", params={
+                "offset": max(0, page["total"] - DIFF_ESTIMATE_LIMITS), "limit": DIFF_ESTIMATE_LIMITS})
+            size = _estimate_read(last["rows"], page.get("summary"), cap, options.get("into_images") is True)
+            if size is not None:
+                return job_id, size
+    except Exception:  # noqa: BLE001 - this server's own count stands
+        pass
+    return None
+
+
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
     is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
@@ -19350,6 +19429,13 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     # not known to be local, else a local disk's.
     rates = [_pace(d, v) or (SEARCH_LOCAL_RATE if place == "local" else SEARCH_NETWORK_RATE)
              for (d, v), place in zip(sides, places)]
+    estimated = await _diff_estimated(disk, volume, options)
+    if estimated is not None:
+        if estimated[1] <= COST_LARGE:
+            return None
+        rate = min(rates)
+        return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
+                                     when=_minutes(estimated[1] / rate / 60)) + DIFF_HASH_SUGGEST + ". To hash them anyway"
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
     words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
                                           "for a local disk" if place == "local" else "typical over a network")
@@ -19372,7 +19458,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + folders
-            + image_words + DIFF_HASH_SUGGEST
+            + image_words + (DIFF_ESTIMATE_SUGGEST if await _declared(DIFF_ESTIMATE_FEATURE) else "") + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
@@ -19544,7 +19630,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _evtx_free_refusal(disk, volume)
     if kind == "check-image":
         return await _check_image_refusal(disk, options.get("sample"))
-    if kind == "diff" and options.get("hash") is True and volume:
+    if kind == "diff" and options.get("hash") is True and options.get("hash_estimate") is not True and volume:
         return await _diff_hash_refusal(disk, volume, options)
     if kind == "lnk" and options.get("all") is True and volume:
         return await _lnk_all_refusal(disk, volume)
@@ -20163,7 +20249,8 @@ async def cdexp_run_analysis(
                     started["rows_note"] = PREFETCH_ROWS_LATE_NOTE
             except Exception:  # noqa: BLE001 - a note only
                 pass
-    if kind == "diff" and isinstance(started, dict) and not options.get("into_images"):
+    estimate = kind == "diff" and options.get("hash_estimate") is True  # its rows are limits, not changes
+    if kind == "diff" and isinstance(started, dict) and not options.get("into_images") and not estimate:
         started = {**started, **await _into_images_offer(disk, volume, options)}  # r1221 4b item 5 (USB r3 item 3)
     if kind == "diff" and isinstance(started, dict):
         places = [(disk, volume), (options["other_disk"], options["other_volume"])]
@@ -20171,7 +20258,8 @@ async def cdexp_run_analysis(
         if swapped:
             places.reverse()
         a, b = (" / ".join(place) for place in places)
-        started = {**started, "sides": {"meaning": SIDES_UNDECIDED.format(first=a, second=b)} if swapped is None else {
+        started = {**started, "sides": {"meaning": DIFF_ESTIMATE_SIDES.format(first=a, second=b)} if estimate else {
+            "meaning": SIDES_UNDECIDED.format(first=a, second=b)} if swapped is None else {
             "a": a, "b": b,
             "meaning": (f"added (+): in {b} but not in {a}; removed (-): in {a} but not in {b}; modified (M): in "
                         "both with a different kind, size, modified time, record or streams; moved: the same entry at a new path "
@@ -26131,7 +26219,7 @@ def _later_run(job: dict[str, Any], job_id: str, listed: list[dict[str, Any]], g
     for other in listed:
         other_id = f"{generation}-{other.get('id')}"
         later = _runs.get(other_id)
-        if not (later and later[2] == "diff" and other.get("status") == "done" and _results_read.get(other_id)):
+        if not (later and later[2] == "diff" and later[3].get("hash_estimate") is not True and other.get("status") == "done" and _results_read.get(other_id)):
             continue
         after = _job_number(other)
         if after is not None and number is not None and after > number \
@@ -27970,6 +28058,7 @@ async def cdexp_job_results(
     out.update(_diff_noise_counts(page.get("analysis"), page.get("summary")))
     out.update(_images_older(page.get("analysis"), page.get("summary")))
     if page.get("analysis") in ("diff", "mail-diff") and not offset and tagged in _runs \
+            and _runs[tagged][3].get("hash_estimate") is not True \
             and not (page.get("analysis") == "diff" and isinstance(page.get("summary"), dict)
                      and isinstance(page["summary"].get("sides_order"), dict)):  # round r1109, item 7; cdexp fbfe6f8
         disk_a, volume_a, _, options_a = _runs[tagged]
@@ -28308,6 +28397,9 @@ async def _acquired(disk: Any) -> str | None | bool:
 
 # Hunt 4, item 4 (2026-12-23): a diff's sides were stated from the call's arguments, but older_first can make cdexp put the
 # other volume first, and its rows then follow that order: what was added read as removed.
+DIFF_ESTIMATE_SIDES = ("an estimate, no comparison: each row is a hash_max_size (max_size, null for none) and what a diff with "
+                       "hash would read under it. Side A is {first} and side B is {second}, unless older_first swaps them. The "
+                       "same diff with hash is then weighed by this job's figure")
 SIDES_UNDECIDED = ("older_first can swap the sides: the job's summary.sides_order.swapped says whether it did (false: "
                    "side A is {first} and side B is {second}; true: the other way round). Rows follow the sides as they "
                    "then are: added (+) is in B but not in A, removed (-) in A but not in B")
