@@ -911,13 +911,21 @@ async def test_hash_files_never_hashes_what_it_then_drops(call, monkeypatch, ind
     assert len(tickets) == len(hashed)  # every file read is in the result
 
 
-async def test_token_never_reaches_a_tool_result(call, cdexp_server, outputs, seen_tokens, indexed_ntfs):
-    # Runs last in this file: by now `outputs` holds every result the other tests produced, under each
-    # cdexp gui they ran against.
-    await call("cdexp_server_info")
-    assert len(outputs) > 20 and len(seen_tokens) >= 2
-    assert not [o for o in outputs for token in seen_tokens if token in o]
-    assert not [token for token in seen_tokens if token in repr(cdexp_server)]
+async def test_token_never_reaches_a_tool_result(call, cdexp_server, seen_tokens, monkeypatch):
+    """conftest's `call` looks for the token in every result and error of the suite: here, that it would find one."""
+    await call("cdexp_list_disks")
+    token = cdexp_server.connection()[1]
+    assert token in seen_tokens and len(token) > 20 and token not in repr(cdexp_server)
+
+    async def leaky(*_a, **_k):
+        return [{"name": "d", "description": f"http://127.0.0.1/#token={token}"}], {}
+
+    async def failing(*_a, **_k):
+        raise srv.CdexpApiError(500, "error", f"no answer from {token}")
+    for get in (leaky, failing):
+        monkeypatch.setattr(srv.client, "get", get)
+        with pytest.raises(AssertionError, match="token is in the result"):
+            await call("cdexp_list_disks")
 
 
 # -- Windows accounts and network settings (cdexp 2f45384) -----------------------------------------

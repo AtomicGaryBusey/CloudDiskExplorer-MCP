@@ -586,6 +586,8 @@ def call(cdexp_server, outputs, seen_tokens, texts):
         text = "\n".join(getattr(c, "text", "") for c in result.content)
         texts.append(text)
         outputs.append(text + json.dumps(result.structured_content, default=str))
+        # Every result and error, of every file, whatever the order: cdexp gui's token opens its whole API.
+        assert not any(token in outputs[-1] for token in seen_tokens), f"{name}: cdexp gui's token is in the result"
         if result.is_error:
             raise ToolFailed(text)
         return result.structured_content

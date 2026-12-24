@@ -6560,3 +6560,8 @@ export roots) brought up to date.
   file. Shown on macOS: one restart and then those four tests, 4 failed with that error without the reset, passed with it. The fifth,
   test_search_files_takes_a_modified_time_window, was refused by its time estimate ("not started") on a busy machine: read as the pace measured
   there, not shown. The same order on macOS at 10dcd03: 923 passed.
+- **cdexp gui's token is looked for in every result of every test (2026-12-23).** test_token_never_reaches_a_tool_result said that it ran
+  last in test_tools.py and looked through the results so far; it had become the 80th of 313, so 233 tests of that file and every other
+  file's were not looked at, and it failed when run alone. conftest's `call` now looks in each result and error as it comes, for every token
+  seen in the run, in any order; the test shows that a planted token is found in a result and in an error, and fails with the check taken
+  out. Test-only. Not covered: results that a test takes from a function of the server without `call`.
