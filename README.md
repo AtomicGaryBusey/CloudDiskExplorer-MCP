@@ -506,6 +506,7 @@ It was last checked against cdexp `8302027`.
 | `problems`: every warning of an index build (damaged NTFS records among them) | `d3e0cd7e` (feature `index-warnings-kept`) |
 | `cdexp_volume_info` of `at:OFFSET@replayed` | `d3e0cd7e` |
 | `header_note` where one of a LUKS2 volume's two headers is damaged | `d3e0cd7e` (feature `luks2-header-choice`) |
+| LVM on a disk with no partition table (`lvm:VG/LV`), and what a RAID, LVM or LUKS volume leaves in doubt, in its `description` | `2108a855` (feature `volumes-as-linux`) |
 | `not_read_note` of a FAT or exFAT folder read in part | `cf7d9d60` (feature `fat-damaged-folders`) |
 | `lost_folder_rows`: entries under a folder whose own MFT record is damaged | `1ffd1ab6` (feature `ntfs-damaged-records`) |
 | `cdexp_ls`: the times of a deleted XFS name's inode apart from the name (`xfs_recovery.inode_fields`) | `f92685b1` (feature `slack-inode-fields`) |

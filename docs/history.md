@@ -6701,3 +6701,8 @@ export roots) brought up to date.
 - **The provenance log says when an exported range is only zeros (2026-12-24).** cdexp_export_range's `file` record has data_is only_zeros beside the hashes, in both
   logs, as the result has: a log read later, without the result, gave a hash of nothing but zeros as any other. The note stays in the result. Tests:
   tests/test_1224_range_zeros.py; 2 mutants, both caught. Not done: cdexp_export's records, whose hashes come from cdexp's own manifest.
+- **Linux volumes as cdexp lists them since 2108a855 (2026-12-24; feature volumes-as-linux): nothing here needed a change.** LVM on a disk with no partition table is
+  `lvm:VG/LV`: the slash in the label passes every request, and an export's folder and file names have a dash for it. A RAID1 member opens alone as `0:md`, with
+  cdexp's words on whether it is the current one in the volume's description. dissect is cdexp's dependency, not this repository's: uv.lock has none of it.
+  Tests: tests/test_1224_linux_volumes.py, on Fox-IT's LVM image with a FAT volume put into it and on cdexp's RAID1 member (skipped on an older cdexp).
+  Not tested here: LABEL:md:lvm:VG/LV (LVM inside a RAID1 member), for which cdexp has no image file.
