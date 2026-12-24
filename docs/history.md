@@ -6761,3 +6761,6 @@ export roots) brought up to date.
   damaged. That is not sound: a volume listed before the build can hold gaps from reads that failed then, and the build's own reads were all answered. Now only the job's `unanswered_dirs` of
   0 (and no source_failures) says so; absent is not known, and keeps the words that say to build again once. cdexp keeps that count with the index, but at 3287c588 its API gives it neither
   on the index job nor in the disk's or the volume's metadata (looked at on a real damaged ext4 image), so today no index is called damaged. Asked of cdexp for the index job. Tests: tests/test_1224_index_damaged.py.
+- **A real export of a file that cannot be copied (2026-12-24, tests only).** `not_exported` was tested with rows made here. tests/test_1224_export_gone.py exports two files of a FAT12 image, one with its first cluster
+  past the volume's end: cdexp marks it NOT EXPORTED, the result counts and names it with the reason, both logs have its record with no hashes, and the end record says 1 file and 1 not exported. The
+  same test with the image left whole fails, as it should.
