@@ -202,9 +202,11 @@ def _end(proc: subprocess.Popen[str] | None) -> None:
         _signalled(proc)
     finally:
         # Behind a wrapper script the signals end the wrapper alone, and cdexp waited on for its stdin to close: until this
-        # process ended (seen on macOS, 2026-12-23). After them, so that a cdexp started directly has one stop, not two.
+        # process ended (seen on macOS, 2026-12-23). After them, so that a cdexp started directly has one stop, not two. On
+        # Windows that was the first step already.
         try:
-            _close_stdin(proc)
+            if os.name != "nt":
+                _close_stdin(proc)
         except (ValueError, OSError):
             pass
 

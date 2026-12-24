@@ -84,7 +84,7 @@ def test_end_goes_on_past_a_step_the_platform_refuses(monkeypatch):
     monkeypatch.setattr(os, "name", "posix")
     proc = _Proc("terminate")
     process._end(proc)  # send_signal(SIGINT) raises ValueError, as on Windows: terminate still runs
-    assert proc.calls == ["sigint", "terminate"]
+    assert proc.calls == ["sigint", "terminate", "close_stdin"]  # last: for a cdexp behind a wrapper script
 
 
 def test_end_on_windows_falls_back_to_terminate_then_kill(monkeypatch):
