@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import ast
+import json
+import lzma
+import shutil
+import subprocess
 
 import pytest
-from conftest import CDEXP_SRC
+from conftest import CDEXP, CDEXP_SRC
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -33,9 +37,10 @@ async def test_such_rows_are_told_in_every_kind(kind):
     assert srv._ext_data_shown(kind, rows) == {"only_zeros_shown": [len(NOT)],
                                                "only_zeros_shown_note": srv.EXT_ZEROS_SHOWN_NOTE}
     assert srv._ext_data_shown(kind, rows[:-1]) == {} and srv._ext_data_shown("mail", rows) == {}
-    if kind in srv.TYPE_MISMATCH_KINDS:
+    if kind != "hashset":  # its summary counts them
         counts = await srv._row_counts(f"oz-{kind}", kind, rows, len(rows))
         assert counts["only_zeros_rows"] == 1 and "names no file" in srv.ANALYSIS_HELP[kind]
+        assert counts["only_zeros_rows_note"] == srv.EXT_ZEROS_NOTE
         assert "only_zeros_rows" not in await srv._row_counts(f"oz2-{kind}", kind, rows[:-1], len(rows) - 1)
 
 
@@ -71,3 +76,30 @@ async def test_a_match_of_such_a_row_with_no_size_is_no_match(call, monkeypatch)
     monkeypatch.setattr(srv, "_job_in", number)
     out = await call("cdexp_match_hashes", job_ids=["1", "2"])
     assert out["groups_total"] == 1 and out["groups_across_jobs"] == 0 and out["groups_with_other_data"] == 1
+
+
+@pytest.mark.parametrize("kind, fixture, known, path", [
+    ("xfs-deleted", "xfs-deleted", "xfs-deleted", "/big.txt"), ("xfs-log", "xfs-log-clean", "xfs-log", "/block/gone.txt")])
+async def test_an_xfs_jobs_status_counts_them(call, cdexp_env, tmp_path, kind, fixture, known, path):
+    folder = CDEXP_SRC / "tests" / "fixtures"
+    if "only-zeros" not in (await srv._features() or []) or not (folder / f"{fixture}.img.xz").is_file():
+        pytest.skip("this cdexp has no only-zeros")
+    file = json.loads((folder / f"{known}.json").read_text(encoding="utf-8"))[path]
+    file = file[0] if isinstance(file, list) else file
+    image = tmp_path / "zeros.img"
+    with lzma.open(folder / f"{fixture}.img.xz") as src, open(image, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    with open(image, "r+b") as disk:  # as a TRIM leaves the deleted file's blocks
+        for _, block, count in file["extents"]:
+            disk.seek(block * 4096)
+            disk.write(bytes(count * 4096))
+    name = f"zeros-{kind}"
+    subprocess.run([str(CDEXP), "add", name, str(image)], env=cdexp_env, check=True, capture_output=True)
+    await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=120)
+    job = (await call("cdexp_run_analysis", kind=kind, disk=name, volume="0", wait_seconds=120))["job"]
+    page = await call("cdexp_job_results", job_id=job["id"], where={"inode": file["inode"]}, limit=200)
+    zeros = [i for i, r in enumerate(page["rows"]) if srv._says_only_zeros(r)]
+    assert zeros and page["next_offset"] is None and page["only_zeros_shown"] == zeros
+    status = await call("cdexp_job_status", job_id=job["id"])
+    status = status.get("job", status)
+    assert status["only_zeros_rows"] == len(zeros) and status["only_zeros_rows_note"] == srv.EXT_ZEROS_NOTE

@@ -6617,7 +6617,7 @@ export roots) brought up to date.
   udf-history say it in contents, f2fs-deleted and reiserfs-deleted in data, xfs-log in blocks_state, xfs-deleted and hashset in note. Such rows are given on
   each page (only_zeros_shown), counted on the job for the kinds whose rows are counted (only_zeros_rows), and kept out of cdexp_match_hashes'
   groups_across_jobs whatever their size; a page of hashes brings the column that says it. "3 of its 8 clusters hold only zeros" is no such row. 16
-  mutants, all caught; a test reads cdexp's own two sentences. Not done: xfs-log's, xfs-deleted's and hashset's rows are not counted on the job; a
+  mutants, all caught; a test reads cdexp's own two sentences. xfs-log's and xfs-deleted's rows are counted on the job too: below. Not done: a
   download's X-Cdexp-Only-Zeros and the export manifest's not_whole column (copies-not-whole) are not read; @replayed labels are not checked.
 - **A file its archive ends inside is read again where a reset took its bytes before any was read (2026-12-24).** Seen in the suite (cdexp_file_types gave
   "the download was cut off" for a cut tar's file), then in 1 of 24 repeats. cdexp ends such a download with a reset, so that nobody takes a part for the
@@ -6677,3 +6677,6 @@ export roots) brought up to date.
   folder was listed as empty. It now says that a part is missing (NOT_READ_PART_NOTE), also where this server did not see the build. The index job's
   incomplete_note says that a rebuild does not help where the volume itself is damaged. Seen on the floppy image with two root entries overwritten. Tests:
   tests/test_1224_fat_part.py; 7 mutants, all caught.
+- **xfs-log and xfs-deleted jobs say how many of their rows are only zeros (2026-12-24; cdexp f37183e2, only-zeros).** only_zeros_rows on the job, as the other
+  recovery kinds give; before, only a page of results showed such rows. hashset gives its own count (summary.only_zeros). Tests: tests/test_1224_only_zeros.py,
+  with a deleted file's blocks zeroed in cdexp's XFS images; 4 mutants, all caught.

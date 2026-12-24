@@ -26110,6 +26110,9 @@ ROW_COUNTERS = {
                                            **_ext_shares(rows)} if kind == "ext-deleted" else {}),
                                        "only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)})
        for kind in TYPE_MISMATCH_KINDS},
+    # hashset gives its own count (summary.only_zeros)
+    **{kind: lambda rows: {"only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)}
+       for kind in ("xfs-log", "xfs-deleted")},
 }
 
 
