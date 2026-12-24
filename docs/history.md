@@ -6731,4 +6731,10 @@ export roots) brought up to date.
   further read; not said of an empty file, nor of a copy whose hashes do not match (its `found` has it). Tests: tests/test_1224_export_zeros.py; 10 mutants, all caught.
 - **An image on a Windows share is read over a network (2026-12-24, D-303).** A drive letter mapped to a share (GetDriveTypeW, DRIVE_REMOTE) was "local", so a cost refusal
   said to expect it quicker than the estimate; \\SERVER\SHARE was not known. Both are "remote" now; \\.\ devices and \\?\C: stay not known, and any error leaves "local".
-  Tests: tests/test_1224_shares.py (10 mutants with the note above, all caught), with GetDriveTypeW stood in for; not run yet on a real mapped drive.
+  Tests: tests/test_1224_shares.py (10 mutants with the note above, all caught), with GetDriveTypeW stood in for. On Windows x64
+  (ASUS, same day) a real mapped drive gave 4 and remote, C: local; its server did not answer, and 1,000 calls took at most 0.852 ms each. Not tried: a connected one.
+- **How a carve ended is in the provenance logs (2026-12-24).** They had the request and the job alone, so nothing there said whether PhotoRec finished. `_follow_carve` looks at
+  the job once a second and appends an `end` record to both: done, error or cancelled, with the count of carved files and of failed reads; unknown, with a reason, where cdexp exited or
+  the job no longer answers (30 looks in a row); interrupted, where this server stopped. Fixed words and counts, never cdexp's text. It never starts cdexp again, and the folder's own log
+  gets the record only while the folder is the one made here (else the root's, with folder_changed). cdexp_clear_jobs waits for it. Tests: tests/test_1224_carve_end.py, and the live carve; 18 mutants, all caught (3 by never ending).
+  Not done: the carved files hashed again against cdexp's manifest (custody_note says they are not).

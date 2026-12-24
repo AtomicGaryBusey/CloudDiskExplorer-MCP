@@ -31,7 +31,7 @@ RULES = 'rule r { strings: $a = "x" condition: $a }'
 def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_job_options", "_flag_checked", "_results_read", "_rows_here_given",
                  "_flag_failed", "_burn_noted", "_job_wanted", "_burn_files_cache", "_row_counts_cache", "_job_offers",
-                 "_index_jobs", "_tool_flags", "_exports", "_index_followers", "_offers", "_incomplete",
+                 "_index_jobs", "_tool_flags", "_exports", "_carves", "_index_followers", "_offers", "_incomplete",
                  "_probed_pace"):
         monkeypatch.setattr(srv, name, {})
     monkeypatch.setattr(srv, "_recovered_started", [])
@@ -405,7 +405,7 @@ async def test_clear_jobs_refuses_unread_results_unless_asked(call, monkeypatch)
 async def test_clear_jobs_waits_for_a_follower(call, monkeypatch):
     calls = _jobs(monkeypatch, [_analysis(1)], [])
     gate = asyncio.Event()
-    for memory in (srv._exports, srv._index_followers):
+    for memory in (srv._exports, srv._carves, srv._index_followers):
         task = asyncio.ensure_future(gate.wait())
         memory["3-1"] = task
         with pytest.raises(ToolFailed, match="still following an export"):
@@ -415,9 +415,9 @@ async def test_clear_jobs_waits_for_a_follower(call, monkeypatch):
         task.cancel()
     done = asyncio.ensure_future(asyncio.sleep(0))
     await done
-    srv._exports["3-1"] = done
+    srv._exports["3-1"] = srv._carves["3-1"] = done
     await call("cdexp_clear_jobs", even_unread=True)
-    assert "3-1" not in srv._exports  # a finished follower is forgotten with its job
+    assert "3-1" not in srv._exports and "3-1" not in srv._carves  # a finished follower is forgotten with its job
 
 
 async def test_clear_jobs_is_a_destructive_tool_and_is_described_whole():

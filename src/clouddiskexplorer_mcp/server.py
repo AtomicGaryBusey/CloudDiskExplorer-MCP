@@ -21520,7 +21520,7 @@ async def cdexp_carve(
     files a file system no longer lists, found by their signatures. Refused while no root is configured, and where
     the disk's or volume's whole size, copied there first, would not fit with 1 GiB left free. Runs as a background
     job: follow it with cdexp_job_status; its rows (cdexp_job_results) give each carved file, its size, hashes and
-    runs on the disk or volume. A record of the request goes to the root's provenance log. The folder is checked by
+    runs on the disk or volume. Both provenance logs record the request, the job and how it ended. The folder is checked by
     cdexp before and after PhotoRec; PhotoRec's own files are written by path (custody_note says what that means)."""
     if os.environ.get(CARVE_ENV, "").strip() != "1":
         raise ToolError(CARVE_OFF)
@@ -21560,6 +21560,53 @@ async def cdexp_carve(
                                     base, everything, target, folder_fd, wait_seconds, ctx)
     finally:
         export.close_dir(folder_fd)
+
+
+_carves: dict[str, asyncio.Task] = {}  # tagged job ID -> the task that logs how that carve ended
+CARVE_LOOKS_LOST = 30  # looks at the job in a row that fail (once each EXPORT_POLL) before its end is said not to be known
+
+
+async def _follow_carve(job_id: str, target: Path, everything: Path, identity: tuple[int, int]) -> None:
+    """Record in the provenance logs how a carve ended: a status in fixed words and counts, never cdexp's text. Never
+    starts cdexp again, as _follow_index. The folder's own log only while the folder is the one this server made."""
+    generation, lost = job_id.partition("-")[0], 0
+    end: dict[str, Any] = {"status": "interrupted", "reason": "server_stopped"}
+    try:
+        while True:
+            await asyncio.sleep(EXPORT_POLL)
+            if getattr(client.server, "closing", False):
+                return
+            if not client.server.running or str(client.server.generation) != generation:
+                end = {"status": "unknown", "reason": "cdexp_exited"}
+                return
+            try:
+                job = await _job(job_id)
+            except Exception:  # noqa: BLE001 - one look can fail while the source or cdexp is busy
+                lost += 1
+                if lost >= CARVE_LOOKS_LOST:
+                    end = {"status": "unknown", "reason": "job_not_answered"}
+                    return
+                continue
+            lost = 0
+            if job.get("status") != "running":
+                status = job.get("status")
+                rows = _count_of(job.get("result"), "rows") if status == "done" else _count_of(job, "partial_rows")
+                failed = _count(job.get("read_failures"))
+                end = {"status": status if status in ("done", "error", "cancelled") else "unknown",
+                       **({"carved_files": rows} if rows is not None else {}),
+                       **({"read_failures": failed} if failed else {})}
+                return
+    finally:
+        record = {"record": "end", "job": job_id, **end, "folder": str(target), "ended_at": _utc_now()}
+        with contextlib.suppress(Exception):  # the logs' own trouble: the request and the job are in them already
+            await asyncio.shield(asyncio.to_thread(_log_carve_end, target, everything, identity, record))
+
+
+def _log_carve_end(target: Path, everything: Path, identity: tuple[int, int], record: dict[str, Any]) -> None:
+    if _folder_identity(target) == identity:
+        export.append([target / export.LOG_NAME, everything], [record])
+    else:
+        export.append([everything], [{**record, "folder_changed": True}])
 
 
 async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: dict[str, Any], info: dict[str, Any],
@@ -21617,7 +21664,11 @@ async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: di
             {"record": "carve_unconfirmed", "at": _utc_now(), "purpose": purpose, "requested": requested,
              "folder": str(target), "reason": "bad_response", "write_state": "unknown", "carve_may_be_running": True}))
     unlogged = await logged({"record": "carve", "job": job["id"], "started_at": _utc_now(), "folder": str(target)})
-    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx),
+    follower = _carves[job["id"]] = asyncio.create_task(_follow_carve(job["id"], target, everything, identity))
+    waited = await _wait(job, wait_seconds, ctx)
+    if isinstance(waited, dict) and waited.get("status") != "running":
+        await asyncio.wait({follower}, timeout=5.0)  # its end record, before the answer that says it ended
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": waited,
                               "folder": str(target), "provenance_logs": [str(own), str(everything)],
                               "custody_note": CARVE_CUSTODY_NOTE, **_cloud_note(base)}
     if unlogged:
@@ -27650,7 +27701,7 @@ CLEARED_NOTE = ("cleared: the finished jobs cdexp removed, with their stored res
                 "provenance logs stay")
 CLEAR_UNREAD = ("{n} finished job(s) with rows that nothing has read yet (cdexp_flagged lists them as unread): "
                 "clearing would delete their results unread. Read them, or pass even_unread: true")
-CLEAR_FOLLOWING = ("this server is still following an export (its provenance log) or an index build: clear jobs once "
+CLEAR_FOLLOWING = ("this server is still following an export or a carve (its provenance log) or an index build: clear jobs once "
                    "cdexp_list_jobs shows them done, a few seconds after")
 
 
@@ -27687,6 +27738,8 @@ def _forget_jobs(tagged: set[str]) -> None:
     for job_id in tagged:
         if job_id in _exports and _exports[job_id].done():
             del _exports[job_id]
+        if job_id in _carves and _carves[job_id].done():
+            del _carves[job_id]
     for memory, at in ((_burn_noted, 0), (_job_wanted, 1), (_burn_files_cache, 1), (_row_counts_cache, 1),
                        (_drive_later_cache, 1),
                        (_job_offers, 1), (_where_matched, 0)):
@@ -27713,7 +27766,7 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
     """Clear cdexp's finished jobs (done, failed or cancelled) and their stored results, to free memory and disk
     after a long session; running jobs are kept. Every job in this cdexp gui was started through this server. What
     this server kept of each cleared job (flags, unread marks, runs) is forgotten: call cdexp_flagged first."""
-    if any(not task.done() for task in [*_exports.values(), *_index_followers.values()]):
+    if any(not task.done() for task in [*_exports.values(), *_carves.values(), *_index_followers.values()]):
         raise ToolError(CLEAR_FOLLOWING)
     before, generation = await _job_list()
     before = [j for j in (before if isinstance(before, list) else []) if isinstance(j, dict) and "id" in j]

@@ -393,7 +393,7 @@ class _OwnedBySession:
 # of calls under way, which a task or call that outlives its test takes itself out of.
 MEMORY = sorted(name for name, value in vars(srv).items()
                 if name.startswith("_") and not name.startswith("__") and type(value) in (dict, list, set) and not value
-                and name not in {"_exports", "_index_followers", "_in_flight", "_reading"})
+                and name not in {"_exports", "_carves", "_index_followers", "_in_flight", "_reading"})
 
 
 @pytest.fixture(autouse=True)

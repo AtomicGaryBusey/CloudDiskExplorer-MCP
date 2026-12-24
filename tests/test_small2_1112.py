@@ -29,7 +29,7 @@ def _fresh(monkeypatch):
     for name in ("_runs", "_has_cache", "_has_facts", "_job_options", "_job_wanted", "_offers", "_job_offers",
                  "_burn_noted", "_row_counts_cache", "_flag_checked", "_results_read", "_cost_tokens", "_search_pace",
                  "_probed_pace", "_probe_failed", "_files_probed", "_files_run", "_file_seconds", "_tool_flags",
-                 "_rows_here_given", "_flag_failed", "_burn_files_cache", "_index_jobs", "_exports",
+                 "_rows_here_given", "_flag_failed", "_burn_files_cache", "_index_jobs", "_exports", "_carves",
                  "_index_followers", "_incomplete"):
         monkeypatch.setattr(srv, name, {})
     monkeypatch.setattr(srv, "_ranges_jobs", set())

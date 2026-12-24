@@ -171,8 +171,10 @@ async def test_a_live_carve_writes_carved_files_and_the_manifest(call, indexed_n
     assert job["status"] == "done", job
     target = export_root / "live"
     assert (target / "cdexp-manifest.csv").exists() and not (target / ".cdexp-carve-input.raw").exists()
-    request, record = _records(target / export.LOG_NAME)
+    request, record, end = _records(target / export.LOG_NAME)
     assert request["record"] == "carve_request" and record["record"] == "carve" and record["job"] == job["id"]
+    assert (end["record"], end["job"], end["status"], end["carved_files"]) == ("end", job["id"], "done", job["result"]["rows"])
+    assert _records(export_root / export.PRIVATE / export.LOG_NAME)[-1] == end
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "true", "yes"])
