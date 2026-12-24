@@ -6414,3 +6414,25 @@ export roots) brought up to date.
   start, the look at the job list and the rows had the next one's job of that number read as the logs' ranges, which decide whether a
   shadow copy's offer is held back. `_start_ranges` and `_log_ranges` now compare the generation that answered, and ask for the rows with
   the number's own generation. 4 mutants, all killed (one after a case was added).
+- **cdexp's devices batch adopted (2026-12-23; cdexp 29c45212 to a0f3432f, flags declared in 3093ff64):** what an agent must now be
+  told, offered or protected from, in cdexp_usb, cdexp_network and the kinds browser-history, explorer, exif, launched, lnk, jumplists
+  and shellbags.
+  **Wrong with the new cdexp, fixed:** cdexp marks an EMDMgmt volume of the examined disk itself (`this_disk_volume`) and gives it an
+  `unpaired` saying no USB device is to be found. cdexp_usb counted it in `unpaired_volumes` and pointed at the shortcuts for it, and
+  a later lnk job did too: it is left out of the count (null, or an older cdexp without the field, counts as before).
+  A FileZilla profile's new `queue` can hold 1,000 transfers inside an object, where `_trim_lists` did not look: a long one would
+  have cost the page the whole profile, servers and tabs with it. It is halved like the others, with `transfers_total`.
+  **Offered:** browser-history's `no_ad_hosts` (refused without browser-no-ad-hosts; an older cdexp ignores it). It narrows, so a run
+  with it covers no offer and supersedes no unread run (NOT_COVERING, NARROWED_BY), and a capped where names it.
+  **Read with:** explorer's used_estimate, used_not_before and used_not_after bring used_basis, and the page's note says they are
+  worked out, never recorded; key_written, one time for a whole list, brings position (it dates position 0 only) and the estimate;
+  exif's copied brings copied_basis; launched's prefetch_first brings note (why it is later than last_run). used_basis and
+  copied_basis are never cut by max_cell_chars.
+  **Help:** cdexp_usb's tied_by, this_disk_volume, device_key and device_candidates; the above; Tor Browser's own name and
+  summary.tor_browsers; and where an older cdexp's rows differ (a target only in an environment variable block, DestList version 6,
+  long folder names).
+  Tests: `tests/test_1223_devices.py`, on a disk made with cdexp's own test helpers. 18 mutants: 17 killed, one equivalent (this_disk_volume is always a text, so a truth test does as well). The check of a mutant showed that an edit had put the address words of NARROWED_BY in a comment, which no test saw: a test holds them now.
+  **Not done:** launched's note is on every row whose prefetch file was created after its last run, most often for Windows' ordinary
+  delay (about 230 characters a row in the default columns): left as cdexp gives it. lnk's and jumplists' default columns still leave
+  note out, as notes_left_out counts it. No flag for a shortcut whose environment block names another target. cdexp says itself, in
+  its notes: shared serials, several installations' users, an empty queue, copies, Tor Browser; not repeated.
