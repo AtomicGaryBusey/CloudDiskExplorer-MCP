@@ -5996,8 +5996,7 @@ export roots) brought up to date.
   rows by store (cdexp's store names, any other as "other"), and beside index_files_gone the ready call that reads those files
   (index_gone_call; not on a page that has a where). 11 test cases,
   no existing test changed; 16 mutants, all killed (one by test_round31's own case).
-  **Not done:** starting the job from cdexp_system. The search-db check looks for Windows.edb only, so Windows 11's Windows.db
-  (search-index-windows-db), which cdexp's default reads too, still gives no offer. No kept index of a second Windows version could be read here.
+  **Not done:** starting the job from cdexp_system. No kept index of a second Windows version could be read here.
 - **How where's tests match (2026-12-23, a hunt's items 1, 2, 3, 8, 11 and 12, and r1225's item 3; `tests/test_1223_filters.py`):**
   - (1) `_ordered` compared times as text, where "." sorts before "Z": gte 10:15:33Z left out 10:15:33.1234567Z, and lt midnight
     let in the first second of the next day. Two full UTC times (`_DISTINCT_TIME`) now order by instant (`_instant`), however long
@@ -6180,3 +6179,40 @@ export roots) brought up to date.
 - **Not built: masking a secret disk's inner image whose open-inner answer was lost.** It does not reproduce: cdexp
   28e79df (2026-10-24) and later describe it "inner:URL (its host and path are not shown)#...", so no host is listed
   (checked with cli._describe at 0faf8307). Only a cdexp older than that, older than every named pair, would show it.
+- **0 rows that are not "nothing there", garbled registry text, logfile's paths and Windows.db (2026-12-23; four items, four
+  changes; tests/test_1223_norows.py; 80 mutants, all killed, six after one more case; two more showed guards that did nothing, taken out):**
+  - **A finished job that could not read its source read as "nothing there" (item 1).** cdexp's batch 3 gives a result with no row a reason,
+    summary.no_rows: "not read", "left out", "not found" or "empty". A sqlite job on one unreadable file used to fail (and stood
+    in not_finished); it now finishes with 0 rows, and so was in no list of cdexp_flagged's. `_no_rows` gives no_rows and a fixed note first on
+    the job's status, its started result, every results page (count_only and columns_only too) and its result text, for "not read", for "left
+    out" (the records are there, the options left them out), and, as "unknown", for a value this server does not have. "not found",
+    "empty" and a cdexp that gives none add no word; a result with rows is not looked at. "not read" and "unknown" are also the
+    flag nothing_read in cdexp_flagged (fixed words; it has no count, as cdexp gives none), and in flagged_since, which had left out every job of
+    0 rows. `_read_since` takes the flag off where a later finished run here that covers the job did read: it was checked, had no
+    failed reads, and has rows, or 0 rows because "empty" or "left out". One not checked yet, or that says "not found", takes nothing off. A
+    cancelled job of 0 rows stays in not_finished only. cdexp_system, which starts a packages job itself, says "not known" and no longer "marked
+    no install" for one that was not read. Tested with made job answers only: no pin has no_rows yet. Not done: cdexp_list_jobs
+    gives only "rows": 0, as cdexp's job list has no reason. A later run with rows can still have left one of several sources
+    unread: its own notes say so, and the flag of the earlier job is gone.
+  - **Registry text that starts past U+00FF came garbled and cut, with no word (item 2).** dissect.regf's try_decode_sz takes such a text for Latin-1 up to
+    its first 0 byte: "Иван Петров" gave nine characters, cut at the space. On a cdexp without registry-text-utf16, `_registry_text_checked` counts
+    such texts in what is shown (registry_text_garbled), gives up to 5 read again as UTF-16 (registry_text_utf16) and says how to read
+    the rest: cdexp_search_file for that start in the hive, then cdexp_read_file there as utf-16le (tested so on a made hive with a real
+    cdexp). The test is a control character as the second character, the text's bytes giving a letter first and printable text
+    when read as UTF-16; ordinary text gets no note. Looked at: cdexp_registry, _system, _network, _accounts, _usb, _timezone, and pages and
+    statuses of execution, launched, explorer and tasks jobs. The values themselves stay as cdexp gives them. Not seen: Chinese,
+    Japanese, Korean, and Devanagari, Gurmukhi and Malayalam (a tab or line end stands there), as the note says; a garbled text
+    inside a longer one; mail's rows (an Outlook Express account's name), as mail holds any text; a job's result text; and a where that
+    looks for the right text matches nothing. REG_MULTI_SZ is read rightly.
+  - **logfile's help says whose name a folder has (item 3).** A folder the log had not named yet at a row is named from the file system as it is
+    now, so an older row can carry a later folder's path where the MFT record was used again (read in cdexp's run_logfile). To be
+    taken out once cdexp's fix is in the oldest cdexp used here.
+  - **Windows 11's Windows.db gave no search-index offer (item 4).** `_search_dbs` lists what cdexp's search-index reads by default: Windows.edb,
+    and Windows.db where search-index-windows-db is declared (a test compares both with cdexp's winsearch.py). The need search-db is true for
+    either, unknown where one is not there and the other's find is not whole; its size words add up both. A shadow copy's offer is
+    compared on both and on Windows.db-wal (`_held_state`): with Windows.edb alone, two volumes without one would have
+    compared equal, and the copy's offer been held back. The whys and the kind's help name Windows.db. Not done: cdexp's
+    mail matches its messages against Windows.edb only (its analyses/mail.py), so on Windows 11 it gives no indexed_only: cdexp's to
+    change. No real Windows 11 index was read here. (These lines take the place of
+    "Not done" on Windows.db in the entry that first told of search-index's.) Three test helpers now answer cdexp's info route,
+    which the need asks: `_finds` in test_batchC.py and test_lows.py, `_shadow_place` in test_r1109.py; no assertion changed.
