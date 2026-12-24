@@ -272,7 +272,8 @@ def text_disk(cdexp_env, tmp_path_factory):
                                                "strings": _strings(random.Random(3)) * 4,
                                                "sparse": b"\x01one string alone" + bytes(80_000)}.items()})
     subprocess.run([str(conftest.CDEXP), "add", "text1223", str(tar)], env=cdexp_env, check=True, capture_output=True)
-    return "text1223"
+    yield "text1223"
+    subprocess.run([str(conftest.CDEXP), "remove", "text1223"], env=cdexp_env, capture_output=True)
 
 
 async def _read_whole(call, disk, path, size, **more):
