@@ -6750,5 +6750,9 @@ export roots) brought up to date.
   index_folders on a job in not_finished. **A run ended early covers nothing:** no offer, no earlier failed or unread job, before and after cdexp_clear_jobs. A run short of index folders alone
   still gives a pace. An export's end record has the object, a carve's has ended_early. A file_type "not read: ..." is no type: it does not count as a typed deleted file, does not
   rule out a capture, and cdexp_file_types says that cdexp gave none. Tests: tests/test_1224_source_failures.py (cdexp's answers are given, not made: a source that fails takes cdexp minutes
-  of waits a file); 28 mutants: 27 caught, and one was dead code, removed. Not done: `unanswered_dirs` in an index's own warnings (an index short only of folders damaged on the disk is still told to
-  rebuild once); check-archive's status `not read`.
+  of waits a file); 28 mutants: 27 caught, and one was dead code, removed. Not done: check-archive's status `not read` (its row says it).
+- **An index short of damaged folders is not built again (2026-12-24; same feature).** Every gap in an index was told to rebuild once, though a folder damaged on the volume stays unread. With
+  source-failures, a finished build that is incomplete and has no source_failures had every read answered: its job and the later index_warning say that the folders are damaged, and not to
+  build it again. A build with source_failures, a cdexp without the feature, or gaps known from messages alone keep the old words. Tests: tests/test_1224_index_damaged.py, one on a real ext4
+  image with a damaged directory block (skipped without the feature); 7 mutants, all caught. The first suite of source-failures was stopped: test_1224_rebuild_once.py names each note that
+  says rebuild, and its two new ones were not in it.

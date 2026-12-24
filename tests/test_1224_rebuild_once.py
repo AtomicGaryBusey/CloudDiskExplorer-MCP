@@ -6,11 +6,11 @@ import clouddiskexplorer_mcp.server as srv
 
 UNREAD = ("INDEX_WARNING", "INDEX_WARNING_CLEARED", "NOT_FOUND_UNREAD_NOTE", "FIND_NOT_READ_NOTE", "FIND_NOT_READ_NONE",
           "UNDER_UNREAD_NOTE", "SYSTEM_UNREAD_NOTE", "SEARCH_FILES_NOT_READ", "TRIAGE_UNREAD_NOTE", "DIFF_UNREAD_NOTE")
-# These have their own words for it, or a cause that a rebuild does mend: reads that failed, a build beside other jobs, an
+# These have their own words for it, or a cause that a rebuild does mend: reads that failed (the source did not answer), a build beside other jobs, an
 # index kept, an older cdexp's labels, a note cut short.
 OTHER = {"INDEX_INCOMPLETE_NOTE", "NOTE_CUT_UNREAD", "PREFETCH_STOPPED_NOTE", "PREFETCH_STOPPED_WARNING",
          "PREFETCH_STOPPED_CLEARED", "ETC_DOUBT_NOTE", "INDEX_REUSED_NOTE", "EXFAT_RELABEL_NOTE", "INDEX_BESIDE_NOTE",
-         "INDEX_BESIDE_GAPS_NOTE", "INDEX_BESIDE_FLAG_NOTE", "INDEX_BESIDE_WARNING"}
+         "INDEX_BESIDE_GAPS_NOTE", "INDEX_BESIDE_FLAG_NOTE", "INDEX_BESIDE_WARNING", "SOURCE_FAILURES_INDEX", "NOT_FINISHED_INDEX"}
 
 
 def test_the_advice_to_rebuild_ends():

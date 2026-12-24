@@ -1290,6 +1290,17 @@ INDEX_INCOMPLETE_NOTE = (
 # read by a rebuild; one damaged on the volume is not, and the advice alone does not say when to stop.
 REBUILD_AGAIN = (". If the rebuild leaves the same folders unread, the volume itself may be damaged there: do not build it "
                  "again, and report that they were not read")
+# cdexp 3287c588 (source-failures): a build whose job has no source_failures had every read answered, so the folders it
+# could not read are damaged on the volume, and another build reads no more of them.
+INDEX_DAMAGED_NOTE = ("while this index was built, cdexp could not read unreadable_dirs directories (unreadable_paths names some, as read "
+                      "from the evidence), though the disk's source answered every read: they are damaged on the volume itself. What is "
+                      "under them is missing from the index, not known to be absent: ls lists them as empty, or with what could be read, "
+                      "and find misses their files. Do not build the index again for them: it would change nothing. Report that they "
+                      "could not be read")
+INDEX_DAMAGED_WARNING = ("this volume's index, as this server last saw it built (index_job), is incomplete: cdexp could not read "
+                         "unreadable_dirs directories, which are damaged on the volume itself (the disk's source answered every read), and "
+                         "what is under them is missing. An empty folder or a missing file may be one of them. Building the index again "
+                         "changes nothing: report that they could not be read")
 INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
                    "messages while it followed the job: they are missing from the index. A message shown between two "
                    "of this server's reads of the job is not seen, so there can be more")
@@ -1565,12 +1576,15 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     seen = _index_jobs.setdefault(str(job.get("id")), {"paths": [], "count": 0})
     while len(_index_jobs) > INDEX_JOBS_KEPT:
         _index_jobs.pop(next(iter(_index_jobs)))
-    reported = job.get("incomplete") is True
+    reported, damaged = job.get("incomplete") is True, False
     if reported:
         count = _number(job.get("unreadable_dirs"))
         paths = [_visible(_scrub(p))[:UNREADABLE_PATH_CHARS] for p in job.get("unreadable_paths") or []
                  if isinstance(p, str)][:UNREADABLE_SHOWN]
         problems = max(int(count) if isinstance(count, (int, float)) else 0, len(paths), 1)
+        # Only of a job that has ended: cdexp gives source_failures at its end.
+        damaged = (job.get("status") == "done" and job.get("source_failures") is None
+                   and SOURCE_FAILURES_FEATURE in (_features_seen or ()))
     else:
         message = job.get("message")
         if isinstance(message, str):
@@ -1601,7 +1615,8 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
                 _forget_index_facts(disk, volume)
             _index_newest[key] = finished
             if problems:
-                _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths}
+                _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths,
+                                    **({"damaged": True} if damaged else {})}
             else:
                 _incomplete.pop(key, None)  # built again since, cleanly
             _prefetch_cleared.discard(key)
@@ -1614,7 +1629,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     if not problems:
         return stopped
     return {"incomplete": True, "unreadable_dirs": problems, "unreadable_paths": paths,
-            "incomplete_note": INDEX_INCOMPLETE_NOTE, **({} if reported else {"seen_note": INDEX_SEEN_NOTE}),
+            "incomplete_note": INDEX_DAMAGED_NOTE if damaged else INDEX_INCOMPLETE_NOTE, **({} if reported else {"seen_note": INDEX_SEEN_NOTE}),
             **stopped}
 
 
@@ -1898,7 +1913,7 @@ def _index_gaps_warning(disk: str, volume: str, path: str | None = None) -> dict
             return {}
         return {"index_warning": PREFETCH_STOPPED_CLEARED if (disk, volume) in _prefetch_cleared
                 else PREFETCH_STOPPED_WARNING, "index_job": stopped}
-    out: dict[str, Any] = {"index_warning": INDEX_WARNING_CLEARED if known.get("index_job_cleared") else INDEX_WARNING,
+    out: dict[str, Any] = {"index_warning": INDEX_DAMAGED_WARNING if known.get("damaged") else INDEX_WARNING_CLEARED if known.get("index_job_cleared") else INDEX_WARNING,
                            "index_job": known["index_job"], "unreadable_dirs": known["unreadable_dirs"]}
     if path is not None and any(_same_path(path, p) for p in known["paths"]):
         out["not_read"], out["not_read_note"] = True, NOT_READ_NOTE
