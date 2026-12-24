@@ -6593,4 +6593,10 @@ export roots) brought up to date.
   counts of an older cdexp's runs do not compare with these. (3) ext-deleted gives no sha256 for a file whose blocks another file had since: it was
   the other file's hash; only a test expected it. (4) A test of misread registry text now declares its features: this cdexp reads the text right. 7
   mutants, all caught, one after a test got an assertion. The commit named in help is the merge that descends from the stable cdexp, as the help's
-  own test needs. Not done: sqlite's note is not yet brought with its row's cells.
+  own test needs.
+- **cdexp_match_hashes: a hash of zeros or of nothing is no match of two files, whichever analysis gave the row (backlog of 2026-12-23).** Only an
+  ext-deleted row said so (its recovery). A row's size now gives the hash that many zeros have (sizes to 64 MiB, 256 MiB in a call, in a thread:
+  0.094 s measured on this Mac), and the empty file's hash is known: every row of such a group gets data_is only_zeros or empty, the group is left out of
+  groups_across_jobs and its flag, and its times out of time_offset. Tests: tests/test_1224_zeros.py; 12 mutants, all caught. Not done: a larger file
+  of zeros, or one whose rows give no size, is not told; cdexp's coming only-zeros feature says it on some rows. The bullet above first said
+  that sqlite's note is not brought with its cells; it is, since cdexp 22147afd was adopted (COLUMNS_WITH).

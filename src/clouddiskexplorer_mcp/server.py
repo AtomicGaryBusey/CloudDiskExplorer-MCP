@@ -30504,6 +30504,7 @@ async def cdexp_match_hashes(
     groups = [{"sha256": h, "sha256_short": _hash_short(h), "jobs": len({r["job"] for r in where}), "rows": where,
                **({"given": True} if h in wanted else {})} for h, where in seen.items()
               if len(where) > 1 or h in wanted]
+    await asyncio.to_thread(_mark_nothing_held, groups)
     for group in groups:
         bases = [r.pop("_basis") for r in group["rows"]]
         if len({b for b in bases if b}) > 1:
@@ -30514,7 +30515,7 @@ async def cdexp_match_hashes(
         if other := sum("data_is" in r for r in group["rows"]):
             group["other_data_rows"] = other
     groups.sort(key=lambda g: (-g["jobs"], -len(g["rows"])))
-    offset_found = _time_offset(groups, [str(j) for j in job_ids])
+    offset_found = _time_offset([g for g in groups if "other_data_rows" not in g], [str(j) for j in job_ids])
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "sha256_short_note": HASH_SHORT_NOTE,
                            "hashed_rows": sum(len(v) for v in seen.values()),
                            "groups_total": len(groups), "groups_shown": 0,
@@ -30609,12 +30610,46 @@ UNREAD_HASH_NOTE = ("groups_with_unread_bytes counts the groups holding a row wi
 
 
 # cdexp c95c9273 and 17070b73: ext-deleted keeps the sha256 of a row whose blocks held other data since, or read as zeros.
-OTHER_DATA_HASH_NOTE = ("groups_with_other_data counts the groups holding a deleted file's row whose sha256 is not that "
-                        "file's (other_data_rows in each, and data_is on the row, from ext-deleted's recovery): "
-                        "overwritten: the bytes there now are in whole or in part another file's; only_zeros: all of them "
-                        "are zeros, and every such file of one size has that hash. A match in such a row does not show "
-                        "that the deleted file was the same file, so these groups are left out of groups_across_jobs: "
-                        "read the group's other rows on their own")
+OTHER_DATA_HASH_NOTE = ("groups_with_other_data counts the groups holding a row whose sha256 does not tell one file from "
+                        "another (other_data_rows in each, and data_is on the row). overwritten (from ext-deleted's "
+                        "recovery): the bytes there now are in whole or in part another file's. only_zeros: all of them are "
+                        "zeros, and every such file of one size has that hash. empty: no bytes, and every empty file has that "
+                        "hash. A match in such a row does not show that the two were the same file, so these groups are left "
+                        "out of groups_across_jobs: read an overwritten group's other rows on their own")
+
+
+# Backlog of 2026-12-23: only an ext-deleted row said that its hash is of zeros (its recovery). A file of zeros or an
+# empty one in any other analysis's rows matched as the same file. A row's size gives the hash its zeros would have.
+ZEROS_EACH, ZEROS_ALL = 64 << 20, 256 << 20  # bytes hashed for one size, and for one call (about 0.1 s on this Mac)
+
+
+def _zeros_sha256(size: int) -> str:
+    digest, block = hashlib.sha256(), bytes(1 << 20)
+    for _ in range(size >> 20):
+        digest.update(block)
+    digest.update(block[:size & (1 << 20) - 1])
+    return digest.hexdigest()
+
+
+def _mark_nothing_held(groups: list[dict[str, Any]]) -> None:
+    """data_is on every row of a group whose hash is that of an empty file, or of so many zeros as one of its rows is
+    long; what an ext-deleted row says itself stays. Sizes past ZEROS_EACH or ZEROS_ALL are not looked at."""
+    known, left = {0: _zeros_sha256(0)}, ZEROS_ALL
+    for group in groups:
+        what = "empty" if group["sha256"] == known[0] else None
+        for size in () if what else {_number(r.get("size")) for r in group["rows"]}:
+            if not isinstance(size, int) or not 0 < size <= ZEROS_EACH:
+                continue
+            if size not in known:
+                if size > left:
+                    continue
+                left -= size
+                known[size] = _zeros_sha256(size)
+            if known[size] == group["sha256"]:
+                what = "only_zeros"
+        if what:
+            for row in group["rows"]:
+                row.setdefault("data_is", what)
 
 
 # Round r1113, item 5: two runs shortened SHA-256 values by hand for a table and got three tails wrong. Each group gives
