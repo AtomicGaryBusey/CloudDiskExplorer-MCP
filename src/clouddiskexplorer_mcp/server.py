@@ -13375,7 +13375,8 @@ NETWORK_TIMES = frozenset({"written", "lease_obtained", "lease_expires"})
 NETWORK_LISTS = ("profiles", "adapters", "interfaces", "leases", "hosts", "interface_names", "lease_addresses",
                  "resolvers", "search", "notes",
                  "services", "wifi", "wifi_files",  # overnight item c2: a macOS finding's
-                 "servers", "tabs")  # cdexp 6a7c6952: a FileZilla profile's (system "file-transfer")
+                 "servers", "tabs",  # cdexp 6a7c6952: a FileZilla profile's (system "file-transfer")
+                 "transfers")  # cdexp 159b39b8: in its queue (_trim_lists looks in there too), up to 1,000
 NETWORK_LINUX_OVERSIZED = ("too large for a page even with its lists and text cut: read /etc/hostname, "
                            "/etc/network/interfaces, /etc/sysconfig/network-scripts, /etc/NetworkManager, the DHCP "
                            "lease files under /var/lib, /etc/resolv.conf and /etc/hosts with cdexp_read_file")
@@ -13430,11 +13431,13 @@ def _cut_text(value: Any, limit: int) -> Any:
 
 def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_BUDGET,
                 oversized: dict[str, str] | None = None) -> None:
-    """Fit the result to `budget`: halve the longest of the findings' `keys` lists, saying so in KEY_total; then cut
+    """Fit the result to `budget`: halve the longest of the findings' `keys` lists (and of a finding's `queue`, a
+    FileZilla profile's waiting transfers), saying so in KEY_total; then cut
     long text, marked; then, largest first, put a note in place of a finding still too large: oversized's note for
     the finding's system (its `system` kept beside it), else the registry's."""
     while _size(data) > budget:
-        lists = [(f, k) for f in data.get("found", []) for k in keys if isinstance(f.get(k), list) and len(f[k]) > 1]
+        lists = [(f, k) for finding in data.get("found", []) for f in (finding, finding.get("queue"))
+                 if isinstance(f, dict) for k in keys if isinstance(f.get(k), list) and len(f[k]) > 1]
         if not lists:
             break
         finding, key = max(lists, key=lambda fk: len(fk[0][fk[1]]))
@@ -14067,7 +14070,7 @@ async def cdexp_network(disk: Disk, volume: Volume) -> dict[str, Any]:
     MAC), DHCP leases (dhclient's and NetworkManager's, start, renew, rebind and expire as ISO 8601 UTC, oldest first:
     which addresses the machine had, and when), lease_addresses, resolvers, search, hosts and notes. A macOS volume
     gives system "macos" (macos-system): names, services, interfaces, leases (start, end) and Wi-Fi networks, times
-    also as *_utc. A FileZilla profile gives system "file-transfer": servers and tabs (a password only as stored)."""
+    also as *_utc. A FileZilla profile gives system "file-transfer": servers, tabs and queue (transfers still waiting); a password only as stored."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
                                    oversized={"linux": NETWORK_LINUX_OVERSIZED})
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]

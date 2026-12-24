@@ -101,3 +101,24 @@ async def test_two_devices_of_one_serial_are_told_apart(call, disk):
     assert by["F:"]["device_key"] is None and len(by["F:"]["device_candidates"]) == 2
     for name in ("tied_by", "this_disk_volume", "device_key", "device_candidates"):
         assert name in srv.cdexp_usb.__doc__ and name in by["F:"]
+
+
+# -- cdexp_network -----------------------------------------------------------------------------------------------------
+
+async def test_filezillas_queue_comes_with_its_profile(call, disk):
+    volume = await _ready(call, disk)
+    found = (await call("cdexp_network", disk=disk, volume=volume))["found"]
+    (profile,) = [f for f in found if f.get("system") == "file-transfer"]
+    assert profile["queue"]["count"] == 1 and profile["queue"]["transfers"][0]["source_file"] == "plans.zip"
+    assert "hunter2" not in json.dumps(profile)
+
+
+def test_a_long_queue_is_cut_and_does_not_cost_the_profile():
+    transfers = [{"source_file": f"file{n}", "local_path": "C:\\" + "x" * 200} for n in range(1000)]
+    profile = {"system": "file-transfer", "servers": [{"host": "h"}], "queue": {"transfers": transfers, "count": 1000}}
+    data = {"found": [profile, {"system": "file-transfer", "queue": None}, {"location": "system"}]}
+    srv._trim_lists(data, srv.NETWORK_LISTS, 20_000)
+    queue = data["found"][0]["queue"]
+    assert srv._size(data) <= 20_000 and data["trimmed"] == srv.TRIM_NOTES["lists"] and "text_cut" not in data
+    assert 1 < len(queue["transfers"]) < 1000 and queue["transfers_total"] == 1000
+    assert data["found"][0]["servers"] == [{"host": "h"}] and data["found"][1] == {"system": "file-transfer", "queue": None}
