@@ -6604,3 +6604,11 @@ export roots) brought up to date.
   count), before the jobs' flags, with JOURNAL_WARNING in notes: it bears on every absence a report states. Only volumes this server has seen it of; a
   closed disk's go with it. A volume seen between two pages is put in front, so a flag can be given twice, never left out. Tests in
   tests/test_1224_journal.py; 3 mutants, all caught.
+- **A volume whose journal was not replayed is told of also where a session goes straight to its files (cdexp f37183e2; 2026-12-23).** The volume list's
+  journal_not_replayed (feature journal-verdict, cdexp 4c822ad3) is read before the words of problems: true and null (cdexp does not know) warn, false
+  takes the warning away; without the field, the words decide as before. The gap left by 80ae471: a session that listed files on an index built earlier,
+  with no cdexp_disk_info, got no warning. cdexp_ls, cdexp_find, a system's summary and both sides of diff and mail-diff now ask once a volume
+  (_journal_look: the volume list, and the metadata where it does not tell; asked again where that failed). The whole suite against f37183e2, before this
+  change: 10,105 passed, 0 failed, 75 skipped. 16 mutants, all caught, one after a test was added. Not done: analyses other than those two do not carry the
+  warning themselves (cdexp_flagged leads with it); only-zeros is not yet read from the rows of fat-orphans, udf-history, f2fs-deleted,
+  reiserfs-deleted, xfs-log and xfs-deleted.

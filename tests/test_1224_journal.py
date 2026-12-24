@@ -53,8 +53,11 @@ async def test_a_volume_cut_off_is_said_first_wherever_its_files_are_listed(call
     assert kept["reused"] and _lead(kept) and srv._journal_said(kept["problems"])
     info = await call("cdexp_volume_info", disk=disk, volume="0")
     assert _lead(info) and info["fields"]["journal_clean"] is False
-    monkeypatch.setattr(srv, "_journal_behind", set())  # another session, which starts with the disk
-    assert "journal_warning" not in await call("cdexp_ls", disk=disk, volume="0")
+    for tool, more in (("cdexp_ls", {}), ("cdexp_find", {"pattern": "no-such-name"})):  # another session, straight to it
+        monkeypatch.setattr(srv, "_journal_behind", set())
+        monkeypatch.setattr(srv, "_journal_looked", set())
+        assert (await call(tool, disk=disk, volume="0", **more))["journal_warning"] == srv.JOURNAL_WARNING, tool
+    monkeypatch.setattr(srv, "_journal_behind", set())  # or one which starts with the disk
     listed = await call("cdexp_disk_info", disk=disk)
     assert _lead(listed) and listed["journal_warning_volumes"] == ["0"] and srv._journal_said(listed["volumes"][0]["problems"])
     assert (await call("cdexp_ls", disk=disk, volume="0"))["journal_warning"] == srv.JOURNAL_WARNING
@@ -100,7 +103,9 @@ async def test_a_failed_look_at_the_journal_never_fails_the_call(monkeypatch):
         raise srv.CdexpApiError(500, "error", "no answer")
     monkeypatch.setattr(srv, "_fs_type", fs)
     monkeypatch.setattr(srv.client, "get", broken)
-    await srv._journal_read("d", "0")
+    assert await srv._journal_read("d", "0") is False
+    await srv._journal_look("d", "0")
+    assert not srv._journal_looked  # asked again before the next listing
     assert await srv._index_problems("d", "0") == {} and not srv._journal_behind
 
 
@@ -148,3 +153,78 @@ async def test_such_volumes_lead_the_flags(call, monkeypatch):
     assert [f["disk"] for f in (await call("cdexp_flagged", offset=2))["flagged"]][0] == "z"
     srv._forget_disk_facts("b")
     assert [f["disk"] for f in srv._journal_flags()] == ["z"]
+
+
+@pytest.mark.parametrize("volume, warned", [
+    ({"journal_not_replayed": True}, True), ({"journal_not_replayed": None}, True),  # null: cdexp does not know
+    ({"journal_not_replayed": False, "problems": [XFS]}, False), ({"problems": [OLDER]}, True),
+    ({"problems": ["another"]}, None), ({}, None)])
+def test_cdexps_own_verdict_goes_before_its_words(volume, warned):
+    srv._journal_behind.add(("d", "1"))
+    listed = {"label": "0", "fs_type": "xfs", **volume}
+    assert srv._journal_told("d", listed) is warned
+    assert (("d", "0") in srv._journal_behind) is bool(warned) and ("d", "1") in srv._journal_behind
+    assert srv._journal_told("d", {**listed, "fs_type": "ntfs"}) is None
+    if warned:
+        srv._journal_told("d", {**listed, "journal_not_replayed": False})
+        assert ("d", "0") not in srv._journal_behind
+
+
+async def test_a_listing_asks_once_and_asks_the_metadata_only_where_the_list_does_not_tell(monkeypatch):
+    asked: list[tuple] = []
+    volumes = [{"label": "0", "fs_type": "xfs", "journal_not_replayed": True}, {"label": "1", "fs_type": "ext"},
+               {"label": "2", "fs_type": "ntfs"}, {"label": "3", "fs_type": "ext", "journal_not_replayed": False}]
+
+    async def get(*segments, **_kw):
+        asked.append(segments)
+        return ({"fs_type": "ext", "notes": [OLDER]} if segments[-1] == "metadata" else {"volumes": volumes}), {}
+
+    async def features():
+        return ["volume-metadata"]
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_features", features)
+    for label in ("0", "1", "2", "3", "at:512") * 2:
+        await srv._journal_look("d", label)
+    assert [s[3] for s in asked if s[-1] == "metadata"] == ["1", "at:512", "at:512"]  # at:512: its fs_type, then its notes
+    assert sorted(srv._journal_behind) == [("d", "0"), ("d", "1"), ("d", "at:512")] and len(srv._journal_looked) == 5
+    srv._forget_disk_facts("d")
+    assert not srv._journal_looked
+
+
+async def test_a_volume_whose_metadata_failed_is_asked_again(monkeypatch):
+    fails = [True]
+
+    async def get(*segments, **_kw):
+        if segments[-1] == "metadata" and fails:
+            raise srv.CdexpApiError(500, "error", "no answer")
+        return ({"fs_type": "xfs", "notes": [XFS]} if segments[-1] == "metadata"
+                else {"volumes": [{"label": "0", "fs_type": "xfs"}]}), {}
+
+    async def features():
+        return ["volume-metadata"]
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_features", features)
+    await srv._journal_look("d", "0")
+    assert not srv._journal_looked and not srv._journal_behind
+    fails.clear()
+    await srv._journal_look("d", "0")
+    assert srv._journal_looked == srv._journal_behind == {("d", "0")}
+
+
+@pytest.mark.parametrize("kind", ["diff", "mail-diff"])
+async def test_each_side_of_a_comparison_is_asked(call, saved, kind, monkeypatch):
+    a, b = saved("xfs-cut"), saved("ext4-cut")
+    for disk in (a, b):
+        await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    monkeypatch.setattr(srv, "_journal_behind", set())
+    monkeypatch.setattr(srv, "_journal_looked", set())
+    out = await call("cdexp_run_analysis", disk=a, volume="0", kind=kind, options={"other_disk": b, "other_volume": "0"})
+    assert {side: w["journal_warning"] for side, w in out["index_warning"].items()} == dict.fromkeys("ab", srv.JOURNAL_WARNING)
+
+
+async def test_a_systems_summary_asks_too(call, saved, monkeypatch):
+    disk = saved("xfs-cut")
+    await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    monkeypatch.setattr(srv, "_journal_behind", set())
+    monkeypatch.setattr(srv, "_journal_looked", set())
+    assert (await call("cdexp_system", disk=disk, volume="0"))["journal_warning"] == srv.JOURNAL_WARNING

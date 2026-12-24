@@ -294,6 +294,7 @@ It was last checked against cdexp `8302027`.
 | `cdexp_export` `cut_short` (copies of files that their archive ends inside) | `3dcd0d00` (feature `export-cut-short`) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `journal_warning` on XFS, and with figures on ext; `problems` of an index | `71a30f1a` (features `journal-not-replayed` and `index-problems`; before it, ext's warning alone, from `cdexp_volume_info`, `cdexp_index_volume` or `cdexp_triage`) |
+| `journal_warning` by cdexp's own verdict for each volume (true, false, or not known, which warns too); without it, by its words | `4c822ad3` (feature `journal-verdict`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
 | `cdexp_owner`, `cdexp_run_analysis` kind `owner` | `7c35fa8` (feature `owner`) |
 | `cdexp_run_analysis` kind `recycle-bin` (INFO2 and `$I` records) | `6eef35f` (feature `recycle-bin`) |

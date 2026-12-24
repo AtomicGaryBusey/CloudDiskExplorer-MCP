@@ -1385,15 +1385,51 @@ def _journal_metadata(disk: str, volume: str, metadata: Any) -> bool:
     return False
 
 
-async def _journal_read(disk: str, volume: str) -> None:
-    """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. Never the reason
-    a call fails."""
+# cdexp 4c822ad3 (feature journal-verdict): an indexed ext or XFS volume's own answer; before it, only the words said so.
+def _journal_told(disk: str, volume: dict[str, Any]) -> bool | None:
+    """What a volume of cdexp's volume list says of its journal, remembered: whether to warn (also where cdexp does not
+    know, its null), or None where the list does not tell."""
+    if volume.get("fs_type") not in JOURNAL_FS:
+        return None
+    key = (disk, volume.get("label"))
+    if "journal_not_replayed" in volume:
+        if volume["journal_not_replayed"] is False:
+            _journal_behind.discard(key)
+            return False
+    elif not _journal_said(volume.get("problems")):
+        return None
+    _journal_behind.add(key)
+    return True
+
+
+_journal_looked: set[tuple[str, str]] = set()  # volumes whose journal _journal_look has asked about
+
+
+async def _journal_look(disk: str, volume: str) -> None:
+    """Before a volume's files are listed: what cdexp says of its journal, asked once, so that a session that goes
+    straight to them on an index built earlier is told too. Never the reason a call fails."""
+    if (disk, volume) in _journal_looked:
+        return
+    try:
+        info, _ = await client.get("disks", disk)
+        listed = next((v for v in info.get("volumes") or [] if isinstance(v, dict) and v.get("label") == volume), {})
+        told = _journal_told(disk, listed) is not None or listed.get("fs_type") not in (None, *JOURNAL_FS)
+        if told or await _journal_read(disk, volume):
+            _journal_looked.add((disk, volume))
+    except Exception:  # noqa: BLE001 - asked again before the next listing
+        pass
+
+
+async def _journal_read(disk: str, volume: str) -> bool:
+    """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. False where the
+    question failed. Never the reason a call fails."""
     try:
         if await _fs_type(disk, volume) in JOURNAL_FS and "volume-metadata" in (await _features() or []):
             metadata, _ = await client.get("disks", disk, "volumes", volume, "metadata")
             _journal_metadata(disk, volume, metadata)
+        return True
     except Exception:  # noqa: BLE001 - what is not known is not said to be clean: nothing is remembered
-        pass
+        return False
 
 
 PROBLEMS_SHOWN = 5  # of a volume's index problems (cdexp gives the first 20)
@@ -1720,6 +1756,7 @@ async def _unread_doubt(disk: str, volume: str, route: str, found: list[Any]) ->
     """What an answer that sums up a system says of folders its index did not read: index_warning where this server saw
     the build; and where no finding is the running system's, not_read (a place it is read from is unread), or on Linux
     _etc_doubt's note. Never the reason a call fails."""
+    await _journal_look(disk, volume)
     out = _index_warning(disk, volume)
     if any(map(_current_system, found)):
         return out
@@ -2773,8 +2810,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data = _blind_info(data)
     behind = []
     for v in data.get("volumes") or []:
-        if isinstance(v, dict) and v.get("fs_type") in JOURNAL_FS and _journal_said(v.get("problems")):
-            _journal_behind.add((disk, v.get("label")))
+        if isinstance(v, dict):
+            _journal_told(disk, v)
         if isinstance(v, dict) and (disk, v.get("label")) in _journal_behind:
             behind.append(v["label"])
     if _cut_problems(data.get("volumes")):
@@ -3517,6 +3554,7 @@ async def cdexp_ls(
             shown = rows[:len(page)]
     counted = (_slack_counts(headers, deleted == "include")
                if any(headers.get(h) is not None for h in SLACK_HEADERS) and await _declared(LS_SLACK_COUNTS) else {})
+    await _journal_look(disk, volume)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
            **_shared_inodes(shown), **_deleted_types(shown), **await _xfs_slack(shown, disk, volume),
@@ -8079,6 +8117,7 @@ async def cdexp_find(
     if "read_instead" not in result:  # round r1204, item 7
         result.update(await _udf_folder_pointer(disk, volume, rows))
     result.update(await _burn_note_at(rows, disk, volume))
+    await _journal_look(disk, volume)
     result.update(_index_warning(disk, volume))
     if "journal_warning" in result:  # first: an empty answer here is no absence
         result = {"_untrusted": UNTRUSTED, "journal_warning": result.pop("journal_warning"), **result}
@@ -20672,6 +20711,8 @@ async def cdexp_run_analysis(
                 {"roots": {"a": "/", "b": "/"}} if DIFF_SUMMARY_ROOTS in (_features_seen or ()) else {}, options)
         # Round 24: a folder an index could not read would diff as every file in it removed (or added).
         names = ("a", "b") if swapped is not None else (a, b)  # by its place where the side is not known
+        for place in places:
+            await _journal_look(*place)
         warned = {name: _index_warning(*place) for name, place in zip(names, places)}
         if any(warned.values()):
             started["index_warning"] = {side: w for side, w in warned.items() if w}
@@ -20685,8 +20726,10 @@ async def cdexp_run_analysis(
         started = {**started, "sides": {"a": a, "b": b, "meaning": MAIL_DIFF_MEANING.format(a=a, b=b)}}
         # Review of 240b6d8 (5): each side's stores are found through its index, so a folder it could not read hides
         # their messages, which then read as added or removed: as diff, each side's index warning.
-        warned = {side: _index_warning(d, v) for side, d, v in (("a", disk, volume),
-                                                                ("b", options["other_disk"], options["other_volume"]))}
+        sides = (("a", disk, volume), ("b", options["other_disk"], options["other_volume"]))
+        for _side, d, v in sides:
+            await _journal_look(d, v)
+        warned = {side: _index_warning(d, v) for side, d, v in sides}
         if any(warned.values()):
             started["index_warning"] = {side: w for side, w in warned.items() if w}
     if kind == "check-disk" and isinstance(started, dict):
@@ -23794,7 +23837,8 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
 
     kept = {key for key in {*_incomplete, *_prefetch_stopped, *_index_beside_seen}
             if generation is not None and built_in(key) == str(generation)}
-    for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind):
+    for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind,
+                   _journal_looked):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
 
