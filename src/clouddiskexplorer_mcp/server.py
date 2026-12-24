@@ -1350,6 +1350,96 @@ _prefetch_stopped: dict[tuple[str, str], str] = {}
 _prefetch_cleared: set[tuple[str, str]] = set()  # volumes whose _prefetch_stopped job was cleared  # (disk, volume) -> the index job whose build logged it
 _incomplete: dict[tuple[str, str], dict[str, Any]] = {}  # (disk, volume) -> its last index build seen with gaps
 _index_newest: dict[tuple[str, str], int | float] = {}  # (disk, volume) -> finish time of its newest build seen
+
+# cdexp 71a30f1a (features journal-not-replayed, index-problems): cdexp reads an XFS or ext volume that was not unmounted
+# cleanly as it lies. Against Linux after its replay, 65 of 100 such XFS volumes lacked 9 in 10 of their entries, and
+# 80 of 239 of ext4 differed (cdexp notreplayed.py). cdexp's texts begin with one of these (before that cdexp, ext's
+# alone); where all that Linux would replay is in place already, the files read as Linux shows them: no warning.
+_JOURNAL_SAID = re.compile(r"the (?:log was not replayed|journal needs recovery|(?:log|journal) is on another device): ")
+_JOURNAL_IN_PLACE = " is in place already: the files read as Linux would show them"
+JOURNAL_FS = ("ext", "xfs")
+JOURNAL_WARNING = ("this volume was not unmounted cleanly, or its journal is on another device: changes that only the "
+                   "journal holds are not in this listing, which is of the volume as it lies. Files can be missing here "
+                   "(on XFS, most of them), be listed though deleted or renamed since, or be older than Linux would show "
+                   "them. Report nothing as absent from this volume on a listing, a search or an analysis of its files "
+                   "alone, and say this in a report. cdexp_volume_info's notes say how much is known; kind xfs-log (XFS) "
+                   "or ext-journal (ext) lists what the journal holds. For the examiner: keep the image as it is, let "
+                   "Linux mount a second copy, which replays the journal, and examine both")
+_journal_behind: set[tuple[str, str]] = set()  # volumes whose journal cdexp said was not replayed
+
+
+def _journal_said(texts: Any) -> bool:
+    """Whether one of cdexp's texts says that a journal holds changes the listing lacks, or that this is not known."""
+    return isinstance(texts, list) and any(
+        isinstance(s, str) and _JOURNAL_SAID.match(s) and _JOURNAL_IN_PLACE not in s for s in texts)
+
+
+def _journal_metadata(disk: str, volume: str, metadata: Any) -> bool:
+    """What a volume's metadata says of its journal, remembered for _index_warning."""
+    if not isinstance(metadata, dict) or metadata.get("fs_type") not in (None, *JOURNAL_FS):
+        return False
+    if _journal_said(metadata.get("notes")):
+        _journal_behind.add((disk, volume))
+        return True
+    _journal_behind.discard((disk, volume))
+    return False
+
+
+async def _journal_read(disk: str, volume: str) -> None:
+    """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. Never the reason
+    a call fails."""
+    try:
+        if await _fs_type(disk, volume) in JOURNAL_FS and "volume-metadata" in (await _features() or []):
+            metadata, _ = await client.get("disks", disk, "volumes", volume, "metadata")
+            _journal_metadata(disk, volume, metadata)
+    except Exception:  # noqa: BLE001 - what is not known is not said to be clean: nothing is remembered
+        pass
+
+
+PROBLEMS_SHOWN = 5  # of a volume's index problems (cdexp gives the first 20)
+PROBLEM_CHARS = 1500
+PROBLEMS_ROOM = 12_000  # bytes of them in one answer, all its volumes together
+PROBLEMS_NOTE = ("problems: what cdexp noted when it built the volume's index, such as a part that could not be read or a "
+                 "journal that was not replayed; problem_count is of all of them, and problems can be cut")
+
+
+def _cut_problems(volumes: Any) -> bool:
+    """Each listed volume's problems (cdexp index-problems) scrubbed and cut, a journal's first; whether any has some."""
+    room, any_said = PROBLEMS_ROOM, False
+    for volume in volumes if isinstance(volumes, list) else ():
+        if not isinstance(volume, dict) or not isinstance(volume.get("problems"), list):
+            continue
+        any_said = True
+        said = sorted((p for p in volume["problems"] if isinstance(p, str)), key=lambda p: not _JOURNAL_SAID.match(p))
+        kept = []
+        for problem in said[:PROBLEMS_SHOWN]:
+            problem = _visible(_scrub(problem))
+            problem = problem if len(problem) <= PROBLEM_CHARS else problem[:PROBLEM_CHARS] + " ..."
+            room -= _size(problem)
+            if room < 0:
+                break
+            kept.append(problem)
+        volume["problems"] = kept
+    return any_said
+
+
+async def _index_problems(disk: str, volume: str) -> dict[str, Any]:
+    """problem_count and problems of one volume's index, as cdexp's volume list gives them; {} where there are none."""
+    try:
+        info, _ = await client.get("disks", disk)
+    except (CdexpApiError, CdexpStartError):
+        return {}
+    return _problems_of(info, volume)
+
+
+def _problems_of(info: Any, volume: str) -> dict[str, Any]:
+    listed = [v for v in (info.get("volumes") if isinstance(info, dict) else None) or []
+              if isinstance(v, dict) and v.get("label") == volume][:1]
+    listed = [dict(v) for v in listed]
+    if not _cut_problems(listed):
+        return {}
+    return {"problem_count": listed[0].get("problem_count"), "problems": listed[0]["problems"],
+            "problems_note": PROBLEMS_NOTE}
 INDEX_JOBS_KEPT = 1000  # index jobs whose messages are kept (an older cdexp); the oldest dropped
 
 
@@ -1668,7 +1758,8 @@ async def _unread_doubt(disk: str, volume: str, route: str, found: list[Any]) ->
 def _index_warning(disk: str, volume: str, path: str | None = None) -> dict[str, Any]:
     """index_warning for a volume whose current index (as last seen built) is incomplete; for ls of one of the
     directories not read, not_read too."""
-    out = _index_gaps_warning(disk, volume, path)
+    out = {**({"journal_warning": JOURNAL_WARNING} if (disk, volume) in _journal_behind else {}),
+           **_index_gaps_warning(disk, volume, path)}
     beside = _index_beside_seen.get((disk, volume))  # backlog item 60
     if beside is not None:
         if "index_warning" in out:
@@ -2680,6 +2771,14 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["description"] = _source(disk, data["description"])
     image = data.get("image") if isinstance(data.get("image"), str) else ""  # as cdexp gives it, no name hidden yet
     data = _blind_info(data)
+    behind = []
+    for v in data.get("volumes") or []:
+        if isinstance(v, dict) and v.get("fs_type") in JOURNAL_FS and _journal_said(v.get("problems")):
+            _journal_behind.add((disk, v.get("label")))
+        if isinstance(v, dict) and (disk, v.get("label")) in _journal_behind:
+            behind.append(v["label"])
+    if _cut_problems(data.get("volumes")):
+        data["problems_note"] = PROBLEMS_NOTE
     if data.get("source_waiting"):  # cdexp 722dce2
         _saw_waiting(disk)  # backlog item 50
         data["source_waiting"] = _scrub_all(data["source_waiting"])
@@ -2733,7 +2832,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
             data["check_image_call"] = {"tool": "cdexp_run_analysis",
                                         "arguments": {"disk": disk, "kind": "check-image"}}
             data["check_image_note"] = CHECK_IMAGE_POINTER
-    return {"_untrusted": UNTRUSTED, **data}
+    return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING, "journal_warning_volumes": behind}
+                                        if behind else {}), **data}
 
 
 CHECK_IMAGE_CONFIRMED = ("; this one is over the cost gate's bound: check_image_cost says how long it would take, and "
@@ -2904,6 +3004,7 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
                             f"\"{token}\" (confirm_cost_token: {token}; true is not enough), with the same arguments")
     if await _parse_unsafe():
         await _await_parses()  # nor beside another call's parsing request
+    await _journal_read(disk, volume)  # before the build, which holds the volume
     started = await _with_job(await _post("disks", disk, "volumes", volume, "index",
                                                 body={"rebuild": True} if rebuild else {}))
     if isinstance(started, dict) and started.get("indexed") and not started.get("job"):
@@ -2940,6 +3041,13 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
             hint = {"fat": TRIAGE_FAT_HINT, "exfat": TRIAGE_EXFAT_HINT}.get(fs_type or "")
             if hint:
                 started["hint"] = await _fat_lost(hint) if fs_type == "fat" else hint
+    if isinstance(started, dict):
+        job = started.get("job")
+        said = (await _index_problems(disk, volume) if not job or isinstance(job, dict) and job.get("status") == "done"
+                else {})
+        behind = {"journal_warning": JOURNAL_WARNING} if (disk, volume) in _journal_behind else {}
+        if said or behind:
+            started = {"_untrusted": UNTRUSTED, **behind, **said, **started}
     return started
 
 
@@ -7970,6 +8078,8 @@ async def cdexp_find(
         result.update(await _udf_folder_pointer(disk, volume, rows))
     result.update(await _burn_note_at(rows, disk, volume))
     result.update(_index_warning(disk, volume))
+    if "journal_warning" in result:  # first: an empty answer here is no absence
+        result = {"_untrusted": UNTRUSTED, "journal_warning": result.pop("journal_warning"), **result}
     result.update(await _next_calls(rows, disk, volume))
     if by_folder:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
@@ -13335,7 +13445,8 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
         data = {**data, "volumes": held[:AT_VOLUMES_SHOWN], "volumes_total": len(held),
                 "volumes_note": f"volumes is cut to its first {AT_VOLUMES_SHOWN} of volumes_total; one left out opens "
                                 "by its label all the same"}
-    return {"_untrusted": UNTRUSTED, **data}
+    behind = _journal_metadata(disk, volume, data)
+    return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING} if behind else {}), **data}
 
 
 @mcp.tool(annotations=READ)
@@ -15616,6 +15727,8 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
         except CdexpApiError:
             metadata = None
     fs_type = fs_type or (metadata or {}).get("fs_type")
+    if metadata is not None:
+        _journal_metadata(disk, volume, metadata)
     segments = ("disks", disk, "volumes", volume, "find")
 
     async def sample(params: dict[str, Any]) -> dict[str, Any]:
@@ -15766,7 +15879,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
         result = {"_untrusted": UNTRUSTED, "not_read": True,
                   **({"unread_folders": unread_folders} if unread_folders else {}),
                   "not_read_note": TRIAGE_UNREAD_NOTE, **result}
-    result = {"_untrusted": UNTRUSTED, **_index_warning(disk, volume), **result}
+    result = {"_untrusted": UNTRUSTED, **_index_warning(disk, volume), **_problems_of(info, volume), **result}
     if metadata and metadata.get("notes"):
         result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format
     if fs_type != "ntfs":
@@ -23671,7 +23784,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
 
     kept = {key for key in {*_incomplete, *_prefetch_stopped, *_index_beside_seen}
             if generation is not None and built_in(key) == str(generation)}
-    for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen):
+    for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
 
@@ -30985,3 +31098,8 @@ _help_more("check-archive", (
     "With archive-cut-short (cdexp 7b51b379+), a member the archive ends inside is bad with a detail that starts \"cut "
     "short\" and says how much of it is there; cdexp_ls and cdexp_stat give the same as cut_short. A zip that lost its end is "
     "listed from its members' own headers; an older cdexp refused it whole."))
+for _kind, _state in (("xfs-log", "\"committed; in the active log: replayed on the next mount\""), ("ext-journal", "\"in the log\"")):
+    _help_more(_kind, (  # cdexp 71a30f1a
+        f"For a volume with journal_warning (not unmounted cleanly): rows whose state has {_state} are changes Linux would "
+        "make at its next mount, which the listing lacks. A file only they name existed; none of them naming a file is no "
+        "proof that it did not."))

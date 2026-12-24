@@ -6573,3 +6573,15 @@ export roots) brought up to date.
   and cancels: it failed every time before the change. 3 mutants (no shield; the loop's worker; closing not set), all caught, the second only once
   the test also refused a stop that waits for that worker. anyio is imported as mcp's own dependency, as pydantic is. Not changed: a client that
   closes stdin too, or ends, was not affected.
+- **A volume whose journal was not replayed is said first (cdexp 71a30f1a, tested at ccaf5a1c: features journal-not-replayed and index-problems;
+  2026-12-23).** cdexp reads an XFS or ext volume that was not unmounted cleanly as it lies; against Linux after its replay, 65 of 100 such XFS
+  volumes lacked 9 in 10 of their entries, so a file "not found" there is not absent. JOURNAL_WARNING leads cdexp_disk_info (with
+  journal_warning_volumes), cdexp_index_volume (its metadata is asked before the build, which holds the volume; also for an index an older cdexp
+  built), cdexp_volume_info, cdexp_triage and cdexp_find, and goes with every answer that has _index_warning (ls, search_files, diff's sides, the system
+  answers), once this server has seen it (_journal_behind; forgotten with the disk, and where a later answer says clean). It is told by the
+  beginning of cdexp's own texts; "is in place already" is no warning. An ext volume on an older cdexp gets it from that cdexp's note; XFS there
+  does not. problems and problem_count of an index: in cdexp_disk_info, cdexp_index_volume and cdexp_triage, scrubbed, the journal's first, 5 a
+  volume of 1,500 characters, 12,000 bytes in all. Tests: tests/test_1224_journal.py, on cdexp's images of a Linux cut off while it wrote (XFS and
+  ext4) and on clean ones. 24 mutants, all caught, one after it got a case. Not done: a session that goes straight to cdexp_ls or cdexp_find on a volume
+  indexed before gets no warning until one of the first four was called; cdexp_flagged has no line of it; cdexp gives an index's first 20 problems
+  with the journal's last, so cdexp_disk_info alone can miss it on a volume with 20 others (cdexp_index_volume and cdexp_triage do not).

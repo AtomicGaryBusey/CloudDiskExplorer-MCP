@@ -108,7 +108,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 |---|---|
 | `cdexp_server_info` | cdexp version and limits |
 | `cdexp_list_disks` | Saved disks, by name, and the temporary disks opened with `cdexp_open_inner` (`transient`) |
-| `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed) |
+| `cdexp_disk_info` | A disk's image type and volumes (label, filesystem, encryption, indexed, and with cdexp 71a30f1a+ the problems its index noted). `journal_warning` first where an XFS or ext volume was not unmounted cleanly: its listing can lack most of its files. The same warning then leads the volume's index, triage and find answers, and is in every other listing of it |
 | `cdexp_index_volume` | Build a volume's index (a background job) |
 | `cdexp_ls` | List a directory, paged; `deleted`: include, exclude or only |
 | `cdexp_stat` | All metadata for one entry |
@@ -293,6 +293,7 @@ It was last checked against cdexp `8302027`.
 | `cdexp_export` | any build with the GUI API (the export route) |
 | `cdexp_export` `cut_short` (copies of files that their archive ends inside) | `3dcd0d00` (feature `export-cut-short`) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
+| `journal_warning` on XFS, and with figures on ext; `problems` of an index | `71a30f1a` (features `journal-not-replayed` and `index-problems`; before it, ext's warning alone, from `cdexp_volume_info`, `cdexp_index_volume` or `cdexp_triage`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
 | `cdexp_owner`, `cdexp_run_analysis` kind `owner` | `7c35fa8` (feature `owner`) |
 | `cdexp_run_analysis` kind `recycle-bin` (INFO2 and `$I` records) | `6eef35f` (feature `recycle-bin`) |
