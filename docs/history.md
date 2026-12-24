@@ -6400,3 +6400,14 @@ export roots) brought up to date.
 - **Windows: an export root with a part that ends in a space or a dot is refused (2026-12-23)**, in the root's own path and
   below it, as such a part of the folder an agent names already was. The refusal says to rename the folder or choose another.
   2 mutants, both killed.
+- **Copies that are not whole files, and event values as Windows reads them (2026-12-23; cdexp 3dcd0d00 and 1d3f30c9, features export-cut-short
+  and evtx-values-as-windows):** a member whose archive ends inside it is exported as far as it goes, and the manifest's note said so where
+  no summary did: verified read as if the file were whole. Each such copy now has `cut_short` in exported, in its provenance record and
+  as a count in the end record, and the summary has the count with cut_short_note, before the verified count. Read from the row's
+  note at the start of one of its parts, so an evidence name that holds the words is not taken for it. DECODE_NOTE said that a
+  chunk's records from the failing one on were not read: cdexp now reads the others, and the note says which cdexp does what (RTX
+  asked). evtx's help says that an older cdexp moved a time kept inside an event's data by the examining computer's zone;
+  time_created was right. Tested on a real cut tar with a real cdexp; 8 mutants, all killed. Windows 10's event logs, compared
+  (29c45212, 7b51b379): 47,778 distinct records in both; the older gave 96 of them twice. **Not done:** `_start_ranges` can still read a
+  job's number just as cdexp dies (RTX's note; narrow). evtx's notes "its header counts records ..." and "no whole record in bytes ..."
+  are not counted as a field: cdexp gives them as notes only.

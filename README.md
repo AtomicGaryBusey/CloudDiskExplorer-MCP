@@ -291,6 +291,7 @@ It was last checked against cdexp `8302027`.
 | `cdexp_open_inner`, `cdexp_close_inner` | `2ecf682` (`5eb7a61` to open VMDK monolithicSparse and streamOptimized) |
 | `cdexp_accounts`, `cdexp_network` | `2f45384` |
 | `cdexp_export` | any build with the GUI API (the export route) |
+| `cdexp_export` `cut_short` (copies of files that their archive ends inside) | `3dcd0d00` (feature `export-cut-short`) |
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
 | `cdexp_owner`, `cdexp_run_analysis` kind `owner` | `7c35fa8` (feature `owner`) |

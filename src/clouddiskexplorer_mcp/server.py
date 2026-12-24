@@ -4744,11 +4744,13 @@ async def _forte_read(disk: Any, volume: Any) -> bool:
 # cdexp's evtx reader stops one 64 KiB chunk at the first record it cannot decode (evtx.chunk_records) and goes on
 # with the next chunk. The notes are counted (matched, never echoed), with fixed words.
 DECODE_MARK = "a record could not be decoded"
-DECODE_NOTE = ("chunks_not_decoded counts this job's notes saying a record could not be decoded: in each, only that "
-               "one 64 KiB chunk's records from the failing one on were not read; the log's other chunks were read. The note names the file and the chunk's offset where cdexp "
+DECODE_NOTE = ("chunks_not_decoded counts the 64 KiB chunks of event logs in which a record could not be decoded, so records "
+               "are missing here. With feature evtx-values-as-windows (cdexp 1d3f30c9+) those are the failing records and "
+               "any after them that use what they hold; an older cdexp read none of that chunk's records from the "
+               "failing one on. The other chunks were read. The note names the file and the chunk's offset where cdexp "
                "gives them. A failure that came from the read rather than the log may not recur: running the same "
-               "analysis again shows whether it does, and an answer that rests on that log's records should say the "
-               "chunk was not read")
+               "analysis again shows whether it does, and an answer that rests on that log's records should say that "
+               "records are missing")
 
 
 def _decode_failures(summary: Any) -> int | None:
@@ -17697,7 +17699,11 @@ HELP_MORE = {
              "events: PROVIDER:ID, one or a list (feature evtx-event-pairs, cdexp 094149b4+): only those providers' "
              "events of those IDs, the ID after the last colon. clock_corrected: true (feature "
              "clock-corrected-evtx-prefetch, cdexp 832936f7+; NTFS): beside a time written on a wrong clock that a "
-             "later large change set right, time_corrected and clock_note."),
+             "later large change set right, time_corrected and clock_note. With feature evtx-values-as-windows (cdexp "
+             "1d3f30c9+), data gives a GUID, SID, time or list kept inside an event as Windows shows it. An older cdexp "
+             "gave a time inside data (a SYSTEMTIME, as an earlier or new system time) moved by the examining computer's "
+             "own zone, and could leave out or shift other values there; time_created was right. recovered also says so "
+             "of a record left in a chunk by an earlier use of it."),
 }
 
 
@@ -20274,6 +20280,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
         "bytes": int(row["size"]) if (row.get("size") or "").isdigit() else row.get("size"),
         "hashes": {k: row.get(k) for k in ("md5", "sha1", "sha256", *(("sha384",) if "sha384" in row else ()))},
         "check": await asyncio.to_thread(export.verify, row, target),
+        **_row_cut_short(row),
         **_row_recovery(row),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
@@ -20303,6 +20310,24 @@ def _row_recovery(row: dict[str, str]) -> dict[str, Any]:
     """{"recovery": ...} from a manifest row, as _recovery reads a download's header; {} for a row with neither."""
     clusters, used = row.get("clusters") or "", row.get("clusters_in_use") or ""
     return _recovery({"X-Cdexp-Recovery": f"{clusters} {used}"}) if clusters or used else {}
+
+
+# cdexp 3dcd0d00 (feature export-cut-short): a member whose archive ends inside it is copied as far as it goes, and its row's
+# notes say so. Read from the row, so that a cdexp that wrote the note before the job counted them is covered too.
+CUT_SHORT_MARK = "CUT SHORT, not the whole file"
+CUT_SHORT_NOTE = ("cut_short: this many copies are not whole files, since the archive that holds them ends inside them: "
+                  "their size and hashes are of the bytes that are there, so they match no list of the whole files' hashes, and "
+                  "verified says only that the copy is what was read. Marked cut_short in exported and in the provenance log")
+
+
+def _row_cut_short(row: dict[str, str]) -> dict[str, bool]:
+    """{"cut_short": True} for a manifest row whose copy is not the whole file; {} for the others."""
+    return {"cut_short": True} if any(part.startswith(CUT_SHORT_MARK) for part in (row.get("notes") or "").split("; ")) else {}
+
+
+def _cut_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
+    cut = sum(1 for f in files if f.get("cut_short"))
+    return {"cut_short": cut, "cut_short_note": CUT_SHORT_NOTE} if cut else {}
 
 
 def _reused(files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -20374,7 +20399,8 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                        else await _file_record(disk, volume, job_id, row, target) for row in rows]
             await _to_end(export.append, logs, records)
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
-                       "verified": r["check"]["verified"], **({"recovery": r["recovery"]} if "recovery" in r else {})}
+                       "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
+                       **({"recovery": r["recovery"]} if "recovery" in r else {})}
                       for r in records if r["record"] == "file"]
             failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
                        for r in records if r["record"] == "not_exported"]  # as cdexp's other error text
@@ -20405,6 +20431,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
             await asyncio.shield(asyncio.to_thread(export.append, logs, [{
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
                 "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed),
+                **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
                 "ended_at": _utc_now()}]))
         except OSError:
             pass
@@ -20417,7 +20444,7 @@ def _export_summary(status: str, message: str, errors: list, files: list[dict[st
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
-            **gone, **_reused(files), "files": len(files), "verified": len(files) - len(unverified),
+            **gone, **_cut_copies(files), **_reused(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
             **({"exported_total_note": f"first {EXPORT_SUMMARY_FILES} of {len(files)}; every file is in the "
