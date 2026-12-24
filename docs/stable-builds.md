@@ -101,8 +101,8 @@ No index is built again (schema 22, as before), and neither lock changed.
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at aad2d21, cdexp pinned at 4c15fc47, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,157 passed, 0 failed, 78 skipped (exit 0) | 5 min 24 s (the longest part) |
 | Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user, CPython 3.13.14; both trees clean before and after; five parts at once) | 1 | 10,139 passed, 0 failed, 96 skipped, exit 0 | 7 min 28 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
-| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX; one process, on a machine that other programs kept busy; both trees clean after) | 2 | 10,168 passed, 0 failed, 67 skipped, exit 0 | 24 min 19 s |
+| Linux ARM64 (ZGX) | 2 | 10,151 passed, 0 failed, 84 skipped, exit 0 | 12 min 2 s |
 
 Not verified: three tests need a newer cdexp (an XFS replayed view, a ZIP at each end of a disk). On Windows x64, 14 tests that run a POSIX shell script and
 12 of symbolic links did not run.
@@ -121,6 +121,20 @@ at aad2d21 (`uv sync --frozen`), both checkouts clean; `cdexp doctor` exit 0 (23
 server_info cdexp 4c15fc47 (dirty false) and mcp_server {tag mcp-stable-20261224, commit aad2d21, dirty false}, carving off;
 cdexp_list_disks answered. No export check: no export root is set here. Only this session's own server was stopped (by pid). Six servers of
 other sessions keep the older server code until each reconnects. Rollback: mcp-stable-20261223b with stable-20261223c.
+
+Deployed: Windows 11 x64 (the laptop, Windows 11 Pro, reported by its session): both tags good (objects 3513c331 and 793ef5f9); both locks
+unchanged, both checkouts clean; the old server's processes stopped first; doctor exit 0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings); 49
+tools; server_info cdexp 4c15fc47 (dirty false) and mcp_server {tag mcp-stable-20261224, commit aad2d21, dirty false}; an export of the ext4
+fixture's /etc/passwd, 1 of 1 verified, its SHA-256 as in earlier deploys. Rollback: mcp-stable-20261223b with stable-20261223c.
+
+Deployed: Linux ARM64 (ZGX, reported by its session): tag verified with the release key; locks unchanged; doctor 25 ok; server_info gives both
+commits and the tag, neither dirty; an index and an export of the ext4 fixture, 2 of 2 verified, SHA-256 and SHA-384 as before, folders 0700 and
+files 0600. The replayed view was tried through the server on cdexp's kernel-ext4-cut image, and is told as it should be. Rollback:
+mcp-stable-20261223b with stable-20261223c.
+
+Not deployed yet: Windows 11 ARM64 (RTX). Both tags were checked there (objects 3513c331 and 793ef5f9). cdexp's own tier 2 at its tag had 2 failures there,
+both shown by its session to be the tests' own (Windows' path limit; both pass from a short folder), so that session asks the owner first.
+mcp-stable-20261223b with stable-20261223c stays in use on it.
 
 ### mcp-stable-20261223b: 69edfc6 (named 2026-12-23, tag object 3fe1e73b)
 
