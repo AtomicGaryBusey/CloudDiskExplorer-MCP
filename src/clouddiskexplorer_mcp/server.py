@@ -4709,6 +4709,46 @@ def _unread_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
     return {"unread_bytes_shown": places, "unread_bytes_shown_note": UNREAD_SHOWN_NOTE} if places else {}
 
 
+# ext-deleted's recovery, by cdexp's first words (c95c9273, 17070b73): such a row keeps its data_runs, sha256 and
+# file_type. Matched only; the rest of the text is not pinned (cdexp is still rewording what follows).
+EXT_OTHER_DATA_NOTE = ("overwritten_rows counts this job's rows whose recovery says overwritten: none of their blocks is "
+                       "in use now, but some held other data since the file was deleted. Their data_runs, sha256 and "
+                       "file_type are of what is there now, in whole or in part another file's: never report that "
+                       "content, hash or type as the deleted file's, and an export or a hash of those runs is not of it")
+EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows whose recovery says only zeros: all of the data reads as "
+                  "zeros (discarded by TRIM, never written, or really zeros). The content was not recovered: the sha256 "
+                  "is that of zeros of that size, the same for every such file, and matches nothing by itself")
+EXT_OTHER_SHOWN_NOTE = ("overwritten_shown lists the rows on this page (their places on it, from 0) whose data_runs, "
+                        "sha256 and file_type are of other data written since, not the deleted file's")
+EXT_ZEROS_SHOWN_NOTE = ("only_zeros_shown lists the rows on this page (their places on it, from 0) whose data is all "
+                        "zeros: not recovered, and their sha256 matches every other file of zeros of that size")
+
+
+def _other_data(row: Any) -> str | None:
+    """"overwritten" or "only_zeros" from an ext-deleted row's recovery, else None. An older state of a file carries the
+    older data's own words after "the older one is", so those are read too."""
+    text = row.get("recovery") if isinstance(row, dict) else None
+    if not isinstance(text, str):
+        return None
+    if text.startswith("an older state of the file:"):
+        text = text.partition("the older one is ")[2]
+    return "overwritten" if text.startswith("overwritten:") else \
+        "only_zeros" if text.startswith("only zeros") else None
+
+
+def _ext_data_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
+    """For an ext-deleted page, the places of its rows whose data is not the deleted file's (overwritten, only zeros);
+    {} for none."""
+    if analysis != "ext-deleted":
+        return {}
+    out: dict[str, Any] = {}
+    for what, note in (("overwritten", EXT_OTHER_SHOWN_NOTE), ("only_zeros", EXT_ZEROS_SHOWN_NOTE)):
+        places = [i for i, r in enumerate(shown) if _other_data(r) == what]
+        if places:
+            out.update({f"{what}_shown": places, f"{what}_shown_note": note})
+    return out
+
+
 def _unread_bytes(value: Any) -> int | None:
     """A row's unread_bytes as a count above 0 (cdexp's integer, or decimal text past 2^53), else None."""
     n = _taken_off(value)
@@ -17322,7 +17362,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'recovery, data_runs (volume OFFSET+LENGTH, for cdexp_hash_range / cdexp_export_range runs with the same '
         'volume), sha256, file_type, type_mismatch, note. Read recovery first: "recoverable" means every block is '
         'free now (it may still have been overwritten while free); "partly reallocated" or "reallocated" means some '
-        'or all are in use again. hash: bool (default true; false skips sha256). after and before (since and until '
+        'or all are in use again; "overwritten" or "only zeros" (below) means the file was not recovered. hash: bool (default true; false skips sha256). after and before (since and until '
         'read so; cdexp 8a0eb3b+, feature ext-deleted-times): ISO 8601 times (UTC unless an offset is given) on the '
         'deletion time, after inclusive and before exclusive; inodes on the orphan list have no deletion time and are '
         'left out when filtering, counted in the summary\'s outside_times. link_target (cdexp 1bffe18+): a deleted '
@@ -21711,7 +21751,10 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # asked for, against cdexp_read_file's kind symlink): what the data is comes with what kind of inode it was; and
     # recovery with the live file its reused blocks belong to now (cdexp 7d1c2d2d).
     "ext-deleted": {"likely_name": ("likely_basis", "likely_from", "earlier_name", "earlier_name_basis"),
-                    "recovery": ("kind", "link_target", "held_now_by"), "file_type": ("kind", "link_target")},
+                    "recovery": ("kind", "link_target", "held_now_by"),
+                    # recovery says whose data a row's runs, hash and type are of
+                    "file_type": ("kind", "link_target"), "type_mismatch": ("recovery",),
+                    "sha256": ("recovery",), "data_runs": ("recovery",)},
     # Round r1109, item 4: a mail page asked for subject and the other headers without body_preview, and the report
     # left out what a message said (substance_left_out had counted it).
     # Round r1217, item 6 (USB r1: N#IDENTIFIER guessed from row order, identifier not on the page): identifier too.
@@ -25457,7 +25500,9 @@ ROW_COUNTERS = {
                                           if kind in UNREAD_COUNTED_KINDS else {}),
                                        **({"renamed_folders": sum(map(_renamed_folder, rows))}
                                           if kind == "udf-history" else {}),
-                                       **(_ext_shares(rows) if kind == "ext-deleted" else {})})
+                                       **({"overwritten_rows": sum(_other_data(r) == "overwritten" for r in rows),
+                                           "only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows),
+                                           **_ext_shares(rows)} if kind == "ext-deleted" else {})})
        for kind in TYPE_MISMATCH_KINDS},
 }
 
@@ -25904,7 +25949,8 @@ FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all group
 ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE,
                    "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "index_items": INDEX_ITEMS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
-                   "unread_bytes_rows": UNREAD_BYTES_NOTE}
+                   "unread_bytes_rows": UNREAD_BYTES_NOTE,
+                   "overwritten_rows": EXT_OTHER_DATA_NOTE, "only_zeros_rows": EXT_ZEROS_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
 FLAG_NOTES["explorer_searches"] = EXPLORER_SEARCHES_NOTE
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
@@ -27840,6 +27886,7 @@ async def cdexp_job_results(
         notes.update(_sticky_rows_note(page.get("analysis"), shown))
         notes.update(_time_estimated(shown) if not columns or "time_estimated" in columns else {})
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
+        notes.update(_ext_data_shown(page.get("analysis"), shown))
         if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
             notes.update(_bodies_call(bodies_run[0], shown, bodies_run[1], bodies_run[2],
                                       _store_indexes(page.get("summary")) if bodies_run[3] else None))
@@ -30499,6 +30546,15 @@ _help_more("recycle-bin", (  # cdexp b3f0a4d4 (round r1205's item 11): the journ
     "while it lay there (a hard link), a list of {path, last_seen}, the folders' paths as they were then, with a "
     "note: the file was not wholly recycled, and that name's own end is in the journal (lifecycles); a restore's "
     "move out does not count. Paths are evidence: untrusted."))
+_help_more("ext-deleted", (  # cdexp c95c9273, 17070b73
+    "With ext-deleted-overwritten (cdexp c95c9273+), by recovery's first words: \"overwritten:\" no block is in use now, "
+    "but some held other data since, so data_runs, sha256 and file_type are of that data, never report them as this "
+    "file's; \"an older state of the file:\" the last list of blocks is lost and an earlier version is given (the words "
+    "after \"the older one is\" say what became of its blocks); \"only zeros\": TRIM, never written, or really zeros, "
+    "so nothing was recovered (not said with hash: false); \"partly reallocated\" may add that more blocks held other "
+    "data since. \"recoverable\" is still not proof: a file made and deleted between two journal commits leaves no "
+    "trace of having used a block. Without the feature none of the first three is said, and a \"recoverable\" row's "
+    "content and hash can be another file's."))
 
 
 _strict_tools()

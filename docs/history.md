@@ -6462,3 +6462,11 @@ export roots) brought up to date.
   - Its figure is not taken, and the gate's own count stands, where it is no upper bound: images looked inside only if their contents
     differ, an image that could not be estimated, a source whose reads are not kept, a count that is no integer.
   - Not done: the gate does not start an estimate itself (a job over both indexes, and over each image with into_images).
+- **ext-deleted's rows of other data are told (ZGX, 2026-12-23; cdexp c95c9273, 17070b73).** A row whose recovery says
+  "overwritten:" (also as the older data of "an older state of the file:") keeps its data_runs, sha256 and file_type,
+  which are of data written since; one that says "only zeros" has the hash of zeros. The job counts both
+  (overwritten_rows, only_zeros_rows), a results page gives their places, recovery is added where sha256, data_runs or
+  type_mismatch is asked for alone, and the help says what each means and what an earlier cdexp said
+  instead ("recoverable", over another file's content). Matched by first words only. Tests:
+  tests/test_zgx_1223_adopt3.py, one over cdexp's own rows from its kernel-ext4-reused image; all fail without the
+  change.
