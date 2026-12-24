@@ -132,9 +132,11 @@ commits and the tag, neither dirty; an index and an export of the ext4 fixture, 
 files 0600. The replayed view was tried through the server on cdexp's kernel-ext4-cut image, and is told as it should be. Rollback:
 mcp-stable-20261223b with stable-20261223c.
 
-Not deployed yet: Windows 11 ARM64 (RTX). Both tags were checked there (objects 3513c331 and 793ef5f9). cdexp's own tier 2 at its tag had 2 failures there,
-both shown by its session to be the tests' own (Windows' path limit; both pass from a short folder), so that session asks the owner first.
-mcp-stable-20261223b with stable-20261223c stays in use on it.
+Deployed: Windows 11 ARM64 (RTX, reported by its session, after the owner's yes there): both tags good, checked before anything was stopped; `uv sync
+--frozen` 40 packages, both working trees clean; doctor 20 ok, 2 missing (aws and OpenZFS); server_info cdexp 4c15fc47 (dirty false) and mcp_server {tag
+mcp-stable-20261224, commit aad2d21, dirty false}, carving off; an existing index reused; an export of /$AttrDef, 1 of 1 verified, its SHA-256 as on every
+earlier deploy. cdexp's own tier 2 at its tag had 2 failures there,
+both shown by its session to be the tests' own (Windows' path limit; both pass from a short folder). Rollback: mcp-stable-20261223b with stable-20261223c.
 
 ### mcp-stable-20261223b: 69edfc6 (named 2026-12-23, tag object 3fe1e73b)
 
