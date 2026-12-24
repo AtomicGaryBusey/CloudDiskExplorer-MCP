@@ -12868,10 +12868,13 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
     # items), so RAW_CUTS_MAX bounds one call, not each item; read_retries stays this read's own.
     seeded = (cuts or {}).get("retries", 0)
     cut: dict[str, Any] = {"retries": seeded}
+    zeros = True  # nothing but zeros so far
 
     async def flush() -> None:
+        nonlocal zeros
         data = bytes(block)
         block.clear()
+        zeros = zeros and data.count(0) == len(data)
         task = asyncio.ensure_future(asyncio.to_thread(_absorb, digests, data, fd, progress))
         try:
             await asyncio.shield(task)
@@ -12916,9 +12919,13 @@ async def _read_range(disk: str, volume: str, spans: list[tuple[int, int]], size
                         "is given for an incomplete read")
     return {"bytes": progress["bytes"], "md5": digests[0].hexdigest(), "sha1": digests[1].hexdigest(),
             "sha256": digests[2].hexdigest(), "sha384": digests[3].hexdigest(),
+            **({"data_is": "only_zeros", "data_is_note": RANGE_ZEROS_NOTE} if zeros else {}),
             **({"read_retries": cut["retries"] - seeded} if cut["retries"] > seeded else {})}
 
 
+RANGE_ZEROS_NOTE = ("data_is only_zeros: every byte of this range is zero, so its hash is that of any so many zeros and a "
+                    "match with it identifies nothing. Never written, discarded (TRIM), wiped, or not read by the image's "
+                    "acquisition: the bytes do not say which")
 READ_CUT_ERROR = ("the download was cut off after {done} of the {expected} bytes and read again from where it was cut "
                   "{retries} times, until reads again in a row brought no byte, the reads again of one call ran out, "
                   "or max_seconds passed (read_error: {code}): a hash of part of a range is not the range's hash, so "
@@ -13101,7 +13108,8 @@ async def cdexp_hash_ranges(
             async with asyncio.timeout(left):
                 got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch,
                                       retry_by=deadline, cuts=cuts)
-                got.pop("sha384", None)  # SHA-384 on cdexp_hash_range and export_range: 100 items keep one page
+                for key in ("sha384", "data_is", "data_is_note"):  # on cdexp_hash_range and export_range only: 100
+                    got.pop(key, None)  # items keep one page
         except TimeoutError:
             stopped = "max_seconds"
             break
