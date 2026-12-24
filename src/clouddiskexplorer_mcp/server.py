@@ -1577,10 +1577,20 @@ def _problems_of(info: Any, volume: str) -> dict[str, Any]:
 INDEX_JOBS_KEPT = 1000  # index jobs whose messages are kept (an older cdexp); the oldest dropped
 
 
+# cdexp's index-kept-before: a build that lacks more of what the disk's source did not give than the index made before is
+# not used. The job is done, and has none of the earlier index's gaps (no incomplete), which reads as a clean build.
+KEPT_BEFORE_TOP = ("kept_before", "kept_before_note")
+KEPT_BEFORE_NOTE = ("kept_before: this build was NOT used. The disk's source did not answer for more of the volume than the index made "
+                    "before lacks, so that index stays, and is what ls, find and every analysis read, with any gaps it had. "
+                    "Build it again (rebuild: true) only once the source answers")
+
+
 def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     """An index job's gaps: cdexp's own fields where it gives them (incomplete, unreadable_dirs, unreadable_paths),
     else what its messages said; the fields that say so on the job (with incomplete_note), or none. Remembers a done
     build's gaps for its volume (_index_warning), and forgets them once a later clean build is seen."""
+    if job.get("kept_before") is True:  # the index in use is the earlier one: what is known of its gaps stays
+        return {"kept_before_note": KEPT_BEFORE_NOTE}
     seen = _index_jobs.setdefault(str(job.get("id")), {"paths": [], "count": 0})
     while len(_index_jobs) > INDEX_JOBS_KEPT:
         _index_jobs.pop(next(iter(_index_jobs)))
@@ -27858,7 +27868,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     unread = {**_flagged_since(job), **unread}  # round r1218, item 1
-    failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
+    failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + KEPT_BEFORE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
                 + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
