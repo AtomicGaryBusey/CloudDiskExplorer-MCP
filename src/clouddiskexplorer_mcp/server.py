@@ -8669,6 +8669,15 @@ LOG_TIME_NOTE = ("nothing here matched a time: a text log is often kept in the m
 LOG_TIME_KIND = "; cdexp_run_analysis kind text-logs gives each line's time in UTC, with after and before"
 
 
+# 2026-12-24: "no match" in a deleted file whose blocks were discarded read as the text not having been there. Seen in the
+# bytes as they are searched, so for a live file and on any cdexp too (its X-Cdexp-Only-Zeros is for deleted ones).
+SEARCHED_ZEROS_NOTE = ("data_is only_zeros: every byte read here (scanned_bytes) is zero, so there is no text to find now. Whether "
+                       "the file ever held any is not known from this")
+SEARCHED_ZEROS_FILES_NOTE = ("only_zeros_files counts the files without a match whose every byte read is zero: there is no text "
+                             "to find in them now, and whether they ever held any is not known from this (cdexp_hash_files "
+                             "says of each file whether it is only zeros)")
+
+
 def _searches_time(pattern: str | list[str]) -> bool:
     """Whether a search's pattern (a regex too) holds what reads as a time of day or a date."""
     return any(SEARCHED_TIME.search(HEX_PAIRS.sub(" ", t)) for t in ([pattern] if isinstance(pattern, str) else pattern))
@@ -10783,11 +10792,13 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
                                  matcher=_matcher(patterns, deadline if deadline is not None else flow_by))
     head = bytearray()
     fed = 0
+    zeros = True  # nothing but zeros so far
 
     def work(chunk: bytes) -> None:
-        nonlocal fed
+        nonlocal fed, zeros
         searcher.feed(chunk)  # first: a match given up at the deadline leaves this chunk unread (security review V1)
         fed += len(chunk)
+        zeros = zeros and chunk.count(0) == len(chunk)
         if len(head) < UTF16_HEAD:
             head.extend(chunk[:UTF16_HEAD - len(head)])
 
@@ -10843,6 +10854,7 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
     cut = why in CUT_STOPS
     stopped = "scan_max_bytes" if why == "cap" else why
     more["utf16"] = _looks_utf16(bytes(head))
+    more["only_zeros"] = zeros and fed > 0
     if count_only or distinct:
         # At a cut, the matches still undecided are left uncounted (bytes past the cut could change them): every
         # match before counted_before is counted, exactly as over the whole file, and none after it.
@@ -10976,6 +10988,8 @@ async def cdexp_search_file(
     if not (sum(searcher.counts.values()) if searcher else matches):
         if regex and more["utf16"]:
             result["utf16_note"] = REGEX_UTF16_NOTE
+        if more.get("only_zeros"):
+            result.update(data_is="only_zeros", data_is_note=SEARCHED_ZEROS_NOTE)
         if "link_note" not in result:
             result.update(await _log_time_note(path, pattern))
     if searcher is not None:
@@ -12192,6 +12206,7 @@ async def cdexp_search_files(
     skipped: list[dict[str, Any]] = []
     scanned_files = scanned_bytes = total_matches = 0
     utf16_unmatched = 0  # files a regex found nothing in whose start looks like UTF-16LE
+    zeros_unmatched = 0  # files without a match whose every byte read is zero
     log_time: dict[str, str] = {}  # the note for a time searched for, from a text log searched
     found = False  # whether any file matched: total_matches counts only the matches that fit the page
     stopped: str | None = None
@@ -12231,6 +12246,8 @@ async def cdexp_search_files(
                          "or lower context")
         if utf16_unmatched:
             notes.append(REGEX_UTF16_FILES_NOTE)
+        if zeros_unmatched:
+            notes.append(SEARCHED_ZEROS_FILES_NOTE)
         if any("recovery" in f for f in files):
             notes.append(RECOVERY_NOTE)
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
@@ -12240,6 +12257,8 @@ async def cdexp_search_files(
                "files_skipped": skipped}
         if utf16_unmatched:
             out["utf16_files_without_matches"] = utf16_unmatched
+        if zeros_unmatched:
+            out["only_zeros_files"] = zeros_unmatched
         if noise == "exclude":
             out["noise_excluded"] = noise_excluded
         if name_note:
@@ -12327,8 +12346,10 @@ async def cdexp_search_files(
                 scanned_files += 1
                 scanned_bytes += read
                 total_matches += len(matches)
-                if regex and not matches and more["utf16"]:
-                    utf16_unmatched += 1
+                utf16_here = bool(regex and not matches and more["utf16"])
+                zeros_here = bool(not matches and more.get("only_zeros"))
+                utf16_unmatched += utf16_here
+                zeros_unmatched += zeros_here
                 found = found or bool(matches)
                 if LOG_TIME_KIND not in log_time.get("log_time_note", ""):  # the fuller note, once
                     log_time.update(await _log_time_note(str(row.get("path")), pattern))
@@ -12368,6 +12389,8 @@ async def cdexp_search_files(
                     into.pop()
                     if into is files:  # not reported, so not counted: it is searched again from next_offset
                         scanned_files -= 1
+                        utf16_unmatched -= utf16_here
+                        zeros_unmatched -= zeros_here
                         scanned_bytes -= item["scanned_bytes"]
                         total_matches -= len(item["matches"])
                     stopped, next_offset = "page_budget", index

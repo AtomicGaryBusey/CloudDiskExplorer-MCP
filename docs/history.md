@@ -6711,3 +6711,8 @@ export roots) brought up to date.
   do not build it again, and report that they were not read (`REBUILD_AGAIN`). incomplete_note said so already. Tests: tests/test_1224_rebuild_once.py, which
   also fails when a new note says "rebuild: true" and is in neither of its lists. When cdexp's source_failures.index_folders arrives (folders lost to the source
   alone), the two causes can be told apart. Not done: ETC_DOUBT_NOTE, whose usual cause is a read that failed.
+- **A search that finds nothing in a file of only zeros says so (2026-12-24).** cdexp_search_file gives data_is only_zeros with a note where nothing matched and every byte
+  read is zero; cdexp_search_files counts such files (only_zeros_files), once, with one note. "No match" in a deleted file whose blocks were discarded read as
+  the text never having been there. Seen in the bytes as they are searched, so for live files and on any cdexp; cdexp's own X-Cdexp-Only-Zeros is for a deleted
+  file's whole download, and says only "first N" of a longer one. cdexp_read_file needs nothing: its `nonzero` is 0 there. Fixed on the way: a file taken off a
+  full page stayed in utf16_files_without_matches, and was counted again on the next page. Tests: tests/test_1224_search_zeros.py; 7 mutants, all caught.
