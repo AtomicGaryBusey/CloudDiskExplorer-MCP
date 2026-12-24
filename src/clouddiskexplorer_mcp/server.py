@@ -162,7 +162,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
                      "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery",
-                     "writers",
+                     "writers", "entry_note", "cut_short",
                      "path"]  # round r1221, item 9 (HC r1 #31: fields ["path"] refused): taken, path is always given
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
@@ -191,7 +191,9 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
     "directory, a stream row and an entry not in the index. It needs the volume's extent table, which cdexp_owner "
     "builds (any offset): refused with extents_not_built until then. attribute_history (JFFS2, jffs2-xattr): extended "
     "attributes the flash still holds that are no longer in effect, removed or replaced, each {name, value, state}; "
-    "those in effect are the entry's streams, read as PATH:NAME"))]
+    "those in effect are the entry's streams, read as PATH:NAME. cut_short (cdexp 7b51b379+): the file's archive ends "
+    "inside it, and how much of it is there; entry_note: what is damaged or odd in a live entry. Both come without "
+    "being asked for too"))]
 
 # The options each analysis may take here: the read-only subset of gui-api.md's table. Options that
 # write files (extract*, output) are absent, as is anything not listed there yet.
@@ -1096,6 +1098,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 # an exFAT entry macOS wrote, the writer's real offset beside utc_offsets' recorded one
                 "unix_owner", "writer_utc_offsets",
                 "writer_offsets",  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
+                "entry_note",  # cdexp ab01012d: a live entry's damage, such as a link's target that could not be read
+                "cut_short",  # archive-cut-short: size can be the whole file's, which is not there
                 "writers",  # cdexp 9b873697 (r1219 item 9): which times' offsets are as recorded, macOS's or none
                 "ntfs_recovery"):  # cdexp e32ef9ad (r1218 W10 r1 item 5): a deleted NTFS file's clusters in use again or not
         if entry.get(key):
@@ -5396,7 +5400,7 @@ async def _captures_among(disk: str, volume: str, paths: list[str]) -> list[str]
                             break
                 finally:
                     await stream.aclose()
-            if cut.get("error") is not None:
+            if cut.get("error") is not None and cut["error"].code != CUT_SHORT:
                 raise cut["error"]
         except TimeoutError:
             return None  # backlog item 48: the check's time ran out in this file: unknown
@@ -8013,6 +8017,9 @@ def _partial_read(cut: dict[str, Any], start: int, data: bytes, note: str) -> di
     exc = cut.get("error")
     if exc is None or cut.get("end_unknown"):
         return {}
+    if data and exc.code == CUT_SHORT:
+        return {"truncated": None, "partial": True, "read_error": CUT_SHORT, "cut_at": start + len(data),
+                "partial_note": CUT_SHORT_PARTIAL}
     if not data:
         raise exc  # nothing of the window asked for came before the cut
     code = getattr(exc, "code", None)  # cdexp's code only, as every other read_error (review of the 2026-11-12 work)
@@ -8020,6 +8027,35 @@ def _partial_read(cut: dict[str, Any], start: int, data: bytes, note: str) -> di
             "read_error": code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else "unknown",
             "read_error_message": _describe(exc) if isinstance(exc, CdexpApiError) else None,
             "cut_at": start + len(data), "partial_note": note}
+
+
+# cdexp 7b51b379 (feature archive-cut-short): a file whose archive is cut short inside it. Its download says so in
+# X-Cdexp-Cut-Short, and is broken off where the data ends, as a failed read is; a range from there on is an error in
+# cdexp's words. So the first read again after the break tells the archive's end from a source that failed: until then a
+# broken download of such a file is a read error like any other.
+CUT_SHORT_FEATURE = "archive-cut-short"
+CUT_SHORT = "cut_short"
+CUT_SHORT_MARK = re.compile(r"\bcut short after [0-9]+ bytes")
+CUT_SHORT_NOTE = ("cut_short: the archive this file is in ends inside it, so only a part of the file is on this disk, "
+                  "from its start (cut_short says how much). Its size can be the whole file's. What is not found in it "
+                  "may have been in the part that is missing")
+CUT_SHORT_PARTIAL = ("partial: every byte there is of this file was read, up to cut_at: its archive ends there "
+                     "(cut_short), so the rest is not on this disk, and reading again gives nothing more")
+CUT_SHORT_HASH = ("cut short, so not hashed: {said}. A hash of a part is not the file's hash: it matches no list and no "
+                  "other copy. cdexp_export writes what is there, marked CUT SHORT in its manifest")
+CUT_SHORT_TAIL = ("; tail counts back from the size recorded for the whole file, and there is nothing there: read with "
+                  "offset, below the number of bytes that are here")
+
+
+def _cut_said(told: dict[str, str] | None) -> str | None:
+    """cdexp's words for how much of a cut file is there, from its download's headers; None for a file that is whole."""
+    value = next((v for k, v in (told or {}).items() if str(k).casefold() == "x-cdexp-cut-short"), None)
+    return _scrub(unquote(value, errors="replace"))[:500] if isinstance(value, str) and value else None
+
+
+def _cut_fields(cut: dict[str, Any], note: bool = True) -> dict[str, Any]:
+    """cut_short (and its note) for a file _download_resumed read, whether the read came to the cut or not."""
+    return {"cut_short": cut["said"], **({"cut_short_note": CUT_SHORT_NOTE} if note else {})} if cut.get("said") else {}
 
 
 READ_FILE_TIME_PARTIAL = ("partial: max_seconds ({seconds} s) ran out while the file was being read, so only the bytes "
@@ -8121,6 +8157,10 @@ async def cdexp_read_file(
                 params={"offset": offset, "length": max_bytes + 1} if ranged else None,
                 start=offset if ranged else 0, headers=told if layout or kinds or recovers else None)
             data, more = await _take(chunks, 0 if ranged else offset, max_bytes, kept)
+    except CdexpApiError as exc:
+        if tail and CUT_SHORT_MARK.search(exc.message):
+            raise ToolError(_describe(exc) + CUT_SHORT_TAIL) from None
+        raise
     except TimeoutError:
         watch = _Watch(disk)
         await watch.poll()
@@ -8143,6 +8183,7 @@ async def cdexp_read_file(
         out["truncated"] = None
         out["truncated_note"] = RANGE_END_UNKNOWN_NOTE
     out.update(_partial_read(cut, offset, data, PARTIAL_READ_NOTE))  # backlog item 45
+    out.update(_cut_fields(cut))
     if timed_out is not None:
         out.update(partial=True, stopped="max_seconds", cut_at=offset + len(data),  # truncated: None (more)
                    partial_note=READ_FILE_TIME_PARTIAL.format(seconds=max_seconds) + timed_out)
@@ -9792,6 +9833,7 @@ async def cdexp_read_files(
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
             item.update(_recovery(told))
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
+            item.update(_cut_fields(cut, note=False))
             # Cut to its share rather than left out: the start is what a batch is for.
             item.update(_fit_bytes(item, data, encoding, 0, strings_min_length, share, start=True,
                                    more=item["truncated"]))
@@ -9947,7 +9989,7 @@ async def cdexp_file_types(
                 stream = _raw_chunks(disk, volume if item.volume is None else item.volume, given["offset"],
                                      min(item.length or filetypes.OLE_LIMIT, filetypes.OLE_LIMIT))
             found, read = await (_sniff(stream) if item.path is not None else _sniff_within(disk, stream, deadline))
-            if cut.get("error") is not None:
+            if cut.get("error") is not None and cut["error"].code != CUT_SHORT:  # a cut file's start is there
                 raise cut["error"]
             ours = {**found, "bytes_read": read, **filetypes.compare(found, item.path or item.name)}
             if cut.get("retries"):
@@ -9972,6 +10014,7 @@ async def cdexp_file_types(
                     entry["verdict"] = {"by": "cdexp", "file_type": cdexp_says["file_type"],
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
             entry.update(linked)
+            entry.update(_cut_fields(cut, note=False))
             entry.update(_recovery(told))  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
@@ -10226,6 +10269,9 @@ SEARCH_FILES_SECONDS_DEFAULT, SEARCH_FILES_SECONDS_MAX = 300, 3600  # also cdexp
 SEARCH_FILE_NOTES = {
     "max_seconds": ("stopped at max_seconds after scanned_bytes without reaching the end; raise max_seconds. No match "
                     "in the part read says nothing about the rest"),
+    CUT_SHORT: ("every byte there is of this file was searched (scanned_bytes), but its archive ends inside it "
+                "(cut_short): the rest is not on this disk, and searching again gives nothing more. No match says nothing "
+                "about the missing part, and a match at the very end could have gone on in it"),
     "read_error": ("stopped at a read error: the download was cut off after scanned_bytes (read_error is cdexp's code), "
                    "and every match decided before the cut is reported; nothing after it is known. Where cdexp reads a "
                    "file from an offset (download-range, no variant), it was read on from the cut until reads again in "
@@ -10279,7 +10325,8 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
     cut["end_unknown"] (and, after a cut, cut["error"]: the read cannot be called whole). Never an empty range taken
     for the end on such a cdexp. Still cut, or not resumable, the stream ends with cut["error"] set (a caller that must
     not use part of a file checks it after the stream, backlog item 45); it is raised instead with raise_cut
-    "unresumable" where no read again could be made. A code in `final` ends the
+    "unresumable" where no read again could be made. For a file its archive ends inside, cut["said"] is cdexp's words for how
+    much of it is there, and cut["error"] has the code CUT_SHORT once all of that was read. A code in `final` ends the
     read at once, as source_waiting does. An error of the first download before any byte, or another code, is raised as before."""
     got = since = streak = 0
     ranged = params is not None
@@ -10287,6 +10334,8 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
     can: bool | None = None
     last: CdexpApiError | None = None
     cut.setdefault("retries", 0)
+    if headers is None and await _declared(CUT_SHORT_FEATURE):
+        headers = {}
     stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket,
                            **({"params": params} if params is not None else {}),
                            **({"headers": headers} if headers is not None else {}))
@@ -10296,6 +10345,8 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
                 async for chunk in stream:
                     got += len(chunk)
                     since += len(chunk)
+                    if "said" not in cut:
+                        cut["said"] = _cut_said(headers)
                     yield chunk
                 if ranged and not await _declared(DOWNLOAD_TO_EOF_FEATURE):
                     cut["end_unknown"] = True
@@ -10306,6 +10357,11 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
                 if not again and (not got or exc.code not in codes):
                     raise
                 last = exc
+                if again and not since and cut.get("said") and CUT_SHORT_MARK.search(exc.message):
+                    # Not a read that failed: the file's bytes end here, and the one read again only showed it.
+                    cut["retries"] -= 1
+                    cut["error"] = CdexpApiError(0, CUT_SHORT, cut["said"])
+                    return
                 if since:
                     streak = 0
                 if can is None:
@@ -10433,7 +10489,11 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
                                                 scan_max_bytes, stop, on_cancel=lambda: _close_matcher(searcher))
         if "error" in cuts and cuts["error"].code in raise_codes:
             raise cuts["error"]
-        if "error" in cuts:  # still cut after the reads again (or none could be made): what was fed stands
+        if cuts.get("said"):
+            more["said"] = cuts["said"]
+        if "error" in cuts and cuts["error"].code == CUT_SHORT:
+            more["cut_short"] = True  # searched to the last byte there is: a match there is decided, as at a file's end
+        elif "error" in cuts:  # still cut after the reads again (or none could be made): what was fed stands
             scanned, reached_end, why = fed, False, "read_error"
             more["read_error"] = cuts["error"].code
             if cuts.get("end_unknown"):  # backlog item 42: read on to a range's end that may be the recorded size
@@ -10458,6 +10518,8 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
         if not cut and not await _feed_final(searcher):  # security review V1: the last feed ran out of time
             cut, stopped, reached_end = True, "max_seconds", False
         more.update(searcher=searcher, counted_before=min(searcher.next.values()) if cut else None)
+        if more.get("cut_short"):
+            reached_end, stopped = False, stopped or CUT_SHORT
         return scanned, reached_end, stopped, [], more
     if not cut and not await _feed_final(searcher):  # releases matches still waiting for their after-context
         cut, stopped, reached_end, why = True, "max_seconds", False, "max_seconds"
@@ -10479,6 +10541,8 @@ async def _search_stream(disk: str, volume: str, body: dict[str, Any], patterns:
         stopped = "max_matches"
     elif stopped == "max_matches":
         stopped = None  # exactly max_matches, and the file ended: nothing was left out
+    if more.get("cut_short"):
+        reached_end, stopped = False, stopped or CUT_SHORT
     return scanned, reached_end, stopped, matches, more
 
 
@@ -10566,6 +10630,7 @@ async def cdexp_search_file(
         result.update(linked, link_note=LINK_OWN_NOTE.format(what=LINK_OWN_WHAT["search"]))
     if recovery := _recovery(told):
         result.update(recovery, recovery_note=RECOVERY_NOTE)
+    result.update(_cut_fields(more, note=stopped != CUT_SHORT))
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
         result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
     if more.get("read_retries"):
@@ -10573,7 +10638,7 @@ async def cdexp_search_file(
     if more.get("read_end_unknown"):  # backlog item 42: read on to where this cdexp's range stops, maybe not the end
         result["read_end_unknown"] = True
         result["read_end_note"] = RANGE_END_UNKNOWN_NOTE
-    if stopped in SEARCH_FILE_NOTES:
+    if stopped in SEARCH_FILE_NOTES and stopped != CUT_SHORT:
         result.update(watch.fields())
     result.update(watch.waited())  # backlog item 20: a wait of STALL_SECONDS or more, however the search ended
     searcher = more.get("searcher")
@@ -10607,6 +10672,8 @@ def _counted(result: dict[str, Any], searcher: textutil.Searcher, counted_before
              scan_max_bytes: int, stopped: str | None = "scan_max_bytes") -> dict[str, Any]:
     """cdexp_search_file's answer for count_only or distinct: counts per encoding, and the most frequent texts."""
     result.update(count=sum(searcher.counts.values()), counts=searcher.counts, **_by_pattern(searcher))
+    if stopped == CUT_SHORT:
+        result["note"] = SEARCH_FILE_NOTES[stopped]
     if counted_before is not None:
         result["counted_before"] = counted_before
         why = (SEARCH_FILE_NOTES[stopped] if stopped in SEARCH_FILE_NOTES else
@@ -11686,6 +11753,8 @@ REGEX_UTF16_FILES_NOTE = ("utf16_files_without_matches: files the regex found no
 
 # Backlog item 42: a file cut off after bytes is read on from the cut (download-range, no variant) within the run's
 # max_seconds; one still cut is listed with what was decided before the cut, no longer as a files_skipped error.
+SEARCH_FILES_CUT_SHORT = ("a file with stopped cut_short was searched to the last byte there is, but its archive ends "
+                          "inside it (cut_short): no match there says nothing about the part that is missing")
 SEARCH_FILES_READ_ERROR = ("a file with stopped read_error was cut off after its scanned_bytes and read again from the "
                            "cut until reads again in a row brought no byte, they ran out, or max_seconds passed "
                            "(read_retries): only matches decided before the cut are listed, and nothing after it is "
@@ -11816,6 +11885,8 @@ async def cdexp_search_files(
                          "on)")
         if any(f["stopped"] == "read_error" for f in files):
             notes.append(SEARCH_FILES_READ_ERROR)
+        if any(f["stopped"] == CUT_SHORT for f in files):
+            notes.append(SEARCH_FILES_CUT_SHORT)
         if any(f.get("read_end_unknown") for f in files):
             notes.append(RANGE_END_UNKNOWN_NOTE)
         if any(f["stopped"] == "max_matches" for f in files):
@@ -11930,7 +12001,7 @@ async def cdexp_search_files(
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 if matches or why:
                     item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
-                                  **_recovery(told), "matches": matches}, files
+                                  **_recovery(told), **_cut_fields(more, note=False), "matches": matches}, files
                     if why == "read_error":  # cdexp's code only: its message can name the source
                         item["read_error"] = (more["read_error"] if re.fullmatch(r"[a-z_]{1,32}",
                                                                                  str(more.get("read_error")))
@@ -12264,6 +12335,8 @@ async def cdexp_hash_files(
                 timed_out = True
                 break  # not hashed: it and the files after it are left for another call
             if cut.get("error") is not None:
+                if cut["error"].code == CUT_SHORT:
+                    raise ToolError(CUT_SHORT_HASH.format(said=cut["said"]))
                 raise cut["error"]
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
@@ -30759,3 +30832,7 @@ _help_more("check-disk", (
     "the rest of the disk is checked. summary[\"not readable\"] counts those places, \"not readable in a volume\" says that a "
     "volume's first sector or sector 0 was not read, and \"incomplete\" that a part of a split image is missing. An older "
     "cdexp stopped with an error at the first such place, so its error said nothing of the rest of the disk."))
+_help_more("check-archive", (
+    "With archive-cut-short (cdexp 7b51b379+), a member the archive ends inside is bad with a detail that starts \"cut "
+    "short\" and says how much of it is there; cdexp_ls and cdexp_stat give the same as cut_short. A zip that lost its end is "
+    "listed from its members' own headers; an older cdexp refused it whole."))

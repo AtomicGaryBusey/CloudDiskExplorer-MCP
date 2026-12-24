@@ -92,3 +92,143 @@ def test_what_check_disk_could_not_read_by_its_summary(summary, said):
 async def test_the_help_says_a_place_that_was_not_read_is_not_zero(call):
     told = str(await call("cdexp_analysis_help", kind="check-disk"))
     assert "not readable: " in told and "never zero" in told
+    assert "the archive ends inside" in str(await call("cdexp_analysis_help", kind="check-archive"))
+
+
+# -- a file its archive ends inside ------------------------------------------------------------------------------------
+
+_random = random.Random(1)
+LOG = b"NEEDLE\n" + bytes(_random.choice(b"abcdefgh ijkl\n") for _ in range(30000))
+HERE = 9512  # bytes of /log.txt left in the cut tar
+
+
+def _cut_tar(last: bytes = b"") -> bytes:
+    out = io.BytesIO()
+    log = LOG[:HERE - len(last)] + last + LOG[HERE:]
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, data in (("a.txt", b"hello"), ("log.txt", log)):
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            tar.addfile(entry, io.BytesIO(data))
+    return out.getvalue()[:3 * 512 + HERE]
+
+
+@pytest.fixture
+async def cut_tar(call, add):
+    await _need(srv.CUT_SHORT_FEATURE)
+    disk = add("cuttar", _cut_tar(b" at the edge"), "cut.tar")
+    await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    return {"disk": disk, "volume": "0"}
+
+
+SAID = f"only {HERE} of its {len(LOG)} bytes are here: the archive ends inside it"
+
+
+async def test_a_listing_says_that_a_file_is_cut_short(call, cut_tar):
+    rows = {e["path"]: e for e in (await call("cdexp_ls", path="/", **cut_tar))["entries"]}
+    assert rows["/log.txt"]["cut_short"] == SAID and "cut_short" not in rows["/a.txt"]
+    [found] = (await call("cdexp_find", pattern="*log*", fields=["cut_short"], **cut_tar))["entries"]
+    assert found == {"path": "/log.txt", "cut_short": SAID}
+
+
+async def test_a_read_says_that_the_file_is_cut_short(call, cut_tar):
+    start = await call("cdexp_read_file", path="/log.txt", max_bytes=100, **cut_tar)
+    assert start["bytes"] == 100 and start["truncated"] is True and "partial" not in start
+    assert start["cut_short"] == SAID and start["cut_short_note"] == srv.CUT_SHORT_NOTE
+    for offset in (0, 9000):
+        all_ = await call("cdexp_read_file", path="/log.txt", offset=offset, max_bytes=100000, **cut_tar)
+        assert all_["bytes"] == HERE - offset and all_["cut_at"] == HERE and all_["truncated"] is None
+        assert (all_["partial"], all_["read_error"], all_["partial_note"]) == (True, "cut_short", srv.CUT_SHORT_PARTIAL)
+        assert "read_retries" not in all_ and "read_error_message" not in all_
+    whole = await call("cdexp_read_file", path="/a.txt", **cut_tar)
+    assert whole["truncated"] is False and "cut_short" not in whole
+
+
+async def test_the_end_of_a_cut_file_is_not_an_empty_one(call, cut_tar):
+    with pytest.raises(Exception, match="tail counts back from the size recorded") as info:
+        await call("cdexp_read_file", path="/log.txt", tail=True, max_bytes=100, **cut_tar)
+    assert SAID in str(info.value)
+    with pytest.raises(Exception, match="only 9512 of its") as info:
+        await call("cdexp_read_file", path="/log.txt", offset=20000, **cut_tar)
+    assert "tail" not in str(info.value)
+
+
+async def test_several_files_say_which_is_cut_short(call, cut_tar):
+    a, log = (await call("cdexp_read_files", paths=["/a.txt", "/log.txt"], max_bytes_each=20000, **cut_tar))["items"]
+    assert "cut_short" not in a and log["cut_short"] == SAID and log["read_error"] == "cut_short" and log["cut_at"] == HERE
+
+
+async def test_a_cut_file_is_not_hashed_and_why(call, cut_tar):
+    a, log = (await call("cdexp_hash_files", paths=["/a.txt", "/log.txt"], **cut_tar))["items"]
+    assert a["bytes"] == 5 and "cut_short" not in a
+    assert "sha256" not in log and log["error"] == srv.CUT_SHORT_HASH.format(said=SAID)
+
+
+async def test_a_cut_files_type_is_that_of_its_start(call, cut_tar):
+    a, log = (await call("cdexp_file_types", items=[{"path": "/a.txt"}, {"path": "/log.txt"}], **cut_tar))["items"]
+    assert "cut_short" not in a and "error" not in log and log["cut_short"] == SAID and log["file_type"] == "text"
+
+
+async def test_a_search_covers_every_byte_there_is_of_a_cut_file(call, cut_tar):
+    out = await call("cdexp_search_file", path="/log.txt", pattern="at the edge", **cut_tar)
+    assert [m["offset"] for m in out["matches"]] == [HERE - 11]  # the last bytes there are
+    assert (out["stopped"], out["reached_end"], out["scanned_bytes"]) == ("cut_short", False, HERE)
+    assert out["cut_short"] == SAID and out["note"] == srv.SEARCH_FILE_NOTES["cut_short"] and "read_error" not in out
+    count = await call("cdexp_search_file", path="/log.txt", pattern="at the edge", count_only=True, **cut_tar)
+    assert count["count"] == 1 and "counted_before" not in count and count["stopped"] == "cut_short"
+    assert count["note"] == srv.SEARCH_FILE_NOTES["cut_short"]
+    early = await call("cdexp_search_file", path="/log.txt", pattern="NEEDLE", scan_max_bytes=100, **cut_tar)
+    assert early["stopped"] == "scan_max_bytes" and early["cut_short"] == SAID
+    assert early["cut_short_note"] == srv.CUT_SHORT_NOTE
+    whole = await call("cdexp_search_file", path="/a.txt", pattern="hello", **cut_tar)
+    assert whole["reached_end"] is True and whole["stopped"] is None and "cut_short" not in whole
+
+
+async def test_a_search_of_many_files_names_the_cut_one_without_a_match(call, cut_tar):
+    out = await call("cdexp_search_files", pattern="not in there", name="*", **cut_tar)
+    [log] = out["files"]
+    assert (log["path"], log["stopped"], log["cut_short"], log["matches"]) == ("/log.txt", "cut_short", SAID, [])
+    assert srv.SEARCH_FILES_CUT_SHORT in str(out)
+
+
+async def test_a_cut_gzip_says_that_its_size_is_not_known(call, add):
+    await _need(srv.CUT_SHORT_FEATURE)
+    packed = gzip.compress(LOG, mtime=0)
+    here = zlib.decompressobj(31).decompress(packed[:len(packed) // 2])
+    disk = add("cutgz", packed[:len(packed) // 2], "x.log.gz")
+    await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    [row] = (await call("cdexp_ls", disk=disk, volume="0", path="/"))["entries"]
+    out = await call("cdexp_read_file", disk=disk, volume="0", path=row["path"], tail=True, max_bytes=50)
+    assert out["bytes"] == 50 and out["read_error"] == "cut_short" and "size of the whole is not known" in out["cut_short"]
+    assert here.endswith(out["data"].encode())
+
+
+async def test_a_source_that_fails_inside_a_cut_file_is_a_read_error(monkeypatch):
+    """The header alone does not say that the bytes end where a download broke off."""
+    said = "only 9 of its 20 bytes are here: the archive ends inside it"
+    answers = [([b"abc"], "the download was cut off"), ([], "the source did not answer"), ([b"def"], "the download was cut off"),
+               ([b"ghi"], "the download was cut off"), ([], f"cannot read /x: cut short after 0 bytes of the range: {said}")]
+    asked = []
+
+    async def pieces(headers=None):
+        data, error = answers.pop(0)
+        if headers is not None:
+            headers["X-Cdexp-Cut-Short"] = said.replace(" ", "%20")
+        for chunk in data:
+            yield chunk
+        raise srv.CdexpApiError(0, "read_failed", error)
+
+    async def yes(*_):
+        return True
+
+    def ranged(disk, volume, body, offset):
+        asked.append(offset)
+        return pieces()
+
+    monkeypatch.setattr(srv, "_declared", yes)
+    monkeypatch.setattr(srv.client, "chunks", lambda *a, headers=None, **k: pieces(headers))
+    monkeypatch.setattr(srv, "_ranged_download", ranged)
+    cut = {}
+    got = [c async for c in srv._download_resumed("d", "0", {"path": "/x"}, "t", float("inf"), cut, yes)]
+    assert b"".join(got) == b"abcdefghi" and asked == [3, 3, 6, 9] and answers == []
+    assert cut["error"].code == srv.CUT_SHORT and cut["said"] == said and cut["retries"] == 3

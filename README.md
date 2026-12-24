@@ -500,6 +500,7 @@ It was last checked against cdexp `8302027`.
 | `owner`'s shared sentences whole on their first row, "(same as [N] above: ...)" on later ones; a note where more than one live entry holds the byte | `58fd313b` |
 | errors where a damaged VHDX, qcow2, VDI or DMG read as zeros or other bytes; a split set with a part missing, and a VHD whose end is cut, said on the image line | `36cd81c1`, `cbc21e1e`, `04896bc6`, `3c108659`, `54913c5c`, `7a159da9` |
 | `check-disk`'s rows `not readable: ...` (`nonzero` null) for a damaged or missing part of an image, and `disk_not_read` first on the finished job and as a `cdexp_flagged` flag; an older build stops with an error at the first such place | `96954937`, `aeb3928c` (feature `check-disk-not-readable`) |
+| a file whose archive ends inside it: `cut_short` on its row and on every read, search and type of it; not hashed, with the reason | `6d515341`, `62e50bb0` (feature `archive-cut-short`) |
 
 ## Changes that break older callers
 

@@ -6475,3 +6475,11 @@ export roots) brought up to date.
   the finished job and its pages, and is a flag in cdexp_flagged. "unexplained: 0" had stood alone in the summary's middle.
   A summary text of another form gives regions null, not nothing. Tested on a real cdexp 7b51b379 with a qcow2 whose table
   entry for one cluster is damaged.
+- **Files their archive ends inside (cdexp 7b51b379, feature archive-cut-short; ZGX, 2026-12-23):** `cut_short` on rows, reads,
+  searches and types, from the entry and from the download's X-Cdexp-Cut-Short. `_download_resumed` ends such a download with
+  the code `cut_short` once a range read from the break gets cdexp's "cut short after N bytes": the header alone does not
+  tell the archive's end from a source that failed on the way (a test has both in one file). A search then counts the end as
+  a file's end, so a match in the last bytes is given, with stopped `cut_short` and reached_end false. Before, all of this
+  was a read error with "a source read over a network can answer again shortly". tail on a member whose recorded size is
+  the whole file's says to use offset. cdexp_export is not changed: cdexp's message and manifest say it. Checked with a
+  cut tar and a cut .gz on a real cdexp 7b51b379; other formats were not tried here.
