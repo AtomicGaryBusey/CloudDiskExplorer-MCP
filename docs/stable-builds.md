@@ -81,6 +81,47 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261224: aad2d21 (named 2026-12-24, tag object 3513c331)
+
+cdexp: `stable-20261224` (4c15fc47, tag object 793ef5f9).
+
+Since mcp-stable-20261223b (each with its reasons and tests in docs/history.md):
+- **The known gap of the pair below is closed:** an ext3, ext4 or XFS volume whose journal was not replayed is said first wherever its files are
+  listed, and leads cdexp_flagged. For ext3 and ext4 cdexp also gives such a volume with its journal replayed in memory (LABEL@replayed); this
+  server points to it, and says of everything read from it that it is computed, not what lies on the disk. XFS has the warning, not the view, in this pair.
+- **Recovered files that read as only zeros are told** in every kind that recovers files, and by cdexp_hash_files; cdexp_match_hashes no longer
+  counts files of zeros, or empty ones, as one file on two media.
+- **An export says which copies are not whole files, and why** (not_whole), in the result and in the provenance log.
+- A file its archive ends inside is read again where the connection's reset took its bytes; a volume's index problems are given;
+  browser-history has search_urls and times_seen; a ZIP over a disk's start is no longer said to be near its end.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+No index is built again (schema 22, as before), and neither lock changed.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at aad2d21, cdexp pinned at 4c15fc47, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,157 passed, 0 failed, 78 skipped (exit 0) | 5 min 24 s (the longest part) |
+| Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user, CPython 3.13.14; both trees clean before and after; five parts at once) | 1 | 10,139 passed, 0 failed, 96 skipped, exit 0 | 7 min 28 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+Not verified: three tests need a newer cdexp (an XFS replayed view, a ZIP at each end of a disk). On Windows x64, 14 tests that run a POSIX shell script and
+12 of symbolic links did not run.
+
+Rows compared before pairing (a5077c8c against 4c15fc47, command lines on two cases of round r1225-1, a Windows 10 desktop and a Linux web
+server): of 25, 18 gave the same rows (journal 326,026 and timeline 537,630 among them), and the rest differ as intended:
+- Linux: info lists the replayed view; text-logs' year_from gives a boot time to the second (40,148 rows, no other field); ext-journal's
+  changes have each inode's generation; 8 of 15,835 ext-deleted rows lost a sha256 that was not the file's own, their size being 0 and
+  their blocks other files' now or since.
+- Windows: usb has a note on a user's hive whose last write did not finish; recycle-bin has a new field, empty here; browser-history gives a
+  search's visits as one row (69 rows became 32, times_seen adding up to 69, no search and no time lost, all other rows the same).
+
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against this repository's
+release/allowed_signers (objects 3513c331 and 793ef5f9); cdexp-stable at 4c15fc47 (`pip install --no-deps -e .`, `pip check` clean), mcp-stable
+at aad2d21 (`uv sync --frozen`), both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing, 0 warnings); `claude mcp get` Connected;
+server_info cdexp 4c15fc47 (dirty false) and mcp_server {tag mcp-stable-20261224, commit aad2d21, dirty false}, carving off;
+cdexp_list_disks answered. No export check: no export root is set here. Only this session's own server was stopped (by pid). Six servers of
+other sessions keep the older server code until each reconnects. Rollback: mcp-stable-20261223b with stable-20261223c.
+
 ### mcp-stable-20261223b: 69edfc6 (named 2026-12-23, tag object 3fe1e73b)
 
 cdexp: `stable-20261223c` (a5077c8c, tag object 1591b684).
