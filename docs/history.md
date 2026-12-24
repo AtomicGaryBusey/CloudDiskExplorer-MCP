@@ -6631,5 +6631,8 @@ export roots) brought up to date.
   begins with replayed_note: computed, not what lies at those places. A view, or cdexp's reason that there is none (not_replayed), shows what the journal
   holds before the volume is indexed: the warning is given then too. All this server reads of an "@" in a label is LABEL@vssN in full, so no such label is
   taken for a shadow copy. cdexp refuses ext-deleted, ext-journal and searches of free space on a view, naming the volume to run on. Tests:
-  tests/test_1224_replayed.py, with cdexp's own image; 15 mutants, all caught, one after a test was added to. Not done: cdexp_read_bytes, cdexp_hash_range,
-  cdexp_export_range and cdexp_stat on a view do not say so themselves (their volume does, by its label); at:OFFSET@replayed was not tried.
+  tests/test_1224_replayed.py, with cdexp's own image; 15 mutants, all caught, one after a test was added to. Not done: at:OFFSET@replayed was not tried.
+- **Every call that names a view says that it is one (2026-12-24).** cdexp_errors, which wraps every tool, puts a shorter replayed_note first in the
+  result of a call whose volume, or other_volume, ends in @replayed: files and bytes read, hashes, exports and jobs. A listing's own longer note stays. 3
+  mutants, all caught; a fourth showed a check that did nothing, which was taken out. Not done: cdexp_job_results names no volume, so its pages rest on
+  the job's message, where cdexp says it.

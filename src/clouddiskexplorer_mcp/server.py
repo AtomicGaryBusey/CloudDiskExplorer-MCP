@@ -470,6 +470,10 @@ def cdexp_errors(fn):
                 if beside:
                     result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}), **beside,
                               **result}
+            if outer and isinstance(result, dict) and (said := _replayed_said(kwargs)):
+                # What is read, hashed or copied from a view, and jobs on one; a listing's own longer note stays.
+                result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}),
+                          "replayed_note": said, **result}
             if fn.__name__ == "cdexp_job_results" and outer:
                 result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result, kwargs)
             if outer and fn.__name__ in ("cdexp_job_results", "cdexp_job_status"):  # round r1215, item 1
@@ -1385,6 +1389,17 @@ REPLAYED_NOTE = ("this volume is a view: cdexp computed it in memory by replayin
                  "at those places on the disk. Say so of anything reported from it, and name the volume it is made of (the "
                  "label before @replayed), which can list files that this view does not. Its note, in cdexp_disk_info, says "
                  "what the replay left out")
+
+
+REPLAYED_READ = ("read from a view (@replayed) that cdexp computed in memory by replaying the volume's journal: not what lies at "
+                 "those places on the disk. Say so of anything reported from it")
+
+
+def _replayed_said(given: dict[str, Any]) -> str | None:
+    """REPLAYED_READ for a call that names a replayed view as its volume, or as the other side of a comparison."""
+    options = given.get("options")
+    named = (given.get("volume"), options.get("other_volume") if isinstance(options, dict) else None)
+    return REPLAYED_READ if any(isinstance(v, str) and v.endswith(REPLAYED_SUFFIX) for v in named) else None
 
 
 def _journal_fields(disk: str, volume: str) -> dict[str, Any]:

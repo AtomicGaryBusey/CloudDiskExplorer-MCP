@@ -78,3 +78,21 @@ async def test_a_view_that_left_out_fast_commits_warns_too(monkeypatch):
     monkeypatch.setattr(srv, "_features", features)
     await srv._journal_look("d", "0@replayed")
     assert list(srv._journal_fields("d", "0@replayed")) == ["journal_warning", "replayed_note"]
+
+
+async def test_what_is_read_from_a_view_says_so_too(call, cut):
+    for volume in ("0", "0@replayed"):
+        await call("cdexp_index_volume", disk=cut, volume=volume, wait_seconds=60)
+        for tool, more in (("cdexp_stat", {"path": "/d"}), ("cdexp_read_bytes", {"offset": 1024, "length": 64}),
+                           ("cdexp_hash_range", {"offset": 0, "length": 1024}),
+                           ("cdexp_run_analysis", {"kind": "timeline", "wait_seconds": 30})):
+            out = await call(tool, disk=cut, volume=volume, **more)
+            assert out.get("replayed_note") == (srv.REPLAYED_READ if volume != "0" else None), tool
+            if "replayed_note" in out:
+                assert "replayed_note" in list(out)[:2], tool
+
+
+def test_either_side_of_a_comparison_can_be_a_view():
+    said = srv._replayed_said
+    assert said({"volume": "0", "options": {"other_volume": "0@replayed"}}) == said({"volume": "1@replayed"}) == srv.REPLAYED_READ
+    assert said({"volume": "0@vss1", "options": None}) is said({}) is said({"volume": 5, "options": {"other_volume": "0"}}) is None
