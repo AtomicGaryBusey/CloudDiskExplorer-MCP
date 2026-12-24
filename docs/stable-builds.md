@@ -81,6 +81,34 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261224b: 7018831 (named 2026-12-24, tag object 8bf8aa82)
+
+cdexp: `stable-20261224b` (2108a855, tag object c9a112df).
+
+Since mcp-stable-20261224 (each with its reasons and tests in docs/history.md):
+- **A raw range that is only zeros says so** where it is hashed or exported, in the provenance log too, and xfs-log and xfs-deleted jobs count such rows.
+- An analysis that ended in an error says first that reads of its source failed.
+- cdexp_search_files says which clock logs use, where a time matched in no file.
+- The replayed view of a file system opened by its place (at:OFFSET) is offered too.
+- An entry under a folder whose own MFT record is damaged says what its path is; a FAT or exFAT folder read in part is not said to be empty.
+- macOS: a match process's memory counts at its peak, not only as it is looked at.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 7018831, cdexp pinned at 2108a855, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,196 passed, 0 failed, 75 skipped (exit 0) | 6 min 17 s (the longest part) |
+| Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user, CPython 3.13.14; both trees clean before and after; five parts at once) | 1 | 10,176 passed, 0 failed, 95 skipped, exit 0 | 8 min 19 s |
+| Windows 11 ARM64 (RTX) | 2 | not run yet | |
+| Linux ARM64 (ZGX) | 2 | not run yet | |
+
+Not verified: on Windows x64, 14 tests that run a POSIX shell script and 12 of symbolic links did not run.
+
+Rows compared before pairing (4c15fc47 against 2108a855, command lines on two cases, a Linux web server on LVM and a Windows 10 desktop): 27 commands, every one identical.
+
+Deployed on this Mac (10:06 PST): both tags good; both lock files unchanged; this session's own server stopped, others on this Mac still ran the old pair and
+change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp 2108a855 (dirty false) and
+mcp_server {tag mcp-stable-20261224b, commit 7018831, dirty false}, carving off, no export root. To go back: mcp-stable-20261224 with stable-20261224.
+
 ### mcp-stable-20261224: aad2d21 (named 2026-12-24, tag object 3513c331)
 
 cdexp: `stable-20261224` (4c15fc47, tag object 793ef5f9).
