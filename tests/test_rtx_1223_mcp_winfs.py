@@ -319,3 +319,36 @@ async def test_a_cancelled_exports_end_record_comes_last(tmp_path, monkeypatch, 
         await task
     await asyncio.sleep(0.5)  # a record still waiting would be written now
     assert written == ["export", "end"] if held == "export" else written == ["export", "file", "end"]
+
+
+# -- another account's rights over attributes ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mask", [0x100, 0x10, 0x110], ids=["attributes", "extended attributes", "both"])
+def test_a_right_to_write_attributes_matters_from_the_root_down(mask):
+    assert winfs._dangerous(mask, True) and winfs._dangerous(mask | 0x120089, True)
+    assert not winfs._dangerous(mask, False)  # above the root: as before
+
+
+@windows
+@pytest.mark.parametrize("right", ["(WA)", "(WEA)", "(OI)(CI)(IO)(WA)"])
+def test_another_accounts_right_to_write_attributes_is_refused(tmp_path, monkeypatch, right):
+    root = tmp_path / "r"
+    root.mkdir()
+    monkeypatch.setenv(export.ROOT_ENV, str(root))
+    export.folder(export.root(), "case/one")
+    log = export.root_log(root)
+    export.append([log], [{"record": "x"}])
+    privateroot.check(root, ["case/one", f"{export.PRIVATE}/{export.LOG_NAME}"])  # what this server makes passes
+    _icacls(tmp_path, "/grant", f"{EVERYONE}:(WA,WEA)")  # above the root
+    _icacls(root, "/grant", f"{EVERYONE}:(RX)")
+    privateroot.check(root, ["case/one"])
+    changed = [root / "case" / "one", root / "case", root] + ([log] if right in ("(WA)", "(WEA)") else [])
+    for path in changed:
+        _icacls(path, "/grant", f"{EVERYONE}:{right}")
+        with pytest.raises(export.ExportError, match='take "Write attributes" and "Write extended attributes" from'):
+            export._private(root, ["case/one", f"{export.PRIVATE}/{export.LOG_NAME}"])
+        _icacls(path, "/remove:g", EVERYONE)
+    privateroot.check(root, ["case/one"])
+    _icacls(root, "/grant", f"{EVERYONE}:(WA,WD)")  # more than attributes: the general reason
+    with pytest.raises(privateroot.NotPrivate, match="lets another principal change it$"):
+        privateroot.check(root)

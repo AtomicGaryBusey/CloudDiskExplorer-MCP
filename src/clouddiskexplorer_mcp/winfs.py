@@ -423,10 +423,11 @@ def free_space_of_fd(fd: int) -> int | None:
 # Windows' half of privateroot.check: every component from the drive's root down to the export root, then the existing
 # components below it, opened by name without following a reparse point: its owner must be trusted, and no allow ACE
 # for an untrusted SID may grant a right that lets that principal replace, rename, add to or re-permission it. Inside the
-# root: delete, delete-child, write-DAC, write-owner, add-file, add-subdirectory (and the generic rights that hold
-# them); above it, add-file and add-subdirectory are allowed (they cannot replace an existing component). A null DACL,
-# an owner or ACL that cannot be read, an ACE type that is not understood, and a volume without persistent ACLs (FAT,
-# exFAT) are refused. Trusted: this user, SYSTEM, Administrators, OWNER RIGHTS; above the root also TrustedInstaller.
+# root: delete, delete-child, write-DAC, write-owner, add-file, add-subdirectory, write-attributes and
+# write-extended-attributes (and the generic rights that hold them); above it, the last four are allowed (they cannot
+# replace an existing component). A null DACL, an owner or ACL that cannot be read, an ACE type that is not understood,
+# and a volume without persistent ACLs (FAT, exFAT) are refused. Trusted: this user, SYSTEM, Administrators, OWNER
+# RIGHTS; above the root also TrustedInstaller.
 
 TRUSTED_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544", "S-1-3-4"})
 TRUSTED_ABOVE = frozenset({"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"})  # TrustedInstaller
@@ -434,6 +435,7 @@ _DELETE, _WRITE_DAC, _WRITE_OWNER = 0x10000, 0x40000, 0x80000
 _GENERIC_ALL, _GENERIC_WRITE = 0x10000000, 0x40000000
 _ADD_FILE, _ADD_SUBDIRECTORY, _DELETE_CHILD = 0x2, 0x4, 0x40
 _MAX_ALLOWED = 0x02000000
+_WRITE_ATTRIBUTES = 0x100 | 0x10  # FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA (extended attributes)
 _INHERIT_ONLY = 0x08
 _INHERITS = 0x1 | 0x2  # OBJECT_INHERIT, CONTAINER_INHERIT: passed to what is created inside
 _ACCESS_ALLOWED, _ACCESS_DENIED = 0, 1
@@ -447,7 +449,7 @@ def _dangerous(mask: int, inside: bool) -> bool:
     """Whether an allow ACE's mask lets its principal replace, rename, add to or re-permission the object."""
     if mask & (_GENERIC_ALL | _MAX_ALLOWED | _DELETE | _WRITE_DAC | _WRITE_OWNER | _DELETE_CHILD):
         return True
-    return inside and bool(mask & (_GENERIC_WRITE | _ADD_FILE | _ADD_SUBDIRECTORY))
+    return inside and bool(mask & (_GENERIC_WRITE | _ADD_FILE | _ADD_SUBDIRECTORY | _WRITE_ATTRIBUTES))
 
 
 def _ace_refused(ace_type: int, flags: int, mask: int, sid: str | None, trusted: frozenset[str], inside: bool) -> bool:
@@ -550,6 +552,12 @@ def _private_component(path: str, inside: bool, me: str, error: type) -> None:
             mask = ctypes.cast(ace.value + 4, ctypes.POINTER(wintypes.DWORD))[0]
             sid = _sid_text(ctypes.c_void_p(ace.value + 8)) if ace_type in (_ACCESS_ALLOWED, _ACCESS_DENIED) else None
             if _ace_refused(ace_type, flags, mask, sid, trusted, inside):
+                if not _ace_refused(ace_type, flags, mask & ~_WRITE_ATTRIBUTES, sid, trusted, inside):
+                    raise error(
+                        f"{path}: an ACL entry lets another principal write its attributes or extended attributes. In its "
+                        'Advanced Security Settings, take "Write attributes" and "Write extended attributes" from every '
+                        "account but yours, SYSTEM and Administrators (for an inherited entry, disable inheritance there "
+                        "first)")
                 raise error(f"{path}: an ACL entry lets another principal change it")
     finally:
         _k32.LocalFree(sd)

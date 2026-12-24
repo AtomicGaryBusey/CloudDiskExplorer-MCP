@@ -6390,3 +6390,10 @@ export roots) brought up to date.
   append can now wait 2 seconds for a reader, so `end` could land before the `export` or `file` record that waited. The
   follower lets an append finish first (`_to_end`), as the range export does. Tested on every platform.
   2 mutants, both killed.
+- **Windows: another account's right to write attributes makes a folder not private (owner decision, 2026-12-23).** From the
+  export root down, an access list entry that lets an untrusted account write attributes or extended attributes is refused,
+  also without the right to write data; the refusal says which two rights to take away and where. Above the root the rule is
+  as before: such a folder holds the next one of the path, and Windows' own folders there (C:\ProgramData) give these rights
+  to all users. What this server makes, and ordinary folders of a user profile, pass: of about 33,300 folders below a
+  profile and 460 below C:\ProgramData on Windows 11 ARM64, judged as roots, none is refused that was not already.
+  4 mutants, all killed.
