@@ -232,3 +232,69 @@ async def test_a_source_that_fails_inside_a_cut_file_is_a_read_error(monkeypatch
     got = [c async for c in srv._download_resumed("d", "0", {"path": "/x"}, "t", float("inf"), cut, yes)]
     assert b"".join(got) == b"abcdefghi" and asked == [3, 3, 6, 9] and answers == []
     assert cut["error"].code == srv.CUT_SHORT and cut["said"] == said and cut["retries"] == 3
+
+
+# -- a link whose target could not be read -----------------------------------------------------------------------------
+
+LINK = "/links/700"
+
+
+def _link_image() -> tuple[bytearray, int]:
+    """cdexp's ext4 image written by Linux, and where the block with the target of its 700-byte link is."""
+    image = bytearray(lzma.decompress((FIXTURES / "kernel-ext4.img.xz").read_bytes()))
+    at = -1
+    while True:  # one copy is a deleted link's, whose extent is gone
+        at = image.index(b"target " * 100 + b"\0", at + 1)
+        if at % 1024 == 0 and struct.pack("<IHHI", 0, 1, 0, at // 1024) in image:
+            return image, at
+
+
+async def _links(call, add, name: str, image: bytes, filename: str) -> dict:
+    disk = add(name, image, filename)
+    await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    return {"disk": disk, "volume": "0"}
+
+
+@pytest.fixture(params=["damaged", "past the end"])
+async def lost_link(request, call, add):
+    """(the disk, whether cdexp says why): the target's block in a damaged cluster of the image, or past its end."""
+    if not (FIXTURES / "kernel-ext4.img.xz").exists():
+        pytest.skip("cdexp without the kernel-ext4 fixture")
+    await _need(srv.CUT_SHORT_FEATURE)  # the same batch of cdexp: links not read have no feature of their own
+    image, target = _link_image()
+    if request.param == "damaged":
+        return await _links(call, add, "lostlink", _qcow2(bytes(image), damaged=target // CLUSTER), "ext4.qcow2"), True
+    extent = image.index(struct.pack("<IHHI", 0, 1, 0, target // 1024))
+    struct.pack_into("<I", image, extent + 8, 0x7fffffff)
+    return await _links(call, add, "farlink", bytes(image), "ext4.img"), False
+
+
+WHY = "its link target could not be read"
+
+
+async def test_a_listing_says_that_a_links_target_is_not_known(call, lost_link):
+    place, said = lost_link
+    rows = {e["path"]: e for e in (await call("cdexp_ls", path="/links", **place))["entries"]}
+    assert rows[LINK]["link"] is None and rows[LINK].get("entry_note", "").startswith(WHY) == said
+    assert rows["/links/59"]["link"].startswith("target ") and "entry_note" not in rows["/links/59"]
+    [found] = (await call("cdexp_find", pattern="700", under="/links", fields=["link", "entry_note"], **place))["entries"]
+    assert not found["link"] and (found["entry_note"] or "").startswith(WHY) == said
+
+
+async def test_a_path_behind_such_a_link_is_not_called_absent(call, lost_link):
+    place, said = lost_link
+    with pytest.raises(Exception, match="a link whose target is not known") as info:
+        await call("cdexp_stat", path=LINK + "/x.txt", **place)
+    assert "gives its target" not in str(info.value)
+    out = await call("cdexp_find", pattern="*", under=LINK, **place)
+    assert out["under_note"] == srv.UNDER_LINK_UNREAD_NOTE and out["under_link"]["target"] is None
+    assert out["under_link"].get("entry_note", "").startswith(WHY) == said
+    out = await call("cdexp_find", pattern="*", under="/links/59", **place)  # one whose target is known
+    assert out["under_note"] == srv.UNDER_LINK_NOTE and out["under_link"]["target"].startswith("target ")
+
+
+async def test_reading_such_a_link_is_no_empty_file(call, lost_link):
+    place, _ = lost_link
+    for tool in ("cdexp_hash_files", "cdexp_read_files"):
+        [item] = (await call(tool, paths=[LINK], **place))["items"]
+        assert "cannot read /links/700" in item["error"] and "sha256" not in item and "bytes" not in item

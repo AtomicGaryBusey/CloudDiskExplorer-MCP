@@ -6483,3 +6483,7 @@ export roots) brought up to date.
   was a read error with "a source read over a network can answer again shortly". tail on a member whose recorded size is
   the whole file's says to use offset. cdexp_export is not changed: cdexp's message and manifest say it. Checked with a
   cut tar and a cut .gz on a real cdexp 7b51b379; other formats were not tried here.
+- **Links whose target is not known (cdexp ab01012d; ZGX, 2026-12-23):** `entry_note` is kept on rows, and a live symlink
+  with no target has link null instead of no link key. `_link_unread` decides by the kind and the missing target, not by the note's words:
+  cdexp gives an empty target and no note where the target's extent lies past the end of the disk (tried on a changed
+  copy of its kernel-ext4 fixture). Reading or hashing such a link was an error already.

@@ -1104,6 +1104,8 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 "ntfs_recovery"):  # cdexp e32ef9ad (r1218 W10 r1 item 5): a deleted NTFS file's clusters in use again or not
         if entry.get(key):
             out[key] = entry[key]
+    if _link_unread(entry) is not None and not entry.get("deleted"):
+        out["link"] = None  # said, as a row without the key reads like a file
     times = entry.get("times")
     if isinstance(times, dict) and (entry.get("local_times") or any(
             isinstance(t, dict) and (t.get("utc") is None or t.get("flag")) for t in times.values())):
@@ -1436,11 +1438,29 @@ UNDER_LINK_NOTE = ("under_link: this part of under is a link, and a search does 
 UNDER_PARTS_MAX = 32
 
 
+# cdexp ab01012d: a symbolic link on ext or XFS whose target could not be read has link null and says so in entry_note.
+# Without that note (an older cdexp, or a target whose place lies past the end of the disk) a link without a target is the
+# only sign, so it is said of every one: its target is not known, never "none".
+UNDER_LINK_UNREAD_NOTE = ("under_link: this part of under is a link whose target is not known (entry_note says why, where "
+                          "cdexp gives a reason), so where it leads is not known and nothing was searched: this is no "
+                          "absence. The folder it names can be on this volume under another path, or on another volume")
+
+
+def _link_unread(entry: Any) -> dict[str, Any] | None:
+    """{} or cdexp's entry_note, scrubbed, for a symbolic link with no target; None for any other entry."""
+    if not isinstance(entry, dict) or entry.get("kind") != "symlink" or entry.get("link"):
+        return None
+    note = entry.get("entry_note")
+    return {"entry_note": _scrub(note)[:500]} if isinstance(note, str) and note else {}
+
+
 def _link_of(entry: Any, path: str) -> dict[str, Any]:
     """under_link and its note where a live or deleted entry is a link (a target, or kind symlink or junction)."""
     if not isinstance(entry, dict) or not (entry.get("link") or entry.get("kind") in ("symlink", "junction")):
         return {}
     target = entry.get("link")
+    if (unread := _link_unread(entry)) is not None:
+        return {"under_link": {"path": path, "target": None, **unread}, "under_note": UNDER_LINK_UNREAD_NOTE}
     return {"under_link": {"path": path, "target": _scrub_cells({"link": target[:1024]})["link"]
                            if isinstance(target, str) else None}, "under_note": UNDER_LINK_NOTE}
 
@@ -1482,6 +1502,8 @@ async def _link_above(disk: str, volume: str, path: str) -> dict[str, Any]:
 # that is a link, as the caller wrote it; never its target, which is evidence, and an error carries no _untrusted.
 PATH_LINK_NOTE = ("; {part!r}, a part of this path, is a link, and cdexp follows no links, so this does not say that the "
                   "file is absent: cdexp_stat of that part gives its target, to use in its place")
+PATH_LINK_UNREAD_NOTE = ("; {part!r}, a part of this path, is a link whose target is not known, so where it leads is not "
+                         "known, and this does not say that the file is absent")
 
 
 def _plain_not_found(exc: CdexpApiError) -> bool:
@@ -1499,7 +1521,10 @@ async def _path_link_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
         link = await _link_above(disk, volume, path)
     except Exception:  # noqa: BLE001
         return ""
-    return PATH_LINK_NOTE.format(part=link["under_link"]["path"]) if link else ""
+    if not link:
+        return ""
+    said = PATH_LINK_UNREAD_NOTE if link["under_note"] == UNDER_LINK_UNREAD_NOTE else PATH_LINK_NOTE
+    return said.format(part=link["under_link"]["path"])
 
 
 PATH_LINK_AGAIN = "; behind the link an item above names, so this does not say that the file is absent"
