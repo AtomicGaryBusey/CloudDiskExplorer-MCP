@@ -1377,6 +1377,8 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
         key, finished = (disk, volume), _number(job.get("finished")) or 0
         # Review of round 24: an older job read again (status, list) after a newer clean build set the warning again.
         if finished >= _index_newest.get(key, finished):
+            if finished != _index_newest.get(key):  # hunt 3, item 5: a build not seen before
+                _forget_index_facts(disk, volume)
             _index_newest[key] = finished
             if problems:
                 _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths}
@@ -13792,6 +13794,7 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     # Round r1216, item 11: two runs met a volume with no device paired (unpaired) and no next step. Where a lnk or
     # jumplists job of any options is done on this disk and volume, its rows that cdexp paired with a USB volume
     # (usb_volume, which names the stick by its serial) are one read away; the where names no evidence.
+    _unpaired_seen.pop((disk, volume), None)  # hunt 3, item 5: none found now is no longer some found before
     if unpaired:
         _unpaired_seen[(disk, volume)] = unpaired  # round r1217, item 7: read again when a lnk job finishes
         while len(_unpaired_seen) > FLAGGED_MAX:
@@ -14760,7 +14763,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
     _secret_disks.pop(disk, None)
     _secret_urls.pop(disk, None)
     _secret_children.pop(disk, None)
-    _forget_listed(disk)
+    _forget_disk_facts(disk)  # its name can be given to another disk
     children = _inner_children.pop(disk, [])
     for others in _inner_children.values():
         if disk in others:
@@ -22916,6 +22919,90 @@ def _drops_layout(segments: tuple[Any, ...]) -> bool:
         and str(segments[3]).startswith("at:")
 
 
+# Hunt 3, item 5: a name can be given to another image (removed and added again, a closed transient disk's), and what was
+# learned of the first was told of the second. cdexp's answer for a disk identifies the image; every memory keyed by a
+# disk's name is forgotten when the identity behind the name changes, or the disk is closed. What an index shows is
+# forgotten too when the volume is indexed again, and when the disk is refreshed (cdexp can open another source then).
+DISK_IDENTITY = ("description", "size", "image", "vhd", "evidence", "partition_table")
+_disk_seen: dict[str, tuple[Any, str]] = {}  # disk -> (cdexp gui generation, _disk_identity) as last answered
+DISKS_SEEN_KEPT = 4000
+
+
+def _disk_identity(info: Any) -> str | None:
+    """Which image a disk's name stands for, from cdexp's GET disks/{disk}: a digest of what says so (where it is, its
+    size and format, what it records of its acquisition, its partition table), never the volumes, which an unlock
+    changes. None where the answer does not say (the layout skipped)."""
+    if not isinstance(info, dict) or info.get("layout_skipped") or "size" not in info:
+        return None
+    said = json.dumps([info.get(k) for k in DISK_IDENTITY], sort_keys=True, default=str)
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def _forget_places(memories: tuple[Any, ...], at: int, disk: Any, volume: Any = None) -> None:
+    """Drop every key naming the disk (and the volume, where given) at places `at` and `at` + 1."""
+    for memory in memories:
+        for key in [k for k in memory if k[at] == disk and (volume is None or k[at + 1] == volume)]:
+            if isinstance(memory, set):
+                memory.discard(key)
+            else:
+                del memory[key]
+
+
+def _forget_index_facts(disk: Any, volume: Any = None) -> None:
+    """Forget what a volume's index showed (every volume's of the disk, with none given): it was built again, or is
+    another disk's."""
+    _forget_places((_has_cache, _has_facts), 1, disk, volume)
+    _forget_places((_unpaired_seen, _ls_indexed), 0, disk, volume)
+
+
+def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
+    """Forget what was learned of the disk behind this name. With `generation`, the gaps of index builds of that cdexp
+    gui are kept: they are the new disk's (see _know_disk). Not here: the record of runs and offers."""
+    _forget_index_facts(disk)
+    _forget_places((_exfat_bitmap, _ranges, _clock_affected, _typed_documents), 1, disk)
+    _forget_places((_search_pace, _nonzero_pace, _probed_pace, _file_seconds, _files_run, _files_probed, _lnk_pace,
+                    _journal_pace), 0, disk)
+    _forget_places((_probe_failed, _entry_pages), 1, disk)
+    _prefetch_pace.pop(disk, None)
+    _waiting_last.pop(disk, None)
+    _forget_listed(disk)
+    for key in [k for k in _sides_cache if disk in (k[0], k[2])]:
+        del _sides_cache[key]
+    for token in [t for t, binding in _cost_tokens.items() if len(binding) > 1 and binding[1] == disk]:
+        del _cost_tokens[token]  # it confirmed the cost of reading the other disk
+    for costly in [b for b in _grep_costly if json.loads(b)[0] == disk]:
+        del _grep_costly[costly]
+
+    def built_in(key: tuple[Any, Any]) -> str:
+        """The cdexp gui generation of the index build whose gaps are kept for a volume."""
+        seen = _incomplete.get(key) or _index_beside_seen.get(key) or {}
+        return str(seen.get("index_job") or _prefetch_stopped.get(key)).partition("-")[0]
+
+    kept = {key for key in {*_incomplete, *_prefetch_stopped, *_index_beside_seen}
+            if generation is not None and built_in(key) == str(generation)}
+    for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen):
+        for key in [k for k in memory if k[0] == disk and k not in kept]:
+            memory.discard(key) if isinstance(memory, set) else memory.pop(key)
+
+
+def _know_disk(disk: str, info: Any) -> None:
+    """Keep the identity cdexp's answer gives this name, and forget what was learned of another disk that had it. A name
+    changes disks within one cdexp gui only through a refresh, which this sees before any index build of the new one;
+    after a restart a build can come before the first such answer, so its gaps are kept."""
+    identity = _disk_identity(info)
+    if identity is None:
+        return
+    generation = _generation_now()
+    before = _disk_seen.pop(disk, None)
+    _disk_seen[disk] = (generation, identity)
+    while len(_disk_seen) > DISKS_SEEN_KEPT:
+        del _disk_seen[next(iter(_disk_seen))]
+    if before is not None and before[1] != identity:
+        _forget_disk_facts(disk, generation if before[0] != generation else None)
+        for key in [k for k in _tool_flags if k[0] in ("accounts", "accounts-moved") and k[1] == disk]:
+            del _tool_flags[key]  # not when the disk is closed: what it showed is still to be reported
+
+
 def _forget_layout(disk: Any) -> None:
     """cdexp no longer keeps this disk's layout (it was closed, unlocked or opened at an offset)."""
     _layouts_read.pop((_generation_now(), disk), None)
@@ -22933,6 +23020,7 @@ def _layout_after(segments: tuple[Any, ...], seen: dict[str, Any]) -> None:
     data = seen.get("data")
     if len(segments) != 2 or not isinstance(data, dict) or data.get("layout_skipped"):
         return
+    _know_disk(segments[1], data)
     key = (_generation_now(), segments[1])
     _layouts_read.pop(key, None)
     _layouts_read[key] = None
@@ -22951,6 +23039,8 @@ async def _watch_parse(method: str, segments: tuple[Any, ...],
             yield seen
     finally:
         _layout_after(segments, seen)
+        if method == "GET" and len(segments) == 2 and segments[0] == "disks" and _refresh_asked(params):
+            _forget_index_facts(segments[1])
 
 
 @asynccontextmanager

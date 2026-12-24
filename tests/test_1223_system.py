@@ -556,3 +556,152 @@ def test_newest_first_takes_an_entrys_latest_time_and_leaves_the_rest():
     srv._newest_first(data)
     assert [d["n"] if isinstance(d, dict) else d for d in data["found"][0]["devices"]] == [2, 1, 3, 4, "odd"]
     assert data["found"][0]["mounted"] == [{"n": 1}, {"n": 2}]
+
+
+# -- item 5: what was learned of a disk is not told of another given its name ----------------------------------------------
+
+STICKY = "Users/bo/AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt"
+
+
+@pytest.mark.skipif(not (FIXTURES.parent / "hivewriter.py").is_file(), reason="needs cdexp's hivewriter")
+async def test_a_name_given_to_another_disk_starts_anew(call, cdexp_env, tmp_path):
+    first = _archive(tmp_path / "a.tar", _hives(tmp_path, STICKS.replace("COUNT", "1")))
+    plain = _archive(tmp_path / "b.tar", {"readme.txt": (b"no windows here", 1.6e9)})
+    notes = _archive(tmp_path / "c.tar", {STICKY: (b"\xd0\xcf\x11\xe0" + b"\0" * 600, 1.6e9)})
+
+    async def index():
+        await call("cdexp_index_volume", disk="evid", volume="0", rebuild=True, wait_seconds=60)
+
+    async def swap(path):
+        _remove(cdexp_env, "evid")
+        _add(cdexp_env, "evid", path)
+        await call("cdexp_disk_info", disk="evid", refresh=True)
+
+    _add(cdexp_env, "evid", first)
+    try:
+        await index()
+        assert (await call("cdexp_usb", disk="evid", volume="0"))["unpaired_volumes"] == 1
+        assert "sticky_notes" not in await call("cdexp_triage", disk="evid", volume="0")
+        srv._search_pace[("evid", "0")] = srv._search_pace[("other", "0")] = 1.0
+        await swap(plain)
+        assert ("evid", "0") not in srv._unpaired_seen and ("evid", "0") not in srv._search_pace
+        assert srv._search_pace.pop(("other", "0")) == 1.0
+        await index()
+        assert "sticky_notes" not in await call("cdexp_triage", disk="evid", volume="0")
+        await swap(notes)
+        await index()
+        assert "sticky_notes" in await call("cdexp_triage", disk="evid", volume="0")
+    finally:
+        _remove(cdexp_env, "evid")
+
+
+INFO = {"description": "/a.dd", "size": 9, "image": "raw", "vhd": None, "evidence": [], "partition_table": {},
+        "volumes": [{"label": "0"}]}
+
+
+def test_the_identity_of_a_disk():
+    same = srv._disk_identity(INFO)
+    assert srv._disk_identity({**INFO, "volumes": [], "written_bytes": 3}) == same  # an unlock's, not the image's
+    for key in srv.DISK_IDENTITY:
+        assert srv._disk_identity({**INFO, key: "other"}) != same, key
+    assert srv._disk_identity({**INFO, "layout_skipped": True}) is None and srv._disk_identity([]) is None
+    assert srv._disk_identity({"volumes": []}) is None
+    assert srv._disk_identity({**INFO, "description": "\udcff"})  # a name that is not text
+
+
+def _fill(monkeypatch):
+    """One entry for disk pc and one for disk other in every memory _forget_disk_facts drops from; their names."""
+    def pair(key):
+        return {key("pc"): 1, key("other"): 1}
+
+    filled = {
+        **{n: pair(lambda d: (d, "0")) for n in (
+            "_search_pace", "_nonzero_pace", "_probed_pace", "_file_seconds", "_files_run", "_files_probed", "_lnk_pace",
+            "_journal_pace", "_unpaired_seen", "_index_newest")},
+        **{n: pair(lambda d: (1, d, "0")) for n in ("_exfat_bitmap", "_ranges", "_clock_affected", "_typed_documents",
+                                                    "_probe_failed")},
+        "_listed_deleted": pair(lambda d: (1, d, "0", "ext-deleted")), "_entry_pages": pair(lambda d: ("f", d, "0", "")),
+        "_has_cache": pair(lambda d: (1, d, "0", "vista")), "_has_facts": pair(lambda d: (1, d, "0", "x")),
+        "_ls_indexed": pair(lambda d: (d, "0", "/")), "_prefetch_pace": pair(lambda d: d),
+        "_waiting_last": pair(lambda d: d), "_cost_tokens": {"t1": ("index", "pc", "0"), "t2": ("index", "other", "0")},
+        "_sides_cache": {("pc", "0", "x", "0"): 1, ("x", "0", "pc", "0"): 1, ("other", "0", "x", "0"): 1},
+        "_grep_costly": {srv._grep_binding(d, "0", {}): None for d in ("pc", "other")},
+        "_tool_flags": {("accounts", "pc", "0"): {}, ("accounts-moved", "pc", "0"): {}, ("accounts", "other", "0"): {}},
+        "_incomplete": {("pc", "0"): {"index_job": "1-5"}, ("pc", "1"): {"index_job": "2-5"},
+                        ("other", "0"): {"index_job": "1-6"}},
+        "_prefetch_stopped": {("pc", "0"): "1-5", ("other", "0"): "1-6"}, "_prefetch_cleared": {("pc", "0"), ("other", "0")},
+        "_index_beside_seen": {("pc", "0"): {"index_job": "1-5"}, ("pc", "2"): {"index_job": "2-7"},
+                               ("other", "0"): {"index_job": "1-6"}}}
+    for name, value in filled.items():
+        monkeypatch.setattr(srv, name, value)
+    return filled
+
+
+def test_another_image_behind_the_name_drops_every_memory_of_the_first(monkeypatch):
+    filled = _fill(monkeypatch)
+    before = json.dumps({k: sorted(map(str, v)) for k, v in filled.items()})
+    monkeypatch.setattr(srv, "_generation_now", lambda: 1)
+    srv._know_disk("pc", INFO)
+    srv._know_disk("pc", {"layout_skipped": True})  # says nothing of which image it is
+    srv._know_disk("pc", INFO)
+    assert json.dumps({k: sorted(map(str, v)) for k, v in filled.items()}) == before
+    srv._know_disk("pc", {**INFO, "size": 10})
+    for memory, held in filled.items():
+        assert not [k for k in held if "pc" in str(k) or "pc" in str(held[k] if isinstance(held, dict) else "")], memory
+        assert held, memory  # the other disk's stays
+
+
+def test_after_a_restart_the_new_disks_own_build_is_kept(monkeypatch):
+    filled = _fill(monkeypatch)
+    monkeypatch.setattr(srv, "_generation_now", lambda: 1)
+    srv._know_disk("pc", INFO)
+    monkeypatch.setattr(srv, "_generation_now", lambda: 2)
+    filled["_prefetch_stopped"][("pc", "3")] = "2-9"
+    srv._know_disk("pc", {**INFO, "size": 10})
+    assert set(filled["_incomplete"]) == {("pc", "1"), ("other", "0")}
+    assert set(filled["_index_beside_seen"]) == {("pc", "2"), ("other", "0")}
+    assert set(filled["_prefetch_stopped"]) == {("pc", "3"), ("other", "0")}
+
+
+async def test_a_refresh_and_a_new_build_forget_what_the_index_showed(monkeypatch):
+    filled = _fill(monkeypatch)
+    async with srv._watch_parse("GET", ("disks", "pc")) as seen:
+        seen["data"] = INFO
+    assert (1, "pc", "0", "vista") in filled["_has_cache"]
+    async with srv._watch_parse("GET", ("disks", "pc"), {"refresh": 1}) as seen:
+        seen["data"] = INFO
+    assert (1, "pc", "0", "vista") not in filled["_has_cache"] and ("pc", "0") in filled["_search_pace"]
+    async with srv._watch_parse("GET", ("disks", "pc"), {"refresh": 1}) as seen:
+        seen["data"] = {**INFO, "description": "/b.dd"}
+    assert ("pc", "0") not in filled["_search_pace"]
+    _fill(monkeypatch)
+    srv._has_cache[(1, "pc", "1", "vista")] = True
+    monkeypatch.setattr(srv, "_index_newest", {})
+    job = {"id": "1-9", "status": "done", "disk": "pc", "volume": "0", "finished": 5.0, "message": "Indexed"}
+    srv._index_seen(job)
+    assert (1, "pc", "0", "vista") not in srv._has_cache and (1, "pc", "1", "vista") in srv._has_cache
+    srv._has_cache[(1, "pc", "0", "vista")] = True
+    srv._index_seen(job)  # the same build read again
+    assert (1, "pc", "0", "vista") in srv._has_cache
+
+
+async def test_closing_a_disk_forgets_it(call, monkeypatch):
+    async def get(*_segments, **_k):
+        return [{"name": "pc", "transient": True}], {}
+
+    async def request(*_a, **_k):
+        return {}, {}
+
+    filled = _fill(monkeypatch)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "request", request)
+    await call("cdexp_close_inner", disk="pc")
+    assert ("pc", "0") not in filled["_incomplete"] and ("pc", "0") not in filled["_lnk_pace"]
+    assert ("accounts", "pc", "0") in filled["_tool_flags"]  # still to be reported
+
+
+async def test_no_unpaired_volume_now_is_none_remembered(call, monkeypatch):
+    srv._unpaired_seen[("pc", "0")] = 4
+    _usb_answer(monkeypatch, {"volume_names": []})
+    await call("cdexp_usb", disk="pc", volume="0")
+    assert ("pc", "0") not in srv._unpaired_seen

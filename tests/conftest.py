@@ -398,6 +398,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_read_as_next", {})
     monkeypatch.setattr(srv, "_features_seen", None)
     monkeypatch.setattr(srv, "_index_newest", {})
+    monkeypatch.setattr(srv, "_disk_seen", {})  # hunt 3, item 5: which image each name stood for
     monkeypatch.setattr(srv, "_incomplete", {})
     monkeypatch.setattr(srv, "_sides_cache", {})
     monkeypatch.setattr(srv, "_notes_given", {})
