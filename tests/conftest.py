@@ -17,8 +17,11 @@ import struct
 import subprocess
 import sys
 import tarfile
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from mcp import Client
@@ -325,7 +328,38 @@ def cdexp_env(tmp_path_factory) -> dict[str, str]:
         "docs": ("data/docs", 1339009491), "short": ("data", 1339009491)})
     for name, image in images.items():
         subprocess.run([str(CDEXP), "add", name, str(image)], env=env, check=True, capture_output=True)
+    _shared["disks"] = frozenset(images)
     return env
+
+
+_shared: dict = {}  # the session's cdexp disks and gui, once a test has asked for them
+
+
+def _gui(method: str, *segments: str):
+    """One request to the session's cdexp gui, outside any test's client."""
+    base, token, _ = _shared["server"].connection()
+    request = urllib.request.Request(f"{base}/api/{'/'.join(quote(s, safe='') for s in segments)}", method=method,
+                                     headers={"X-Cdexp-Token": token})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _shared_cdexp_as_found():
+    """The disks a file's tests saved or opened, and its finished jobs, are taken out of the session's cdexp when the
+    file is done: other files' tests list the disks, and mock disks and jobs under names of their own. Through the gui: it goes on answering for a disk that `cdexp remove` took out of the config."""
+    yield
+    if "server" not in _shared:
+        return
+    for name in [d["name"] for d in _gui("GET", "disks") if d["name"] not in _shared["disks"]]:
+        try:
+            _gui("DELETE", "disks", name)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:  # an image opened from one just removed is closed with it
+                raise
+    _gui("DELETE", "jobs")
+    # A test that stops the gui makes the next start its second: "1-9" in a later file's mocks is then an older gui's job.
+    _shared["server"].generation = 1
 
 
 @pytest.fixture(scope="session")
@@ -355,10 +389,22 @@ class _OwnedBySession:
         pass
 
 
+# The server's own memory: its private containers that are empty when it is imported. Left out: the tasks and the counts
+# of calls under way, which a task or call that outlives its test takes itself out of.
+MEMORY = sorted(name for name, value in vars(srv).items()
+                if name.startswith("_") and not name.startswith("__") and type(value) in (dict, list, set) and not value
+                and name not in {"_exports", "_index_followers", "_in_flight", "_reading"})
+
+
 @pytest.fixture(autouse=True)
 def _per_test_memory(monkeypatch):
     """What the server remembers per job or volume (round 26: burn_note whole once per job; the volume checks behind
     next_calls) starts empty in each test, since tests reuse job IDs and mocked volumes."""
+    # Every such container of the server's, those named below and those added since: which file ran first decided some
+    # tests while _runs, _job_options and others were kept (a mocked job "1-9" and a real one).
+    for name in MEMORY:
+        monkeypatch.setattr(srv, name, type(getattr(srv, name))())
+    monkeypatch.setattr(srv, "_saved_sources", None)
     monkeypatch.setattr(srv, "_burn_noted", {})
     monkeypatch.setattr(srv, "_has_cache", {})
     monkeypatch.setattr(srv, "_job_wanted", {})
@@ -487,7 +533,9 @@ def cdexp_server(cdexp_env):
     server = CdexpServer(executable=str(CDEXP), env=cdexp_env)
     srv.server_process = _OwnedBySession()
     srv.client.server = server
+    _shared["server"] = server
     yield server
+    del _shared["server"]
     server.stop()
 
 
