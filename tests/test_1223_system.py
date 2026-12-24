@@ -492,3 +492,67 @@ async def test_the_edge_boots_are_never_halved(call, monkeypatch):
     found = (await call("cdexp_system", disk="web", volume="0"))["found"][0]
     assert [b["logged"] for b in found["boots"]] == [str(i) for i in range(20)] and "boots_note" not in found
     assert found["kernels_total"] == 12
+
+
+# -- item 4: unpaired volumes counted, and the newest kept, before the page's cut ------------------------------------------
+
+def _hives(tmp_path, script: str) -> dict:
+    before = "import sys\nsys.path.insert(0, sys.argv[2])\nimport hivewriter as hw\nout = sys.argv[1]\n"
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", before + script, str(tmp_path), str(FIXTURES.parent)], check=True,
+                   capture_output=True)
+    return {f"Windows/System32/config/{name}": ((tmp_path / name).read_bytes(), 1.6e9) for name in ("SYSTEM", "SOFTWARE")}
+
+
+STICKS = """
+s = hw.Key("ROOT"); s.key("Select").value("Current", hw.REG_DWORD, 1); s.key("ControlSet001").key("Enum").key("USBSTOR")
+w = hw.Key("ROOT"); names = w.key("Microsoft").key("Windows NT").key("CurrentVersion").key("EMDMgmt")
+for i in range(COUNT): names.key("ABCD__STICK%d_%d" % (i, 1000 + i), 130000000000000000 + i * 10**10)
+open(out + "/SYSTEM", "wb").write(hw.hive(s)); open(out + "/SOFTWARE", "wb").write(hw.hive(w))
+"""
+
+
+@pytest.mark.skipif(not (FIXTURES.parent / "hivewriter.py").is_file(), reason="needs cdexp's hivewriter")
+async def test_every_unpaired_volume_is_counted_and_the_newest_listed(call, add, tmp_path):
+    await add("sticks", _archive(tmp_path / "u.tar", _hives(tmp_path, STICKS.replace("COUNT", "160"))))
+    out = await call("cdexp_usb", disk="sticks", volume="0")
+    listed = out["found"][0]["volume_names"]
+    assert out["unpaired_volumes"] == 160 == out["found"][0]["volume_names_total"] and len(listed) < 160
+    assert [v["label"] for v in listed] == [f"STICK{159 - i}" for i in range(len(listed))]
+    assert out["order_note"] == srv.USB_ORDER_NOTE and srv._unpaired_seen[("sticks", "0")] == 160
+
+
+def _usb_answer(monkeypatch, finding):
+    async def get(*segments, params=None):
+        if segments == ("info",):
+            return {"features": ["usb"]}, {}
+        if segments == ("jobs",):
+            return [], {}
+        return {"found": [{"location": "system", **json.loads(json.dumps(finding))}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+async def test_unpaired_ones_all_cut_off_are_still_counted(call, monkeypatch):
+    volumes = [{"label": f"P{i}", "written": 2000 + i, "pad": "x" * 200} for i in range(200)]
+    volumes += [{"label": f"U{i}", "written": None if i else 1000, "unpaired": "no device", "pad": "x" * 200}
+                for i in range(3)]
+    _usb_answer(monkeypatch, {"volume_names": volumes})
+    out = await call("cdexp_usb", disk="pc", volume="0")
+    assert not any(v.get("unpaired") for v in out["found"][0]["volume_names"]) and out["unpaired_volumes"] == 3
+    assert out["unpaired_note"].startswith(srv.UNPAIRED_NOTE)
+
+
+async def test_a_short_usb_answer_keeps_cdexps_order(call, monkeypatch):
+    _usb_answer(monkeypatch, {"volume_names": [{"label": "A", "written": 1}, {"label": "B", "written": 2}]})
+    out = await call("cdexp_usb", disk="pc", volume="0")
+    assert [v["label"] for v in out["found"][0]["volume_names"]] == ["A", "B"] and "order_note" not in out
+
+
+def test_newest_first_takes_an_entrys_latest_time_and_leaves_the_rest():
+    big = 1300000000000000000
+    data = {"found": [{"devices": [{"n": 1, "installed": big}, {"n": 2, "installed": 5, "last_arrival": str(big + 1)},
+                                   {"n": 3}, {"n": 4, "installed": "03/14/2019"}, "odd"],
+                       "mounted": [{"n": 1}, {"n": 2}], "volume_names": None}, "odd"]}
+    srv._newest_first(data)
+    assert [d["n"] if isinstance(d, dict) else d for d in data["found"][0]["devices"]] == [2, 1, 3, 4, "odd"]
+    assert data["found"][0]["mounted"] == [{"n": 1}, {"n": 2}]

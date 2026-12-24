@@ -13714,6 +13714,25 @@ USB_TIMES = {"devices": frozenset({"key_written", "installed", "first_installed"
                                             "last_removal"})}
 
 
+USB_ORDER_NOTE = ("order_note: this answer is too long for a page, so each list whose entries have times is in order of each "
+                  "entry's latest time, newest first, and what a cut list (*_total) leaves out is its oldest")
+
+
+def _newest_first(data: dict[str, Any]) -> None:
+    """Each finding's timed lists (USB_TIMES), newest first, before a page's cut keeps their start; entries with no time
+    last. The sort is stable: cdexp's order where times are equal."""
+    def latest(entry: Any, keys: frozenset[str]) -> int:
+        times = [int(entry[k]) for k in keys if _is_ns(entry.get(k)) and entry.get(k) is not None] \
+            if isinstance(entry, dict) else []
+        return max(times, default=0)
+
+    for finding in data.get("found") or []:
+        for name, keys in USB_TIMES.items():
+            if isinstance(finding, dict) and isinstance(finding.get(name), list):
+                finding[name].sort(key=lambda entry: -latest(entry, keys))
+    data["order_note"] = USB_ORDER_NOTE
+
+
 USB_LINK_FILE = {"lnk": "lnk", "jumplists": "jumplist"}
 # Round r1217, item 7 (USB r1-r3: cdexp_usb ran before the lnk job, so its read_with never came): the volumes where
 # cdexp_usb found unpaired USB volumes, so that a lnk or jumplists job finishing there carries the read itself.
@@ -13759,13 +13778,20 @@ async def cdexp_usb(disk: Disk, volume: Volume) -> dict[str, Any]:
     since 1970 UTC, also as RFC 3339 in *_utc. Needs the volume's index.
     With cdexp 4f9ee45a+, on Windows XP, setupapi.log is read where there is no setupapi.dev.log (setupapi_log
     names it; setupapi_unfinished_local: an install not shown to have finished); the notes give its limits."""
+    unpaired = 0
+
+    def before_trim(whole: dict[str, Any]) -> None:  # hunt 3, item 4: of the whole answer, not of the page
+        nonlocal unpaired
+        unpaired = sum(1 for f in whole.get("found", []) if isinstance(f, dict) for v in f.get("volume_names") or []
+                       if isinstance(v, dict) and v.get("unpaired"))
+        if _size(whole) > PAGE_BUDGET - 2000:
+            _newest_first(whole)
+
     data = await _windows_findings(disk, volume, "usb", frozenset(), tuple(USB_TIMES), since="40edaca",
-                                   within=USB_TIMES)
+                                   within=USB_TIMES, before_trim=before_trim)
     # Round r1216, item 11: two runs met a volume with no device paired (unpaired) and no next step. Where a lnk or
     # jumplists job of any options is done on this disk and volume, its rows that cdexp paired with a USB volume
     # (usb_volume, which names the stick by its serial) are one read away; the where names no evidence.
-    unpaired = sum(1 for f in data.get("found", []) if isinstance(f, dict) for v in f.get("volume_names") or []
-                   if isinstance(v, dict) and v.get("unpaired"))
     if unpaired:
         _unpaired_seen[(disk, volume)] = unpaired  # round r1217, item 7: read again when a lnk job finishes
         while len(_unpaired_seen) > FLAGGED_MAX:
