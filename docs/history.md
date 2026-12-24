@@ -6546,3 +6546,6 @@ export roots) brought up to date.
 - **docs/swap-test.md gives the PowerShell forms of its commands (2026-12-23).** `NAME=value command` is not PowerShell,
   and a variable set there stays: SWAP_REHEARSE is removed before the real run, or it would rehearse again. Step 1's
   `git show ... > file` needs PowerShell 7.4 or later or Git Bash; Windows PowerShell 5.1 writes UTF-16. Not run.
+- **The stopped-child test keeps the venv's python off Windows (2026-12-23).** It runs the match child on the base
+  interpreter so that the process stopped is the one that reads; only Windows' venv launcher needs that, and elsewhere
+  the test now runs the child as the server does. Test-only.

@@ -495,7 +495,8 @@ def _suspend(proc):
 
 def test_a_write_the_child_does_not_read_ends_at_the_hard_deadline(monkeypatch):
     # Windows: a venv's python.exe only starts the real interpreter and waits for it, so the child to stop is that one.
-    monkeypatch.setattr(sys, "executable", getattr(sys, "_base_executable", sys.executable))
+    if sys.platform == "win32":
+        monkeypatch.setattr(sys, "executable", getattr(sys, "_base_executable", sys.executable))
     m = _slow_matcher(1)
     try:
         list(m.finditer(0, b"aa", 0))
