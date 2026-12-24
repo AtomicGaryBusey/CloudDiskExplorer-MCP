@@ -6335,3 +6335,16 @@ export roots) brought up to date.
   signals ended the wrapper alone, and cdexp, waiting on its stdin (--exit-on-stdin-eof), stayed until the MCP server's own process
   ended. Windows closed the pipe already. `_end` now closes it on every system, after the signals, also where the wrapper had gone
   before. Mutation: without the close a test fails; the look at whether the process had gone was dead code, and was removed.
+- **An image's own files in a blind examination (ZGX, 2026-12-23):** the scrub knows a set by its source's name: any segment of
+  it (.002, .E02, .part2.rar, .r00, .002.dmgpart) has the source's placeholder, with the source's folder where that is
+  written before it, whatever the length of the stem and also where the stem is the disk's saved name; the segment stays,
+  since which part could not be read is a finding. A quoted path of another file in the source's folder has it too, in
+  cdexp's own text only. The names an image gives (a VMDK's extents, a VHD Set's current file) and a split set's warning
+  have the part names' placeholder in every error and message (`_blind_parts`), not only in cdexp_disk_info's image line.
+  A source of several files (md:, zpool:, ldm:, vg:) and raw: is taken apart as the others were. The export folder's
+  provenance log and manifest, and cdexp's stderr in the MCP client's log, keep the real names: they are the examiner's.
+  Checked with 13 disks on a real cdexp ee45a6f0 (split sets whole, cut and with a part missing, a parts: source, qcow2 and
+  VMDK without a parent, a VMDK without an extent, a VHD Set), every tool that takes a disk and every byte of the answers.
+- **The tests' order (ZGX, 2026-12-23):** a file run first decided tests in others. conftest now empties every private
+  container of the server's in each test (`MEMORY`), and after each file takes the disks and jobs it added out of the shared
+  cdexp and counts its gui as the first again: a job "1-9" of a mock was an older gui's after a test had restarted it.

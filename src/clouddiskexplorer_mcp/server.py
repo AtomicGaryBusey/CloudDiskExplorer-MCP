@@ -2027,18 +2027,26 @@ def _path_forms(path: str) -> set[str]:
     return {path, name, name.rsplit(".", 1)[0], *_snapshot_forms(name)}
 
 
+SELECTOR_PREFIXES = frozenset({"spaces:", "md:", "zpool:", "ldm:", "vg:"})  # the volume or array read is named after a "#"
+
+
 def _description_forms(description: str) -> set[str]:
-    """The forms of each source part cdexp's description of a disk names (cdexp cli._describe: inner:, parents:,
-    chain:, optical:, spaces:, parts:, "URL in FILE", "URL on HOST (...)", a URL or a local path)."""
+    """The forms of each source part cdexp's description of a disk names (cdexp cli._describe: inner:, parents:, raw:,
+    the prefixes of a source of several files, "URL in FILE", "URL on HOST (...)", a URL or a local path)."""
     text = description.strip()
     if text.startswith("inner:"):
         return _description_forms(text[len("inner:"):].rpartition("#")[0] or text[len("inner:"):])
     if text.startswith("parents:"):
         folders, _, child = text[len("parents:"):].partition("#")
         return set().union(*(_description_forms(p) for p in [*folders.split("+"), child] if p))
-    for prefix in ("chain:", "optical:", "spaces:", "parts:"):
+    if text.startswith("raw:"):
+        return _description_forms(text[len("raw:"):])
+    for prefix in ("chain:", "optical:", "parts:", "spaces:", "md:", "zpool:", "ldm:", "vg:"):
         if text.startswith(prefix):
-            return set().union(*(_description_forms(p) for p in text[len(prefix):].split("+") if p))
+            parts = [p for p in text[len(prefix):].split("+") if p]
+            if parts and prefix in SELECTOR_PREFIXES and "#" in parts[-1]:  # ...+LAST#NAME: the last file without it too
+                parts.append(parts[-1].rpartition("#")[0])
+            return set().union(*(_description_forms(p) for p in parts if p))
     if text.startswith("URL in "):
         return _path_forms(text[len("URL in "):])
     if text == HIDDEN_URL:  # cdexp 28e79df: nothing of the URL is named, so nothing to scrub
@@ -2079,11 +2087,14 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
         places: dict[str, str] = {}
         stems: dict[str, set[str]] = {}  # stem -> the segment spellings of its source's set (STEM_SEGMENTS)
         whole_names: set[str] = set()
+        sets: list[tuple[str, str, str | None]] = []
         if hide:
             for description in (_saved_sources or {}).values():
                 forms = _description_forms(description)
                 for form in forms:
                     places.setdefault(form, HIDDEN_SOURCE)
+                sets += [item for item in _set_items(forms, cells) + ([] if cells else _beside_items(forms))
+                         if item not in sets]
                 if cells:
                     own = _blind_stems(forms)
                     for stem, family in own.items():
@@ -2137,6 +2148,10 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
         literal = [(re.escape(f), f.casefold(), alternatives[f]) for f in ordered]
         items = [i for i, f in zip(literal, ordered) if _URL_HOST.match(f)]
         items += [(_URL_TOKEN.format(host=re.escape(h)), h, p) for h, p in sorted(hosts.items())]
+        if sets:  # before the other forms, a disk's name among them; a disk saved under such a name keeps it
+            given = re.compile("|".join(src for src, _, _ in sets), re.IGNORECASE)
+            items += [(re.escape(n), n.casefold(), None) for n in sorted(names, key=len, reverse=True) if given.match(n)]
+            items += sets
         items += [i for i, f in zip(literal, ordered) if not _URL_HOST.match(f)]
         stem_spellings = {other: families for stem, families in stems.items()
                           for other in (stem, unquote(stem), quote(unquote(stem), safe=":/?&=@+#"),
@@ -2196,6 +2211,56 @@ def _blind_stems(forms: set[str]) -> dict[str, str | None]:
                 family = _stem_family(extension)
                 out[stem] = None if stem in out and out[stem] != family else family
     return out
+
+
+# A set's other files (NAME.002, NAME.E02, NAME.part2.rar) are named by cdexp's errors, and a disk's source gives only the
+# first. Its stem alone is not a form where it is short (_SCRUB_SHORTEST) or a disk's own name, and the folder is none
+# (a word of it, or /Users/NAME, can be the evidence's). So each source has one item more: its stem with its set's
+# segment after it, and with the source's folder before it where that is written. The segment stays readable: which part
+# could not be read is a finding.
+SET_SEGMENTS = (*STEM_SEGMENTS,
+                (re.compile(r"[Rr][Aa][Rr]"), r"r(?:ar|[0-9]{2})"),
+                (re.compile(r"[Zz](?:[Ii][Pp]|01)"), r"z(?:ip|[0-9]{2})"),
+                (re.compile(r"[Dd][Mm][Gg]"), r"[0-9]{3}\.dmgpart"))
+_RAR_PART = re.compile(r"(.+\.part)(0*1\.rar)", re.IGNORECASE)
+
+
+def _set_items(forms: set[str], cells: bool) -> list[tuple[str, str, str]]:
+    """_ScrubPattern items for the files of the sets a blind source's forms name (HIDDEN_SOURCE for each). In evidence's
+    row cells the segment is replaced with the stem, as _stem_extension does."""
+    items = []
+    for name in sorted(f for f in forms if "." in f.strip(".") and not re.search(r"[/\\]", f)):
+        stem, _, extension = name.rpartition(".")
+        if stem not in forms:  # a host, not a file's name
+            continue
+        rar = _RAR_PART.fullmatch(name)
+        if rar:
+            stem, own, others = rar[1], re.escape(rar[2]), r"[0-9]+\.rar"
+        else:
+            family = next((spelled for named, spelled in SET_SEGMENTS if named.fullmatch(extension)), None)
+            if family is None:
+                continue
+            own, others = r"\." + re.escape(extension), r"\.(?:" + family + ")"
+        others += "(?![A-Za-z0-9])"
+        kept = f"(?={others})"
+        folders = {f[:-len(name)] for f in forms if len(f) > len(name) and f.endswith(name) and f[-len(name) - 1] in "/\\"
+                   and not f[:-len(name)].endswith("…/")}  # cdexp's own cut: it shows nothing
+        for spell in (str, unquote, lambda t: quote(unquote(t), safe=":/?&=@+#"), lambda t: json.dumps(t)[1:-1]):
+            before = "|".join(re.escape(spell(f)) for f in sorted(folders, key=len, reverse=True))
+            item = ((f"(?:{before})?" if before else "") + STEM_BEFORE + re.escape(spell(stem))
+                    + f"(?:{own}(?![A-Za-z0-9])|{others if cells else kept})", spell(stem).casefold(), HIDDEN_SOURCE)
+            if item not in items:
+                items.append(item)
+    return items
+
+
+def _beside_items(forms: set[str]) -> list[tuple[str, str, str]]:
+    """The items for a quoted local path of another file in a source's own folder (an OSError's: a VMDK's extent, a
+    parent), for cdexp's text only."""
+    folders = {f[:-len(_last_part(f))] for f in forms if (f.startswith("/") or _WINDOWS_PATH.match(f)) and _last_part(f)}
+    return [(f"(?<=['\"]){re.escape(spelled)}[^'\"/\\\\\\n]+(?=['\"])", spelled.casefold(), HIDDEN_SOURCE)
+            for folder in sorted(folders) if len(folder.strip("/\\")) >= _SCRUB_SHORTEST
+            for spelled in dict.fromkeys((folder, folder.replace("\\", "\\\\")))]
 
 
 _URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://([^/?#\s]+)")
@@ -2265,7 +2330,7 @@ def _scrub(text: str) -> str:
         if not (secrets or _hide_sources()):
             return text
         if _hide_sources():
-            text = _blind_parent_errors(text)
+            text = _blind_parts(_blind_parent_errors(text))
         pattern, places = _scrubber(secrets)
         if pattern is None:
             return text
@@ -2457,6 +2522,9 @@ _QUOTED = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
 _IMAGE_PARENT = re.compile(r"\b(a snapshot of|backing file) (" + _QUOTED + ")")
 _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED + r"(?:, " + _QUOTED
                               + r")*(?:, \.\.\.)?\)")
+# cdexp vmdk.py and cli.py's texts for an extent file a VMDK's descriptor names, and for a VHD Set's current file.
+_IMAGE_EXTENT = re.compile(r"\b(the (?:sparse )?extent|[A-Z0-9]+ extents) (?:" + _QUOTED + r"|\(" + _QUOTED + r"\))")
+_IMAGE_CURRENT = re.compile(r"\b(VHD Set(?:, |: its )current file) [^/\\]+?(?=: |, (?:[0-9]+ snapshots?|snapshots unreadable); )")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
 PARTS_HIDDEN = "(part names hidden by this server's configuration)"
@@ -2509,11 +2577,19 @@ def _blind_parent_errors(text: str) -> str:
     return _ERROR_NAMED.sub(lambda m: f"{m[1] or m[2]} {PARENT_HIDDEN}", text)
 
 
+def _blind_parts(text: str) -> str:
+    """cdexp's text with the names of an image's own files hidden: a split set's parts, a VMDK's extents, the file a
+    Hyper-V VHD Set reads now. The image names the last two, so they need not be the source's."""
+    text = _IMAGE_PARTS.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
+    text = _IMAGE_INCOMPLETE.sub(f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the ", text)
+    text = _IMAGE_EXTENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
+    return _IMAGE_CURRENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
+
+
 def _blind_image(text: str) -> str:
     """cdexp's image description with part file names and the acquirer's labels replaced (count and format kept)."""
     _learn_parents(text)
-    text = _IMAGE_PARTS.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
-    text = _IMAGE_INCOMPLETE.sub(f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the ", text)
+    text = _blind_parts(text)
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
     text = _IMAGE_SNAPSHOTS.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)

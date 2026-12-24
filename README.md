@@ -97,7 +97,7 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
 | `CDEXP_MCP_CASE_WRITE` | `1`: agents may write notes and bookmarks into the open case's examination record (`cdexp_case_note`, `cdexp_bookmark`), each marked as an agent's. Unset (the default): they may only read them (`cdexp_case_notes`) |
-| `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), a split image's part file names, an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
+| `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), the names of an image's own files (a split set's parts, a VMDK's extents, a VHD Set's current file), an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
 
 To turn export on, add `-e CDEXP_MCP_EXPORT_ROOT=/cases/exports` to the `claude mcp add` command above, and for
 secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
