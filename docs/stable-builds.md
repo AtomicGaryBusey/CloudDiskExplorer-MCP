@@ -110,12 +110,22 @@ Since mcp-stable-20261223 (each with its reasons and tests in docs/history.md):
 - check-disk: a place that could not be read was not told apart from an empty one.
 Indexes are built again once with this cdexp (index schema 22).
 
+**Known gap (cdexp's session, 2026-12-23; in this pair and those before it):** an XFS or ext4 volume that was not unmounted cleanly is listed
+as it lies, its journal not replayed, and can lack most of its files (on 65 of cdexp's 100 test XFS volumes, at least 9 in 10 entries). The
+listing does not say so. Do not report a file as absent from such a volume on the listing alone. To see it with this pair:
+- ext3 and ext4: cdexp_volume_info has the note "the journal needs recovery", and needs_recovery in features_incompat. Do not go by
+  clean_unmount or state, which said "yes" and "clean" on such a volume.
+- XFS: cdexp_volume_info says nothing. Run kind xfs-log: a state "committed; in the active log: replayed on the next mount" means not unmounted
+  cleanly. No such row is weaker evidence, as xfs-log lists only inodes, directory blocks and free intents.
+What an examiner can do: keep the image as it is, let Linux mount a second copy, which replays the journal, and examine both, as each can list
+files the other does not. A coming cdexp names such volumes (features journal-not-replayed and index-problems).
+
 | Platform | Tier | Result | Time |
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 69edfc6, cdexp pinned at a5077c8c, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,077 passed, 0 failed, 75 skipped (exit 0) | 6 min 36 s (the longest part) |
 | Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user, CPython 3.13.14; both trees clean before and after; a new basetemp) | 1 | 10,046 passed, 0 failed, 106 skipped (all Windows by design), exit 0 | 17 min 8 s |
 | Windows 11 ARM64 | 2 | to come (RTX ran the whole suite at a later commit with this cdexp: 10,089 passed, 1 failed, 64 skipped; the failure is the test corrected in this build) | |
-| Linux ARM64 | 2 | to come: that session was scaled back on 2026-12-23 | |
+| Linux ARM64 (ZGX; inside a 16 GB memory limit) | 2 | 10,071 passed, 0 failed, 81 skipped (all for another platform) | 12 min |
 
 Rows compared before pairing (cdexp 29c45212, tested here at 887b85f, against a5077c8c, on one Windows 10 case of round r1225-1): 18 command
 lines, the row counts equal in all; 15 with identical rows (journal 326,026 and timeline 537,630 among them). The differences are named in cdexp's
@@ -131,6 +141,16 @@ lock changed since the pair below); mcp-stable at 69edfc6 (`uv sync --frozen`), 
 0 warnings); `claude mcp get` Connected; server_info cdexp a5077c8c (dirty false) and mcp_server {tag mcp-stable-20261223b, commit 69edfc6,
 dirty false}, carving off; cdexp_list_disks answered. No export check: no export root is set here. Only this session's own server was stopped
 (by pid). Six servers of other sessions keep the older server code until each reconnects. Rollback: mcp-stable-20261223 with stable-20261223b.
+
+Deployed: Windows 11 x64 (the laptop, reported by its session): both tags good against its own signers file (objects 3fe1e73b and 1591b684);
+both locks unchanged; cdexp-stable reinstalled from its lock with hashes; doctor exit 0 (23 ok, 2 missing: aws and OpenZFS, 0 warnings);
+`claude mcp get` Connected, 49 tools; server_info cdexp a5077c8c (dirty false) and mcp_server {tag mcp-stable-20261223b, commit 69edfc6,
+dirty false}; an export of an ext4 fixture's /etc/passwd, 1 verified, 0 errors, its SHA-256 as in earlier deploys. Its server came back at the
+next tool call, with no /mcp. Rollback: mcp-stable-20261223 with stable-20261223b.
+
+Deployed: Linux ARM64 (ZGX, reported by its session): tag verified with the release key; server_info gives both commits, neither dirty; an index
+and an export of the ext4 fixture, 2 of 2 verified, SHA-256 and SHA-384 as before, folders 0700 and files 0600; the registration unchanged.
+Rollback: mcp-stable-20261223 with stable-20261223b.
 
 ### mcp-stable-20261223: c002e50 (named 2026-12-23, tag object 9614c91f)
 

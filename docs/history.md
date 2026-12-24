@@ -6554,3 +6554,9 @@ export roots) brought up to date.
   cdexp_clear_jobs refused to clear. concur56 now gives each test its own table and cancels what is left. Reproduced
   with three tests (one that starts the session's client, concur56's token test, the clear-jobs test): fails without,
   passes with. Test-only.
+- **Five test_r1221.py failures on Windows ARM64 (2026-12-23), at 887b85f with the test files run largest first.** Four were one fault of the
+  tests, on main since c54afd6 already corrected: a test that stopped cdexp gui made the next one its second, so a later file's mocked job "1-9"
+  belonged to an earlier gui and came back without columns (KeyError 'columns'; RTX's diagnosis). conftest sets the count back after each
+  file. Shown on macOS: one restart and then those four tests, 4 failed with that error without the reset, passed with it. The fifth,
+  test_search_files_takes_a_modified_time_window, was refused by its time estimate ("not started") on a busy machine: read as the pace measured
+  there, not shown. The same order on macOS at 10dcd03: 923 passed.
