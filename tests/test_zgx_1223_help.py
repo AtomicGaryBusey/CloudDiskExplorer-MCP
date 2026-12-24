@@ -44,6 +44,15 @@ NEWER_FEATURES = {("mail", "mail-mime-parts"): "66a77d68", ("diff", "diff-catego
                   ("browser-history", "browser-tor"): "3093ff64", ("browser-history", "browser-no-ad-hosts"): "3093ff64",
                   ("launched", "launched-first-why"): "3093ff64",
                   ("check-image", "check-image-sample"): "b41819e0"}
+NEWER_NAMES.update({
+    ("clock-changes", "after_correction"): "b9cc069f",
+    ("clock-changes", "set_clock_read"): "b9cc069f",
+    ("clock-changes", "most_fast_seconds"): "b9cc069f",
+})
+NEWER_FEATURES.update({
+    ("clock-changes", "clock-after-correction"): "b9cc069f",
+    ("clock-changes", "clock-estimate-bounds"): "b9cc069f",
+})
 # Offered and not named by its kind's help or HELP_MORE.
 UNNAMED: dict[str, set[str]] = {}
 # Hyphenated words in parentheses that are not features.

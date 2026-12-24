@@ -17945,6 +17945,17 @@ _help_more("clock-changes", (
     "and this change set it right: slow_since is the first boot after those records and before the change (null "
     "where none), and stamped_early counts only the records from that boot to the change with times up to old_time, "
     "each stamped about jump_seconds early. An inference; timeline's clock_corrected leaves these times alone."))
+_help_more("clock-changes", (  # cdexp b9cc069f
+    "With clock-after-correction (cdexp b9cc069f+) check_times has a verdict after_correction (written after a logged change "
+    "set the clock: no correction applies, if that change set it right) and a field estimated, the time an estimate gives, "
+    "never a corrected one. With clock-estimate-bounds a session in summary.sessions gets no estimate that the order of the "
+    "log's records rules out, but set_clock_read (the time a clock already set had reached before that boot) and "
+    "most_fast_seconds, the most its clock can have been fast (negative: the least it was slow). A cdexp before it can offer "
+    "such an estimate: an offset reported from one, for a session that logged no correction, is worth checking again."))
+_help_more("timeline", (  # cdexp b9cc069f
+    "From cdexp b9cc069f, with clock_corrected, a time on a clock that is only estimated, or that may be wrong, is left as "
+    "written and its entry's name says so (\"not corrected, estimated TIME\"); one on a clock not known is only counted in a "
+    "note. An older cdexp leaves such a time with nothing in its name."))
 _help_more("recycle-bin", (
     "contents_info: bool (feature recycle-bin-contents-info, cdexp b6e55b3+, refused without it): each item's "
     "contents typed and hashed, a live file on the volume or else the first shadow copy that holds them: "
@@ -22616,16 +22627,25 @@ UNLOGGED_STEPS_OLD = ("unlogged_clock_steps: this cdexp (before 88f2d4a5) also c
 
 # Round r1224, item 6 (cdexp 3b549474, asked for here: which of the times a report gives were stamped by a wrong clock).
 # cdexp's own rules answer each; its verdict codes are read strictly, its notes scrubbed.
-CHECKED_VERDICTS = frozenset({"corrected", "ambiguous", "inferred", "slow", "measured", "estimated", "not_known",
-                              "not_checked", "no_wrong_clock_shown"})
+CHECKED_VERDICTS = frozenset({"corrected", "after_correction", "ambiguous", "inferred", "slow", "measured", "estimated",
+                              "not_known", "not_checked", "no_wrong_clock_shown"})
+OFFERED_VERDICTS = ("measured", "estimated")  # the verdicts that offer a time and correct none
 CHECKED_TIMES_NOTE = ("checked_times: cdexp's answer for each time of check_times, in that order. Only corrected gives a "
-                      "corrected time to report (beside the recorded one). measured and estimated offer one in their "
-                      "note, never applied: report it as an estimate. ambiguous (the clock ran that stretch twice), "
+                      "corrected time to report (beside the recorded one). measured and estimated offer one (in "
+                      "estimated, or with an older cdexp in the note), never applied: report it as an estimate. "
+                      "after_correction: written after a logged change set the clock, so no correction applies if that "
+                      "change set it right, which the log does not show. ambiguous (the clock ran that stretch twice), "
                       "inferred (from the logs' record order only) and slow (an earlier session can have written the "
                       "same time rightly): the time may be off as the note says. not_known: nothing settles it (the clock "
-                      "was off elsewhere, or a log was not read whole): its note says what is likely. not_checked: the check failed. "
+                      "was off elsewhere, or a log was not read whole): its note says what is likely. not_checked: the check failed, or gave an answer this server does not know. "
                       "no_wrong_clock_shown is not proof that the clock was right. They judge only times this "
                       "Windows itself wrote, never a mail server's, a web site's or another machine's")
+
+# cdexp b9cc069f (features clock-after-correction, clock-estimate-bounds): a time after its session's correction has a
+# verdict of its own, and an estimate the order of the log's records rules out is no longer offered. A cdexp before it can
+# still offer one (its rows have no estimated field, which is how it is told).
+ESTIMATE_UNBOUNDED_NOTE = ("; this cdexp (before b9cc069f) also offers an estimate that the order of the log's records rules "
+                           "out: do not rest a finding on one")
 
 # cdexp bbe12266: a job with clock_corrected says in notes that start "clock: " what it could flag no time by (a log
 # missing or read in part, a change of unknown start, a step at a log's first boot).
@@ -22638,7 +22658,7 @@ CLOCK_DOUBTS_NOTE = ("clock_doubts: what cdexp's clock correction could not judg
 # cdexp a055c3fa (feature clock-time-estimated): the estimate that was only words in clock_note is a column too. A bare
 # time in a column of its own is easily reported as the time, so a page with one says what it is.
 TIME_ESTIMATED_NOTE = ("time_estimated ({n} of the rows shown): the row's first time less its session's estimated or measured "
-                       "clock offset, which is good to about a minute. It is no corrected time: report the recorded time, and "
+                       "clock offset, which is good to about a minute at best (clock_note can say to how many seconds). It is no corrected time: report the recorded time, and "
                        "this beside it as an estimate, with the reason in clock_note")
 
 
@@ -22660,15 +22680,19 @@ def _checked_times(summary: dict[str, Any]) -> dict[str, Any]:
     rows = summary.get("checked_times")
     if not isinstance(rows, list) or not rows:
         return {}
-    out = []
+    out, unbounded = [], False
     for row in rows[:CHECK_TIMES_MAX]:
         row = row if isinstance(row, dict) else {}
         verdict = row.get("verdict") if row.get("verdict") in CHECKED_VERDICTS else "not_checked"
         text = {k: _scrub_all(row[k])[:CLOCK_VERDICT_CHARS] if isinstance(row.get(k), str) else None
-                for k in ("time", "utc", "corrected", "note")}
+                for k in ("time", "utc", "corrected", "estimated", "note")}
+        offers = verdict in OFFERED_VERDICTS
+        unbounded = unbounded or (verdict == "estimated" and "estimated" not in row)
         out.append({"time": text["time"], "utc": text["utc"], "verdict": verdict,
-                    "corrected": text["corrected"] if verdict == "corrected" else None, "note": text["note"]})
-    return {"checked_times": out, "checked_times_note": CHECKED_TIMES_NOTE}
+                    "corrected": text["corrected"] if verdict == "corrected" else None,
+                    **({"estimated": text["estimated"]} if offers and "estimated" in row else {}), "note": text["note"]})
+    return {"checked_times": out,
+            "checked_times_note": CHECKED_TIMES_NOTE + (ESTIMATE_UNBOUNDED_NOTE if unbounded else "")}
 
 # cdexp 71985680 (feature clock-changes-guest-clock; round r1224's 4b: guest_clock and clock-changes were reconciled by
 # hand): for an image inside another disk, the guest's clock against the host's and the times that offset stands for.
