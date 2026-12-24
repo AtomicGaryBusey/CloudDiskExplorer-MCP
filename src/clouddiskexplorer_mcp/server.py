@@ -43,7 +43,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
@@ -4930,14 +4930,15 @@ PACKAGE_FILES = ("/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/log/
 # flag set does not know the answer: None, not cached, and no offer is decided on it. A "1" says the same with or
 # without the feature, so it is read as sent.
 def _find_unread(headers: Any) -> bool:
-    """Whether a find's answer says an unread folder could hold matches (X-Cdexp-Unread exactly "1")."""
-    return isinstance(headers, dict) and headers.get(UNREAD_HEADER) == "1"
+    """Whether a find's answer says an unread folder could hold matches (X-Cdexp-Unread exactly "1"). Hunt 3: the client
+    gives httpx.Headers, a Mapping and no dict: asked for a dict, this was never true of a real answer."""
+    return isinstance(headers, Mapping) and headers.get(UNREAD_HEADER) == "1"
 
 
 def _find_partial(headers: Any) -> bool:
     """Whether what a find lists may not be all its matches: an unread folder could hold more (_find_unread), or
     (backlog item 48) cdexp's find limit cut it off (X-Cdexp-Truncated exactly "1")."""
-    return _find_unread(headers) or (isinstance(headers, dict) and headers.get("X-Cdexp-Truncated") == "1")
+    return _find_unread(headers) or (isinstance(headers, Mapping) and headers.get("X-Cdexp-Truncated") == "1")
 
 
 # cdexp's explorer reads each user's live NTUSER.DAT (ops.run_explorer, by shortcuts.USER_HIVES), any case.
