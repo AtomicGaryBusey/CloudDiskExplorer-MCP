@@ -118,6 +118,7 @@ async def test_a_page_cdexp_says_more_follow_is_never_placed_again(call, monkeyp
 
 async def test_features_are_not_asked_for_a_page_with_no_slack_names(call, monkeypatch):
     _, info = _paged(monkeypatch, indexed=5, slack=0)
+    srv._journal_looked.add(("lin", "1"))  # its journal asked about before, as once for every volume
     await call("cdexp_ls", disk="lin", volume="1", path="/tmp", limit=10)
     assert info == []
 

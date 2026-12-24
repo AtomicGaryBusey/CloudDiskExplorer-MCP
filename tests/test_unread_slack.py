@@ -158,6 +158,7 @@ async def test_features_are_not_asked_with_no_note_and_no_flag(call, monkeypatch
         return []
 
     monkeypatch.setattr(srv, "_features", feats)
+    srv._journal_looked.add(("lin", "1"))  # its journal asked about before, as once for every volume
     out = await call("cdexp_ls", disk="lin", volume="1", path="/a")
     assert asked == [] and "not_read" not in out
 

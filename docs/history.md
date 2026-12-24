@@ -6619,3 +6619,9 @@ export roots) brought up to date.
   groups_across_jobs whatever their size; a page of hashes brings the column that says it. "3 of its 8 clusters hold only zeros" is no such row. 16
   mutants, all caught; a test reads cdexp's own two sentences. Not done: xfs-log's, xfs-deleted's and hashset's rows are not counted on the job; a
   download's X-Cdexp-Only-Zeros and the export manifest's not_whole column (copies-not-whole) are not read; @replayed labels are not checked.
+- **A file its archive ends inside is read again where a reset took its bytes before any was read (2026-12-24).** Seen in the suite (cdexp_file_types gave
+  "the download was cut off" for a cut tar's file), then in 1 of 24 repeats. cdexp ends such a download with a reset, so that nobody takes a part for the
+  whole; a reset can discard bytes that came and were not read yet, and with a small file that is all of them. _download_resumed read on only after a byte
+  had come. Now a read_failed before any byte is read again where the headers say cut short, or where they were lost too, at most RAW_RETRIES times; no byte
+  at all is still an error, and a whole file's failed read is raised as before. 72 repeats after it: no such failure. Tests: tests/test_1224_reset.py; 7
+  mutants, all caught.

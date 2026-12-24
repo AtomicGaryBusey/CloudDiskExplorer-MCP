@@ -396,9 +396,9 @@ async def test_udf_historys_rows_are_not_counted_again(monkeypatch):
 
 def test_a_recovery_counter_gives_both_counts_and_others_one():
     rows = [{"unread_bytes": 4, "type_mismatch": "x"}, {"unread_bytes": "9"}, {"unread_bytes": 0}, "x", None]
-    assert srv.ROW_COUNTERS["fat-orphans"](rows) == {"type_mismatches": 1, "unread_bytes_rows": 2}
+    assert srv.ROW_COUNTERS["fat-orphans"](rows) == {"type_mismatches": 1, "unread_bytes_rows": 2, "only_zeros_rows": 0}
     # round r1212, item 5: udf-history counts its renamed folders too (none here)
-    assert srv.ROW_COUNTERS["udf-history"](rows) == {"type_mismatches": 1, "renamed_folders": 0}
+    assert srv.ROW_COUNTERS["udf-history"](rows) == {"type_mismatches": 1, "renamed_folders": 0, "only_zeros_rows": 0}
 
 
 async def test_both_counts_ride_with_their_notes_and_the_part_read_is_at_least(monkeypatch):

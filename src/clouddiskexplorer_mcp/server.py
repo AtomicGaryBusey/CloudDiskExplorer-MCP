@@ -10475,10 +10475,13 @@ SEARCH_FILE_NOTES = {
 }
 
 
-async def _ranged_download(disk: str, volume: str, body: dict[str, Any], offset: int) -> AsyncIterator[bytes]:
-    """A file's download from byte `offset` on (cdexp's download-range), through a ticket of its own."""
+async def _ranged_download(disk: str, volume: str, body: dict[str, Any], offset: int,
+                           headers: dict[str, str] | None = None) -> AsyncIterator[bytes]:
+    """A file's download from byte `offset` on (cdexp's download-range), through a ticket of its own; headers, if given,
+    gets the response's."""
     ticket = _ticket(await client.post("disks", disk, "volumes", volume, "download-ticket", body=body))
-    stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket, params={"offset": str(offset)})
+    stream = client.chunks(("disks", disk, "volumes", volume, "download"), ticket, params={"offset": str(offset)},
+                           **({"headers": headers} if headers is not None else {}))
     try:
         async for chunk in stream:
             yield chunk
@@ -10522,7 +10525,10 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
     not use part of a file checks it after the stream, backlog item 45); it is raised instead with raise_cut
     "unresumable" where no read again could be made. For a file its archive ends inside, cut["said"] is cdexp's words for how
     much of it is there, and cut["error"] has the code CUT_SHORT once all of that was read. A code in `final` ends the
-    read at once, as source_waiting does. An error of the first download before any byte, or another code, is raised as before."""
+    read at once, as source_waiting does. An error of the first download before any byte, or another code, is raised as before,
+    but for a reset (read_failed) of a file its archive ends inside, or one that took the response's headers with it: cdexp
+    ends such a download with a reset, which can discard bytes that came and were not read yet, all of a small file's too
+    (seen in 2 of about 25 runs, 2026-12-24). It is read again as after a cut, and raised where no byte ever comes."""
     got = since = streak = 0
     ranged = params is not None
     again = False
@@ -10549,7 +10555,8 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
                         cut["error"] = last
                 return
             except CdexpApiError as exc:
-                if not again and (not got or exc.code not in codes):
+                lost = headers is not None and exc.code == "read_failed" and (not headers or _cut_said(headers))
+                if not again and (not (got or lost) or exc.code not in codes):
                     raise
                 last = exc
                 if cut.get("said") and CUT_SHORT_MARK.search(exc.message):  # only a read again is answered so
@@ -10563,7 +10570,7 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
                     can = await resumable()
                 if not can or exc.code == SOURCE_WAITING or exc.code in final or streak >= RAW_RETRIES \
                         or cut["retries"] >= RAW_CUTS_MAX or time.monotonic() > deadline:
-                    if raise_cut == "unresumable" and not can:
+                    if not got or raise_cut == "unresumable" and not can:
                         raise
                     cut["error"] = exc
                     return
@@ -10571,7 +10578,7 @@ async def _download_resumed(disk: str, volume: str, body: dict[str, Any], ticket
             cut["retries"] += 1
             streak += 1
             again, ranged, since = True, True, 0
-            stream = _ranged_download(disk, volume, body, start + got)
+            stream = _ranged_download(disk, volume, body, start + got, *([headers] if headers == {} else []))
     finally:
         await stream.aclose()
 
