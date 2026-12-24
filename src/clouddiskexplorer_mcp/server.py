@@ -1368,6 +1368,44 @@ JOURNAL_WARNING = ("this volume was not unmounted cleanly, or its journal is on 
 _journal_behind: set[tuple[str, str]] = set()  # volumes whose journal cdexp said was not replayed
 
 
+# cdexp 4c15fc47 (feature replayed-view): where an ext3 or ext4 volume's journal holds what is not in place, a second volume
+# shows it with the journal replayed in memory. Both are evidence: the volume as it lies still lists what the view has not.
+REPLAYED_SUFFIX = "@replayed"
+_replayed_views: dict[tuple[str, str], str] = {}  # a volume with such a view: the view's label
+REPLAYED_OFFERED = ("replayed_volume is this volume with its journal replayed in memory by cdexp: about what Linux would show "
+                    "after its next mount (its note, in cdexp_disk_info, says what is left out). Index it with "
+                    "cdexp_index_volume and look there too before saying that a file is absent; kind diff of the two shows "
+                    "what differs. Each can list files the other does not. Deleted files (ext-deleted), ext-journal and "
+                    "free space are read on this volume, not on the view")
+REPLAYED_LISTED = ("replayed_volumes: each volume whose journal was not replayed, and cdexp's view of it with the journal "
+                   "replayed in memory, about what Linux would show after its next mount (replayed.note says what is left "
+                   "out). Examine both: each can list files that the other does not. What is read from a view is computed, "
+                   "not what lies at those places on the disk: say so in a report")
+REPLAYED_NOTE = ("this volume is a view: cdexp computed it in memory by replaying the journal, and what it shows is not what lies "
+                 "at those places on the disk. Say so of anything reported from it, and name the volume it is made of (the "
+                 "label before @replayed), which can list files that this view does not. Its note, in cdexp_disk_info, says "
+                 "what the replay left out")
+
+
+def _journal_fields(disk: str, volume: str) -> dict[str, Any]:
+    """What to say first of a volume's files for its journal's sake: the warning, the replayed view there is of it, or that
+    it is such a view."""
+    out: dict[str, Any] = {"journal_warning": JOURNAL_WARNING} if (disk, volume) in _journal_behind else {}
+    if view := _replayed_views.get((disk, volume)):
+        out.update(replayed_volume=view, replayed_volume_note=REPLAYED_OFFERED)
+    if isinstance(volume, str) and volume.endswith(REPLAYED_SUFFIX):
+        out["replayed_note"] = REPLAYED_NOTE
+    return out
+
+
+def _views_listed(disk: str, volumes: Any) -> None:
+    """The replayed views in cdexp's volume list, remembered by the volume each is made of."""
+    for v in volumes if isinstance(volumes, list) else ():
+        made = v.get("replayed") if isinstance(v, dict) else None
+        if isinstance(made, dict) and isinstance(made.get("of"), str) and isinstance(v.get("label"), str):
+            _replayed_views[disk, made["of"]] = v["label"]
+
+
 def _journal_said(texts: Any) -> bool:
     """Whether one of cdexp's texts says that a journal holds changes the listing lacks, or that this is not known."""
     return isinstance(texts, list) and any(
@@ -1396,8 +1434,8 @@ def _journal_told(disk: str, volume: dict[str, Any]) -> bool | None:
         if volume["journal_not_replayed"] is False:
             _journal_behind.discard(key)
             return False
-    elif not _journal_said(volume.get("problems")):
-        return None
+    elif key not in _replayed_views and not volume.get("not_replayed") and not _journal_said(volume.get("problems")):
+        return None  # a view, or why there is none, is given only where the journal holds what is not in place
     _journal_behind.add(key)
     return True
 
@@ -1416,6 +1454,7 @@ async def _journal_look(disk: str, volume: str) -> None:
         if "index-problems" not in (await _features() or []):
             return
         info, _ = await client.get("disks", disk)
+        _views_listed(disk, info.get("volumes"))
         listed = next((v for v in info.get("volumes") or [] if isinstance(v, dict) and v.get("label") == volume), {})
         if _journal_told(disk, listed) is not None or listed.get("fs_type") not in JOURNAL_FS or listed.get("indexed"):
             _journal_looked.add((disk, volume))
@@ -1797,7 +1836,7 @@ async def _unread_doubt(disk: str, volume: str, route: str, found: list[Any]) ->
 def _index_warning(disk: str, volume: str, path: str | None = None) -> dict[str, Any]:
     """index_warning for a volume whose current index (as last seen built) is incomplete; for ls of one of the
     directories not read, not_read too."""
-    out = {**({"journal_warning": JOURNAL_WARNING} if (disk, volume) in _journal_behind else {}),
+    out = {**_journal_fields(disk, volume),
            **_index_gaps_warning(disk, volume, path)}
     beside = _index_beside_seen.get((disk, volume))  # backlog item 60
     if beside is not None:
@@ -2811,6 +2850,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     image = data.get("image") if isinstance(data.get("image"), str) else ""  # as cdexp gives it, no name hidden yet
     data = _blind_info(data)
     behind = []
+    _views_listed(disk, data.get("volumes"))
+    views = {of: view for (name, of), view in _replayed_views.items() if name == disk}
     for v in data.get("volumes") or []:
         if isinstance(v, dict):
             _journal_told(disk, v)
@@ -2872,7 +2913,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
                                         "arguments": {"disk": disk, "kind": "check-image"}}
             data["check_image_note"] = CHECK_IMAGE_POINTER
     return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING, "journal_warning_volumes": behind}
-                                        if behind else {}), **data}
+                                        if behind else {}),
+            **({"replayed_volumes": views, "replayed_volumes_note": REPLAYED_LISTED} if views else {}), **data}
 
 
 CHECK_IMAGE_CONFIRMED = ("; this one is over the cost gate's bound: check_image_cost says how long it would take, and "
@@ -3084,7 +3126,8 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
         job = started.get("job")
         said = (await _index_problems(disk, volume) if not job or isinstance(job, dict) and job.get("status") == "done"
                 else {})
-        behind = {"journal_warning": JOURNAL_WARNING} if (disk, volume) in _journal_behind else {}
+        await _journal_look(disk, volume)
+        behind = _journal_fields(disk, volume)
         if said or behind:
             started = {"_untrusted": UNTRUSTED, **behind, **said, **started}
     return started
@@ -8133,8 +8176,8 @@ async def cdexp_find(
     result.update(await _burn_note_at(rows, disk, volume))
     await _journal_look(disk, volume)
     result.update(_index_warning(disk, volume))
-    if "journal_warning" in result:  # first: an empty answer here is no absence
-        result = {"_untrusted": UNTRUSTED, "journal_warning": result.pop("journal_warning"), **result}
+    if first := _journal_fields(disk, volume):  # an empty answer here is no absence
+        result = {"_untrusted": UNTRUSTED, **first, **{k: v for k, v in result.items() if k not in first}}
     result.update(await _next_calls(rows, disk, volume))
     if by_folder:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
@@ -13507,8 +13550,9 @@ async def cdexp_volume_info(disk: Disk, volume: Volume) -> dict[str, Any]:
         data = {**data, "volumes": held[:AT_VOLUMES_SHOWN], "volumes_total": len(held),
                 "volumes_note": f"volumes is cut to its first {AT_VOLUMES_SHOWN} of volumes_total; one left out opens "
                                 "by its label all the same"}
-    behind = _journal_metadata(disk, volume, data)
-    return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING} if behind else {}), **data}
+    _journal_metadata(disk, volume, data)
+    await _journal_look(disk, volume)
+    return {"_untrusted": UNTRUSTED, **_journal_fields(disk, volume), **data}
 
 
 @mcp.tool(annotations=READ)
@@ -15791,6 +15835,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
     fs_type = fs_type or (metadata or {}).get("fs_type")
     if metadata is not None:
         _journal_metadata(disk, volume, metadata)
+    await _journal_look(disk, volume)
     segments = ("disks", disk, "volumes", volume, "find")
 
     async def sample(params: dict[str, Any]) -> dict[str, Any]:
@@ -23872,7 +23917,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
     kept = {key for key in {*_incomplete, *_prefetch_stopped, *_index_beside_seen}
             if generation is not None and built_in(key) == str(generation)}
     for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind,
-                   _journal_looked):
+                   _journal_looked, _replayed_views):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
 
@@ -25417,11 +25462,13 @@ def _tool_flags_now(generation: Any) -> list[dict[str, Any]]:
 
 # First among the flags: it bears on what a report says is absent, in any analysis of the volume. A volume seen between
 # two pages moves the others on by one, so that one is given twice, none left out.
-FLAG_NOTES["journal_not_replayed"] = "journal_not_replayed: " + JOURNAL_WARNING
+FLAG_NOTES["journal_not_replayed"] = ("journal_not_replayed: " + JOURNAL_WARNING + ". replayed_volume, where given, is cdexp's "
+                                     "view of the volume with its journal replayed: look there too")
 
 
 def _journal_flags() -> list[dict[str, Any]]:
-    return [{"flag": "journal_not_replayed", "disk": disk, "volume": volume}
+    return [{"flag": "journal_not_replayed", "disk": disk, "volume": volume,
+             **({"replayed_volume": _replayed_views[disk, volume]} if (disk, volume) in _replayed_views else {})}
             for disk, volume in sorted(_journal_behind, key=lambda k: (str(k[0]), str(k[1])))]
 
 

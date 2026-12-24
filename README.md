@@ -295,6 +295,7 @@ It was last checked against cdexp `8302027`.
 | `cdexp_volume_info` | `558571e` (feature `volume-metadata`) |
 | `journal_warning` on XFS, and with figures on ext; `problems` of an index | `71a30f1a` (features `journal-not-replayed` and `index-problems`; before it, ext's warning alone, from `cdexp_volume_info`, `cdexp_index_volume` or `cdexp_triage`) |
 | `journal_warning` by cdexp's own verdict for each volume (true, false, or not known, which warns too); without it, by its words | `4c822ad3` (feature `journal-verdict`) |
+| `replayed_volume` beside `journal_warning`: the view of an ext3 or ext4 volume with its journal replayed (`LABEL@replayed`), and `replayed_note` on what is read from it | `4c15fc47` (feature `replayed-view`) |
 | `only_zeros_shown` and `only_zeros_rows` for recovered files of every kind that says it, not ext-deleted alone | `f37183e2` (feature `only-zeros`) |
 | `cdexp_run_analysis` diff `under`, `exclude`, `deleted`, `hash`, labels, and moves | `350fb7d` (feature `diff-filters`; refused on older builds, which would ignore them) |
 | `cdexp_owner`, `cdexp_run_analysis` kind `owner` | `7c35fa8` (feature `owner`) |

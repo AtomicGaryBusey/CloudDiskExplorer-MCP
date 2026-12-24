@@ -419,6 +419,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_journal_pace", {})  # round r1218, item 9
     monkeypatch.setattr(srv, "_journal_behind", set())
     monkeypatch.setattr(srv, "_journal_looked", set())
+    monkeypatch.setattr(srv, "_replayed_views", {})
     monkeypatch.setattr(srv, "_nonzero_pace", {})
     monkeypatch.setattr(srv, "_paces_seen", set())
     monkeypatch.setattr(srv, "_raw_messages", {})

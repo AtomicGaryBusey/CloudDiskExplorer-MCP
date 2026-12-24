@@ -6625,3 +6625,11 @@ export roots) brought up to date.
   had come. Now a read_failed before any byte is read again where the headers say cut short, or where they were lost too, at most RAW_RETRIES times; no byte
   at all is still an error, and a whole file's failed read is raised as before. 72 repeats after it: no such failure. Tests: tests/test_1224_reset.py; 7
   mutants, all caught.
+- **LABEL@replayed is offered beside the volume it is made of, and said to be computed (cdexp 4c15fc47, feature replayed-view; 2026-12-24).** An ext3 or
+  ext4 volume whose journal holds what is not in place has a second volume, its journal replayed in memory. cdexp_disk_info gives replayed_volumes; what
+  carries journal_warning also gives replayed_volume (with what to use each of the two for), as does its line in cdexp_flagged; every listing of a view
+  begins with replayed_note: computed, not what lies at those places. A view, or cdexp's reason that there is none (not_replayed), shows what the journal
+  holds before the volume is indexed: the warning is given then too. All this server reads of an "@" in a label is LABEL@vssN in full, so no such label is
+  taken for a shadow copy. cdexp refuses ext-deleted, ext-journal and searches of free space on a view, naming the volume to run on. Tests:
+  tests/test_1224_replayed.py, with cdexp's own image; 15 mutants, all caught, one after a test was added to. Not done: cdexp_read_bytes, cdexp_hash_range,
+  cdexp_export_range and cdexp_stat on a view do not say so themselves (their volume does, by its label); at:OFFSET@replayed was not tried.
