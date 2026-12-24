@@ -1,5 +1,5 @@
-"""An index build that cdexp did not use, since the index made before lacks less (its index-kept-before): the job is done
-with no gaps on it, and the earlier index's gaps must not be forgotten for that. Shapes read from cdexp f5449b37's code."""
+"""An index build that cdexp did not use, since the index made before lacks less (its index-kept-before): the job is done,
+its fields are of the index that stays, and its messages were of the build not used."""
 
 from __future__ import annotations
 
@@ -14,18 +14,22 @@ KEPT = {"id": "1-5", "kind": "index", "status": "done", "disk": "pc", "volume": 
                    "the disk's source did not give. Index the volume again when the source answers"}
 
 
-def test_the_gaps_of_the_index_in_use_stay_known():
-    srv._index_seen(GAPS)
-    before = srv._index_gaps_warning("pc", "1", "/a")
-    assert before["unreadable_dirs"] == 1 and before["index_job"] == "1-4"
-    srv._index_seen({**KEPT, "status": "running", "kept_before": None, "message": "unreadable directory /b: gone"})
-    assert srv._index_seen(KEPT) == {"kept_before_note": srv.KEPT_BEFORE_NOTE}
-    assert srv._index_gaps_warning("pc", "1", "/a") == before
+RUNNING = {**KEPT, "status": "running", "kept_before": None, "message": "unreadable directory /b: gone"}
+
+
+def test_the_gaps_are_those_of_the_index_in_use():
+    srv._index_seen(RUNNING)
+    said = srv._index_seen({**KEPT, "incomplete": True, "unreadable_dirs": 1, "unreadable_paths": ["/a"], "unanswered_dirs": 1})
+    assert said["kept_before_note"] == srv.KEPT_BEFORE_NOTE and said["unreadable_dirs"] == 1 and said["unreadable_paths"] == ["/a"]
+    assert said["incomplete_note"] == srv.INDEX_INCOMPLETE_NOTE and "seen_note" not in said
+    warned = srv._index_gaps_warning("pc", "1", "/a")
+    assert warned["unreadable_dirs"] == 1 and warned["index_job"] == "1-5"
 
 
 def test_a_whole_index_that_stays_gets_no_gaps_from_the_build_not_used():
-    srv._index_seen({**KEPT, "status": "running", "kept_before": None, "message": "unreadable directory /b: gone"})
-    srv._index_seen(KEPT)
+    srv._index_seen(GAPS)
+    srv._index_seen(RUNNING)
+    assert srv._index_seen(KEPT) == {"kept_before_note": srv.KEPT_BEFORE_NOTE}
     assert ("pc", "1") not in srv._incomplete
 
 

@@ -1578,10 +1578,12 @@ INDEX_JOBS_KEPT = 1000  # index jobs whose messages are kept (an older cdexp); t
 
 
 # cdexp's index-kept-before: a build that lacks more of what the disk's source did not give than the index made before is
-# not used. The job is done, and has none of the earlier index's gaps (no incomplete), which reads as a clean build.
+# not used. The job is done, and its incomplete, unreadable_dirs, unreadable_paths and unanswered_dirs are of the index that
+# stays (none: that one has no gaps).
 KEPT_BEFORE_TOP = ("kept_before", "kept_before_note")
 KEPT_BEFORE_NOTE = ("kept_before: this build was NOT used. The disk's source did not answer for more of the volume than the index made "
-                    "before lacks, so that index stays, and is what ls, find and every analysis read, with any gaps it had. "
+                    "before lacks, so that index stays, and is what ls, find and every analysis read. incomplete and "
+                    "unreadable_dirs, where given, are its gaps, not this build's. "
                     "Build it again (rebuild: true) only once the source answers")
 
 
@@ -1589,8 +1591,9 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     """An index job's gaps: cdexp's own fields where it gives them (incomplete, unreadable_dirs, unreadable_paths),
     else what its messages said; the fields that say so on the job (with incomplete_note), or none. Remembers a done
     build's gaps for its volume (_index_warning), and forgets them once a later clean build is seen."""
-    if job.get("kept_before") is True:  # the index in use is the earlier one: what is known of its gaps stays
-        return {"kept_before_note": KEPT_BEFORE_NOTE}
+    kept = job.get("kept_before") is True
+    if kept:  # its messages were of the build not used; its fields are of the index that stays
+        _index_jobs.pop(str(job.get("id")), None)
     seen = _index_jobs.setdefault(str(job.get("id")), {"paths": [], "count": 0})
     while len(_index_jobs) > INDEX_JOBS_KEPT:
         _index_jobs.pop(next(iter(_index_jobs)))
@@ -1645,6 +1648,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
                 _prefetch_stopped.pop(key, None)
     stopped = {"prefetch_stopped": True, "prefetch_stopped_note": PREFETCH_STOPPED_NOTE} \
         if seen.get("prefetch_stopped") else {}
+    stopped.update({"kept_before_note": KEPT_BEFORE_NOTE} if kept else {})
     if not problems:
         return stopped
     return {"incomplete": True, "unreadable_dirs": problems, "unreadable_paths": paths,

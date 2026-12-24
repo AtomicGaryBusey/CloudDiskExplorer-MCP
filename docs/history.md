@@ -6784,7 +6784,8 @@ export roots) brought up to date.
   between them: they now share OUTAGE_LASTS. source_waiting_left is 5 also while a try is going on (cdexp's docs), minutes at a time against a source that never answers, and the note counted it down: at 5 or less it now says
   that the try is due or going on and that the job is not stuck. A cancel took 97 and 424 s and the job ended done: the note says so. Tests: tests/test_1224_outage_words.py (4 mutants, all caught). Not done, cdexp's to change
   (told to its session by ZGX): nothing is said before the first long wait (82 and 346 s), the status does not show a cancel that was asked for, and a cancelled job can end as done.
-- **An index build that cdexp did not use (2026-12-24; ahead of cdexp's index-kept-before, read at f5449b37, not in a stable yet).** Where the disk's source fails in a rebuild, and the new index would lack more than the one made
-  before, cdexp keeps the earlier one: the job is done, with `kept_before` and none of that index's own gaps on it. `_index_seen` would have read that as a clean build and forgotten the earlier index's unread folders, so that
-  an empty folder there passed for an absence. With `kept_before` true it now leaves what it knows as it is, takes nothing from the messages of the build not used, and the job says first which index is in use. Tests:
-  tests/test_1224_kept_before.py (4 mutants, all caught), on the shapes in cdexp's code. Not done: a live run (cdexp's page cache answers a rebuild's reads, so a source cannot be made to fail in it from outside).
+- **An index build that cdexp did not use (2026-12-24; ahead of cdexp's index-kept-before, not in a stable yet).** Where the disk's source fails in a rebuild, and the new index would lack more than the one made before, cdexp
+  keeps the earlier one: the job is done, with `kept_before`. At f5449b37 it had none of that index's own gaps on it, which read as a clean build and would have made this server forget them, so that an empty folder there passed
+  for an absence. Asked: the job's incomplete, unreadable_dirs, unreadable_paths and unanswered_dirs are to be those of the index that stays (the ZGX session agreed, the same day). `_index_seen` reads them as any build's, drops
+  what the messages of the build not used had named, and the job says first which index is in use. Tests: tests/test_1224_kept_before.py (4 mutants, all caught; a line that did nothing was taken out). Not done: a run against
+  the cdexp that gives those fields (not pushed yet).
