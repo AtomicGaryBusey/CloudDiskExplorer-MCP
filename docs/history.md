@@ -6216,3 +6216,51 @@ export roots) brought up to date.
     change. No real Windows 11 index was read here. (These lines take the place of
     "Not done" on Windows.db in the entry that first told of search-index's.) Three test helpers now answer cdexp's info route,
     which the need asks: `_finds` in test_batchC.py and test_lows.py, `_shadow_place` in test_r1109.py; no assertion changed.
+- **Hunt 3, before item 1: no find's gap was ever read from a real cdexp (2026-12-23).** `_find_unread` and `_find_partial`
+  asked whether the headers were a dict. The client gives httpx.Headers, which is a Mapping and no dict, so both were always
+  false on a real answer: X-Cdexp-Unread and X-Cdexp-Truncated decided nothing in the offers' checks, and backlog items 40
+  and 48 never worked outside tests, whose mocks gave dicts. They take any Mapping now. The test asks a real cdexp.
+- **Hunt 3, item 1: "none" where the folder was never read (2026-12-23).** cdexp_accounts, _system, _network, _usb and
+  _timezone said "none found", and cdexp_triage gave counts, on a volume whose /Windows (or /WINNT, or macOS's folders) the
+  index build could not read. `_unread_doubt`, beside `_etc_doubt`, now serves the five: only where no finding is the
+  running system's own, it looks up the few places read (one index row each) and takes cdexp's 404 with "unread" as the
+  answer. They then give not_read, unread_folders (a count) and not_read_note, fixed words and no folder's name. The find
+  that counts runs only where a folder is known to be unread and this server did not see the build. While the source waits,
+  nothing is asked. cdexp_triage reads the same from its own first find: a count is "at least N", or null for 0.
+  Changed test: test_small1112's test_accounts_with_none_found_say_the_source_waits mocks the client and no longer
+  `_windows_findings`, which now holds the check.
+- **Hunt 3, item 2: a comparison with a shadow copy cost cdexp_system the installation (2026-12-23).** programs_against was added
+  to a full page, and the second trim, which could not cut its lists, put a note in place of everything. `_trim_against` cuts
+  its lists to a quarter of the page (AGAINST_ROOM) first, with totals. cdexp_system takes section and offset, as
+  cdexp_accounts does, for its own lists and the comparison's (programs_added, _removed, _changed, _duplicates), and gives
+  rest_calls for each list cut.
+- **Hunt 3, item 3: the last boots were from the middle (2026-12-23).** The page's cut halved boots, and the first 5 and last 15
+  were then taken of what was left. `_edge_boots` takes them before any cut, no trim of the whole answer touches boots, and
+  rest_calls reads the others from the sixth. Changed test: test_r1220's test_a_linux_finding_keeps_its_first_and_last_boots
+  calls the mocked function's before_trim, where the cut is now made.
+- **Hunt 3, item 4: cdexp_usb counted unpaired volumes on the cut page (2026-12-23).** They are counted in the whole answer. An
+  answer too long for a page has its timed lists newest first before the cut, with order_note; a shorter one keeps cdexp's order.
+- **Hunt 3, item 5: what was learned of one disk was told of another with its name (2026-12-23).** `_disk_identity` is a digest of
+  cdexp's answer for a disk: description, size, image, vhd, evidence, partition_table; never the volumes, which an unlock
+  changes. `_know_disk` compares it on every GET disks/{disk}, and `_forget_disk_facts` drops every memory keyed by the name when
+  it changes, and when cdexp_close_inner closes the disk. cdexp_accounts's flags go only when another image takes the name:
+  after a close they are still to be reported. A new finished index build and a refresh drop what the index showed
+  (`_forget_index_facts`). After a restart of cdexp the gaps of that cdexp's own builds are kept, as they are the new disk's.
+  Not done: the record of runs and offers (hunt 4, item 6, has it). Not seen: an image replaced at the same path with the same
+  size, evidence and partition table; another image after a restart, until the first GET disks/{disk}; a check already under way when
+  the name changes.
+- **Hunt 3, item 6: a long case note lost its text, author and time (2026-12-23).** cdexp takes 65,536 characters, and a longer line
+  than a page went through `_fit`'s fallback for file entries. `_case_line_part` gives the line's other fields and as much text as
+  fits, with text_cut, text_from and text_chars, and text_rest_call reads on (cdexp_case_notes text_offset). A bookmark's
+  long path is cut, marked, so that the note has room.
+- **Hunt 3, item 7: "5000" recycled files was cdexp's find limit (2026-12-23).** cdexp_triage says "at least 5000" where the find of
+  INFO2 or $I* was cut off (X-Cdexp-Truncated).
+- **Hunt 3's tests and mutants (2026-12-23):** tests/test_1223_system.py, 70 cases; of the 66 there were when it was tried with the
+  code before these changes, 57 failed. 142 mutants: 138 killed, and 4 showed conditions that did nothing, which were removed.
+  4 more on the final code, all killed. Most were tried inside one pytest process, by exchanging the functions' code, as the
+  shared Mac had a queue for every run. Found on the way, not changed: test_r1221's
+  test_a_job_with_rows_says_which_of_its_paths_it_did_not_read fails (4 cases) when test_tools's
+  test_job_ids_from_an_earlier_cdexp_are_refused ran before it, before these changes too: the cdexp gui is then the second.
+- **A name given to another image retires the first one's runs too (2026-12-23):** `_know_disk` had left the record of runs and offers alone;
+  it now calls `_retire_runs`, as a close does, keeping the runs of a newer cdexp gui generation (they are the new image's). One test, 5
+  mutants, all killed. Not done: a job of the first image that this server did not start is not known here to be its.

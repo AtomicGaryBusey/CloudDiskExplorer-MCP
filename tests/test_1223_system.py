@@ -800,3 +800,21 @@ async def test_either_find_cut_off_makes_the_count_a_floor(call, add, tmp_path, 
 
     monkeypatch.setattr(srv.client, "get", get)
     assert (await call("cdexp_triage", disk="cutbin", volume="0"))["recycle_bin"]["index_files"] == "at least 2"
+
+
+def test_a_name_given_to_another_image_retires_the_first_ones_runs(monkeypatch):
+    # The join of hunt 3's item 5 with hunt 4's item 6: the first image's runs cover nothing on the second.
+    now = {"generation": 1}
+    monkeypatch.setattr(srv, "_generation_now", lambda: now["generation"])
+    srv._know_disk("pc", INFO)
+    srv._remember_run("1-1", "pc", "0", "timeline", {})
+    srv._know_disk("pc", INFO)  # the same image: nothing changes
+    assert srv._runs["1-1"][0] == "pc" and not srv._closed_jobs
+    srv._know_disk("pc", {**INFO, "size": 10})
+    assert srv._runs["1-1"][0] != "pc" and srv._closed_jobs == {"1-1"}
+    # After a restart of cdexp a run can come before the first answer that shows the change: it is the new image's.
+    srv._remember_run("1-2", "pc", "0", "timeline", {})
+    now["generation"] = 2
+    srv._remember_run("2-1", "pc", "0", "timeline", {})
+    srv._know_disk("pc", {**INFO, "size": 11})
+    assert srv._runs["1-2"][0] != "pc" and srv._runs["2-1"][0] == "pc" and srv._closed_jobs == {"1-1", "1-2"}

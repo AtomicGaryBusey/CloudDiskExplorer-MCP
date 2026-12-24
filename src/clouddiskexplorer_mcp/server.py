@@ -6281,9 +6281,9 @@ _closed_jobs: set[str] = set()  # tagged IDs of the analyses run on, or against,
 _closings = itertools.count(1)
 
 
-def _retire_runs(disk: str, listed: Any = (), generation: Any = None) -> None:
+def _retire_runs(disk: str, listed: Any = (), generation: Any = None, keep: Any = None) -> None:
     """Take this disk's runs and offers out of what its name says from now on. `listed`: cdexp's job list (of that gui
-    generation), for the jobs this server did not start."""
+    generation), for the jobs this server did not start. `keep`: a cdexp gui generation whose runs are the new disk's."""
     closed = f"{disk}\0closed {next(_closings)}"  # no disk's name holds a NUL
 
     def renamed(value: Any) -> Any:
@@ -6293,6 +6293,8 @@ def _retire_runs(disk: str, listed: Any = (), generation: Any = None) -> None:
         return closed if value == disk else value
 
     for job_id, (ran_on, volume, kind, options) in list(_runs.items()):
+        if keep is not None and job_id.partition("-")[0] == str(keep):
+            continue
         told = {k: renamed(v) if k in ("other_disk", "also") else v for k, v in options.items()}
         if ran_on == disk or told != options:
             _runs[job_id] = (renamed(ran_on), volume, kind, told)
@@ -22999,7 +23001,7 @@ def _forget_index_facts(disk: Any, volume: Any = None) -> None:
 
 def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
     """Forget what was learned of the disk behind this name. With `generation`, the gaps of index builds of that cdexp
-    gui are kept: they are the new disk's (see _know_disk). Not here: the record of runs and offers."""
+    gui are kept: they are the new disk's (see _know_disk). The record of runs and offers is _retire_runs'."""
     _forget_index_facts(disk)
     _forget_places((_exfat_bitmap, _ranges, _clock_affected, _typed_documents), 1, disk)
     _forget_places((_search_pace, _nonzero_pace, _probed_pace, _file_seconds, _files_run, _files_probed, _lnk_pace,
@@ -23040,7 +23042,9 @@ def _know_disk(disk: str, info: Any) -> None:
     while len(_disk_seen) > DISKS_SEEN_KEPT:
         del _disk_seen[next(iter(_disk_seen))]
     if before is not None and before[1] != identity:
-        _forget_disk_facts(disk, generation if before[0] != generation else None)
+        kept = generation if before[0] != generation else None
+        _forget_disk_facts(disk, kept)
+        _retire_runs(disk, keep=kept)  # the first image's jobs keep their rows, and cover nothing on the second
         for key in [k for k in _tool_flags if k[0] in ("accounts", "accounts-moved") and k[1] == disk]:
             del _tool_flags[key]  # not when the disk is closed: what it showed is still to be reported
 
