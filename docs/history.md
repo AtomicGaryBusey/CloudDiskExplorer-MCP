@@ -6436,3 +6436,29 @@ export roots) brought up to date.
   delay (about 230 characters a row in the default columns): left as cdexp gives it. lnk's and jumplists' default columns still leave
   note out, as notes_left_out counts it. No flag for a shortcut whose environment block names another target. cdexp says itself, in
   its notes: shared serials, several installations' users, an empty queue, copies, Tor Browser; not repeated.
+- **cdexp's clock-after-correction and clock-estimate-bounds (b9cc069f; 2026-12-23; `tests/test_1223_clocks.py`; 12 mutants, all killed):**
+  - check_times' new verdict after_correction (a time written after its session's logged change) was read as an unknown one and
+    shown as not_checked, which the note says is a check that failed. It keeps its name now, and the note says no correction applies
+    if that change set the clock right, which the log does not show. A verdict this server does not know is still not_checked, and the
+    note now says so: it never reads as a clock that was right.
+  - `estimated`, the time a measured or estimated offset gives, is a field of its own, only with those two verdicts. An older cdexp's
+    row has none, and its estimate can be one the order of the log's records rules out (cdexp found all four on one image so):
+    checked_times_note says that there, and only there. "Good to about a minute" is now "at best", clock_note giving the seconds.
+  - The other readers of clock-changes (affected windows, clock_verdicts, triage, cdexp_system's offer) decide nothing from a verdict.
+- **clock_corrected on execution, explorer, jumplists, launched, shellbags and tasks (cdexp f4384b0b, registry-clock-corrected;
+  same file):** refused without the feature, covering (columns beside the same rows), in the clock job's calls (12 kinds, 12 calls)
+  and in each kind's help with the times it judges. Found with it: the default columns of lnk hid time_corrected, time_estimated and
+  clock_note from a job run for them, and would have on execution, jumplists and launched. They are shown wherever a row has them.
+  - Not done: cdexp_registry's own clock_corrected (check_times judges a key's time). The words notes_here gives for
+    "--clock-corrected" speak of timeline, also on these jobs, whose cdexp notes begin with it: harmless, left.
+- **diff's hash_estimate (cdexp 164023eb, diff-hash-estimate; same file; 43 mutants, all killed, one of them after a test case was added):**
+  - Offered as an option of diff, refused without the feature (an older cdexp would run a whole unhashed diff), not gated, and not
+    covering. Its rows are limits, not changes: the sides' text says so, and the into_images offer, this server's own sides_order and
+    later_run leave it alone.
+  - The cost gate of a hashed diff counted every file of both sides. Where a finished hash_estimate job of the same diff (same disks,
+    volumes and options, but for hash, hash_max_size and the labels) gives a figure, the gate goes by it: the row of the smallest
+    limit at or over hash_max_size, certain and possible bytes together, or what is fetched (with 1 MiB for each file whose place is
+    not known) where that is more, at the slower side's pace. The refusal names the estimate where cdexp has it.
+  - Its figure is not taken, and the gate's own count stands, where it is no upper bound: images looked inside only if their contents
+    differ, an image that could not be estimated, a source whose reads are not kept, a count that is no integer.
+  - Not done: the gate does not start an estimate itself (a job over both indexes, and over each image with into_images).
