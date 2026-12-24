@@ -21705,6 +21705,7 @@ async def cdexp_export_range(
                        "size": size},
             "destination": str(destination), "bytes": got["bytes"],
             "hashes": {k: got[k] for k in ("md5", "sha1", "sha256", "sha384")}, "check": check, **short, **noted,
+            **({"data_is": got["data_is"]} if "data_is" in got else {}),  # only zeros: the hashes identify nothing
             # Backlog item 13: the download was cut off and read on from the first byte not received, this many times.
             **({"read_retries": got["read_retries"]} if got.get("read_retries") else {})}])
         status = "done" if verified else "not_verified"

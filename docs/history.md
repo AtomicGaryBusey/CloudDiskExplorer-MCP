@@ -6686,7 +6686,7 @@ export roots) brought up to date.
   through the tool with the first header damaged, the second, and neither (tests/test_vault.py).
 - **A raw range that is only zeros says so (2026-12-24).** cdexp_hash_range and cdexp_export_range give data_is only_zeros with a note, as cdexp_hash_files does for a
   file: the hash of so many zeros identifies nothing. It is looked at in the blocks as they are hashed. Tests: tests/test_1224_range_zeros.py; 5 mutants, all
-  caught. cdexp_hash_ranges: below. Not done: the provenance log's file record, which has the hashes.
+  caught. cdexp_hash_ranges: below. The provenance log: below.
 - **cdexp_hash_ranges says which of its items are only zeros (2026-12-24).** only_zeros_items lists their indexes once for the page, with one note, inside the page's
   budget: where that needs the room, the page ends an item earlier, as for any long item. 5 mutants, all caught after one got a case (an item hashed and
   then taken off a full page).
@@ -6698,3 +6698,6 @@ export roots) brought up to date.
   once in a whole run, and not in 40 tries alone. `_footprint` now gives the larger of the footprint now and the most it has been (ri_lifetime_max_phys_footprint,
   the same call). A child does not take over its parent's peak (looked at with a parent of 1.5 GB). The cap itself is unchanged, and a burst is ended after it
   happened, not prevented: macOS offers no hard cap. Tests: tests/test_v1_regex_deadline.py (two new); 4 mutants, all caught.
+- **The provenance log says when an exported range is only zeros (2026-12-24).** cdexp_export_range's `file` record has data_is only_zeros beside the hashes, in both
+  logs, as the result has: a log read later, without the result, gave a hash of nothing but zeros as any other. The note stays in the result. Tests:
+  tests/test_1224_range_zeros.py; 2 mutants, both caught. Not done: cdexp_export's records, whose hashes come from cdexp's own manifest.
