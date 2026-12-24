@@ -6743,3 +6743,12 @@ export roots) brought up to date.
   `second_fat` {links_from_second, links} from X-Cdexp-Second-Fat, with second_fat_note once a page. The header is read strictly: one that is not as documented gives nulls, never nothing. The
   note says that a file without it is no proof that the first FAT is right. An export's record has it already, in cdexp's own words (`notes`). Tests: tests/test_1224_second_fat.py, one on a
   real FAT32 image with a zeroed FAT sector (skipped on a cdexp without the feature); 15 mutants, all caught, one after a page with both notes was tested.
+- **What the disk's source did not give is said first (2026-12-24; cdexp 3287c588, source-failures, ahead of its main).** A job whose source did not answer has `source_failures`: reads, files,
+  the first paths, index_folders (folders its volume's index was built without), and whether cdexp ended the run early. It leads the finished job's status, a failed or cancelled job's, an
+  export's, and every page of results, cut to ten escaped paths, with a note of fixed words: incomplete, never report it as absent, and what to do (run it again; for index_folders, build
+  the index again, as another run changes nothing). It takes read_failures' note's place, not its count. cdexp_flagged has the flag source_failures in read_failures' place, and
+  index_folders on a job in not_finished. **A run ended early covers nothing:** no offer, no earlier failed or unread job, before and after cdexp_clear_jobs. A run short of index folders alone
+  still gives a pace. An export's end record has the object, a carve's has ended_early. A file_type "not read: ..." is no type: it does not count as a typed deleted file, does not
+  rule out a capture, and cdexp_file_types says that cdexp gave none. Tests: tests/test_1224_source_failures.py (cdexp's answers are given, not made: a source that fails takes cdexp minutes
+  of waits a file); 28 mutants: 27 caught, and one was dead code, removed. Not done: `unanswered_dirs` in an index's own warnings (an index short only of folders damaged on the disk is still told to
+  rebuild once); check-archive's status `not read`.

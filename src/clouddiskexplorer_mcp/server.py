@@ -661,6 +661,7 @@ def _entry_offsets(fn: Any, kwargs: dict[str, Any], result: Any) -> Any:
 # Round r1215, item 2: the notes that lead every page of a job by earlier rounds' decisions (overlapping jobs, a
 # cancelled job's kept rows, failed reads) stay whole there, never left out to the list.
 _LEADS_EVERY_PAGE = frozenset({"concurrent_note", "concurrent_reads_note", "partial_note", "read_failures_note",
+                               "source_failures_note",
                                "reads_recovered_note", "no_rows_note"})
 
 
@@ -1251,6 +1252,8 @@ def _job_out(job: Any, generation: int) -> Any:
             message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
             message, uncounted = _EVTX_MESSAGE_UNCOUNTED.subn("", message)
             job.update(message=message, **_evtx_counts(dirty, uncounted))
+        if job.get("source_failures") is not None:
+            job["source_failures"] = _source_failures(job["source_failures"])
         for key in ("message", "errors", "title", "source_waiting"):  # cdexp's text, which can name the source
             if key in job:
                 job[key] = _scrub_all(job[key])
@@ -4050,9 +4053,16 @@ DELETED_TYPES_NOTE = ("deleted_typed_rows counts the deleted files here with a f
                       "where cdexp gives it, says how many of its clusters are in use now")
 
 
+TYPE_NOT_READ = "not read:"  # cdexp 3287c588: a file_type that begins so is no type: its source did not answer
+
+
+def _typed(value: Any) -> bool:
+    return isinstance(value, str) and not value.startswith(TYPE_NOT_READ)
+
+
 def _deleted_types(rows: list[Any]) -> dict[str, Any]:
     """deleted_typed_rows and its note where rows (a listing's, or one entry) hold deleted files with a file_type."""
-    n = sum(1 for r in rows if isinstance(r, dict) and r.get("deleted") and isinstance(r.get("file_type"), str))
+    n = sum(1 for r in rows if isinstance(r, dict) and r.get("deleted") and _typed(r.get("file_type")))
     return {"deleted_typed_rows": n, "deleted_types_note": DELETED_TYPES_NOTE} if n else {}
 
 
@@ -5333,7 +5343,7 @@ def _capture_named(row: Any) -> bool:
     if not any(p.rstrip("/").endswith(PCAP_SUFFIXES) for p in _row_paths([row])):
         return False
     known = row.get("file_type")
-    return not (isinstance(known, str) and known.strip() and not known.casefold().startswith(CAPTURE_FILE_TYPES))
+    return not (_typed(known) and known.strip() and not known.casefold().startswith(CAPTURE_FILE_TYPES))
 
 
 def _unnamed_capture(rows: list[Any], extensionless_read: bool = False) -> bool:
@@ -6913,7 +6923,7 @@ async def _runs_known() -> list[KnownRun]:
         if not (isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in RUN_COVERS):
             continue
         job_id = f"{generation}-{job.get('id')}"
-        if job_id in _ranges_jobs:  # backlog item 24: this server's own ranges job covers no offer
+        if job_id in _ranges_jobs or _ended_early(job):  # backlog item 24: this server's own ranges job covers no offer
             continue
         run = mine.get(job_id)
         if run is None and job_id in _closed_jobs:
@@ -10361,8 +10371,9 @@ async def cdexp_file_types(
                 # against cdexp's, which follows the OLE chains: agree is then null, not false.
                 claim = None if ours.get("undetermined") else ours.get("mismatch")
                 entry = {**given, **cdexp_says, "signature": ours,
-                         "agree": None if claim is None else (cdexp_says["type_mismatch"] is not None) == claim}
-                if cdexp_says.get("file_type") is None:  # cdexp knows no type for these bytes: nothing to agree with
+                         "agree": None if claim is None or not _typed(cdexp_says["file_type"])
+                         else (cdexp_says["type_mismatch"] is not None) == claim}
+                if not _typed(cdexp_says.get("file_type")):  # cdexp knows no type for these bytes: nothing to agree with
                     entry["agree_note"] = "cdexp gave no type for this file: signature is this server's alone"
                 elif ours.get("undetermined"):
                     entry["agree_note"] = UNDETERMINED_AGREE_NOTE
@@ -21242,6 +21253,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     files: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []  # overnight item c0: rows cdexp marked NOT EXPORTED
     status, message, errors = "interrupted", "", []
+    short: dict[str, Any] = {}  # what the disk's source did not give, for the end record
     try:  # _to_end: a cancelled append finishes first, so the end record is never written before it
         await _to_end(export.append, logs, [header])
         while True:
@@ -21263,6 +21275,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 return _export_summary(status, message, errors, files, logs, failed)
             if job.get("status") != "running":
                 status, message, errors = str(job.get("status")), str(job.get("message", "")), job.get("errors") or []
+                short = {k: v for k, v in _source_failures_said(job).items() if k == "source_failures"}
                 copied = _EXPORTED.search(message)
                 if status == "done" and copied and int(copied.group(1)) != len(files):
                     status = "done_with_gaps"
@@ -21284,7 +21297,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
         try:
             await asyncio.shield(asyncio.to_thread(export.append, logs, [{
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
-                "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed),
+                "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed), **short,
                 **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
                 **({"not_whole": n} if (n := _part_copies(files).get("not_whole")) else {}),
                 "ended_at": _utc_now()}]))
@@ -21626,7 +21639,8 @@ async def _follow_carve(job_id: str, target: Path, everything: Path, identity: t
                 failed = _count(job.get("read_failures"))
                 end = {"status": status if status in ("done", "error", "cancelled") else "unknown",
                        **({"carved_files": rows} if rows is not None else {}),
-                       **({"read_failures": failed} if failed else {})}
+                       **({"read_failures": failed} if failed else {}),
+                       **({"ended_early": True} if _ended_early(job) else {})}
                 return
     finally:
         record = {"record": "end", "job": job_id, **end, "folder": str(target), "ended_at": _utc_now()}
@@ -23677,7 +23691,54 @@ PARTIAL_NOTE = ("partial_rows: this analysis was cancelled, and these are the ro
 PARTIAL_NONE = "; it was cancelled before it kept any row"
 NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
-READ_FAILURES_TOP = ("read_failures", "read_failures_note")
+READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note")
+
+# cdexp 3287c588 (feature source-failures): what a job misses because the disk's source did not answer, however it ended:
+# reads, files, the first paths, the folders its index was built without, and whether the run was ended early. Without
+# the key every read was answered. The paths and later_error are evidence or cdexp's text; the note is fixed words.
+SOURCE_FAILURES_FEATURE = "source-failures"
+SOURCE_FAILURES_PATHS, SOURCE_FAILURES_CHARS = 10, 300
+SOURCE_FAILURES_NOTE = ("source_failures: INCOMPLETE. The disk's source did not answer for part of what this job needed (reads: the reads "
+                        "with no answer; files: how many files were not read, or not wholly; paths: the first of them). What they "
+                        "hold is missing here, which is no sign that the disk does not hold it: never report it as absent")
+SOURCE_FAILURES_ENDED = (". ended_early: cdexp stopped the run there (stopped_reason). Its rows are those found before that, nothing after was "
+                         "looked at, and a count that the summary does not have is not known, not 0")
+SOURCE_FAILURES_RUN = ". Run it again once the source answers"
+SOURCE_FAILURES_INDEX = (". index_folders: that many folders were not read when the volume's index was built, so running this again changes "
+                         "nothing for them: build the index again (cdexp_index_volume rebuild: true), then run this again")
+
+
+def _source_failures(value: Any) -> dict[str, Any]:
+    """cdexp's source_failures, cut to what a status can hold; one already cut stays as it is. A count that is not one is
+    null, never 0."""
+    given = value if isinstance(value, dict) else {}
+    paths = [_visible(_scrub(p))[:SOURCE_FAILURES_CHARS] for p in given.get("paths") or [] if isinstance(p, str)] \
+        if isinstance(given.get("paths"), list) else []
+    reason, later = given.get("stopped_reason"), given.get("later_error")
+    ended = bool(given.get("stopped") or reason)
+    return {"reads": _count_of(given, "reads"), "files": _count_of(given, "files"),
+            **({"index_folders": _count_of(given, "index_folders")} if "index_folders" in given else {}),
+            **({"ended_early": True, "stopped_reason": reason if isinstance(reason, str) and re.fullmatch(r"[a-z-]{1,40}", reason)
+                else "unknown"} if ended else {}),
+            **({"later_error": _visible(_scrub(later))[:SOURCE_FAILURES_CHARS]} if isinstance(later, str) and later else {}),
+            **({"paths": paths[:SOURCE_FAILURES_PATHS]} if paths else {})}
+
+
+def _source_failures_said(*places: Any) -> dict[str, Any]:
+    """source_failures and its note from the first of `places` (a job, its result's summary) that has it; else none."""
+    for where in places:
+        if isinstance(where, dict) and where.get("source_failures") is not None:
+            said = _source_failures(where["source_failures"])
+            return {"source_failures": said, "source_failures_note": SOURCE_FAILURES_NOTE
+                    + (SOURCE_FAILURES_ENDED if said.get("ended_early") else "")
+                    + (SOURCE_FAILURES_RUN if said["reads"] != 0 else "")
+                    + (SOURCE_FAILURES_INDEX if "index_folders" in said else "")}
+    return {}
+
+
+def _ended_early(job: Any) -> bool:
+    """Whether a finished job was stopped before its end for want of its source: it covers no other run."""
+    return bool(_source_failures_said(job).get("source_failures", {}).get("ended_early"))
 
 
 # Round r1212, item 20 (DL r3 item 6): check-image's "0 row(s)" read as unchecked. Its rows are findings only, and
@@ -23990,7 +24051,8 @@ def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
 
 def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
     """read_failures (a count above 0, from the job or its result's summary) and its fixed note; none without one.
-    reads_recovered (cdexp 5cdea2e), where above 0, adds its note."""
+    reads_recovered (cdexp 5cdea2e), where above 0, adds its note. source_failures, where there, says it all first."""
+    said = _source_failures_said(job, summary)
     recovered = next((n for w in (job, summary) if isinstance(w, dict) and (n := _count(w.get("reads_recovered")))),
                      None)
     out = {"reads_recovered": recovered, "reads_recovered_note": READS_RECOVERED_NOTE} if recovered else {}
@@ -24000,9 +24062,9 @@ def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
             per_job = any(isinstance(w, dict) and "failed_reads" in w for w in (job, summary))
             ended = (isinstance(job, dict) and job.get("status") in ("error", "cancelled")
                      or isinstance(summary, dict) and summary.get("cancelled") is True)
-            return {"read_failures": count, "read_failures_note": READ_FAILURES_ENDED_NOTE if ended
-                    else READ_FAILURES_JOB_NOTE if per_job else READ_FAILURES_NOTE, **out}
-    return out
+            note = READ_FAILURES_ENDED_NOTE if ended else READ_FAILURES_JOB_NOTE if per_job else READ_FAILURES_NOTE
+            return {**said, "read_failures": count, **({} if said else {"read_failures_note": note}), **out}
+    return {**said, **out}
 
 
 # Backlog item 44 (cdexp fc58473, outage-waited-seconds): a finished analysis whose reads waited out an outage gives
@@ -24973,7 +25035,7 @@ def _read_since(flagged: list[dict[str, Any]], jobs: Any, generation: Any) -> li
     listed = []
     for job in jobs if isinstance(jobs, list) else []:
         job_id = f"{generation}-{job.get('id')}" if isinstance(job, dict) else None
-        if job_id not in _flag_checked or any(f.get("flag") == "read_failures" for f in _flag_checked[job_id]):
+        if job_id not in _flag_checked or any(f.get("flag") in ("read_failures", "source_failures") for f in _flag_checked[job_id]):
             continue
         rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
         if _count(rows) or _no_rows_seen.get(job_id) in NO_ROWS_READ:
@@ -24992,7 +25054,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
             and isinstance(job.get("result"), dict)):
         if isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in ("error", "cancelled"):
             return {**_read_failures(job, None), **job}
-        return job
+        return {**_source_failures_said(job), **job} if isinstance(job, dict) and job.get("kind") == "export" else job
     if str(job.get("id")) in _ranges_jobs:  # review of the 2026-11-12 work: this server's own check, no evtx run's notes
         return job
     partial = _partial(job)
@@ -25760,6 +25822,7 @@ FLAG_NOTES = {
                           "the index kept them)"),
     "cdrom_records": CDROM_TYPE_NOTE,
     "read_failures": READ_FAILURES_NOTE,
+    "source_failures": SOURCE_FAILURES_NOTE + SOURCE_FAILURES_ENDED + SOURCE_FAILURES_RUN + SOURCE_FAILURES_INDEX,
     # Review of 5c4129e: the flag carries missing_readers where cdexp gave it, and notes had no words for that field.
     "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
@@ -25840,7 +25903,10 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       "count": len(out["concurrent_jobs"]) + (_count(out.get("concurrent_jobs_left_out")) or 0)})
     if _count(out.get("concurrent_reads")):  # backlog item 56
         flags.append({"flag": "concurrent_reads", "count": out["concurrent_reads"]})
-    if _count(out.get("read_failures")):  # repeated runs (2026-11-03), item 4
+    if isinstance(out.get("source_failures"), dict):
+        flags.append({"flag": "source_failures", **{k: v for k, v in out["source_failures"].items()
+                                                    if k in ("reads", "files", "index_folders", "ended_early")}})
+    elif _count(out.get("read_failures")):  # repeated runs (2026-11-03), item 4
         flags.append({"flag": "read_failures", "count": out["read_failures"]})
     if _count(out.get("stores_not_read")):  # complete-lists runs (2026-11-04), item 1
         flags.append({"flag": "stores_not_read", "count": out["stores_not_read"],
@@ -27364,7 +27430,7 @@ def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: 
     for other in listed:
         number = _job_number(other)
         other_id = f"{generation}-{other.get('id')}"
-        if number is None or number <= start or other.get("status") != "done" or other_id not in _runs \
+        if number is None or number <= start or other.get("status") != "done" or _ended_early(other) or other_id not in _runs \
                 or read and not _results_read.get(other_id):
             continue
         run = _runs[other_id]
@@ -27388,6 +27454,8 @@ NOT_FINISHED_NOTE = ("not_finished: analyses this server started here that ended
 
 NOT_FINISHED_READS = (". read_failures on one: that many of its reads from the disk's source failed first, so an error that says "
                       "that something is not there may be for want of them")
+NOT_FINISHED_INDEX = (". index_folders on one: that many folders were not read when its volume's index was built, for want of an answer "
+                      "from the disk's source: build the index again (cdexp_index_volume rebuild: true) before running it again")
 
 
 def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
@@ -27397,7 +27465,8 @@ def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
               if isinstance(job, dict) and job.get("kind") == "analysis"]
     return [{"job_id": f"{generation}-{job.get('id')}", "kind": job.get("analysis"),
              "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown",
-             **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {})}
+             **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {}),
+             **({"index_folders": short} if (short := _source_failures(job.get("source_failures")).get("index_folders")) else {})}
             for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
             and f"{generation}-{job.get('id')}" in _runs and _superseding(job, listed, generation, read=False) is None]
 
@@ -27563,7 +27632,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(superseded=superseded, superseded_note=SUPERSEDED_NOTE)
     if ended := _not_finished(jobs, generation):
         out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE + (
-            NOT_FINISHED_READS if any("read_failures" in job for job in ended) else ""))
+            NOT_FINISHED_READS if any("read_failures" in job for job in ended) else "") + (
+            NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else ""))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE)
@@ -27828,7 +27898,7 @@ async def cdexp_clear_jobs(even_unread: Annotated[bool, Field(description=(
         job_id = f"{generation}-{job['id']}"
         if job.get("kind") != "analysis" or job.get("status") not in RUN_COVERS:
             continue
-        if job_id in _ranges_jobs:  # this server's own header read covers no offer (as in _runs_known)
+        if job_id in _ranges_jobs or _ended_early(job):  # these cover no offer (as in _runs_known)
             continue
         run = _runs.get(job_id)
         if run is None and job_id in _closed_jobs:
@@ -28533,8 +28603,9 @@ async def cdexp_job_results(
         if "clock_verdicts" in failures and isinstance(page.get("summary"), dict):
             # Round r1217, item 1: the verdicts lead the page once; cdexp's own copy in the summary is left out.
             page = {**page, "summary": {k: v for k, v in page["summary"].items() if k != "verdicts"}}
-    if isinstance(page.get("summary"), dict) and "checked_times" in page["summary"]:  # given once, in the first page's lead
-        page = {**page, "summary": {k: v for k, v in page["summary"].items() if k != "checked_times"}}
+    # Given once, in the page's lead.
+    if isinstance(page.get("summary"), dict) and {"checked_times", "source_failures"} & page["summary"].keys():
+        page = {**page, "summary": {k: v for k, v in page["summary"].items() if k not in ("checked_times", "source_failures")}}
     failures = {**await _concurrent(job_id), **failures}  # backlog item 52: first on every page
     known = {c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)}
     read_as = _read_as(page.get("analysis"), known, [*(columns or []), *(where or {}),
