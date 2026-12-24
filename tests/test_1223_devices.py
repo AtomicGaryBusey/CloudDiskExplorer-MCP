@@ -122,3 +122,36 @@ def test_a_long_queue_is_cut_and_does_not_cost_the_profile():
     assert srv._size(data) <= 20_000 and data["trimmed"] == srv.TRIM_NOTES["lists"] and "text_cut" not in data
     assert 1 < len(queue["transfers"]) < 1000 and queue["transfers_total"] == 1000
     assert data["found"][0]["servers"] == [{"host": "h"}] and data["found"][1] == {"system": "file-transfer", "queue": None}
+
+
+# -- columns that are read with others ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind, asked, added", [
+    ("explorer", "used_estimate", ["used_basis"]), ("explorer", "used_not_before", ["used_basis"]),
+    ("explorer", "used_not_after", ["used_basis"]),
+    ("explorer", "key_written", ["position", "used_estimate", "used_basis"]),
+    ("exif", "copied", ["copied_basis"]), ("launched", "prefetch_first", ["note"]),
+])
+async def test_a_derived_column_brings_what_it_rests_on(call, monkeypatch, kind, asked, added):
+    _job(monkeypatch, [dict.fromkeys([asked, *added], "v")], kind, [kind])
+    out = await call("cdexp_job_results", job_id="1-1", columns=[asked])
+    assert out["columns_added"] == added and out["columns_added_note"] == srv.COLUMNS_ADDED_NOTES[kind]
+    _job(monkeypatch, [{asked: "v", "x": 1}], kind, [kind])  # an older cdexp, without them
+    out = await call("cdexp_job_results", job_id="1-1", columns=[asked])
+    assert not {"columns_added", "columns_added_note"} & set(out)
+
+
+def test_the_notes_say_what_is_worked_out():
+    assert "worked out, never recorded" in srv.COLUMNS_ADDED_NOTES["explorer"]
+    assert "inferred from its times" in srv.COLUMNS_ADDED_NOTES["exif"]
+    assert "prefetch_first is when that file was created" in srv.COLUMNS_ADDED_NOTES["launched"]
+    long = "its shortcut in Recent was last modified then, within the bounds"
+    for name in ("used_basis", "copied_basis"):
+        assert srv._cut_cells([{name: long}], 20)[0] == [{name: long}]
+
+
+async def test_recent_docs_estimates_come_with_their_basis(call, disk):
+    out = await _rows(call, disk, "explorer", columns=["text", "used_estimate"],
+                      where={"list": "RecentDocs", "text": {"eq": "b.jpg"}})
+    assert "used_basis" in out["columns_added"]
+    assert any(r["used_estimate"] and r["used_basis"].startswith("the .jpg list's last write") for r in out["rows"])

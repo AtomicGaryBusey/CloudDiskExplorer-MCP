@@ -21623,13 +21623,19 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # words searched for from hex by hand; they are in text.
     # Round r1212, item 20 (HC r2 item 2, DL PC r1 item 5): without user a where by one user could not be checked against
     # the other hives, and without key RecentDocs' position-0 rows of each extension's subkey read as repeats.
+    # cdexp 1afc57ab (explorer-used-estimate): used_estimate is worked out, not recorded, and used_basis says from what;
+    # key_written, one time for a whole list, comes with position (it dates position 0) and the estimate.
     "explorer": {"value": ("text", "user", "key"), "text": ("user", "key"), "position": ("user", "key"),
-                 "target": ("user", "key")},
+                 "target": ("user", "key"), "used_estimate": ("used_basis",), "used_not_before": ("used_basis",),
+                 "used_not_after": ("used_basis",), "key_written": ("position", "used_estimate", "used_basis")},
     # Backlog item 54 (cdexp 13cc012): a search row whose URL keeps the search run in its fragment says so in state,
     # naming both searches; a URL shown without state (or cut) read as a wrong pairing.
     "browser-history": {"url": ("state",)},
     # Round r1205, item 16: two runs never saw gps_edit_signs (signs that a GPS position was edited) beside the position.
-    "exif": {"latitude": ("gps_edit_signs",), "longitude": ("gps_edit_signs",)},
+    "exif": {"latitude": ("gps_edit_signs",), "longitude": ("gps_edit_signs",),
+             "copied": ("copied_basis",)},  # cdexp 98a3f066: that a file is a copy is told by its times, not recorded
+    # cdexp 95223390 (launched-first-why): why a first run is later than the last one, the clock set between or not
+    "launched": {"prefetch_first": ("note",)},
     # Round r1205, item 4 (a): a lifecycle's deleted_as "replaced" was read without the file that took its name.
     # cdexp e7f5b055 (feature journal-names-outside-bin): deleted_as only counts a recycled file's names outside the bin
     # now, and the column lists them.
@@ -21698,7 +21704,9 @@ COLUMNS_ADDED_NOTES = {
     "explorer": ("columns_added: columns not asked for, added because a column asked for is read with them: value is "
                  "the registry value's name (a list's position, such as \"0\"), and text is its data decoded: the "
                  "words searched for, the document or command named; user and key say whose hive and which list "
-                 "(RecentDocs keeps a list per extension, each with its own position 0)"),
+                 "(RecentDocs keeps a list per extension, each with its own position 0). key_written is the list's one "
+                 "time: it dates position 0 only. used_estimate, used_not_before and used_not_after (RecentDocs, UTC) are "
+                 "worked out, never recorded, and used_basis says from what: report used_estimate as an estimate"),
     "journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                 "name_taken_by names the file that took this one's name, where deleted_as says it was replaced; "
                 "names_outside_bin lists the names a recycled file kept outside the bin (hard links), each with when it "
@@ -21715,7 +21723,11 @@ COLUMNS_ADDED_NOTES = {
                     "removal says in words what removed rests on (a file that went with its folder is inferred from "
                     "that folder's own removal)"),
     "exif": ("columns_added: columns not asked for, added because a column asked for is read with them: gps_edit_signs "
-             "names signs that a photo's GPS position was edited after it was taken (signs, not findings)"),
+             "names signs that a photo's GPS position was edited after it was taken (signs, not findings); copied_basis "
+             "says what shows that a file is a copy, made on this volume at copied (inferred from its times)"),
+    "launched": ("columns_added: columns not asked for, added because a column asked for is read with them: note says why "
+                 "prefetch_first is later than last_run, where it is (Windows' delay in writing the prefetch file, a clock "
+                 "set in between, or not known): prefetch_first is when that file was created, not itself a run"),
 }
 # Round r1204, item 9: five runs' logs complained of mail pages' notes (one said ".ost: None" fourteen times). A note
 # cdexp gives word for word more than once is given once, followed by NOTE_REPEAT_MARK and the count; notes_folded
@@ -28547,6 +28559,8 @@ CELL_NOTE_NAMES = frozenset({"note", "notes", "likely_from", "likely_basis", "ea
                              "usb_volume",
                              # cdexp after 1872f0db: how that pairing was made (by serial, or by label only: likely)
                              "usb_pairing",
+                             # cdexp 1afc57ab, 98a3f066: what an estimate, or a copy, was told from
+                             "used_basis", "copied_basis",
                              # cdexp after 1872f0db: a flow MAC named as a remembered network's
                              "mac_known_as",
                              # cdexp after 1872f0db: which of a recovered message's fields came from the index
