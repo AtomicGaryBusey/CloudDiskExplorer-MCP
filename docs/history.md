@@ -6685,4 +6685,7 @@ export roots) brought up to date.
   test, run where this cdexp is. cdexp_unlock gives cdexp's header_note (luks2-header-choice) with the rest of its answer; not tried on a damaged volume.
 - **A raw range that is only zeros says so (2026-12-24).** cdexp_hash_range and cdexp_export_range give data_is only_zeros with a note, as cdexp_hash_files does for a
   file: the hash of so many zeros identifies nothing. It is looked at in the blocks as they are hashed. Tests: tests/test_1224_range_zeros.py; 5 mutants, all
-  caught. Not done: cdexp_hash_ranges, whose full page of 100 items has no room for it, and the provenance log's file record, which has the hashes.
+  caught. cdexp_hash_ranges: below. Not done: the provenance log's file record, which has the hashes.
+- **cdexp_hash_ranges says which of its items are only zeros (2026-12-24).** only_zeros_items lists their indexes once for the page, with one note, inside the page's
+  budget: where that needs the room, the page ends an item earlier, as for any long item. 5 mutants, all caught after one got a case (an item hashed and
+  then taken off a full page).

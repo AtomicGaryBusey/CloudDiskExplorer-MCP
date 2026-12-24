@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import subprocess
 
 import pytest
+from conftest import CDEXP
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -43,14 +46,38 @@ async def test_runs_are_looked_at_together(ranges):
 
 
 async def test_through_cdexp(call, tmp_path, cdexp_env):
-    import subprocess
-
-    from conftest import CDEXP
     image = tmp_path / "zeros.img"
     image.write_bytes(b"data" * 1024 + bytes(1 << 16))
     subprocess.run([str(CDEXP), "add", "rangezeros", str(image)], env=cdexp_env, check=True, capture_output=True)
     one = await call("cdexp_hash_range", disk="rangezeros", offset=4096, length=1 << 16)
     assert one["data_is"] == "only_zeros" and one["sha256"] == hashlib.sha256(bytes(1 << 16)).hexdigest()
     assert "data_is" not in await call("cdexp_hash_range", disk="rangezeros", offset=4095, length=1 << 16)
-    many = await call("cdexp_hash_ranges", disk="rangezeros", items=[{"offset": 4096, "length": 512}])
-    assert many["items"][0]["sha256"] == hashlib.sha256(bytes(512)).hexdigest() and "data_is" not in many["items"][0]
+    many = await call("cdexp_hash_ranges", disk="rangezeros", items=[
+        {"offset": 0, "length": 512}, {"offset": 4096, "length": 512}, {"runs": "0+8;4096+8"}, {"runs": "4096+8;8192+8"}])
+    assert many["items"][1]["sha256"] == hashlib.sha256(bytes(512)).hexdigest()
+    assert not any(k.startswith("data_is") for item in many["items"] for k in item)
+    assert many["only_zeros_items"] == [1, 3] and many["only_zeros_note"] == srv.RANGES_ZEROS_NOTE
+    assert "these items" in srv.RANGES_ZEROS_NOTE
+    data = await call("cdexp_hash_ranges", disk="rangezeros", items=[{"offset": 0, "length": 512}])
+    assert "only_zeros_items" not in data and "only_zeros_note" not in data
+
+
+@pytest.mark.parametrize("more, least", [({}, 81), ({"short": "x" * 3000}, 5)])  # longer than planned: the last is taken off
+async def test_a_page_of_blank_items_stays_within_its_budget(call, monkeypatch, more, least):
+    async def size(*_a, **_kw):
+        return 1 << 40
+
+    async def one(_disk, _volume, start, length, *_a, **_kw):
+        return {"offset": start, "length": length, "size": 1 << 40, "bytes": length, "md5": "0" * 32, "sha1": "0" * 40,
+                "sha256": "0" * 64, "data_is": "only_zeros", "data_is_note": srv.RANGE_ZEROS_NOTE, **more}
+
+    async def none(*_a, **_kw):
+        return None
+    monkeypatch.setattr(srv, "_range_size", size)
+    monkeypatch.setattr(srv, "_hash_one", one)
+    monkeypatch.setattr(srv, "_image_unread", none)
+    items = [{"offset": i << 30, "length": 4096, "label": f"{i:064d}"} for i in range(100)]
+    out = await call("cdexp_hash_ranges", disk="d", items=items)
+    n = len(out["items"])
+    assert out["only_zeros_items"] == list(range(n)) and out["not_hashed"] == list(range(n, 100)) and n >= least
+    assert len(json.dumps(out, indent=2).encode()) <= srv.PAGE_BUDGET

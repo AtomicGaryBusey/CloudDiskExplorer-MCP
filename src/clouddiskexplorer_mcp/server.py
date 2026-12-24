@@ -13047,7 +13047,8 @@ async def cdexp_hash_ranges(
     max_seconds or the page budget stops the call, the items from `next_index` on are listed in `not_hashed`
     (their indexes): none of them was hashed in part. A malformed item, or more than 64 GiB in all, refuses the
     call before anything is read. A hashed item holding sectors the disk image could not read says so, as
-    cdexp_hash_range does (unread_bytes; on an older cdexp, unread_rows_overlapped)."""
+    cdexp_hash_range does (unread_bytes; on an older cdexp, unread_rows_overlapped). only_zeros_items lists the
+    items (by index) that are nothing but zeros: their hashes identify nothing."""
     await _require("raw-read", "415b92b")
     planned = []
     for i, item in enumerate(items):
@@ -13069,11 +13070,14 @@ async def cdexp_hash_ranges(
     stopped = error = size = None
     watch = _Watch(disk)  # each item's time is bounded below; this says whether the source was waiting at a stop
     cuts: dict[str, int] = {"retries": 0}  # one count of reads again for the call's items (RAW_CUTS_MAX)
+    blank: list[int] = []  # the hashed items that are only zeros
 
     def result() -> dict[str, Any]:
         rest = list(range(len(results), len(items)))
         out: dict[str, Any] = {"_untrusted": UNTRUSTED, "disk": disk, "volume": volume or None, "size": size,
                                "items": results, "next_index": len(results) if rest else None, "not_hashed": rest}
+        if given := [n for n in blank if n < len(results)]:  # not one taken off the page
+            out["only_zeros_items"], out["only_zeros_note"] = given, RANGES_ZEROS_NOTE
         if stopped:
             out["stopped"], out["note"] = stopped, RANGES_STOP[stopped]
         if stopped in ("max_seconds", "error", SOURCE_WAITING):
@@ -13108,8 +13112,10 @@ async def cdexp_hash_ranges(
             async with asyncio.timeout(left):
                 got = await _hash_one(disk, volume, start, length, runs_given, RANGE_SECONDS_MAX, watch,
                                       retry_by=deadline, cuts=cuts)
-                for key in ("sha384", "data_is", "data_is_note"):  # on cdexp_hash_range and export_range only: 100
-                    got.pop(key, None)  # items keep one page
+                got.pop("sha384", None)  # SHA-384 on cdexp_hash_range and export_range: 100 items keep one page
+                if got.pop("data_is", None):  # said once for the page (only_zeros_items), by index
+                    blank.append(i)
+                got.pop("data_is_note", None)
         except TimeoutError:
             stopped = "max_seconds"
             break
@@ -13151,6 +13157,8 @@ async def cdexp_hash_ranges(
     return result()
 
 
+RANGES_ZEROS_NOTE = RANGE_ZEROS_NOTE.replace("data_is only_zeros: every byte of this range is zero, so its hash is",
+                                             "only_zeros_items: every byte of these items (by index) is zero, so each hash is")
 RANGES_STOP = {
     "max_seconds": "stopped at max_seconds: the items in not_hashed were not read; call again with them",
     "page_budget": "stopped at the page budget (about 40 KB): call again with the items in not_hashed",
