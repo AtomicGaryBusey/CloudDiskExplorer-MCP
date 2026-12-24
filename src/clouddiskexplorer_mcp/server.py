@@ -48,6 +48,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterat
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
+import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata
@@ -425,7 +426,10 @@ async def lifespan(_app: MCPServer):
         # ZGX, 2026-12-23: an export's follower asked for its job after the stop, which started a second cdexp gui; it
         # stayed for as long as the client held stdin open. Nothing starts one from here on.
         server_process.closing = True
-        await asyncio.to_thread(server_process.stop)
+        # Shielded, in a thread of its own: where only stdout closed, this is run by a cancelled scope, and a stop that waited
+        # for one of the loop's workers was cancelled before it began (seen on a busy Mac, 2026-12-23).
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(server_process.stop, limiter=anyio.CapacityLimiter(1))
 
 
 mcp = MCPServer(name="clouddiskexplorer", instructions=INSTRUCTIONS, lifespan=lifespan,

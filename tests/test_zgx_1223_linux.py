@@ -6,8 +6,12 @@ import asyncio
 import json
 import subprocess
 import sys
+import threading
 import time
+import types
+from concurrent.futures import ThreadPoolExecutor
 
+import anyio
 import pytest
 from conftest import CDEXP, ToolFailed
 from test_export import _records, export_root  # noqa: F401 - a fixture
@@ -214,3 +218,22 @@ def test_the_forms_found_are_those_looked_for_one_by_one(hidden_sources, cells):
         present = [i for i, (_, need, _) in enumerate(pattern.items) if need in folded]
         got = pattern.for_text(text)
         assert (list(got.groupindex) if got is not None else []) == [f"g{i}" for i in present], text
+
+
+async def test_cdexp_is_stopped_though_the_end_is_a_cancellation_and_every_worker_is_busy(monkeypatch):
+    """A client that closes only the server's stdout ends it by a cancelled scope. The stop then waited in the loop's
+    executor, and was cancelled there where no worker had taken it yet: cdexp stayed until stdin closed (1 of 24 runs on a
+    busy Mac, 2026-12-23)."""
+    stopped, free = [], threading.Event()
+    monkeypatch.setattr(srv, "server_process", types.SimpleNamespace(closing=False, stop=lambda: stopped.append(True)))
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+    busy = asyncio.get_running_loop().run_in_executor(None, free.wait, 5)
+    try:
+        async with anyio.create_task_group() as group:
+            async with srv.lifespan(srv.mcp):
+                group.cancel_scope.cancel()
+        assert not busy.done(), "the stop waited for the loop's worker"
+        assert stopped == [True] and srv.server_process.closing is True
+    finally:
+        free.set()
+        await busy

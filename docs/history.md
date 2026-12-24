@@ -6565,3 +6565,11 @@ export roots) brought up to date.
   file's were not looked at, and it failed when run alone. conftest's `call` now looks in each result and error as it comes, for every token
   seen in the run, in any order; the test shows that a planted token is found in a result and in an error, and fails with the check taken
   out. Test-only. Not covered: results that a test takes from a function of the server without `call`.
+- **cdexp gui is stopped although the server ends by a cancellation (2026-12-23).** Found by a suite run that failed once in
+  test_an_export_under_way_starts_no_second_cdexp_when_the_client_is_gone, and again 1 time in 24 with six at once. A client that closes
+  only the server's stdout ends the SDK's scope with a broken pipe, and the lifespan's end runs cancelled: its stop waited for a worker of the
+  loop's executor, and where none had taken it yet it was cancelled before it began. The server then sat waiting on stdin with its cdexp still
+  running, until the client closed stdin or ended. Now the stop is shielded and has a thread of its own. The new test keeps the only worker busy
+  and cancels: it failed every time before the change. 3 mutants (no shield; the loop's worker; closing not set), all caught, the second only once
+  the test also refused a stop that waits for that worker. anyio is imported as mcp's own dependency, as pydantic is. Not changed: a client that
+  closes stdin too, or ends, was not affected.
