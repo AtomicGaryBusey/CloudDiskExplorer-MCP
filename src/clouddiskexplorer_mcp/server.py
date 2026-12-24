@@ -1549,6 +1549,82 @@ async def _etc_doubt(disk: str, volume: str) -> dict[str, Any]:
     return {"etc_note": ETC_DOUBT_NOTE.format(why=why)}
 
 
+# Hunt 3, item 1 (2026-12-23): a volume whose /Windows the index build could not read got plain "none" from the tools that
+# read the registry hives there, as facts. Where the running system's own finding is missing, the places it is read from
+# are looked up: cdexp's 404 says when one lies in a folder the build could not read. A lookup is one row of the index, so
+# a volume read whole pays no search for it; the find that counts the folders runs only where one is known unread.
+WINDOWS_CONFIG = ("/Windows/System32/config/", "/WINNT/System32/config/")  # cdexp's timezone.CONFIG_FOLDERS, "system"
+WINDOWS_HIVES = {"accounts": "SAM", "system": "SOFTWARE", "network": "SYSTEM", "usb": "SYSTEM", "timezone": "SYSTEM"}
+# cdexp's macsys and timezone read these (iOS's /db/timezone on a data volume alone); usb reads Windows only.
+MACOS_READS = {"accounts": ("/private/var/db/dslocal/nodes/Default/users",),
+               "system": ("/System/Library/CoreServices/SystemVersion.plist",),
+               "network": ("/Library/Preferences/SystemConfiguration/preferences.plist",),
+               "timezone": ("/private/etc/localtime", "/private/var/db/timezone/localtime", "/db/timezone/localtime")}
+MACOS_FS = ("apfs", "hfs")
+SYSTEM_UNREAD_NOTE = ("not_read: a folder this answer needs ({what}) is, or may be, one that this volume's index build "
+                      "could not read{count}. What it holds is missing from the index, so a system, account or setting "
+                      "not found here is not known to be absent from the volume. Rebuild the index with "
+                      "cdexp_index_volume rebuild: true, then ask again")
+UNREAD_WHAT = {"windows": "Windows' System32\\config, which holds the registry hives",
+               "macos": "one of the macOS system's own folders"}
+_UNREAD_FOLDERS = re.compile(r"([0-9]{1,9}) folder\(s\) under the volume could not be read when the index was built")
+
+
+def _unread_count(disk: str, volume: str, headers: Any) -> int | None:
+    """How many folders the volume's index build could not read: the build's own count where this server saw it, else
+    the number that begins cdexp's note on a find of the whole volume; None where neither says."""
+    known = _incomplete.get((disk, volume))
+    if known is not None:
+        return known["unreadable_dirs"]
+    said = _UNREAD_FOLDERS.match(unquote(str(headers.get("X-Cdexp-Note") or ""))) if headers is not None else None
+    return int(said[1]) if said else None
+
+
+def _current_system(finding: Any) -> bool:
+    """Whether a finding is the running system's own (not an older installation's, a copy's or a program's)."""
+    return isinstance(finding, dict) and (finding.get("location") == "system" or finding.get("source") in ZONE_SOURCES
+                                          or finding.get("system") in ("linux", "macos"))
+
+
+async def _unread_doubt(disk: str, volume: str, route: str, found: list[Any]) -> dict[str, Any]:
+    """What an answer that sums up a system says of folders its index did not read: index_warning where this server saw
+    the build; and where no finding is the running system's, not_read (a place it is read from is unread), or on Linux
+    _etc_doubt's note. Never the reason a call fails."""
+    out = _index_warning(disk, volume)
+    if any(map(_current_system, found)):
+        return out
+    try:
+        if not found and route != "usb":  # usb reads Windows only: it has no /etc to doubt
+            out.update(await _etc_doubt(disk, volume))  # round r1110, item 2
+        fs_type = str(await _fs_type(disk, volume) or "")
+        if not fs_type and await _layout_unknown(disk):  # a volume route would wait on the outage
+            return {**out, "etc_note": ETC_WAITING_NOTE}
+        if fs_type.startswith(LINUX_FS) or fs_type == "zfs":
+            return out
+        family = "macos" if fs_type in MACOS_FS else "windows"
+        places = MACOS_READS.get(route, ()) if family == "macos" else [f + WINDOWS_HIVES[route] for f in WINDOWS_CONFIG]
+        for place in places:
+            try:
+                await client.get("disks", disk, "volumes", volume, "entry", params={"path": place})
+            except CdexpApiError as exc:
+                if not _unread_404(exc):
+                    continue
+                headers = None
+                if (disk, volume) not in _incomplete:
+                    try:
+                        _, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                                      params={"pattern": place.rsplit("/", 1)[1]})
+                    except CdexpApiError:
+                        pass  # the count is not known: the rest is
+                count = _unread_count(disk, volume, headers)
+                return {"not_read": True, **({"unread_folders": count} if count else {}),
+                        "not_read_note": SYSTEM_UNREAD_NOTE.format(
+                            what=UNREAD_WHAT[family], count=" (unread_folders in all)" if count else ""), **out}
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        pass
+    return out
+
+
 def _index_warning(disk: str, volume: str, path: str | None = None) -> dict[str, Any]:
     """index_warning for a volume whose current index (as last seen built) is incomplete; for ls of one of the
     directories not read, not_read too."""
@@ -12721,14 +12797,14 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
             data["volume_recorded_offsets_are"] = ("the UTC offset the writing machine recorded with each volume time "
                                                    "(cdexp_volume_info): evidence of its time zone then")
     found = data.get("found", [])
-    if not found and not data.get("volume_recorded_offsets"):
+    doubt = await _unread_doubt(disk, volume, "timezone", found)  # /etc/localtime, or the hives, may not have been read
+    if not found and not data.get("volume_recorded_offsets") and not doubt.get("not_read"):
         data["none_found_note"] = ("no zone setting on this volume: removable media seldom keep one. Other evidence: "
                                    "exFAT entries' utc_offsets (cdexp_find utc_offset), a disc's recorded offsets "
                                    "(cdexp_volume_info), the same file on a disk whose zone is known (equal hashes, "
                                    "compare their times: cdexp_match_hashes over both disks' hashed jobs gives "
                                    "time_offset, the minutes between them, where most matching files agree), or local "
                                    "times written inside documents and logs")
-        data.update(await _etc_doubt(disk, volume))  # round r1110, item 2: /etc/localtime may not have been read
     cautions = []
     # `use` and `caution` are this server's words: they point at findings by index and hold no text from the
     # evidence (zone names and paths), only the source, from a fixed list, and offsets formatted here.
@@ -12796,7 +12872,7 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         _merge_calls(data, await _offer_on(disk, volume, "clock-changes-zone"))
         # Round r1212, item 20 (W10 r3 item 3): the change was in caution only, among others: a flag first.
         data = {"zone_changed": changed, "zone_changed_note": ZONE_CHANGED_NOTE, **data}
-    return {"_untrusted": UNTRUSTED, **data}
+    return {"_untrusted": UNTRUSTED, **doubt, **data}
 
 
 ZONE_CHANGED_NOTE = ("these findings (indexes into found) show the zone changed (an earlier zone's changed, history "
@@ -13191,8 +13267,9 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
     if before_trim is not None:  # review of the 2026-11-12 backlog work: counts of the whole answer, not of a page
         before_trim(data)
     # Room for _untrusted, and cdexp_network's where_else. In a thread: each halving serialises the whole result.
-    await asyncio.to_thread(_trim_lists, data, lists, PAGE_BUDGET - 2000, oversized)
-    return {"_untrusted": UNTRUSTED, **data}
+    doubt = await _unread_doubt(disk, volume, route, found)
+    await asyncio.to_thread(_trim_lists, data, lists, PAGE_BUDGET - 2000 - (_size(doubt) if doubt else 0), oversized)
+    return {"_untrusted": UNTRUSTED, **doubt, **data}
 
 
 # Round r1224, item 9 (Linux r1, r2 item 6: groups cut to 29 of 58, with no way to the rest): a list cut to fit the page
@@ -13269,9 +13346,8 @@ async def cdexp_accounts(
     found = out.get("found") or []
     if any(f.get("system") == "linux" and f.get("error") for f in found):
         out["note"] = LINUX_UNREAD_NOTE
-    elif not found:
+    elif not found and not out.get("not_read"):
         out["note"] = NO_ACCOUNTS_NOTE if LINUX_ACCOUNTS_FEATURE in (await _features() or []) else NO_SAM_NOTE
-        out.update(await _etc_doubt(disk, volume))  # round r1110, item 2
     return out
 
 
@@ -14871,6 +14947,13 @@ TRIAGE_WAITING_NOTE = ("some of this triage's checks of the volume were answered
                        "cdexp_triage again once cdexp_disk_info no longer says source_waiting")
 
 
+TRIAGE_UNREAD_NOTE = ("not_read: this volume's index build could not read every folder (unread_folders counts them, where "
+                      "it is known). What they hold is in no count or path here: a count is of the folders read (\"at "
+                      "least\", or null where none was found in them), and a check, a Recycle Bin or a suggestion "
+                      "missing here is not known to be absent from the volume. Rebuild the index with "
+                      "cdexp_index_volume rebuild: true, then triage again")
+
+
 async def _triage(disk: str, volume: str) -> dict[str, Any]:
     info, _ = await client.get("disks", disk)
     if _layout_skipped(info):
@@ -14919,6 +15002,9 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
         }
     else:
         deleted = {"count": len(deleted_rows), "paths": [r.get("path") for r in deleted_rows[:TRIAGE_SAMPLES]]}
+    # Hunt 3, item 1: a find of the whole volume says whether a folder went unread; then no count here is the volume's.
+    unread_folders = _unread_count(disk, volume, headers)
+    unread = _find_unread(headers) or unread_folders is not None
     # Recycled files are live files to the file system: the Recycle Bin's index files are where they show.
     recycled: list[str] = []
     for pattern in ("INFO2", "$I*"):
@@ -15022,6 +15108,15 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
                                           "all; each $I file (Vista and later) holds one original path, size and "
                                           "deletion time beside its $R copy. cdexp_run_analysis kind recycle-bin (cdexp 6eef35f+) "
                                           "lists every one, with deletion times")}
+    if unread:
+        for counted, key in [(deleted, "count"), *((a, "count") for a in anomalies.values()),
+                             *([(result["recycle_bin"], "index_files")] if recycled else [])]:
+            if isinstance(counted[key], int):
+                counted[key] = f"at least {counted[key]}" if counted[key] else None
+        result = {"_untrusted": UNTRUSTED, "not_read": True,
+                  **({"unread_folders": unread_folders} if unread_folders else {}),
+                  "not_read_note": TRIAGE_UNREAD_NOTE, **result}
+    result = {"_untrusted": UNTRUSTED, **_index_warning(disk, volume), **result}
     if metadata and metadata.get("notes"):
         result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format
     if fs_type != "ntfs":

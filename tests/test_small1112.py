@@ -221,11 +221,7 @@ async def test_etc_note_says_the_source_waits_while_the_layout_is_skipped(monkey
 
 
 async def test_accounts_with_none_found_say_the_source_waits(monkeypatch):
-    async def findings(*args, **kw):
-        return {"found": []}
-
-    _cdexp(monkeypatch, SKIPPED)
-    monkeypatch.setattr(srv, "_windows_findings", findings)
+    _cdexp(monkeypatch, SKIPPED, ["accounts"], {"accounts": {"found": []}})
     accounts = await srv.cdexp_accounts(disk="pc", volume="1")
     assert accounts["etc_note"] == srv.ETC_WAITING_NOTE
 
