@@ -220,11 +220,11 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "browser-history": frozenset({"path", "kinds", "after", "before", "search_once", "clock_corrected", "visits_once",
                                   "no_ad_hosts"}),
     "lnk": frozenset({"path", "all", "clock_corrected"}),
-    "jumplists": frozenset({"path"}),
-    "shellbags": frozenset({"path"}),
+    "jumplists": frozenset({"path", "clock_corrected"}),
+    "shellbags": frozenset({"path", "clock_corrected"}),
     "exif": frozenset({"path"}),
     "prefetch": frozenset({"path", "files", "name", "list", "run_counts", "clock_corrected", "files_matching"}),
-    "execution": frozenset({"sources"}),
+    "execution": frozenset({"sources", "clock_corrected"}),
     "logins": frozenset({"path", "remote"}),
     "zipscan": frozenset({"path", "offset", "length", "disk_offset"}),
     "mail": frozenset({"path", "bodies", "message"}),
@@ -233,7 +233,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "text-logs": frozenset({"path", "grep", "after", "before", "collapse", "group", "no_kernel", "address"}),
     "doc-meta": frozenset({"path", "by_content", "recovered", "preview"}),
     "search-index": frozenset({"path", "stores", "grep", "text"}),
-    "explorer": frozenset({"path"}),
+    "explorer": frozenset({"path", "clock_corrected"}),
     "sticky-notes": frozenset({"path"}),
     "google-drive": frozenset({"path"}),
     "free-search": frozenset({"text", "hex", "ignore_case", "max_bytes"}),
@@ -247,7 +247,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "burns": frozenset(),
     # Parity with cdexp REST (2026-11-03): cdexp's gui/analysis.py KINDS and _options, the read-only options.
     "srum": frozenset({"path", "tables"}),
-    "tasks": frozenset(),
+    "tasks": frozenset({"clock_corrected"}),
     "tcc": frozenset(),
     "biome": frozenset({"streams"}),
     "quarantine": frozenset({"all"}),
@@ -265,7 +265,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "grep": frozenset({"text", "hex", "regex", "ignore_case", "name", "under", "exclude", "deleted", "max_size",
                        "max_bytes", "max_file_hits", "max_hits"}),
     # cdexp 9476882b (feature launched), round r1203's ask 6: one row per program Windows recorded as run.
-    "launched": frozenset(),
+    "launched": frozenset({"clock_corrected"}),
     # cdexp baf5fc53 (feature forte-agent), round r1204's ask 3: Forte Agent's accounts, groups and kept articles.
     "forte-agent": frozenset(),
     # cdexp b7ea48f4 (feature webapps, 4838cbc6), round r1204's item 15: a Linux server's web applications and versions.
@@ -6561,7 +6561,8 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     # browser-history's search_once merges only search rows (_narrows says when that narrows).
     "contents_info": frozenset({"recycle-bin"}), "search_once": frozenset({"browser-history"}),
     # cdexp 22eb63a0: columns beside the recorded times, on the same rows
-    "clock_corrected": frozenset({"evtx", "prefetch", "journal", "browser-history", "lnk"}),
+    "clock_corrected": frozenset({"evtx", "prefetch", "journal", "browser-history", "lnk", "execution", "explorer",
+                                  "jumplists", "launched", "shellbags", "tasks"}),
     "check_times": frozenset({"clock-changes"}),  # answers beside the same rows
     # cdexp f144a2aa: visits_once leaves out only same_as copies, each of a row it keeps
     "visits_once": frozenset({"browser-history"}),
@@ -16348,6 +16349,8 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 # text_preview, 1 to 65,536), ext-deleted name (a glob, or a list, against likely_name, names and names_now).
 CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
 CLOCK_CORRECTED_JL_FEATURE = "clock-corrected-journal-lnk"
+CLOCK_CORRECTED_REG_FEATURE = "registry-clock-corrected"  # cdexp f4384b0b
+CLOCK_REGISTRY_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 TEXT_LOGS_ADDRESS_FEATURE = "text-logs-address"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
                  ("text-logs", "collapse"): ("text-logs-collapse", "549272eb"),
@@ -16376,6 +16379,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  # cdexp a6da1186 (round r1225's ask)
                  ("journal", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
                  ("lnk", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
+                 **{(k, "clock_corrected"): (CLOCK_CORRECTED_REG_FEATURE, "f4384b0b") for k in CLOCK_REGISTRY_KINDS},
                  ("evtx", "ranges"): ("evtx-ranges", "34c8bc8"),
                  # an older cdexp ignores them and reads and hashes the whole image
                  **{("check-image", k): ("check-image-sample", "b41819e0") for k in ("sample", "seed", "resume")}}
@@ -16514,6 +16518,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "unified-log": frozenset({"fast"}), "xfs-deleted": frozenset({"no_hash"}), "xfs-log": frozenset({"no_hash"}),
     "grep": frozenset({"ignore_case"}), "nonzero-map": frozenset({"live"}),
     "systemd-journal": frozenset({"fields"}),
+    **{k: frozenset({"clock_corrected"}) for k in CLOCK_REGISTRY_KINDS},
 }
 BOOLEAN_MORE = {("check-archive", "all"): " (false: the txt report lists only members that do not check out)",
                 ("doc-meta", "recovered"): " (here a boolean, not a job ID as in cdexp_search_bytes and cdexp_owner)"}
@@ -17426,7 +17431,7 @@ ANALYSIS_HELP: dict[str, str] = {
         "compared with the Task Scheduler's registry copy (TaskCache in the SOFTWARE hive): path, hidden (no security "
         "descriptor), xml_changed (the file changed after it was registered), enabled, author, registration_date, "
         "last_run, last_result, user, run_level, triggers, actions, tree_written, xml_file, note; tasks registered "
-        "without a file, or a file with no registration, and removed tasks whose name is left. No options. Author "
+        "without a file, or a file with no registration, and removed tasks whose name is left. Author "
         "and actions are evidence: untrusted."
     ),
     "tcc": (
@@ -17599,7 +17604,7 @@ ANALYSIS_HELP: dict[str, str] = {
         "evidence: untrusted."
     ),
     "launched": (
-        "launched (Windows, cdexp 9476882b+, feature launched; no options): one row per program Windows recorded as "
+        "launched (Windows, cdexp 9476882b+, feature launched): one row per program Windows recorded as "
         "run, joined by file name across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists: program, ran "
         "(yes, or \"no run recorded\" where only the Shimcache or Amcache names it: present, with no run on "
         "record; cdexp before 77bd279a said \"not shown\"), "
@@ -21552,6 +21557,9 @@ COLUMNS_DEFAULT = {
     "systemd-journal": ("time", "unit", "about_unit", "identifier", "pid", "uid", "level", "message", "listed",
                         "sequence", "note"),
 }
+# What clock_corrected adds to a job's rows (cdexp's ops.CORRECTED_COLUMNS): shown with the default columns of any kind, as
+# they were asked for. lnk's default page had left them out.
+CLOCK_CORRECTED_COLUMNS = ("time_corrected", "time_estimated", "clock_note")
 # cdexp's ops.run_execution: what each source's time is (its time_is, the same on every row of that source).
 EXECUTION_TIME_IS = {"userassist": "last run", "shimcache": "file last modified", "amcache": "key written",
                      "bam": "last run", "recentfilecache": "the cache file's last write (its entries carry no time)"}
@@ -22613,7 +22621,9 @@ CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per
                       "proof of it. steps_written_late (cdexp 88f2d4a5+) counts steps that are no clock change: records "
                       "of the session before that the event log service wrote late, at the next boot; at the first boot a log "
                       "holds the two cannot be told apart, so a step there stays in unlogged_clock_steps. On NTFS, timeline and "
-                      "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, and its clock-corrected-journal-lnk journal and lnk, take "
+                      "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, its "
+                      "registry-clock-corrected execution, explorer, jumplists, launched, shellbags and tasks, and its "
+                      "clock-corrected-journal-lnk journal and lnk, take "
                       "options clock_corrected: true for each affected time corrected beside it (time_corrected). For any other time "
                       "this Windows wrote that you report (a registry key's, a file's), clock-changes with check_times: "
                       "[times] says whether its clock was wrong (cdexp 3b549474+)")
@@ -22754,8 +22764,9 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
 # a run after it carries its own call. The options are the caller's own, with clock_corrected added: no evidence.
 CLOCK_KINDS = {"browser-history": "browser-clock-corrected", "evtx": "clock-corrected-evtx-prefetch",
                "prefetch": "clock-corrected-evtx-prefetch", "timeline": "clock-corrected",
-               "journal": "clock-corrected-journal-lnk", "lnk": "clock-corrected-journal-lnk"}
-CLOCK_CALLS_SHOWN = 6  # one for each kind
+               "journal": "clock-corrected-journal-lnk", "lnk": "clock-corrected-journal-lnk",
+               **dict.fromkeys(CLOCK_REGISTRY_KINDS, CLOCK_CORRECTED_REG_FEATURE)}
+CLOCK_CALLS_SHOWN = 12  # one for each kind
 _clock_affected: dict[tuple[Any, Any, Any], None] = {}  # (generation, disk, volume) with a large clock change
 CLOCK_CALLS_NOTE = ("clock_corrected_calls: analyses of this volume run without clock_corrected, though its clock was changed "
                     "by a large step (affected_windows on the clock-changes job): each call is the same run with "
@@ -27617,7 +27628,7 @@ async def cdexp_job_results(
     execution_default = False  # rounds r1110b and r1110c, item 6: the hives once a page (_execution_artifacts)
     if not columns and page.get("analysis") in COLUMNS_DEFAULT:
         # A jump list or shortcut row has some 35 columns: a default page of them was ~33 KB.
-        columns = [k for k in COLUMNS_DEFAULT[page["analysis"]] if k in known] if known else []
+        columns = [k for k in (*COLUMNS_DEFAULT[page["analysis"]], *CLOCK_CORRECTED_COLUMNS) if k in known] if known else []
         if columns:
             extra["columns_default"] = columns
             extra["columns_note"] = COLUMNS_DEFAULT_NOTE
@@ -30432,6 +30443,18 @@ def main() -> None:
         signal.signal(signum, _stop_and_exit)
     server_process.generation = _first_generation()  # job IDs of an earlier server name none of this one's
     mcp.run("stdio")
+
+
+for _kind, _keys, _more in (  # cdexp f4384b0b: the times each judges, the first of them the one the new columns speak of
+        ("execution", "time", " A shimcache time is the file's own, which another computer can have written."),
+        ("explorer", "key_written and opened", ""), ("jumplists", "last_access", " target_ times are left alone."),
+        ("launched", "last_run, bam_last and prefetch_first", " A time inside note or per_path is as recorded."),
+        ("shellbags", "key_written and folder_written", " item_ times are left alone: another computer can have written them."),
+        ("tasks", "last_run, stored and tree_written", " registration_date and triggers are the task's own text.")):
+    _help_more(_kind, (
+        f"clock_corrected: bool (feature registry-clock-corrected, cdexp f4384b0b+, refused without it; NTFS): beside the "
+        f"recorded times, time_corrected, time_estimated (an estimate, never a corrected time) and clock_note, for {_keys}"
+        + (" (the first two columns speak of the first of these)" if " and " in _keys else "") + "." + _more))
 
 
 # cdexp 832936f7 and d6131f1e (round r1215's two gains): evtx's clock_corrected sentence is in EVTX_IDS_NOTE (evtx's

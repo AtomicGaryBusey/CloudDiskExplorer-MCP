@@ -715,7 +715,7 @@ async def test_launched_runs_where_declared_and_takes_no_options(call, monkeypat
 
 def test_launched_has_help_formats_and_a_windows_triage_line():
     assert srv.ANALYSIS_HELP["launched"].startswith("launched (Windows, cdexp 9476882b+, feature launched")
-    assert srv.RESULT_FORMATS["launched"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["launched"] == frozenset()
+    assert srv.RESULT_FORMATS["launched"] == ["csv", "json"] and srv.ANALYSIS_OPTIONS["launched"] == {"clock_corrected"}
     assert any(kind == "launched" for kind, _ in srv.TRIAGE_PARITY["windows"])
     assert "launched" not in srv.BASE_KINDS
 

@@ -3211,9 +3211,9 @@ async def test_no_clock_calls_where_no_large_change_is_known_or_they_do_not_fit(
 
 
 async def test_check_times_is_offered_until_used_and_the_calls_are_capped(monkeypatch):
-    runs = [("pc", "evtx", {"ids": [n]}) for n in range(8)] + [("pc", "clock-changes", {"check_times": ["2015-03-22"]})]
+    runs = [("pc", "evtx", {"ids": [n]}) for n in range(14)] + [("pc", "clock-changes", {"check_times": ["2015-03-22"]})]
     _clock_runs(monkeypatch, [("pc", "prefetch", {"list": True}), *runs])
-    out = await srv._clock_calls(_clock_job_row(10), "clock-changes", WINDOW)
+    out = await srv._clock_calls(_clock_job_row(16), "clock-changes", WINDOW)
     calls = out["clock_corrected_calls"]
     assert "check_times_call" not in out and len(calls) == srv.CLOCK_CALLS_SHOWN == len(srv.CLOCK_KINDS)
     assert {c["arguments"]["kind"] for c in calls} == {"evtx"}  # a prefetch list reads no times
